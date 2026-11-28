@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2, Loader2,
@@ -35,11 +35,11 @@ import { MAX_FILE_BYTES } from './creation/SourceFiles';
 import { READ_REASON, READ_REASON_OTHER } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
+import type { TFunction } from 'i18next';
 import type { AssistantCheck, AssistantEditKind, ChatAttachment } from '../types';
 import { compareCheck, type CompareCardProposal, type DiffRun } from '../utils/compareBlocks';
 import { diffWords, type WordPart } from '../utils/wordDiff';
 import { MarkedText, PairSeam } from './CompareCard';
-import type { TFunction } from 'i18next';
 
 /**
  * What the assistant PREPARED, drawn under its answer for the learner to press
@@ -225,7 +225,7 @@ function useCardAdd(key: string, card: CardToAdd, label: TopicLabel | null) {
     return { outcome, busy, similar, inactive, add, undo };
 }
 
-/** What the check said, then Add / Added / Undo: the foot of every offered card. */
+/** Add card with what the check said beside it, then Added / Undo: the foot of every offered card. */
 function CardAddFoot({ state, check, className = '' }: { state: ReturnType<typeof useCardAdd>; check: AssistantCheck | undefined; className?: string }) {
     const { t } = useTranslation();
     const { outcome, busy, similar, inactive, add, undo } = state;
@@ -241,7 +241,7 @@ function CardAddFoot({ state, check, className = '' }: { state: ReturnType<typeo
                 button itself says the card is not added yet. Where the row
                 is too narrow the line wraps ABOVE the button (wrap-reverse):
                 under it, it reads as what pressing did. */}
-            <div className={`${className} flex flex-wrap-reverse items-center gap-2 empty:hidden`}>
+            <div className={`${className} flex ${outcome ? 'flex-wrap' : 'flex-wrap-reverse'} items-center gap-2 empty:hidden`}>
                 {(!outcome || outcome.state === 'undone') && check?.verdict === 'disputed' ? (!outcome && <CheckLine check={check} what="card" />) : !outcome || outcome.state === 'undone' ? (
                     <>
                         <Button size="sm" variant="neutral" icon={<Layers className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={check === undefined} onClick={add}>{t("Add card")}</Button>
@@ -487,6 +487,8 @@ function ApplyFoot({ outcome, busy, inPlace, canApply, onApply, onUndo, applyLab
             </div>
         );
     }
+    // Nothing left to apply (every field refused) is not "already like this".
+    if (!canApply) return null;
     if (inPlace && !outcome) {
         return (
             <p className="inline-flex items-center gap-1.5 px-3 pb-3 text-sm text-slate-500 dark:text-slate-400">
@@ -494,12 +496,11 @@ function ApplyFoot({ outcome, busy, inPlace, canApply, onApply, onUndo, applyLab
             </p>
         );
     }
-    if (!canApply) return null;
     return (
         <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
             <Button size="sm" variant="neutral" icon={<Check className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={inPlace} onClick={onApply}>{applyLabel}</Button>
-            {/* The heading ("Suggested change") and the button say nothing is
-                done yet; after an Undo the same button is back, so say why. */}
+            {/* The heading and the button say nothing is done yet; after an
+                Undo the same button is back, so say why. */}
             {outcome?.state === 'undone' && (
                 <span className="text-sm text-slate-500 dark:text-slate-400">{t("Undone: it is back as it was.")}</span>
             )}
@@ -550,18 +551,21 @@ interface PairRow { key: string; label?: string; before: ReactNode; after: React
 function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
     const { t } = useTranslation();
     const ref = useRef<HTMLDivElement>(null);
+    const id = useId();
     const width = useElementWidth(ref);
     const rootPx = useRootFontSize();
-    // Two columns of at least 10rem each, the line and the room beside it.
-    const wide = width > 0 && width >= 22 * rootPx;
+    // About 10rem of text in each column once the padding, the line and the
+    // room beside the arrow are taken: a tile and a short name side by side.
+    const wide = width > 0 && width >= 26 * rootPx;
     // Once applied, the box is a record: "Before" and "After", never "Now".
     const names = applied ? [t("Before"), t("After")] : [t("Now"), t("After you apply")];
     const side = (i: 0 | 1, className: string) => (
-        <div role="group" aria-label={names[i]} data-change-side={i} className={`min-w-0 ${className}`}>
-            <p className="flex min-h-8 items-center text-xs font-medium text-slate-500 dark:text-slate-400">{names[i]}</p>
+        <div role="group" aria-labelledby={`${id}-side-${i}`} data-change-side={i} className={`min-w-0 ${className}`}>
+            <p id={`${id}-side-${i}`} className="flex min-h-8 items-center text-xs font-medium text-slate-500 dark:text-slate-400">{names[i]}</p>
             <div className="space-y-2">
                 {rows.map(r => (
-                    <div key={r.key} className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
+                    // A course's own words may run the other way from the interface.
+                    <div key={r.key} dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
                         {r.label && <p className="text-xs text-slate-500 dark:text-slate-400">{r.label}</p>}
                         {i === 0 ? r.before : r.after}
                     </div>
@@ -572,20 +576,25 @@ function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
     return (
         <div ref={ref} data-change-pair className={cx('border-y border-slate-200 dark:border-slate-700', wide && 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]')}>
             {side(0, wide ? 'px-3 pt-1 pb-3 pe-5' : 'px-3 pt-1 pb-4')}
-            <PairSeam wide={wide} flow={0} />
+            <PairSeam wide={wide} flow={0} tallNames={false} />
             {side(1, wide ? 'px-3 pt-1 pb-3 ps-5' : 'px-3 pt-4 pb-3')}
         </div>
     );
 }
 
+/** A text's two versions, each with the words the other lacks marked. */
+function markedTexts(before: string, after: string, className = ''): [ReactNode, ReactNode] {
+    const [a, b] = markedPair(before, after);
+    return [
+        <div className={className}><MarkedText runs={a} mark="del" /></div>,
+        <div className={className}><MarkedText runs={b} mark="ins" /></div>,
+    ];
+}
+
 /** A topic's title as a pair's one row. */
 function titleRow(before: string, after: string): PairRow {
-    const [a, b] = markedPair(before, after);
-    return {
-        key: 'title',
-        before: <div className="font-medium"><MarkedText runs={a} mark="del" /></div>,
-        after: <div className="font-medium"><MarkedText runs={b} mark="ins" /></div>,
-    };
+    const [a, b] = markedTexts(before, after, 'font-medium');
+    return { key: 'title', before: a, after: b };
 }
 
 type CourseValues = Record<string, string | number | null | undefined>;
@@ -604,13 +613,7 @@ function courseRows(t: TFunction, was: CourseValues, will: CourseValues, changed
         const label = ICON_LABEL.get(String(v.icon ?? ''));
         return `${label ? t(label) : String(v.icon ?? '')}, ${colour ? t(colour) : String(v.color ?? '')}`;
     };
-    const text = (before: string, after: string, className = '') => {
-        const [a, b] = markedPair(before, after);
-        return [
-            <div className={className}><MarkedText runs={a} mark="del" /></div>,
-            <div className={className}><MarkedText runs={b} mark="ins" /></div>,
-        ] as const;
-    };
+    const text = markedTexts;
     if (changed.has('name') || look) {
         const [nameA, nameB] = text(String(was.name ?? ''), String(will.name ?? ''), 'font-semibold');
         const [lookA, lookB] = look ? text(words(was), words(will), 'text-slate-600 dark:text-slate-300') : [null, null];
@@ -668,6 +671,13 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
     // The course as it was named when the change was suggested; once applied,
     // the box is a record of a change made, not a suggestion.
     const courseName = String(change.outcome?.state === 'applied' ? was('name') : now.name);
+    const rows = courseRows(
+        t,
+        Object.fromEntries(PROJECT_FIELDS.map(f => [f, was(f)])),
+        Object.fromEntries(PROJECT_FIELDS.map(f => [f, willBe(f)])),
+        new Set(Object.keys(proposal.changes)),
+        num,
+    );
 
     return (
         <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
@@ -689,18 +699,13 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
                     </p>
                 ))}
             </div>
-            <div className="mt-2">
-                <ChangePair
-                    applied={change.outcome?.state === 'applied'}
-                    rows={courseRows(
-                        t,
-                        Object.fromEntries(PROJECT_FIELDS.map(f => [f, was(f)])),
-                        Object.fromEntries(PROJECT_FIELDS.map(f => [f, willBe(f)])),
-                        new Set(Object.keys(proposal.changes)),
-                        num,
-                    )}
-                />
-            </div>
+            {/* Every field refused: the notes above say so, and an empty pair
+                would promise a change. */}
+            {rows.length > 0 && (
+                <div className="mt-2">
+                    <ChangePair applied={change.outcome?.state === 'applied'} rows={rows} />
+                </div>
+            )}
             <div className="px-3 pt-3 space-y-2 empty:hidden">
                 {'status' in proposal.changes && nextStatus !== String(was('status')) && nextStatus !== 'active' && (
                     <p className="text-sm text-slate-600 dark:text-slate-300">
@@ -867,7 +872,7 @@ function LinkPreview({ link, label, turnKey, index, check: previewed }: { link: 
                     <div className="pt-1"><CheckLine check={opened} what="link" /></div>
                 )}
             </div>
-            <div className="flex flex-wrap-reverse items-center gap-2 px-3 pb-3 empty:hidden">
+            <div className={`flex ${outcome ? 'flex-wrap' : 'flex-wrap-reverse'} items-center gap-2 px-3 pb-3 empty:hidden`}>
                 {outcome?.state === 'saved' ? (
                     <>
                         <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">

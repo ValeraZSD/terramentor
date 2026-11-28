@@ -15,8 +15,8 @@
  * Markdown renderer are stubbed. No model, no network.
  */
 import { createRequire } from 'node:module';
-import { mkdirSync, mkdtempSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -240,9 +240,49 @@ console.log('--- a course change the assistant offers ---');
     const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { description: 'Dutch for a café and a train.' }, refused: [] }], turnKey: `t${++turn}` }));
     const side = (i) => m.host.querySelector(`[data-change-side="${i}"]`);
     check('a description change is named once on each side, the course name not drawn',
-        /Description/.test(side(0)?.textContent ?? '') && !/Dutch A1(?!”)/.test((side(0)?.textContent ?? '') + (side(1)?.textContent ?? '')), m.host.textContent);
+        /Description/.test(side(0)?.textContent ?? '') && !/Dutch A1/.test((side(0)?.textContent ?? '') + (side(1)?.textContent ?? '')), m.host.textContent);
     check('...and only the added words are marked', [...(side(1)?.querySelectorAll('ins') ?? [])].map(e => e.textContent.replace(/^Added: /, '')).join('').includes('and a train')
         && !/Dutch|café/.test([...(side(1)?.querySelectorAll('ins') ?? [])].map(e => e.textContent).join('')), side(1)?.innerHTML);
+    m.done();
+}
+{
+    // A new icon only: the course row, the name unmarked, the look said in words and marked.
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Dutch for a café.' }),
+    };
+    const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { icon: 'languages' }, refused: [] }], turnKey: `t${++turn}` }));
+    const side = (i) => m.host.querySelector(`[data-change-side="${i}"]`);
+    const marked = (i, tag) => [...(side(i)?.querySelectorAll(tag) ?? [])].map(e => e.textContent).join('');
+    check('a new icon: the course drawn on both sides, its name unmarked',
+        /Dutch A1/.test(side(0)?.textContent ?? '') && /Dutch A1/.test(side(1)?.textContent ?? '') && !/Dutch/.test(marked(0, 'del') + marked(1, 'ins')), m.host.textContent);
+    check('...the look said in words, the old icon struck and the new one marked', marked(0, 'del').length > 0 && marked(1, 'ins').length > 0, side(1)?.innerHTML);
+    check('...and each side is named by its visible heading', (() => {
+        const g = side(0); const by = g && document.getElementById(g.getAttribute('aria-labelledby') ?? '');
+        return by?.textContent === 'Now' && !g.hasAttribute('aria-label');
+    })());
+    m.done();
+}
+{
+    // A status change: named, its words marked.
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: '' }),
+    };
+    const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { status: 'archived' }, refused: [] }], turnKey: `t${++turn}` }));
+    const side = (i) => m.host.querySelector(`[data-change-side="${i}"]`);
+    check('a status change: "Status" on each side, Active struck, Archived marked',
+        /Status/.test(side(0)?.textContent ?? '') && /Active/.test(side(0)?.querySelector('del')?.textContent ?? '')
+        && /Archived/.test(side(1)?.querySelector('ins')?.textContent ?? '') && !!button(m.host, 'Archive the course'), m.host.textContent);
+    m.done();
+}
+{
+    // Every field refused: the refusal, and no empty pair or "already like this".
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: '' }),
+    };
+    const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: {}, refused: [{ field: 'icon', value: 'unicorn' }] }], turnKey: `t${++turn}` }));
+    check('every field refused: the refusal is said, with no empty now/after pair and no "Already like this"',
+        /unicorn/.test(m.host.textContent) && !m.host.querySelector('[data-change-pair]') && !/Already like this/.test(m.host.textContent) && !m.host.querySelector('button'),
+        m.host.textContent);
     m.done();
 }
 
@@ -260,4 +300,5 @@ console.log('--- a topic rename the assistant offers ---');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
+try { rmSync(dirname(out), { recursive: true, force: true }); } catch { /* Windows may hold the file a moment */ }
 process.exit(fail ? 1 : 0);

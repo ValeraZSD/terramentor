@@ -186,16 +186,17 @@ export default CompareCard;
 /**
  * The line between two sides; an arrow on it only when one side was made from
  * the other (`flow`: the side it points from). Side by side the arrow stands
- * level with the two names ("English → Dutch"), not halfway down a long text;
- * a finger's Copy makes the name row taller. The assistant's suggested changes
- * draw their now/after pair with the same line.
+ * level with the two names ("English → Dutch"), not halfway down a long text.
+ * `tallNames`: the name row holds a Copy, which a finger makes taller. The
+ * assistant's suggested changes draw their now/after pair with the same line,
+ * with no Copy beside the names.
  */
-export function PairSeam({ wide, flow }: { wide: boolean; flow: 0 | 1 | null }) {
+export function PairSeam({ wide, flow, tallNames = true }: { wide: boolean; flow: 0 | 1 | null; tallNames?: boolean }) {
     const { t } = useTranslation();
     return (
         <div {...(flow === null ? { 'aria-hidden': true } : {})} data-compare-seam={flow === null ? '' : 'flow'} className={`relative bg-slate-200 dark:bg-slate-700 ${wide ? 'w-px' : 'h-px'}`}>
             {flow !== null && (
-                <span role="img" aria-label={flow === 0 ? t("becomes") : t("comes from")} className={`not-prose absolute left-1/2 ${wide ? 'top-5 touch:top-[1.625rem]' : 'top-1/2'} z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400`}>
+                <span role="img" aria-label={flow === 0 ? t("becomes") : t("comes from")} className={`not-prose absolute left-1/2 ${wide ? (tallNames ? 'top-5 touch:top-[1.625rem]' : 'top-5') : 'top-1/2'} z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400`}>
                     <ArrowRight aria-hidden="true" className={`h-3.5 w-3.5 ${arrowTurn(wide, flow)}`} />
                 </span>
             )}
