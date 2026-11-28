@@ -1,7 +1,7 @@
 # Changelog
 
-Every release, one line each; from 1.6.0 on, the line's bold headline stands alone and a short
-list of highlights follows it.
+Every release up to 1.5.0 is one line. From 1.6.0 on, a release opens with its bold headline alone
+on its line, then a short list of highlights, then one paragraph naming everything.
 Versions are [semantic](https://semver.org/). Nothing below 1.0.0 was ever tagged.
 
 ## [1.6.0] - 2026-11-25

@@ -334,7 +334,7 @@ const NOTE_ITEM_CHARS = 480;
 /** A library bump from Dependabot: true, and of no interest line by line. */
 const LIBRARY_BUMP = /^bump(s)?\s/i;
 
-function plainLine(s) {
+export function plainLine(s) {
     let line = String(s)
         .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')          // [text](url) → text
         .replace(/\*\*([^*]+)\*\*/g, '$1')

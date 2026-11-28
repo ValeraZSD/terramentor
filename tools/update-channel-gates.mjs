@@ -514,6 +514,10 @@ console.log('\n--- what changed, from the release bodies ---');
     const stray = releaseNote(rel('v1.6.1', { body: '**A fix.** One thing works again.\n\n- A list further down.\n\nAnother thing too.' }));
     check('a list that does not follow the headline straight away is no highlights: the sentences are still listed',
         [stray.items, stray.more], [['One thing works again.', 'Another thing too.', 'A list further down.'], 0]);
+    // The headline alone on its line, but prose before the list: still no highlights.
+    const prose = releaseNote(rel('v1.6.2', { body: '**A fix.**\n\nOne thing works again. Another thing too.\n\n- A list further down.\n\nMore.' }));
+    check('a headline followed by prose, not a list, is no highlights either: the sentences are still listed',
+        [prose.title, prose.items, prose.more], ['A fix', ['One thing works again.', 'Another thing too.', 'More.', 'A list further down.'], 0]);
 
     const list = [rel('v1.3.0-nightly.20261022.3', { body: '- Older change (#1)' }), rel('v1.3.0-nightly.20261026.1', { body: nightlyBody }),
         rel('v1.3.0-nightly.20261022.2', { body: '- Already installed' }), rel('v1.3.0-rc.1', { body: '- A candidate' }), rel('v1.3.0-nightly.20261027.1', { draft: true, body: '- A draft' })];

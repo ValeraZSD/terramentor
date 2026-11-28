@@ -81,7 +81,7 @@ const git = (...args) => spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8
 const B = new URL('../server/', import.meta.url).href;
 const {
     compareVersions, updateStatus, repoSlug, updateCommand, deployment,
-    fetchLatestRelease, readGitCommit, appVersion, REPO_URL, releaseNote,
+    fetchLatestRelease, readGitCommit, appVersion, REPO_URL, releaseNote, plainLine, NOTES_ITEMS,
 } = await import(B + 'version.js');
 
 // ---------------------------------------------------------------------------
@@ -550,7 +550,8 @@ if (changelog) {
     for (const v of documented.filter((d) => compareVersions(d, '1.6.0') >= 0)) {
         const section = changelogSection(changelog, v);
         const items = highlightsOf(section);
-        ok(`CHANGELOG.md ${v} opens with its headline, then 3 to 8 highlights`, items && items.length >= 3 && items.length <= 8,
+        // At most what the app lists before "N more": every highlight is shown.
+        ok(`CHANGELOG.md ${v} opens with its headline, then 3 to ${NOTES_ITEMS} highlights`, items && items.length >= 3 && items.length <= NOTES_ITEMS,
             items ? `${items.length} found` : 'not a bold headline alone, a blank line, the "- " list, a blank line and the rest');
         const long = (items || []).filter((h) => h.length > 140);
         ok(`CHANGELOG.md ${v}: each highlight is one short line (140 characters at most)`, long.length === 0,
@@ -559,8 +560,9 @@ if (changelog) {
         // release would publish.
         const body = releaseBody({ channel: 'stable', version: v, repo: 'o/r', changelog, nightlyText: '' });
         const note = releaseNote({ tag_name: `v${v}`, body, prerelease: false }, { cap: Infinity });
+        // The app shows text, not markdown: a link or code in a highlight reads as its words.
         check(`the app titles ${v} with its headline and lists its highlights`, JSON.stringify([note.title, note.items]),
-            JSON.stringify([section.split('\n')[0].replace(/^\*\*|\*\*$/g, '').replace(/[.:]$/, ''), items]));
+            JSON.stringify([plainLine(section.split('\n')[0]).replace(/[.:]$/, ''), (items || []).map(plainLine)]));
     }
 }
 
