@@ -24,7 +24,7 @@
 
 import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { keyed } from './clientError.js';
+import { keyed, redactPaths } from './clientError.js';
 
 /**
  * How many tasks may run at once, asked on every pump.
@@ -220,11 +220,17 @@ const CAP = { message: 500, stack: 4000, body: 2000, causes: 5 };
  *  is "no model connected", ai.js noModelError); nothing for any other error. */
 export function finalSentence(err) {
     if (err?.final !== true) return {};
+    // As a route sends it (clientError.js ownWords): a key that quotes a path
+    // is no key, and a path in a value is replaced.
+    const key = typeof err.messageKey === 'string' && err.messageKey && redactPaths(err.messageKey) === err.messageKey ? err.messageKey : null;
+    if (!key) return { final: true };
     return {
         final: true,
         ...(err.noModel === true ? { noModel: true } : {}),
-        ...(typeof err.messageKey === 'string' ? { messageKey: err.messageKey } : {}),
-        ...(err.params && typeof err.params === 'object' ? { params: err.params } : {}),
+        messageKey: key,
+        ...(err.params && typeof err.params === 'object'
+            ? { params: Object.fromEntries(Object.entries(err.params).map(([name, v]) => [name, typeof v === 'string' ? redactPaths(v) : v])) }
+            : {}),
     };
 }
 
@@ -239,7 +245,9 @@ function describeFailure(err, task) {
     const started = task.startedAt ? Date.parse(task.startedAt) : null;
     return {
         // --- the sentence a person reads
-        message: String(e.message || 'Generation failed').slice(0, CAP.message),
+        // A final refusal's message is its filled key: paths out, as in
+        // finalSentence, since its params may name the library's folder.
+        message: (e.final === true ? redactPaths(String(e.message || 'Generation failed')) : String(e.message || 'Generation failed')).slice(0, CAP.message),
         name: e.name || 'Error',
         at: new Date().toISOString(),
 
@@ -478,7 +486,7 @@ function pump() {
                 if (task.abort.signal.aborted) {
                     settle(task, 'cancelled', { cancelled: true });
                 } else {
-                    task.errorMessage = err?.message || 'Generation failed';
+                    task.errorMessage = err?.final === true ? redactPaths(err.message || 'Generation failed') : (err?.message || 'Generation failed');
                     task.failure = describeFailure(err, task);
                     settle(task, 'error', {
                         error: task.errorMessage,
@@ -624,7 +632,8 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             // its real error and then again, generically, on its way out; the
             // second must not overwrite the first.
             if (!isActive(task)) return task.failure ?? null;
-            task.errorMessage = message || 'Failed';
+            // A final refusal's line loses its paths, as on the queued path.
+            task.errorMessage = detail?.final === true ? redactPaths(message || 'Failed') : (message || 'Failed');
             task.failure = describeFailure(detail instanceof Error ? detail
                 : { message: task.errorMessage, ...(detail || {}) }, task);
             settle(task, 'error', { error: task.errorMessage, failure: task.failure });

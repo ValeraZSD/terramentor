@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { ExternalLink } from 'lucide-react';
 import { connectOpenRouter } from '../utils/openRouterConnect';
 import { useElementWidth } from '../hooks/useElementWidth';
@@ -24,7 +24,7 @@ export default function ConnectAIActions({ returnTo, onLeave, onChatbot }: {
     onChatbot?: () => void;
 }) {
     const { t } = useTranslation();
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const [connecting, setConnecting] = useState(false);
 
     const settings = () => { onLeave?.(); navigate('/settings#ai'); };
