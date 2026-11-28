@@ -115,7 +115,7 @@ function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; 
         return (
             <p className="inline-flex items-start gap-1.5 text-sm text-slate-500 dark:text-slate-400">
                 <Check className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                {what === 'card' ? t("Checked: a second AI, not shown this answer, gave the same one.") : t("Checked: the page opens.")}
+                {what === 'card' ? t("A second AI found the same answer.") : t("The page opens.")}
             </p>
         );
     }
@@ -124,7 +124,7 @@ function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; 
     if (check.unopened) {
         return (
             <p className="text-sm text-slate-500 dark:text-slate-400">
-                {t("Not opened yet: Save link opens the page first.")}
+                {t("Saving checks that the page opens.")}
             </p>
         );
     }
@@ -227,18 +227,19 @@ function CardPreview({ card, label, turnKey, index, check }: { card: CardProposa
                 />
                 {card.extra && <Markdown content={card.extra} className="text-sm leading-6 text-slate-500 dark:text-slate-400" />}
             </div>
-            {!outcome && (
+            {!outcome && (similar || inactive) && (
                 <div className="px-3 pb-2 space-y-1 text-sm text-slate-500 dark:text-slate-400">
-                    <CheckLine check={check} what="card" />
                     {similar && <p>{t("You already have a similar card: “{{front}}”", { front: similar })}</p>}
                     {inactive && <p>{t("This course is not active, so the card will not come up in your reviews.")}</p>}
                 </div>
             )}
+            {/* The check's result stands beside the button it unlocks; the
+                button itself says the card is not added yet. */}
             <div className="flex flex-wrap items-center gap-2 px-3 pb-3 empty:hidden">
-                {(!outcome || outcome.state === 'undone') && check?.verdict === 'disputed' ? null : !outcome || outcome.state === 'undone' ? (
+                {(!outcome || outcome.state === 'undone') && check?.verdict === 'disputed' ? (!outcome && <CheckLine check={check} what="card" />) : !outcome || outcome.state === 'undone' ? (
                     <>
                         <Button size="sm" variant="neutral" icon={<Layers className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={check === undefined} onClick={add}>{t("Add card")}</Button>
-                        {!outcome && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Nothing has changed yet.")}</span>}
+                        {!outcome && <CheckLine check={check} what="card" />}
                         {outcome?.state === 'undone' && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Removed")}</span>}
                     </>
                 ) : outcome.state === 'existed' ? (
@@ -419,11 +420,11 @@ function ApplyFoot({ outcome, busy, inPlace, canApply, onApply, onUndo, applyLab
     return (
         <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
             <Button size="sm" variant="neutral" icon={<Check className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={inPlace} onClick={onApply}>{applyLabel}</Button>
-            {/* A proposal and a done thing look alike from a distance: say
-                which this is until the button is pressed. */}
-            <span className="text-sm text-slate-500 dark:text-slate-400">
-                {outcome?.state === 'undone' ? t("Undone: it is back as it was.") : t("Nothing has changed yet.")}
-            </span>
+            {/* The heading ("Suggested change") and the button say nothing is
+                done yet; after an Undo the same button is back, so say why. */}
+            {outcome?.state === 'undone' && (
+                <span className="text-sm text-slate-500 dark:text-slate-400">{t("Undone: it is back as it was.")}</span>
+            )}
         </div>
     );
 }
@@ -793,10 +794,6 @@ function LinkPreview({ link, label, turnKey, index, check: previewed }: { link: 
                         </a>
                     )}
                 </p>
-                {/* The page is opened by the Save press, so that is when the
-                    line says "Opening the page…"; the preview's own look-up
-                    opens nothing and shows nothing while it runs. */}
-                {!outcome && <div className="pt-1 empty:hidden"><CheckLine check={busy ? undefined : (check ?? null)} what="link" /></div>}
                 {outcome?.state === 'saved' && opened && opened.verdict !== 'ok' && (
                     <div className="pt-1"><CheckLine check={opened} what="link" /></div>
                 )}
@@ -813,10 +810,14 @@ function LinkPreview({ link, label, turnKey, index, check: previewed }: { link: 
                     <span className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
                         <Check className="w-4 h-4" aria-hidden="true" />{t("Already saved on this topic")}
                     </span>
-                ) : refused ? null : (
+                ) : refused ? (!outcome && <CheckLine check={check} what="link" />) : (
                     <>
                         <Button size="sm" variant="neutral" icon={<Link2 className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={check === undefined} onClick={save}>{t("Save link")}</Button>
-                        {!outcome && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Nothing has changed yet.")}</span>}
+                        {/* Beside the button it unlocks, like a card's check. The
+                            page is opened by the Save press, so that is when the
+                            line says "Opening the page…"; the preview's own
+                            look-up opens nothing and shows nothing while it runs. */}
+                        {!outcome && <CheckLine check={busy ? undefined : (check ?? null)} what="link" />}
                         {outcome?.state === 'undone' && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Removed")}</span>}
                     </>
                 )}

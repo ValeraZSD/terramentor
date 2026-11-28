@@ -1,0 +1,197 @@
+#!/usr/bin/env node
+/**
+ * tools/offer-foot-gates.mjs — the foot under a card, a link or a course
+ * change the assistant offers says only what the button does not.
+ *
+ *   node tools/offer-foot-gates.mjs
+ *
+ * The previews live in src/components/AssistantProposals.tsx. Under each one
+ * sits a button (Add card, Save link, Apply) and, until it is pressed, what the
+ * check found. The button already says nothing was done yet, so no line says
+ * it again; the check's result stands beside the button it unlocks; after the
+ * press the foot says it worked and offers Undo.
+ *
+ * Mounts the real previews in jsdom; only `../api`, the store, i18n and the
+ * Markdown renderer are stubbed. No model, no network.
+ */
+import { createRequire } from 'node:module';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+const { JSDOM } = require('jsdom');
+
+let pass = 0, fail = 0;
+const check = (name, ok, detail = '') => {
+    ok ? pass++ : fail++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok || !detail ? '' : `  (${detail})`}`);
+};
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
+const { window } = dom;
+globalThis.window = window;
+globalThis.document = window.document;
+Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+for (const k of ['HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent', 'MutationObserver', 'SVGSVGElement', 'ResizeObserver', 'getComputedStyle']) {
+    if (window[k]) globalThis[k] = window[k];
+}
+if (!globalThis.ResizeObserver) globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const stubs = {
+    'react-i18next': `export const useTranslation = () => ({ t: (k, o) => o ? k.replace(/{{(\\w+)}}/g, (_, n) => String(o[n])) : k, i18n: { language: 'en' } });`,
+    'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s;
+        export const currentLocale = () => 'en'; export const LANGUAGES = [{ code: 'en', name: 'English' }]; export const DEFAULT_LANGUAGE = 'en';
+        export const languageLabel = (c) => c; export const isSupportedLanguage = () => true;`,
+    'store': `import { useSyncExternalStore } from 'react';
+        const g = globalThis;
+        g.__st = { state: {}, subs: new Set() };
+        g.__setState = (patch) => { g.__st.state = { ...g.__st.state, ...patch }; g.__st.subs.forEach(f => f()); };
+        export const useStore = (sel) => useSyncExternalStore(
+            (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
+            () => sel(g.__st.state));
+        useStore.getState = () => g.__st.state;`,
+    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+        export const newAttemptId = () => 'a1'; export const EVIDENCE_CHANGED = 'evidence'; export const SSE_STALE_MS = 50000; export const siteApi = {};`,
+    'markdown': `import { createElement } from 'react'; export default function Markdown({ content, className }) { return createElement('div', { className }, content); }`,
+};
+const stubPlugin = {
+    name: 'stubs',
+    setup(b) {
+        b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
+        b.onResolve({ filter: /^(\.\.\/)+store$/ }, () => ({ path: 'store', namespace: 'stub' }));
+        b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
+        b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
+        b.onResolve({ filter: /^\.\/Markdown$/ }, () => ({ path: 'markdown', namespace: 'stub' }));
+        b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: repo }));
+    },
+};
+const cacheDir = join(repo, 'node_modules', '.cache');
+mkdirSync(cacheDir, { recursive: true });
+const out = join(mkdtempSync(join(cacheDir, 'offer-foot-gates-')), 'bundle.cjs');
+await esbuild.build({
+    stdin: {
+        contents: `export { CardProposals, LinkProposals, ProjectChangeProposals } from './src/components/AssistantProposals.tsx';`,
+        resolveDir: repo, loader: 'tsx',
+    },
+    bundle: true, format: 'cjs', platform: 'node', outfile: out,
+    jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' },
+    packages: 'external',
+    define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
+    plugins: [stubPlugin], logLevel: 'silent',
+});
+const React = require('react');
+const { createRoot } = require('react-dom/client');
+const { CardProposals, LinkProposals, ProjectChangeProposals } = require(out);
+const h = React.createElement;
+const act = (fn) => React.act(fn);
+const wait = (ms) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
+
+globalThis.__setState({ addToast() { }, loadProjects: async () => { }, projects: [] });
+
+const TOPIC = { id: 11, title: 'Ordering in a café', projectId: 3, projectName: 'Dutch A1', kind: 'topic', status: 'in_progress', projectStatus: 'active' };
+const labels = { 11: TOPIC };
+const NOT_YET = /Nothing has changed yet/;
+let turn = 0;
+
+async function mount(el) {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(el));
+    await wait(30);
+    return { host, done: () => { act(() => root.unmount()); host.remove(); } };
+}
+const button = (host, label) => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === label);
+/** The element holding `label`'s button: the foot's row. */
+const rowOf = (host, label) => button(host, label)?.parentElement ?? null;
+
+/** A card preview whose check answers `verdict` (a Promise that never settles = still checking). */
+async function card(verdict) {
+    const calls = [];
+    globalThis.__api = {
+        getFlashcards: async () => [],
+        checkAssistantProposals: () => (verdict ? Promise.resolve({ cards: [verdict] }) : new Promise(() => { })),
+        addAssistantCard: async (b) => { calls.push(['add', b.nodeId]); return { id: 90, existed: false }; },
+        undoAssistantCard: async (id) => { calls.push(['undo', id]); return { kept: false }; },
+    };
+    const m = await mount(h(CardProposals, { cards: [{ nodeId: 11, front: 'Een koffie, alstublieft', back: 'A coffee, please' }], labels, turnKey: `t${++turn}` }));
+    return { ...m, calls };
+}
+
+console.log('--- a card the assistant offers ---');
+{
+    const m = await card(null);
+    const add = button(m.host, 'Add card');
+    check('while the check runs, Add card is there but held', !!add && add.disabled, add ? 'live' : 'no button');
+    check('...and the row beside it says it is checking', /Checking the answer…/.test(rowOf(m.host, 'Add card')?.textContent ?? ''), m.host.textContent);
+    check('...the preview names the topic and the course', /Ordering in a café/.test(m.host.textContent) && /Dutch A1/.test(m.host.textContent));
+    check('...and no line says nothing has changed yet', !NOT_YET.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+{
+    const m = await card({ verdict: 'ok' });
+    const row = rowOf(m.host, 'Add card');
+    check('a card the check agreed with: Add card is live', !!button(m.host, 'Add card') && !button(m.host, 'Add card').disabled);
+    check('...the check says, beside the button, that a second answer matched', /A second AI found the same answer\./.test(row?.textContent ?? ''), row?.textContent);
+    check('...in one short line, without the old wording', !/not shown this answer/.test(m.host.textContent) && !/^Checked:/m.test(m.host.textContent), m.host.textContent);
+    check('...and no line says nothing has changed yet', !NOT_YET.test(m.host.textContent), m.host.textContent);
+    await act(async () => { button(m.host, 'Add card').click(); });
+    await wait(20);
+    check('pressing Add card adds it through the card route, once', JSON.stringify(m.calls) === '[["add",11]]', JSON.stringify(m.calls));
+    check('...then says Added, offers Undo, and drops the check line', /Added/.test(m.host.textContent) && !!button(m.host, 'Undo') && !/second AI/.test(m.host.textContent), m.host.textContent);
+    await act(async () => { button(m.host, 'Undo').click(); });
+    await wait(20);
+    check('Undo removes it and offers Add card again, with Removed beside it',
+        m.calls.at(-1)?.[0] === 'undo' && !!button(m.host, 'Add card') && /Removed/.test(rowOf(m.host, 'Add card')?.textContent ?? '') && !/second AI/.test(m.host.textContent),
+        m.host.textContent);
+    m.done();
+}
+{
+    const m = await card({ verdict: 'disputed', reason: 'x', detail: { answer: 'A tea, please' } });
+    check('a card the check disputed has no Add card', !button(m.host, 'Add card'), m.host.textContent);
+    check('...and says why, naming the other answer', /Not offered: this answer looks wrong/.test(m.host.textContent) && /A tea, please/.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+{
+    const m = await card({ verdict: 'unchecked', reason: 'no second model is set up' });
+    const row = rowOf(m.host, 'Add card');
+    check('a card the check could not reach: Add card is live and the row says it was not checked',
+        !!button(m.host, 'Add card') && !button(m.host, 'Add card').disabled && /Not checked: no second model is set up\./.test(row?.textContent ?? ''), m.host.textContent);
+    m.done();
+}
+
+console.log('--- a link the assistant offers ---');
+{
+    globalThis.__api = { checkAssistantProposals: async () => ({ links: [{ verdict: 'ok', unopened: true }] }) };
+    const m = await mount(h(LinkProposals, { links: [{ projectId: 3, nodeId: 11, url: 'https://example.org/koffie', title: 'Koffie bestellen' }], labels, turnKey: `t${++turn}` }));
+    const save = button(m.host, 'Save link');
+    check('a link: Save link is live', !!save && !save.disabled, m.host.textContent);
+    check('...and no line says nothing has changed yet', !NOT_YET.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+
+console.log('--- a course change the assistant offers ---');
+{
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ name: 'Dutch', icon: 'book', color: '#3b82f6', status: 'active', description: '' }),
+        applyAssistantEdit: async () => ({ current: { name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: '' }, id: 5 }),
+        undoAssistantEdit: async () => ({ current: { name: 'Dutch', icon: 'book', color: '#3b82f6', status: 'active', description: '' }, kept: [] }),
+    };
+    const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { name: 'Dutch A1' }, refused: [] }], turnKey: `t${++turn}` }));
+    check('a rename: the button names it', !!button(m.host, 'Rename the course'), m.host.textContent);
+    check('...and no line says nothing has changed yet', !NOT_YET.test(m.host.textContent), m.host.textContent);
+    await act(async () => { button(m.host, 'Rename the course').click(); });
+    await wait(20);
+    check('applied: it says so and offers Undo', /Applied/.test(m.host.textContent) && !!button(m.host, 'Undo'), m.host.textContent);
+    await act(async () => { button(m.host, 'Undo').click(); });
+    await wait(20);
+    check('undone: it says it is back as it was, and offers the change again',
+        /Undone: it is back as it was\./.test(m.host.textContent) && !!button(m.host, 'Rename the course'), m.host.textContent);
+    m.done();
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
