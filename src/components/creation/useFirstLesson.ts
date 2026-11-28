@@ -40,6 +40,10 @@ export function useFirstLessonWritten(projectId: number | null, asking: boolean)
         return () => { mounted.current = false; window.clearTimeout(timer.current); };
     }, []);
 
+    // A new course or a writer move earns its own retry: a failure after the
+    // last move must not leave the foot on Go to Project for good.
+    useEffect(() => { retried.current = false; }, [projectId, signal]);
+
     useEffect(() => {
         if (projectId == null || !asking) return;
         if (busy.current) { again.current = true; return; }
