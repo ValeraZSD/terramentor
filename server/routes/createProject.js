@@ -466,6 +466,9 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
 
                     const wasCancelled =
                         userCancelled || error.name === 'AbortError';
+                    // Once per failure: an internal error is logged under a fresh ref
+                    // each time, and the course note and the screen must name the same one.
+                    const said = wasCancelled ? null : publicBody(error);
 
                     if (projectId) {
                         try {
@@ -481,7 +484,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
                                 projectId,
                                 wasCancelled
                                     ? 'AI creation was cancelled.'
-                                    : `AI creation failed: ${publicBody(error).error}`
+                                    : `AI creation failed: ${said.error}`
                             );
                         } catch (cleanupError) {
                             console.error('[Cleanup] Failed:', cleanupError);
@@ -495,7 +498,6 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
                         // record on the frame (screenFailure).
                         // A record that cannot be built must not cost the frame: without
                         // it the stream just ends, and the screen shows a dropped run.
-                        const said = publicBody(error);
                         let failure = null;
                         try { failure = screenFailure(mirrorTask.fail(error.message, error), error, said); } catch (err) {
                             // The frame goes out without a record; the screen shows `said` alone.
