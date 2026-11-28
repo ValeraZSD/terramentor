@@ -298,6 +298,19 @@ console.log('--- a topic rename the assistant offers ---');
     check('...with only the added word marked', [...(side(1)?.querySelectorAll('ins') ?? [])].map(e => e.textContent.replace(/^Added: /, '')).join('') === 'bestellen', side(1)?.innerHTML);
     m.done();
 }
+{
+    // Several changed words in a row are one highlight, not one per word with gaps.
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ title: 'Ordering in a café' }),
+    };
+    const m = await mount(h(TopicChangeProposals, { topics: [{ projectId: 3, nodeId: 11, title: 'Ordering coffee politely' }], labels, turnKey: `t${++turn}` }));
+    const side = (i) => m.host.querySelector(`[data-change-side="${i}"]`);
+    const runs = (i, tag) => [...(side(i)?.querySelectorAll(tag) ?? [])].map(e => e.textContent.replace(/^(Added|Removed): /, ''));
+    check('words changed side by side are one mark on each side',
+        JSON.stringify(runs(0, 'del')) === '["in a café"]' && JSON.stringify(runs(1, 'ins')) === '["coffee politely"]',
+        JSON.stringify([runs(0, 'del'), runs(1, 'ins')]));
+    m.done();
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 try { rmSync(dirname(out), { recursive: true, force: true }); } catch { /* Windows may hold the file a moment */ }

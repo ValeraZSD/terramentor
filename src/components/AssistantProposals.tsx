@@ -532,7 +532,16 @@ const FIELD_LABEL = new Map<string, string>([
 /** Two versions of a text as runs, the words the other side lacks marked on each. */
 function markedPair(before: string, after: string): [DiffRun[], DiffRun[]] {
     const d = diffWords(before, after);
-    const runs = (parts: WordPart[]): DiffRun[] => parts.map(p => ({ text: p.text, changed: p.mark }));
+    // Neighbouring marked parts join into one run, across a space the diff
+    // matched between them, so "in a café" is one highlight, not three with
+    // gaps between them.
+    const runs = (parts: WordPart[]): DiffRun[] => parts.reduce<DiffRun[]>((out, p, i) => {
+        const changed = p.mark || (/^\s+$/.test(p.text) && !!parts[i - 1]?.mark && !!parts[i + 1]?.mark);
+        const last = out[out.length - 1];
+        if (last && last.changed === changed) last.text += p.text;
+        else out.push({ text: p.text, changed });
+        return out;
+    }, []);
     return [runs(d.before), runs(d.after)];
 }
 
