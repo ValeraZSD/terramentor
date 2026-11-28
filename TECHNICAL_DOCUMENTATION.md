@@ -730,6 +730,15 @@ under its own title, and a page that does not exist is not saved. Verdicts are
 kept by content in `assistant_checks`, so a re-read pays nothing. Deletion, dates,
 a course's lesson language and closing a topic are deliberately not on the list.
 
+**Answers to tap** (`server/chatChoices.js`, `src/utils/assistantChoices.ts`). When
+its question has a few short answers, the assistant may end the message with a
+`choices` block of 2 to 4 lines (`CHOICES_GUIDE` in `server/ai.js`); it is an
+option, never a rule. Under the newest message only, each line is a button that
+sends the button's text, exactly as shown, as the learner's reply through the ordinary send path,
+leaving the composer's draft and files alone. A block that is not closed, out of
+limits, a second one, or shown inside another code block stays in the text as a
+list or as code. A press changes nothing but the conversation: it is only a reply.
+
 ### 6.3 Visuals
 
 The model emits fenced *specs*: `mermaid`, `vega-lite`, `plot`, `smiles`,
@@ -1127,7 +1136,7 @@ See [SECURITY.md](SECURITY.md) for the full threat model.
   `identifyRemoteAccess` (in `auth.js`) decides once per request, before the
   public auth routes, and leaves it on `req.remoteAccess`.
 - The database is **not encrypted at rest**, and one library is one person; several people each
-  get their own (`docs/HOSTING.md`).
+  get their own library.
 - **Search providers run no code.** Manifests are declarative; `validateUrlTemplate`
   is the entire attack surface, because its output lands in an `href`:
   https-only (which is what blocks `javascript:`), no embedded credentials, only
