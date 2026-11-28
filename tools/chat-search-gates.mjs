@@ -525,6 +525,36 @@ ok('a search with no index answers from the titles, never a 500', noIndex.status
 ok('and finds nothing it cannot read, without an error to the learner', noIndexBody.status === 200 && noIndexBody.rows.length === 0, shown(noIndexBody));
 ok('the reason goes to the server log, once, not on every search', errs.filter(e => /chat search/.test(e)).length === 1, errs.join(' | ').slice(0, 200));
 
+// A SQLite without FTS5 stops the setup in database.js at its first statement,
+// so the queue table is missing too, and a server started that way has never
+// prepared a statement. A fresh copy of the module, against that library.
+db.exec('DROP TABLE chat_search_stale');
+{
+    const errs2 = [];
+    console.error = (...a) => { errs2.push(a.join(' ')); };
+    let fresh = null;
+    let rows1 = null;
+    let rows2 = null;
+    let plain = null;
+    try {
+        fresh = await import('../server/chatSearch.js?no-fts5');
+        rows1 = fresh.searchConversations('quokka facts');
+        rows2 = fresh.searchConversations('quokka');
+        // The running server's own log line for the new reason is not counted.
+        const before = errs2.length;
+        plain = await find('quokka');
+        errs2.length = before;
+    } catch (e) {
+        errs2.push(`threw ${e.message}`);
+    } finally {
+        console.error = quietErr;
+    }
+    ok('with no FTS5 at all (no index, no queue), a fresh server answers from the titles',
+        rows1?.[0]?.title === 'Quokka facts' && rows1[0].match == null && rows2?.[0]?.title === 'Quokka facts', errs2.join(' | ').slice(0, 200));
+    ok('and logs the reason once', errs2.filter(e => /chat search/.test(e)).length === 1, errs2.join(' | ').slice(0, 200));
+    ok("the running server, its statements prepared before, answers from the titles too", plain?.status === 200 && plain.rows[0]?.title === 'Quokka facts', shown(plain));
+}
+
 server.close();
 stub.close();
 try { db.close(); } catch { /* closed */ }
