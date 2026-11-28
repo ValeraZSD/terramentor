@@ -28,7 +28,9 @@
 //                             GET /api/auth/status. Either way the answer is
 //                             final: a refused request is not let in by a
 //                             session, the API key or a connected device, on
-//                             the auth routes too. Synchronous; any other
+//                             the auth routes too (it pairs no device, sets no
+//                             first password, ends no sessions; signing out
+//                             stays open). Synchronous; any other
 //                             answer (false, a promise) is an error, so the
 //                             request fails rather than passing the hook by.
 //   setupCode()               the code that sets the first password from
@@ -39,7 +41,9 @@
 //   settingRefusal(spec, key) a keyed refusal (clientError.js `k`) for a write
 //                             through PUT /api/settings/:key, or null.
 //   serverControls            false: the update and desktop controls are not
-//                             offered (GET /api/updates `controls`).
+//                             offered (GET /api/updates `controls`). It hides
+//                             them only; refusing their writes is the
+//                             module's `requestGuard`.
 //   modelChain(chain, job)    the connections a model call tries, in order
 //                             (aiJobs.js chainFor), returned as an array,
 //                             synchronously. It may change them or throw;
@@ -49,6 +53,9 @@
 //                             chain's route stamp, so it may be frozen.
 //   modelFetch(fetch, settings)  the fetch every OpenAI-shaped model request
 //                             goes through (aiWire.js wireFetch), wrapped.
+//                             The native Ollama client does not use it: a
+//                             module that must see every call refuses that
+//                             provider (modelChain or settingRefusal).
 //
 // A name that is not on this list, or a member of the wrong type, stops the
 // server from starting: a misspelt or mistyped hook would otherwise be a hook
@@ -56,8 +63,10 @@
 // on the folder the server was started from.
 //
 // What a module takes on: `authenticate` returning `{ signedIn: true }` stands
-// for the password everywhere the password counts (the settings only the owner
-// may change, connected devices, the API key, the update controls).
+// for the password where a signed-in password counts (the settings only the
+// owner may change, the connected-device list and the Tailscale switch, the API
+// key, the update controls). A code that connects a new device, and passing the
+// app on to the tailnet, still take this computer or the password typed again.
 // `trustProxy` decides which client address and scheme a relayed request has
 // (req.ip, req.secure): the sign-in throttle, the tailnet check behind
 // Tailscale sign-in, the cookie's Secure flag and the address offered to a

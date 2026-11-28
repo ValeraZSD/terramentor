@@ -266,7 +266,9 @@ export async function generatePaperExercise(nodeId, nodeTitle, { signal } = {}) 
             }
             return audit.available ? exercise : markUnverified(exercise, audit.reason);
         } catch (err) {
-            if (err?.name === 'AbortError') throw err;
+            // A final refusal (aiJobs.js fallsOver) says nothing about the
+            // topic: the caller must not record it as an exercise that failed.
+            if (err?.name === 'AbortError' || err?.final === true) throw err;
         }
     }
     return null;

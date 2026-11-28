@@ -504,9 +504,14 @@ with it, and a copy built from this repository loads none.
   module may provide.
 - **What a hook can change** is what the person running the server could change by editing the
   code: who is signed in, which settings the page may write, which model a call uses and the
-  requests sent to it. A request its `authenticate` hook signs in counts as holding the password
-  everywhere the password counts: the network settings, connected devices, the API key (read,
-  regenerate, delete) and update controls only the owner may change. Its `trustProxy` value decides
+  OpenAI-shaped requests sent to it (the native Ollama client does not go through the hook). It
+  may hide the update and desktop controls; refusing their writes is its request guard's job. A
+  request its `authenticate` hook signs in counts as holding the password
+  wherever the password's own session counts: the network settings, the connected-device list and the
+  Tailscale switch, the API key (read, regenerate, delete) and update controls only the owner may
+  change. A code that connects a new device, and passing the app on to the tailnet, still take this
+  computer or the password typed again. A request it refuses is refused on the sign-in routes too:
+  it pairs no device, sets no first password and ends no sessions. Its `trustProxy` value decides
   which client address and scheme the server reads from a relayed request: the address the sign-in
   throttle counts, the tailnet check behind Tailscale sign-in, the session cookie's Secure flag and
   the address offered to a phone. A request that carries a forwarded header never counts as this
