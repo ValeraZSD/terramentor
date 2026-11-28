@@ -562,21 +562,50 @@ for (const status of [403, 422]) {
         : inner(url, init));
     const { code, out } = await run({ MERGE_ROBOT: 'on' }, fake);
     const puts = fake.calls.filter((c) => c.method === 'PUT').map((c) => c.path);
-    const dispatches = fake.calls.filter((c) => c.method === 'POST' && /dispatches$/.test(c.path));
+    const rereads = fake.calls.filter((c) => c.method === 'GET' && c.path === '/repos/ValeraZSD/terramentor/pulls/367');
     check('live: a 502 (HTML body) ends the merging with a warning, no second merge tried, run ends 0',
         code === 0 && /No clear answer merging #367: GitHub PUT .*: 502/.test(out) && /::warning::/.test(out)
         && puts.join() === '/repos/ValeraZSD/terramentor/pulls/367/merge', `${puts.join()} | ${out}`);
-    check('live: and Gates is dispatched on main once, in case that merge went through',
-        dispatches.length === 1 && dispatches[0].body.ref === 'main', JSON.stringify(dispatches));
+    check('live: then asks GitHub, and dispatches nothing for a pull request it says is not merged',
+        rereads.length === 3 && /#367 is not merged/.test(out) && !fake.calls.some((c) => /dispatches$/.test(c.path)), `${rereads.length} | ${out}`);
 }
-for (const status of [401, 429]) {
+{
+    // The 502 hid a merge that went through: it is reported and tested like any other.
+    const fake = fakeGitHub([greenBook(), greenBook(9367)]);
+    const inner = fake.fetch;
+    let putDone = false;
+    fake.fetch = async (url, init) => {
+        if (init.method === 'PUT' && /\/pulls\/367\/merge$/.test(url)) {
+            fake.calls.push({ method: 'PUT', path: url.slice(API.length) });
+            putDone = true;
+            return { ok: false, status: 502, text: async () => '<html>Bad gateway</html>' };
+        }
+        const res = await inner(url, init);
+        if (putDone && init.method === 'GET' && /\/pulls\/367$/.test(url)) {
+            const body = JSON.parse(await res.text());
+            return { ok: true, status: 200, text: async () => JSON.stringify({ ...body, merged: true, merge_commit_sha: MERGED_SHA }) };
+        }
+        return res;
+    };
+    const { code, out } = await run({ MERGE_ROBOT: 'on' }, fake);
+    const dispatches = fake.calls.filter((c) => c.method === 'POST' && /dispatches$/.test(c.path));
+    const puts = fake.calls.filter((c) => c.method === 'PUT');
+    check('live: a 502 on a merge GitHub then confirms is reported as merged, Gates dispatched once',
+        code === 0 && new RegExp(`Merged #367 as ${MERGED_SHA}`).test(out) && puts.length === 1
+        && dispatches.length === 1 && dispatches[0].body.ref === 'main', `${dispatches.length} | ${out}`);
+}
+for (const [status, message, exit] of [[401, 'Bad credentials', 1], [429, 'Too many requests', 0], [403, 'API rate limit exceeded', 0], [403, 'Resource not accessible by integration', 0]]) {
     // These refuse the robot, not the pull request: trying the next one would get the same.
-    const fake = fakeGitHub([greenBook(), greenBook(9367)], { mergeStatus: (p) => (/\/pulls\/367\/merge$/.test(p) ? status : 200) });
+    const fake = fakeGitHub([greenBook(), greenBook(9367)]);
+    const inner = fake.fetch;
+    fake.fetch = async (url, init) => (init.method === 'PUT' && /\/pulls\/367\/merge$/.test(url)
+        ? (fake.calls.push({ method: 'PUT', path: url.slice(API.length) }), { ok: false, status, text: async () => JSON.stringify({ message }) })
+        : inner(url, init));
     const { code, out } = await run({ MERGE_ROBOT: 'on' }, fake);
     const puts = fake.calls.filter((c) => c.method === 'PUT').map((c) => c.path);
-    check(`live: a ${status} stops the merging with a warning and dispatches nothing`,
-        code === 0 && /GitHub refused the robot/.test(out) && /::warning::merging stopped/.test(out)
-        && puts.join() === '/repos/ValeraZSD/terramentor/pulls/367/merge' && !fake.calls.some((c) => /dispatches$/.test(c.path)), `${puts.join()} | ${out}`);
+    check(`live: a ${status} "${message}" stops the merging, dispatches nothing, run ends ${exit}`,
+        code === exit && /GitHub refused the robot/.test(out) && /::(warning|error)::merging stopped/.test(out)
+        && puts.join() === '/repos/ValeraZSD/terramentor/pulls/367/merge' && !fake.calls.some((c) => /dispatches$/.test(c.path)), `${code} ${puts.join()} | ${out}`);
 }
 {
     const api = makeApi({ token: 't', readOnly: true, fetch: async () => ({ ok: false, status: 502, text: async () => '<html>Bad gateway</html>' }) });

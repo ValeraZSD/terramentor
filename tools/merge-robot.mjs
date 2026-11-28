@@ -141,6 +141,8 @@ export function makeApi({ token, fetch = globalThis.fetch, readOnly = true, base
                 ...(body ? { 'content-type': 'application/json' } : {}),
             },
             body: body ? JSON.stringify(body) : undefined,
+            // A hung call ends as an error with no status, well inside the job's 10 minutes.
+            signal: AbortSignal.timeout(60_000),
         });
         const text = await res.text();
         // A proxy's 502 page is HTML: the status decides, the body is only read for its message.
@@ -601,6 +603,7 @@ async function judgeAndMerge(args, env, cfg, say, out, fetchImpl) {
 
     for (const v of verdicts) say(render(v));
 
+    let failed = false;
     if (live) {
         for (const v of verdicts.filter((x) => x.addLabels?.length || x.removeLabels?.length)) {
             try {
@@ -631,11 +634,13 @@ async function judgeAndMerge(args, env, cfg, say, out, fetchImpl) {
                 merged = { first, fresh, res: await merge(api, fresh) };
                 break;
             } catch (e) {
-                // 401 and 429 refuse the robot itself, not this pull request: every other
-                // candidate would get the same, so the run stops trying.
-                if (e.status === 401 || e.status === 429) {
+                // A refusal of the robot itself, not of this pull request: a bad token (401), a
+                // rate limit (429, or 403 saying so) or a missing permission. Every other
+                // candidate would get the same, so the run stops trying; a bad token fails it.
+                if (e.status === 401 || e.status === 429 || (e.status === 403 && /rate limit|not accessible by integration/i.test(e.message))) {
                     say(`\nGitHub refused the robot (${e.message}); nothing more is tried in this run.`);
-                    out(`::warning::merging stopped: ${e.message}`);
+                    out(`::${e.status === 401 ? 'error' : 'warning'}::merging stopped: ${e.message}`);
+                    if (e.status === 401) failed = true;
                     break;
                 }
                 // Any other 4xx is a refusal of this one pull request (405 not mergeable, 409 the
@@ -653,8 +658,20 @@ async function judgeAndMerge(args, env, cfg, say, out, fetchImpl) {
                 break;
             }
         }
-        // A merge that may have gone through gets its Gates run too: a dispatch on an unchanged main costs one run.
-        if (unclear) await dispatchGates(api, repo, cfg, unclear.pull.base.ref, say, out);
+        // After an unclear answer GitHub is asked whether it merged. Only a merge it confirms is
+        // treated as one; dispatching on a guess would start Gates on every run while a pull
+        // request keeps failing, since each Gates run wakes the robot again.
+        if (unclear) {
+            try {
+                const now = await api.get(`/repos/${repo}/pulls/${unclear.pull.number}`);
+                if (now?.merged && now.merge_commit_sha) {
+                    const first = verdicts.find((v) => v.number === unclear.pull.number);
+                    merged = { first, fresh: unclear, res: { sha: now.merge_commit_sha } };
+                } else say(`#${unclear.pull.number} is not merged; the next run looks again.`);
+            } catch (e) {
+                out(`::warning::could not read #${unclear.pull.number} after the unclear answer: ${e.message}`);
+            }
+        }
         if (merged) {
             const { first, fresh, res } = merged;
             say(`\nMerged #${first.number} as ${res.sha}.`);
@@ -677,7 +694,7 @@ async function judgeAndMerge(args, env, cfg, say, out, fetchImpl) {
             say(`Would label #${v.number}: ${[...v.addLabels.map((l) => `+${l}`), ...v.removeLabels.map((l) => `-${l}`)].join(' ')}`);
         }
     }
-    return 0;
+    return failed ? 1 : 0;
 }
 
 if (process.argv[1] && process.argv[1].replace(/\\/g, '/').endsWith('/merge-robot.mjs')) {
