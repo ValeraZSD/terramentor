@@ -679,6 +679,20 @@ if (InlineQuestion) {
         text(m2.host).includes('Not quite') && text(m2.host).includes(KEY) && text(m2.host).includes(EXPLAIN) && !button(m2.host, 'Check again'), text(m2.host).slice(0, 400));
     await m2.unmount();
 
+    // Wrong again with no explanation of its own, on a question that carries
+    // none either (gradeAnswer falls back to the question's): the first try's
+    // explanation was about the first answer, so it is not shown under the second.
+    globalThis.__api = { checkAnswer: firstMiss };
+    const m2c = await mount(h(Card, { question: { ...formQ, explanation: '' } }));
+    await answerFirst(m2c);
+    globalThis.__api = { checkAnswer: async (...a) => { sent.push(a); return { correct: false, formMiss: true, hint: 'again', explanation: '' }; } };
+    await typeInto(field(m2c.host), 'Ik heb naar huis geloopt.');
+    await act(async () => button(m2c.host, 'Check again')?.click());
+    await settle();
+    check('a different second answer with no explanation: the first answer\'s explanation is not shown under it',
+        text(m2c.host).includes('Not quite') && text(m2c.host).includes(KEY) && !text(m2c.host).includes(EXPLAIN), text(m2c.host).slice(0, 400));
+    await m2c.unmount();
+
     // The same answer sent again: the same verdict, no second call.
     globalThis.__api = { checkAnswer: firstMiss };
     const m2b = await mount(h(Card));

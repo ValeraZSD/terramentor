@@ -231,9 +231,11 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         {/* A first-try headline already says it was a slip: the note adds
                             only the spelling. "Right this time" does not, so it says both. */}
                         {final.correct && <SpellingNote question={question} answer={final.answer} headed={retry !== 'tried'} className="mt-1.5" />}
-                        {(final.explanation || result?.explanation) && (
+                        {/* The shown verdict's own explanation only: the first try's
+                            is about the first answer, not a different second one. */}
+                        {final.explanation && (
                             <p className="text-sm leading-6 text-slate-600 dark:text-slate-400 mt-1.5">
-                                <MathText content={final.explanation || result?.explanation || ''} />
+                                <MathText content={final.explanation} />
                             </p>
                         )}
                         {/* Marked wrong, the learner may know better than the key.
