@@ -40,6 +40,21 @@ Single file `terramentor.db`, WAL mode, `foreign_keys = ON`. Where it lives is d
 `server/` in a checkout.
 Schema and migrations live in `server/database.js`.
 
+A start copies the library (`VACUUM INTO <db>.pre-<label>.bak`) before it may change the schema:
+when the version changed, or when the migration code or the schema differs from what the last
+finished start recorded in `settings` (`schema_code`, a hash of `database.js` and the modules it
+imports; `schema_fingerprint`, a hash of `sqlite_master` without the sqlite-vec tables). Both are
+written with `app_version` after the last migration (`server/schemaGuard.js`). A same-version copy is
+named `pre-<version>-build-<code>` and only the newest is kept, beside the three newest copies taken
+before a new version. A copy that cannot be made stops the start before any migration, with a
+translated message naming the copy and the override `MIGRATE_WITHOUT_BACKUP=1`. A column that cannot
+be added for any reason other than "duplicate column", and a table rebuild or rename that fails, stop
+the start too, except inside the portable-uuid migrations, whose own blocks log the failure and roll
+back. Each schema step that runs (a
+column added, a table rebuilt or renamed) is written to `schema_ledger` with the version that ran it;
+a library from before the ledger lists only the steps run since. `tools/schema-backup-gates.mjs` boots
+each case on a scratch library.
+
 Credentials are not in it. Provider keys, a ChatGPT sign-in's tokens, the password hash and session
 secret, the bearer key and the search engines' keys are in `terramentor.secrets.json` beside it
 (`SECRETS_PATH` moves it), read and written only by `server/secrets.js`. The library keeps the half
@@ -73,7 +88,7 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 | `quizzes`, `quiz_attempts` | Saved assessments and results. |
 | `question_log` | One row per question asked, behind the feed and the mastery check: never-asked first, then least recently asked. |
 | `answer_attempts` | One row per submitted answer set, keyed `(surface, attempt_id)`: the client makes one id per presentation and resends it on a retry, so a replay gets the stored outcome and writes nothing (`recordOnce`, `server/mastery.js`). |
-| `flashcards` | FSRS-7 state (`stability`, `stability_fast`, `fsrs_difficulty`, `state`, `lapses`, `learning_steps`; a NULL `stability_fast` beside a `stability` marks a card last scheduled by FSRS-6, seeded on read), kept in step with the live `next_review` (the due date), `last_interval` and `difficulty` (the 0–5 "higher = harder" value the UI shows); `ease_factor` is the SM-2 history a pre-FSRS card is migrated from. Card content beyond front/back: `extra`, `extra_front`, `media` (files in `media_files`), `generated_by`. |
+| `flashcards` | FSRS-7 state (`stability`, `stability_fast`, `fsrs_difficulty`, `state`, `lapses`, `learning_steps`; a NULL `stability_fast` beside a `stability` marks a card last scheduled by FSRS-6, seeded on read), kept in step with the live `next_review` (the due date), `last_interval` and `difficulty` (the 0–5 "higher = harder" value the UI shows); `ease_factor` is the SM-2 history a pre-FSRS card is migrated from. Card content beyond front/back: `extra`, `extra_front`, `media` (files in `media_files`), `generated_by`, `say` (speech marks: per line, the words a voice reads aloud, their language and how many voices; JSON, NULL = the rules decide, `server/speechMarks.js`). |
 | `review_log` | One row per review: rating, elapsed/scheduled days, state before, stability and difficulty before and after, `source` (`app` or `anki`), Anki's revlog id. Written by the flashcard update endpoint, removed on undo, imported with a deck. Input to `server/fsrsOptimizer.js`. |
 | `node_mastery`, `mastery_evidence` | BKT state and the evidence behind it, plus transfer provenance. |
 | `mastery_claims` | An outside agent's claim that the learner answered its question on a topic right or wrong (`source` `mcp`, `server/claims.js`). Kept apart from `mastery_evidence`, so nothing that reads evidence counts a claim: a right claim moves nothing, a wrong one may lower `mastery_score` once per `evidence_mark` (the newest `mastery_evidence` id on the topic when it arrived, so it lowers again only after the app records an answer of its own there, or after a rebuild from the app's own evidence has undone the lowering) and never below a seed that still stands; the gate keeps each lowering in its own estimate (§4.2) even after a rebuild. While nothing of the app's own has moved a lowered estimate, fading recall judges the topic on its score from before the claims (`server/fading.js`, §4.3). `mastery_before`/`mastery_after` say what it did. |
@@ -730,6 +745,15 @@ under its own title, and a page that does not exist is not saved. Verdicts are
 kept by content in `assistant_checks`, so a re-read pays nothing. Deletion, dates,
 a course's lesson language and closing a topic are deliberately not on the list.
 
+**Answers to tap** (`server/chatChoices.js`, `src/utils/assistantChoices.ts`). When
+its question has a few short answers, the assistant may end the message with a
+`choices` block of 2 to 4 lines (`CHOICES_GUIDE` in `server/ai.js`); it is an
+option, never a rule. Under the newest message only, each line is a button that
+sends the button's text, exactly as shown, as the learner's reply through the ordinary send path,
+leaving the composer's draft and files alone. A block that is not closed, out of
+limits, a second one, or shown inside another code block stays in the text as a
+list or as code. A press changes nothing but the conversation: it is only a reply.
+
 ### 6.3 Visuals
 
 The model emits fenced *specs*: `mermaid`, `vega-lite`, `plot`, `smiles`,
@@ -1143,7 +1167,7 @@ calls. `npm test` discovers them by filename, so this list cannot go stale.
 ```bash
 npm test                       # every guard suite
 npm run test:quick             # the same, without the jsdom harnesses and the browser suites
-npm run check                  # frontend types
+npm run check                  # types: the frontend, then tsconfig.server.json's modules
 node --check server/app.js     # and each server file you touched
 npm run i18n:audit             # translation coverage, report only
 

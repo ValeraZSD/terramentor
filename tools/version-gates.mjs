@@ -44,6 +44,7 @@ import { join, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { serverFiles, readServer } from './lib/serverSource.mjs';
 
 const require = createRequire(import.meta.url);
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -81,7 +82,7 @@ const git = (...args) => spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8
 const B = new URL('../server/', import.meta.url).href;
 const {
     compareVersions, updateStatus, repoSlug, updateCommand, deployment,
-    fetchLatestRelease, readGitCommit, appVersion, REPO_URL,
+    fetchLatestRelease, readGitCommit, appVersion, REPO_URL, userAgent, releaseNote, plainLine, NOTES_ITEMS,
 } = await import(B + 'version.js');
 
 // ---------------------------------------------------------------------------
@@ -274,6 +275,24 @@ ok('a User-Agent is sent (GitHub rejects requests without one)',
 check('the request carries no body', seenInit?.body, undefined);
 check('the request sends exactly two headers and no identifiers',
     Object.keys(seenInit?.headers || {}).sort(), ['Accept', 'User-Agent']);
+
+// Every request the server makes in its own name says which version it is,
+// from one helper: a version number typed into a header stays behind when the
+// app moves on.
+{
+    const pkgVersion = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).version;
+    check('userAgent() names the app and the version package.json declares',
+        typeof userAgent === 'function' ? userAgent() : 'no userAgent export', `Terramentor/${pkgVersion}`);
+    check('userAgent(detail) puts the detail in brackets after it',
+        typeof userAgent === 'function' ? userAgent('educational tool') : 'no userAgent export', `Terramentor/${pkgVersion} (educational tool)`);
+    const typed = [];
+    for (const rel of serverFiles()) {
+        readServer(rel).split('\n').forEach((line, i) => {
+            if (/['"`][^'"`]*Terramentor\/\d/.test(line)) typed.push(`server/${rel}:${i + 1}`);
+        });
+    }
+    ok('no server module types a version into its User-Agent', typed.length === 0, typed.join(', '));
+}
 
 let seenUrl = null;
 await stub(async (url) => { seenUrl = url; return { status: 404, ok: false, json: async () => ({}) }; });
@@ -486,7 +505,7 @@ if (changelog) {
 // sentence, never a blank release body.
 // LF whatever the checkout: a Windows clone has CRLF, and `.` stops at the `\r`.
 const workflow = readFileSync(join(repoRoot, '.github', 'workflows', 'release.yml'), 'utf8').replace(/\r\n/g, '\n');
-const { changelogSection, releaseBody } = await import('./lib/releaseChannel.mjs');
+const { changelogSection, highlightsOf, releaseBody } = await import('./lib/releaseChannel.mjs');
 ok('the release workflow writes its notes with tools/release.mjs', /tools\/release\.mjs notes/.test(workflow));
 if (changelog) {
     const notes = changelogSection(changelog, pkgVersion);
@@ -499,6 +518,17 @@ check('the heading is matched literally: dots are not wildcards',
     changelogSection('## [1x0x0] - 2026-01-01\n\nwrong\n', '1.0.0'), '');
 check('…and brackets are not a character class',
     changelogSection('## [1.0.0] - 2026-01-01\r\n\r\nright\r\n\r\n## Before 1.0\r\n\r\nolder\r\n', '1.0.0'), 'right');
+check('a highlights list keeps the blank line that ends it, so the line after it is not folded into the last item',
+    changelogSection('## [1.6.0] - 2026-11-25\r\n\r\n**Line.**\r\n\r\n- one\r\n- two\r\n\r\n\r\nAll of it.\r\n\r\n## [1.5.0]\r\n', '1.6.0'),
+    '**Line.**\n\n- one\n- two\n\nAll of it.');
+check('the highlights are the list under the bold headline, and stop at the blank line',
+    JSON.stringify(highlightsOf('**Line.**\n\n- one\n- two\n\nAll of it.\n\n- not one')), '["one","two"]');
+check('…and there are none when the headline is not first, or not alone on its line',
+    [highlightsOf('**Highlights**\n\n- one\n\n**Line.** All of it.'), highlightsOf('**Line.** All of it.\n\n- one\n\nMore.'),
+        highlightsOf('Intro.\n\n**Line.**\n\n- one\n\nMore.')].every((h) => h === null), true);
+check('…nor when the list runs straight into the line, or nothing follows it',
+    [highlightsOf('**Line.**\n\n- one\nAll of it.'), highlightsOf('**Line.**\n\n- one'), highlightsOf('**Line.**\n\n- one\n\n')]
+        .every((h) => h === null), true);
 ok('a missing changelog section becomes a sentence, not an empty release body',
     releaseBody({ channel: 'stable', version: '9.9.9', repo: 'o/r', changelog: '## [1.0.0]\n\nx\n', nightlyText: '' })
         .startsWith('No changelog entry for 9.9.9.'));
@@ -531,6 +561,28 @@ if (changelog) {
         if (compareVersions(documented[i - 1], documented[i]) <= 0) ordered = false;
     }
     check('changelog versions run newest first', ordered, true);
+
+    // From 1.6.0 on, a release's notes open with a short list of highlights
+    // under the headline (CONTRIBUTING.md, "Releasing"). The one long line
+    // names everything, and a reader skimming the release page, person or
+    // search assistant, stops before the feature it came for.
+    for (const v of documented.filter((d) => compareVersions(d, '1.6.0') >= 0)) {
+        const section = changelogSection(changelog, v);
+        const items = highlightsOf(section);
+        // At most what the app lists before "N more": every highlight is shown.
+        ok(`CHANGELOG.md ${v} opens with its headline, then 3 to ${NOTES_ITEMS} highlights`, items && items.length >= 3 && items.length <= NOTES_ITEMS,
+            items ? `${items.length} found` : 'not a bold headline alone, a blank line, the "- " list, a blank line and the rest');
+        const long = (items || []).filter((h) => h.length > 140);
+        ok(`CHANGELOG.md ${v}: each highlight is one short line (140 characters at most)`, long.length === 0,
+            long.map((h) => `${h.length}: ${h.slice(0, 60)}…`).join('; '));
+        // What an installed app shows for this release, read from the body the
+        // release would publish.
+        const body = releaseBody({ channel: 'stable', version: v, repo: 'o/r', changelog, nightlyText: '' });
+        const note = releaseNote({ tag_name: `v${v}`, body, prerelease: false }, { cap: Infinity });
+        // The app shows text, not markdown: a link or code in a highlight reads as its words.
+        check(`the app titles ${v} with its headline and lists its highlights`, JSON.stringify([note.title, note.items]),
+            JSON.stringify([plainLine(section.split('\n')[0]).replace(/[.:]$/, ''), (items || []).map(plainLine)]));
+    }
 }
 
 // ---------------------------------------------------------------------------

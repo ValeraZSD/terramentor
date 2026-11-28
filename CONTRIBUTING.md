@@ -129,7 +129,7 @@ line, a file or a folder; a `.env` or `.certs` there is never copied.
 
 ```bash
 npm test                            # every guard suite; prints the live per-suite counts
-npm run check                       # frontend types (tsc --noEmit)
+npm run check                       # types: the frontend, then the listed server modules
 node --check server/app.js          # and each server file you touched
 node -e "import('./server/app.js').then(() => process.exit(0))"   # the server links
 npm run build                       # the app builds
@@ -160,7 +160,8 @@ whole when it ends, a failing one's under its `FAIL` line, and the run ends with
 suites. A suite that runs past its time limit is stopped together with every process it started.
 CI splits the suites over several runners per platform with `--shard`: `axe` (axe-gates alone),
 `browser` (the other browser suites) and `rest`; `npm test -- --shard rest --list` prints what
-one shard runs.
+one shard runs. `npm test -- security dns-pinning` runs only `tools/security-gates.mjs` and
+`tools/dns-pinning-gates.mjs`; a name that matches no suite is refused.
 A suite therefore must not take a fixed port, a fixed temp folder or a fixed file in the repo
 that another suite also uses: take a free port (`listen(0)`) and an `mkdtemp` folder.
 
@@ -202,6 +203,16 @@ reader** workflow on a Windows runner ([docs/ACCESSIBILITY.md](docs/ACCESSIBILIT
 
 The `tools/*-gates.mjs` scripts are the safety net; if you add a subtle invariant, add a check
 to one of them. A new `*-gates.mjs` file is picked up by `npm test` automatically.
+
+### Type-checked server modules
+
+The server is plain JavaScript, and `node --check` only parses it. Some of its modules are also
+type-checked: `tsconfig.server.json` lists them under `files`, and `npm run check` runs
+`tsc -p tsconfig.server.json` after the frontend's check. To add a module, add its path to that
+list and run `npm run check`. Where TypeScript cannot work out a type, write a JSDoc
+annotation (`/** @param {string} key */`, `/** @type {Map<string, number>} */`); the file stays
+`.js`. Every server module a listed file imports is checked too, so start with modules that
+import little beyond `node:` built-ins and modules already on the list.
 
 ### Pictures in the docs
 
@@ -303,9 +314,14 @@ To cut a stable release:
 1. Pick the number by one rule: if the release adds a capability or migrates the database it
    is a **minor**, and if it is fixes only it is a **patch**. Nothing derives this for you, so
    the argument to have is about the database, not about the digit.
-2. Add the `CHANGELOG.md` section by hand: the heading, then **one line**: a bold headline and
-   a sentence. If the release migrates the database, end that line with **Database:** and say
-   whether the change can be undone. That is what tells someone whether it is safe to update.
+2. Add the `CHANGELOG.md` section by hand: the heading, then the bold headline, one sentence on
+   a line of its own, then three to eight `- ` highlights, each one short line (140 characters
+   at most) naming a change someone deciding whether to try the release would look for, then
+   **one line** naming everything else. If the release migrates the database, end that line
+   with **Database:** and say whether the change can be undone. That is what tells someone
+   whether it is safe to update. The headline comes first because an installed app titles the
+   release with the first bold text of its notes. `tools/version-gates.mjs` fails a section
+   from 1.6.0 on that is not shaped so.
 3. Bump `version` in `package.json` to match, in the same pull request as the changelog line.
    CI **fails a release that disagrees with it**, because an app that reports one version while
    the update check compares another leaves every install believing it is permanently out of
