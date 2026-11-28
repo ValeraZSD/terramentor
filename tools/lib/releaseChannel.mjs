@@ -358,7 +358,7 @@ export function gatesPassed({ sha, checkRuns = [], runsBySuite = {}, names = GAT
             const run = runsBySuite[c.check_suite?.id];
             return !!run && TESTS_THE_COMMIT.has(run.event) && run.path === GATES_WORKFLOW && run.head_sha === sha;
         });
-        if (!ours.length) return { passed: false, reason: `Gates has no "${name}" check from a push of ${sha.slice(0, 7)}.` };
+        if (!ours.length) return { passed: false, reason: `Gates has no "${name}" check from a push or dispatch of ${sha.slice(0, 7)}.` };
         const newest = ours.reduce((a, b) => (b.id > a.id ? b : a));
         const untraced = named.find((c) => c.id > newest.id && !runsBySuite[c.check_suite?.id]);
         if (untraced) {
@@ -367,7 +367,7 @@ export function gatesPassed({ sha, checkRuns = [], runsBySuite = {}, names = GAT
         if (newest.status !== 'completed') return { passed: false, reason: `Gates' "${name}" on ${sha.slice(0, 7)} is ${newest.status}, not finished.` };
         if (newest.conclusion !== 'success') return { passed: false, reason: `Gates' "${name}" on ${sha.slice(0, 7)} concluded ${newest.conclusion}.` };
     }
-    return { passed: true, reason: `Gates passed ${sha.slice(0, 7)} on its push: ${names.join(', ')}.` };
+    return { passed: true, reason: `Gates passed ${sha.slice(0, 7)} on its push or a dispatch: ${names.join(', ')}.` };
 }
 
 /**

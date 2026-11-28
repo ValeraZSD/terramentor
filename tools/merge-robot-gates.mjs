@@ -562,8 +562,20 @@ for (const status of [403, 422]) {
         : inner(url, init));
     const { code, out } = await run({ MERGE_ROBOT: 'on' }, fake);
     const puts = fake.calls.filter((c) => c.method === 'PUT').map((c) => c.path);
+    const dispatches = fake.calls.filter((c) => c.method === 'POST' && /dispatches$/.test(c.path));
     check('live: a 502 (HTML body) ends the merging with a warning, no second merge tried, run ends 0',
         code === 0 && /No clear answer merging #367: GitHub PUT .*: 502/.test(out) && /::warning::/.test(out)
+        && puts.join() === '/repos/ValeraZSD/terramentor/pulls/367/merge', `${puts.join()} | ${out}`);
+    check('live: and Gates is dispatched on main once, in case that merge went through',
+        dispatches.length === 1 && dispatches[0].body.ref === 'main', JSON.stringify(dispatches));
+}
+for (const status of [401, 429]) {
+    // These refuse the robot, not the pull request: trying the next one would get the same.
+    const fake = fakeGitHub([greenBook(), greenBook(9367)], { mergeStatus: (p) => (/\/pulls\/367\/merge$/.test(p) ? status : 200) });
+    const { code, out } = await run({ MERGE_ROBOT: 'on' }, fake);
+    const puts = fake.calls.filter((c) => c.method === 'PUT').map((c) => c.path);
+    check(`live: a ${status} stops the merging with a warning and dispatches nothing`,
+        code === 0 && /GitHub refused the robot/.test(out) && /::warning::merging stopped/.test(out)
         && puts.join() === '/repos/ValeraZSD/terramentor/pulls/367/merge' && !fake.calls.some((c) => /dispatches$/.test(c.path)), `${puts.join()} | ${out}`);
 }
 {
@@ -622,12 +634,15 @@ console.log('the workflows keep their trust claims');
     const wf = (name) => readFileSync(join(here, '..', '.github', 'workflows', name), 'utf8').replace(/\r\n/g, '\n');
     // Comment lines dropped: the claims are about what runs, not what the header says.
     const code = (text) => text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
-    // Every `run:` script, one-line or block, so `${{ }}` inside one can be found.
+    // Every `run:` script, one-line or block, read from the RAW text: a `#` line inside a block
+    // scalar is script, and GitHub still expands a `${{ }}` written there. A block ends at the
+    // first line not indented past the `run` key itself, so a sibling key after `- run: |` is
+    // not swept in.
     const runBlocks = (text) => {
         const out = [];
         const lines = text.split('\n');
         for (let i = 0; i < lines.length; i++) {
-            const m = lines[i].match(/^(\s*)(?:-\s+)?run:\s*(.*)$/);
+            const m = lines[i].match(/^(\s*(?:-\s+)?)run:\s*(.*)$/);
             if (!m) continue;
             if (!/^[|>]/.test(m[2])) { out.push(m[2]); continue; }
             const block = [];
@@ -636,21 +651,27 @@ console.log('the workflows keep their trust claims');
         }
         return out;
     };
-    const review = code(wf('ai-review.yml')), robot = code(wf('merge-robot.yml'));
+    const rawReview = wf('ai-review.yml'), rawRobot = wf('merge-robot.yml');
+    const review = code(rawReview), robot = code(rawRobot);
     check('ai-review runs on pull_request, never pull_request_target', /^\s+pull_request:/m.test(review) && !/pull_request_target/.test(review));
     check('ai-review skips forks and drafts', /head\.repo\.full_name == github\.repository/.test(review) && /draft == false/.test(review));
     check('ai-review runs the script copied out of the BASE commit', /git show "\$BASE_SHA:tools\/ai-review\.mjs" > "\$RUNNER_TEMP\/ai-review\.mjs"/.test(review)
         && /node "\$RUNNER_TEMP\/ai-review\.mjs"/.test(review) && !/node tools\/ai-review\.mjs/.test(review));
     check('ai-review installs nothing from the head', !/npm (ci|install)|npx /.test(review));
-    check('merge-robot checks out main', /ref: main\b/.test(robot));
-    for (const [name, text] of [['ai-review', review], ['merge-robot', robot]]) {
+    check('merge-robot checks out main', /^\s*ref: main\s*$/m.test(robot));
+    for (const [name, text, raw] of [['ai-review', review, rawReview], ['merge-robot', robot, rawRobot]]) {
         check(`${name} keeps no git credentials in the checkout`, /persist-credentials: false/.test(text));
-        const blocks = runBlocks(text);
+        const blocks = runBlocks(raw);
         check(`${name} has run steps to check`, blocks.length > 0);
         check(`${name} puts no \${{ }} expression inside a run script (values come in through env)`, blocks.every((b) => !/\$\{\{/.test(b)), blocks.join(' || '));
     }
     check('the run-script reader finds a ${{ }} it should refuse',
         runBlocks('    steps:\n      - run: |\n          echo ${{ github.event.pull_request.title }}\n').some((b) => /\$\{\{/.test(b)));
+    check('and one on a # line inside the script, which GitHub still expands',
+        runBlocks('    steps:\n      - run: |\n          # ${{ github.event.pull_request.title }}\n          echo hi\n').some((b) => /\$\{\{/.test(b)));
+    const sibling = runBlocks('    steps:\n      - run: |\n          echo hi\n        env:\n          T: ${{ github.token }}\n');
+    check('but not a sibling key after the script', sibling.length === 1 && !/\$\{\{/.test(sibling[0]), JSON.stringify(sibling));
+    check('and not a commented-out run step', runBlocks('      # - run: echo ${{ x }}\n').length === 0);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

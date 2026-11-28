@@ -85,9 +85,10 @@ export const CONFIG = {
     gateSuite: 'tools/*-gates.mjs',
     // The paths the review leaves out (.coderabbit.yaml `path_filters`; a gate holds the two
     // lists equal). Nothing reviewed a file there, so only the kinds below merge unattended:
-    // pictures a person passes with `visual-seen`, and the machine-translated locales.
+    // pictures a person passes with `visual-seen` (and the screenshot manifest that travels
+    // with them), and the machine-translated locales. An SVG is text: by hand.
     unreviewed: ['src/locales/{de,es,fr,it,ja,nl,pl,pt,ru,uk,zh}.json', 'package-lock.json', 'dist/**', 'public/icons/**', 'docs/screenshots/**'],
-    unreviewedOk: ['src/locales/*.json', 'public/icons/**/*.{png,ico,icns,webp}', 'docs/screenshots/**/*.{png,jpg,jpeg,gif,webp,mp4}'],
+    unreviewedOk: ['src/locales/*.json', 'public/icons/**/*.{png,ico,icns,webp}', 'docs/screenshots/**/*.{png,jpg,jpeg,gif,webp,mp4}', 'docs/screenshots/manifest.json'],
     advisoryCheck: (run) => /^coderabbit/i.test(run.app || '') || run.name.toLowerCase() === 'coderabbit',
     advisoryStatus: (context) => /^coderabbit/i.test(context),
     baseBranch: 'main',
@@ -537,11 +538,30 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
         return 0;
     }
 
-    // The summary is written however the run ends: a crash still shows what was judged.
+    // The summary is written however the run ends: a crash still shows what was judged, and why it stopped.
     try {
         return await judgeAndMerge(args, env, cfg, say, out, fetchImpl);
+    } catch (e) {
+        lines.push(`\nThe run stopped: ${e.message}`);
+        throw e;
     } finally {
-        if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+        // A summary that cannot be written never hides the run's own error.
+        try {
+            if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+        } catch (e) {
+            out(`::warning::could not write the job summary: ${e.message}`);
+        }
+    }
+}
+
+// A merge with the workflow's token starts no push run on main, so Gates is started by hand:
+// release verify then finds a run that tested the commit (tools/lib/releaseChannel.mjs).
+async function dispatchGates(api, repo, cfg, ref, say, out) {
+    try {
+        await api.post(`/repos/${repo}/actions/workflows/${cfg.gatesWorkflow}/dispatches`, { ref });
+        say(`Dispatched ${cfg.gatesWorkflow} on ${ref}.`);
+    } catch (e) {
+        out(`::warning::could not start ${cfg.gatesWorkflow} on ${ref}: ${e.message}`);
     }
 }
 
@@ -591,7 +611,7 @@ async function judgeAndMerge(args, env, cfg, say, out, fetchImpl) {
             }
         }
         // The oldest candidate GitHub accepts is merged; one it refuses does not hold up the rest.
-        let merged = null;
+        let merged = null, unclear = null;
         for (const first of verdicts.filter((v) => v.merge)) {
             // Judged again just before the merge: a label, draft or push in the meantime counts.
             let fresh, again;
@@ -611,9 +631,16 @@ async function judgeAndMerge(args, env, cfg, say, out, fetchImpl) {
                 merged = { first, fresh, res: await merge(api, fresh) };
                 break;
             } catch (e) {
-                // A 4xx is a refusal of this one pull request (405 not mergeable, 409 the head
-                // moved, 403 or 422 a rule GitHub enforces): the next candidate is tried, and the
-                // next run judges this one again.
+                // 401 and 429 refuse the robot itself, not this pull request: every other
+                // candidate would get the same, so the run stops trying.
+                if (e.status === 401 || e.status === 429) {
+                    say(`\nGitHub refused the robot (${e.message}); nothing more is tried in this run.`);
+                    out(`::warning::merging stopped: ${e.message}`);
+                    break;
+                }
+                // Any other 4xx is a refusal of this one pull request (405 not mergeable, 409 the
+                // head moved, 403 or 422 a rule GitHub enforces): the next candidate is tried, and
+                // the next run judges this one again.
                 if (e.status >= 400 && e.status < 500) {
                     say(`\nGitHub refused to merge #${first.number}: ${e.message}`);
                     continue;
@@ -622,9 +649,12 @@ async function judgeAndMerge(args, env, cfg, say, out, fetchImpl) {
                 // run would land on a main nobody tested: stop here, the next run looks again.
                 say(`\nNo clear answer merging #${first.number}: ${e.message}. Nothing more is merged in this run.`);
                 out(`::warning::merging #${first.number} got no clear answer: ${e.message}`);
+                unclear = fresh;
                 break;
             }
         }
+        // A merge that may have gone through gets its Gates run too: a dispatch on an unchanged main costs one run.
+        if (unclear) await dispatchGates(api, repo, cfg, unclear.pull.base.ref, say, out);
         if (merged) {
             const { first, fresh, res } = merged;
             say(`\nMerged #${first.number} as ${res.sha}.`);
@@ -638,12 +668,7 @@ async function judgeAndMerge(args, env, cfg, say, out, fetchImpl) {
             } catch (e) {
                 out(`::warning::could not read the squash commit: ${e.message}`);
             }
-            try {
-                await api.post(`/repos/${repo}/actions/workflows/${cfg.gatesWorkflow}/dispatches`, { ref: fresh.pull.base.ref });
-                say(`Dispatched ${cfg.gatesWorkflow} on ${fresh.pull.base.ref}.`);
-            } catch (e) {
-                out(`::warning::could not start ${cfg.gatesWorkflow} on ${fresh.pull.base.ref}: ${e.message}`);
-            }
+            await dispatchGates(api, repo, cfg, fresh.pull.base.ref, say, out);
         } else if (!verdicts.some((v) => v.merge)) say('\nNothing to merge.');
     } else {
         const next = verdicts.find((v) => v.merge);
