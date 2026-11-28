@@ -1768,6 +1768,8 @@ async function runBurst() {
         // its first topics then): the write failed on the missing node. The
         // writer is fine, so no backoff; every other course's work carries on.
         if (onTopic != null && !db.prepare('SELECT 1 FROM live_nodes WHERE id = ?').get(onTopic)) {
+            // Logged, so a real failure that met a deletion still shows.
+            console.warn(`[FeedGen] Topic ${onTopic} was deleted during its step: ${err?.message}`);
             requested.delete(onTopic);
             if (handle) handle.cancelled();
             ensureBuffer();
