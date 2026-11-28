@@ -620,10 +620,20 @@ section('the log reads like a page: the question goes up once, the answer never 
     // the reader's own press of "More below" (nextPage, its onClick only). A
     // new call, or any hand-set scrollTop/scrollTo/scrollIntoView, is a new
     // reason for the log to move on its own, and needs its own case here.
-    const calls = (drawerSrc.match(/scroll\.(?:anchor|toTop|toBottom|release|retarget|nextPage|ref\.current)\b/g) || []).sort();
+    // Focus that asks not to scroll (`focus({ preventScroll: true })`, after
+    // a tapped answer) moves nothing, so it is the one use of the log's
+    // element left out.
+    const calls = (drawerSrc.match(/scroll\.(?:anchor|toTop|toBottom|release|retarget|nextPage|ref\.current(?!\?\.focus\(\{ preventScroll: true \}\)))\b/g) || []).sort();
     check('only opening, the list, a new chat, a new question, a dropped one and the reader\'s press move the log',
         JSON.stringify(calls) === JSON.stringify(['scroll.anchor', 'scroll.nextPage', 'scroll.release', 'scroll.retarget', 'scroll.toBottom', 'scroll.toTop', 'scroll.toTop'])
         && !/\.scrollTop\s*=|\.scrollTo\(|\.scrollBy\(|\.scrollIntoView\(/.test(drawerSrc), calls.join(', '));
+    // The question sent here is followed only while it can still come back:
+    // one that left the list with no stored copy, or a conversation cleared
+    // for another, gives up its words, or the same words put back for another
+    // device's failed turn would move the view.
+    check('a question that left the list, or a cleared conversation, is no longer the one sent here',
+        /sentRef\.current = null;\s*placedRef\.current = null;\s*scroll\.release\(\);/.test(drawerSrc)
+        && /const resetView = \(\) => \{[^]{0,400}?sentRef\.current = null;[^]{0,400}?\n    \};/.test(drawerSrc));
     // A "was history loading?" flag missed: React renders the rows and the
     // flag's reset in one pass. What this panel put at the end has a
     // provisional (negative) id; a stored row never moves the view.
@@ -644,7 +654,7 @@ section('the log reads like a page: the question goes up once, the answer never 
         && /const userId = -Date\.now\(\);/.test(drawerSrc)
         && bubbles.length === 2 && userRows.length === 3, `bubbles ${bubbles.length}, user rows added ${userRows.length}`);
     check('a question swapped for its stored copy keeps the place; one taken off drops the room',
-        /const stored = storedCopyOf\(placed, messages\);\s*if \(stored\) \{[\s\S]{0,200}?scroll\.retarget\(stored\);\s*\} else \{[\s\S]{0,120}?scroll\.release\(\);/.test(drawerSrc)
+        /const stored = storedCopyOf\(placed, messages\);\s*if \(stored\) \{[\s\S]{0,200}?scroll\.retarget\(stored\);\s*\} else \{[\s\S]{0,300}?scroll\.release\(\);/.test(drawerSrc)
         && /after: storedBefore \}/.test(drawerSrc));
     // A question sent while the first open still reads the history: the
     // load's end re-ran "open at the newest message" and threw the question's

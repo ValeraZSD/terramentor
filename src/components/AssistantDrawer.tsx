@@ -751,6 +751,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             placedRef.current = { ...placed, id: stored };
             scroll.retarget(stored);
         } else {
+            // A question that left with no stored copy is no longer ours to
+            // follow: the same words put back for another device's failed turn
+            // must not move the view.
+            sentRef.current = null;
             placedRef.current = null;
             scroll.release();
         }
@@ -1335,6 +1339,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         setReasoningOpen({});
         userToggledReasoningRef.current.clear();
         splicedUserIdsRef.current.clear();
+        sentRef.current = null;
         setTurnError(null);
         setStoppedPartial(false);
         setShowList(false);
