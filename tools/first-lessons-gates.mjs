@@ -436,8 +436,9 @@ console.log('\n--- 5. deleting a course mid-lesson holds up no other course ---'
 {
     await until(() => !tasks.listTasks().some(t => t.kind === 'feed' && t.status === 'running'), 30000);
     // Deleting a course still being created is how a learner cancels it, and
-    // the writer is on its first topics then: the step in flight fails on the
-    // missing topic. That is no fault of the writer, so no backoff (15 s and
+    // the writer is on its first topics then. The course goes to Recently
+    // deleted, so the step in flight may still land on its topic, out of
+    // sight; either way it is no fault of the writer, so no backoff (15 s and
     // up) holds back the next course.
     const creation = tasks.registerExternal({ kind: 'create_project', label: 'Creating another course', cancel: () => { } });
     const mkCourse = (name, title, position) => {
@@ -457,7 +458,8 @@ console.log('\n--- 5. deleting a course mid-lesson holds up no other course ---'
     feedGen.requestNode(kept.n);
     ok("another course's topic is written straight after, not after a backoff", await until(() => taught(kept.n), 9000),
         JSON.stringify({ plan: planParts(kept.n), lessons: rowsOf(kept.n, 'lesson') }));
-    ok('...and nothing was written for the deleted topic', rowsOf(doomed.n, 'plan') === 0);
+    ok('...and the deleted topic stays deleted', !db.prepare('SELECT 1 FROM live_nodes WHERE id = ?').get(doomed.n)
+        && !db.prepare('SELECT 1 FROM live_projects WHERE id = ?').get(doomed.p));
     creation.finish();
 }
 
