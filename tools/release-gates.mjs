@@ -278,6 +278,8 @@ console.log('\n--- verify skips the suites only when Gates passed this very comm
     check('a green attempt re-run and now failing: the newest attempt counts, run the suites',
         verdict([...both, cr(3, windows, 10, 'completed', 'failure')]), false);
     check('green from a PULL REQUEST run (it tested a merge commit): run the suites', verdict(both, { 10: prRun }), false);
+    check('green from a run DISPATCHED on the commit (a robot merge): skip', verdict(both, { 10: { ...pushRun, event: 'workflow_dispatch' } }), true);
+    check('green from a scheduled run: run the suites', verdict(both, { 10: { ...pushRun, event: 'schedule' } }), false);
     check('green from another workflow with the same job names: run the suites',
         verdict(both, { 10: { ...pushRun, path: '.github/workflows/other.yml' } }), false);
     check('green from a run of another commit: run the suites', verdict(both, { 10: { ...pushRun, head_sha: 'b'.repeat(40) } }), false);

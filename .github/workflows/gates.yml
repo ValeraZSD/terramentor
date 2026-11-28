@@ -49,7 +49,8 @@ on:
   push:
     branches: [main, 'release/**']
   # A merge made with a workflow's own token (tools/merge-robot.mjs) pushes to
-  # main without starting this workflow; the robot dispatches it on main instead.
+  # main without starting this workflow; the robot dispatches it on main instead,
+  # and the release path counts that run like a push run of the same commit.
   workflow_dispatch:
 
 # A newer push to a pull request replaces the run of the older one. Runs on

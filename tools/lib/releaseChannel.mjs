@@ -331,6 +331,8 @@ export function draftProblems({ release, files, ref }) {
  *  runs the suite itself. */
 export const GATES_CHECKS = Object.freeze(['Node 24 on ubuntu-latest', 'Node 24 on windows-latest']);
 export const GATES_WORKFLOW = '.github/workflows/gates.yml';
+/** Run events whose checks test the commit itself, not a merge of it with a base. */
+const TESTS_THE_COMMIT = new Set(['push', 'workflow_dispatch']);
 
 /**
  * Whether the Gates workflow already passed the guard suite on exactly `sha`,
@@ -339,7 +341,9 @@ export const GATES_WORKFLOW = '.github/workflows/gates.yml';
  * `checkRuns` are the check runs GitHub holds for `sha`; `runsBySuite` maps a
  * check suite's id to the workflow run that made it. A check counts only when
  * GitHub Actions made it, in a run of the Gates workflow started by a PUSH of
- * that very commit. A pull request's run does not count: it tests a merge
+ * that very commit, or dispatched on it (the merge robot's merges start no push
+ * run, so it dispatches one on main; both kinds test the commit's own tree). A
+ * pull request's run does not count: it tests a merge
  * commit and reports on the head, so a check named here can be green on a
  * commit whose own tree was never tested. Each named check's newest run must
  * have finished with success; one still running, failed, cancelled or missing
@@ -352,7 +356,7 @@ export function gatesPassed({ sha, checkRuns = [], runsBySuite = {}, names = GAT
         const named = checkRuns.filter((c) => c?.name === name && c.head_sha === sha && c.app?.slug === 'github-actions');
         const ours = named.filter((c) => {
             const run = runsBySuite[c.check_suite?.id];
-            return !!run && run.event === 'push' && run.path === GATES_WORKFLOW && run.head_sha === sha;
+            return !!run && TESTS_THE_COMMIT.has(run.event) && run.path === GATES_WORKFLOW && run.head_sha === sha;
         });
         if (!ours.length) return { passed: false, reason: `Gates has no "${name}" check from a push of ${sha.slice(0, 7)}.` };
         const newest = ours.reduce((a, b) => (b.id > a.id ? b : a));
