@@ -687,6 +687,10 @@ export interface AITaskFailure {
     reasoningTokens?: number | null;
     /** Who ended the reply: 'stop', 'length', 'content_filter', … */
     finishReason?: string | null;
+    /** A refusal that says it is final (server/tasks.js finalSentence), with its own keyed sentence. */
+    final?: boolean | null;
+    messageKey?: string | null;
+    params?: Record<string, unknown> | null;
     responseBody: string | null;
     rawResponse: string | null;
     causes: string[];
@@ -720,7 +724,7 @@ export interface AITaskSummary {
     /** Where it was started from; null from a server that predates the field. */
     origin?: AITaskOrigin | null;
     /** An assistant turn's question, and the conversation it was asked in. */
-    meta: { message?: string; conversationId?: number } | null;
+    meta: { message?: string; conversationId?: number; picked?: boolean } | null;
     /** A visual build's key (`widget:<hash>` / `visual:<hash>`); null for any other task. */
     buildKey?: string | null;
 }
@@ -1672,6 +1676,9 @@ export interface LessonWrite {
     emptyReply?: boolean | null;
     reasoningTokens?: number | null;
     thinkingChars?: number | null;
+    final?: boolean | null;
+    messageKey?: string | null;
+    params?: Record<string, unknown> | null;
 }
 
 /** Payload recorded when a lesson/question/recall card is consumed. */

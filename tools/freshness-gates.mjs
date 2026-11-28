@@ -223,11 +223,11 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // shell. Run the emitted worker for real, against stub `self`/`caches`/
     // `fetch`, and navigate once per kind of answer.
     const { runInNewContext } = await import('node:vm');
-    const navigate = async ({ status = 200, redirected = false } = {}) => {
+    const navigate = async ({ status = 200, redirected = false, headers = {} } = {}) => {
         const puts = [];
         const listeners = {};
         const cache = { put: async (key) => { puts.push(key); }, match: async () => undefined, add: async () => { } };
-        const res = { ok: status >= 200 && status < 300, status, redirected, type: 'basic', clone() { return this; } };
+        const res = { ok: status >= 200 && status < 300, status, redirected, type: 'basic', headers: new Headers(headers), clone() { return this; } };
         runInNewContext(first.source, {
             self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
             caches: { open: async () => cache, keys: async () => [], delete: async () => true },
@@ -248,6 +248,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
         check('a proxy\'s 502 is NOT kept as the offline shell', bad.puts, []);
         ok('...but the page still sees the answer the network gave', bad.got === bad.res);
         check('nor is a page reached by a redirect', (await navigate({ redirected: true })).puts, []);
+        check('nor a page that says it is not the app\'s own', (await navigate({ headers: { 'X-Not-App-Shell': '1' } })).puts, []);
     }
 
     // Install precaches the shell, and the same holds there: '/' redirected to
