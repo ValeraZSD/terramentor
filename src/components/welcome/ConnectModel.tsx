@@ -125,6 +125,9 @@ export default function ConnectModel({ onStatus }: {
     const saveKey = () => run(async () => {
         const url = baseUrl.trim();
         if (!url) throw new Error(t("Enter the provider's API address first."));
+        // OpenRouter answers its address without a key, so a save with no key
+        // would land on neither card; say what is missing before writing.
+        if (isOpenRouter(url) && !apiKey.trim() && !keySavedFor(status, url)) throw new Error(t("Paste the key first."));
         // The address first: the server refuses one it cannot use (no
         // http(s), a name or password inside it), and a refused address must
         // leave the provider where it was.
