@@ -144,7 +144,9 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
     const seam = (
         <div aria-hidden="true" data-compare-seam={flow === null ? '' : 'flow'} className={`relative bg-slate-200 dark:bg-slate-700 ${wide ? 'w-px' : 'h-px'}`}>
             {flow !== null && (
-                <span className="not-prose absolute left-1/2 top-1/2 z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                // Side by side it stands level with the two names ("English
+                // → Dutch"), not halfway down a long text.
+                <span className={`not-prose absolute left-1/2 ${wide ? 'top-5' : 'top-1/2'} z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400`}>
                     <ArrowRight className={`h-3.5 w-3.5 ${turn}`} />
                 </span>
             )}
@@ -161,10 +163,10 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
             )}
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
                 <div className={wide ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : ''}>
-                    {side(0, 'px-3 pb-3 pt-1')}
+                    {/* Room beside or under the arrow, so no text or Copy runs against it. */}
+                    {side(0, `px-3 pb-3 pt-1 ${wide && flow !== null ? 'pe-5' : ''}`)}
                     {seam}
-                    {/* Room under a stacked arrow, so a long name never runs under it. */}
-                    {side(1, `px-3 pb-3 ${!wide && flow !== null ? 'pt-3' : 'pt-1'}`)}
+                    {side(1, `px-3 pb-3 ${wide && flow !== null ? 'pt-1 ps-5' : flow !== null ? 'pt-3' : 'pt-1'}`)}
                 </div>
                 {block.note && (
                     <div data-compare-note className="border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 px-3 py-2 text-sm leading-6 text-slate-600 dark:text-slate-300">
