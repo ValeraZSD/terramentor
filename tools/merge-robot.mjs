@@ -636,11 +636,14 @@ async function judgeAndMerge(args, env, cfg, say, out, fetchImpl) {
             } catch (e) {
                 // A refusal of the robot itself, not of this pull request: a bad token (401), a
                 // rate limit (429, or 403 saying so) or a missing permission. Every other
-                // candidate would get the same, so the run stops trying; a bad token fails it.
-                if (e.status === 401 || e.status === 429 || (e.status === 403 && /rate limit|not accessible by integration/i.test(e.message))) {
+                // candidate would get the same, so the run stops trying. A bad token or a missing
+                // permission will not pass by itself, so it fails the run; a rate limit does.
+                const limited = e.status === 429 || (e.status === 403 && /rate limit/i.test(e.message));
+                const barred = e.status === 401 || (e.status === 403 && /not accessible by integration/i.test(e.message));
+                if (limited || barred) {
                     say(`\nGitHub refused the robot (${e.message}); nothing more is tried in this run.`);
-                    out(`::${e.status === 401 ? 'error' : 'warning'}::merging stopped: ${e.message}`);
-                    if (e.status === 401) failed = true;
+                    out(`::${barred ? 'error' : 'warning'}::merging stopped: ${e.message}`);
+                    if (barred) failed = true;
                     break;
                 }
                 // Any other 4xx is a refusal of this one pull request (405 not mergeable, 409 the

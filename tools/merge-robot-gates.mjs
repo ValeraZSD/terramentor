@@ -594,7 +594,7 @@ for (const status of [403, 422]) {
         code === 0 && new RegExp(`Merged #367 as ${MERGED_SHA}`).test(out) && puts.length === 1
         && dispatches.length === 1 && dispatches[0].body.ref === 'main', `${dispatches.length} | ${out}`);
 }
-for (const [status, message, exit] of [[401, 'Bad credentials', 1], [429, 'Too many requests', 0], [403, 'API rate limit exceeded', 0], [403, 'Resource not accessible by integration', 0]]) {
+for (const [status, message, exit] of [[401, 'Bad credentials', 1], [429, 'Too many requests', 0], [403, 'API rate limit exceeded', 0], [403, 'Resource not accessible by integration', 1]]) {
     // These refuse the robot, not the pull request: trying the next one would get the same.
     const fake = fakeGitHub([greenBook(), greenBook(9367)]);
     const inner = fake.fetch;
