@@ -24,7 +24,7 @@
 
 import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { k, keyOf, keyed } from './clientError.js';
+import { k, keyOf, keyed, redactPaths } from './clientError.js';
 
 /**
  * How many tasks may run at once, asked on every pump.
@@ -216,6 +216,22 @@ function isActive(task) {
  */
 const CAP = { message: 500, stack: 4000, body: 2000, causes: 5 };
 
+/** `{ final, messageKey, params }` of a final refusal; nothing for any other error. */
+export function finalSentence(err) {
+    if (err?.final !== true) return {};
+    // As a route sends it (clientError.js ownWords): a key that quotes a path
+    // is no key, and a path in a value is replaced.
+    const key = typeof err.messageKey === 'string' && err.messageKey && redactPaths(err.messageKey) === err.messageKey ? err.messageKey : null;
+    if (!key) return { final: true };
+    return {
+        final: true,
+        messageKey: key,
+        ...(err.params && typeof err.params === 'object'
+            ? { params: Object.fromEntries(Object.entries(err.params).map(([name, v]) => [name, typeof v === 'string' ? redactPaths(v) : v])) }
+            : {}),
+    };
+}
+
 function describeFailure(err, task) {
     const e = err || {};
     const causes = [];
@@ -230,7 +246,9 @@ function describeFailure(err, task) {
         // record is shown long after, in whatever language the screen is in.
         // A sentence cut to the cap is no longer the key filled in, so it
         // keeps no key (and its values, which may be what made it long).
-        message: String(e.message || 'Generation failed').slice(0, CAP.message),
+        // A final refusal's message is its filled key: paths out, as in
+        // finalSentence, since its params may name the library's folder.
+        message: (e.final === true ? redactPaths(String(e.message || 'Generation failed')) : String(e.message || 'Generation failed')).slice(0, CAP.message),
         ...(String(e.message || '').length <= CAP.message ? keyOf(e) : {}),
         name: e.name || 'Error',
         at: new Date().toISOString(),
@@ -279,6 +297,9 @@ function describeFailure(err, task) {
         emptyReply: e.emptyReply === true ? true : null,
         reasoningTokens: e.reasoningTokens ?? null,
         finishReason: e.finishReason || null,
+        // A refusal that says it is final (aiJobs.js fallsOver) carries its
+        // own sentence, keyed, for the page to show as the cause.
+        ...finalSentence(e),
 
         // --- the raw evidence
         responseBody: e.responseBody ? String(e.responseBody).slice(0, CAP.body) : null,
@@ -492,7 +513,7 @@ function pump() {
                 if (task.abort.signal.aborted) {
                     settle(task, 'cancelled', { cancelled: true });
                 } else {
-                    task.errorMessage = err?.message || 'Generation failed';
+                    task.errorMessage = err?.final === true ? redactPaths(err.message || 'Generation failed') : (err?.message || 'Generation failed');
                     task.failure = describeFailure(err, task);
                     settle(task, 'error', errorFrame(task, { rawResponse: err?.rawResponse ?? null }));
                 }
@@ -638,7 +659,8 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             // second must not overwrite the first.
             if (!isActive(task)) return task.failure ?? null;
             const line = message && typeof message === 'object' ? message : { error: message };
-            task.errorMessage = line.error || 'Failed';
+            // A final refusal's line loses its paths, as on the queued path.
+            task.errorMessage = detail?.final === true ? redactPaths(line.error || 'Failed') : (line.error || 'Failed');
             // A line of the caller's own keeps its key even when the record
             // below is the error behind it, in that error's words.
             task.errorLineKey = line.messageKey ? { errorKey: line.messageKey, errorParams: line.params ?? null } : null;
