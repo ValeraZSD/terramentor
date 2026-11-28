@@ -137,6 +137,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
             setFindResources(settings.creation_find_resources !== 'false');
         }
         if (settings.lesson_reads_links !== undefined) setReadLinks(settings.lesson_reads_links !== 'false');
+        recoveryStored.current = { recovery: settings.pdf_math_recovery, vision: settings.pdf_recovery_vision };
         setRecoveryMode(recoveryModeOf(settings.pdf_math_recovery, settings.pdf_recovery_vision));
         if (settings.pdf_recovery_vision_model !== undefined) setRecoveryVisionModel(settings.pdf_recovery_vision_model);
         if (settings.atlas_naming_model !== undefined) setAtlasNamingModel(settings.atlas_naming_model);
@@ -165,39 +166,27 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
     };
 
     // One UI control → two backend settings (feature on/off, and how vision is used).
-    // A refused save puts the control back on what is stored. When only one of
-    // the pair was written, that is neither the old mode nor the new one, so the
-    // pair is read back.
-    const recoverySaver = useRef(valueSaver<RecoveryMode>()).current;
-    // The newest press; a read-back answering after a later press is dropped.
-    const recoveryPress = useRef(0);
+    // The control shows the new mode at once; once the last press is answered
+    // it shows the mode the stored pair makes. Each half is recorded as it is
+    // written, so a half-written pair (neither the old mode nor the new one)
+    // is shown as what it is, with no read-back that could fail or be dropped.
+    const recoveryStored = useRef<{ recovery?: string; vision?: string }>({});
+    const recoveryPending = useRef(0);
     const saveRecoveryMode = async (mode: RecoveryMode) => {
-        const press = ++recoveryPress.current;
         const recovery = mode === 'off' ? 'off' : 'auto';
         const vision = mode === 'ocr' ? 'never' : mode === 'vision' ? 'always' : 'auto';
-        let partly = false;
-        try {
-            await recoverySaver(mode, recoveryMode, setRecoveryMode, async () => {
-                const results = await Promise.allSettled([
-                    api.setSetting('pdf_math_recovery', recovery),
-                    api.setSetting('pdf_recovery_vision', vision),
-                ]);
-                const refused = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-                if (!refused) return;
-                partly = results.some(r => r.status === 'fulfilled');
-                throw refused.reason;
-            });
-            addToast('success', tr("Saved"), tr("PDF math recovery updated."));
-        } catch (e: any) {
-            addToast('error', tr("Failed to save"), e?.message);
-            if (partly) {
-                api.getSettings()
-                    .then(s => {
-                        if (press === recoveryPress.current) setRecoveryMode(recoveryModeOf(s.pdf_math_recovery, s.pdf_recovery_vision));
-                    })
-                    .catch(() => { /* the control already shows the last mode that was written whole */ });
-            }
+        recoveryPending.current++;
+        setRecoveryMode(mode);
+        const results = await Promise.allSettled([
+            api.setSetting('pdf_math_recovery', recovery).then(() => { recoveryStored.current = { ...recoveryStored.current, recovery }; }),
+            api.setSetting('pdf_recovery_vision', vision).then(() => { recoveryStored.current = { ...recoveryStored.current, vision }; }),
+        ]);
+        if (--recoveryPending.current === 0) {
+            setRecoveryMode(recoveryModeOf(recoveryStored.current.recovery, recoveryStored.current.vision));
         }
+        const refused = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (refused) addToast('error', tr("Failed to save"), refused.reason?.message);
+        else addToast('success', tr("Saved"), tr("PDF math recovery updated."));
     };
 
     const recoveryModelSaver = useRef(valueSaver<string>()).current;

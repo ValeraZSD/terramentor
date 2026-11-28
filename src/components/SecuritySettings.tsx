@@ -33,7 +33,7 @@ function PasswordSecurity() {
     const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
     // Which request is out, so only its own button spins; every button waits
     // while any of them runs.
-    const [busy, setBusy] = useState<'setup' | 'change' | 'signout' | 'disable' | 'key' | null>(null);
+    const [busy, setBusy] = useState<'setup' | 'change' | 'signout' | 'disable' | 'regenKey' | 'removeKey' | null>(null);
 
     // Set-password (first run) fields
     const [newPass, setNewPass] = useState('');
@@ -125,7 +125,7 @@ function PasswordSecurity() {
     };
 
     const regenKey = async () => {
-        setBusy('key');
+        setBusy('regenKey');
         try {
             const r = await api.regenerateApiKey();
             setApiKey(r.apiKey); setShowKey(true);
@@ -135,7 +135,7 @@ function PasswordSecurity() {
     };
 
     const removeKey = async () => {
-        setBusy('key');
+        setBusy('removeKey');
         try {
             await api.deleteApiKey();
             setApiKey(null); setShowKey(false);
@@ -266,11 +266,11 @@ function PasswordSecurity() {
                                 app, i.e. removing more security to remove a
                                 credential. */}
                             <div className="mt-3 flex flex-wrap items-center gap-2">
-                                <Button disabled={busy !== null} onClick={regenKey} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
+                                <Button busy={busy === 'regenKey'} disabled={busy !== null} onClick={regenKey} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
                                     {apiKey ? t("Regenerate key") : t("Generate key")}
                                 </Button>
                                 {apiKey && (
-                                    <Button variant="danger" disabled={busy !== null} onClick={removeKey} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}>
+                                    <Button variant="danger" busy={busy === 'removeKey'} disabled={busy !== null} onClick={removeKey} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}>
                                         {t("Delete key")}
                                     </Button>
                                 )}

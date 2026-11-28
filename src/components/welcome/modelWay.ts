@@ -3,7 +3,19 @@ import type { AIStatus } from '../../types';
 /** The welcome screen's three ways to a model (ConnectModel.tsx). */
 export type Way = 'openrouter' | 'key' | 'local';
 
-export const isOpenRouter = (url: string | undefined) => /(^|\/\/|\.)openrouter\.ai(?=[:/]|$)/i.test(String(url || ''));
+/** By host name, as server/embeddings.js decides: openrouter.ai or a name
+ *  under it. An address typed without a scheme ("openrouter.ai/api/v1") is
+ *  read as https. */
+export const isOpenRouter = (url: string | undefined) => {
+    const raw = String(url || '').trim();
+    if (!raw) return false;
+    try {
+        const host = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`).hostname.toLowerCase();
+        return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
+    } catch {
+        return false;
+    }
+};
 export const isLoopback = (url: string | undefined) => {
     try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(String(url)).hostname); } catch { return false; }
 };

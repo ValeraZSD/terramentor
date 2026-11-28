@@ -653,6 +653,24 @@ section('Model jobs: a refused save puts the control back and says so');
         check('when one of the pair was written, the control shows what is stored', radio('off').checked && stored.pdf_math_recovery === 'off',
             ['auto', 'ocr', 'vision', 'off'].filter((v) => radio(v).checked).join(','));
 
+        // Nothing is read back. With the settings read failing, a half write
+        // still shows the pair it left: from off/auto, "ocr" writes the on/off
+        // half (auto) and the vision half is refused, so the pair is auto/auto.
+        const getSettings = globalThis.__api.getSettings;
+        globalThis.__api.getSettings = async () => { throw new Error('server down'); };
+        await press(radio('ocr'));
+        await flush();
+        check('a half write with the settings read failing shows the stored pair', radio('auto').checked
+            && stored.pdf_math_recovery === 'auto' && stored.pdf_recovery_vision === 'auto',
+            ['auto', 'ocr', 'vision', 'off'].filter((v) => radio(v).checked).join(','));
+        // A later press refused whole keeps showing that pair.
+        refuse = () => true;
+        await press(radio('vision'));
+        await flush();
+        check('…and a later press refused whole still shows it', radio('auto').checked,
+            ['auto', 'ocr', 'vision', 'off'].filter((v) => radio(v).checked).join(','));
+        globalThis.__api.getSettings = getSettings;
+
         toasts.length = 0;
         const sw0 = () => el.querySelector('[role="switch"][aria-label="Enable semantic search"]');
         if (!sw0()) {
@@ -721,6 +739,38 @@ section('Security: only the pressed button spins, and an error is not cleared by
         globalThis.clearTimeout = realClear;
         globalThis.Event = realEvent;
         globalThis.__api = undefined;
+    }
+}
+
+// ---------------------------------------------------------------------------
+section('Security: the pressed API-key button spins, the other only waits');
+{
+    for (const [label, call] of [[/^Regenerate key$/, 'regenerateApiKey'], [/^Delete key$/, 'deleteApiKey']]) {
+        const answer = deferred();
+        globalThis.__api = {
+            getApiKey: async () => ({ apiKey: 'tm_test_key' }),
+            regenerateApiKey: () => (call === 'regenerateApiKey' ? answer.promise : new Promise(() => { })),
+            deleteApiKey: () => (call === 'deleteApiKey' ? answer.promise : new Promise(() => { })),
+        };
+        globalThis.__setState({ authSite: false, authEnabled: true, loadAuth: async () => { }, addToast() { } });
+        const realEvent = globalThis.Event;
+        globalThis.Event = window.Event;
+        try {
+            await mounted('SecuritySettings', () => h(SecuritySettings), async (el) => {
+                await flush();
+                const pressed = buttonNamed(el, label);
+                const other = buttonNamed(el, call === 'regenerateApiKey' ? /^Delete key$/ : /^Regenerate key$/);
+                if (!pressed || !other) { check('the two API-key buttons are found', false); return; }
+                await press(pressed);
+                check(`"${pressed.textContent.trim()}" spins while it works`, pressed.getAttribute('aria-busy') === 'true', pressed.outerHTML.slice(0, 120));
+                check('…the other key button does not spin, but waits', other.getAttribute('aria-busy') !== 'true' && other.disabled);
+                await act(async () => { answer.resolve({ apiKey: 'tm_new_key' }); });
+                await flush();
+            });
+        } finally {
+            globalThis.Event = realEvent;
+            globalThis.__api = undefined;
+        }
     }
 }
 
@@ -839,6 +889,28 @@ section('welcome: an OpenRouter address saved with no key says the key is missin
             ['openrouter', 'key', 'local'].filter((v) => way(v).checked).join(','));
     });
     globalThis.__api = undefined;
+}
+
+// ---------------------------------------------------------------------------
+section('welcome: an address is OpenRouter by its host name, not by text inside it');
+{
+    let isOpenRouter = null;
+    try {
+        const js = esbuild.transformSync(read('src/components/welcome/modelWay.ts'), { loader: 'ts', format: 'cjs' }).code;
+        const m = { exports: {} };
+        new Function('module', 'exports', js)(m, m.exports);
+        isOpenRouter = m.exports.isOpenRouter;
+    } catch { /* not in this tree */ }
+    check('control: modelWay.ts exports isOpenRouter', typeof isOpenRouter === 'function');
+    if (isOpenRouter) {
+        for (const url of ['https://openrouter.ai/api/v1', 'openrouter.ai/api/v1', 'HTTPS://OpenRouter.AI/api/v1/', 'https://eu.openrouter.ai/api/v1', 'https://openrouter.ai:443/api/v1']) {
+            check(`OpenRouter: ${url}`, isOpenRouter(url) === true);
+        }
+        for (const url of ['https://proxy.example/x.openrouter.ai/v1', 'https://proxy.example/?to=https://openrouter.ai/api', 'https://notopenrouter.ai/v1',
+            'https://openrouter.ai.example.com/v1', '', 'not a url']) {
+            check(`not OpenRouter: ${url || '(empty)'}`, isOpenRouter(url) === false);
+        }
+    }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
