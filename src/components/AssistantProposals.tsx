@@ -110,13 +110,15 @@ function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; 
             </p>
         );
     }
-    // Each line says what was TESTED and no more: two answers agreeing is not
-    // proof, and a page that opens was not read for what it says.
+    // Each line claims no more than was TESTED: "Double-checked" (a second
+    // answer, given without seeing this one, matched), never "correct", since
+    // two answers agreeing is not proof; a page that opens was not read for
+    // what it says.
     if (check.verdict === 'ok') {
         return (
             <p className="inline-flex items-start gap-1.5 text-sm text-slate-500 dark:text-slate-400">
                 <Check className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                {what === 'card' ? t("A second AI found the same answer.") : t("The page opens.")}
+                {what === 'card' ? t("Double-checked") : t("The page opens.")}
             </p>
         );
     }
@@ -235,8 +237,10 @@ function CardPreview({ card, label, turnKey, index, check }: { card: CardProposa
                 </div>
             )}
             {/* The check's result stands beside the button it unlocks; the
-                button itself says the card is not added yet. */}
-            <div className="flex flex-wrap items-center gap-2 px-3 pb-3 empty:hidden">
+                button itself says the card is not added yet. Where the row
+                is too narrow the line wraps ABOVE the button (wrap-reverse):
+                under it, it reads as what pressing did. */}
+            <div className="flex flex-wrap-reverse items-center gap-2 px-3 pb-3 empty:hidden">
                 {(!outcome || outcome.state === 'undone') && check?.verdict === 'disputed' ? (!outcome && <CheckLine check={check} what="card" />) : !outcome || outcome.state === 'undone' ? (
                     <>
                         <Button size="sm" variant="neutral" icon={<Layers className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={check === undefined} onClick={add}>{t("Add card")}</Button>
@@ -799,7 +803,7 @@ function LinkPreview({ link, label, turnKey, index, check: previewed }: { link: 
                     <div className="pt-1"><CheckLine check={opened} what="link" /></div>
                 )}
             </div>
-            <div className="flex flex-wrap items-center gap-2 px-3 pb-3 empty:hidden">
+            <div className="flex flex-wrap-reverse items-center gap-2 px-3 pb-3 empty:hidden">
                 {outcome?.state === 'saved' ? (
                     <>
                         <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
