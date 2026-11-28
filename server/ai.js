@@ -5166,8 +5166,12 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     // On a form task every letter counts here, but capitals and punctuation
     // only when the task is about them, which this comparison cannot tell:
     // it leaves both out rather than fail a right answer for a full stop.
+    // Combining marks stay (normalizeTyped drops them): Arabic vowel marks or
+    // a Devanagari vowel sign are the form, so كُتِبَ is not كَتَبَ.
+    const formKey = (s) => String(s ?? '').normalize('NFC').toLowerCase()
+        .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, '').replace(/\s+/g, ' ').trim();
     const ungraded = () => ({
-        correct: form ? normalizeTyped(userAnswer) === normalizeTyped(correctAnswer) : normalizedUser === normalizedCorrect,
+        correct: form ? formKey(userAnswer) === formKey(correctAnswer) : normalizedUser === normalizedCorrect,
         graded: false,
         explanation: code
             ? 'The AI grader could not be reached, so your code was only compared with the reference solution character by character — a different but working solution reads as wrong here. Compare the two yourself and trust what you can trace.'

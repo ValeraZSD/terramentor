@@ -246,6 +246,12 @@ check('the model down, a form task: the key without its capital and full stop is
     dr?.correct === true && dr?.graded === false, JSON.stringify(dr));
 dr = await down('Ik heb naar huis gelopen.');
 check('...and a wrong helper verb is still wrong', dr?.correct === false && dr?.graded === false, JSON.stringify(dr));
+// Vowel marks are letters of the form: the passive كُتِبَ is not the active
+// كَتَبَ, though both lose their marks to the same كتب.
+replies.checker.push('no verdict here');
+dr = (await asked(() => checkAnswerWithAI('Put the verb in the passive: كَتَبَ', 'كُتِبَ', 'كَتَبَ', { testsForm: true }))).r;
+replies.checker.length = 0;
+check('...and an answer that differs from the key only in its vowel marks is wrong', dr?.correct === false && dr?.graded === false, JSON.stringify(dr));
 
 replies.checker.push(reply({ correct: false, form_error: false, hint: '', explanation: 'Fietsen is another verb.' }));
 t = await asked(() => checkAnswerWithAI(VERB_Q, 'loopt', 'fietst', { testsForm: true, lang: ruNl }));
