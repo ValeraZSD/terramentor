@@ -13,7 +13,10 @@
 # the BASE commit, not the pull request: a change to either is reviewed under
 # the version already on main. The head is checked out only as git objects to
 # diff; nothing from it is installed or run. The token can comment and set
-# statuses; it cannot push.
+# statuses; it cannot push. This file itself runs as the pull request has it
+# (GitHub's rule for `pull_request`), so it is trusted only as far as those who
+# can push a branch here, the API key is spend-capped, and the merge robot
+# merges no change to it.
 #
 # Before the ANTHROPIC_API_KEY secret exists the job prints a notice and posts
 # no status, so nothing waits on it.

@@ -24,6 +24,9 @@
  * and the rules file, both read from git objects, never the working tree. The
  * rules and this script come from the BASE commit (the workflow copies this file
  * out of it), so a pull request cannot loosen the rules it is reviewed under.
+ * The workflow file itself is the pull request's own copy (GitHub runs it that
+ * way for `pull_request`), so it is trusted only as far as the people who can
+ * push branches here; the merge robot never merges a change to it.
  * The diff, title and description are the author's data: the prompt says so,
  * and the model has no tools to act on anything they say.
  *
@@ -141,7 +144,8 @@ export function realGit(cwd = process.cwd()) {
 
 export function diffFiles(diff) {
     const files = new Set();
-    for (const m of diff.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)) files.add(m[2]);
+    // git quotes a path with a non-ASCII byte or a space-like oddity ("b/caf\303\251.js"); kept as git wrote it.
+    for (const m of diff.matchAll(/^diff --git (?:"a\/.+?"|a\/.+?) (?:"b\/(.+)"|b\/(.+))$/gm)) files.add(m[1] ?? m[2]);
     return [...files];
 }
 
@@ -235,7 +239,8 @@ export function reviewBody({ head, value, model, usage, patchId, rulesHash, verd
         }
     }
     const cost = costUsd(model, usage);
-    lines.push('', `<sub>${model}; ${usage?.input_tokens ?? '?'} tokens in, ${usage?.output_tokens ?? '?'} out`
+    // Which model answered goes to the job log, not the public comment.
+    lines.push('', `<sub>${usage?.input_tokens ?? '?'} tokens in, ${usage?.output_tokens ?? '?'} out`
         + `${Number.isFinite(cost) ? `, about USD ${cost.toFixed(3)}` : ''}. Blocker and major findings fail the \`${STATUS_CONTEXT}\` status.</sub>`);
     lines.push(marker({ head, patchId, rulesHash, verdict }));
     return lines.join('\n');
@@ -301,10 +306,12 @@ async function reviewHead({ env, fetch, git, gh, finish, log, repo, number, head
         const text = git.show(base, f);
         return text == null ? '' : `--- ${f} ---\n${text}`;
     }).join('\n');
-    // Everything that shapes a verdict: a change to any of it means a fresh review.
-    const rulesHash = createHash('sha256')
-        .update([MARKER_VERSION, model, effort, SYSTEM_PROMPT, JSON.stringify(FINDINGS_SCHEMA), rulesText].join('\n\0\n'))
+    // Everything that shapes a verdict: a change to any of it means a fresh review. The model is
+    // the one that ANSWERED: a review a fallback model wrote is never reused as the configured one's.
+    const hashFor = (m) => createHash('sha256')
+        .update([MARKER_VERSION, m, effort, SYSTEM_PROMPT, JSON.stringify(FINDINGS_SCHEMA), rulesText].join('\n\0\n'))
         .digest('hex').slice(0, 12);
+    const rulesHash = hashFor(model);
     const excludes = excludedPatterns(git.show(base, '.coderabbit.yaml') || '');
     const mergeBase = git.mergeBase(base, head);
     const diff = git.diff(mergeBase, head, excludes);
@@ -395,13 +402,14 @@ async function reviewHead({ env, fetch, git, gh, finish, log, repo, number, head
     try {
         const posted = await gh('POST', `/repos/${repo}/pulls/${number}/reviews`, {
             commit_id: head, event: 'COMMENT',
-            body: reviewBody({ head, value: parsed.value, model: usedModel, usage: response.usage, patchId, rulesHash, verdict }),
+            body: reviewBody({ head, value: parsed.value, model: usedModel, usage: response.usage, patchId, rulesHash: hashFor(usedModel), verdict }),
         });
         link = posted?.html_url || link;
     } catch (e) {
         log(`::warning::could not post the review comment: ${e.message}`);
     }
-    log(`usage: ${JSON.stringify(response.usage || {})}; about USD ${costUsd(usedModel, response.usage).toFixed(4)}`);
+    const cost = costUsd(usedModel, response.usage);
+    log(`model ${usedModel}; usage: ${JSON.stringify(response.usage || {})}${Number.isFinite(cost) ? `; about USD ${cost.toFixed(4)}` : '; no price known for this model'}`);
     return { ...(await finish(defects.length ? 'failure' : 'success', statusDescription(defects), link)), called: true };
 }
 
