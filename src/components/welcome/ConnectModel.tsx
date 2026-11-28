@@ -139,7 +139,7 @@ export default function ConnectModel({ onStatus }: {
         const toOpenRouter = isOpenRouter(url);
         const s = await refresh(toOpenRouter ? 'openrouter' : 'key');
         if (s && !s.available) throw new Error(serverText(s) || t("The provider did not answer at that address."));
-        if (toOpenRouter && s) setWay('openrouter');
+        if (toOpenRouter && isReady(s, 'openrouter')) setWay('openrouter');
     });
 
     const checkLocal = () => run(async () => {
