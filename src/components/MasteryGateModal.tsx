@@ -374,7 +374,7 @@ export default function MasteryGateModal({
                 allQuestions = checkedOnly;
 
                 if (allQuestions.length === 0) {
-                    setError('Could not generate questions for this node.');
+                    setError(t("Could not generate questions"));
                     setLoading(false);
                     setGenerating(false);
                     return;
@@ -708,11 +708,12 @@ export default function MasteryGateModal({
                                 fresh try, and ONE way past the topic so a learner
                                 with no AI is never stuck: done without the check
                                 where the check is advice, else Skip topic. Close
-                                is the X and Escape. */}
-                            {(!uncheckedOnly || offerMarkAnyway || offerSkip) && (
+                                is the X and Escape. A node that is not a topic
+                                gets neither: trying again would refuse again. */}
+                            {((!uncheckedOnly && !notTopic) || offerMarkAnyway || offerSkip) && (
                                 // A grid column, so the two match in width.
                                 <div className="mt-6 grid w-full max-w-xs gap-2">
-                                    {!uncheckedOnly && (
+                                    {!uncheckedOnly && !notTopic && (
                                         <Button variant="primary" onClick={() => setDrawSeq(s => s + 1)}>
                                             {t("Try again")}
                                         </Button>
@@ -737,7 +738,7 @@ export default function MasteryGateModal({
                             {showRawOutput && rawOutput && (
                                 <div className="mt-4 w-full p-4 bg-slate-100 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 text-start overflow-auto max-h-[30vh]">
                                     <pre className="text-xs text-slate-800 dark:text-slate-300 whitespace-pre-wrap font-mono">
-                                        {rawOutput || t("No raw output was provided by the server. Check if your backend route includes \"rawResponse: ...\" in the error payload.")}
+                                        {rawOutput}
                                     </pre>
                                 </div>
                             )}

@@ -147,7 +147,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
     async function handleFile(file: File) {
         if (!file) return;
         if (!/\.(apkg|colpkg)$/i.test(file.name)) {
-            setError('That is not an Anki deck. Look for a file ending in .apkg.');
+            setError(t("That is not an Anki deck. Look for a file ending in .apkg."));
             return;
         }
         const mine = ++upload.current;

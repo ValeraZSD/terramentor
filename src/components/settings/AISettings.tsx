@@ -293,7 +293,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
         } catch (e) {
             if (endpointsFor.current === asked) {
                 setServingEndpoints(null);
-                setEndpointsError(e instanceof Error && e.message ? e.message : tr("Could not read it"));
+                setEndpointsError(failureText(e, tr("Could not read it")));
             }
         } finally {
             if (endpointsPending.current === asked) {
