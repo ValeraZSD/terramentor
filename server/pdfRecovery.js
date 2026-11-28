@@ -569,7 +569,7 @@ async function runRecovery(documentId, { force }) {
             return;
         }
         db.prepare('UPDATE documents SET recovery_status = ? WHERE id = ?').run('failed', documentId);
-        try { handle.fail(err.message); } catch { /* ignore */ }
+        try { handle.fail(err.message, err); } catch { /* ignore */ }
         console.warn(`[recover] "${doc.title}" failed: ${err.message}`);
     }
 }
