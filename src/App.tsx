@@ -1,12 +1,14 @@
-import { useEffect, Suspense } from 'react';
-import { Routes, Route, Navigate, useParams } from 'react-router-dom';
+import { useEffect, useState, Suspense } from 'react';
+import { Routes, Route, Navigate, useParams, useLocation, useNavigate } from 'react-router-dom';
+import { arrivedByCourseLink, onOpenedCourseLink, openedCourseLink } from './utils/openedCourseLink';
 import { useStore } from './store';
 import { setAuthRequiredHandler } from './api';
 import { useRouterStoreSync } from './hooks/useRouterStoreSync';
+import { useShownLocation } from './hooks/useShownLocation';
 import AuthGate from './components/AuthGate';
 import Layout from './components/Layout';
 import { ErrorBoundary, workspaceFallback } from './components/ErrorBoundary';
-import RouteChunk from './components/RouteChunk';
+import RouteChunk, { preloadRouteChunk } from './components/RouteChunk';
 import FeedView from './components/feed/FeedView';
 import UpdatePrompt from './components/UpdatePrompt';
 import { useDesktop } from './hooks/useDesktop';
@@ -39,6 +41,16 @@ const importAtlas = () => import('./components/AtlasView');
 const importWelcome = () => import('./components/welcome/WelcomeFlow');
 const importOpenRouterReturn = () => import('./components/welcome/OpenRouterReturn');
 
+// The screen the app was opened on starts downloading with the app itself,
+// beside the sign-in and settings reads, rather than after them.
+function preloadOpeningRoute(path: string): void {
+    if (path.startsWith('/project/')) void preloadRouteChunk(k("Workspace"), importWorkspace);
+    else if (path === '/projects') void preloadRouteChunk(k("Projects Grid"), importProjectsGrid);
+    else if (path === '/settings') void preloadRouteChunk(k("Settings"), importSettings);
+    else if (path === '/atlas') void preloadRouteChunk(k("Atlas"), importAtlas);
+}
+preloadOpeningRoute(window.location.pathname);
+
 /** Deliberately blank rather than a spinner: a chunk off the local disk arrives
  *  in a few milliseconds, and a spinner that flashes for one frame reads as the
  *  app stuttering. The header and rail are already painted around it. */
@@ -61,9 +73,13 @@ export default function App() {
     const authenticated = useStore(s => s.authenticated);
     const welcome = useStore(s => s.welcome);
 
+    // The page on view trails the address while the next one is drawn, so a
+    // move swaps whole screens (hooks/useShownLocation.ts).
+    const shown = useShownLocation();
+
     // Keep the store's nav state (view / project / workspaceView / selectedNode)
-    // in lockstep with the URL — the URL is the source of truth.
-    useRouterStoreSync();
+    // in lockstep with the URL — the URL is the source of truth — as it is SHOWN.
+    useRouterStoreSync(shown);
 
     // A desktop install stops itself when its last window closes; this is the
     // window saying it is still here. A no-op everywhere else.
@@ -93,6 +109,44 @@ export default function App() {
         return () => setAuthRequiredHandler(null);
     }, []);
 
+    // Once the first screen is up, the other screens' code is fetched in the
+    // background, so opening one for the first time draws it at once rather
+    // than a blank page while its module arrives (it took 300 ms on loopback).
+    // Not before: the first screen's own code goes first.
+    const inApp = authChecked && (!authEnabled || authenticated) && welcome === 'done';
+    useEffect(() => {
+        if (!inApp) return;
+        const preload = () => {
+            void preloadRouteChunk(k("Workspace"), importWorkspace);
+            void preloadRouteChunk(k("Projects Grid"), importProjectsGrid);
+            void preloadRouteChunk(k("Settings"), importSettings);
+            void preloadRouteChunk(k("Atlas"), importAtlas);
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            const id = window.requestIdleCallback(preload, { timeout: 2000 });
+            return () => window.cancelIdleCallback(id);
+        }
+        const id = window.setTimeout(preload, 1000);
+        return () => window.clearTimeout(id);
+    }, [inApp]);
+    // Someone who opened a course link came for that course: the welcome, which
+    // is about making courses with a model, waits for their next visit.
+    const welcomeWaits = welcome === 'needed' && arrivedByCourseLink();
+    // A course link the app was opened with is offered on Projects, where the
+    // New course dialog lives; it waits through a lock screen.
+    const appShown = authChecked && (!authEnabled || authenticated) && (welcome === 'done' || welcomeWaits) && !isOpenRouterReturn();
+    // On the entry's key, not the path: the welcome's last step navigates
+    // right after this one, and the two can land in one render with the path
+    // back where it was, which would not run this again. A link opened in this
+    // tab later changes neither, so it counts too.
+    const { pathname, key: entry } = useLocation();
+    const navigate = useNavigate();
+    const [linksOpened, setLinksOpened] = useState(0);
+    useEffect(() => onOpenedCourseLink(() => setLinksOpened(n => n + 1)), []);
+    useEffect(() => {
+        if (appShown && pathname !== '/projects' && openedCourseLink() !== null) navigate('/projects', { replace: true });
+    }, [appShown, pathname, entry, linksOpened, navigate]);
+
     // Avoid flashing the app before we know whether a login is required.
     if (!authChecked) return null;
     if (authEnabled && !authenticated) return <AuthGate />;
@@ -102,7 +156,7 @@ export default function App() {
     // A new library is set up before the app is shown; until the settings say
     // which it is, nothing is drawn rather than the wrong one (store `welcome`).
     if (welcome === 'unknown') return null;
-    if (welcome === 'needed') return <RouteChunk name={k("Welcome")} load={importWelcome} />;
+    if (welcome === 'needed' && !welcomeWaits) return <RouteChunk name={k("Welcome")} load={importWelcome} />;
 
     const workspace = (
         <RouteChunk name={k("Workspace")} load={importWorkspace} fallback={workspaceFallback} />
@@ -113,7 +167,7 @@ export default function App() {
             <UpdatePrompt />
             <Layout>
                 <Suspense fallback={<RouteFallback />}>
-                    <Routes>
+                    <Routes location={shown}>
                         <Route path="/" element={
                             <ErrorBoundary componentName={k("Feed")}>
                                 <FeedView />
