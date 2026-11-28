@@ -58,6 +58,7 @@ function screenFailure(record, error, shown) {
         httpStatus: record.httpStatus, model: record.model, attempts: record.attempts,
         looped: record.looped, emptyReply: record.emptyReply, reasoningTokens: record.reasoningTokens,
         produced: record.produced,
+        final: record.final, messageKey: record.messageKey, params: record.params,
     };
 }
 
@@ -749,7 +750,8 @@ app.post('/api/ai/create-project', (req, res) => {
                 });
             } catch (err) {
                 // Its files gone to another course: in phases they are gone too.
-                if (signal?.aborted || err?.name === 'AbortError' || err instanceof StagedClaimedError) throw err;
+                // A final refusal (aiJobs.js fallsOver) refuses the phases too.
+                if (signal?.aborted || err?.name === 'AbortError' || err?.final === true || err instanceof StagedClaimedError) throw err;
                 // The short course is made only from a good answer (nothing is
                 // half-written), so a failed one builds the course in phases.
                 console.log(`[AI] Short course failed, building in phases: ${String(err?.message || err).slice(0, 120)}`);
@@ -795,7 +797,8 @@ app.post('/api/ai/create-project', (req, res) => {
             thinkingText = thinkingError?.partial || '';
             tracker.abandon();
             console.log('[AI] Thinking phase failed:', thinkingError.message);
-            if (signal.aborted) throw thinkingError;
+            // A final refusal ends the run here; any other failure only loses the notes.
+            if (signal.aborted || thinkingError?.final === true) throw thinkingError;
         }
 
         await checkModel(send);
@@ -883,6 +886,7 @@ app.post('/api/ai/create-project', (req, res) => {
             });
         } catch (summaryError) {
             tracker.abandon();
+            if (summaryError?.final === true) throw summaryError;
             console.log('[AI] Summary failed:', summaryError.message);
             projectSummary = name;
         }

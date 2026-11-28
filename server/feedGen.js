@@ -574,7 +574,7 @@ const STATUS_IN_TEXT = new RegExp(
  * 502/503/504 in its text (`STATUS_IN_TEXT`).
  */
 export function isTransient(err, signal) {
-    if (signal?.aborted) return false;
+    if (signal?.aborted || err?.final === true) return false;
     const msg = String(err?.message || '').toLowerCase().replace(/[a-z][a-z0-9+.-]*:\/\/\S*/g, ' ');
     // The Ollama client says it as `status_code` (as server/ai.js reads it).
     const tagged = Number(err?.httpStatus ?? err?.status_code);
@@ -1068,6 +1068,11 @@ async function generateOne(f, missing, signal) {
             // about the SPEC: write nothing, and the next burst retries it.
             // Recording it as failed made one outage a permanent verdict on
             // every widget the burst happened to reach.
+            // A final refusal (aiJobs.js fallsOver) stays unrecorded too, but
+            // ends the burst, which backs off: the next burst would pick this
+            // same widget at once, and nothing else asks a model while it
+            // stands.
+            if (err?.final === true) throw err;
             if (isUnavailable(err)) {
                 console.warn(`[FeedGen] Widget pre-build deferred for "${f.title}" (model unavailable): ${err.message}`);
                 return;
@@ -1164,7 +1169,8 @@ async function generateOne(f, missing, signal) {
                 try {
                     resp = await generateResponse(user, system, [], { temperature: 0.2, signal, operation: 'authoring' });
                 } catch (err) {
-                    if (signal?.aborted || isTransient(err, signal)) throw err; // retried by generateStep
+                    // A final refusal is no verdict on the map: it ends the burst, unrecorded.
+                    if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
                     failure = err.message;
                     break;
                 }
@@ -1212,7 +1218,8 @@ async function generateOne(f, missing, signal) {
                 console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
             }
         } catch (err) {
-            if (signal?.aborted || isTransient(err, signal)) throw err; // retried by generateStep
+            // A final refusal is no verdict on the topic either: it ends the burst, unrecorded.
+            if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
             // The model could not write usable material for this topic. Record
             // it and move on: the mastery check and the card panel both still
             // generate on demand, so the learner is no worse off than before
@@ -1790,13 +1797,14 @@ async function runBurst() {
             emptyReply: err?.emptyReply === true ? true : null,
             reasoningTokens: err?.reasoningTokens ?? null,
             thinkingChars: err?.thinkingChars ?? null,
+            ...tasks.finalSentence(err),
         };
         // A topic page still waits on its lesson: try again when the backoff
         // ends, or the page would say "couldn't be written" (or keep its
         // slot spinning) until something else happened to kick the writer.
         kickWhenBackoffEnds();
         console.error(`[FeedGen] Generation failed (attempt ${consecutiveFailures}, backing off):`, err.message);
-        if (handle) handle.fail(err.message);
+        if (handle) handle.fail(err.message, tasks.finalSentence(err));
     }
 }
 
