@@ -1874,8 +1874,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             setTurnError(null);
                             // A pressed answer is sent again only while its question
                             // is still the one asked: a newer message (another tab's
-                            // turn finishing) asks something else.
-                            if (turnError.keptIn === 'choices' && !(offering && newestOffer?.choices.includes(t))) return;
+                            // turn finishing) asks something else, so the answer
+                            // waits in an empty composer for the learner to send.
+                            if (turnError.keptIn === 'choices' && !(offering && newestOffer?.choices.includes(t))) {
+                                setInput(cur => (cur.trim() ? cur : t));
+                                return;
+                            }
                             send(t, { keepComposer: tapped });
                         }}
                         onDismiss={() => setTurnError(null)}

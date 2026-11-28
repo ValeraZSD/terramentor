@@ -336,8 +336,10 @@ section('5. the drawer: from the stored message, through the one send path');
     ok('…and Try again sends it as a pressed answer again', /const tapped = turnError\.keptIn === 'choices' \|\| !!turnError\.picked;/.test(retry) && /send\(t, \{ keepComposer: tapped \}\);/.test(retry), retry.slice(0, 200));
     // A newer message (another tab's turn) asks something else: the old
     // answer went into a question it was never offered under.
-    const staleAt = retry.indexOf("if (turnError.keptIn === 'choices' && !(offering && newestOffer?.choices.includes(t))) return;");
+    const staleAt = retry.indexOf("if (turnError.keptIn === 'choices' && !(offering && newestOffer?.choices.includes(t))) {");
     ok('…but only while its question is still the one asked', staleAt > 0 && staleAt < retry.indexOf('send(t,'), retry.slice(0, 300));
+    // The card closed and the answer went nowhere: the learner lost it.
+    ok('…and an answer to a question no longer asked waits in an empty composer', /\.includes\(t\)\)\) \{\s*setInput\(cur => \(cur\.trim\(\) \? cur : t\)\);\s*return;\s*\}/.test(retry), retry.slice(0, 400));
     // Stopped before a word: the server dropped the question, the bubble stayed
     // and the buttons were gone until a reload.
     ok('a turn stopped before a word re-reads the history, so a pressed answer\'s buttons come back', /const unanswered = !dropped && !failed && !full\.trim\(\);/.test(drawer) && /if \(outdated && !dropped\) loadHistory\(\)\.catch\(\(\) => \{ \}\);\s+else if \(unanswered\) loadHistory\(\)/.test(drawer));
