@@ -176,12 +176,17 @@ function backupBeforeMigrations() {
   });
   if (!label) return;                           // same code, same schema: nothing will move
   const target = `${DB_FILE}.pre-${label.replace(/[^\w.-]/g, '_')}.bak`;
-  // A snapshot already under this name IS the original: the version stamp and
-  // the schema record are written only after every migration has run, so a
-  // start that failed half-way arrives here again with the same name, and
-  // replacing the snapshot then would swap the untouched library for a
-  // half-migrated one — at exactly the moment it is needed.
-  if (existsSync(target)) {
+  // A snapshot under this name from a start that failed half-way IS the
+  // original: the version stamp and the schema record are written only after
+  // every migration has run, so that start arrives here again with the same
+  // name, and replacing the snapshot then would swap the untouched library for
+  // a half-migrated one — at exactly the moment it is needed. Such a start is
+  // known by `migration_attempt`, written below once the copy is in place and
+  // cleared only with the stamp. A copy under the same name whose attempt
+  // FINISHED (the same upgrade again after a downgrade, a schema change that
+  // comes back within one build) is older than everything written since, so
+  // it is taken again.
+  if (existsSync(target) && setting('migration_attempt') === label) {
     console.log(`[DB] Keeping the snapshot taken before the first attempt at this upgrade: ${target}`);
     return;
   }
@@ -210,7 +215,8 @@ function backupBeforeMigrations() {
     }
     // A full copy of the library, kept for three upgrades: owner-only like it.
     makePrivateFile(partial);
-    renameSync(partial, target);
+    renameSync(partial, target);   // over a finished attempt's copy, when there is one
+    db.prepare("INSERT INTO settings (key, value) VALUES ('migration_attempt', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(label);
     pruneBackups();
     console.log(previous === version
       ? `[DB] Snapshot before this build of ${version} changes the schema: ${target}`
@@ -264,9 +270,13 @@ const recordStep = (name) => insertStep.run(name, stepVersion, new Date().toISOS
 try {
   const has = (name) => !!db.prepare(
     "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  // Each schema step commits with its ledger row, so a step can never have run
+  // without the ledger saying so.
   if (has('addons') && !has('search_providers')) {
-    db.exec('ALTER TABLE addons RENAME TO search_providers');
-    recordStep('rename addons to search_providers');
+    db.transaction(() => {
+      db.exec('ALTER TABLE addons RENAME TO search_providers');
+      recordStep('rename addons to search_providers');
+    })();
     console.log('[DB] Renamed addons -> search_providers');
   }
   // `installed_at` was named for a framing this never had; a provider is saved,
@@ -275,8 +285,10 @@ try {
   if (has('search_providers')) {
     const cols = db.prepare('PRAGMA table_info(search_providers)').all().map(c => c.name);
     if (cols.includes('installed_at') && !cols.includes('created_at')) {
-      db.exec('ALTER TABLE search_providers RENAME COLUMN installed_at TO created_at');
-      recordStep('rename search_providers.installed_at to created_at');
+      db.transaction(() => {
+        db.exec('ALTER TABLE search_providers RENAME COLUMN installed_at TO created_at');
+        recordStep('rename search_providers.installed_at to created_at');
+      })();
     }
   }
 } catch (e) {
@@ -531,7 +543,12 @@ if (ftsAvailable) {
 // Safe column migrations
 const addColumnIfMissing = (table, column, definition) => {
   try {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    // With its ledger row, in one transaction: a column added without its row
+    // would answer "duplicate column" on the retry and never be recorded.
+    db.transaction(() => {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      recordStep(`add column ${table}.${column}`);
+    })();
   } catch (e) {
     // "duplicate column name" is the expected answer on every boot after the
     // first. Anything else (a missing table, a bad definition, a full disk)
@@ -543,7 +560,6 @@ const addColumnIfMissing = (table, column, definition) => {
     console.error(`[Migration] Could not add ${table}.${column} (${e.code || 'error'}): ${e.message}`);
     throw new Error(`Could not add the column ${table}.${column} to the library: ${e.message}`, { cause: e });
   }
-  recordStep(`add column ${table}.${column}`);
 };
 
 // A table rebuild (the two CHECK-constraint drops below) recreates the table from
@@ -843,8 +859,8 @@ try {
         CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
         CREATE INDEX IF NOT EXISTS idx_nodes_project_status ON nodes(project_id, status, is_note);
       `);
+      recordStep('rebuild nodes without the status CHECK');   // in the rebuild's transaction
     });
-    recordStep('rebuild nodes without the status CHECK');
     console.log('[Migration] Relaxed nodes.status CHECK constraint (enables "skipped" state)');
   }
 } catch (e) {
@@ -1041,8 +1057,8 @@ try {
         CREATE INDEX IF NOT EXISTS idx_evidence_node ON mastery_evidence(node_id);
         CREATE INDEX IF NOT EXISTS idx_evidence_type ON mastery_evidence(evidence_type);
       `);
+      recordStep('rebuild mastery_evidence without the evidence_type CHECK');   // in the rebuild's transaction
     });
-    recordStep('rebuild mastery_evidence without the evidence_type CHECK');
     console.log('[Migration] Relaxed mastery_evidence.evidence_type CHECK (enables "drill" and "paper" evidence)');
   }
 } catch (e) {
@@ -2591,6 +2607,8 @@ try {
     stamp.run('schema_fingerprint', schemaFingerprint(db));
     if (MIGRATION_CODE) stamp.run('schema_code', MIGRATION_CODE);
     else db.prepare("DELETE FROM settings WHERE key = 'schema_code'").run();
+    // The attempt finished: its copy is no longer the one to keep on a retry.
+    db.prepare("DELETE FROM settings WHERE key = 'migration_attempt'").run();
   })();
 } catch (e) {
   // Not fatal: the library is migrated. Without the stamp the next start only

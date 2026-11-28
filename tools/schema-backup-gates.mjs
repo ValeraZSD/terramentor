@@ -24,6 +24,9 @@
 //      tables already made                                  -> opens, rebuilt
 //   9. many builds of one version                           -> their copies never
 //      push out a copy taken before a new version
+//  10. the same upgrade again                              -> a fresh copy after
+//      it finished, the first copy kept after it failed
+//  11. a column whose ledger row cannot be written         -> not added either
 // plus the pure parts (which copy a start takes, the refusal's words, the
 // fingerprint, the room check).
 import { mkdtempSync, mkdirSync, rmSync, existsSync, readdirSync, writeFileSync, readFileSync, utimesSync } from 'node:fs';
@@ -363,6 +366,73 @@ console.log('\n--- 9. many builds of one version ---');
     check('of the copies taken between builds, only the newest is kept',
         JSON.stringify(left.filter(f => f.includes('-build-'))) === JSON.stringify([`terramentor.db.pre-${VERSION}-build-cccccccc.bak`]),
         JSON.stringify(left));
+}
+
+const courseNames = (file) => {
+    const db = new Database(file, { readonly: true });
+    try { return db.prepare('SELECT name FROM projects').all().map(r => r.name); } finally { db.close(); }
+};
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 10. the same upgrade again, after it finished and after it failed ---');
+{
+    const lib = currentLibrary();
+    const copy = `terramentor.db.pre-${OLD}.bak`;
+    lib.edit((db) => db.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(OLD));
+    const first = lib.boot();
+    check('the first upgrade succeeds and copies the library first', first.status === 0 && lib.baks().includes(copy), tail(first.out));
+    check('a finished upgrade leaves no attempt open', lib.setting('migration_attempt') === null, lib.setting('migration_attempt'));
+    // Work on the new version, then a downgrade (the older build stamps its own
+    // version) and the same upgrade again: the copy under the same name is now
+    // older than that work.
+    lib.edit((db) => {
+        db.prepare("INSERT INTO projects (name) VALUES ('Written after the first upgrade')").run();
+        db.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(OLD);
+    });
+    const second = lib.boot();
+    check('the same upgrade again succeeds', second.status === 0, tail(second.out));
+    check('its copy is taken again and holds what was written since the first',
+        courseNames(join(lib.dir, copy)).includes('Written after the first upgrade'), JSON.stringify(courseNames(join(lib.dir, copy))));
+
+    // An attempt that fails half-way (as in 6), then work, then a retry: the
+    // copy from before the failed attempt is the one kept.
+    const failing = currentLibrary();
+    failing.edit((db) => {
+        const cols = db.prepare('PRAGMA table_info(answer_attempts)').all().map(c => c.name).filter(c => c !== 'subject');
+        db.exec(`DROP TABLE answer_attempts; CREATE VIEW answer_attempts AS SELECT ${cols.map(c => `NULL AS "${c}"`).join(', ')}`);
+        db.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(OLD);
+    });
+    const failed = failing.boot();
+    check('a failed attempt leaves its attempt open', failed.status !== 0 && failing.setting('migration_attempt') === OLD,
+        `exit ${failed.status}, attempt ${failing.setting('migration_attempt')}`);
+    failing.edit((db) => db.prepare("INSERT INTO projects (name) VALUES ('Written into a half-migrated library')").run());
+    const retry = failing.boot();
+    check('the retry keeps the copy taken before the failed attempt',
+        retry.status !== 0 && /Keeping the snapshot/.test(retry.out)
+        && !courseNames(join(failing.dir, copy)).includes('Written into a half-migrated library'), tail(retry.out));
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 11. a column whose ledger row cannot be written ---');
+{
+    const lib = currentLibrary();
+    const step = 'add column projects.look_back_skipped_at';
+    lib.edit((db) => {
+        db.exec('ALTER TABLE projects DROP COLUMN look_back_skipped_at');
+        db.prepare('DELETE FROM schema_ledger WHERE name = ?').run(step);
+        db.exec(`CREATE TRIGGER gate_ledger_refuses BEFORE INSERT ON schema_ledger WHEN NEW.name = '${step}'
+                 BEGIN SELECT RAISE(ABORT, 'gate: the ledger refuses'); END`);
+    });
+    const r = lib.boot();
+    check('the start fails', r.status !== 0, tail(r.out));
+    check('the column is not left behind without its ledger row', !lib.columns(lib.dbPath, 'projects').includes('look_back_skipped_at'));
+    lib.edit((db) => db.exec('DROP TRIGGER gate_ledger_refuses'));
+    const again = lib.boot();
+    check('the next start adds it', again.status === 0 && lib.columns(lib.dbPath, 'projects').includes('look_back_skipped_at'), tail(again.out));
+    const db = lib.open({ readonly: true });
+    try {
+        check('and records it in the ledger', !!db.prepare('SELECT 1 FROM schema_ledger WHERE name = ?').get(step));
+    } finally { db.close(); }
 }
 
 // ---------------------------------------------------------------------------
