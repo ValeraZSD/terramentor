@@ -1130,7 +1130,8 @@ async function generateOne(f, missing, signal) {
                 try {
                     resp = await generateResponse(user, system, [], { temperature: 0.2, signal, operation: 'authoring' });
                 } catch (err) {
-                    if (signal?.aborted || isTransient(err, signal)) throw err; // retried by generateStep
+                    // A final refusal is no verdict on the map: it ends the burst, unrecorded.
+                    if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
                     failure = err.message;
                     break;
                 }
@@ -1178,7 +1179,8 @@ async function generateOne(f, missing, signal) {
                 console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
             }
         } catch (err) {
-            if (signal?.aborted || isTransient(err, signal)) throw err; // retried by generateStep
+            // A final refusal is no verdict on the topic either: it ends the burst, unrecorded.
+            if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
             // The model could not write usable material for this topic. Record
             // it and move on: the mastery check and the card panel both still
             // generate on demand, so the learner is no worse off than before

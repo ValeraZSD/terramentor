@@ -797,7 +797,8 @@ app.post('/api/ai/create-project', (req, res) => {
             thinkingText = thinkingError?.partial || '';
             tracker.abandon();
             console.log('[AI] Thinking phase failed:', thinkingError.message);
-            if (signal.aborted) throw thinkingError;
+            // A final refusal ends the run here; any other failure only loses the notes.
+            if (signal.aborted || thinkingError?.final === true) throw thinkingError;
         }
 
         await checkModel(send);
@@ -885,6 +886,7 @@ app.post('/api/ai/create-project', (req, res) => {
             });
         } catch (summaryError) {
             tracker.abandon();
+            if (summaryError?.final === true) throw summaryError;
             console.log('[AI] Summary failed:', summaryError.message);
             projectSummary = name;
         }
