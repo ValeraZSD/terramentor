@@ -64,22 +64,26 @@ const WAYS_OUT = new Set(['Cancel', 'Close', 'Not now', 'Later', 'Set up later',
 
 /**
  * Quiet footer buttons that do something, left for a change of their own, with
- * the reason. Matched like ALLOWED. Each is a follow-up, never a habit.
+ * the reason. Matched on the file, a substring of the opening tag AND the
+ * label, and an entry that matches nothing fails: each is a follow-up, never
+ * a habit, and none outlives its button.
  */
 const QUIET_ALLOWED = [
-    { file: 'src/components/MasteryGateModal.tsx', tag: 'variant="quiet" onClick={onSkip}>',
+    { file: 'src/components/MasteryGateModal.tsx', tag: 'variant="quiet" onClick={onSkip}>', label: 'Skip topic',
       why: 'a failed result\'s footer holds up to four buttons; outlining two of them wraps it onto two rows, so it needs a cut first' },
-    { file: 'src/components/MasteryGateModal.tsx', tag: 'variant="quiet" onClick={onMarkAnyway}>',
+    { file: 'src/components/MasteryGateModal.tsx', tag: 'variant="quiet" onClick={onMarkAnyway}>', label: 'Mark done without the check',
       why: 'the same four-button footer of a failed result' },
-    { file: 'src/components/MasteryGateModal.tsx', tag: 'onClick={onSkip} disabled={submitting}',
+    { file: 'src/components/MasteryGateModal.tsx', tag: 'onClick={onSkip} disabled={submitting}', label: 'Skip topic',
       why: 'the question footer holds up to four buttons beside Previous and Next; it needs a cut first' },
-    { file: 'src/components/MasteryGateModal.tsx', tag: 'onClick={onMarkAnyway} disabled={submitting}',
+    { file: 'src/components/MasteryGateModal.tsx', tag: 'onClick={onMarkAnyway} disabled={submitting}', label: 'Mark done without the check',
       why: 'the same four-button question footer' },
-    { file: 'src/components/PlacementModal.tsx', tag: 'onClick={finish}',
+    { file: 'src/components/PlacementModal.tsx', tag: 'onClick={finish}', label: 'Finish now',
       why: 'Finish now sits beside an outlined skip and a primary Next; three buttons, a change of its own' },
-    { file: 'src/components/atlas/AtlasSettingsModal.tsx', tag: "onClick={() => setMode('settings')}",
+    { file: 'src/components/atlas/AtlasSettingsModal.tsx', tag: "onClick={() => setMode('settings')}", label: 'Settings',
       why: 'the way back to the settings, carried by its icon, beside Render again and Download; three buttons, a change of its own' },
 ];
+/** QUIET_ALLOWED entries that matched a button in this run. */
+const quietUsed = new Set();
 
 const nameOf = (el) => {
     const n = el.openingElement?.name;
@@ -230,7 +234,9 @@ function checkSource(text, rel) {
             .matchAll(/\b(?:t|tr|k)\(\s*(["'`])((?:(?!\1).)*)\1/g)].map(m => m[2]);
         const doing = labels.filter(l => !WAYS_OUT.has(l));
         if (!labels.length || !doing.length) continue;
-        if (QUIET_ALLOWED.some(a => a.file === rel && textOf(b.openingElement).includes(a.tag))) continue;
+        const open = textOf(b.openingElement);
+        const allowed = QUIET_ALLOWED.findIndex(a => a.file === rel && open.includes(a.tag) && doing.length === 1 && doing[0] === a.label);
+        if (allowed >= 0) { quietUsed.add(allowed); continue; }
         findings.push({
             file: rel, line: lineOf(b), rule: 'a quiet button in the footer does something',
             detail: `"${doing.join('" / "')}" is quiet (no edge at rest), so it reads as a caption beside the footer's other buttons — drop the variant for an outlined button at the same size, or cut it; quiet is for ${[...WAYS_OUT].slice(0, 4).join(', ')}…`,
@@ -247,6 +253,12 @@ function buttonsIn(node, out = []) {
     if (node.type === 'LogicalExpression') return buttonsIn(node.right, out);
     if (node.type === 'ConditionalExpression') { buttonsIn(node.consequent, out); return buttonsIn(node.alternate, out); }
     if (node.type === 'CallExpression') { for (const a of node.arguments) buttonsIn(a, out); return out; }
+    // `{items.map(i => <Button …/>)}`: what the callback returns is drawn here.
+    if (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') {
+        if (node.body.type !== 'BlockStatement') return buttonsIn(node.body, out);
+        for (const s of node.body.body) if (s.type === 'ReturnStatement') buttonsIn(s.argument, out);
+        return out;
+    }
     if (node.type === 'JSXFragment') { for (const c of node.children ?? []) buttonsIn(c, out); return out; }
     if (node.type === 'JSXElement') {
         const name = nameOf(node);
@@ -267,7 +279,10 @@ function footerButtons(program, textOf) {
             const cls = classText(n, textOf);
             const role = attr(n, 'role');
             const isFrame = (role && isStringish(role.value) && stringText(role.value) === 'dialog') || /\bDIALOG_SHELL\b/.test(cls);
-            if (name === 'DialogFooter' || name === 'footer' || (frame && /(?:^|\s)(?:flex-)?shrink-0\b/.test(cls) && !/\bDIALOG_BODY\b/.test(cls))) {
+            // A frame's head row is pinned too (`shrink-0 border-b`), but it is no footer.
+            const head = name === 'header' || name === 'nav' || (/(?:^|\s)border-b\b/.test(cls) && !/(?:^|\s)border-t\b/.test(cls));
+            if (name === 'DialogFooter' || name === 'footer'
+                || (frame && !head && /(?:^|\s)(?:flex-)?shrink-0\b/.test(cls) && !/\bDIALOG_BODY\b/.test(cls))) {
                 buttonsIn(n, out);
                 return;
             }
@@ -275,7 +290,8 @@ function footerButtons(program, textOf) {
                 const f = attr(n, 'footer');
                 if (f?.value) buttonsIn(f.value, out);
             }
-            for (const c of n.children ?? []) visit(c, isFrame);
+            // A <form> wrapping body and foot keeps the foot the frame's own row.
+            for (const c of n.children ?? []) visit(c, isFrame || (frame && name === 'form'));
             return;
         }
         // `{phase && <div className="shrink-0">…}` is still the frame's own row.
@@ -321,6 +337,13 @@ const FIXTURES = [
         good: `<Modal isOpen title="x" onClose={c} footer={<><Button variant="quiet">{t("Not now")}</Button><Button variant="danger">{t("Remove schedule")}</Button></>}><p>x</p><Button variant="quiet" aria-expanded={o}>{t("Show more")}</Button><p>y</p></Modal>`,
     },
     {
+        // A list of buttons in the foot is read through its callback; the frame's
+        // head row is no footer; a <form> around body and foot keeps the foot pinned.
+        rule: 'a quiet button in the footer does something',
+        bad: `<div role="dialog" className={DIALOG_SHELL}><form onSubmit={s}><div className={DIALOG_BODY}><p>x</p></div><div className="shrink-0 border-t flex">{rows.map(r => <Button variant="quiet" key={r}>{t("Remove")}</Button>)}</div></form></div>`,
+        good: `<div role="dialog" className={DIALOG_SHELL}><header className="shrink-0 border-b"><Button variant="quiet">{t("Edit title")}</Button></header><div className="flex shrink-0 border-b"><Button variant="quiet">{t("Rename")}</Button></div><div className={DIALOG_BODY}><p>x</p></div></div>`,
+    },
+    {
         rule: 'the frame is sized in vh alone',
         bad: `<div role="dialog" className="w-full max-h-[90vh] flex flex-col"><p>x</p></div>`,
         good: `<div role="dialog" className={\`w-full \${DIALOG_SHELL}\`}><p>x</p></div>`,
@@ -342,6 +365,12 @@ for (const rel of files) {
     dialogs += (text.match(/role="dialog"|<Modal\b/g) || []).length;
     findings.push(...checkSource(text, rel));
 }
+QUIET_ALLOWED.forEach((a, i) => {
+    if (!quietUsed.has(i) && files.includes(a.file)) findings.push({
+        file: a.file, line: 1, rule: 'an allowed quiet button that is gone',
+        detail: `QUIET_ALLOWED names "${a.label}" (${a.tag}) and no quiet footer button matches it any more — delete the entry`,
+    });
+});
 // A run over nothing is not a pass: a wrong --root reads as a clean tree.
 if (files.length < 50 || dialogs < 20) findings.push({ file: ROOT, line: 1, rule: 'a tree to check', detail: `${files.length} files, ${dialogs} dialogs — is --root right?` });
 

@@ -34,8 +34,8 @@ interface Props {
  * also mark it done), as an outlined button that says it goes without the
  * check. Two outlined buttons of one size read as two equal ways out, and the
  * test looked skippable, so the check is the filled primary; a quiet way out,
- * with no edge, read as a caption. Proven, or with the gate off, completing is the finish and
- * leads. Guard: `tools/finish-topic-gates.mjs`.
+ * with no edge, read as a caption. Proven, or with the gate off, completing is
+ * the finish and leads. Guard: `tools/finish-topic-gates.mjs`.
  *
  * "Take the mastery check" opens the gate modal RIGHT HERE. Navigating into the
  * workspace instead would leave the learner staring at a node detail panel,

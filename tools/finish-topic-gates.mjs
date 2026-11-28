@@ -569,7 +569,7 @@ try {
     g.__width = 0;
 
     // -- 2. inside the check ------------------------------------------------------
-    console.log('\n--- inside the check: no way out is the primary or an outlined equal ---');
+    console.log('\n--- inside the check: no way out is the primary ---');
     const mc = (i) => ({
         question: `Question ${i}?`, type: 'multiple_choice', options: ['A', 'B', 'C', 'D'], correct_answer: 'A',
         explanation: 'Because.', quizId: 1, index: i, uuid: `00000000-0000-4000-8000-00000000000${i}`,
@@ -595,6 +595,18 @@ try {
             // With no edge it read as a caption under the error, not a button.
             check(`${mode}, the check could not be drawn: the way out is an outlined button`,
                 outs.length > 0 && outs.every(b => b.fill === 'neutral'), describe(bs));
+            // jsdom has no layout, so the one-row recipe is read off the classes:
+            // a row that may not wrap, Try again holding its width (capped, so a
+            // huge text size still leaves the way past room), the way past giving
+            // up width and wrapping inside its edge, both one height.
+            const again = bs.find(b => b.label === 'Try again');
+            const cls = (b) => ` ${b?.el.className} `;
+            check(`${mode}, the check could not be drawn: the way past shares Try again's row on a phone`,
+                !!again && outs.length > 0 && outs.every(b => b.el.parentElement === again.el.parentElement)
+                && / flex-nowrap /.test(cls({ el: again.el.parentElement }))
+                && / shrink-0 /.test(cls(again)) && / max-w-\[60%\] /.test(cls(again)) && / self-stretch /.test(cls(again))
+                && outs.every(b => / self-stretch /.test(cls(b)) && !/ h-10 /.test(cls(b))),
+                `${again?.el.parentElement?.className} :: ${describe(bs)}`);
             check(`${mode}, the check could not be drawn: the ways out carry the card's names`,
                 outs.every(b => SAME_NAMES.test(b.label)), describe(outs));
         });

@@ -902,9 +902,12 @@ export default function MasteryGateModal({
                             </Button>
                         ) : (
                             <>
-                                {/* The ways out of a failed check are quiet, as in
-                                    the footer while answering: a new draw is the
-                                    way on, not an outlined equal of these. */}
+                                {/* The ways out of a failed check are still quiet, as
+                                    in the footer while answering: a new draw is the
+                                    way on. Outlined, up to four buttons would wrap
+                                    this row, so it waits for a cut (QUIET_ALLOWED in
+                                    dialog-footer-gates); the footer of a check that
+                                    could not start, below, is already outlined. */}
                                 <Button variant="quiet" className="me-auto" onClick={leave}>
                                     {t("Study More")}
                                 </Button>
@@ -942,7 +945,9 @@ export default function MasteryGateModal({
                     wrap, Try again keeps its width, and the way past gives up
                     width and breaks its label over two lines inside its own
                     edge ("Als klaar markeren zonder toets" does not fit beside
-                    "Opnieuw proberen" at 390px). Both stretch to one height. */}
+                    "Opnieuw proberen" at 390px). Both stretch to one height.
+                    Try again is capped at 60% of the row, so at a large text
+                    size it wraps too rather than push the row off the side. */}
                 {error && !submitted && ((!uncheckedOnly && !notTopic) || offerMarkAnyway || offerSkip) && (
                     <DialogFooter inset="px-6" className="flex-nowrap">
                         {offerMarkAnyway ? (
@@ -955,7 +960,7 @@ export default function MasteryGateModal({
                             </Button>
                         )}
                         {!uncheckedOnly && !notTopic && (
-                            <Button variant="primary" wrap className="shrink-0 self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
+                            <Button variant="primary" wrap className="shrink-0 max-w-[60%] self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
                                 {t("Try again")}
                             </Button>
                         )}
