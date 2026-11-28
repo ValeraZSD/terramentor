@@ -128,7 +128,9 @@ export default function Workspace() {
 
     useEffect(() => {
         const handleMouseMove = (e: MouseEvent) => {
-            if (!resizing.current || !panelRef.current) return;
+            // While the middle view is not drawn (the room narrowed mid-drag)
+            // there is no width to trade: keep the one the drag had reached.
+            if (!resizing.current || !panelRef.current || panelMax.current < PANEL_MIN) return;
             // The panel's far edge stays put: it ends where the row ends, which
             // is short of the window's edge while the assistant is docked.
             const r = panelRef.current.getBoundingClientRect();

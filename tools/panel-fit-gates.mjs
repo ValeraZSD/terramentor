@@ -252,6 +252,9 @@ CASES['1440 right to left, assistant closed, panel 600'] = { size: SIZES[3], c: 
 CASES['1440 drag the panel to 320, assistant docked'] = { size: SIZES[3], c: { assistant: true, panel: 420 }, drag: { handle: 'panel', to: 320, expect: 320 } };
 CASES['1440 drag the sidebar to 500, assistant docked'] = { size: SIZES[3], c: { assistant: true, panel: 420 }, drag: { handle: 'sidebar', to: 500, expect: 300 } };
 CASES['1440 right to left, drag the panel to 500'] = { size: SIZES[3], c: { panel: 420, lang: 'ar' }, drag: { handle: 'panel', to: 500, expect: 500 } };
+// The window narrows mid-drag until the middle view goes: the moves made then
+// leave the width the drag had reached, and it is back when the room returns.
+CASES['1440 drag the panel to 330, window narrows mid-drag'] = { size: SIZES[3], c: { assistant: true, panel: 420 }, drag: { handle: 'panel', to: 330, expect: 330, narrowTo: 1024 } };
 
 /** The column a handle sizes, and the handle on its edge. */
 const COLUMN = {
@@ -259,7 +262,7 @@ const COLUMN = {
     sidebar: `document.querySelector('[data-course-sidebar]')`,
 };
 /** Drag a column's handle so that the column would be `to` px wide, as a mouse does. */
-async function drag(page, { handle, to }) {
+async function drag(page, { handle, to, narrowTo }, size) {
     const at = await page.evaluate(`(() => {
         const col = ${COLUMN[handle]};
         const grip = col && [...col.children].find((c) => getComputedStyle(c).cursor === 'col-resize');
@@ -275,8 +278,18 @@ async function drag(page, { handle, to }) {
     await mouse('mouseMoved', at.x, { button: 'none' });
     await mouse('mousePressed', at.x, { clickCount: 1 });
     for (let i = 1; i <= 8; i++) { await mouse('mouseMoved', at.x + (at.target - at.x) * i / 8, { buttons: 1 }); await sleep(40); }
+    let hidden = null;
+    if (narrowTo) {
+        // Still holding the button: the window narrows until the middle view is gone.
+        await page.send('Emulation.setDeviceMetricsOverride', { width: narrowTo, height: size.height, deviceScaleFactor: 1, mobile: false });
+        await sleep(600);
+        hidden = await page.evaluate(`(document.querySelector('[data-workspace-center]')?.offsetWidth ?? -1) === 0`);
+        for (let i = 1; i <= 4; i++) { await mouse('mouseMoved', at.target - 20 * i, { buttons: 1 }); await sleep(40); }
+    }
     await mouse('mouseReleased', at.target, { clickCount: 1 });
+    if (narrowTo) await page.send('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: 1, mobile: false });
     await sleep(800);
+    return { hidden };
 }
 
 const t0 = Date.now();
@@ -291,7 +304,12 @@ for (const size of SIZES) {
             try {
                 await reachCase(s.c)(page, ctx);
                 if (s.drag) {
-                    await drag(page, s.drag);
+                    const { hidden } = await drag(page, s.drag, size);
+                    if (s.drag.narrowTo) {
+                        check(`${label}: at ${s.drag.narrowTo} the middle view is not drawn`, hidden === true);
+                        const saved = await page.evaluate(`fetch('/api/settings').then((r) => r.json()).then((x) => Number(x.detailPanelWidth))`);
+                        check(`${label}: the stored panel width is the ${s.drag.expect} the drag reached (${saved})`, Math.abs(saved - s.drag.expect) <= 2);
+                    }
                     const got = await page.evaluate(`Math.round((${COLUMN[s.drag.handle]})?.getBoundingClientRect().width ?? -1)`);
                     check(`${label}: the ${s.drag.handle} is drawn ${s.drag.expect}px wide (${got})`, Math.abs(got - s.drag.expect) <= 2);
                 }
