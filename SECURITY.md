@@ -46,9 +46,10 @@ your data at all." Those are different claims and we only make the second one.
   (the app remembers the last 32 pages, forgets them when it restarts, asks a page that timed
   out or whose server failed again after a few minutes, and a page the site refused or does not
   have only hours later), and a lesson that used one ends with a link to it; (c) fetching a
-  URL you explicitly asked it to fetch; (c2) **reading the link of a short course** when you
-  press Read in the Short courses box on Projects, or Create on a short course the assistant
-  prepared from a link (`server/linkReader.js`): a web page or a PDF is one ordinary request to
+  URL you explicitly asked it to fetch; (c2) **reading a link you add as course material**:
+  in the New course window a link is read when you paste or drop it there, or press Add link
+  (several at once, up to 100 sources in all), and when you press Create on a short course the
+  assistant prepared from a link (`server/linkReader.js`): a web page or a PDF is one ordinary request to
   the address you gave, through the same URL vetting (`server/netSafety.js`: an address on your
   own machine or network is refused before any connection unless the server was started with
   `ALLOW_PRIVATE_FETCH=1`, a redirect is vetted again), with a
@@ -183,7 +184,9 @@ your data at all." Those are different claims and we only make the second one.
     it to `127.0.1.1`, so `http://<name>:3001` opened on the machine itself is still this
     machine; only its own hosts file answers that name). Anything else is refused, and setting the first password from
     another device takes a one-time setup code printed in the server's log, so whoever
-    reaches an unlocked app first cannot choose its password. A container always sees its
+    reaches an unlocked app first cannot choose its password. A device already let in (below)
+    needs that code too: a password set from it would make it the owner and sign this computer
+    out. A container always sees its
     requests arrive from outside, so the Docker image asks for the code on first use
     (`docker compose logs app`). `AUTH_ALLOW_OPEN_REMOTE=1` turns this off. **What the app
     cannot see:** a raw TCP tunnel that sends `Host: localhost` and adds no header looks
@@ -241,7 +244,8 @@ your data at all." Those are different claims and we only make the second one.
     is listed with a Remove that ends it on its next request; one unused for 180 days is
     forgotten; setting the first password, or changing it, ends every one but the device that
     did it. Neither way in may press the desktop's own controls (quit, open the data folder,
-    start at login, window mode, restore a library, download or install an update) or
+    start at login, window mode, restore a library, and, while a password is set, download or
+    install an update) or
     change where the app sends requests (the model connections and addresses, the models each
     job runs on, the search address, the hosted search keys, the embeddings provider, the
     ChatGPT sign-in, pulling or deleting a local model): those stay with this computer or a password session. A connected device cannot read or change the API key, which
@@ -685,9 +689,10 @@ Docker and git installs are shown the command to run instead (see below).
   from a key kept in the data folder (`instance.key`, readable by this user only), the same
   check the launcher uses to decide that a copy is already running; another program answering
   on the port does not count.
-- **Who may press it:** this computer, or a session signed in with the password. A device
-  connected by its key without the password (see "What is protected") reads the update panel but
-  cannot download, install, check or change the update settings. So the most anyone who may
+- **Who may press it:** this computer, or a session signed in with the password. While no
+  password is set, a device that is in (see "What is protected") may press it too: it has no
+  password to sign in with. Once one is set, a device connected by its key without the password
+  reads the update panel but cannot download, install, check or change the update settings. So the most anyone who may
   press the button can do is make your copy install the newest official release, which is
   what pressing it does.
 - **What it never touches:** your library. It lives outside the app's folder (or in the
@@ -937,8 +942,9 @@ about ten minutes:
    "Find resources" on adds DuckDuckGo, Wikipedia, GitHub (and your SearXNG, and any hosted
    search engine you saved a key for) for the duration of that creation, and nothing after it.
    Pressing **Find resources** on one topic reaches the same hosts, for that topic only.
-   Reading a short course's link reaches that link's host (and `www.youtube.com` for a video,
-   up to six requests), once per press of Read, or of Create on the assistant's card. Any of
+   Reading a link added as course material reaches that link's host (and `www.youtube.com` for
+   a video, up to six requests), once per link pasted, dropped or added in the New course
+   window, or per press of Create on the assistant's card. Any of
    these requests that is redirected follows at most three redirect hops, each one more request,
    each vetted like the first address (never your own machine or network, unless the server
    was started with `ALLOW_PRIVATE_FETCH=1`; cloud metadata addresses stay refused): a page link's

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
 import { isAppleOS, modShortcut, usePhysicalKeyboard } from '../utils/platform';
 import { shortcutLetter } from '../utils/escapeKey';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import type {
     SearchResultItem,
@@ -162,7 +163,7 @@ function ResultItem({
         >
         <button data-row="search-result"
             type="button"
-            className="flex-1 min-w-0 flex items-start gap-3 px-4 py-3 text-left"
+            className="flex-1 min-w-0 flex items-start gap-3 px-4 py-3 text-start"
             onClick={onSelect}
         >
             <div
@@ -208,7 +209,7 @@ function ResultItem({
                 size="sm"
                 label={tr("Open “{{title}}” in a new tab", { title: item.title })}
                 icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
-                className="mt-2.5 mr-3"
+                className="mt-2.5 me-3"
                 onFocus={onFocusLink}
                 onClick={() => onOpenLink(link)}
             />
@@ -231,7 +232,7 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
     // landscape clears `sm:` but still has no keys to press.
     const hasKeyboard = usePhysicalKeyboard();
 
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const projects = useStore(s => s.projects);
     const nodes = useStore(s => s.nodes);
     const currentProjectId = useStore(s => s.currentProjectId);
@@ -386,9 +387,10 @@ export default function SearchBar({ iconOnly }: { iconOnly?: boolean } = {}) {
 
     // Auto-scroll selected item into view
     useEffect(() => {
-        if (!resultsRef.current) return;
-        const selected = resultsRef.current.querySelector('[data-selected="true"]');
-        selected?.scrollIntoView({ block: 'nearest' });
+        // The results list alone: native scrollIntoView would also scroll the page.
+        const list = resultsRef.current;
+        if (!list) return;
+        scrollIntoViewWithin(list.querySelector<HTMLElement>('[data-selected="true"]'), { boundary: list, block: 'nearest' });
     }, [selectedIndex]);
 
     const handleClose = () => {

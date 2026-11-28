@@ -24,6 +24,7 @@
 // (tools/mock-exam-gates.mjs) never read the wall clock.
 
 import db from './database.js';
+import { KeyedError, k } from './clientError.js';
 import { ATTEMPT_ID_ERROR, readAttemptId, recordOnce, updateMasteryFromAttempt } from './mastery.js';
 import { WORK_LEAF } from './today.js';
 import { banksOfProject, logAsked, orderForAsking } from './questionLog.js';
@@ -31,14 +32,14 @@ import { isUnverified } from './questionTrust.js';
 import { ANSWER_FORMATS, gradeLocally } from './answerFormats.js';
 
 /** An error whose message is safe to show and whose status the route sends. */
-export class MockExamError extends Error {
-    constructor(status, message) {
-        super(message);
+export class MockExamError extends KeyedError {
+    constructor(status, key, params) {
+        super(key, params);
         this.status = status;
         this.expose = true;
     }
 }
-const bad = (message) => new MockExamError(400, message);
+const bad = (key, params) => new MockExamError(400, key, params);
 
 const cache = new Map();
 const stmt = (sql) => {
@@ -51,6 +52,21 @@ const MAX_PARTS = 200;
 const MAX_MINUTES = 24 * 60;
 const MAX_POINTS = 1000;
 const iso = (ms) => new Date(ms).toISOString();
+
+/**
+ * The clock a mock gets: its own time stretched by the learner's Time limits
+ * setting (`drill_time_scale`: twice, three times, or 'off' for no clock; 0 is
+ * no clock), the same setting every timed drill follows. Read when the mock
+ * starts and kept in its time allowed, so a change mid-exam never moves a
+ * running clock. A value this build does not know is the normal time
+ * (src/components/drills/parseDrill.ts normalizeDrillTimeScale;
+ * src/components/mockExam/mockClock.ts mockClockSeconds shows the same).
+ */
+function clockSeconds(seconds) {
+    const scale = stmt("SELECT value FROM settings WHERE key = 'drill_time_scale'").get()?.value;
+    if (scale === 'off') return 0;
+    return scale === '2' || scale === '3' ? seconds * Number(scale) : seconds;
+}
 
 // ---- grading ---------------------------------------------------------------
 
@@ -85,8 +101,8 @@ export function passPointsFor(shape) {
 // ---- papers ----------------------------------------------------------------
 
 const partsOf = (paperId) => stmt(`
-    SELECT p.id, p.question, p.part, p.points, p.node_id AS nodeId, n.title AS topic
-    FROM exam_paper_parts p LEFT JOIN nodes n ON n.id = p.node_id
+    SELECT p.id, p.question, p.part, p.points, n.id AS nodeId, n.title AS topic
+    FROM exam_paper_parts p LEFT JOIN live_nodes n ON n.id = p.node_id
     WHERE p.paper_id = ? ORDER BY p.position
 `).all(paperId);
 
@@ -107,14 +123,17 @@ function paperView(row) {
         solutionDocumentId: row.solution_document_id,
         // A PDF opens beside the points; a picture opens in its own tab.
         solutionKind: row.solution_document_id == null ? null
-            : stmt('SELECT file_type FROM documents WHERE id = ?').get(row.solution_document_id)?.file_type ?? null,
+            : stmt('SELECT file_type FROM live_documents documents WHERE id = ?').get(row.solution_document_id)?.file_type ?? null,
         total,
         passPoints: passPointsFor(shape),
         parts,
     };
 }
 
-const paperRow = (id) => stmt('SELECT * FROM exam_papers WHERE id = ?').get(id);
+// Only a paper of a live course: a deleted course's papers and mocks are not
+// read, written or finished until its Restore.
+const paperRow = (id) => stmt(`SELECT ep.* FROM exam_papers ep JOIN live_projects pr ON pr.id = ep.project_id
+    WHERE ep.id = ?`).get(id);
 
 export function getPaper(id) {
     const row = paperRow(id);
@@ -123,9 +142,9 @@ export function getPaper(id) {
 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const MAX_GRADE = 1000;
-const optNumber = (v, name) => {
+const optNumber = (v, refusal) => {
     if (v === null || v === undefined || v === '') return null;
-    if (!finite(v) || v < 0 || v > MAX_GRADE) throw bad(`${name} must be a number from 0 to ${MAX_GRADE}`);
+    if (!finite(v) || v < 0 || v > MAX_GRADE) throw bad(refusal, { max: MAX_GRADE });
     return v;
 };
 /** The kinds a browser shows inline, so the paper and its solution open beside the points. */
@@ -138,53 +157,62 @@ function readPaperInput(projectId, input) {
     if (!title || title.length > 200) throw bad('A paper needs a title (up to 200 characters)');
     const minutes = input.minutes;
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_MINUTES) throw bad('The time allowed must be a whole number of minutes, at least 1');
-    const gradeMin = optNumber(input.gradeMin, 'The lowest grade');
-    const gradeMax = optNumber(input.gradeMax, 'The highest grade');
-    const passGrade = optNumber(input.passGrade, 'The pass grade');
+    const gradeMin = optNumber(input.gradeMin, k('The lowest grade must be a number from 0 to {{max}}'));
+    const gradeMax = optNumber(input.gradeMax, k('The highest grade must be a number from 0 to {{max}}'));
+    const passGrade = optNumber(input.passGrade, k('The pass grade must be a number from 0 to {{max}}'));
     if ((gradeMin == null) !== (gradeMax == null)) throw bad('A grade formula needs both its lowest and its highest grade');
     if (gradeMin != null && !(gradeMax > gradeMin)) throw bad('The highest grade must be above the lowest');
     if (passGrade != null && (gradeMin == null || passGrade < gradeMin || passGrade > gradeMax)) {
         throw bad('The pass grade must lie between the lowest and the highest grade');
     }
-    const doc = (v, name) => {
+    const doc = (v, refusal) => {
         if (v == null) return null;
         if (!Number.isInteger(v) || !stmt(`
-            SELECT 1 FROM documents WHERE id = ? AND project_id = ? AND file_hash IS NOT NULL
+            SELECT 1 FROM live_documents documents WHERE id = ? AND project_id = ? AND file_hash IS NOT NULL
                 AND status IS NOT 'failed' AND file_type IN (${SHOWN_KINDS_SQL})
         `).get(v, projectId)) {
-            throw bad(`The ${name} must be a file of this course`);
+            throw bad(refusal);
         }
         return v;
     };
-    const paperDocumentId = doc(input.paperDocumentId, 'paper');
-    const solutionDocumentId = doc(input.solutionDocumentId, 'worked solution');
+    const paperDocumentId = doc(input.paperDocumentId, k('The paper must be a file of this course'));
+    const solutionDocumentId = doc(input.solutionDocumentId, k('The worked solution must be a file of this course'));
 
     const raw = Array.isArray(input.parts) ? input.parts : [];
     if (raw.length === 0) throw bad('A paper needs at least one question with its points');
-    if (raw.length > MAX_PARTS) throw bad(`A paper has at most ${MAX_PARTS} parts`);
+    if (raw.length > MAX_PARTS) throw bad('A paper has at most {{count}} parts', { count: MAX_PARTS });
     const seen = new Set();
     const parts = raw.map((p, i) => {
         const question = String(p?.question ?? '').trim();
         const part = String(p?.part ?? '').trim();
-        if (!question || question.length > 20 || part.length > 20) throw bad(`Part ${i + 1} needs a question number`);
+        if (!question || question.length > 20 || part.length > 20) throw bad('Part {{number}} needs a question number', { number: i + 1 });
         const key = `${question}\u0000${part}`;
-        if (seen.has(key)) throw bad(`Question ${question}${part} is listed twice`);
+        const named = { question: question + part };
+        if (seen.has(key)) throw bad('Question {{question}} is listed twice', named);
         seen.add(key);
-        if (!Number.isInteger(p.points) || p.points < 1 || p.points > MAX_POINTS) throw bad(`Question ${question}${part} needs its points, a whole number of at least 1`);
+        if (!Number.isInteger(p.points) || p.points < 1 || p.points > MAX_POINTS) throw bad('Question {{question}} needs its points, a whole number of at least 1', named);
         let nodeId = null;
         if (p.nodeId != null) {
-            if (!Number.isInteger(p.nodeId) || !stmt(`SELECT 1 FROM nodes n WHERE n.id = ? AND n.project_id = ? AND ${WORK_LEAF}`).get(p.nodeId, projectId)) {
-                throw bad(`The topic of question ${question}${part} is not in this course`);
+            if (!Number.isInteger(p.nodeId) || !stmt(`SELECT 1 FROM live_nodes n WHERE n.id = ? AND n.project_id = ? AND ${WORK_LEAF}`).get(p.nodeId, projectId)) {
+                throw bad('The topic of question {{question}} is not in this course', named);
             }
             nodeId = p.nodeId;
         }
         return { question, part, points: p.points, nodeId };
     });
+    // The total printed on the paper's cover, when given, catches a mistyped
+    // row: the parts must add up to it. It is a check, not stored.
+    if (input.printedTotal != null) {
+        const printed = input.printedTotal;
+        if (!Number.isInteger(printed) || printed < 1 || printed > MAX_POINTS * MAX_PARTS) throw bad('The total printed on the paper must be a whole number of points');
+        const sum = parts.reduce((a, p) => a + p.points, 0);
+        if (sum !== printed) throw bad('The parts add up to {{sum}} points, but the paper prints {{printed}}', { sum, printed });
+    }
     return { title, minutes, gradeMin, gradeMax, passGrade, paperDocumentId, solutionDocumentId, parts };
 }
 
 export function createPaper(projectId, input) {
-    if (!stmt('SELECT 1 FROM projects WHERE id = ?').get(projectId)) throw new MockExamError(404, 'Course not found');
+    if (!stmt('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) throw new MockExamError(404, 'Course not found');
     const p = readPaperInput(projectId, input);
     const id = db.transaction(() => {
         const paperId = Number(stmt(`
@@ -211,7 +239,7 @@ export function deletePaper(id) {
 
 /** Everything the course's mock exam screen opens with. */
 export function listForProject(projectId, { now = Date.now() } = {}) {
-    if (!stmt('SELECT 1 FROM projects WHERE id = ?').get(projectId)) throw new MockExamError(404, 'Course not found');
+    if (!stmt('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) throw new MockExamError(404, 'Course not found');
     const papers = stmt("SELECT * FROM exam_papers WHERE project_id = ? AND source = 'paper' ORDER BY created_at, id").all(projectId).map(row => {
         const view = paperView(row);
         const sittings = stmt('SELECT * FROM mock_sittings WHERE paper_id = ? ORDER BY started_at, id').all(row.id)
@@ -222,10 +250,10 @@ export function listForProject(projectId, { now = Date.now() } = {}) {
         return { ...view, sittings };
     });
     const topics = stmt(`
-        SELECT n.id, n.title FROM nodes n WHERE n.project_id = ? AND ${WORK_LEAF} ORDER BY n.position, n.id
+        SELECT n.id, n.title FROM live_nodes n WHERE n.project_id = ? AND ${WORK_LEAF} ORDER BY n.position, n.id
     `).all(projectId);
     const documents = stmt(`
-        SELECT id, title, file_type AS fileType FROM documents
+        SELECT id, title, file_type AS fileType FROM live_documents documents
         WHERE project_id = ? AND file_hash IS NOT NULL AND status IS NOT 'failed' AND file_type IN (${SHOWN_KINDS_SQL})
         ORDER BY id DESC
     `).all(projectId);
@@ -234,7 +262,8 @@ export function listForProject(projectId, { now = Date.now() } = {}) {
 
 // ---- sittings and the clock --------------------------------------------------
 
-const sittingRow = (id) => stmt('SELECT * FROM mock_sittings WHERE id = ?').get(id);
+const sittingRow = (id) => stmt(`SELECT s.* FROM mock_sittings s JOIN exam_papers ep ON ep.id = s.paper_id
+    JOIN live_projects pr ON pr.id = ep.project_id WHERE s.id = ?`).get(id);
 
 function elapsedOf(s, now) {
     const running = s.running_since ? Math.max(0, Math.floor((now - Date.parse(s.running_since)) / 1000)) : 0;
@@ -281,13 +310,13 @@ export function startSitting(paperId, { question = null, now = Date.now() } = {}
     if (question != null) {
         const q = String(question);
         const pts = paper.parts.filter(p => p.question === q).reduce((a, p) => a + p.points, 0);
-        if (!pts) throw bad(`This paper has no question ${q}`);
+        if (!pts) throw bad('This paper has no question {{question}}', { question: q });
         timeAllowed = Math.ceil(paper.minutes * pts / paper.total) * 60;
     }
     const id = Number(stmt(`
         INSERT INTO mock_sittings (paper_id, question, time_allowed, elapsed, running_since, status, started_at)
         VALUES (?, ?, ?, 0, ?, 'writing', ?)
-    `).run(paperId, question == null ? null : String(question), timeAllowed, iso(now), iso(now)).lastInsertRowid);
+    `).run(paperId, question == null ? null : String(question), clockSeconds(timeAllowed), iso(now), iso(now)).lastInsertRowid);
     return getSitting(id, { now });
 }
 
@@ -311,6 +340,28 @@ export function resumeSitting(id, { now = Date.now() } = {}) {
     if (s.status === 'writing' && !s.running_since) {
         stmt('UPDATE mock_sittings SET running_since = ? WHERE id = ?').run(iso(now), id);
     }
+    return getSitting(id, { now });
+}
+
+/**
+ * Take time spent away off a running clock (a phone call, the screen put
+ * away): the clock counts as if paused `seconds` ago and resumed now, in one
+ * write. Never further back than the clock's last start, so time banked
+ * before a pause is never taken off.
+ */
+export function takeAwayTimeOff(id, seconds, { now = Date.now() } = {}) {
+    const s = requireSitting(id);
+    // Only a paper written at the desk: on a course mock the screen is the
+    // exam, so time away from it is not time the learner can vouch for.
+    if (isCourse(s)) throw bad('Time away is taken off a past paper only');
+    // Started with Time limits Off: no clock, and the time written it reports stays as written.
+    if (!s.time_allowed) throw bad('This paper has no clock to take time off');
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > 86_400) throw bad('The time away must be a whole number of seconds, from 1 to a day');
+    // Paused (in another tab, say) since the offer was made: nothing is taken
+    // off, and the screen must hear that rather than a sitting that looks done.
+    if (s.status !== 'writing' || !s.running_since) throw new MockExamError(409, 'The clock is paused, so no time was taken off');
+    const from = Math.max(Date.parse(s.running_since), now - seconds * 1000);
+    stmt('UPDATE mock_sittings SET elapsed = ?, running_since = ? WHERE id = ?').run(elapsedOf(s, from), iso(now), id);
     return getSitting(id, { now });
 }
 
@@ -351,7 +402,7 @@ export function setPartScore(sittingId, partId, points) {
         stmt('DELETE FROM mock_part_scores WHERE sitting_id = ? AND part_id = ?').run(sittingId, partId);
     } else {
         if (!finite(points) || points < 0 || points > part.points || !Number.isInteger(points * 2)) {
-            throw bad(`Points for this part are 0 to ${part.points}, in halves`);
+            throw bad('Points for this part are 0 to {{max}}, in halves', { max: part.points });
         }
         stmt(`
             INSERT INTO mock_part_scores (sitting_id, part_id, points) VALUES (?, ?, ?)
@@ -380,11 +431,26 @@ function resultOf(s, paper) {
         const q = byQ.get(p.question) ?? { question: p.question, points: 0, earned: 0, lost: 0, topics: [] };
         q.points += p.points;
         q.earned += p.earned ?? 0;
-        if (p.nodeId != null && !q.topics.some(t => t.id === p.nodeId)) q.topics.push({ id: p.nodeId, title: p.topic });
+        // A deleted topic keeps its part's points but is never named or offered.
+        if (p.nodeId != null && p.topic != null && !q.topics.some(t => t.id === p.nodeId)) q.topics.push({ id: p.nodeId, title: p.topic });
         byQ.set(p.question, q);
     }
     const questions = [...byQ.values()].map(q => ({ ...q, lost: q.points - q.earned }));
     questions.sort((a, b) => b.lost - a.lost);
+
+    // The topic that lost the most points (an unmarked part lost all of
+    // its), the one the result offers to practise; ties go to the smaller
+    // share kept, then the paper's order. Parts with no topic are never offered.
+    const byTopic = new Map();
+    for (const p of parts) {
+        if (p.nodeId == null || p.topic == null) continue;
+        const t = byTopic.get(p.nodeId) ?? { id: p.nodeId, title: p.topic, points: 0, lost: 0 };
+        t.points += p.points;
+        t.lost += p.points - (p.earned ?? 0);
+        byTopic.set(p.nodeId, t);
+    }
+    const weakest = [...byTopic.values()].filter(t => t.lost > 0)
+        .sort((a, b) => b.lost - a.lost || b.lost / b.points - a.lost / a.points)[0] ?? null;
 
     return {
         earned,
@@ -395,6 +461,7 @@ function resultOf(s, paper) {
         passed: passPoints == null ? null : earned >= passPoints,
         parts,
         questions,
+        weakest,
     };
 }
 
@@ -517,7 +584,7 @@ export function spreadOf(right, n) {
 
 /** The course's real exam as described, or null when it is not. Its date is the course's deadline. */
 export function getExam(projectId) {
-    const r = stmt('SELECT exam_on_screen, exam_questions, exam_minutes, exam_pass FROM projects WHERE id = ?').get(projectId);
+    const r = stmt('SELECT exam_on_screen, exam_questions, exam_minutes, exam_pass FROM live_projects projects WHERE id = ?').get(projectId);
     if (!r || r.exam_on_screen == null) return null;
     if (!r.exam_on_screen) return { onScreen: false, questions: null, minutes: null, passRight: null };
     return { onScreen: true, questions: r.exam_questions, minutes: r.exam_minutes, passRight: r.exam_pass };
@@ -525,13 +592,13 @@ export function getExam(projectId) {
 
 /** Describe the real exam: `{ onScreen }`, and for an on-screen one its length, minutes and pass line. `{}` clears it. */
 export function setExam(projectId, input) {
-    if (!stmt('SELECT 1 FROM projects WHERE id = ?').get(projectId)) throw new MockExamError(404, 'Course not found');
+    if (!stmt('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) throw new MockExamError(404, 'Course not found');
     const write = stmt('UPDATE projects SET exam_on_screen = ?, exam_questions = ?, exam_minutes = ?, exam_pass = ? WHERE id = ?');
     if (input?.onScreen == null) { write.run(null, null, null, null, projectId); return null; }
     if (typeof input.onScreen !== 'boolean') throw bad('onScreen is true or false');
     if (!input.onScreen) { write.run(0, null, null, null, projectId); return getExam(projectId); }
     const { questions, minutes = null, passRight = null } = input;
-    if (!Number.isInteger(questions) || questions < 1 || questions > MAX_DRAW) throw bad(`The real exam has 1 to ${MAX_DRAW} questions`);
+    if (!Number.isInteger(questions) || questions < 1 || questions > MAX_DRAW) throw bad('The real exam has 1 to {{max}} questions', { max: MAX_DRAW });
     if (minutes != null && (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_MINUTES)) throw bad('The real exam\'s time is a whole number of minutes, at least 1');
     if (passRight != null && (!Number.isInteger(passRight) || passRight < 0 || passRight > questions)) throw bad('The pass line is a number of right answers, at most the number of questions');
     write.run(1, questions, minutes, passRight, projectId);
@@ -542,7 +609,7 @@ export function setExam(projectId, input) {
 
 /** The ready questions per studied topic, and what was left out and why. */
 function courseBanks(projectId) {
-    const topics = stmt(`SELECT n.id, n.title, ${STUDIED} AS studied FROM nodes n WHERE n.project_id = ? AND ${WORK_LEAF} ORDER BY n.position, n.id`).all(projectId);
+    const topics = stmt(`SELECT n.id, n.title, ${STUDIED} AS studied FROM live_nodes n WHERE n.project_id = ? AND ${WORK_LEAF} ORDER BY n.position, n.id`).all(projectId);
     const studied = topics.filter(t => t.studied);
     // One read for the whole course: the mock list asks for this on every open.
     const byTopic = banksOfProject(projectId);
@@ -623,8 +690,8 @@ function askedKeys(entries) {
  * mock is what there is, and says so.
  */
 export function drawCourseMock(projectId, { size, minutes = null, now = Date.now(), lookBack = false } = {}) {
-    if (!stmt('SELECT 1 FROM projects WHERE id = ?').get(projectId)) throw new MockExamError(404, 'Course not found');
-    if (!Number.isInteger(size) || size < 1 || size > MAX_DRAW) throw bad(`A mock asks 1 to ${MAX_DRAW} questions`);
+    if (!stmt('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) throw new MockExamError(404, 'Course not found');
+    if (!Number.isInteger(size) || size < 1 || size > MAX_DRAW) throw bad('A mock asks 1 to {{max}} questions', { max: MAX_DRAW });
     if (minutes != null && (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_MINUTES)) throw bad('The clock is a whole number of minutes, at least 1');
     const { banks } = courseBanks(projectId);
     const all = banks.flatMap(b => b.ready);
@@ -674,7 +741,7 @@ export function drawCourseMock(projectId, { size, minutes = null, now = Date.now
         return Number(stmt(`
             INSERT INTO mock_sittings (paper_id, question, time_allowed, elapsed, running_since, status, started_at)
             VALUES (?, NULL, ?, 0, ?, 'writing', ?)
-        `).run(paperId, minutes ? minutes * 60 : 0, iso(now), iso(now)).lastInsertRowid);
+        `).run(paperId, minutes ? clockSeconds(minutes * 60) : 0, iso(now), iso(now)).lastInsertRowid);
     })();
     return { sitting: getSitting(id, { now }), asked: size, drawn: picked.length, short: picked.length < size };
 }
@@ -699,10 +766,10 @@ function publicQuestion(q) {
 }
 
 const courseRows = (s) => stmt(`
-    SELECT p.id, p.position, p.node_id AS nodeId, p.item, p.quiz_id AS quizId, p.question_index AS questionIndex,
+    SELECT p.id, p.position, n.id AS nodeId, p.item, p.quiz_id AS quizId, p.question_index AS questionIndex,
            n.title AS topic, sc.answer, sc.points, sc.later, sc.in_time_answer AS inTimeAnswer, sc.in_time_points AS inTimePoints
     FROM exam_paper_parts p
-    LEFT JOIN nodes n ON n.id = p.node_id
+    LEFT JOIN live_nodes n ON n.id = p.node_id
     LEFT JOIN mock_part_scores sc ON sc.part_id = p.id AND sc.sitting_id = ?
     WHERE p.paper_id = ? ORDER BY p.position
 `).all(s.id, s.paper_id).map(r => ({ ...r, q: safeParse(r.item) || {}, later: !!r.later, right: r.answer != null && r.points === 1 }));

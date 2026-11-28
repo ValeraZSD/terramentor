@@ -18,7 +18,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectKeys, englishEntries, pluralCategories } from './lib/i18nKeys.mjs';
+import { collectAppKeys, englishEntries, pluralCategories } from './lib/i18nKeys.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
@@ -38,7 +38,7 @@ const baseKey = (k) => k.replace(/_(zero|one|two|few|many|other)$/, '');
 
 // --- the source list -------------------------------------------------------------
 console.log('--- en.json against the source ---');
-const used = collectKeys(srcDir);
+const used = collectAppKeys(repoRoot);
 ok('the source uses translation keys', used.size > 1000, `${used.size} distinct keys`);
 const en = JSON.parse(readFileSync(join(localesDir, 'en.json'), 'utf8'));
 const expected = {};
@@ -136,7 +136,7 @@ ok('the html lang attribute follows the language', /documentElement\.lang = /.te
     check('a Russian browser with nothing cached states ru', run({ languages: ['ru-RU', 'en-US'] }), 'ru');
     check('a language the app lacks is skipped for the next one', run({ languages: ['ko', 'pt_BR'] }), 'pt');
     check('tags are read case-blind', run({ languages: ['DE-AT'] }), 'de');
-    check('none it has is English', run({ languages: ['ko', 'ar'] }), 'en');
+    check('none it has is English', run({ languages: ['ko', 'he'] }), 'en');
     check('the language this device showed last wins over the browser', run({ languages: ['ru'] }, 'nl'), 'nl');
     check('a cached auto follows the browser', run({ languages: ['fr'] }, 'auto'), 'fr');
     check('a cached code the app does not have is ignored', run({ languages: ['de'] }, 'xx'), 'de');

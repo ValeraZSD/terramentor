@@ -1,5 +1,6 @@
 import type { QuizQuestion } from '../../types';
 import { k } from '../../i18n';
+import { isRtl } from '../../utils/direction';
 
 /**
  * The answer formats, as the CLIENT knows them — the mirror of
@@ -162,7 +163,8 @@ export function answerAsText(question: Pick<QuizQuestion, 'type' | 'template'>, 
     }
     if (question.type === 'sequence') {
         const steps = parseSequence(stored);
-        return steps ? steps.join(' → ') : stored;
+        // The arrow points the way the line is read.
+        return steps ? steps.join(isRtl() ? ' ← ' : ' → ') : stored;
     }
     return stored;
 }
@@ -273,6 +275,15 @@ export function spellingSlipOf(question: Pick<QuizQuestion, 'type' | 'correct_an
         }
     }
     return null;
+}
+
+/**
+ * The headline over an answer marked right (a key for `t()`). Right only
+ * because a slip was forgiven, it says so: a bare "Correct" over a misspelling
+ * teaches the misspelling.
+ */
+export function correctVerdict(question: Pick<QuizQuestion, 'type' | 'correct_answer' | 'accept'>, answer: string): string {
+    return spellingSlipOf(question, answer) !== null ? k("Correct, with a spelling slip") : k("Correct");
 }
 
 /** "3.0 × 10^8", "3.0 x 10**8" — how a physics answer is written outside a programming language. */
