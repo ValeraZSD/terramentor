@@ -107,8 +107,8 @@ for (const code of files) {
     check(`${code}: every plural key carries each form ${code} selects [${cats.join(', ')}]`, firstOf(missingForms), []);
     // A translation identical to its key is untranslated (unless it is a name).
     const translated = singular.filter((k) => k in data && data[k] !== k).length;
-    const pluralDone = pluralKeys.filter((k) => cats.every((c) => `${k}_${c}` in data)).length;
-    rows.push({ code, coverage: ((translated + pluralDone) / (singular.length + pluralKeys.length) * 100).toFixed(1), missing: singular.length - singular.filter((k) => k in data).length });
+    const pluralDone = [...pluralBases].filter((k) => cats.every((c) => `${k}_${c}` in data)).length;
+    rows.push({ code, coverage: ((translated + pluralDone) / (singular.length + pluralBases.size) * 100).toFixed(1), missing: singular.length - singular.filter((k) => k in data).length });
 }
 if (rows.length) {
     console.log('\ncoverage');

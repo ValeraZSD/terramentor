@@ -555,8 +555,13 @@ console.log('--- what a screen says when something failed ---');
     // module under src/components that builds its own Error (the GIF encoder,
     // a sandboxed sketch) is a source of messages like api.ts, and the screen
     // that catches it decides what the learner reads.
-    const BARE_FALLBACK = /(?:\b(?:message|error|reason|detail|msg)\s*(?:\|\||\?\?)|\.message\s*:)\s*(['"`])((?:(?!\1)[^\\\n])*[A-Za-z](?:(?!\1)[^\\\n])* (?:(?!\1)[^\\\n])*)\1/g;
-    const bareFallbacks = (src) => [...src.matchAll(BARE_FALLBACK)].map((m) => m[2]);
+    // Also the sentence handed straight to an error setter or an `error:` field
+    // with no `||` in front (`setError('Paste the reply first.')`), and a
+    // fallback after `errorMessage` / `errMsg`.
+    const BARE_FALLBACK = /(?:\b\w*(?:[Mm]essage|[Ee]rror|[Rr]eason|[Dd]etail|[Mm]sg)\s*(?:\|\||\?\?)|\.message\s*:|\bset\w*Error\(|\berror:)\s*(['"`])((?:(?!\1)[^\\\n])*[A-Za-z](?:(?!\1)[^\\\n])* (?:(?!\1)[^\\\n])*)\1/g;
+    // Words outside `${…}`: `${t(hint)} (${reason})` is built from keys.
+    const isProse = (lit) => /[A-Za-z]/.test(lit.replace(/\$\{[^}]*\}/g, ''));
+    const bareFallbacks = (src) => [...src.matchAll(BARE_FALLBACK)].map((m) => m[2]).filter(isProse);
     // Read by no learner: the reason goes to the model that repairs a drawing.
     const NOT_SHOWN = new Set(['src/components/visuals/VisualBlock.tsx|render failed']);
     const screens = [...read.keys()].filter((f) => {
@@ -568,7 +573,7 @@ console.log('--- what a screen says when something failed ---');
         const src = read.get(f);
         const rel = relative(root, f).replace(/\\/g, '/');
         for (const m of src.matchAll(BARE_FALLBACK)) {
-            if (!NOT_SHOWN.has(`${rel}|${m[2]}`)) bare.push(`${at(f, src, m.index)}  ${JSON.stringify(m[2])}`);
+            if (isProse(m[2]) && !NOT_SHOWN.has(`${rel}|${m[2]}`)) bare.push(`${at(f, src, m.index)}  ${JSON.stringify(m[2])}`);
         }
     }
     check('an error line a screen falls back to is a translation key, not a bare English literal', bare);
@@ -581,6 +586,11 @@ console.log('--- what a screen says when something failed ---');
             ['setError(failureText(err, t("The placement could not be prepared.")));', 0],
             ["text: failText(result.reason ?? 'other')", 0],
             ["setError(err instanceof Error ? err.message : String(err));", 0],
+            ["setError('That is not an Anki deck. Look for a file ending in .apkg.');", 1],
+            ["{ ...f, state: 'failed', error: 'This file is no longer available.', file: null }", 1],
+            ["setError(errorMessage || 'Could not do it');", 1],
+            ["setError(t('That is not an Anki deck.'));", 0],
+            ["setError('');", 0],
         ].filter(([sample, want]) => bareFallbacks(sample).length !== want).map(([sample]) => sample));
 
     // failureText itself, run: which messages it keeps and which it replaces.
@@ -605,7 +615,9 @@ console.log('--- what a screen says when something failed ---');
             ['an empty message', new Error(''), 'FALLBACK'],
             ['nothing at all', undefined, 'FALLBACK'],
             ['a thrown string', 'boom', 'FALLBACK'],
-            ["the api client's prefix on a server reason", new Error('Server error: database is locked'), 'FALLBACK'],
+            ['a status line with its reason phrase', new Error('API error: 502 Bad Gateway'), 'FALLBACK'],
+            ["a server's reason after a status, kept", new Error('Course import failed (422): missing title'), 'Course import failed (422): missing title'],
+            ['a request that timed out (TimeoutError)', named('TimeoutError', 'The operation timed out.'), 'FALLBACK'],
             ["a server's reason, kept as it came", new Error('Incorrect password'), 'Incorrect password'],
             ["a server's reason with a number in it, kept", new Error('Too many attempts. Try again in 30s.'), 'Too many attempts. Try again in 30s.'],
         ];

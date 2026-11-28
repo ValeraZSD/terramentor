@@ -1,10 +1,9 @@
 /** A status line the api client (`api.ts`) writes when a reply had no body it
  *  could read: "API error: 502", "Upload failed (HTTP 413)", "Export failed: 500",
- *  "caption request failed (500)", "Server returned 502: Bad Gateway". */
-const CLIENT_STATUS_LINE = /^([A-Za-z][A-Za-z ]* )?(error|failed|returned)\W*(HTTP )?\d{3}\b/i;
-
-/** A server's reason with the api client's own English glued in front. */
-const CLIENT_PREFIX = /^(Server error|Request error): /;
+ *  "caption request failed (500)", "Server returned 502: Bad Gateway". The whole
+ *  line, so a server's reason after a status ("Import failed (422): missing
+ *  title") is kept; only an HTTP reason phrase may follow the number. */
+const CLIENT_STATUS_LINE = /^([A-Za-z][A-Za-z ]* )?([Ee]rror|[Ff]ailed|[Rr]eturned)\W*(HTTP )?\d{3}\)?(:? [A-Z0-9][A-Za-z0-9-]*( [A-Z0-9][A-Za-z0-9-]*)*)?$/;
 
 /** Sentences the api client writes itself when a request broke on the way
  *  (no answer, a stream cut short, a stop). `tools/i18n-source-gates.mjs` reads
@@ -39,20 +38,19 @@ const CLIENT_SENTENCES = new Set([
  *  fetch", "Load failed"), a timeout or a stop, and a reply that was not JSON. */
 const BROWSER_ERRORS = new Set(['TypeError', 'AbortError', 'TimeoutError', 'SyntaxError']);
 /** What those look like when they come from a request, not from a bug. */
-const REQUEST_BREAK = /fetch|network|load failed|abort|time ?out|JSON|unexpected (token|end)/i;
+const REQUEST_BREAK = /fetch|network|load failed|abort|time ?out|timed out|offline|JSON|unexpected (token|end)/i;
 
 /**
  * What a screen says when a request it made failed, in the interface language.
  *
  * `fallback` is the screen's own sentence, already translated
- * (`t("The placement could not be prepared.")`). The error's message is shown
- * instead only when the SERVER wrote it: a refusal with a reason the learner can
- * act on ("Too many attempts. Try again in 30s."). That reason is shown as the
- * server sent it; where the server sends only English, it stays English.
- * Everything else in `err.message` is English whatever the interface says, and
- * gives way to the fallback: what the browser writes when the request never got
- * an answer ("Failed to fetch" with the server down), and what the api client
- * writes itself (a status line, a stream that ended early).
+ * (`t("The placement could not be prepared.")`). Two kinds of message give way
+ * to it, because they are English whatever the interface says: what the browser
+ * writes when the request never got an answer ("Failed to fetch" with the
+ * server down), and what the api client writes itself (a status line, a stream
+ * that ended early). Any other message is taken for the server's reason ("Too
+ * many attempts. Try again in 30s.") and shown as it came; where the server
+ * sends only English, it stays English.
  */
 export function failureText(err: unknown, fallback: string): string {
     const e = (err && typeof err === 'object' ? err : {}) as { name?: unknown; message?: unknown };
@@ -64,6 +62,6 @@ export function failureText(err: unknown, fallback: string): string {
         if (!REQUEST_BREAK.test(message)) console.error(err);
         return fallback;
     }
-    if (CLIENT_STATUS_LINE.test(message) || CLIENT_PREFIX.test(message) || CLIENT_SENTENCES.has(message)) return fallback;
+    if (CLIENT_STATUS_LINE.test(message) || CLIENT_SENTENCES.has(message)) return fallback;
     return message;
 }
