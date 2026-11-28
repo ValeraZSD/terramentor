@@ -16,8 +16,10 @@
  * What it guards, because a model translating 1,600 strings gets a few wrong in
  * the same three ways every time: a `{{placeholder}}` dropped or renamed (the
  * app would print `{{count}}` literally — rejected, retried once, then left
- * for English); a key answered that was never asked (ignored); a value that is
- * the English unchanged (kept out, so the coverage table stays honest). Every
+ * missing, which tools/i18n-gates.mjs fails on until someone writes it by
+ * hand); a key answered that was never asked (ignored). A value the model
+ * returns unchanged is written (a word both languages share is still a
+ * translation); the gates' coverage table counts it as identical. Every
  * batch is written as it lands, so an interrupted run keeps its progress.
  *
  * This is a FIRST PASS. Native speakers correct it in place — `en.json` is the
@@ -187,7 +189,7 @@ for (const code of codes) {
     if (flags.has('--register')) for (const it of todo) delete current[it.key];
     console.log(`${code} (${lang}): ${Object.keys(current).length} present, ${todo.length} to translate, ${Math.ceil(todo.length / BATCH)} batches`);
     if (flags.has('--dry')) continue;
-    let rejected = 0, unchanged = 0;
+    let rejected = 0, unchanged = 0, echoed = 0;
     for (let i = 0; i < todo.length; i += BATCH) {
         const items = todo.slice(i, i + BATCH);
         let answers = null;
@@ -202,11 +204,17 @@ for (const code of codes) {
             const v = answers[String(j + 1)];
             if (typeof v !== 'string' || !v.trim()) { rejected++; continue; }
             if (placeholders(v) !== placeholders(it.english)) { rejected++; continue; }
-            if (v.trim() === it.english.trim()) { unchanged++; continue; }
+            // A name or a word or two may read the same in both languages; a
+            // sentence sent back unchanged is an echo, so it stays missing and
+            // the gate names it.
+            if (v.trim() === it.english.trim()) {
+                if (it.english.trim().split(/\s+/).length > 2) { echoed++; continue; }
+                unchanged++;
+            }
             current[it.key] = v.trim();
         }
         writeFileSync(file, serialiseLike(current, raw));
         process.stdout.write(`  ${Math.min(i + BATCH, todo.length)}/${todo.length}\r`);
     }
-    console.log(`\n${code}: ${Object.keys(current).length} entries now; ${rejected} rejected (placeholder or empty), ${unchanged} left in English`);
+    console.log(`\n${code}: ${Object.keys(current).length} entries now; ${rejected} rejected (placeholder or empty) and ${echoed} sentences sent back in English: still missing, write them by hand; ${unchanged} short ones kept identical to the English`);
 }
