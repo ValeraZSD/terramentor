@@ -704,31 +704,6 @@ export default function MasteryGateModal({
                                 : <AlertTriangle className="w-10 h-10 text-amber-500 mb-3" />}
                             <p className="text-slate-600 dark:text-slate-300">{error}</p>
 
-                            {/* At most two ways on, centred under the message: a
-                                fresh try, and ONE way past the topic so a learner
-                                with no AI is never stuck: done without the check
-                                where the check is advice, else Skip topic. Close
-                                is the X and Escape. A node that is not a topic
-                                gets neither: trying again would refuse again. */}
-                            {((!uncheckedOnly && !notTopic) || offerMarkAnyway || offerSkip) && (
-                                // A grid column, so the two match in width.
-                                <div className="mt-6 grid w-full max-w-xs gap-2">
-                                    {!uncheckedOnly && !notTopic && (
-                                        <Button variant="primary" onClick={() => setDrawSeq(s => s + 1)}>
-                                            {t("Try again")}
-                                        </Button>
-                                    )}
-                                    {offerMarkAnyway ? (
-                                        <Button onClick={onMarkAnyway}>
-                                            {t("Mark done without the check")}
-                                        </Button>
-                                    ) : offerSkip && (
-                                        <Button onClick={onSkip}>
-                                            {t("Skip topic")}
-                                        </Button>
-                                    )}
-                                </div>
-                            )}
                             {rawOutput && (
                                 <Button variant="quiet" size="sm" className="mt-3" onClick={() => setShowRawOutput(!showRawOutput)} aria-expanded={showRawOutput}>
                                     {showRawOutput ? t("Hide Raw Output") : t("See Raw Output")}
@@ -952,6 +927,30 @@ export default function MasteryGateModal({
                                     {t("Retry the mastery check")}
                                 </Button>
                             </>
+                        )}
+                    </DialogFooter>
+                )}
+
+                {/* A check that could not start: at most two ways on, a fresh
+                    try and ONE way past the topic, so a learner with no AI is
+                    never stuck (done without the check where the check is
+                    advice, else Skip topic). Close is the X and Escape. A node
+                    that is not a topic gets no Try again: it would refuse again. */}
+                {error && !submitted && ((!uncheckedOnly && !notTopic) || offerMarkAnyway || offerSkip) && (
+                    <DialogFooter inset="px-6">
+                        {offerMarkAnyway ? (
+                            <Button variant="quiet" className="me-auto" onClick={onMarkAnyway}>
+                                {t("Mark done without the check")}
+                            </Button>
+                        ) : offerSkip && (
+                            <Button variant="quiet" className="me-auto" onClick={onSkip}>
+                                {t("Skip topic")}
+                            </Button>
+                        )}
+                        {!uncheckedOnly && !notTopic && (
+                            <Button variant="primary" onClick={() => setDrawSeq(s => s + 1)}>
+                                {t("Try again")}
+                            </Button>
                         )}
                     </DialogFooter>
                 )}
