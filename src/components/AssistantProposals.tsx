@@ -95,7 +95,8 @@ export function CheckButtons({ checks, labels }: { checks: CheckTarget[]; labels
 }
 
 /**
- * What a check said, as one line under a preview. `undefined` is a check still
+ * What a check said, beside the button it unlocks (alone in the foot when it
+ * refused the item). `undefined` is a check still
  * running; a verdict's reason is the server's (English, like its other notes).
  */
 function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; what: 'card' | 'link' }) {

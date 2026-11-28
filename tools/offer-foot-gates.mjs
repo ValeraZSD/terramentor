@@ -136,7 +136,7 @@ console.log('--- a card the assistant offers ---');
     const row = rowOf(m.host, 'Add card');
     check('a card the check agreed with: Add card is live', !!button(m.host, 'Add card') && !button(m.host, 'Add card').disabled);
     check('...the check says, beside the button, that a second answer matched', /A second AI found the same answer\./.test(row?.textContent ?? ''), row?.textContent);
-    check('...in one short line, without the old wording', !/not shown this answer/.test(m.host.textContent) && !/^Checked:/m.test(m.host.textContent), m.host.textContent);
+    check('...in one short line, without the old wording', !/not shown this answer/.test(m.host.textContent) && !/Checked:/.test(m.host.textContent), m.host.textContent);
     check('...and no line says nothing has changed yet', !NOT_YET.test(m.host.textContent), m.host.textContent);
     await act(async () => { button(m.host, 'Add card').click(); });
     await wait(20);
@@ -153,6 +153,8 @@ console.log('--- a card the assistant offers ---');
     const m = await card({ verdict: 'disputed', reason: 'x', detail: { answer: 'A tea, please' } });
     check('a card the check disputed has no Add card', !button(m.host, 'Add card'), m.host.textContent);
     check('...and says why, naming the other answer', /Not offered: this answer looks wrong/.test(m.host.textContent) && /A tea, please/.test(m.host.textContent), m.host.textContent);
+    const refusal = [...m.host.querySelectorAll('p')].find(p => /Not offered/.test(p.textContent));
+    check('...once, alone in the foot row', m.host.textContent.split('Not offered').length === 2 && refusal?.parentElement?.children.length === 1, m.host.textContent);
     m.done();
 }
 {
@@ -164,12 +166,30 @@ console.log('--- a card the assistant offers ---');
 }
 
 console.log('--- a link the assistant offers ---');
+/** A link preview whose look-up answers `found`; Save never settles, so the press can be watched. */
+async function link(found) {
+    globalThis.__api = { checkAssistantProposals: async () => ({ links: [found] }), saveAssistantLink: () => new Promise(() => { }) };
+    return mount(h(LinkProposals, { links: [{ projectId: 3, nodeId: 11, url: 'https://example.org/koffie', title: 'Koffie bestellen' }], labels, turnKey: `t${++turn}` }));
+}
 {
-    globalThis.__api = { checkAssistantProposals: async () => ({ links: [{ verdict: 'ok', unopened: true }] }) };
-    const m = await mount(h(LinkProposals, { links: [{ projectId: 3, nodeId: 11, url: 'https://example.org/koffie', title: 'Koffie bestellen' }], labels, turnKey: `t${++turn}` }));
+    const m = await link({ verdict: 'unchecked', unopened: true, reason: 'not opened' });
     const save = button(m.host, 'Save link');
-    check('a link: Save link is live', !!save && !save.disabled, m.host.textContent);
+    check('a link not opened yet: Save link is live', !!save && !save.disabled, m.host.textContent);
+    check('...and beside it the row says saving checks the page', /^Save link\s*Saving checks that the page opens\.$/.test(rowOf(m.host, 'Save link')?.textContent ?? ''), rowOf(m.host, 'Save link')?.textContent);
     check('...and no line says nothing has changed yet', !NOT_YET.test(m.host.textContent), m.host.textContent);
+    await act(async () => { button(m.host, 'Save link').click(); });
+    check('while Save opens the page, the row says so beside the held button', /Opening the page…/.test(rowOf(m.host, 'Save link')?.textContent ?? ''), m.host.textContent);
+    m.done();
+}
+{
+    const m = await link({ verdict: 'ok' });
+    check('a link whose page opened: the row says so beside Save link', /^Save link\s*The page opens\.$/.test(rowOf(m.host, 'Save link')?.textContent ?? ''), m.host.textContent);
+    m.done();
+}
+{
+    const m = await link({ verdict: 'disputed', reason: 'the page does not exist' });
+    check('a link to a missing page: no Save link, only the refusal',
+        !button(m.host, 'Save link') && /Not offered: the page does not exist\./.test(m.host.textContent) && m.host.textContent.split('Not offered').length === 2, m.host.textContent);
     m.done();
 }
 
@@ -182,7 +202,7 @@ console.log('--- a course change the assistant offers ---');
     };
     const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { name: 'Dutch A1' }, refused: [] }], turnKey: `t${++turn}` }));
     check('a rename: the button names it', !!button(m.host, 'Rename the course'), m.host.textContent);
-    check('...and no line says nothing has changed yet', !NOT_YET.test(m.host.textContent), m.host.textContent);
+    check('...and the foot holds the button and nothing else', rowOf(m.host, 'Rename the course')?.textContent === 'Rename the course', rowOf(m.host, 'Rename the course')?.textContent);
     await act(async () => { button(m.host, 'Rename the course').click(); });
     await wait(20);
     check('applied: it says so and offers Undo', /Applied/.test(m.host.textContent) && !!button(m.host, 'Undo'), m.host.textContent);
