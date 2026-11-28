@@ -293,6 +293,9 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     try { own = auth.announceSetupCode(); } finally { console.log = log; }
     ok('a withdrawn setup code is no longer accepted', !auth.checkSetupCode('ABCD-1234'));
     ok('...nor printed: the server\'s own code is', typeof own === 'string' && own !== 'ABCD-1234' && auth.checkSetupCode(own) && !withdrawn.some((l) => /ABCD-1234/i.test(l)), withdrawn.join(' | '));
+    // A code given as a Promise is no code: never the string it would print as.
+    globalThis.__setupCode = Promise.resolve('abcd-1234');
+    ok('a setup code answered as a Promise is not accepted as "[object Promise]"', !auth.checkSetupCode('[object Promise]') && !auth.checkSetupCode('abcd-1234'));
     globalThis.__setupCode = undefined;
     auth.clearSetupCode();
 
@@ -493,6 +496,18 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         refused = '';
         try { secrets.replaceCredentialsFrom(fromLink); } catch (e) { refused = e.message; }
         ok('a restore refuses a backup that is a link', /is a link/.test(refused) && readFileSync(target, 'utf8') === readFileSync(from, 'utf8'), refused);
+        // A link whose target is missing: the restore creates the target, the link stays.
+        const missing = join(scratch, 'missing.secrets.json');
+        rmSync(file, { force: true });
+        symlinkSync(missing, file, 'file');
+        secrets.replaceCredentialsFrom(from);
+        let stillLink = false;
+        try { stillLink = lstatSync(file).isSymbolicLink(); } catch { /* gone */ }
+        let landed = '';
+        try { landed = readFileSync(missing, 'utf8'); } catch { /* not written */ }
+        ok('a restore through a link to a missing file writes that file and keeps the link', stillLink && landed === readFileSync(from, 'utf8'), `link ${stillLink}, target ${landed ? 'written' : 'absent'}`);
+        rmSync(file, { force: true });
+        symlinkSync(target, file, 'file');
     }
 }
 server.close();

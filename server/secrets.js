@@ -44,8 +44,8 @@
  * This is the only module that opens the file. `tools/secrets-gates.mjs`
  * holds that, and that no credential is written into the library again.
  */
-import { closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync, chmodSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync, chmodSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { dataPaths } from './paths.js';
 import { KeyedError } from './clientError.js';
@@ -277,10 +277,18 @@ export function newSecretRef() {
 
 const tmpPattern = (path) => new RegExp(`^${basename(path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.\\d+\\.[0-9a-f]{8}\\.tmp$`);
 
-/** Where a write lands: the file itself, or the target of a link to it. */
+/** Where a write lands: the file itself, or the target of a link to it, also
+ *  when that target does not exist yet (the write then creates it there, and
+ *  the link is never replaced). */
 function writtenPath(path) {
-    try { if (lstatSync(path).isSymbolicLink()) return realpathSync(path); } catch { /* absent: written here */ }
-    return path;
+    let at = path;
+    for (let hops = 0; hops < 32; hops++) {
+        let link;
+        try { link = lstatSync(at).isSymbolicLink(); } catch { return at; /* absent: written here */ }
+        if (!link) return hops === 0 ? at : realpathSync(at);
+        at = resolve(dirname(at), readlinkSync(at));
+    }
+    throw new Error(`${path}: too many links`);
 }
 
 function write(current, secrets) {

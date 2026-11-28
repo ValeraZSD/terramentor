@@ -746,7 +746,11 @@ export function announceSetupCode() {
 }
 function extensionSetupCode() {
     const give = extension().setupCode;
-    return typeof give === 'function' ? String(give() || '').trim() : '';
+    if (typeof give !== 'function') return '';
+    // Only a string is a code: a Promise or an object would otherwise become
+    // the code "[object Promise]", which anyone could type.
+    const code = give();
+    return typeof code === 'string' ? code.trim() : '';
 }
 export function checkSetupCode(code) {
     const expected = extensionSetupCode().toUpperCase() || setupCode;
