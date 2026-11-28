@@ -646,6 +646,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const runRevise = (currentCode: string, feedback: string, feedbackId: string | null) => {
         const controller = new AbortController();
         repairAbortRef.current = controller;
+        // A rebuild is asked for the source on screen now. If the block gets
+        // another source while it runs, its answer (a spec, or the state to
+        // go back to) belongs to the old one and is dropped, as in runRepair.
+        const gen = sourceGenRef.current;
+        const stale = () => controller.signal.aborted || gen !== sourceGenRef.current;
         // Read now, not from the render the press came from: the note is
         // written first, and a render may have finished in between.
         reviseFromRef.current = { controller, status: statusRef.current, error: errorRef.current };
@@ -658,7 +663,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             setRepairProgress(p);
         }, { feedback, brief: isVisualBrief(kind, currentCode), feedbackId, theme }, id => { repairTaskRef.current = id; }, originRef.current)
             .then(({ code: revised, redrawn }) => {
-                if (controller.signal.aborted) return;
+                if (stale()) return;
                 const trimmed = (revised || '').trim();
                 if (trimmed && trimmed !== currentCode.trim()) {
                     repairTriedRef.current = false;   // a new spec deserves its own repair budget
@@ -681,7 +686,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 }
             })
             .catch((e: unknown) => {
-                if (controller.signal.aborted) return;
+                if (stale()) return;
                 restoreBeforeRevise(controller);
                 if (isConnectionFailure(e)) {
                     resumeRef.current = () => runRevise(currentCode, feedback, feedbackId);

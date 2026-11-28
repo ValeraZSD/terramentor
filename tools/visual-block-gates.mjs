@@ -469,6 +469,34 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     check('…and nothing is shown as drawn', !stageShown());
     m.unmount();
 
+    console.log('\n--- a rebuild whose block got a new source while it ran ---');
+    // The rebuild was asked for the broken source; the block then got a good
+    // one and drew it. The rebuild's answer belongs to the old source: it must
+    // neither put the old error card back nor replace the new source.
+    let answerRebuild;
+    globalThis.__repair = { calls: [], answers: [new Promise(r => { answerRebuild = r; })] };
+    m = globalThis.__mount(host, { ...plotBase, code: 'BROKEN(x)', autoRepair: false });
+    await settle(400);
+    await sendNote('It should draw a parabola.');
+    m.render({ ...plotBase, code: GOOD, autoRepair: false });
+    await settle(600);
+    check('the new source is drawn while the old rebuild still runs', stageShown(), text());
+    answerRebuild({ code: 'BROKEN(x)' });
+    await settle(400);
+    check('…and the old rebuild\'s answer does not put the old error card back', stageShown() && !errorCard(), text());
+    m.unmount();
+
+    globalThis.__repair = { calls: [], answers: [new Promise(r => { answerRebuild = r; })] };
+    m = globalThis.__mount(host, { ...plotBase, code: 'BROKEN(x)', autoRepair: false });
+    await settle(400);
+    await sendNote('It should draw a parabola.');
+    m.render({ ...plotBase, code: GOOD, autoRepair: false });
+    await settle(600);
+    answerRebuild({ code: 'BROKEN(y)' });
+    await settle(400);
+    check('…nor does a new spec from it replace the new source', stageShown() && !errorCard(), text());
+    m.unmount();
+
     globalThis.__repair = { calls: [], answers: ['pending'] };
     m = globalThis.__mount(host, { ...plotBase, code: 'BROKEN(x)', autoRepair: false });
     await settle(400);
