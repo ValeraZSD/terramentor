@@ -47,7 +47,6 @@ const ROLE_LABELS: Record<SideRole, string> = {
     before: k("Before"), after: k("After"), original: k("Original"), translation: k("Translation"), wrong: k("Wrong"), correct: k("Correct"),
 };
 
-
 /**
  * How the arrow (an ArrowRight) turns to point from the side the other was
  * made from. Nothing here for right to left: src/index.css mirrors every
