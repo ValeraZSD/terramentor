@@ -690,10 +690,8 @@ export interface AITaskFailure {
     reasoningTokens?: number | null;
     /** Who ended the reply: 'stop', 'length', 'content_filter', … */
     finishReason?: string | null;
-    /** A refusal that says it is final (server/tasks.js finalSentence), with its own keyed sentence. */
+    /** A refusal that says it is final (server/tasks.js finalSentence); its keyed sentence is messageKey/params above. */
     final?: boolean | null;
-    messageKey?: string | null;
-    params?: Record<string, unknown> | null;
     responseBody: string | null;
     rawResponse: string | null;
     causes: string[];
