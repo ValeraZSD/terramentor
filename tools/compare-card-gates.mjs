@@ -327,8 +327,10 @@ section('an arrow only where one text was made from the other');
         flowOf(p('side: English\nhello\nside: Dutch\nhallo')) === null
         && flowOf(p('side: Informal\nWil je?\nside: Formal\nWilt u?')) === null
         && flowOf(p('side: Python\nprint(1)\nside: JavaScript\nconsole.log(1)')) === null);
-    check('two sides that both claim to be the original do not flow', flowOf(p('original: a\noriginal: b')) === null
-        && flowOf(p('translation: a\ntranslation: b')) === null);
+    check('two sides that say they are the same thing do not flow', ['original', 'translation', 'before', 'after', 'wrong', 'correct']
+        .every(r => flowOf(p(`${r}: a\n${r}: b`)) === null && editOrder(p(`${r}: a\n${r}: b`)) === null));
+    check('original: / translation: is a translation whatever the labels say (the guide keeps those keys for translations)',
+        isTranslation(p('original: Dutch (formal)\nWilt u?\ntranslation: Dutch (informal)\nWil je?')));
     const tc = compareCard(p('translation: Dutch\nGoedemorgen\noriginal: English\nGood morning\ntopic: 1:2'));
     check('a translation written target-first still asks with the original', tc?.front.endsWith('Good morning') && tc?.back === 'Goedemorgen'
         && /English → Dutch/.test(tc?.front || ''), JSON.stringify(tc));
@@ -495,7 +497,7 @@ section('the drawing, in the real renderer');
     await esbuild.build({
         stdin: {
             contents: "import { createElement } from 'react'; import { renderToStaticMarkup } from 'react-dom/server'; import Markdown from './src/components/Markdown';"
-                + " import { CompareFootContext } from './src/components/CompareCard';"
+                + " import { CompareFootContext } from './src/components/CompareCard'; export { arrowTurn } from './src/components/CompareCard';"
                 + ' export const render = (content, surface, foot) => renderToStaticMarkup(foot'
                 + " ? createElement(CompareFootContext.Provider, { value: () => createElement('button', { 'data-test-foot': '' }, 'Add card') }, createElement(Markdown, { content, surface }))"
                 + ' : createElement(Markdown, { content, surface }));',
@@ -513,7 +515,7 @@ section('the drawing, in the real renderer');
             },
         }],
     });
-    const { render } = createRequire(import.meta.url)(mdOut);
+    const { render, arrowTurn } = createRequire(import.meta.url)(mdOut);
     const doc = dom.window.document;
     const root = doc.getElementById('root');
     const draw = (content, surface = 'assistant', foot = false) => { root.innerHTML = render(content, surface, foot); return root; };
@@ -603,20 +605,55 @@ section('the drawing, in the real renderer');
     check('the note sits inside the box under the sides, on its own background', !!box && !!noteEl && box.contains(noteEl)
         && /\bbg-slate-50\b/.test(noteEl.className) && /dark:bg-slate-900/.test(noteEl.className)
         && !!(box.querySelectorAll('[data-compare-side]')[1].compareDocumentPosition(noteEl) & 4), noteEl?.outerHTML);
-    const arrowOf = (src) => { draw(block(src)); return root.querySelector('[data-compare-seam] svg'); };
-    check('two languages named side by side get a plain line, no arrow', !arrowOf('side: English\nHello\nside: Dutch\nHallo')
-        && root.querySelector('[data-compare-seam]')?.getAttribute('data-compare-seam') === '');
-    check('…nor do two registers, or the same thing in two programming languages',
-        !arrowOf('side: Informal\nWil je een koffie?\nside: Formal\nWilt u een koffie?')
-        && !arrowOf(`side: Python\n${F}python\nprint(1)\n${F}\nside: JavaScript\n${F}js\nconsole.log(1)\n${F}`));
+    // 'none' when the card drew a plain line, the arrow's svg when it drew one,
+    // null when no card was drawn at all (so a check cannot pass on prose).
+    const arrowOf = (src) => {
+        draw(block(src));
+        const seam = root.querySelector('[data-compare] [data-compare-seam]');
+        if (!seam || root.querySelectorAll('[data-compare-side]').length !== 2) return null;
+        return seam.querySelector('svg') ?? 'none';
+    };
+    check('two languages named side by side get a plain line, no arrow', arrowOf('side: English\nHello\nside: Dutch\nHallo') === 'none'
+        && root.querySelector('[data-compare-seam]')?.getAttribute('aria-hidden') === 'true');
+    check('…nor do two registers, the same thing in two programming languages, or two sides that say they are the same',
+        arrowOf('side: Informal\nWil je een koffie?\nside: Formal\nWilt u een koffie?') === 'none'
+        && arrowOf(`side: Python\n${F}python\nprint(1)\n${F}\nside: JavaScript\n${F}js\nconsole.log(1)\n${F}`) === 'none'
+        && arrowOf('after: Ik ben gegaan.\nafter: Ik ging.') === 'none' && !root.querySelector('del, ins'));
     const down = arrowOf('before: Ik heb gegaan.\nafter: Ik ben gegaan.');
-    check('a fix gets an arrow from the old side to the new one, hidden from a reader', !!down && /(^|\s)rotate-90\b/.test(down.getAttribute('class') || '')
-        && down.closest('[aria-hidden="true"]') !== null, down?.outerHTML);
-    const up = arrowOf('correct: She goes.\nwrong: She go.');
-    check('…pointing back at the first side when the fix was written first', !!up && /(^|\s)-rotate-90\b/.test(up.getAttribute('class') || ''), up?.outerHTML);
+    const badge = down && down !== 'none' ? down.closest('[role="img"]') : null;
+    const sidesNow = [...root.querySelectorAll('[data-compare-side]')];
+    check('a fix gets an arrow, which a reader hears between the two sides as "becomes"', !!badge && badge.getAttribute('aria-label') === 'becomes'
+        && down.getAttribute('aria-hidden') === 'true' && !badge.closest('[aria-hidden="true"]')
+        && !!(sidesNow[0].compareDocumentPosition(badge) & 4) && !!(badge.compareDocumentPosition(sidesNow[1]) & 4), root.innerHTML.slice(0, 900));
     const tr = arrowOf('original: English\nGood morning\ntranslation: Dutch\nGoedemorgen');
-    check('a translation the model marks gets the arrow and still shows the language names', !!tr && /English/.test(root.textContent) && /Dutch/.test(root.textContent)
-        && !/Original|Translation/.test(root.textContent), root.textContent.slice(0, 200));
+    const visibleNames = [...root.querySelectorAll('[data-compare-side] [id$="-side-0"], [data-compare-side] [id$="-side-1"]')].map(n => n.textContent);
+    check('a translation the model marks gets the arrow and still shows the language names', tr !== null && tr !== 'none'
+        && visibleNames.join('|') === 'English|Dutch', visibleNames.join('|'));
+
+    // Where the arrow points on screen, in every layout: its turn, then the
+    // global right-to-left mirror of ArrowRight (src/index.css), in which the
+    // two columns also swap. It must point at the side made FROM the other.
+    const css = readFileSync(join(repoRoot, 'src', 'index.css'), 'utf8');
+    const mirrored = /\.lucide-arrow-right:dir\(rtl\)[\s\S]*?\{[^}]*scale:\s*-1\s+1/.test(css);
+    // The rotate class in force: an `rtl:` one wins in right to left.
+    const rotation = (cls, rtl) => {
+        const words = cls.split(/\s+/).filter(Boolean);
+        const own = (w) => w.replace(/^rtl:/, '');
+        const rot = words.filter(w => /^(rtl:)?-?rotate-/.test(w));
+        const pick = (rtl && rot.filter(w => w.startsWith('rtl:')).pop()) || rot.filter(w => !w.startsWith('rtl:')).pop() || '';
+        return { '-rotate-90': [0, -1], 'rotate-90': [0, 1], 'rotate-180': [-1, 0] }[own(pick)] ?? [1, 0];
+    };
+    const where = [];
+    for (const wide of [true, false]) for (const rtl of [false, true]) for (const flow of [0, 1]) {
+        const cls = arrowTurn(wide, flow);
+        let [x, y] = rotation(cls, rtl);
+        if (rtl && mirrored) x = -x;
+        // Screen x of each side: side 0 is left in LTR, right in RTL.
+        const want = wide ? [(flow === 0) !== rtl ? 1 : -1, 0] : [0, flow === 0 ? 1 : -1];
+        if (x !== want[0] || y !== want[1]) where.push(`${wide ? 'wide' : 'stacked'} ${rtl ? 'rtl' : 'ltr'} flow ${flow}: points ${x},${y}, wants ${want}`);
+    }
+    check('the arrow points from the side the other was made from, wide and stacked, left to right and right to left', mirrored && where.length === 0,
+        mirrored ? where.join('; ') : 'src/index.css no longer mirrors .lucide-arrow-right under :dir(rtl)');
 
     draw(block(`side: Python\n${F}python\nprint("hi")\n${F}\nside: JavaScript\n${F}js\nconsole.log("hi")\n${F}`));
     check('code sides are drawn as code, with no second card of their own inside', root.querySelectorAll('[data-compare] code, [data-compare] pre, [data-compare] [class*="language-"]').length > 0

@@ -48,6 +48,16 @@ const ROLE_LABELS: Record<SideRole, string> = {
 };
 
 
+/**
+ * How the arrow (an ArrowRight) turns to point from the side the other was
+ * made from. Nothing here for right to left: src/index.css mirrors every
+ * ArrowRight under `:dir(rtl)`, and the columns swap with it.
+ */
+export function arrowTurn(wide: boolean, flow: 0 | 1): string {
+    if (wide) return flow === 0 ? '' : 'rotate-180';
+    return flow === 0 ? 'rotate-90' : '-rotate-90';
+}
+
 /** Columns a pair needs before it goes side by side, in rem. */
 const SPLIT_TEXT_REM = 28;
 const SPLIT_CODE_REM = 44;
@@ -138,16 +148,15 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
 
     // The line between the sides; an arrow on it only when one side was made
     // from the other, pointing from that one, whichever side it stands on.
-    const turn = wide
-        ? (flow === 0 ? 'rtl:rotate-180' : 'rotate-180 rtl:rotate-0')
-        : (flow === 0 ? 'rotate-90' : '-rotate-90');
+    // A reader hears it between the two sides: "English … becomes Dutch …".
     const seam = (
-        <div aria-hidden="true" data-compare-seam={flow === null ? '' : 'flow'} className={`relative bg-slate-200 dark:bg-slate-700 ${wide ? 'w-px' : 'h-px'}`}>
+        <div {...(flow === null ? { 'aria-hidden': true } : {})} data-compare-seam={flow === null ? '' : 'flow'} className={`relative bg-slate-200 dark:bg-slate-700 ${wide ? 'w-px' : 'h-px'}`}>
             {flow !== null && (
                 // Side by side it stands level with the two names ("English
-                // → Dutch"), not halfway down a long text.
-                <span className={`not-prose absolute left-1/2 ${wide ? 'top-5' : 'top-1/2'} z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400`}>
-                    <ArrowRight className={`h-3.5 w-3.5 ${turn}`} />
+                // → Dutch"), not halfway down a long text; a finger's Copy
+                // makes the name row taller.
+                <span role="img" aria-label={t("becomes")} className={`not-prose absolute left-1/2 ${wide ? 'top-5 touch:top-[1.625rem]' : 'top-1/2'} z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400`}>
+                    <ArrowRight aria-hidden="true" className={`h-3.5 w-3.5 ${arrowTurn(wide, flow)}`} />
                 </span>
             )}
         </div>
@@ -164,9 +173,9 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
                 <div className={wide ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : ''}>
                     {/* Room beside or under the arrow, so no text or Copy runs against it. */}
-                    {side(0, `px-3 pb-3 pt-1 ${wide && flow !== null ? 'pe-5' : ''}`)}
+                    {side(0, `px-3 pt-1 ${flow === null ? 'pb-3' : wide ? 'pb-3 pe-5' : 'pb-4'}`)}
                     {seam}
-                    {side(1, `px-3 pb-3 ${wide && flow !== null ? 'pt-1 ps-5' : flow !== null ? 'pt-3' : 'pt-1'}`)}
+                    {side(1, `px-3 pb-3 ${flow === null ? 'pt-1' : wide ? 'pt-1 ps-5' : 'pt-4'}`)}
                 </div>
                 {block.note && (
                     <div data-compare-note className="border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 px-3 py-2 text-sm leading-6 text-slate-600 dark:text-slate-300">

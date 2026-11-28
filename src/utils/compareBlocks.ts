@@ -366,6 +366,8 @@ export function sideRole(side: CompareSide, roleWords?: ReadonlyMap<string, Side
  */
 export function editOrder(block: CompareBlock, roleWords?: ReadonlyMap<string, SideRole>): 0 | 1 | null {
     const [a, b] = block.sides.map(s => sideRole(s, roleWords));
+    // Two sides that say they are the same thing ("after"/"after") are no edit.
+    if (a && a === b) return null;
     if ((a && OLD_ROLES.has(a)) || (b && NEW_ROLES.has(b))) return 0;
     if ((b && OLD_ROLES.has(b)) || (a && NEW_ROLES.has(a))) return 1;
     return null;
