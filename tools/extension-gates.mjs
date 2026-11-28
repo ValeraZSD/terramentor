@@ -137,7 +137,7 @@ export default {
             throw Object.assign(new Error('Paused until June'), { final: true, messageKey: 'Paused until {{when}}', params: { when: 'June' } });
         }
         if (job === 'vision') throw Object.assign(new Error('no vision now'), { unavailable: true });
-        if (globalThis.__finalMode || globalThis.__shortFinal) return [{ ...chain[0], provider: 'openai', baseUrl: 'http://127.0.0.1:9/v1', model: 'final-model', enabled: true }];
+        if (globalThis.__finalMode || globalThis.__shortFinal || globalThis.__verifyFinal) return [{ ...chain[0], provider: 'openai', baseUrl: 'http://127.0.0.1:9/v1', model: 'final-model', enabled: true }];
         return chain.map((s) => ({ ...s, model: 'swapped-' + job }));
     },
     modelFetch: (inner, settings) => async (url, init) => {
@@ -154,6 +154,24 @@ export default {
             if (kind === 'short' || (kind === 'shape' && globalThis.__shapeFinal)) throw Object.assign(new Error('Paused until June'), { final: true, messageKey: 'Paused until {{when}}', params: { when: 'June' }, httpStatus: 503 });
             if (kind === 'other') return new Response('{"error":{"message":"not part of this gate"}}', { status: 400, headers: { 'Content-Type': 'application/json' } });
             const content = '\`\`\`json\\n{"shape": "short"}\\n\`\`\`';
+            if (/"stream"\\s*:\\s*true/.test(body)) {
+                return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\\n\\ndata: [DONE]\\n\\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+            }
+            return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 5 } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (globalThis.__verifyFinal) {
+            // A paper exercise is written, and the audit of it is refused for good.
+            const body = String(init?.body || '');
+            const kind = body.includes('You set ONE exercise') ? 'exercise' : 'audit';
+            globalThis.__verifyCalls.push(kind);
+            if (kind === 'audit') throw Object.assign(new Error('Paused until June'), { final: true, messageKey: 'Paused until {{when}}', params: { when: 'June' }, httpStatus: 503 });
+            const content = JSON.stringify({
+                mode: 'document',
+                brief: 'Solve the equation 2x + 3 = 11 and show each step of your working.',
+                materials: '',
+                rubric: [1, 2, 3, 4].map((n) => ({ id: 'r' + n, point: 'Step ' + n + ' of the working is shown', weight: 1 })),
+                reference_solution: 'Subtract 3 from both sides: 2x = 8. Divide both sides by 2: x = 4.',
+            });
             if (/"stream"\\s*:\\s*true/.test(body)) {
                 return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\\n\\ndata: [DONE]\\n\\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
             }
@@ -188,7 +206,7 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
             let text = '';
             res.setEncoding('utf8');
             res.on('data', (c) => { text += c; });
-            res.on('end', () => { let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ } resolve({ status: res.statusCode, json, text }); });
+            res.on('end', () => { let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ } resolve({ status: res.statusCode, headers: res.headers, json, text }); });
         });
         req.on('error', reject);
         if (body !== undefined) req.write(JSON.stringify(body));
@@ -238,7 +256,7 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     const offer = devicesMod.createPairingOffer();
     const paired = await call('/api/auth/pair', { method: 'POST', headers: { 'X-Person': 'out' }, body: { code: offer.code } });
     ok('signed out by the hook: a pairing code gets it no device (401), and the code is not spent',
-        paired.status === 401 && !/sp_dev=/.test(String(paired.headers?.['set-cookie'] ?? paired.text)) && (await call('/api/auth/pair', { method: 'POST', body: { code: offer.code } })).status === 200,
+        paired.status === 401 && !/sp_dev=/.test(String(paired.headers['set-cookie'] ?? '')) && (await call('/api/auth/pair', { method: 'POST', body: { code: offer.code } })).status === 200,
         `${paired.status} ${JSON.stringify(paired.json)}`);
     const kept = devicesMod.listDevices().length;
     const ended = await call('/api/auth/sign-out-everywhere', { method: 'POST', headers: { 'X-Person': 'out' } });
@@ -316,6 +334,17 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('...with a path in a value replaced, as a route sends it', pathy.messageKey === 'Paused for {{who}}' && pathy.params?.who === 'the copy at <path>' && pathy.params?.n === 3, JSON.stringify(pathy));
     const keyPath = tasks.finalSentence(Object.assign(new Error('x'), { final: true, messageKey: 'Cannot open /srv/libraries/one/terramentor.db' }));
     ok('...and a key that quotes a path sent as no key', keyPath.final === true && keyPath.messageKey === undefined, JSON.stringify(keyPath));
+    // A task that ends on a final refusal: the line and the record the page
+    // reads carry the filled sentence without the path.
+    const { task: refusedTask } = tasks.createTask({ kind: 'gate', label: 'gate', origin: { surface: 'feed' }, run: async () => {
+        throw Object.assign(new Error('Paused for the copy at /home/alex/library/terramentor.db'), { final: true, messageKey: 'Paused for {{who}}', params: { who: 'the copy at /home/alex/library/terramentor.db' } });
+    } });
+    for (let i = 0; i < 100 && tasks.listTasks().find((t) => t.id === refusedTask.id)?.status !== 'error'; i++) await new Promise((r) => setTimeout(r, 10));
+    const refusedRow = tasks.listTasks().find((t) => t.id === refusedTask.id);
+    ok('...and a task ending on it says the sentence with the path replaced, in its line and its record',
+        refusedRow?.status === 'error' && !/alex/.test(`${refusedRow.error} ${refusedRow.failure?.message}`) && /<path>/.test(refusedRow.failure?.message ?? ''),
+        `${refusedRow?.status} | ${refusedRow?.error} | ${refusedRow?.failure?.message}`);
+    tasks.dismissTask?.(refusedTask.id);
     ok('...falls over to no other model, where the same status otherwise would', !aiJobs.fallsOver(finalErr) && aiJobs.fallsOver(Object.assign(new Error('x'), { httpStatus: 503 })));
     ok('...and leaves a document waiting for a model rather than broken', embeddings.isUnavailable(finalErr) === true);
     ok('...and a feed card waiting rather than retried', feedGen.isTransient(finalErr) === false && feedGen.isTransient(Object.assign(new Error('x'), { httpStatus: 503 })) === true);
@@ -405,6 +434,19 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     });
     ok('a paper exercise refused for good: asked once, the run ends with the refusal, the exercise not marked skipped',
         practised.err?.final === true && practised.sent === 1 && practised.meta.skippedPractice === undefined, `sent ${practised.sent}, ${practised.err?.message}, ${JSON.stringify(practised.meta)}`);
+    // Only the second call refused: the exercise is written, its audit is
+    // refused for good. That is no missing verdict: the exercise is not kept
+    // unverified and the refused model is not asked again.
+    const paper = await import(B + 'paper.js');
+    const audited = db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Wave period')").run(course).lastInsertRowid;
+    globalThis.__verifyFinal = true;
+    globalThis.__verifyCalls = [];
+    let auditErr = null;
+    let exercise;
+    try { exercise = await paper.generatePaperExercise(audited, 'Wave period'); } catch (e) { auditErr = e; } finally { globalThis.__verifyFinal = false; }
+    ok('an exercise whose audit is refused for good: not kept unverified, the audit asked once, the run ends with the refusal',
+        auditErr?.final === true && exercise === undefined && globalThis.__verifyCalls.join(',') === 'exercise,audit',
+        `${globalThis.__verifyCalls.join(',')} | ${auditErr?.message} | ${JSON.stringify(exercise)?.slice(0, 120)}`);
 
     // The credentials backup and restore a module may use: a linked credentials
     // file is read and replaced where it points, as the app's own writes do;
@@ -429,15 +471,22 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         let refused = '';
         try { secrets.copyCredentialsTo(planted); } catch (e) { refused = e.code || e.message; }
         ok('a backup never writes through a link at its destination', refused === 'EEXIST' && readFileSync(victim, 'utf8') === 'untouched', refused);
-        // A link planted at the name the restore once used is not written through.
-        symlinkSync(victim, `${target}.restoring`, 'file');
+        // A link planted at the fixed name the restore once used: the restore
+        // makes its own new file under a fresh name and never touches that one
+        // (the old code removed it first). The create flags and the flush are
+        // not pinned here: a gate cannot see them from outside.
+        const plantedRestore = `${target}.restoring`;
+        symlinkSync(victim, plantedRestore, 'file');
         const from = join(scratch, 'from.secrets.json');
         writeFileSync(from, '{"format":"terramentor-secrets","version":1,"secrets":{}}');
         secrets.replaceCredentialsFrom(from);
         const beside = readdirSync(dirname(target)).filter((n) => n.startsWith(basename(target) + '.') && n.endsWith('.tmp'));
+        let plantedKept = false;
+        try { plantedKept = lstatSync(plantedRestore).isSymbolicLink(); } catch { /* removed */ }
         ok('a restore lands where the link points, the link kept, nothing written through a link, no temporary file left',
             readFileSync(victim, 'utf8') === 'untouched' && readFileSync(target, 'utf8') === readFileSync(from, 'utf8')
             && lstatSync(file).isSymbolicLink() && beside.length === 0, JSON.stringify(beside));
+        ok('...and the file at the old fixed name is left as it was, not removed or used', plantedKept && readFileSync(victim, 'utf8') === 'untouched');
         rmSync(`${target}.restoring`, { force: true });
         const fromLink = join(scratch, 'from-link.secrets.json');
         symlinkSync(victim, fromLink, 'file');

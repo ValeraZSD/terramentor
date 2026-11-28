@@ -243,7 +243,9 @@ function describeFailure(err, task) {
     const started = task.startedAt ? Date.parse(task.startedAt) : null;
     return {
         // --- the sentence a person reads
-        message: String(e.message || 'Generation failed').slice(0, CAP.message),
+        // A final refusal's message is its filled key: paths out, as in
+        // finalSentence, since its params may name the library's folder.
+        message: (e.final === true ? redactPaths(String(e.message || 'Generation failed')) : String(e.message || 'Generation failed')).slice(0, CAP.message),
         name: e.name || 'Error',
         at: new Date().toISOString(),
 
@@ -482,7 +484,7 @@ function pump() {
                 if (task.abort.signal.aborted) {
                     settle(task, 'cancelled', { cancelled: true });
                 } else {
-                    task.errorMessage = err?.message || 'Generation failed';
+                    task.errorMessage = err?.final === true ? redactPaths(err.message || 'Generation failed') : (err?.message || 'Generation failed');
                     task.failure = describeFailure(err, task);
                     settle(task, 'error', {
                         error: task.errorMessage,

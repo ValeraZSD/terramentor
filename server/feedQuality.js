@@ -987,7 +987,10 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '' 
         }
         return { ok: true, available: true, reason: 'verified', eliminable };
     } catch (err) {
-        if (err?.name === 'AbortError') throw err;
+        // A final refusal (aiJobs.js fallsOver) is not a verifier that had no
+        // verdict: it ends the caller's run instead of storing the item
+        // unverified or asking the refused model again.
+        if (err?.name === 'AbortError' || err?.final === true) throw err;
         return { ok: true, available: false, reason: `verifier unavailable (${err.message})`, eliminable: null };
     }
 }
