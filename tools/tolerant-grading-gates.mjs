@@ -188,8 +188,8 @@ check('a slip marked right is headed "Correct, with a spelling slip"',
 check('...an exact answer plain "Correct"', clientFormats.correctVerdict(fill('photosynthesis'), 'Photosynthesis') === 'Correct');
 const feedQuestion = read('src/components/feed/InlineQuestion.tsx');
 check('the feed verdict and its spoken line both take that headline',
-    /const correctLine = t\(correctVerdict\(question, result\?\.answer/.test(feedQuestion)
-    && /result\.correct \? correctLine/.test(feedQuestion) && /shown === 'correct' \? correctLine/.test(feedQuestion));
+    /const correctLine = retry === 'tried' \? t\("Right this time"\) : t\(correctVerdict\(question, final\?\.answer/.test(feedQuestion)
+    && /final\.correct \? correctLine/.test(feedQuestion) && /said === 'correct' \? correctLine/.test(feedQuestion));
 check('...and the note under it then gives only the spelling', /<SpellingNote [^>]*headed/.test(feedQuestion));
 
 // The real SpellingOffer and SpellingNote, mounted with React in jsdom; the
@@ -318,7 +318,7 @@ section('the switch offered after a near miss');
         done();
     }
     check('the feed offers it under a wrong verdict, not under "Not marked"',
-        /!result\.correct && !result\.unsure && <SpellingOffer question=\{question\} answer=\{result\.answer\} projectId=\{projectId\}/.test(feedQuestion));
+        /!final\.correct && !final\.unsure && <SpellingOffer question=\{question\} answer=\{final\.answer\} projectId=\{projectId\}/.test(feedQuestion));
     check('the quiz and check review offer it under a wrong answer, never on a mock exam (graded strictly)',
         /!correct && answer && surface !== 'mock' && <SpellingOffer question=\{question\} answer=\{answer\} projectId=\{projectId\}/.test(read('src/components/answer/AnswerReviewItem.tsx')));
     check('...and the mock exam grades without the setting, so the line above stays needed',
