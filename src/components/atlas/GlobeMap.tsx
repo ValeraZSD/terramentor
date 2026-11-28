@@ -2095,11 +2095,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const pin = resolveHeld(pinnedRef.current, placed);
         const hov = resolveHeld(hoverRef.current, placed);
         if (!pin && !hov) {
+            // The page's selection is carried over (or dropped) by the page
+            // itself, by region signature (AtlasView).
             dismissCard();
-            // The page's selection goes with it when its region is gone, or
-            // Escape spends a press on a layer nobody can see.
-            const sel = live.current.selectedId;
-            if (sel != null && !placed.some(p => p.region.id === sel)) live.current.onSelect(null);
             return;
         }
         pinnedRef.current = pin; hoverRef.current = hov;

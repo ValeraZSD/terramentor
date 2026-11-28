@@ -69,16 +69,20 @@ export type HeldHit<R, T> =
  * as it is NOW, so a renamed region shows its new name, or null once it is
  * gone. A topic that moved to another region is followed there.
  */
-export function resolveHeld<R extends { id: number }, T extends { id: number }>(
+export function resolveHeld<R extends { id: number; signature?: string }, T extends { id: number }>(
     held: HeldHit<R, T> | null,
     placed: readonly { region: R; topics: readonly { topic: T }[] }[],
 ): HeldHit<R, T> | null {
     if (!held) return null;
+    // A region's id is its place in one build and is reused by another region
+    // after a rebuild; its signature (the member set) is what stays the same.
+    const sameRegion = (r: R) => (held.region.signature != null
+        ? r.signature === held.region.signature : r.id === held.region.id);
     if (held.kind === 'region') {
-        const p = placed.find(x => x.region.id === held.region.id);
+        const p = placed.find(x => sameRegion(x.region));
         return p ? { kind: 'region', region: p.region, topic: null } : null;
     }
-    const own = placed.find(x => x.region.id === held.region.id);
+    const own = placed.find(x => sameRegion(x.region));
     for (const p of own ? [own, ...placed] : placed) {
         const t = p.topics.find(x => x.topic.id === held.topic.id);
         if (t) return { kind: 'topic', region: p.region, topic: t.topic };

@@ -192,6 +192,21 @@ export default function AtlasView() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [selectedId, setSelectedId] = useState<number | null>(null);
+    // A rebuild numbers the regions afresh, so the same id can name another
+    // region: carry the selection over by signature, and drop it once its
+    // region is gone (else Escape spends a press on a layer nobody can see).
+    const regionsSeen = useRef(data?.regions ?? null);
+    useLayoutEffect(() => {
+        const was = regionsSeen.current;
+        const now = data?.regions ?? null;
+        regionsSeen.current = now;
+        if (!was || !now || was === now) return;
+        setSelectedId(id => {
+            if (id == null) return id;
+            const signature = was.find(r => r.id === id)?.signature;
+            return now.find(r => r.signature === signature)?.id ?? null;
+        });
+    }, [data?.regions]);
     const [query, setQuery] = useState('');
     /** Which list the index shows: the map's regions, or the courses on it. */
     const [tab, setTab] = useState<'regions' | 'courses'>('regions');

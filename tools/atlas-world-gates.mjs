@@ -1035,6 +1035,15 @@ console.log('\n--- the hand on the map');
         check('an open topic card follows its topic into another region',
             I.resolveHeld(topicCard, moved)?.region.id === 2 && I.resolveHeld(topicCard, moved)?.topic.id === 10);
         check('…and closes once the topic is gone', I.resolveHeld(topicCard, [region(1, 'Mechanics', [])]) === null);
+        // A rebuild numbers the regions afresh: id 1 now names another region.
+        const signed = (id, signature, label, topics) => ({ region: { id, signature, label }, topics: topics.map(t => ({ topic: t })) });
+        const held = { kind: 'region', region: { id: 1, signature: 'mech', label: 'Mechanics' }, topic: null };
+        const renumbered = [signed(1, 'optics', 'Optics', [{ id: 20, title: 'Lenses' }]), signed(2, 'mech', 'Mechanics', [{ id: 10, title: 'Momentum' }])];
+        check('an open region card stays on its region when a rebuild renumbers the regions',
+            I.resolveHeld(held, renumbered)?.region.label === 'Mechanics' && I.resolveHeld(held, renumbered)?.region.id === 2,
+            JSON.stringify(I.resolveHeld(held, renumbered)));
+        check('…and closes when only a region with its old id is left',
+            I.resolveHeld(held, [renumbered[0]]) === null);
     }
 
     // The renderer wires them in, at the place each one decides.
@@ -1077,8 +1086,13 @@ console.log('\n--- the hand on the map');
         `read ${readByDraw.size}, missing ${missing.join(', ') || '(none)'}`);
     check('an open card is looked up again whenever the layout is rebuilt',
         /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?resolveHeld\(pinnedRef\.current, placed\)[\s\S]{0,1200}?\}, \[placed\]\)/.test(globe));
-    check('…and a card whose region is gone takes the page\'s selection of it away too',
-        /dismissCard\(\);[\s\S]{0,300}?!placed\.some\(p => p\.region\.id === sel\)\) live\.current\.onSelect\(null\)/.test(globe));
+    // The page owns the selection and carries it across a rebuild by signature,
+    // so the map must not drop it by an id that may now name another region.
+    const view = read('src/components/AtlasView.tsx') ?? '';
+    check('the page carries its selection across a rebuild by region signature, and drops it once the region is gone',
+        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?setSelectedId\(id => \{[\s\S]{0,300}?was\.find\(r => r\.id === id\)\?\.signature;[\s\S]{0,120}?now\.find\(r => r\.signature === signature\)\?\.id \?\? null;[\s\S]{0,40}?\}\);[\s\S]{0,20}?\}, \[data\?\.regions\]\)/.test(view));
+    check('…and the map no longer drops the selection by region id',
+        !/placed\.some\(p => p\.region\.id === sel\)/.test(globe));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
