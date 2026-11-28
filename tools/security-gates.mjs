@@ -64,7 +64,8 @@ try {
 {
     const markdownTsx = fs.readFileSync(path.join(root, 'src/components/Markdown.tsx'), 'utf8');
     const chains = markdownTsx.match(/rehypePlugins=\{[^}]*\}/g) || [];
-    ok('Markdown.tsx renders the shared rehype chain', chains.length === 1 && chains[0] === 'rehypePlugins={markdownRehypePlugins}');
+    // Every renderer in it (the answer, a compare card's side) uses that one list.
+    ok('Markdown.tsx renders the shared rehype chain', chains.length >= 1 && chains.every(c => c === 'rehypePlugins={markdownRehypePlugins}'));
 }
 
 const render = (md) => renderToStaticMarkup(React.createElement(ReactMarkdown, {
