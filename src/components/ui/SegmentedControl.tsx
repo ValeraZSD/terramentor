@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, ReactNode } from 'react';
 import { cx, FOCUS_RING } from './vocabulary';
 import { useSettingHint } from './settingHint';
+import { inlineArrow } from '../../utils/direction';
 
 export interface Segment<T extends string | number> {
     value: T;
@@ -55,8 +56,7 @@ interface Props<T extends string | number> {
      *
      * The row is the PARENT element, so the parent must be the line: a block,
      * or a flex column. In a flex row or a grid the switch shares its line,
-     * and it keeps its own width there whatever the width (a settings row
-     * that puts the switch beside its sentence from `sm:` up). A parent that
+     * and it keeps its own width there whatever the width. A parent that
      * shrinks to its content (a cell of a centred column) measures narrow
      * always and gives the fill no room to take: wrap it in a block that
      * spans the line, or leave the prop off.
@@ -185,7 +185,7 @@ export function SegmentedControl<T extends string | number>({
     };
 
     const onKeyDown = (e: React.KeyboardEvent) => {
-        switch (e.key) {
+        switch (inlineArrow(e.key, e.currentTarget)) {
             case 'ArrowRight': case 'ArrowDown': e.preventDefault(); move(1); break;
             case 'ArrowLeft': case 'ArrowUp': e.preventDefault(); move(-1); break;
             case 'Home': e.preventDefault(); select(options.find(o => !o.disabled)!.value); break;

@@ -14,7 +14,7 @@ import { TextInput } from './ui/Field';
 import { DIALOG_BODY, DIALOG_SHELL } from './ui/Dialog';
 import Checkbox from './Checkbox';
 import WeeklyChart from './plan/WeeklyChart';
-import { VerdictPill, oneStop, perWeek, shortDay, verdictHeadline, verdictSentences } from './plan/verdict';
+import { VerdictIcon, oneStop, perWeek, shortDay, verdictHeadline, verdictSentences } from './plan/verdict';
 
 /**
  * The plan of one course: will the date work, what can be done if not, and the
@@ -289,7 +289,7 @@ export default function ScheduleModal() {
                             phone, a fifth of the screen above a scrolling body. */}
                         <h2 id={titleId} title={project.name} className="text-lg font-semibold text-slate-900 dark:text-white line-clamp-2">{project.name}</h2>
                     </div>
-                    <IconButton ref={closeRef} size="sm" onClick={() => setOpen(false)} label={t("Close")} tooltip={false} icon={<X className="w-5 h-5" />} className="-mr-1.5" />
+                    <IconButton ref={closeRef} size="sm" onClick={() => setOpen(false)} label={t("Close")} tooltip={false} icon={<X className="w-5 h-5" />} className="-me-1.5" />
                 </div>
 
                 <div className={`${DIALOG_BODY} px-6 py-5 space-y-6`}>
@@ -302,9 +302,12 @@ export default function ScheduleModal() {
                     )}
                     {verdict && (
                         <section aria-labelledby={`${titleId}-verdict`} className="space-y-2">
-                            <VerdictPill verdict={verdict} t={t} />
-                            <h3 id={`${titleId}-verdict`} className="text-xl font-semibold text-slate-900 dark:text-white">
-                                {verdictHeadline(verdict, t, today)}
+                            {/* The headline names the band in words, so no pill
+                                above it: "On pace" over "On pace for May 1" said
+                                it twice. Its icon keeps the band's colour. */}
+                            <h3 id={`${titleId}-verdict`} className="flex items-start gap-2 text-xl font-semibold text-slate-900 dark:text-white">
+                                <VerdictIcon verdict={verdict} className="h-[1em] w-[1em] mt-[0.2em]" />
+                                <span className="min-w-0">{verdictHeadline(verdict, t, today)}</span>
                             </h3>
                             <p className="text-sm text-slate-600 dark:text-slate-300 max-w-prose">
                                 {verdictSentences(verdict, t, num, today).join(' ')}

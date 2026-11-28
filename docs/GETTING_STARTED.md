@@ -14,10 +14,10 @@ where your data is kept, are in [DESKTOP.md](DESKTOP.md). Docker and running fro
 the README's [Install](../README.md#install) section.
 
 **What a model costs.** The app is free; the model is paid to whoever runs it. With a hosted
-model you pay the provider per use, under your own key. A fast, low-cost model such as
-GLM-5.3-Flash on OpenRouter costs about US$0.20 per day of study; yours depends on the model, the
-subject and how much you study. A lesson is written once and kept, so reading it again costs
-nothing, and the provider's dashboard shows what you have spent.
+model you pay the provider per use, under your own key, or use a ChatGPT Plus or Pro plan you
+already have. What you spend depends on the model, the subject and how much you study. A lesson
+is written once and kept, so reading it again costs nothing, and the provider's dashboard shows
+what you have spent.
 
 **What a local model needs.** A model on your own computer costs nothing per lesson but needs
 the hardware. A typical 8 GB graphics card runs only smaller models, which write weaker lessons
@@ -54,8 +54,10 @@ ticked by doing the thing.
 
 ## The feed
 
-The home page is a **learning feed**. The app decides what comes next and you scroll; a course
-or a single topic streams the same way from its own **Study** button.
+The home page, **Today**, is a **learning feed**. The app decides what comes next and you scroll;
+a course or a single topic streams the same way from its own **Study** button. Today takes one
+course at a time, under that course's name: its lessons, questions and cards, then the next
+course once this one's share of the day is done.
 
 Cards come in a few kinds:
 
@@ -85,14 +87,22 @@ Inside, topics form a tree. Two rules are worth knowing:
    examples) and still be a leaf. Notes are never scheduled and have no status of their own: they
    are what the topic is *made of*.
 
-**New Project** asks for a name, what you want to learn, and optionally a book or your notes.
-The model drafts the whole curriculum; with files, the course follows their chapters and each
-lesson draws first on the pages its topic came from. Lessons are written in your language unless
+Deleting a course, a topic, a note, a card, a quiz or a link moves it to Settings → Library &
+about → *Recently deleted*, from where it comes back with everything you studied in it.
+
+**New course** first asks whether to create a course or import one. **Create a course** asks for
+a name, what you want to learn, and optionally its material: any number of files and links (a web
+page, a PDF, a YouTube video), mixed. You never pick a size: the model judges it from the name,
+the goal and the material. A small source with a plain goal usually becomes a short course of a
+few topics with no dates; anything bigger, any material over about 40,000 words, and any run
+whose size or short course the model could not write, becomes a full course in phases. For a
+full course the model drafts the whole curriculum; with files, the course follows their chapters
+and each lesson draws first on the pages its topic came from. Lessons are written in your language unless
 you pick another, and a course that teaches a language is explained in yours. The draft runs in the
 background: its screen shows each stage and the time left, closing it does not stop it, and the
 task bar at the bottom of every page shows how far it has got. Up to three drafts run at once on a
 hosted model; on a model running on your own computer the next one waits its turn. A course file
-(`.studyvault` or JSON) or an Anki deck can be imported from the same dialog.
+(`.studyvault` or JSON) or an Anki deck is opened with **Import a course**, the dialog's other first choice.
 
 ## Scheduling and pace
 
@@ -102,8 +112,12 @@ Schedule** at the top of the project), and the app lays the open topics out over
 The app then judges the date against **your own pace**: the topics (in a card deck, the new cards)
 you closed each week across all your courses, your recent weeks and your best month. One word
 says how it looks: *on pace*, *under pace*, *tight*, *out of reach*, or *learning* while it has
-under two weeks of your record. It never prints a single finish date, because a pace that comes in
-bursts cannot honestly give one.
+under two weeks of your record. Once it has four weeks of your record it can name a range of
+likely finish dates, never a single one, because a pace that comes in bursts cannot honestly give
+one. From two weeks on, courses with dates share your weekly pace (topics and cards counted
+apart), the nearest date first; a course that cannot make its date takes the rest of the week,
+and later or undated courses counted the same way (topics, or cards) wait. A paused course
+takes no share.
 
 **Open plan** shows that verdict with a chart of your weeks and what you can do about it:
 
@@ -135,13 +149,17 @@ that the app never has to lie to you about what you actually know.
 Got a question wrong? On the review screen every missed answer offers **Teach me this** and a video
 search, so you can close the gap without leaving the app.
 
+A topic's panel shows **What the app thinks you know** about it and the answers that estimate
+rests on; its **Questions and cards** tab holds everything it can ask you.
+
 ## Remembering: reviews and recall
 
 Learning something once is not knowing it. Three mechanisms fight the forgetting curve:
 
 - **Flashcards**, scheduled by **FSRS-7**, the newest FSRS. Rate a card by how hard it was; easy cards come back in
   weeks, hard ones tomorrow, and "Again" means minutes. The scheduler fits itself to your own
-  review history once there is enough of it.
+  review history once there is enough of it. Each course has its own **Recall target** (90%
+  unless you change it): a higher one brings its cards back sooner and asks for more reviews.
 - **Recall cards**: saved questions from topics you did well on and have not practised for a
   while. They open the feed as a short round, one question per topic, starting with the hardest
   one you have answered right before. Answering one refreshes both the estimate and the timer.
@@ -163,9 +181,10 @@ Three ways to bring things in and out:
 - **The Vault**: upload PDFs, notes and documents to a project. They are indexed and searched when
   the AI answers questions about that project, so the assistant and the lessons work from *your* material, not only
   its own knowledge.
-- **Short courses** (the box at the top of **Projects**): paste a link to an article or a video, or
-  drop a file, and it becomes a course of three to eight topics written from that one source. It
-  joins the feed and your reviews the same day, with no dates to set. A single fact you want to
+- **Short courses**: when **New course** is given a small source (an article, a video, a short
+  document) and a plain goal, the model may judge it a short course: three to eight topics on one level, written
+  from that material. It joins the feed and your reviews the same day, with no dates to set, and
+  **Projects** lists it under Short courses once you have one. A single fact you want to
   keep goes in as a card on the topic it belongs to: ask the assistant for one.
 - **The assistant** (the speech-bubble icon, press **a**, or **Ask the assistant** in a topic): it
   sees every project at once. Ask what to do today, what to drop when you are behind, or about
@@ -183,7 +202,7 @@ All of it is written by the model you connected on the welcome screen; change it
 
 ## What to do next
 
-1. Go to **Projects**, press **New Project** and describe what you want to learn.
+1. Go to **Projects**, press **New course** and describe what you want to learn.
 2. Give it a deadline.
 3. Come back to the feed tomorrow.
 
@@ -209,13 +228,12 @@ The words the app and these documents use, each in one place.
 - **Proven, done, skipped**: proven means passed a mastery check (or the evidence reached the
   same bar); done means closed; skipped means closed without proof, and stays visibly different.
 - **Recall question** (a *Recall* card in the feed): a question from a topic you did well on and
-  have not practised for a while, brought back before you forget it. Practice quizzes add the
-  same kind as "review questions from earlier topics". The code and the technical documents
-  call them *ghost questions*.
+  have not practised for a while, brought back before you forget it. The code and the
+  technical documents call them *ghost questions*.
 - **Flashcard**: a card reviewed on the FSRS-7 schedule; "Again" brings it back in minutes.
 - **Head start**: a topic the placement check or another project suggests you already know. It
   is taught as a shorter review and offers the mastery check first; it never counts as proof.
 - **Pace**: the topics (or new cards) you close each week, across all your courses; a date is judged against it.
-- **Short course**: a course of three to eight topics made from one link or file, never scheduled.
+- **Short course**: a course of three to eight topics on one level, made when the model judges the input small, never scheduled.
 - **Vault**: the documents you upload, to a project or to the whole library, which the assistant
   can read; a project's own documents also feed its lessons.

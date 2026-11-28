@@ -6,7 +6,8 @@ import MathText from '../MathText';
 import AnswerInput from '../answer/AnswerInput';
 import AnswerKey from '../answer/AnswerKey';
 import SpellingNote from '../answer/SpellingNote';
-import { formatOf, answerHint, defaultAnswer, answerIsComplete, answerAsText } from '../answer/formats';
+import SpellingOffer from '../answer/SpellingOffer';
+import { formatOf, answerHint, defaultAnswer, answerIsComplete, answerAsText, correctVerdict } from '../answer/formats';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import { gradeAnswer, GradedAnswer } from '../../utils/grading';
@@ -40,9 +41,9 @@ interface Props {
 }
 
 /**
- * One self-grading question, embedded in a feed card. Sibling of QuizView's
- * per-question UI (kept separate on purpose — QuizView stays a multi-question
- * assessment surface): a closed format grades the moment it is chosen; an
+ * One self-grading question, embedded in a feed card. Sibling of the mastery
+ * check's per-question UI (kept separate on purpose — the check stays a
+ * multi-question assessment surface): a closed format grades the moment it is chosen; an
  * open one (prose, code, an ordering) is submitted with the Check button.
  * Both go through `gradeAnswer`, which knows which formats grade locally and
  * which through the checker, so this component knows no format by name.
@@ -77,8 +78,9 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     // (a reload, a card scrolled back) neither speaks nor takes focus.
     const shown = result && !reportedNote ? (result.correct ? 'correct' : result.unsure ? 'unsure' : 'wrong') : '';
     const { ref: verdictRef, arrived } = useArrivalFocus<HTMLDivElement>(shown);
+    const correctLine = t(correctVerdict(question, result?.answer ?? ''));
     const verdict = !arrived ? ''
-        : shown === 'correct' ? t("Correct") : shown === 'unsure' ? t("Not marked") : shown === 'wrong' ? t("Not quite") : '';
+        : shown === 'correct' ? correctLine : shown === 'unsure' ? t("Not marked") : shown === 'wrong' ? t("Not quite") : '';
 
     return (
         // One item: the flag at the stem and the line under a wrong verdict
@@ -89,7 +91,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                     <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />
                     </div>
-                    {report && <div className="-mt-1 -mr-1">{report}</div>}
+                    {report && <div className="-mt-1 -me-1">{report}</div>}
                 </div>
 
                 {reportedNote && <div className="-mt-1 mb-3">{reportedNote}</div>}
@@ -132,7 +134,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                     the content room to have structure of its own. */}
                 <p className="sr-only" role="status">{verdict}</p>
                 {result && !reportedNote && (
-                    <div ref={verdictRef} tabIndex={-1} className={`mt-4 pl-3 sm:pl-4 border-l-2 outline-none ${result.correct
+                    <div ref={verdictRef} tabIndex={-1} className={`mt-4 ps-3 sm:ps-4 border-s-2 outline-none ${result.correct
                         ? 'border-emerald-500 dark:border-emerald-500'
                         : 'border-red-400 dark:border-red-500'}`}
                     >
@@ -141,14 +143,16 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                             : 'text-red-700 dark:text-red-300'}`}
                         >
                             {result.correct ? <Check className="w-4 h-4 shrink-0" /> : <X className="w-4 h-4 shrink-0" />}
-                            {result.correct ? t("Correct") : result.unsure ? t("Not marked") : t("Not quite")}
+                            {result.correct ? correctLine : result.unsure ? t("Not marked") : t("Not quite")}
                         </p>
                         {!result.correct && (
                             <div className="mt-1.5">
                                 <AnswerKey question={question} />
                             </div>
                         )}
-                        {result.correct && <SpellingNote question={question} answer={result.answer} className="mt-1.5" />}
+                        {!result.correct && !result.unsure && <SpellingOffer question={question} answer={result.answer} projectId={projectId} className="mt-1.5" />}
+                        {/* The headline already says it was a slip: the note adds only the spelling. */}
+                        {result.correct && <SpellingNote question={question} answer={result.answer} headed className="mt-1.5" />}
                         {result.explanation && (
                             <p className="text-sm leading-6 text-slate-600 dark:text-slate-400 mt-1.5">
                                 <MathText content={result.explanation} />

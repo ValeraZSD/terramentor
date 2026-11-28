@@ -251,21 +251,21 @@ const unit1 = (f) => f.nodes[0].children;
 const topic = (f, title) => f.nodes.flatMap(n => [n, ...(n.children || [])]).find(n => n.title === title);
 
 // ---- reading the library --------------------------------------------------------
-const nodeOf = (projectId, title) => db.prepare('SELECT * FROM nodes WHERE project_id = ? AND title = ?').get(projectId, title);
+const nodeOf = (projectId, title) => db.prepare('SELECT * FROM live_nodes WHERE project_id = ? AND title = ?').get(projectId, title);
 const copiesOf = (tag) => db.prepare('SELECT COUNT(*) AS n FROM projects WHERE name = ?').get(`Course ${tag}`).n;
 const evidenceOn = (nodeId) => (nodeId ? db.prepare('SELECT COUNT(*) AS n FROM mastery_evidence WHERE node_id = ?').get(nodeId).n : 0);
 const masteryOn = (nodeId) => (nodeId ? db.prepare('SELECT mastery_score FROM node_mastery WHERE node_id = ?').get(nodeId)?.mastery_score ?? null : null);
-const cardsOf = (nodeId) => (nodeId ? db.prepare('SELECT id, front, back, review_count FROM flashcards WHERE node_id = ? ORDER BY id').all(nodeId) : []);
-const bankOf = (nodeId) => (nodeId ? db.prepare('SELECT questions FROM quizzes WHERE node_id = ? ORDER BY id').all(nodeId)
+const cardsOf = (nodeId) => (nodeId ? db.prepare('SELECT id, front, back, review_count FROM live_flashcards WHERE node_id = ? ORDER BY id').all(nodeId) : []);
+const bankOf = (nodeId) => (nodeId ? db.prepare('SELECT questions FROM live_quizzes WHERE node_id = ? ORDER BY id').all(nodeId)
     .flatMap(r => JSON.parse(r.questions)) : []);
 const askedRows = (nodeId) => (nodeId ? db.prepare('SELECT question_uuid FROM question_log WHERE node_id = ? ORDER BY id').all(nodeId).map(r => r.question_uuid) : []);
 /** Every author-owned value of a project, for "nothing changed". */
 const fingerprint = (projectId) => JSON.stringify({
-    p: db.prepare('SELECT name, description, version FROM projects WHERE id = ?').get(projectId),
-    n: db.prepare('SELECT id, parent_id, title, description, position, status FROM nodes WHERE project_id = ? ORDER BY id').all(projectId),
-    q: db.prepare('SELECT q.id, q.questions FROM quizzes q JOIN nodes n ON n.id = q.node_id WHERE n.project_id = ? ORDER BY q.id').all(projectId),
-    c: db.prepare('SELECT f.id, f.front, f.back, f.review_count FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').all(projectId),
-    l: db.prepare('SELECT ql.id FROM question_log ql JOIN nodes n ON n.id = ql.node_id WHERE n.project_id = ? ORDER BY ql.id').all(projectId),
+    p: db.prepare('SELECT name, description, version FROM live_projects WHERE id = ?').get(projectId),
+    n: db.prepare('SELECT id, parent_id, title, description, position, status FROM live_nodes WHERE project_id = ? ORDER BY id').all(projectId),
+    q: db.prepare('SELECT q.id, q.questions FROM live_quizzes q JOIN live_nodes n ON n.id = q.node_id WHERE n.project_id = ? ORDER BY q.id').all(projectId),
+    c: db.prepare('SELECT f.id, f.front, f.back, f.review_count FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').all(projectId),
+    l: db.prepare('SELECT ql.id FROM question_log ql JOIN live_nodes n ON n.id = ql.node_id WHERE n.project_id = ? ORDER BY ql.id').all(projectId),
 });
 
 // ---- installing, studying, updating ----------------------------------------------
@@ -317,13 +317,22 @@ console.log('\n--- case 1, fast-forward: what the author changed arrives, the le
     const v2 = edition2(tag, (f) => {
         const a = topic(f, 'Lidwoorden');
         a.description = 'Overview A, second edition.';
+        // The second edition's author says a model wrote the new Overview, the changed card and the new topic.
+        a.generated_by = 'edition-model:2';
         a.questions[0] = { ...a.questions[0], question: 'Welk lidwoord hoort bij "krant" (de krant)?' };
-        a.flashcards[1] = { ...a.flashcards[1], back: 'house, home' };
-        unit1(f).push({ title: 'Werkwoorden', uuid: u(tag, 'C'), description: 'Overview C.',
+        a.flashcards[1] = { ...a.flashcards[1], back: 'house, home', generated_by: 'edition-model:2' };
+        unit1(f).push({ title: 'Werkwoorden', uuid: u(tag, 'C'), description: 'Overview C.', generated_by: 'edition-model:2',
             flashcards: [{ front: 'lopen', back: 'to walk', uuid: u(tag, 'C3') }] });
     });
     const r = await update(pid, v2);
     const a = nodeOf(r.projectId, 'Lidwoorden');
+    const claim = (row) => (row?.generated_by ? JSON.parse(row.generated_by) : null);
+    const EDITION = { model: 'edition-model:2', via: 'import' };
+    check('1 fast-forward: a rewritten Overview takes the file\'s claim of who wrote it', claim(a), EDITION);
+    check('1 fast-forward: ...and so does a new topic', claim(nodeOf(r.projectId, 'Werkwoorden')), EDITION);
+    check('1 fast-forward: a rewritten card takes the file\'s claim; an unchanged one keeps its own (none)',
+        cardsOf(a?.id).map(c => [c.front, claim(db.prepare('SELECT generated_by FROM flashcards WHERE id = ?').get(c.id))]),
+        [['de krant', null], ['het huis', EDITION]]);
     check('1 fast-forward: the library still holds ONE copy of the course', copiesOf(tag), 1);
     check('1 fast-forward: the learner’s course reads the new Overview', a?.description, 'Overview A, second edition.');
     check('1 fast-forward: ...and keeps the mastery the learner earned on it', [evidenceOn(a?.id), masteryOn(a?.id)], [1, 0.8]);
@@ -339,6 +348,31 @@ console.log('\n--- case 1, fast-forward: what the author changed arrives, the le
         const overview = (r.inspected?.items?.changed || []).find(it => it.kind === 'node')?.diff?.find(d => d.field === 'description');
         check('1 fast-forward: the preview shows the Overview as it reads now and after', [overview?.from, overview?.to], ['Overview A, first edition.', 'Overview A, second edition.']);
     }
+}
+
+console.log('\n--- case 1b, fast-forward: text the update kept keeps its mark ---');
+{
+    const tag = 'keptmark';
+    const pid = await install(edition1(tag));
+    const MODEL = JSON.stringify({ model: 'first-model:1', via: 'import' });
+    const a0 = nodeOf(pid, 'Lidwoorden');
+    // A model wrote A's Overview and the first card's front; the next edition
+    // rewrites only A's title and that card's back, and claims no model.
+    db.prepare('UPDATE nodes SET generated_by = ? WHERE id = ?').run(MODEL, a0.id);
+    db.prepare("UPDATE flashcards SET generated_by = ? WHERE node_id = ? AND front = 'de krant'").run(MODEL, a0.id);
+    const v2 = edition2(tag, (f) => {
+        const a = topic(f, 'Lidwoorden');
+        a.title = 'Lidwoorden (de/het)';
+        a.flashcards[0] = { ...a.flashcards[0], back: 'the newspaper' };
+    });
+    const r = await update(pid, v2);
+    const a = nodeOf(r.projectId, 'Lidwoorden (de/het)');
+    const stampOf = (sql, id) => db.prepare(sql).get(id)?.generated_by ?? null;
+    check('1b: a new title with no claim leaves the kept Overview marked as the model\'s',
+        stampOf('SELECT generated_by FROM nodes WHERE id = ?', a?.id), MODEL);
+    check('1b: a new back with no claim leaves the kept front marked as the model\'s',
+        cardsOf(a?.id).map(c => [c.front, c.back, stampOf('SELECT generated_by FROM flashcards WHERE id = ?', c.id)]),
+        [['de krant', 'the newspaper', MODEL], ['het huis', 'house', null]]);
 }
 
 // ---- 2. a conflict keeps the learner's version ------------------------------------
@@ -668,7 +702,7 @@ if (!OLD) {
         // One card gains a picture, and a card the update adds brings its own.
         topic(f, 'Lidwoorden').flashcards[0].media = { front: [{ name: 'krant.png', kind: 'image' }] };
         unit1(f).push({ title: 'Werkwoorden', uuid: u(mtag2, 'C'), description: 'Overview C.',
-            flashcards: [{ front: 'lopen', back: 'to walk', uuid: u(mtag2, 'C3'), media: { back: [{ name: 'lopen.png', kind: 'image' }] } }] });
+            flashcards: [{ front: 'lopen', back: 'to walk', uuid: u(mtag2, 'C3'), media: { back: [{ name: 'lopen.png', kind: 'image', at: 'to walk' }] } }] });
     })));
     mediaZip.file('media/krant.png', pngOld);
     mediaZip.file('media/lopen.png', pngNew);
@@ -682,6 +716,8 @@ if (!OLD) {
     const cardMedia = (front) => JSON.parse(db.prepare('SELECT f.media FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.front = ?').get(mpid2, front)?.media || 'null');
     check('commit: the cards name those same hashes',
         [cardMedia('de krant')?.front?.[0]?.hash, cardMedia('lopen')?.back?.[0]?.hash], [hashOf(pngOld), hashOf(pngNew)]);
+    check('commit: a file that names the line an item belongs to keeps it, one that names none stores none',
+        [cardMedia('lopen')?.back?.[0]?.at, (m => (m ? 'at' in m : 'no item'))(cardMedia('de krant')?.front?.[0])], ['to walk', false]);
     check('commit: the picture is served', (await call(`/api/media/${hashOf(pngOld)}`)).status, 200);
     const { sweepOrphanMedia } = await import(B + 'ankiImport.js');
     sweepOrphanMedia();
@@ -696,6 +732,15 @@ if (!OLD) {
     const withMedia = await upload('/api/course-updates/inspect', await mzip.generateAsync({ type: 'nodebuffer' }));
     const mediaDiff = (withMedia.body?.items?.changed || []).flatMap(it => it.diff || []).find(d => d.field === 'media');
     check('the media change reads "krant.png", not "[object Object]"', [withMedia.status, mediaDiff?.to ?? null], [200, 'krant.png']);
+
+    // An edition that only names the line a card's clip belongs to changes
+    // that card's media, so the line reaches an installed copy.
+    const { readFileCourse } = await import(B + 'courseUpdate.js');
+    const clipFile = (clip) => readFileCourse({ name: 'C' }, [{ uuid: 'n1', title: 'N', flashcards: [{ uuid: 'k3', front: 'de krant', back: 'b', media: { front: [clip] } }] }], { withMedia: true })
+        .entities.find(e => e.kind === 'card')?.fields.media;
+    const [plainClip, lineClip] = [clipFile({ name: 'krant.mp3', kind: 'audio' }), clipFile({ name: 'krant.mp3', kind: 'audio', at: 'de krant' })];
+    check('a file that only adds a clip\'s line changes the card\'s media hash',
+        [!!plainClip && !!lineClip, plainClip && lineClip && fieldHash(plainClip) !== fieldHash(lineClip)], [true, true]);
 
     console.log('\n--- the write paths reuse their statements ---');
     const { markLearnerEdit } = await import(B + 'courseUpdate.js');

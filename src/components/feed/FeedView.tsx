@@ -28,6 +28,8 @@ import { feedCardActivity, type StudyActivity } from '../../utils/studyTime';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { ContentLang } from '../../utils/contentLang';
 import { motionReduced } from '../../utils/accessibility';
+import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
+import OwnLine from '../ui/OwnLine';
 
 /**
  * The home page: a vertical learning feed, read like a book.
@@ -146,8 +148,13 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         if (!next) return;
         const el = cardRefs.current.get(next.key);
         if (!el) return;
-        const reduced = motionReduced();
-        el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+        const behavior = motionReduced() ? 'auto' : 'smooth';
+        // The feed's own scroller where it has one (a desktop: the stream
+        // scrolls under the header and beside the assistant), so nothing above
+        // it can move; the window only where the stream IS the page (a phone).
+        if (!scrollIntoViewWithin(el, { boundary: document.body, block: 'start', behavior })) {
+            scrollPageTo(el, { block: 'start', behavior });
+        }
         el.focus({ preventScroll: true });
     }, []);
 
@@ -328,10 +335,10 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 </Button>
                 <div className="min-w-0 flex-1">
                     <p className="text-2xs font-medium text-slate-500 dark:text-slate-400 truncate">
-                        {[studyProject?.name, ...studyPath.map(n => n.title)].filter(Boolean).join(' › ')}
+                        <OwnLine>{[studyProject?.name, ...studyPath.map(n => n.title)].filter(Boolean).join(' › ')}</OwnLine>
                     </p>
                     <h1 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white truncate">
-                        {studyNode?.title ?? tr("Study")}
+                        {studyNode ? <OwnLine>{studyNode.title}</OwnLine> : tr("Study")}
                     </h1>
                 </div>
                 <Button
@@ -513,7 +520,10 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                         ref={setCardRef(card.key)}
                         tabIndex={-1}
                         style={{ scrollMarginTop: CARD_SCROLL_MARGIN }}
-                        className="outline-none"
+                        // `relative`: a card's hidden (`sr-only`, absolute)
+                        // lines are placed against the card, inside the feed's
+                        // scroller, never at the page's foot.
+                        className="relative outline-none"
                     >
                         {renderStandalone(card, !!feedDone[card.key], handleDone, openLookBack)}
                     </div>
@@ -531,7 +541,8 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             ref={setCardRef(group.card.key)}
             tabIndex={-1}
             style={{ scrollMarginTop: CARD_SCROLL_MARGIN }}
-            className="outline-none"
+            // `relative`, as the cards above: hidden lines stay inside the feed.
+            className="relative outline-none"
         >
             {group.card.kind === 'lookback'
                 ? renderStandalone(group.card, !!feedDone[group.card.key], handleDone, openLookBack)

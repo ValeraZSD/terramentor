@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
-import { useLocation, useNavigate, matchPath } from 'react-router-dom';
+import { useLocation, matchPath, type Location } from 'react-router-dom';
+import { useAppNavigate } from './useAppNavigate';
 import { useStore, RouteState, WorkspaceView } from '../store';
+import { dialogHistoryRouteChanged } from './dialogHistory';
 
 /** Decode the current pathname into the navigation state the store mirrors.
  *  Unknown paths fall back to the Today hub (the home page). */
@@ -36,10 +38,19 @@ function decodeRoute(pathname: string): RouteState {
 
 /** Bridges react-router and the Zustand store: injects `navigate` so store
  *  actions can drive the URL, and reconciles the store to the URL on every
- *  location change. Mount once, high in the tree (inside the Router). */
-export function useRouterStoreSync() {
-    const navigate = useNavigate();
-    const { pathname } = useLocation();
+ *  location change. Mount once, high in the tree (inside the Router).
+ *
+ *  It follows the SHOWN location (`useShownLocation`), not the address
+ *  bar's: the store would otherwise empty the old screen (a project's tree,
+ *  its dashboard) while it is still the one on view, and a dialog still open
+ *  on it would be given a Back entry on the new page. Without one, the
+ *  address bar's. */
+export function useRouterStoreSync(shown?: Pick<Location, 'pathname' | 'key'>) {
+    // The store's moves (the header's tabs and gear, opening a course) keep
+    // one entry per place, as every screen's do.
+    const navigate = useAppNavigate();
+    const location = useLocation();
+    const { key, pathname } = shown ?? location;
     const setNavigate = useStore(s => s.setNavigate);
     const applyRoute = useStore(s => s.applyRoute);
     // The same test App.tsx uses to decide between the lock screen and the app.
@@ -57,4 +68,8 @@ export function useRouterStoreSync() {
     useEffect(() => {
         if (throughGate) applyRoute(decodeRoute(pathname));
     }, [pathname, applyRoute, throughGate]);
+
+    // Every move, the same address included: an open dialog's Back entry
+    // belongs on top of whatever page is current (`dialogHistory.ts`).
+    useEffect(() => { dialogHistoryRouteChanged(); }, [key]);
 }

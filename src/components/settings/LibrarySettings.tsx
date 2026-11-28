@@ -10,9 +10,10 @@ import { IMPORT_ACCEPT, importProjectFile, installedEditionOf } from '../../util
 import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
 import ThisComputerSection from './ThisComputerSection';
+import RecentlyDeletedSection from './RecentlyDeletedSection';
 import AboutSection from './AboutSection';
 
-/** Settings → Library & about: import and export, Anki, where the library
+/** Settings → Library & about: import and export, Anki, Recently deleted, where the library
  *  lives on this computer, the two local records, and the version. */
 export default function LibrarySettings({ active }: { active: boolean }) {
     const { t: tr } = useTranslation();
@@ -111,7 +112,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                             <p className="text-sm text-slate-500 dark:text-slate-400">{tr(".studyvault or .json")}</p>
                         </div>
                     </div>
-                    <div className="ml-auto flex shrink-0 items-center gap-2">
+                    <div className="ms-auto flex shrink-0 items-center gap-2">
                         <Button
                             busy={importing}
                             onClick={() => fileInputRef.current?.click()}
@@ -163,6 +164,8 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                     </Button>
                 </div>
             </section>
+
+            <RecentlyDeletedSection active={active} />
 
             <ThisComputerSection active={active} onQuit={() => setQuitting(true)} />
 
@@ -251,7 +254,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                         </p>
                                     )}
                                 </div>
-                                <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                                <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
                                     <ButtonLink
                                         href="/api/visual-feedback/export"
                                         download="visual-feedback.jsonl"

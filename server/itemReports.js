@@ -25,6 +25,8 @@ import { findDrills, parseDrillBody } from './drillCheck.js';
 import { bankRefOfFeedKey } from './questionTrust.js';
 import { cardAnswerIsCorrect } from './cardEvidence.js';
 import { askedAs } from './sittingReview.js';
+import { BY_APP, logScheduleEvent, restore, softDelete } from './softDelete.js';
+import { KeyedError } from './clientError.js';
 
 export const REPORT_REASONS = ['wrong', 'unclear', 'off_topic', 'other'];
 export const REPORT_NOTE_MAX = 1000;
@@ -108,18 +110,18 @@ export function canonicalRef(ref) {
     return p ? refOf(p) : null;
 }
 
-const projectOf = (nodeId) => stmt('SELECT project_id FROM nodes WHERE id = ?').get(nodeId)?.project_id ?? null;
+const projectOf = (nodeId) => stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId)?.project_id ?? null;
 
 // ---- resolving --------------------------------------------------------------
 
 /** Every bank row holding this question: its own copy and review copies elsewhere. */
 function banksHolding(uuid) {
-    const rows = stmt(`SELECT id, node_id, questions FROM quizzes WHERE instr(questions, ?) > 0`).all(uuid);
+    const rows = stmt(`SELECT id, node_id, questions, generated_by FROM live_quizzes quizzes WHERE instr(questions, ?) > 0 ORDER BY id`).all(uuid);
     const out = [];
     for (const r of rows) {
         const qs = safeParse(r.questions);
         if (!Array.isArray(qs)) continue;
-        qs.forEach((q, index) => { if (q && typeof q === 'object' && q.uuid === uuid) out.push({ quizId: r.id, nodeId: r.node_id, index, question: q }); });
+        qs.forEach((q, index) => { if (q && typeof q === 'object' && q.uuid === uuid) out.push({ quizId: r.id, nodeId: r.node_id, index, question: q, stamp: r.generated_by }); });
     }
     return out;
 }
@@ -142,35 +144,170 @@ function questionView(q) {
     return out;
 }
 
-/** Text of a drill's home: the topic's Overview, its Material notes and its lesson rows. */
-function drillSources(nodeId) {
-    const texts = [];
-    const node = stmt('SELECT description FROM nodes WHERE id = ?').get(nodeId);
-    if (node?.description) texts.push(node.description);
-    for (const n of stmt('SELECT description FROM nodes WHERE parent_id = ? AND is_note = 1').all(nodeId)) {
-        if (n.description) texts.push(n.description);
-    }
-    for (const r of stmt(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).all(nodeId)) {
-        if (r.content) texts.push(r.content);
-    }
-    return texts;
+/**
+ * The model id in a provenance stamp: `{"provider","model"}` (`aiProvenance()`),
+ * `{"model","via":"import"}` (a course file's claim), a meta blob holding
+ * `model`, or the bare id a question's own claim carries. Null when it names none.
+ */
+function stampModel(stamp) {
+    const v = typeof stamp === 'string' && stamp.trim().startsWith('{') ? safeParse(stamp) : stamp;
+    const model = v && typeof v === 'object' ? v.model : v;
+    return typeof model === 'string' && model.trim() ? model.trim() : null;
 }
 
-function findDrillItem(nodeId, drillKey, itemKey) {
+/** A row's `generated_by` as who wrote it: `{ model }`, or null when no model did (NULL = none). */
+const stampWriter = (stamp) => {
+    const model = stampModel(stamp);
+    return model ? { model } : null;
+};
+
+/**
+ * Text of a drill's home, each with who wrote it: the topic's Overview and its
+ * Material notes (the node's own stamp), and its lesson rows (always a model's).
+ */
+function drillSources(nodeId) {
+    const out = [];
+    const node = stmt('SELECT description, generated_by FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    if (node?.description) out.push({ text: node.description, by: stampWriter(node.generated_by) });
+    for (const n of stmt('SELECT description, generated_by FROM live_nodes nodes WHERE parent_id = ? AND is_note = 1').all(nodeId)) {
+        if (n.description) out.push({ text: n.description, by: stampWriter(n.generated_by) });
+    }
+    for (const r of stmt(`SELECT content, meta FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).all(nodeId)) {
+        if (r.content) out.push({ text: r.content, by: { model: stampModel(safeParse(r.meta, {})) } });
+    }
+    return out;
+}
+
+/**
+ * Every drill in a node's texts: `{ key, body, by, parsed }`. `parsed` is
+ * filled on first use and kept (null for a body that does not parse), so many
+ * refs into one drill parse it once.
+ */
+function drillsOf(nodeId) {
+    const out = [];
+    for (const { text, by } of drillSources(nodeId)) {
+        for (const d of findDrills(text)) out.push({ key: drillKeyOf(d.body), body: d.body, by, parsed: undefined });
+    }
+    return out;
+}
+
+function findDrillItem(nodeId, drillKey, itemKey, drills = null) {
     if (drillKey === 'cards') {
         const m = /^c(\d+)$/.exec(itemKey);
-        const card = m ? stmt('SELECT id, node_id, front, back FROM flashcards WHERE id = ?').get(Number(m[1])) : null;
-        return card && card.node_id === nodeId ? { prompt: card.front, answer: card.back, cardId: card.id } : null;
+        const card = m ? stmt('SELECT id, node_id, front, back, generated_by FROM live_flashcards flashcards WHERE id = ?').get(Number(m[1])) : null;
+        return card && card.node_id === nodeId
+            ? { prompt: card.front, answer: card.back, cardId: card.id, by: stampWriter(card.generated_by) } : null;
     }
-    for (const text of drillSources(nodeId)) {
-        for (const d of findDrills(text)) {
-            if (drillKeyOf(d.body) !== drillKey) continue;
-            const parsed = parseDrillBody(d.body);
-            const hit = parsed?.items.find(it => drillItemKey(it) === itemKey);
-            if (hit) return { prompt: hit.prompt, answer: hit.answer, title: parsed.title || null };
-        }
+    for (const d of drills ?? drillsOf(nodeId)) {
+        if (d.key !== drillKey) continue;
+        if (d.parsed === undefined) d.parsed = parseDrillBody(d.body) ?? null;
+        const parsed = d.parsed;
+        const hit = parsed?.items.find(it => drillItemKey(it) === itemKey);
+        if (hit) return { prompt: hit.prompt, answer: hit.answer, title: parsed.title || null, by: d.by };
     }
     return null;
+}
+
+/**
+ * Every bank holding each of these questions, in one pass over the banks:
+ * `banksHolding` for many uuids at once.
+ */
+function banksHoldingAll(uuids) {
+    const out = new Map(uuids.map(u => [u, []]));
+    if (!uuids.length) return out;
+    const rows = stmt(`SELECT id, node_id, questions, generated_by FROM live_quizzes quizzes WHERE ${uuids.map(() => 'instr(questions, ?) > 0').join(' OR ')} ORDER BY id`).all(...uuids);
+    for (const r of rows) {
+        const qs = safeParse(r.questions);
+        if (!Array.isArray(qs)) continue;
+        qs.forEach((q, index) => {
+            const list = q && typeof q === 'object' ? out.get(q.uuid) : null;
+            if (list) list.push({ quizId: r.id, nodeId: r.node_id, index, question: q, stamp: r.generated_by });
+        });
+    }
+    return out;
+}
+
+/** The bank copies a standing report took out of their banks (its `undo`), named as `banksHolding` names them. */
+function reportedHolders(p) {
+    const undo = safeParse(activeFor(refOf(p))?.undo, {});
+    return (undo?.banks || []).flatMap(b => (b?.taken || [])
+        .filter(t => t?.question?.uuid === p.uuid)
+        .map(t => ({ quizId: b.quizId, index: t.index, question: t.question,
+            // The stamp the report kept; a report filed before it kept one reads the bank.
+            stamp: 'stamp' in b ? b.stamp : (stmt('SELECT generated_by FROM live_quizzes quizzes WHERE id = ?').get(b.quizId)?.generated_by ?? null) })));
+}
+
+/**
+ * Who wrote the item a ref names, for the "Written by AI" its flag shows (EU AI
+ * Act Art. 50: a reader is told which text a model wrote). `{ model }` when a
+ * model did, `model` null for a model's row older than its stamp; null when a
+ * person did, a file claimed nothing, or the item is gone.
+ *
+ * Read from what the row says, never from its text. A feed row or placement
+ * question is a model's by where it lives (only feedGen and placement.js write
+ * them), stamped or not. A bank question, card or topic is a model's only when
+ * stamped: one made before its table had the column reads as a person's. A
+ * stamped text keeps its stamp when a person edits it in the app; a course
+ * update that rewrites it takes the file's claim instead (courseUpdate.js).
+ *
+ * `memo` (from `writtenByRefs`) holds what one request already read.
+ */
+export function writtenBy(ref, memo = null) {
+    const p = typeof ref === 'string' ? parseRef(ref) : ref;
+    if (!p) return null;
+    if (p.type === 'fi') {
+        // Only feedGen writes the rows a learner reads here, each a model's.
+        const row = stmt('SELECT kind, meta FROM feed_items WHERE id = ?').get(p.feedItemId);
+        return row && ['lesson', 'question', 'practice'].includes(row.kind) ? { model: stampModel(safeParse(row.meta, {})) } : null;
+    }
+    if (p.type === 'q') {
+        let holders = memo?.banks.get(p.uuid) ?? banksHolding(p.uuid);
+        // A standing report took it out of its banks: the copies it kept speak for it.
+        if (!holders.length) holders = reportedHolders(p);
+        const own = holders.filter(h => !h.question.isGhost);
+        // The question's own claim (a course file's), else its bank's stamp. A
+        // review copy's bank is the practice quiz that borrowed it, so a copy
+        // on its own speaks only through its own claim. One uuid held as its
+        // own by two topics (two files claimed it) shares one ref: a model's
+        // claim on either copy marks it, so model text is never left unmarked.
+        if (own.length) return own.map(h => stampWriter(h.question.generated_by) ?? stampWriter(h.stamp)).find(Boolean) ?? null;
+        return holders.map(h => stampWriter(h.question.generated_by)).find(Boolean) ?? null;
+    }
+    if (p.type === 'card') {
+        const card = stmt('SELECT generated_by FROM live_flashcards flashcards WHERE id = ?').get(p.cardId)
+            ?? safeParse(activeFor(refOf(p))?.undo, {})?.card;
+        return stampWriter(card?.generated_by);
+    }
+    if (p.type === 'probe') {
+        // Only placement.js writes these, each a model's.
+        const probes = memo?.probes;
+        if (probes && !probes.has(p.probeId)) probes.set(p.probeId, getProbeById(p.probeId));
+        const q = (probes ? probes.get(p.probeId) : getProbeById(p.probeId))?.questions?.[p.index];
+        return q ? { model: stampModel(q.generated_by) } : null;
+    }
+    if (p.type === 'drill') {
+        const drills = memo?.drills;
+        if (drills && !drills.has(p.nodeId)) drills.set(p.nodeId, drillsOf(p.nodeId));
+        return findDrillItem(p.nodeId, p.drillKey, p.itemKey, drills?.get(p.nodeId) ?? null)?.by ?? null;
+    }
+    return null;
+}
+
+/**
+ * `writtenBy` for each ref, keyed by the ref as asked; a ref no model wrote is
+ * left out. One request reads the banks once, and each topic's drills and each
+ * placement once, however many refs name them.
+ */
+export function writtenByRefs(refs) {
+    const asked = [...new Set((refs || []).filter(r => typeof r === 'string'))];
+    const uuids = [...new Set(asked.map(parseRef).filter(p => p?.type === 'q').map(p => p.uuid))];
+    const memo = { banks: banksHoldingAll(uuids), drills: new Map(), probes: new Map() };
+    const out = {};
+    for (const ref of asked) {
+        const by = writtenBy(ref, memo);
+        if (by) out[ref] = by;
+    }
+    return out;
 }
 
 /**
@@ -231,7 +368,7 @@ function liveTarget(p) {
         return { ref: `q:${p.uuid}`, kind: 'question', nodeId: home.nodeId, projectId: projectOf(home.nodeId), item: questionView(home.question), modelWritten: true, parsed: p };
     }
     if (p.type === 'card') {
-        const card = stmt('SELECT id, node_id, front, back, generated_by FROM flashcards WHERE id = ?').get(p.cardId);
+        const card = stmt('SELECT id, node_id, front, back, generated_by FROM live_flashcards flashcards WHERE id = ?').get(p.cardId);
         if (!card) return null;
         return {
             ref: `card:${card.id}`, kind: 'card', nodeId: card.node_id, projectId: projectOf(card.node_id),
@@ -344,7 +481,7 @@ function reportBankQuestion(undo, target) {
     // with the same stem is that twin's). Looked for as it is written inside
     // the stored JSON (quotes and newlines escaped).
     const needle = stem ? JSON.stringify(stem).slice(1, -1) : null;
-    const ghostCopies = (needle ? stmt(`SELECT id, questions FROM quizzes WHERE instr(questions, ?) > 0`).all(needle) : [])
+    const ghostCopies = (needle ? stmt(`SELECT id, questions FROM live_quizzes quizzes WHERE instr(questions, ?) > 0`).all(needle) : [])
         .flatMap(r => {
             const qs = safeParse(r.questions);
             return Array.isArray(qs) ? qs.map((q, index) => ({ quizId: r.id, index, question: q })) : [];
@@ -394,7 +531,7 @@ function reportBankQuestion(undo, target) {
         byQuiz.get(h.quizId).push(h);
     }
     for (const [quizId, hs] of byQuiz) {
-        const row = stmt('SELECT * FROM quizzes WHERE id = ?').get(quizId);
+        const row = stmt('SELECT * FROM live_quizzes quizzes WHERE id = ?').get(quizId);
         const qs = safeParse(row?.questions);
         if (!Array.isArray(qs)) continue;
         const taken = [];
@@ -406,7 +543,8 @@ function reportBankQuestion(undo, target) {
         }
         if (!taken.length) continue;
         stmt('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify(qs), quizId);
-        undo.banks.push({ quizId, taken: taken.reverse() });
+        // The bank's stamp goes with it: a bank deleted later would take its writer along.
+        undo.banks.push({ quizId, stamp: row.generated_by ?? null, taken: taken.reverse() });
     }
 }
 
@@ -461,18 +599,20 @@ function voidCardEvidence(undo, card) {
 }
 
 function reportCard(undo, target) {
-    const card = stmt('SELECT * FROM flashcards WHERE id = ?').get(target.parsed.cardId);
+    const card = stmt('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(target.parsed.cardId);
     voidCardEvidence(undo, card);
     if (target.modelWritten) {
         // A card the model wrote goes: the learner never asked for it.
+        // Deleted softly, as the app: its reviews stay with it, and the undo
+        // restores the same row.
         undo.card = card;
-        undo.reviews = stmt('SELECT * FROM review_log WHERE card_id = ? ORDER BY id').all(card.id);
-        stmt('DELETE FROM flashcards WHERE id = ?').run(card.id);
+        softDelete('flashcards', card.id, { by: BY_APP });
     } else {
         // The learner's own card (written or imported) is theirs to fix: parked
         // until it is edited, never deleted.
         undo.parked = { cardId: card.id, nextReview: card.next_review };
         stmt('UPDATE flashcards SET next_review = ? WHERE id = ?').run(PARKED_UNTIL, card.id);
+        logScheduleEvent(card.id, 'park', { schedule: { next_review: PARKED_UNTIL } });
     }
 }
 
@@ -568,8 +708,8 @@ const activeFor = (ref) => stmt(`SELECT * FROM item_reports WHERE item_key = ? A
 
 export function getReport(id) { return publicReport(reportById(id)); }
 
-export class ReportError extends Error {
-    constructor(status, message) { super(message); this.status = status; }
+export class ReportError extends KeyedError {
+    constructor(status, key, params) { super(key, params); this.status = status; }
 }
 
 /** Validate what a client sent; returns the clean fields or throws a ReportError (400). */
@@ -753,7 +893,7 @@ const undoTx = db.transaction((id) => {
     for (const e of [...(undo.evidence || [])].reverse()) restoreEvidence(e, row);
 
     for (const b of undo.banks || []) {
-        const q = stmt('SELECT questions FROM quizzes WHERE id = ?').get(b.quizId);
+        const q = stmt('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(b.quizId);
         const qs = safeParse(q?.questions);
         if (!Array.isArray(qs)) continue;
         for (const t of b.taken) {
@@ -775,8 +915,11 @@ const undoTx = db.transaction((id) => {
         }
     }
 
-    if (undo.card && !stmt('SELECT 1 FROM flashcards WHERE id = ?').get(undo.card.id)
-        && stmt('SELECT 1 FROM nodes WHERE id = ?').get(undo.card.node_id)) {
+    // The card was withdrawn softly and comes back as the same row. A report
+    // filed by an older build removed the row: it comes back from the snapshot.
+    const withdrawn = undo.card ? restore('flashcards', undo.card.id, { app: true }) : null;
+    if (withdrawn?.error === 'not_deleted' && !stmt('SELECT 1 FROM flashcards WHERE id = ? /* with deleted */').get(undo.card.id)
+        && stmt('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(undo.card.node_id)) {
         const cols = Object.keys(undo.card);
         stmt(`INSERT INTO flashcards (${cols.join(', ')}) VALUES (${cols.map(c => `@${c}`).join(', ')})`).run(undo.card);
         for (const rl of undo.reviews || []) {
@@ -785,8 +928,9 @@ const undoTx = db.transaction((id) => {
         }
     }
     if (undo.parked) {
-        stmt('UPDATE flashcards SET next_review = ? WHERE id = ? AND next_review = ?')
-            .run(undo.parked.nextReview, undo.parked.cardId, PARKED_UNTIL);
+        const moved = stmt('UPDATE flashcards SET next_review = ? WHERE id = ? AND next_review = ?')
+            .run(undo.parked.nextReview, undo.parked.cardId, PARKED_UNTIL).changes;
+        if (moved) logScheduleEvent(undo.parked.cardId, 'unpark', { schedule: { next_review: undo.parked.nextReview } });
     }
 
     if (undo.probe) {
@@ -805,7 +949,7 @@ const undoTx = db.transaction((id) => {
     // report; otherwise replayed from the evidence that is back.
     for (const m of undo.mastery || []) {
         const nodeId = m.before.node_id;
-        if (!stmt('SELECT 1 FROM nodes WHERE id = ?').get(nodeId)) continue;
+        if (!stmt('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) continue;
         const now = getNodeMastery(nodeId);
         if (sameRow(now, m.after)) {
             stmt(`UPDATE node_mastery SET ${MASTERY_COLUMNS.map(c => `${c} = @${c}`).join(', ')} WHERE node_id = @node_id`).run(m.before);
@@ -841,6 +985,8 @@ export function listReports({ nodeId = null, projectId = null, refs = null, incl
     if (projectId != null) { where.push('project_id = ?'); args.push(projectId); }
     if (keys.length) { where.push(`item_key IN (${keys.map(() => '?').join(',')})`); args.push(...keys); }
     if (!includeSettled) where.push(STANDING);
+    // Not one of a deleted topic or course: its report holds the item's text.
+    where.push('(node_id IS NULL OR node_id IN (SELECT id FROM live_nodes))', '(project_id IS NULL OR project_id IN (SELECT id FROM live_projects))');
     const sql = `SELECT * FROM item_reports ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`;
     // Its text varies with the number of refs: prepared here, not kept.
     return db.prepare(sql).all(...args, Math.max(1, Math.min(200, Math.max(limit, keys.length)))).map(publicReport);
@@ -924,7 +1070,8 @@ export function cardEdited(cardId) {
     if (!row) return null;
     const undo = safeParse(row.undo, {}) || {};
     if (!undo.parked) return null;
-    stmt('UPDATE flashcards SET next_review = ? WHERE id = ? AND next_review = ?').run(undo.parked.nextReview, cardId, PARKED_UNTIL);
+    const moved = stmt('UPDATE flashcards SET next_review = ? WHERE id = ? AND next_review = ?').run(undo.parked.nextReview, cardId, PARKED_UNTIL).changes;
+    if (moved) logScheduleEvent(cardId, 'unpark', { schedule: { next_review: undo.parked.nextReview } });
     // Every rating up to now was of the version they reported, so none of them
     // counts; the card's evidence starts again from its next rating.
     const newest = stmt(`SELECT MAX(id) AS id FROM review_log WHERE card_id = ? AND source = 'app'`).get(cardId)?.id ?? 0;

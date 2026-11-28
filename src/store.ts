@@ -459,6 +459,8 @@ async function saveSetting<T>(
 let taskFeedStarted = false;
 /** Download presses whose answer has not come back (see refreshUpdates). */
 let downloadPressesInFlight = 0;
+/** Every Download press started: a read sent before one carries the state from before it (loadVersion). */
+let downloadPressesStarted = 0;
 /** Changes to the update toggle or channel not answered yet, and a count of
  *  every one started: a background re-read sent before a change, or answered
  *  while one is on the wire, carries the state from before it (refreshUpdates). */
@@ -604,6 +606,8 @@ interface AppState {
     authExposed: boolean;
     /** This library is run by a shared site's front desk, which signs people in and out (`/api/auth/status` `site`). */
     authSite: boolean;
+    /** No password, and this is a device let in without one, not the computer (`/api/auth/status` `elsewhere`). */
+    authElsewhere: boolean;
     projects: Project[];
     /** Search-provider manifests (server/searchProviders.js). Declarative data only. */
     searchProviders: SearchProvider[];
@@ -1062,6 +1066,7 @@ export const useStore = create<AppState>((set, get) => ({
     authTailscale: null,
     authExposed: false,
     authSite: false,
+    authElsewhere: false,
     projects: [],
     searchProviders: [],
     appVersion: null,
@@ -1309,9 +1314,9 @@ export const useStore = create<AppState>((set, get) => ({
 
     loadAuth: async () => {
         try {
-            const { enabled, authenticated, setupRequired, tailscale, exposed, site } = await api.getAuthStatus();
+            const { enabled, authenticated, setupRequired, tailscale, exposed, site, elsewhere } = await api.getAuthStatus();
             if (site && !authenticated) { goToSiteSignIn(); return; }
-            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authSite: !!site });
+            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authSite: !!site, authElsewhere: !!elsewhere });
             // A QR code's `#pair=` on a page that opens anyway (its Tailscale
             // account let it in) is never spent by the lock screen; it leaves the
             // address bar and the history all the same.
@@ -1341,13 +1346,13 @@ export const useStore = create<AppState>((set, get) => ({
      */
     recheckAuth: async () => {
         try {
-            const { enabled, authenticated, setupRequired, tailscale, exposed, site } = await api.getAuthStatus();
+            const { enabled, authenticated, setupRequired, tailscale, exposed, site, elsewhere } = await api.getAuthStatus();
             const before = get();
             const wasLocked = before.authEnabled && !before.authenticated;
             if (before.authEnabled === enabled && before.authenticated === authenticated
                 && before.authSetupRequired === !!setupRequired && before.authTailscale === (tailscale ?? null)
-                && before.authExposed === !!exposed && before.authSite === !!site) return;
-            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authSite: !!site });
+                && before.authExposed === !!exposed && before.authSite === !!site && before.authElsewhere === !!elsewhere) return;
+            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authSite: !!site, authElsewhere: !!elsewhere });
             if (wasLocked && (!enabled || authenticated)) {
                 await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
                 get().loadVersion();
@@ -1432,8 +1437,10 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     setDetailPanelWidth: async (width) => {
-        const vwCap = typeof window !== 'undefined' ? Math.round(window.innerWidth * 0.5) : 600;
-        const clamped = Math.max(300, Math.min(600, Math.max(300, vwCap), width));
+        // The learner's choice, nothing else: the room it is drawn in (the
+        // window less a docked assistant and the sidebar) is decided where it
+        // is drawn, utils/workspaceFit, and the drag already stops at it.
+        const clamped = Math.max(300, Math.min(600, Math.round(width)));
         const before = get().detailPanelWidth;
         set({ detailPanelWidth: clamped });
         await saveSetting(get, 'detailPanelWidth', String(clamped), before, clamped, value => set({ detailPanelWidth: value }));
@@ -1636,12 +1643,20 @@ export const useStore = create<AppState>((set, get) => ({
         // Two calls, both local: identity never changes, and the update verdict
         // is whatever the last check stored. Neither reaches the network, so
         // this is safe to fire on every app start regardless of the setting.
-        try {
-            const [appVersion, updateStatus] = await Promise.all([api.getVersion(), api.getUpdates()]);
-            set({ appVersion, updateStatus });
-        } catch {
-            // Identity is a nicety, not a dependency. A server too old to serve
-            // /api/version simply shows nothing in About.
+        // Settled one by one: a failed update verdict must not drop the identity.
+        // A server too old to serve /api/version simply shows nothing in About.
+        // A toggle pressed while these were on the wire wins, as in refreshUpdates.
+        // A toggle already on the wire when the load starts wins too: the read may
+        // have been answered before that toggle reached the server.
+        // A Download press works the same way, before or during the load.
+        const writePending = updateWritesInFlight > 0 || downloadPressesInFlight > 0;
+        const startedBefore = updateWritesStarted;
+        const downloadsBefore = downloadPressesStarted;
+        const [version, updates] = await Promise.allSettled([api.getVersion(), api.getUpdates()]);
+        if (version.status === 'fulfilled') set({ appVersion: version.value });
+        if (updates.status === 'fulfilled' && !writePending && downloadPressesInFlight === 0 && updateWritesInFlight === 0
+            && updateWritesStarted === startedBefore && downloadPressesStarted === downloadsBefore) {
+            set({ updateStatus: updates.value });
         }
     },
 
@@ -1703,7 +1718,7 @@ export const useStore = create<AppState>((set, get) => ({
         // in flight finds a download running instead of sending another.
         const prev = get().updateStatus;
         if (prev?.install) set({ updateStatus: { ...prev, install: { ...prev.install, phase: 'downloading', received: 0, total: 0, error: null } } });
-        downloadPressesInFlight++;
+        downloadPressesInFlight++; downloadPressesStarted++;
         let failed = false;
         try {
             set({ updateStatus: await api.downloadUpdate() });
