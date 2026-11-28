@@ -345,9 +345,11 @@ function parseCompareOnce(source: string) {
 }
 
 const renderSideText = (markdown: string) => <SideMarkdown content={markdown} />;
+// On the card's own background, lined up with the side's name: the side is
+// the code's box, so a second tint inside it would be a box in a box.
 const renderSideCode = (language: string, code: string) => (
-    <div className="not-prose overflow-x-auto rounded-lg bg-slate-50 dark:bg-slate-900">
-        <CodeHighlight language={language} value={code} padding="0.625rem 0.75rem" />
+    <div className="not-prose overflow-x-auto">
+        <CodeHighlight language={language} value={code} padding="0" />
     </div>
 );
 

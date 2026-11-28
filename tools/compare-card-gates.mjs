@@ -621,6 +621,10 @@ section('the drawing, in the real renderer');
     draw(block(`side: Python\n${F}python\nprint("hi")\n${F}\nside: JavaScript\n${F}js\nconsole.log("hi")\n${F}`));
     check('code sides are drawn as code, with no second card of their own inside', root.querySelectorAll('[data-compare] code, [data-compare] pre, [data-compare] [class*="language-"]').length > 0
         && root.querySelectorAll('[data-compare] .rounded-lg.my-4').length === 0, root.innerHTML.slice(0, 900));
+    const codeBodies = [...root.querySelectorAll('[data-compare-body="code"]')];
+    check('…on the card\'s own background: no second tinted box inside a code side', codeBodies.length === 2
+        && codeBodies.every(b => !b.querySelector('[class*="bg-"]') && !/background(-color)?:\s*(?!transparent)[^;"]+/.test(b.innerHTML)),
+        codeBodies.map(b => b.innerHTML.slice(0, 300)).join(' | '));
 
     threw = null;
     for (const j of ['side: only one', 'side: a\n```python\nunclosed', 'side: a\na\nside: b\nb\nside: c\nc', '', 'topic: x']) {
