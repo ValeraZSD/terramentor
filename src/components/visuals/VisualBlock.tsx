@@ -529,8 +529,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const runRepair = (badCode: string, message: string) => {
         repairTriedRef.current = true;
         // A rebuild still running is superseded: stop listening to it, or its
-        // end would clear the busy state while this repair runs on.
+        // end would clear the busy state while this repair runs on. Its task is
+        // cancelled too, or the model would go on drawing a result nobody reads.
         repairAbortRef.current?.abort();
+        const supersededTask = repairTaskRef.current;
+        repairTaskRef.current = null;
+        if (supersededTask) api.cancelTask(supersededTask).catch(() => { });
         const controller = new AbortController();
         repairAbortRef.current = controller;
         reviseFromRef.current = null;
@@ -1167,6 +1171,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         value={feedbackText}
                         onChange={e => setFeedbackText(e.target.value)}
                         onKeyDown={e => {
+                            // Keys that end an input method's composition belong to it.
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) { if (e.key === 'Escape') e.stopPropagation(); return; }
                             if (e.key === 'Escape') { e.stopPropagation(); closeFeedback(); }
                             // Ctrl/Cmd+Enter submits — the same key the notes
                             // editor and every composer in this app already use.
