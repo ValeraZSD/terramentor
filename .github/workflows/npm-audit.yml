@@ -21,6 +21,7 @@ on:
       - package-lock.json
       - .github/workflows/npm-audit.yml
       - tools/npm-audit-canary.mjs
+      - tools/lib/npmAudit.mjs
       - tools/fixtures/npm-audit/**
 
 concurrency:

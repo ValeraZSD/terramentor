@@ -5,7 +5,7 @@
 // .github/workflows/npm-audit.yml needs the registry, so it cannot run here.
 // What can be held without it:
 //
-//   1. The canary's verdict (tools/npm-audit-canary.mjs `judgeCanary`) on the
+//   1. The canary's verdict (tools/lib/npmAudit.mjs `judgeCanary`) on the
 //      report shapes npm prints: red with the fixture's package at high is the
 //      only pass; no report, an error report, the package missing, a lower
 //      severity and a zero exit are each a failure.
@@ -23,7 +23,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AUDIT_ARGS, CANARY, FIXTURE_DIR, judgeCanary } from './npm-audit-canary.mjs';
+import { AUDIT_ARGS, CANARY, FIXTURE_DIR, judgeCanary } from './lib/npmAudit.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
@@ -90,11 +90,11 @@ check('the lockfile root asks for what the manifest asks for',
 check('the lockfile holds nothing but the root and the canary',
     lock && Object.keys(lock.packages).sort().join(',') === ['', `node_modules/${CANARY.name}`].join(','));
 
-// The advisories the pin sits inside, as published (github.com/advisories):
-// both high, both fixed in 4.17.21.
+// The advisories the pin sits inside, as published (github.com/advisories,
+// first patched version): both high. A fixture raised past either one loses it.
 const ADVISORIES = [
     { id: 'GHSA-35jh-r3h4-6jhm', below: '4.17.21' },
-    { id: 'GHSA-p6mc-m468-83gw', below: '4.17.21' },
+    { id: 'GHSA-p6mc-m468-83gw', below: '4.17.19' },
 ];
 const parts = (v) => v.split('.').map((n) => parseInt(n, 10));
 const below = (a, b) => {
@@ -117,7 +117,7 @@ check('it runs by hand (workflow_dispatch)', /^\s{2}workflow_dispatch:/m.test(on
 check('it never runs on push, so it is never a required check of main', !/^\s{2}push:/m.test(onBlock));
 const prPaths = (/^\s{2}pull_request:\n\s{4}paths:\n((?:\s{6}- .*\n)+)/m.exec(onBlock) || [, ''])[1];
 check('a pull request runs it only through a paths list', !/^\s{2}pull_request:/m.test(onBlock) || prPaths.length > 0);
-for (const p of ['package-lock.json', '.github/workflows/npm-audit.yml', 'tools/npm-audit-canary.mjs', 'tools/fixtures/npm-audit/**']) {
+for (const p of ['package-lock.json', '.github/workflows/npm-audit.yml', 'tools/npm-audit-canary.mjs', 'tools/lib/npmAudit.mjs', 'tools/fixtures/npm-audit/**']) {
     check(`the paths list names ${p}`, prPaths.split('\n').some((l) => l.trim() === `- ${p}`));
 }
 
@@ -137,6 +137,14 @@ check('the canary runs before the audit', canaryAt >= 0 && auditAt > canaryAt);
 check('nothing is installed (no npm ci / npm install step)', !runs.some((r) => /\bnpm (ci|install|i)\b/.test(r)), runs.join(' | '));
 check('the audit runs in the repository root (no working-directory)', !/working-directory:/.test(wf));
 check('no step is allowed to fail quietly (no continue-on-error)', !/continue-on-error/.test(wf));
+check('no job or step is skipped by a condition (no if:)', !/^\s+if:/m.test(wf));
+
+// The canary runs its check when started, whatever path it is started by: a
+// "main module" guard comparing paths is false through a link, and the canary
+// then exits 0 having run nothing.
+const canarySrc = readFileSync(join(repoRoot, 'tools', 'npm-audit-canary.mjs'), 'utf8');
+check('the canary has no main-module guard and exports nothing', !/import\.meta\.url|process\.argv|^export /m.test(canarySrc));
+check('the canary fails through exitCode, so its scratch folder is removed', /process\.exitCode = 1/.test(canarySrc) && !/process\.exit\(/.test(canarySrc));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
