@@ -278,7 +278,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     };
 
     const currentCard = cards[queue.index];
-    const sessionComplete = !loading && !loadError && (cards.length === 0 || queue.isComplete || endedEarly);
+    // A load error may have no message (''), so it is tested against null.
+    const sessionComplete = !loading && loadError === null && (cards.length === 0 || queue.isComplete || endedEarly);
     /**
      * Every card has been answered and the only ones left are further out than
      * the learn-ahead window. This is neither "finished" nor a stuck screen, and
@@ -289,14 +290,14 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
      * unreachable; it is what a longer ladder degrades into. See
      * `LEARN_AHEAD_MS` in useReviewQueue.
      */
-    const waiting = !loading && !loadError && !sessionComplete && queue.waitingUntil !== null;
+    const waiting = !loading && loadError === null && !sessionComplete && queue.waitingUntil !== null;
     /**
      * A card is on screen to flip, rate or undo. The Paused, Complete, waiting
      * and error screens still hold `cards[queue.index]` (End session leaves the
      * queue where it was), so the keys and the rating check this rather than
      * whether a card exists.
      */
-    const cardOnScreen = !!currentCard && !loading && !loadError && !sessionComplete && !waiting;
+    const cardOnScreen = !!currentCard && !loading && loadError === null && !sessionComplete && !waiting;
     /** Finished, not paused: the last rating can still be taken back. */
     const undoFromComplete = sessionComplete && queue.isComplete && !endedEarly && queue.canGoBack;
     // Each card on its own course's target: a mixed session holds several.
