@@ -1027,6 +1027,13 @@ guess which of them matter, this section lists every one that is open, what it i
 it is reachable in this app. It is checked before each release; if it is out of date relative
 to `npm audit`, that is a bug; please report it.
 
+Between releases, `.github/workflows/npm-audit.yml` runs `npm audit --omit=dev
+--audit-level=high` on the lockfile every week and on every pull request that changes it, and
+goes red on a high or critical advisory in a runtime dependency. Before it audits, it runs the
+same command on a fixture lockfile pinning a version with known high advisories and fails
+unless that comes back red, so an audit that could not reach the advisory database never passes
+as a clean one. The repository's Dependabot alerts and security updates are on as well.
+
 The standing rule: an advisory is fixed promptly when it is reachable, and one that provably is
 not is still closed, in a release of its own if it needs a major-version bump.
 
@@ -1051,7 +1058,11 @@ growth, and a prototype write via untrusted custom stats, the only *high* outsid
 last are build-time only; `@xmldom/xmldom` runs when a `.docx` file is read, through `mammoth`. For 1.3.0: `body-parser` 2.3 → 2.4 (a compressed body with trailing bytes),
 `multer` 2.4 → 2.5 (a pending async `fileFilter`; none is async here), `dompurify` 3.4.16 →
 3.4.17 through `mermaid` (three sanitizer bypasses; mermaid sanitizes every model-written
-diagram with it, so this one was reachable) and `postcss-selector-parser` 6.1.4 → 6.1.5.
+diagram with it, so this one was reachable) and `postcss-selector-parser` 6.1.4 → 6.1.5. For
+1.7.0: `@hono/node-server` 2.1.5 → 2.1.11 through `@modelcontextprotocol/node` (a crash on a
+socket reset during a WebSocket upgrade, and a backslash read as a path separator past a
+proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp` alone and
+refuses a relayed request).
 
 Closed by an `overrides` entry, because a transitive pin held them back:
 
