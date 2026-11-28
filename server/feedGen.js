@@ -1767,7 +1767,7 @@ async function runBurst() {
         // still being created is how a learner cancels it, and the writer is on
         // its first topics then): the write failed on the missing node. The
         // writer is fine, so no backoff; every other course's work carries on.
-        if (onTopic != null && !db.prepare('SELECT 1 FROM nodes WHERE id = ?').get(onTopic)) {
+        if (onTopic != null && !db.prepare('SELECT 1 FROM live_nodes WHERE id = ?').get(onTopic)) {
             requested.delete(onTopic);
             if (handle) handle.cancelled();
             ensureBuffer();

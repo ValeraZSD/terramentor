@@ -323,13 +323,13 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
         if (!p.ai_generating) return null;
         waitingStmt ??= db.prepare(`
             WITH RECURSIVE tree(id, depth) AS (
-                SELECT id, 0 FROM nodes WHERE project_id = ? AND parent_id IS NULL AND is_note = 0
+                SELECT id, 0 FROM live_nodes WHERE project_id = ? AND parent_id IS NULL AND is_note = 0
                 UNION ALL
-                SELECT n.id, tree.depth + 1 FROM nodes n JOIN tree ON n.parent_id = tree.id WHERE n.is_note = 0
+                SELECT n.id, tree.depth + 1 FROM live_nodes n JOIN tree ON n.parent_id = tree.id WHERE n.is_note = 0
             )
             SELECT t.id FROM tree t
             WHERE t.depth < (SELECT MAX(depth) FROM tree)
-              AND NOT EXISTS (SELECT 1 FROM nodes c WHERE c.parent_id = t.id AND c.is_note = 0)
+              AND NOT EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = t.id AND c.is_note = 0)
         `);
         const ids = new Set(waitingStmt.all(p.id).map(r => r.id));
         return ids.size ? ids : null;
