@@ -726,3 +726,15 @@ export function wordDiff(a: CompareSide, b: CompareSide): [DiffRun[], DiffRun[]]
     };
     return [runs(ta, keepA), runs(tb, keepB)];
 }
+
+/**
+ * The words the card marks: `wordDiff` for two versions of a sentence. A
+ * translation is drawn as it is even when the languages share most words
+ * (Dutch and German, a line of names): its other words are not a change. A
+ * pair named as a fix (`wrong:` / `correct:`) stays marked whatever languages
+ * its sides name.
+ */
+export function markedWords(block: CompareBlock, ui = 'en', roleWords?: ReadonlyMap<string, SideRole>): [DiffRun[], DiffRun[]] | null {
+    if (editOrder(block, roleWords) === null && isTranslation(block, ui, roleWords)) return null;
+    return wordDiff(block.sides[0], block.sides[1]);
+}

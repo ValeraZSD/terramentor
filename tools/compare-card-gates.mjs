@@ -50,7 +50,7 @@ const bundle = async (entry, name) => {
 
 const cb = await bundle('../src/utils/compareBlocks.ts', 'compareBlocks');
 const { parseCompare, prepareCompareFences, compareBlocksAsText, compareCard, compareTopicIds, wordDiff, sideMarkdown, MAX_COMPARES, COMPARE_SIDE_MAX,
-    isTranslation, compareCheck, editOrder, flowOf } = cb;
+    isTranslation, compareCheck, editOrder, flowOf, markedWords } = cb;
 const F = '```';
 const block = (inner, open = `${F}compare`) => `${open}\n${inner}\n${F}`;
 
@@ -524,6 +524,17 @@ section('what changed between two versions');
     check('markdown is not marked (its formatting would be lost)', wordDiff(side('The **cat** sat.'), side('The **dog** sat.')) === null
         && wordDiff(side('Speed $v = d/t$.'), side('Speed $v = d \\cdot t$.')) === null);
     check('two identical sides mark nothing', wordDiff(side('Same words here.'), side('Same words here.')) === null);
+    // Dutch and German share three of these four words: enough for wordDiff,
+    // yet "ist" is a translation of "is", not a fix of it.
+    const near = (s) => { const b = parseCompare(s); return { words: wordDiff(b.sides[0], b.sides[1]), marked: markedWords(b) }; };
+    const nl = near('side: Dutch\nPeter is in Amsterdam.\nside: German\nPeter ist in Amsterdam.');
+    check('a translation between close languages is drawn as it is, though its words would mark', nl.words !== null && nl.marked === null);
+    check('…and so is one named original: / translation:', near('original: Dutch\nPeter is in Amsterdam.\ntranslation: German\nPeter ist in Amsterdam.').marked === null);
+    check('a fix stays marked, by key or by name', near('wrong: Ik heb gisteren naar huis gegaan.\ncorrect: Ik ben gisteren naar huis gegaan.').marked !== null
+        && near('side: Before\nShe go to school.\nside: After\nShe goes to school.').marked !== null);
+    check('the card marks through markedWords, never wordDiff alone',
+        /markedWords\(block, i18n\.language, roleWords\)/.test(readFileSync(join(repoRoot, 'src/components/CompareCard.tsx'), 'utf8'))
+        && !/wordDiff\(/.test(readFileSync(join(repoRoot, 'src/components/CompareCard.tsx'), 'utf8')));
 }
 
 // ---------------------------------------------------------------------------
