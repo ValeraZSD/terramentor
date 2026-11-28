@@ -40,6 +40,21 @@ Single file `terramentor.db`, WAL mode, `foreign_keys = ON`. Where it lives is d
 `server/` in a checkout.
 Schema and migrations live in `server/database.js`.
 
+A start copies the library (`VACUUM INTO <db>.pre-<label>.bak`) before it may change the schema:
+when the version changed, or when the migration code or the schema differs from what the last
+finished start recorded in `settings` (`schema_code`, a hash of `database.js` and the modules it
+imports; `schema_fingerprint`, a hash of `sqlite_master` without the sqlite-vec tables). Both are
+written with `app_version` after the last migration (`server/schemaGuard.js`). A same-version copy is
+named `pre-<version>-build-<code>` and only the newest is kept, beside the three newest copies taken
+before a new version. A copy that cannot be made stops the start before any migration, with a
+translated message naming the copy and the override `MIGRATE_WITHOUT_BACKUP=1`. A column that cannot
+be added for any reason other than "duplicate column", and a table rebuild or rename that fails, stop
+the start too, except inside the portable-uuid migrations, whose own blocks log the failure and roll
+back. Each schema step that runs (a
+column added, a table rebuilt or renamed) is written to `schema_ledger` with the version that ran it;
+a library from before the ledger lists only the steps run since. `tools/schema-backup-gates.mjs` boots
+each case on a scratch library.
+
 Credentials are not in it. Provider keys, a ChatGPT sign-in's tokens, the password hash and session
 secret, the bearer key and the search engines' keys are in `terramentor.secrets.json` beside it
 (`SECRETS_PATH` moves it), read and written only by `server/secrets.js`. The library keeps the half
@@ -729,6 +744,15 @@ not offered or added; a page is opened once (only with web search on) and saved
 under its own title, and a page that does not exist is not saved. Verdicts are
 kept by content in `assistant_checks`, so a re-read pays nothing. Deletion, dates,
 a course's lesson language and closing a topic are deliberately not on the list.
+
+**Answers to tap** (`server/chatChoices.js`, `src/utils/assistantChoices.ts`). When
+its question has a few short answers, the assistant may end the message with a
+`choices` block of 2 to 4 lines (`CHOICES_GUIDE` in `server/ai.js`); it is an
+option, never a rule. Under the newest message only, each line is a button that
+sends the button's text, exactly as shown, as the learner's reply through the ordinary send path,
+leaving the composer's draft and files alone. A block that is not closed, out of
+limits, a second one, or shown inside another code block stays in the text as a
+list or as code. A press changes nothing but the conversation: it is only a reply.
 
 ### 6.3 Visuals
 
