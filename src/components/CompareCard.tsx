@@ -82,7 +82,10 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
     const hasCode = block.sides.some(s => s.kind === 'code');
     // Columns that turned out too narrow for what is in them (an equation, a
     // long word): at this width and below, the pair stacks instead.
-    const [crampedAt, setCrampedAt] = useState(0);
+    // Measured for one text size and one pair: a smaller text or a new pair
+    // is measured afresh.
+    const [cramp, setCramp] = useState<{ at: number; rem: number; block: CompareBlock } | null>(null);
+    const crampedAt = cramp && cramp.rem === rem && cramp.block === block ? cramp.at : 0;
     // Not measured yet (0, and every server render) is the stacked layout,
     // which fits anywhere.
     const wide = width > 0 && width >= (hasCode ? SPLIT_CODE_REM : SPLIT_TEXT_REM) * rem && width > crampedAt;
@@ -92,7 +95,7 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
         // maths that do not fit a column are read whole, one above the other.
         const spill = (el: Element) => el.scrollWidth > el.clientWidth + 1;
         const bodies = ref.current.querySelectorAll('[data-compare-body="text"]');
-        if ([...bodies].some(b => spill(b) || [...b.querySelectorAll('.katex-display')].some(spill))) setCrampedAt(width);
+        if ([...bodies].some(b => spill(b) || [...b.querySelectorAll('.katex-display')].some(spill))) setCramp({ at: width, rem, block });
     });
     // The role words in the interface language, so a side named "Fout" in a
     // Dutch interface is the wrong one.
@@ -148,14 +151,15 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
 
     // The line between the sides; an arrow on it only when one side was made
     // from the other, pointing from that one, whichever side it stands on.
-    // A reader hears it between the two sides: "English … becomes Dutch …".
+    // A reader hears it between the two sides: "English … becomes Dutch …",
+    // or with the fix first "Correct … comes from Wrong …".
     const seam = (
         <div {...(flow === null ? { 'aria-hidden': true } : {})} data-compare-seam={flow === null ? '' : 'flow'} className={`relative bg-slate-200 dark:bg-slate-700 ${wide ? 'w-px' : 'h-px'}`}>
             {flow !== null && (
                 // Side by side it stands level with the two names ("English
                 // → Dutch"), not halfway down a long text; a finger's Copy
                 // makes the name row taller.
-                <span role="img" aria-label={t("becomes")} className={`not-prose absolute left-1/2 ${wide ? 'top-5 touch:top-[1.625rem]' : 'top-1/2'} z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400`}>
+                <span role="img" aria-label={flow === 0 ? t("becomes") : t("comes from")} className={`not-prose absolute left-1/2 ${wide ? 'top-5 touch:top-[1.625rem]' : 'top-1/2'} z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400`}>
                     <ArrowRight aria-hidden="true" className={`h-3.5 w-3.5 ${arrowTurn(wide, flow)}`} />
                 </span>
             )}

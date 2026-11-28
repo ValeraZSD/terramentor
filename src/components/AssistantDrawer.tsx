@@ -692,16 +692,19 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 pending.push(id);
             }
         }
-        if (pending.length === 0) return;
-        api.resolveNodeLabels(pending)
-            .then(rows => setLabels(prev => {
-                const next = { ...prev };
-                for (const r of rows) next[r.id] = r;
-                return next;
-            }))
-            // No button beats a button that lies — but a network blip shouldn't
-            // retire these ids for good, so let the next message try again.
-            .catch(() => { for (const id of pending) askedRef.current.delete(id); });
+        // The server reads 20 ids a request (`nodeLabels`, server/today.js).
+        for (let at = 0; at < pending.length; at += 20) {
+            const batch = pending.slice(at, at + 20);
+            api.resolveNodeLabels(batch)
+                .then(rows => setLabels(prev => {
+                    const next = { ...prev };
+                    for (const r of rows) next[r.id] = r;
+                    return next;
+                }))
+                // No button beats a button that lies — but a network blip shouldn't
+                // retire these ids for good, so let the next message try again.
+                .catch(() => { for (const id of batch) askedRef.current.delete(id); });
+        }
     }, [open, messages, streamingId]);
 
     // Opening lands on the newest message. `loadingHistory` is in the deps

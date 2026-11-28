@@ -100,8 +100,9 @@ const otherOfKey = (key: string) => own(OTHER_KEYS, key);
 
 const keyOf = (raw: string) => raw.trim().toLowerCase().replace(/[\s_]+/g, '-');
 const KEY_LINE = /^[ \t]*([A-Za-z][A-Za-z0-9 _-]{0,20}?)[ \t]*:[ \t]?(.*)$/;
-/** A code fence's line: its run of backticks or tildes, and what follows it. */
-const FENCE_LINE = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/;
+/** A code fence's line: its run of backticks or tildes, and what follows it.
+ *  A backtick fence's info has no backtick (CommonMark): "```x``` is" is prose. */
+const FENCE_LINE = /^[ \t]{0,3}(`{3,}(?![^\n]*`)|~{3,})(.*)$/;
 const OPENER = /^[ \t]{0,3}(`{3,})[ \t]*(compare|comparison)[ \t]*$/i;
 /** A side's name and its text on one line: `side: Dutch: Hallo`. */
 const NAME_AND_TEXT = /^([^:\n]{1,30}):\s+(\S[\s\S]*)$/;
@@ -127,7 +128,7 @@ const isFieldLine = (line: string) => {
  * between the two sides is the first side's text (they come before or after
  * the pair). `preamble` is what came before the first key.
  */
-function fieldsOf(inner: string, strict = false): { preamble: string; fields: Field[] } {
+function fieldsOf(inner: string, strict = false, keyEverywhere = false): { preamble: string; fields: Field[] } {
     const fields: Field[] = [];
     const preamble: string[] = [];
     let current: Field | null = null;
@@ -149,7 +150,7 @@ function fieldsOf(inner: string, strict = false): { preamble: string; fields: Fi
         const m = line.match(KEY_LINE);
         const key = m ? keyOf(m[1]) : '';
         const side = !!m && isSideKey(key, strict);
-        if (side || (m && otherOfKey(key) !== null && sides !== 1)) {
+        if (side || (m && otherOfKey(key) !== null && (sides !== 1 || keyEverywhere))) {
             if (side) sides++;
             current = { key, value: m![2].trim(), lines: [] };
             fields.push(current);
@@ -218,13 +219,13 @@ function sideOf(field: Field): CompareSide | null {
         const rest = end > 0 ? lines.slice(end + 1).join('\n').trim() : '';
         if (end === -1 || !rest) {
             const code = lines.slice(1, end === -1 ? undefined : end);
-            const lang = open[2].trim().split(/\s+/)[0] || CODE_LABELS[label.toLowerCase()] || null;
+            const lang = open[2].trim().split(/\s+/)[0] || own(CODE_LABELS, label.toLowerCase()) || null;
             const text = code.join('\n').replace(/^\n+|\s+$/g, '');
             if (!text.trim()) return null;
             return { label, role, kind: 'code', lang, text };
         }
     }
-    const named = CODE_LABELS[label.toLowerCase()];
+    const named = own(CODE_LABELS, label.toLowerCase());
     if (named) return { label, role, kind: 'code', lang: named, text: dedent(lines).join('\n').replace(/^\n+|\s+$/g, '') };
     return { label, role, kind: 'text', lang: null, text: content.trim() };
 }
@@ -243,15 +244,20 @@ export function parseCompare(inner: string): CompareBlock | null {
     const sides = sideFields.map(sideOf);
     if (!sides[0] || !sides[1]) return null;
     if (sides.some(s => s!.text.length > COMPARE_SIDE_MAX)) return null;
-    const first = (k: string) => fields.find(f => otherOfKey(f.key) === k);
+    const all = (k: string) => fields.filter(f => otherOfKey(f.key) === k);
+    const first = (k: string) => all(k)[0];
     const fieldText = (f: Field | undefined) => (f ? [f.value, ...f.lines].join('\n').trim() : '');
+    // Two titles, or words under the topic's ids, have no place on a card:
+    // the block is given back as prose with every word.
+    if (all('title').length > 1 || all('topic').some(f => f.lines.some(l => l.trim()))) return null;
     // Words before the first key: one short line with no title is the title
     // (`Ordering politely` without its key); anything else is not a card, so
     // the block is given back as prose and nothing is lost.
     const titled = first('title');
     if (preamble && (titled || preamble.includes('\n') || preamble.length > COMPARE_TITLE_MAX)) return null;
     const title = oneLine(titled ? fieldText(titled) : preamble, COMPARE_TITLE_MAX) || null;
-    const rawNote = fieldText(first('note'));
+    // A note and a tip are both said.
+    const rawNote = all('note').map(fieldText).filter(Boolean).join('\n\n');
     const note = rawNote ? (rawNote.length > COMPARE_NOTE_MAX ? `${rawNote.slice(0, COMPARE_NOTE_MAX - 1).trimEnd()}…` : rawNote) : null;
     const ids = (first('topic')?.value ?? '').match(/^(\d+)\s*:\s*(\d+)$/);
     const projectId = ids ? asId(ids[1]) : null;
@@ -282,8 +288,11 @@ export function compareAsText(block: CompareBlock): string {
 }
 
 /** A block that is not a card, given back as what it says. */
-function compareAsProse(inner: string): string {
-    const { preamble, fields } = fieldsOf(inner);
+export function compareAsProse(inner: string): string {
+    // Every key read as one, a note beside one side too; a block that names
+    // its sides with full names leaves a dialogue's `A:` lines as they are.
+    const tight = fieldsOf(inner, true, true);
+    const { preamble, fields } = tight.fields.some(f => isSideKey(f.key, true)) ? tight : fieldsOf(inner, false, true);
     if (!fields.length) return inner.trim();
     // Every word the model wrote, uncut: only the topic's ids are dropped.
     const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -292,7 +301,7 @@ function compareAsProse(inner: string): string {
         const role = roleOfKey(f.key);
         const other = otherOfKey(f.key);
         const body = f.lines.join('\n').trim();
-        if (other === 'topic') continue;
+        if (other === 'topic') { parts.push(body); continue; }
         if (other === 'title') { parts.push(`**${flat([f.value, body].join(' '))}**`); continue; }
         if (other) { parts.push([f.value, body].filter(Boolean).join('\n')); continue; }
         const label = body ? f.value : (role ? ROLE_WORDS[role] : '');
@@ -349,6 +358,7 @@ export function isTranslation(block: CompareBlock, ui = 'en', roleWords?: Readon
 
 const OLD_ROLES = new Set<SideRole>(['before', 'wrong']);
 const NEW_ROLES = new Set<SideRole>(['after', 'correct']);
+const NEGATIONS = new Set(['not', 'no', 'niet', 'geen', 'nicht', 'kein', 'pas', 'non', 'não', 'nie', 'не', 'ні', 'değil']);
 
 /** A side's role: the key it was named by, or a name that is a role word
  *  ("Wrong", "Corrected"; `roleWords` adds the interface language's). */
@@ -366,8 +376,18 @@ export function sideRole(side: CompareSide, roleWords?: ReadonlyMap<string, Side
  */
 export function editOrder(block: CompareBlock, roleWords?: ReadonlyMap<string, SideRole>): 0 | 1 | null {
     const [a, b] = block.sides.map(s => sideRole(s, roleWords));
-    // Two sides that say they are the same thing ("after"/"after") are no edit.
-    if (a && a === b) return null;
+    // Two sides at the same end ("Before"/"Wrong", "Correct"/"Also correct")
+    // are no edit: neither was made from the other.
+    const end = (r: SideRole | null) => (r && OLD_ROLES.has(r) ? 'old' : r && NEW_ROLES.has(r) ? 'new' : null);
+    // A name that only holds a role word ("Also correct"); "Not correct" says
+    // the opposite, so a name with a negation holds none.
+    const endOfWords = (s: CompareSide) => {
+        const words = s.label.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+        if (words.some(w => NEGATIONS.has(w))) return null;
+        return words.map(w => end(roleOfKey(w) ?? roleWords?.get(w) ?? null)).find(Boolean) ?? null;
+    };
+    const [ea, eb] = [end(a) ?? endOfWords(block.sides[0]), end(b) ?? endOfWords(block.sides[1])];
+    if (ea && ea === eb) return null;
     if ((a && OLD_ROLES.has(a)) || (b && NEW_ROLES.has(b))) return 0;
     if ((b && OLD_ROLES.has(b)) || (a && NEW_ROLES.has(a))) return 1;
     return null;
@@ -409,7 +429,9 @@ export function compareCard(
 ): CompareCardProposal | null {
     if (!block.topic) return null;
     const [a, b] = flowOf(block, roleWords) === 1 ? [block.sides[1], block.sides[0]] : block.sides;
-    const way = (x: CompareSide, y: CompareSide) => (nameOf(x) && nameOf(y) ? `*${nameOf(x)} → ${nameOf(y)}*\n\n` : '');
+    // A name is plain text on the card as in the preview: no link or mark.
+    const plain = (s: string) => s.replace(/[\\`*_[\]<>~$|#!]/g, ch => `\\${ch}`);
+    const way = (x: CompareSide, y: CompareSide) => (nameOf(x) && nameOf(y) ? `*${plain(nameOf(x))} → ${plain(nameOf(y))}*\n\n` : '');
     const front = `${way(a, b)}${sideMarkdown(a)}`;
     const back = sideMarkdown(b);
     if (front.length > CARD_SIDE_MAX || back.length > CARD_SIDE_MAX) return null;
@@ -526,7 +548,9 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
                             let shut = -1;
                             for (let k = first + 1; k < lines.length; k++) if (closes(lines[k], f[1])) { shut = k; break; }
                             const after = shut === -1 ? -1 : nextText(shut + 1);
-                            codeFollows = shut === -1 || after === -1
+                            // A last line still arriving (`side` of `side: JS`)
+                            // is judged once it is whole.
+                            codeFollows = shut === -1 || after === -1 || (streaming && after === lines.length - 1)
                                 ? streaming
                                 : isFieldLine(lines[after]) || closes(lines[after], open[1]);
                         }
@@ -540,7 +564,12 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
             if (line.trim()) {
                 const m = line.match(KEY_LINE);
                 const value = m ? m[2].trim() : '';
-                named = !!m && SIDE_KEYS.has(keyOf(m[1])) && !!value && value.length <= COMPARE_LABEL_MAX && !NAME_AND_TEXT.test(value);
+                const key = m ? keyOf(m[1]) : '';
+                // `side: Python`, `before: Python 2`, or a bare `before:` /
+                // `side:` with its code under it.
+                named = !!m && isSideKey(key) && (value
+                    ? value.length <= COMPARE_LABEL_MAX && !NAME_AND_TEXT.test(value)
+                    : !LOOSE_SIDE_KEYS.has(key));
             }
         }
         if (end === -1 && streaming) {
@@ -548,7 +577,9 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
             return { body: out.join('\n').replace(/\s+$/, ''), pending: { chars: rest.length } };
         }
         const inner = lines.slice(i + 1, end === -1 ? undefined : end).join('\n');
-        const block = cards < MAX_COMPARES ? parseCompare(inner) : null;
+        // A block the model never closed is prose once the answer is whole:
+        // the words after it would otherwise land in its last side.
+        const block = end !== -1 && cards < MAX_COMPARES ? parseCompare(inner) : null;
         if (block) {
             cards++;
             const longest = Math.max(3, ...[...inner.matchAll(/^[ \t]*(`{3,})/gm)].map(m => m[1].length));

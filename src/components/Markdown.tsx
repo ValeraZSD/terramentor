@@ -26,7 +26,7 @@ import { getVisualKind, VISUAL_KIND_LABELS } from './visuals/registry';
 import { DrillLauncher } from './drills/DrillLauncher';
 import { getDrillLang } from './drills/parseDrill';
 import CompareCard from './CompareCard';
-import { parseCompare, prepareCompareFences } from '../utils/compareBlocks';
+import { compareAsProse, parseCompare, prepareCompareFences } from '../utils/compareBlocks';
 import { useStore, isDarkTheme } from '../store';
 import { useContentLang } from '../utils/contentLang';
 import 'katex/dist/katex.min.css';
@@ -392,6 +392,9 @@ const htmlComponents: Components = {
         if (isBlock && match?.[1] === 'compare' && origin.surface === 'assistant' && !inCompare) {
             const block = parseCompareOnce(value);
             if (block) return <CompareCard block={block} renderText={renderSideText} renderCode={renderSideCode} />;
+            // One the preparation did not reach (inside a quote) and that is
+            // no card: its words, never the fence's source.
+            return renderSideText(compareAsProse(value));
         }
 
         // A ```drill fence is DATA, not code: render the native practice-drill

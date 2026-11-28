@@ -22,7 +22,7 @@
 
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
@@ -236,8 +236,10 @@ section('while it streams');
     const half = `Here:\n\n${F}compare\nside: English\nI would like`;
     const s = prepareCompareFences(half, true);
     check('an unclosed block is held back while streaming, with how much has arrived', s.body === 'Here:' && s.pending?.chars > 0, JSON.stringify(s));
-    const settled = prepareCompareFences(`Here:\n\n${F}compare\nside: English\nHello\nside: Dutch\nHallo`, false);
-    check('once settled, a block the model never closed runs to the end of the answer and is read', /^````compare$/m.test(settled.body) && settled.pending === null, settled.body);
+    const settled = prepareCompareFences(`Here:\n\n${F}compare\nside: English\nHello\nside: Dutch\nHallo\ntopic: 4:17\nThat is the difference. Want more?`, false);
+    check('once settled, a block the model never closed is prose: no card, no Add card, every word kept',
+        !/compare$/m.test(settled.body) && settled.pending === null && compareTopicIds(settled.body).length === 0
+        && ['Hello', 'Hallo', 'That is the difference. Want more?'].every(w => settled.body.includes(w)), settled.body);
     const inner = prepareCompareFences(`${F}compare\nside: Python\n${F}python\nprint(1)\n${F}\nside: JS\n${F}js\nconsole`, true);
     check('…also while a side\'s own code fence is still open', inner.body === '' && inner.pending !== null, JSON.stringify(inner));
     const done = prepareCompareFences(`${block('side: A\na\nside: B\nb')}\nMore words arriv`, true);
@@ -248,6 +250,13 @@ section('while it streams');
     const coding = prepareCompareFences(`${F}compare\nside: Python\n${F}\nprint(1)`, true);
     check('a bare fence just under a side\'s name is held back while streaming', opening.body === '' && opening.pending !== null && coding.body === '' && coding.pending !== null,
         JSON.stringify([opening, coding]));
+    // The line after a side's code is still arriving: `side` of `side: JS`,
+    // `note` of `note: ...`. It is judged once whole, never drawn broken.
+    const halfKey = [
+        `${F}compare\nside: Python\n${F}\nprint(1)\n${F}\nside`,
+        `${F}compare\nside: Python\n${F}\nprint(1)\n${F}\nside: JavaScript\n${F}\nconsole.log(1)\n${F}\nnote`,
+    ].map(a => prepareCompareFences(a, true));
+    check('…and so is the line after a side\'s code while it is still arriving', halfKey.every(s => s.body === '' && s.pending !== null), JSON.stringify(halfKey));
 }
 
 section('where a block ends');
@@ -260,7 +269,7 @@ section('where a block ends');
             const out = prepareCompareFences(ans).body;
             const inner = out.match(/^````compare\n([\s\S]*?)\n````$/m)?.[1] ?? '';
             check(`a card of one-line sides ends at its closer when code follows later (${sides.split('\n')[0]}${tail ? ', text after it' : ''})`,
-                !inner.includes('Then text') && out.includes('Then text here.') && out.includes(`${F}python\nprint(1)\n${F}`), out);
+                /^Hello|: Hello/.test(inner) && !inner.includes('Then text') && out.includes('Then text here.') && out.includes(`${F}python\nprint(1)\n${F}`), out);
         }
     }
     // `side: Dutch: Hallo` holds its text, so a fence under it closes the
@@ -275,6 +284,17 @@ section('where a block ends');
         && parseCompare('side: English\r\nHello\r\nside: Dutch\r\nHallo')?.sides[1].text === 'Hallo', JSON.stringify(prepareCompareFences(crlf).body));
     const crlfPlain = 'No card.\r\n```js\r\nx\r\n```\r\ncompare';
     check('…and one with no card comes back exactly as it was', prepareCompareFences(crlfPlain).body === crlfPlain);
+    // A fix whose sides are code under role keys, with no language on the fence.
+    for (const [keys, label] of [['before:|after:', ''], ['before: Python 2|after: Python 3', 'Python 2'], ['side:|side:', '']]) {
+        const [k1, k2] = keys.split('|');
+        const out = prepareCompareFences(`${F}compare\n${k1}\n${F}\nx = 1\n${F}\n${k2}\n${F}\nx = 2\n${F}\n${F}\nAfter.`).body;
+        const card = parseCompare(out.match(/^````compare\n([\s\S]*?)\n````$/m)?.[1] ?? '');
+        check(`bare fences under \`${k1}\` open that side's code`, card?.sides.every(s => s.kind === 'code') && card.sides[0].text === 'x = 1'
+            && card.sides[1].text === 'x = 2' && card.sides[0].label === label && out.endsWith('After.'), out);
+    }
+    // "```compare``` is ..." is inline code in a sentence, not a fence.
+    const inline = prepareCompareFences(`Use ${F}compare${F} like this:\n${F}compare${F} is the name.\n\n${block('side: A\na\nside: B\nb')}`).body;
+    check('a line that starts with inline triple-backtick code opens no fence: the card after it is drawn', /^````compare$/m.test(inline), inline);
     const quoted = `How to write one:\n\n\`\`\`\`markdown\n${block('side: A\na\nside: B\nb')}\n\`\`\`\`\nAfter.`;
     check('a card quoted inside a longer fence of the answer\'s own is left as that fence\'s text', prepareCompareFences(quoted).body === quoted, prepareCompareFences(quoted).body);
 }
@@ -289,6 +309,21 @@ section('a side\'s own text is not read as keys');
     check('a note line between the two sides is the first side\'s text', noted?.note === null && noted?.sides[0].text === 'Note: this is formal.\nHello', JSON.stringify(noted));
     const proto = parseCompare('side: JS\nconstructor: Foo\nside: B\nb');
     check('a line named like an object\'s own property is text (`constructor:`)', proto?.sides[0].text === 'constructor: Foo', JSON.stringify(proto));
+    const protoNames = ['Constructor', '__proto__', 'toString'].map(n => parseCompare(`side: ${n}\nx\nside: B\n${F}\ny\n${F}`));
+    check('a side NAMED like an object\'s own property is text, and its code gets no language from it', protoNames.every(c => c
+        && c.sides[0].kind === 'text' && (c.sides[1].lang === null || typeof c.sides[1].lang === 'string')), JSON.stringify(protoNames));
+    const twoNotes = parseCompare('side: Dutch\nHallo\nside: English\nHello\nNote: informal\nTip: also hoi');
+    check('a note and a tip are both kept', twoNotes?.note?.includes('informal') && twoNotes?.note?.includes('also hoi'), JSON.stringify(twoNotes));
+    const twoTitles = prepareCompareFences(block('title: One\ntitle: Two\nside: A\na\nside: B\nb')).body;
+    check('two titles are no card, and the prose keeps both', !/compare$/m.test(twoTitles) && twoTitles.includes('One') && twoTitles.includes('Two'), twoTitles);
+    const afterTopic = prepareCompareFences(block('side: A\na\nside: B\nb\ntopic: 1:2\nAsk me for more.')).body;
+    check('words under the topic\'s ids are no card, and the prose keeps them', !/compare$/m.test(afterTopic) && afterTopic.includes('Ask me for more.')
+        && !afterTopic.includes('1:2'), afterTopic);
+    const oneSide = prepareCompareFences(block('side: English\nHello\nnote: a greeting\ntopic: 4:17')).body;
+    check('a one-sided block\'s prose drops the topic\'s ids and keeps the note', !oneSide.includes('4:17') && !/\bnote:/.test(oneSide)
+        && oneSide.includes('a greeting') && oneSide.includes('Hello'), oneSide);
+    const talkProse = prepareCompareFences(block('side: English\nA: Hello!\nB: Hi!\nside: Dutch\nA: Hallo!\nside: German\nA: Hallo!')).body;
+    check('…and three sides\' prose keeps a dialogue\'s A: and B: as they were written', talkProse.includes('A: Hello!\nB: Hi!'), talkProse);
     const titled = parseCompare('Ordering politely\nside: English\nHello\nside: Dutch\nHallo');
     check('one short line before the sides is the title', titled?.title === 'Ordering politely', JSON.stringify(titled));
     const lead = 'Here you go:\nas asked.\nside: A\na\nside: B\nb\nside: C\nc';
@@ -329,11 +364,18 @@ section('an arrow only where one text was made from the other');
         && flowOf(p('side: Python\nprint(1)\nside: JavaScript\nconsole.log(1)')) === null);
     check('two sides that say they are the same thing do not flow', ['original', 'translation', 'before', 'after', 'wrong', 'correct']
         .every(r => flowOf(p(`${r}: a\n${r}: b`)) === null && editOrder(p(`${r}: a\n${r}: b`)) === null));
+    check('…nor two at the same end of a fix, in either order (Before and Wrong, Correct and Also correct)',
+        [['before: a', 'wrong: b'], ['after: a', 'correct: b'], ['side: Correct\na', 'side: Also correct\nb']]
+            .every(([x, y]) => flowOf(p(`${x}\n${y}`)) === null && flowOf(p(`${y}\n${x}`)) === null), '');
+    check('…while "Not correct" against "Correct" is still a fix', flowOf(p('side: Not correct\nShe go.\nside: Correct\nShe goes.')) === 0);
     check('original: / translation: is a translation whatever the labels say (the guide keeps those keys for translations)',
         isTranslation(p('original: Dutch (formal)\nWilt u?\ntranslation: Dutch (informal)\nWil je?')));
     const tc = compareCard(p('translation: Dutch\nGoedemorgen\noriginal: English\nGood morning\ntopic: 1:2'));
     check('a translation written target-first still asks with the original', tc?.front.endsWith('Good morning') && tc?.back === 'Goedemorgen'
         && /English → Dutch/.test(tc?.front || ''), JSON.stringify(tc));
+    const linked = compareCard(p('side: [English](https://x.example)\nGood morning\nside: Dutch*\nGoedemorgen\ntopic: 1:2'));
+    check('a side\'s name is plain text on the saved card as in the preview: no link, no mark',
+        linked?.front.startsWith('*\\[English\\](https://x.example) → Dutch\\**'), JSON.stringify(linked?.front));
 }
 
 section('Copy and Add card');
@@ -625,6 +667,10 @@ section('the drawing, in the real renderer');
     check('a fix gets an arrow, which a reader hears between the two sides as "becomes"', !!badge && badge.getAttribute('aria-label') === 'becomes'
         && down.getAttribute('aria-hidden') === 'true' && !badge.closest('[aria-hidden="true"]')
         && !!(sidesNow[0].compareDocumentPosition(badge) & 4) && !!(badge.compareDocumentPosition(sidesNow[1]) & 4), root.innerHTML.slice(0, 900));
+    const up = arrowOf('correct: Ik ben gegaan.\nwrong: Ik heb gegaan.');
+    const upBadge = up && up !== 'none' ? up.closest('[role="img"]') : null;
+    check('…and with the fix written first, "comes from": the reader hears the way the arrow points', upBadge?.getAttribute('aria-label') === 'comes from',
+        upBadge?.outerHTML.slice(0, 300));
     const tr = arrowOf('original: English\nGood morning\ntranslation: Dutch\nGoedemorgen');
     const visibleNames = [...root.querySelectorAll('[data-compare-side] [id$="-side-0"], [data-compare-side] [id$="-side-1"]')].map(n => n.textContent);
     check('a translation the model marks gets the arrow and still shows the language names', tr !== null && tr !== 'none'
@@ -666,9 +712,18 @@ section('the drawing, in the real renderer');
     threw = null;
     for (const j of ['side: only one', 'side: a\n```python\nunclosed', 'side: a\na\nside: b\nb\nside: c\nc', '', 'topic: x']) {
         try { draw(block(j)); } catch (e) { threw = `${JSON.stringify(j)}: ${e.message}`; break; }
-        if (root.textContent.includes('```compare') || /\bside:/.test(root.textContent) || root.querySelector('[data-compare], pre')) { threw = `${JSON.stringify(j)} drew a card or its source`; break; }
+        // A code block's fallback draws no <pre> (its PreTag is a div) but
+        // names its language in its header, run into its Copy ("compareCopy").
+        if (root.textContent.includes('```compare') || /compare|side:/i.test(root.textContent)
+            || root.querySelector('[data-compare], pre, [class*="language-compare"]')) { threw = `${JSON.stringify(j)} drew a card or its source`; break; }
     }
     check('a block that is not a card renders as prose, never throws, never shows its fence', threw === null, threw);
+
+    // Inside a quote the preparation does not reach the fence; one that is no
+    // card is still read as its words.
+    draw(`> ${F}compare\n> side: only one\n> ${F}`);
+    check('a compare fence the preparation did not reach, and that is no card, is drawn as its words', root.textContent.includes('only one')
+        && !/compare|side:/i.test(root.textContent), root.innerHTML.slice(0, 600));
 
     draw(block('side: English\nHello\nside: Dutch\nHallo'), 'lesson');
     check('outside the assistant the card is not drawn (lessons are a separate decision)', !root.querySelector('[data-compare]'));
@@ -737,31 +792,36 @@ section('Add card, mounted: what is asked, and when Add is offered');
         const addButton = (host) => [...host.querySelectorAll('button')].find(b => b.textContent.includes('Add card')) ?? null;
         const ok = { verdict: 'ok', reason: null };
         const sent = [];
-        let answer = null;
+        // Each request's resolver, answered in the order they were sent.
+        let answers = [];
+        const reply = (...verdicts) => act(async () => { answers.splice(0).forEach((res, i) => res({ cards: [verdicts[i]] })); });
         globalThis.__api = {
             getFlashcards: async () => [],
-            checkAssistantProposals: (body) => { sent.push(body); return new Promise(res => { answer = res; }); },
+            checkAssistantProposals: (body) => { sent.push(body); return new Promise(res => { answers.push(res); }); },
         };
 
         const tr = compareCard(parseCompare('side: English\nI would like a coffee.\nside: Dutch\nIk wil graag een koffie.\ntopic: 4:17'));
         let m = await mount(tr);
-        const body = sent.at(-1);
-        check('a translation asks both ways in ONE request', sent.length === 1 && body?.cards?.length === 2
-            && body.cards[0].front === tr.front && body.cards[1].front === tr.reverse.front && body.cards[1].back === tr.reverse.back, JSON.stringify(body));
+        // In one request the server checks a topic's cards in one cold pass,
+        // where the way back's question is the way there's answer.
+        const [there, back] = sent;
+        check('a translation asks both ways in TWO requests, one card each', sent.length === 2
+            && there?.cards?.length === 1 && back?.cards?.length === 1
+            && there.cards[0].front === tr.front && back.cards[0].front === tr.reverse.front && back.cards[0].back === tr.reverse.back, JSON.stringify(sent));
         check('…and Add is there but cannot be pressed while it is checked', !!addButton(m.host) && addButton(m.host).disabled === true, m.host.innerHTML.slice(0, 400));
-        await act(async () => { answer({ cards: [ok, ok] }); });
+        await reply(ok, ok);
         await settle();
         check('both ways agree: Add can be pressed', !!addButton(m.host) && addButton(m.host).disabled === false, m.host.innerHTML.slice(0, 400));
         await m.done();
 
         m = await mount(tr);
-        await act(async () => { answer({ cards: [ok, { verdict: 'disputed', reason: 'a second AI answered “x”' }] }); });
+        await reply(ok, { verdict: 'disputed', reason: 'a second AI answered “x”' });
         await settle();
         check('the way back disagrees: no Add, and the line says why', !addButton(m.host) && /other way round/.test(m.host.textContent), m.host.textContent);
         await m.done();
 
         m = await mount(tr);
-        await act(async () => { answer({ cards: [ok, { verdict: 'unchecked', reason: 'no usable answer' }] }); });
+        await reply(ok, { verdict: 'unchecked', reason: 'no usable answer' });
         await settle();
         check('a translation that could not be checked: no Add', !addButton(m.host) && /could not be checked/.test(m.host.textContent), m.host.textContent);
         await m.done();
@@ -778,12 +838,17 @@ section('Add card, mounted: what is asked, and when Add is offered');
         delete globalThis.__api;
     }
     console.error = consoleError;
+    rmSync(dirname(addOut), { recursive: true, force: true });
 }
 
 {
     const drawer = readFileSync(join(repoRoot, 'src/components/AssistantDrawer.tsx'), 'utf8');
     check('the drawer looks up a card\'s topic only once its message has settled (`4:1` may still become `4:17`)',
         /m\.id === streamingId \? \[\] : compareTopicIds\(m\.content\)/.test(drawer) && /\[open, messages, streamingId\]\)/.test(drawer));
+    // The server reads 20 ids a request: more in one would leave the rest
+    // marked as asked, and their Add card never offered.
+    check('the drawer looks topics up 20 at a time', /pending\.slice\(at, at \+ 20\)/.test(drawer) && /api\.resolveNodeLabels\(batch\)/.test(drawer)
+        && /slice\(0, 20\)/.test(readFileSync(join(repoRoot, 'server/today.js'), 'utf8')));
 }
 
 rmSync(scratch, { recursive: true, force: true });
