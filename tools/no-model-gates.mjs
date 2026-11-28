@@ -206,8 +206,14 @@ async function frames(res, { limitMs = 60000 } = {}) {
     const dec = new TextDecoder();
     let buf = '';
     const until = Date.now() + limitMs;
+    // Each read races the time left: a stream that sent its headers and then
+    // nothing would otherwise hold the gate past its limit.
+    let timer = null;
+    const timeLeft = () => new Promise(ok => { timer = setTimeout(() => ok({ timedOut: true }), Math.max(0, until - Date.now())); });
     while (Date.now() < until) {
-        const { value, done } = await reader.read();
+        const read = await Promise.race([reader.read(), timeLeft()]).finally(() => clearTimeout(timer));
+        if (read.timedOut) break;
+        const { value, done } = read;
         if (done) break;
         buf += dec.decode(value, { stream: true });
         let cut;
@@ -231,6 +237,28 @@ const namesOllama = (b) => /ollama|11434/i.test(words(b));
 
 try {
     check('the scratch library has no AI rows at all', db.prepare("SELECT COUNT(*) n FROM settings WHERE key LIKE 'ai\\_%' ESCAPE '\\'").get().n === 0);
+
+    console.log('\n--- the gate\'s own stream reader ---');
+    {
+        // Headers, then nothing: the reader gives up at its limit instead of
+        // holding the run until the outer timeout.
+        const stall = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.flushHeaders(); });
+        const stallPort = await listen(stall);
+        gateOwnPorts.add(stallPort);
+        let outer = null;
+        try {
+            const res = await fetch(`http://127.0.0.1:${stallPort}/`);
+            const outcome = await Promise.race([
+                frames(res, { limitMs: 300 }).then(f => ({ frames: f.length }), err => ({ error: String(err?.message || err) })),
+                new Promise(ok => { outer = setTimeout(() => ok({ hung: true }), 3000); }),
+            ]);
+            check('a stream that sends its headers and then nothing ends at the reader\'s limit', outcome.frames === 0, JSON.stringify(outcome));
+        } finally {
+            clearTimeout(outer);
+            stall.closeAllConnections();
+            stall.close();
+        }
+    }
 
     console.log('\n--- the status the app shows ---');
     const status = await (await api('/api/ai/status?fresh=1')).json();
@@ -286,8 +314,9 @@ try {
         check('the turn names its task before its error frame', taskAt >= 0 && taskAt < turn.findIndex(f => f.error),
             JSON.stringify(turn).slice(0, 300));
         const apiSrc = readFileSync(new URL('../src/api.ts', import.meta.url), 'utf8');
-        check('the chat stream throws its error frame as the end of the turn',
-            /if \(json\.error\) throw Object\.assign\([^\n]*\{ turnEnded: true \}\)/.test(apiSrc));
+        check('the chat stream throws its error frame as the end of the turn, with the frame\'s no-model flag',
+            /if \(json\.error\) throw Object\.assign\([^\n]*\{ turnEnded: true, noModel: json\.failure\?\.noModel === true \}\)/.test(apiSrc));
+        check('…and the refusal\'s frame carries that flag', turnErr?.failure?.noModel === true, JSON.stringify(turnErr?.failure ?? null));
         // Only a turn that produced nothing: one that wrote or reasoned is kept
         // by the server and is read back from history with its card under it.
         check('…and the panel settles a turn that produced nothing, so the failure card shows the sentence',
@@ -303,21 +332,43 @@ try {
         // question into the same refusal. The card is the one place: it
         // carries the connect buttons, and the notice steps aside while it shows.
         const drawer = readFileSync(new URL('../src/components/AssistantDrawer.tsx', import.meta.url), 'utf8');
-        check('the failure card offers the connect buttons in place of a retry when no model is connected, and only then',
-            /<ChatTurnError\b[^]{0,3000}?action=\{isAINotConnected\(status\)\s*\?\s*<ConnectAIActions returnTo=\{window\.location\.pathname\} onLeave=\{\(\) => \{ if \(!docked\) onClose\(\); \}\} \/>\s*:\s*undefined\}/.test(drawer));
+        // Which failure it is comes from the turn's own record, not from the
+        // status: the status describes the main model, and a job with its own
+        // route can fail for another reason while the main model is unset.
+        check('the card\'s no-model state is the turn\'s own refusal, while nothing is connected still',
+            /const noModelCard = !!turnError\?\.noModel && isAINotConnected\(status\);/.test(drawer));
+        const setters = drawer.match(/setTurnError\(\{[^\r\n]*\}\);/g) || [];
+        check('…and every failed turn the panel raises carries that flag from the server\'s failure record',
+            setters.length >= 3 && setters.every(s => /noModel: /.test(s))
+            && setters.some(s => /noModel: failedNoModel \}\);$/.test(s) && /keptIn: 'chat'/.test(s))
+            && setters.some(s => /noModel: failed\.failure\?\.noModel === true \}\);$/.test(s))
+            && setters.some(s => /noModel: failedNoModel \}\);$/.test(s) && /keptIn: keepComposer/.test(s))
+            && /failedNoModel = evt\.failure\?\.noModel === true;/.test(drawer)
+            && /failedNoModel = e\?\.noModel === true;/.test(drawer),
+            setters.join('\n'));
+        check('the failure card offers the connect buttons in place of a retry for that refusal, and only then',
+            /<ChatTurnError\b[^]{0,3000}?action=\{noModelCard\s*\?\s*<ConnectAIActions returnTo=\{window\.location\.pathname\} onLeave=\{\(\) => \{ if \(!docked\) onClose\(\); \}\} \/>\s*:\s*undefined\}/.test(drawer));
         // The connect buttons go to Settings themselves, so that card says the
         // fact alone; the server's sentence (with its Settings pointer) stays
         // for every surface without a button beside it.
         const short = 'No AI model is connected.';
         const cardMessage = drawer.match(/<ChatTurnError\b[^]{0,600}?message=\{([^\r\n]*)\}\r?\n/)?.[1] ?? '';
         check('…and with those buttons the card says only that no model is connected, without the Settings sentence',
-            cardMessage === `isAINotConnected(status) ? tr("${short}") : turnError.message` && !short.includes('Settings') && NO_MODEL.startsWith(short + ' '),
+            cardMessage === `noModelCard ? tr("${short}") : turnError.message` && !short.includes('Settings') && NO_MODEL.startsWith(short + ' '),
             cardMessage);
         check('…and the short sentence is in every interface language',
             readdirSync(new URL('../src/locales/', import.meta.url)).filter(f => f.endsWith('.json'))
                 .every(f => typeof JSON.parse(readFileSync(new URL(`../src/locales/${f}`, import.meta.url), 'utf8'))[short] === 'string'));
-        check('…and the composer\'s no-model notice steps aside while that card shows',
-            /!isAIUsable\(status\) && !\(turnError && isAINotConnected\(status\)\) && \(\s*<AIUnavailableNotice/.test(drawer));
+        // The card stands in the list-closed branch: with the conversation
+        // list open it is not drawn, so the notice must not step aside then.
+        const listAt = drawer.indexOf('{showList ? (');
+        const closedAt = drawer.indexOf(') : (<>', listAt);
+        const cardAt = drawer.indexOf('{turnError && (', closedAt);
+        const branchEnd = drawer.indexOf('</>)}', closedAt);
+        check('…and the composer\'s no-model notice steps aside while that card shows, and only then: not while the list hides it',
+            listAt > 0 && closedAt > listAt && cardAt > closedAt && cardAt < branchEnd
+            && /!isAIUsable\(status\) && !\(noModelCard && !showList\) && \(\s*<AIUnavailableNotice/.test(drawer),
+            JSON.stringify({ listAt, closedAt, cardAt, branchEnd }));
         const shown = await renderTurnError();
         check('a card given an action shows it and no "Try again"', shown.withAction.hasAction && !shown.withAction.retry, JSON.stringify(shown));
         check('…and without one it keeps "Try again"', shown.plain.retry, JSON.stringify(shown));

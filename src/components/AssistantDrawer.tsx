@@ -368,7 +368,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // bubble (a task that settled while unwatched) — and the card says the same.
     // `picked`: the turn was an answer pressed under a question, so Try again
     // sends it the same way and leaves the composer's draft and files alone.
-    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean } | null>(null);
+    // `noModel`: the turn was refused because no model is connected (the
+    // server's own flag on the failure, server/tasks.js finalSentence), not
+    // read from the status, which describes the main model only.
+    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; noModel?: boolean } | null>(null);
     const [streaming, setStreaming] = useState(false);
     const [streamed, setStreamedNow] = useState('');
     // The arriving answer is drawn as one markdown document, parsed whole on
@@ -814,6 +817,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // The terminal error frame, kept for the finally block: a followed turn
         // that failed has to say so in THIS panel, not only in the dock.
         let failed: string | null = null;
+        let failedNoModel = false;
         let terminal = false;
         // The terminal frame's STORED answer and the rows measured in it — a
         // pair: the streamed text and the stored one differ by the resolved
@@ -842,6 +846,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 }
                 if (evt.error) {
                     failed = evt.error;
+                    failedNoModel = evt.failure?.noModel === true;
                     throw new Error(evt.error);
                 }
             }
@@ -911,7 +916,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             created_at: new Date().toISOString(),
                         } as ChatMessage]);
                     }
-                    setTurnError({ message: failed, text: question, keptIn: 'chat', picked: !!taskMeta?.picked });
+                    setTurnError({ message: failed, text: question, keptIn: 'chat', picked: !!taskMeta?.picked, noModel: failedNoModel });
                 }
             }
         }
@@ -1016,7 +1021,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         created_at: new Date().toISOString(),
                     } as ChatMessage]);
                 }
-                setTurnError({ message: failed.error || 'Generation failed', text: question, keptIn: 'chat', picked: !!failed.meta?.picked });
+                setTurnError({ message: failed.error || 'Generation failed', text: question, keptIn: 'chat', picked: !!failed.meta?.picked, noModel: failed.failure?.noModel === true });
             });
     }, [open, streaming, aiTasks, loadHistory, conversationId]);
 
@@ -1072,6 +1077,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         abortRef.current = controller;
         let full = '';
         let failed = '';
+        let failedNoModel = false;
         // Attached files the server no longer had (a 409 names them).
         let missing: number[] = [];
         // The row the server persisted for this turn. The optimistic message
@@ -1136,6 +1142,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             if (e?.turnEnded && !full.trim() && !reasoned) terminal = true;
             if (!controller.signal.aborted) {
                 failed = e.message || 'the request failed.';
+                failedNoModel = e?.noModel === true;
                 missing = Array.isArray(e?.data?.missing) ? e.data.missing.map(Number) : [];
             }
         } finally {
@@ -1232,7 +1239,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     setInput(cur => (cur.trim() ? cur : message));
                     composerRef.current.restore(sentFiles, missing);
                 }
-                setTurnError({ message: failed, text: message, keptIn: keepComposer ? 'choices' : undefined });
+                setTurnError({ message: failed, text: message, keptIn: keepComposer ? 'choices' : undefined, noModel: failedNoModel });
                 if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question
@@ -1476,6 +1483,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // own" over a message that shows no buttons.
     const offering = !showList && !!newestOffer && choicesLive(displayMessages, newest, streaming)
         && newestOffer.choices.length > 0 && !!renderBody(displayMessages[newest].content).trim();
+    // The failed turn was the no-model refusal and nothing is connected still:
+    // its card says that alone and carries the connect buttons. Any other
+    // failure (a job's own route that broke) keeps its own words and "Try again".
+    const noModelCard = !!turnError?.noModel && isAINotConnected(status);
 
     const panel = (
         <aside
@@ -1882,7 +1893,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         /* With no model connected the card carries the connect
                             buttons below, so it says the fact alone, not the
                             way to Settings beside a button that goes there. */
-                        message={isAINotConnected(status) ? tr("No AI model is connected.") : turnError.message}
+                        message={noModelCard ? tr("No AI model is connected.") : turnError.message}
                         /* A followed turn whose question text did not survive in the
                             task's meta has nothing to retry — an empty send would
                             silently do nothing. */
@@ -1906,7 +1917,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         /* With no model connected a retry meets the same
                             refusal: the card offers the way to connect one,
                             the same buttons as the notice it stands in for. */
-                        action={isAINotConnected(status)
+                        action={noModelCard
                             ? <ConnectAIActions returnTo={window.location.pathname} onLeave={() => { if (!docked) onClose(); }} />
                             : undefined}
                     />
@@ -1940,8 +1951,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     trouble was an error under a question already written. Only
                     on a status the server gave — `null` is "not asked yet".
                     While a failed turn's card says no model is connected and
-                    carries the connect buttons, it stands in for this notice. */}
-                {status && !streaming && !isAIUsable(status) && !(turnError && isAINotConnected(status)) && (
+                    carries the connect buttons, it stands in for this notice;
+                    the conversation list hides that card, so the notice is
+                    back while the list is open. */}
+                {status && !streaming && !isAIUsable(status) && !(noModelCard && !showList) && (
                     <AIUnavailableNotice status={status} onLeave={() => { if (!docked) onClose(); }} />
                 )}
                 {stoppedPartial && !streaming && !showList && (
