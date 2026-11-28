@@ -61,9 +61,12 @@ export function readsOpenSince(since: number): number {
     return n;
 }
 
-/** A route still downloading, or a part of the screen saying it is not ready. */
-function screenBusy(): boolean {
-    return !!document.querySelector('main [aria-busy="true"]:not(button)');
+/** A route still downloading, or a part of the screen saying it is not ready.
+ *  A move looks inside `main`; start-up looks at the whole app, since the
+ *  welcome's code loads, and the sign-in is drawn, outside the layout's
+ *  `main`. */
+function screenBusy(within = 'main'): boolean {
+    return !!document.querySelector(`${within} [aria-busy="true"]:not(button)`);
 }
 
 let swapSeq = 0;
@@ -110,7 +113,7 @@ export function revealFirstScreen(): void {
     const check = () => {
         if (performance.now() - started >= FIRST_SCREEN_CAP_MS) return reveal();
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
-        quiet = !drawn || readsOpenSince(0) > 0 || screenBusy() ? 0 : quiet + 1;
+        quiet = !drawn || readsOpenSince(0) > 0 || screenBusy('#root') ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
         setTimeout(check, CHECK_MS);
     };
