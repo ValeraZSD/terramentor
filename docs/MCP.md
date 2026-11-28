@@ -340,4 +340,4 @@ questions you missed after.
 ## Clients that need a public server
 
 - **ChatGPT, and other clients that only connect to remote HTTPS servers.** They need
-  Terramentor reachable from the internet; the app stays on your machine, so they cannot reach it.
+  Terramentor reachable from the internet; the app stays on your machine, so they do not reach it.

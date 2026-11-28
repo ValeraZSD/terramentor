@@ -228,7 +228,8 @@ The model does the teaching: lessons, questions, visuals and the assistant all c
 from it. The first start opens a welcome screen that connects one. **Connect
 OpenRouter** signs you in at openrouter.ai and brings back a key, or paste a key
 for any OpenAI-compatible service. A model on this computer ([Ollama](https://ollama.com/download),
-LM Studio, llama.cpp) works too, and teaches well with 24 GB of video memory or more.
+LM Studio, llama.cpp) works too, and teaches well with 24 GB of video memory or more; on an 8 GB card it writes weaker
+lessons, slowly.
 Change it any time in Settings → AI & Models. Without a model the app still opens
 your saved courses and flashcards.
 

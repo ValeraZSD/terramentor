@@ -78,11 +78,11 @@ exercise of four or more questions, or once your answers so far put the estimate
 above the bar. You can always skip a topic; it is then marked as skipped, not as known. Under "Ask
 me" or "Just track" in Settings, a topic can be marked done without a pass.
 
-Two techniques with evidence of similar size sit around a lesson. After a part, you can put it in
-your own words and the model marks your explanation against the part's text (prompts to explain
-a step in your own words: g = 0.55, Bisra et al., 2018). When the app already holds a head start
-on a topic, from placement questions for example, the topic's first part opens with one quick
-question before anything is taught (questions asked before a lesson: g = 0.54 on the questions
+Two techniques with evidence of similar size sit around a lesson. With a model set up, after a
+part you can put it in your own words and the model marks your explanation against the part's text
+(prompts to explain a step in your own words: g = 0.55, Bisra et al., 2018). When the app already
+holds a head start on a topic, from placement questions for example, the topic's first part opens
+once with one quick question before anything is taught (questions asked before a lesson: g = 0.54 on the questions
 asked, 0.04 on the rest of the lesson, St Hilaire, Chan & Ahn, 2023). Neither counts as proof
 that you know the topic. The stream
 does mix reviews of older topics in with new material. That is spacing. Interleaving in the

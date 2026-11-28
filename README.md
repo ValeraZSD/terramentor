@@ -77,7 +77,7 @@ A topic is proven when you pass its mastery check (choices, numbers you work out
 type, steps you put in order, a sentence or an equation you build from pieces; code if you ask
 for it, with Python and JavaScript run against tests on your own device), or when you
 work an exercise on paper, photograph it and have it marked. Before you see a question with one right answer, the model answers it again without the answer key, and a
-key it disputes is thrown out. That catches slips in the key before a question reaches you. You
+key it disputes is thrown out. That catches slips in the key before a question reaches you, not a misconception the model holds both times. You
 can always skip a topic; it then stays marked as skipped, not as known. A pass mark before moving
 on has a weaker, more mixed research record than testing and feedback; Terramentor keeps it so
 that a topic counts only once you have answered for it.
@@ -135,7 +135,7 @@ Lessons and questions are written by the model you connect, pitched at what you 
 yourself. Switch to a newer model and the next lessons are better, with no app update.
 
 A hosted model is the right choice for most people; a model on your own computer teaches well
-with 24 GB of video memory or more. A lesson is written once and kept, so you pay for writing it,
+with 24 GB of video memory or more, while one that fits an 8 GB card writes weaker lessons, slowly. A lesson is written once and kept, so you pay for writing it,
 never for reading it again, and the provider's dashboard shows what you have spent.
 
 Settings → AI & Models connects any of these; the welcome screens offer all but the ChatGPT plan:
