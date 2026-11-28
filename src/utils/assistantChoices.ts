@@ -31,6 +31,8 @@
  * would answer a question the conversation has moved past.
  */
 
+// A plain module with no imports, shared with the prompt; tsconfig's allowJs
+// lets the bundle read server/*.js, as appIcon.ts and frameHost.ts do.
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN, sameAnswer } from '../../server/chatChoices.js';
 import { stripCitationMarkers } from './citations';
 
