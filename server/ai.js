@@ -10,6 +10,7 @@ import { textTag } from './logText.js';
 // parsers are pure and the merge below does the URL vetting — so this is a
 // one-way import, not another cycle.
 import { tavilySearch, braveSearch, jinaSearch } from './searchBackends.js';
+import { userAgent } from './version.js';
 import { getProjectLanguage, languageDirective, languageDirectiveForResponse, learnedWordsRule } from './language.js';
 // One line per model call in the local record. What goes in is the shape of the
 // call — provider, model id, operation, duration, how much came back — never
@@ -25,6 +26,7 @@ import { LEAVING_FRAME } from './leavingFrame.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, keyed, learnerError, ownWords, publicBody } from './clientError.js';
+import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
 // The OpenAI-compatible provider with no address saved talks to OpenAI, the
@@ -606,8 +608,9 @@ async function aiFetchWithRetry(url, init, { signal, label = 'request', fetchImp
             res = await fetchImpl(url, init);
         } catch (err) {
             // A cancel or a timeout is the answer, not a hiccup; so is an
-            // address refused before anything was sent (`noRetry`).
-            if (attempt >= last || signal?.aborted || err?.name === 'AbortError' || err?.noRetry) throw err;
+            // address refused before anything was sent (`noRetry`), and so is an
+            // extension's final refusal (server/extension.js).
+            if (attempt >= last || signal?.aborted || err?.name === 'AbortError' || err?.noRetry || err?.final === true) throw err;
             console.log(`[AI] ${label} failed (${err.message}); retrying (${attempt + 2}/${AI_RETRY_ATTEMPTS})`);
             await abortableSleep(backoffMs(attempt), signal);
             continue;
@@ -2296,7 +2299,7 @@ async function wikipediaSearch(query, maxResults = 4) {
             `&srlimit=${maxResults}&srprop=snippet&format=json&origin=*`;
 
         const res = await fetch(searchUrl, {
-            headers: { 'User-Agent': 'Terramentor/1.0 (educational tool)' },
+            headers: { 'User-Agent': userAgent('educational tool') },
             signal: AbortSignal.timeout(8000),
         });
         if (!res.ok) return [];
@@ -2423,7 +2426,7 @@ async function githubSearch(query, maxResults = 3) {
         const res = await fetch(repoUrl, {
             headers: {
                 'Accept': 'application/vnd.github+json',
-                'User-Agent': 'Terramentor/1.0',
+                'User-Agent': userAgent(),
                 'X-GitHub-Api-Version': '2022-11-28',
             },
             signal: AbortSignal.timeout(8000),
@@ -2459,7 +2462,7 @@ async function searxngSearch(query, maxResults = 4) {
         // address and a redirect are not (netSafety.js localEndpointFetch).
         const res = await localEndpointFetch()(url, {
             headers: {
-                'User-Agent': 'Mozilla/5.0 (compatible; Terramentor/1.0)',
+                'User-Agent': `Mozilla/5.0 (compatible; ${userAgent()})`,
                 'Accept': 'application/json',
             },
             signal: AbortSignal.timeout(5000),
@@ -3567,6 +3570,22 @@ const CARD_SHAPE_RULES = `HOW EVERY CARD IS WRITTEN:
 const CARD_RULES = `${CARD_SHAPE_RULES}
 - ${GLOSS_RULE}`;
 
+/**
+ * What a card in a language course says aloud (server/speechMarks.js), asked
+ * of the model that writes the card, since it alone knows which words on a
+ * mixed line are in the language taught. The rules name what the check
+ * enforces, so a mark the model follows them on survives it.
+ * @param {{ code: string, name: string }} speech the language the course teaches
+ */
+export function speechMarkRules({ code, name }) {
+    return `SPOKEN LINES. This course teaches ${name}. Each card also carries "say": the lines of the card a ${name} voice reads aloud, so the learner hears how they sound. One entry per line to be read:
+- "at": the line copied exactly: the whole "front", the whole "back", or one whole line of a supporting field.
+- "text": the words the voice says: ONE unbroken stretch of that line, copied exactly, holding only ${name} words. Leave out labels ("Example:", "Plural:"), translations, glosses and explanations in any other language, and brackets that hold them. Never join two separate pieces of a line; when a line holds more than one ${name} piece, give the one the learner most needs to hear (usually the full example sentence). Spell numbers as they are written on the line.
+- "lang": "${code}".
+- "voices": 2 for a single word or a short phrase (up to four words), which the learner then hears from two different speakers; 1 for a sentence.
+Give an entry for every line with ${name} words the learner should hear, and none for a line without any. A card with nothing in ${name} on it has "say": [].`;
+}
+
 // How the assistant teaches. The assistant teaches from any screen, so the
 // rules are stated for whatever the learner is studying, and the two buttons
 // are the assistant's `[[check:…]]` and `[[open:…]]` markers.
@@ -3791,6 +3810,23 @@ undo: N
 This report stays on their machine and fixes their course; it is not the public report above. Offer it first for one wrong item, and the public report only if they also want the app's makers to hear about it. Never claim it is already reported or undone — they press.`;
 
 // ---------------------------------------------------------------------------
+// Answers the assistant may offer as buttons under a question it asks
+// (src/utils/assistantChoices.ts → components/AssistantChoices.tsx). A tap
+// sends the line as the learner's own reply; typing stays open. An OPTION the
+// model takes when it fits, never a rule, and never for a question that tests:
+// the right answer would be on a button. The limits come from
+// server/chatChoices.js, the module the client's parser keeps to, and
+// tools/chat-choices-gates.mjs holds the wording to "may".
+// ---------------------------------------------------------------------------
+export const CHOICES_GUIDE = `ANSWERS THEY CAN TAP. When you ask the learner something and the answer is one of a few short options (their level, which of two or three topics comes first, how much time they have today, yes or no), you may offer those answers as buttons, so they can reply with one tap instead of typing, which matters on a phone. It is an option, not a rule: most questions are better left open. Leave the buttons out when the honest answer could be anything, is personal, or takes a sentence; when they are telling you how they feel or what is going wrong, because they need to say it in their own words; when you are not asking them anything, so never as a menu of things they could do next; and for any question that tests what they know, because the right answer would be one of the buttons. To offer them, ask the question in your text and end the message with ONE fenced block, at most 1 per message, ${CHOICES_MIN} to ${CHOICES_MAX} lines, one answer per line:
+\`\`\`choices
+I am new to it
+I know the basics
+I can already hold a conversation
+\`\`\`
+Each line is the whole answer as the learner would say it, in their language, at most ${CHOICE_LABEL_MAX} characters: a tap sends that line as their reply, word for word. Cover the likely answers evenly: no recommended one, none that only agrees with you, and no "Other" or "Something else", because they can still type their own answer instead. Offer answers for one question per message, and never for a question they have already answered. When you offer them, that question is the only thing you ask in the message (no second question, no "tell me that too"), and the message prepares nothing else for them to press: ask first, and prepare the course, change or card after they answer.`;
+
+// ---------------------------------------------------------------------------
 // What the assistant may change in a course, a topic or the library, and the
 // new course it may draft (src/utils/assistantWrites.ts → AssistantProposals).
 // Every value is judged on both sides by `server/projectFields.js` and applied
@@ -3956,9 +3992,14 @@ ${JSON.stringify(question, null, 2)}
 THE FLAW A SUBJECT EXPERT FOUND IN IT — this is what your rewrite must eliminate:
 ${fault}`,
     }),
-    flashcard_generator: (context, count) => ({
-        system: `You are a flashcard creator.\nCRITICAL: Output ONLY a valid JSON array.\n- Focus on one core concept per card.\n- Front: a clear question, or an instruction followed by the item.\n- Back: Concise, complete answer.\n${CARD_RULES}`,
-        user: `Based on the learning material, generate exactly ${count} flashcards.\n\nMaterial:\n${context}\n\nOutput ONLY a JSON array:\n[\n  {\n    "front": "Question/Term",\n    "back": "Answer/Explanation"\n  }\n]`
+    // `speech`: the language the course teaches (`{ code, name }`), or null.
+    // With it, each card also names what a voice reads aloud (`say`, checked
+    // by server/speechMarks.js); without it the prompt is unchanged.
+    flashcard_generator: (context, count, speech = null) => ({
+        system: `You are a flashcard creator.\nCRITICAL: Output ONLY a valid JSON array.\n- Focus on one core concept per card.\n- Front: a clear question, or an instruction followed by the item.\n- Back: Concise, complete answer.\n${CARD_RULES}${speech ? `\n${speechMarkRules(speech)}` : ''}`,
+        user: speech
+            ? `Based on the learning material, generate exactly ${count} flashcards.\n\nMaterial:\n${context}\n\nOutput ONLY a JSON array:\n[\n  {\n    "front": "Question/Term",\n    "back": "Answer/Explanation",\n    "say": [{"at": "the line, copied", "text": "the ${speech.name} words of it", "lang": "${speech.code}", "voices": 2}]\n  }\n]`
+            : `Based on the learning material, generate exactly ${count} flashcards.\n\nMaterial:\n${context}\n\nOutput ONLY a JSON array:\n[\n  {\n    "front": "Question/Term",\n    "back": "Answer/Explanation"\n  }\n]`
     }),
     // Marks a free-text answer. The `explanation` is read by the LEARNER, on
     // their own answer, seconds after writing it — so it is addressed to them,
@@ -4216,6 +4257,8 @@ ${settingsBlock}` : ''}
 TAKING THEM TO A SCREEN: when the answer is somewhere in this app rather than something you can say, end with a marker on its own line and the app draws a button to it, labelled in their language:
 [[go:SCREEN]]
 The screens, and only these: today (the learning feed — the home page), projects (one card per project, with its dates and pace; pressing a card's dates changes them), atlas (the map of everything they are studying), settings. At most 2 per message. Use one when you have just told them where something is — never instead of answering, and never as a menu of places to go. To point at a TOPIC use the open marker above; this one is for the app's own screens.
+
+${CHOICES_GUIDE}
 
 THINGS YOU CAN PREPARE FOR THEM TO PRESS. Each draws a button under your answer and nothing happens until they press it, so offer one when it is the obvious next step or what they asked for, never as a menu. Project and topic ids come from the snapshot, from WHERE THE LEARNER IS RIGHT NOW, or a lookup (use project_state to see a project's topics with their ids); never invent one — a made-up id draws nothing.
 - A MASTERY CHECK on one topic, when they seem ready to prove it or ask to be tested — the app's own test, drawn from the topic's question bank and graded by the app, not by you:

@@ -100,7 +100,7 @@ export async function decidePaperVision() {
     // The vision job's first choice: its own model, else this one on the connection in use.
     const head = firstChoice('vision', { model: getPaperVisionModel() || null });
     const model = head.model;
-    if (!model || mode === 'never' || !getAISettings().enabled) return { use: 'no', model };
+    if (!model || head.unavailable || mode === 'never' || !getAISettings().enabled) return { use: 'no', model };
     if (mode === 'always') return { use: 'yes', model };
     const cap = await visionAvailability(model, head);
     return { use: cap === 'yes' || cap === 'listed' ? 'yes' : 'no', model };
@@ -266,7 +266,9 @@ export async function generatePaperExercise(nodeId, nodeTitle, { signal } = {}) 
             }
             return audit.available ? exercise : markUnverified(exercise, audit.reason);
         } catch (err) {
-            if (err?.name === 'AbortError') throw err;
+            // A final refusal (aiJobs.js fallsOver) says nothing about the
+            // topic: the caller must not record it as an exercise that failed.
+            if (err?.name === 'AbortError' || err?.final === true) throw err;
         }
     }
     return null;

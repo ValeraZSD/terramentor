@@ -11,6 +11,8 @@ import {
     CardProposals, CheckButtons, CourseDraftProposals, ShortCourseProposals, LinkProposals, ProjectChangeProposals, ReportProposals,
     SaveProposals, TopicChangeProposals, WrongProposals,
 } from './AssistantProposals';
+import { choicesLive, splitChoices } from '../utils/assistantChoices';
+import { ChoiceButtons } from './AssistantChoices';
 import { screenItems } from '../utils/itemReportStore';
 import AttachMenu from './attachments/AttachMenu';
 import AttachmentChips from './attachments/AttachmentChips';
@@ -363,7 +365,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // retry. Cleared on the next send, on retry, or when dismissed. `keptIn`
     // says where the question went — the composer, or the transcript as its own
     // bubble (a task that settled while unwatched) — and the card says the same.
-    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' } | null>(null);
+    // `picked`: the turn was an answer pressed under a question, so Try again
+    // sends it the same way and leaves the composer's draft and files alone.
+    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean } | null>(null);
     const [streaming, setStreaming] = useState(false);
     const [streamed, setStreamedNow] = useState('');
     // The arriving answer is drawn as one markdown document, parsed whole on
@@ -501,6 +505,28 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const loadSeqRef = useRef(0);
     const shownLoadRef = useRef(0);
     const loadsInFlightRef = useRef(0);
+    /**
+     * A turn whose socket dropped after the server took it on (see `send`).
+     * Its answer is read back from history, and whichever load shows it first
+     * marks it fresh — before it renders, or the first render would only state
+     * its setting change instead of applying it. Only a row newer than every
+     * row the panel held at the send, under the question this turn asked: a
+     * turn that finished with no answer stores none, and the last row is then
+     * an older turn's.
+     */
+    const pendingFreshRef = useRef<{ taskId: string; afterId: number; question: string } | null>(null);
+    const markPendingFresh = useCallback((rows: ChatMessage[]) => {
+        const pending = pendingFreshRef.current;
+        if (!pending) return;
+        const status = useStore.getState().aiTasks.find(t => t.id === pending.taskId)?.status;
+        // Still running: the follow-up effect attaches, and the attach marks it.
+        if (status !== 'done') return;
+        pendingFreshRef.current = null;
+        const last = rows[rows.length - 1];
+        const asked = rows[rows.length - 2];
+        if (last?.role === 'assistant' && last.id > pending.afterId
+            && asked?.role === 'user' && asked.content === pending.question) freshIdsRef.current.add(last.id);
+    }, []);
     const loadHistory = useCallback(async (id: number | null = conversationIdRef.current) => {
         const seq = ++loadSeqRef.current;
         let rows: ChatMessage[] = [];
@@ -523,6 +549,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         for (const m of rows) {
             if (m.role === 'assistant' && m.reasoning) traces[m.id] = m.reasoning;
         }
+        markPendingFresh(rows);
         // Ahead of the render, for an older load that answers before it.
         messagesRef.current = rows;
         setMessages(rows);
@@ -534,7 +561,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             return live != null && prev[live] ? { ...traces, [live]: prev[live] } : traces;
         });
         return rows;
-    }, [switchTo]);
+    }, [switchTo, markPendingFresh]);
 
     // A reply arriving token by token is the clearest case of "not a moment to
     // reload": the text on screen is not in the database yet. `UpdatePrompt`
@@ -795,6 +822,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const controller = new AbortController();
         abortRef.current = controller;
         liveTaskRef.current = taskId;
+        // Followed from here on: this attach marks the answer itself.
+        if (pendingFreshRef.current?.taskId === taskId) pendingFreshRef.current = null;
         setStreamingId(assistantId);
         contentStartedRef.current = false;
         setStreamed('');
@@ -812,6 +841,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // citation markers, and a row's position belongs to one of them.
         let settledContent: string | null = null;
         let settledActions: AiAction[] | null = null;
+        // The row the server stored the answer under (the terminal frame
+        // carries what the turn returned, its id among it).
+        let savedId: number | null = null;
         try {
             for await (const evt of api.attachTask(taskId, controller.signal)) {
                 if (evt.done || evt.cancelled) {
@@ -821,6 +853,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         settledContent = evt.content;
                         settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     }
+                    if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
                     break;
                 }
                 if (typeof evt.thinkingChunk === 'string') appendReasoning(assistantId, evt.thinkingChunk);
@@ -863,6 +896,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // otherwise. Never one of each.
                 const shown = settledContent ?? full;
                 const rows = settledContent != null ? settledActions : (looked.length ? looked : null);
+                // Followed live, so fresh as a turn this panel sent: a
+                // `[[set:…]]` change is applied once, with Undo. Under both ids,
+                // as `send` does, so the history reload below keeps the turn
+                // (and its apply-once key) rather than reading it as old.
+                freshIdsRef.current.add(assistantId);
+                if (savedId != null) {
+                    dbIdRef.current.set(assistantId, savedId);
+                    freshIdsRef.current.add(savedId);
+                }
                 setMessages(prev => [...prev, {
                     id: assistantId, role: 'assistant', content: shown,
                     actions: rows,
@@ -892,8 +934,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // was sent with; when the LAST user row already says it, the
                     // turn was partially answered and its row survived, so
                     // nothing is spliced and the card sits under it.
-                    const question = useStore.getState().aiTasks
-                        .find(t => t.id === taskId)?.meta?.message ?? '';
+                    const taskMeta = useStore.getState().aiTasks.find(t => t.id === taskId)?.meta;
+                    const question = taskMeta?.message ?? '';
                     const lastUser = [...rows].reverse().find(m => m.role === 'user');
                     if (question && (!lastUser || lastUser.content !== question)) {
                         const bubbleId = -Date.now() - 2;
@@ -903,7 +945,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             created_at: new Date().toISOString(),
                         } as ChatMessage]);
                     }
-                    setTurnError({ message: failed, text: question, keptIn: 'chat' });
+                    setTurnError({ message: failed, text: question, keptIn: 'chat', picked: !!taskMeta?.picked });
                 }
             }
         }
@@ -1008,15 +1050,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         created_at: new Date().toISOString(),
                     } as ChatMessage]);
                 }
-                setTurnError({ message: failed.error || 'Generation failed', text: question, keptIn: 'chat' });
+                setTurnError({ message: failed.error || 'Generation failed', text: question, keptIn: 'chat', picked: !!failed.meta?.picked });
             });
     }, [open, streaming, aiTasks, loadHistory, conversationId]);
 
-    const send = useCallback(async (text: string) => {
+    // `keepComposer`: a tapped answer under the assistant's question. It is the
+    // whole message, so a draft typed meanwhile and files waiting to go stay in
+    // the composer for the next send, and an upload still running holds nothing.
+    const send = useCallback(async (text: string, { keepComposer = false }: { keepComposer?: boolean } = {}) => {
         const message = text.trim();
         // A message may be files alone; it waits for an upload still running.
         const files = composerRef.current;
-        if (streaming || files.busy || files.failed.length > 0 || (!message && !files.ready.length)) return;
+        if (streaming || (!keepComposer && (files.busy || files.failed.length > 0)) || (!message && (keepComposer || !files.ready.length))) return;
 
         // A spliced bubble saying exactly what is being sent now IS that send's
         // text — retire it so the real send replaces it instead of stacking a
@@ -1034,15 +1079,19 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const assistantId = userId - 1;
         // The chips leave the composer and ride on the question; a turn that
         // produces nothing puts them back (the server hands them back too).
-        const sentFiles: ComposerFile[] = files.take();
+        const sentFiles: ComposerFile[] = keepComposer ? [] : files.take();
         const sentAttachments = sentFiles.map(f => f.server).filter((a): a is ChatAttachment => !!a);
-        setInput('');
+        if (!keepComposer) setInput('');
         setStreamed('');
         setStreamingId(assistantId);
         contentStartedRef.current = false;
         setStreaming(true);
         setTurnError(null);
         setStoppedPartial(false);
+        // The newest stored row before this turn: its answer, if read back
+        // from history after a dropped socket, is a row above it.
+        const knownBefore = messagesRef.current.reduce((top, m) => Math.max(top, m.id), 0);
+        pendingFreshRef.current = null;
         // A load still in flight (a change heard on the feed, a return to the
         // page) read the conversation before this question, and applied now
         // it would take the question off the screen. It is outdated instead,
@@ -1091,6 +1140,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // the server holds, never a copy the client sent.
                 context: { view, projectId: currentProjectId, nodeId: selectedNodeId, feedItemId: feedFocusItemId, items: screenItems() },
                 attachments: sentAttachments.map(a => a.id),
+                // A pressed answer: if the turn fails as a background task, its
+                // retry must leave the composer alone too.
+                picked: keepComposer,
             }, {
                 signal: controller.signal,
                 onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; terminal = true; stopped = !!meta.cancelled; },
@@ -1141,6 +1193,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // A turn still running is followed again, and that follow says
                 // its answer; one that finished meanwhile arrives only here.
                 const lost = taskId;
+                // Finished meanwhile: the stored answer is this turn's, fresh
+                // like one that arrived on the socket, so a setting it changes
+                // is applied once (with Undo) rather than only stated.
+                pendingFreshRef.current = { taskId: lost, afterId: knownBefore, question: message };
                 loadHistory().then(rows => {
                     const last = rows?.[rows.length - 1];
                     const task = useStore.getState().aiTasks.find(t => t.id === lost);
@@ -1200,12 +1256,22 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // ours would leave a reasoning panel hanging under no question.
                 setReasoningByMsg(prev => { const next = { ...prev }; delete next[assistantId]; return next; });
                 trackActions([]);
-                setInput(cur => (cur.trim() ? cur : message));
-                composerRef.current.restore(sentFiles, missing);
-                setTurnError({ message: failed, text: message });
+                // A pressed answer never left the composer: its button is back
+                // with the question, and the draft and files there stay theirs.
+                if (!keepComposer) {
+                    setInput(cur => (cur.trim() ? cur : message));
+                    composerRef.current.restore(sentFiles, missing);
+                }
+                setTurnError({ message: failed, text: message, keptIn: keepComposer ? 'choices' : undefined });
             }
+            // Stopped before a word came back: the server dropped the question
+            // with the empty turn (runChatTurn), so the history is read again
+            // rather than leaving its bubble standing, and a pressed answer's
+            // buttons come back under the question it was asked under.
+            const unanswered = !dropped && !failed && !full.trim();
             // What the outdated load came to read; a dropped turn reads it above.
             if (outdated && !dropped) loadHistory().catch(() => { });
+            else if (unanswered) loadHistory().catch(() => { });
         }
     }, [streaming, view, currentProjectId, selectedNodeId, feedFocusItemId, loadHistory, trackActions, switchTo, refreshList, say]);
 
@@ -1281,11 +1347,31 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const openConversation = (c: ChatConversation) => {
         if (streaming) return;
         if (c.id === conversationIdRef.current) { setShowList(false); return; }
+        // What was on screen, put back if this one cannot be read: left
+        // pointing at a conversation it could not show, the panel would send
+        // the next message into it under an empty view. While another open is
+        // still loading, nothing real is on screen yet: a failure then leaves
+        // a new chat, which is what the empty view says.
+        const shownBefore = !loadingHistory;
+        const prevId = shownBefore ? conversationIdRef.current : null;
+        const prevMessages = shownBefore ? messagesRef.current : [];
+        const prevReasoning = shownBefore ? reasoningByMsg : {};
+        const prevError = shownBefore ? turnError : null;
+        const prevStopped = shownBefore && stoppedPartial;
         switchTo(c.id);
         resetView();
         setLoadingHistory(true);
         loadHistory(c.id)
-            .catch(e => addToast('error', tr("Could not open the conversation"), e.message))
+            .catch(e => {
+                addToast('error', tr("Could not open the conversation"), e.message);
+                if (conversationIdRef.current !== c.id) return;
+                switchTo(prevId);
+                messagesRef.current = prevMessages;
+                setMessages(prevMessages);
+                setReasoningByMsg(prevReasoning);
+                setTurnError(prevError);
+                setStoppedPartial(prevStopped);
+            })
             .finally(() => setLoadingHistory(false));
     };
 
@@ -1328,12 +1414,16 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             const next = startWidth + sign * (startX - ev.clientX);
             onResize(Math.max(MIN_WIDTH, Math.min(next, Math.round(window.innerWidth * 0.6))));
         };
+        // A cancel ends the drag too: a touch the browser takes over for a
+        // scroll or a gesture sends pointercancel and never a pointerup.
         const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
         };
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
     };
 
     // Closing on a backdrop tap is right; closing on the END of a text-selection
@@ -1364,9 +1454,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // `splitTutorActions` is for stored conversations that carry the
     // `[[mastery-check]]` / `[[next-topic]]` markers of the per-topic tutor;
     // nothing draws them any more.
-    const renderBody = (content: string, streaming = false) =>
-        stripCitationMarkers(splitWriteBlocks(splitChecks(splitSettingChanges(splitDestinations(
-            splitOpenTargets(splitTutorActions(content, streaming).body, streaming).body, streaming).body, streaming).body, streaming).body, streaming).body);
+    // The answers offered under a question come out last: drawn as buttons
+    // below the answer, or put back as a list when they are not buttons.
+    // `buttons` false: an earlier piece of the same message gave the buttons,
+    // so a block here is a list.
+    const renderBody = (content: string, streaming = false, buttons = true) =>
+        stripCitationMarkers(splitChoices(splitWriteBlocks(splitChecks(splitSettingChanges(splitDestinations(
+            splitOpenTargets(splitTutorActions(content, streaming).body, streaming).body, streaming).body, streaming).body, streaming).body, streaming).body, streaming, buttons).body);
 
     // Every file this conversation holds, by id: what a `[[img:…]]` in an
     // answer and a prepared Save may name. An id from anywhere else draws nothing.
@@ -1396,7 +1490,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             e.preventDefault();
             dragDepth.current = nextDragDepth(dragDepth.current, 'drop');
             setDragging(false);
-            if (!streaming) composer.add(e.dataTransfer.files);
+            // Taken during a turn as well, like the "+" menu and a paste: the
+            // file waits in the composer for the next message.
+            composer.add(e.dataTransfer.files);
         },
     };
 
@@ -1426,6 +1522,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             created_at: '',
         } as ChatMessage]
         : messages;
+    // The newest message offers answers to tap: the composer says that typing
+    // one's own still works, rather than a line of text saying so.
+    const newest = displayMessages.length - 1;
+    const newestOffer = newest >= 0 ? splitChoices(displayMessages[newest].content) : null;
+    // The same test the message's own buttons pass below (a question left once
+    // the body pipeline has run), so the composer never says "or type your
+    // own" over a message that shows no buttons.
+    const offering = !showList && !!newestOffer && choicesLive(displayMessages, newest, streaming)
+        && newestOffer.choices.length > 0 && !!renderBody(displayMessages[newest].content).trim();
 
     const panel = (
         <aside
@@ -1539,7 +1644,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 role="log"
                 aria-live="off"
                 aria-label={tr("Conversation")}
-                className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-4 select-text"
+                // Focus lands here (by code only) after an answer pressed by touch
+                // or a screen reader: its button is gone, and the composer would
+                // raise a phone's keyboard.
+                tabIndex={-1}
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-4 select-text outline-none"
             >
                 {showList ? (
                     <ConversationList
@@ -1564,13 +1673,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     </div>
                 )}
 
-                {displayMessages.map(m => {
+                {displayMessages.map((m, index) => {
                     // The spliced in-flight turn, or a settled row — the flag is
                     // false for every message loaded from history.
                     const isStreaming = streaming && m.id === streamingId;
                     // One body pipeline for a streamed turn and its settled row,
                     // switched by `isStreaming`.
-                    const body = renderBody(m.content, isStreaming);
+                    // Buttons need the question they answer: a message that is
+                    // only the block shows its answers as a list instead.
+                    const offered = m.role === 'assistant' ? splitChoices(m.content).choices : [];
+                    const asked = renderBody(m.content, isStreaming);
+                    const choices = asked.trim() ? offered : [];
+                    const body = choices.length || !offered.length ? asked : renderBody(m.content, isStreaming, false);
                     // The turn in the order it happened: lookups made while the
                     // model was thinking go INSIDE the reasoning panel at their
                     // place, lookups made once the answer had begun go between
@@ -1580,9 +1694,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // A turn whose whole answer is a card or a change it prepared
                     // said something — the preview is the answer.
                     const writes = splitWriteBlocks(m.content);
+                    // The message is drawn in pieces (between lookups and
+                    // pictures). The WHOLE message decides whether there are
+                    // buttons; a piece may take its block out of the text only
+                    // then, and only the first, so the rest are lists and no
+                    // answer is ever left out of both.
+                    let choicesDrawn = choices.length === 0;
                     const prepared = writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length > 0;
+                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + choices.length > 0;
                     const turnKey = String(dbIdRef.current.get(m.id) ?? m.id);
                     return (
                     <div key={m.id} className="space-y-4">
@@ -1638,7 +1758,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     if (seg.kind === 'image') {
                                                         return <AttachmentFigure key={j} marker={seg} attachment={conversationFiles.get(seg.attachmentId)} />;
                                                     }
-                                                    const shown = renderBody(seg.text, arriving && j === pieces.length - 1);
+                                                    const shown = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
+                                                    if (!choicesDrawn && splitChoices(seg.text, arriving && j === pieces.length - 1).choices.length > 0) choicesDrawn = true;
                                                     return shown.trim() ? (
                                                         <Markdown
                                                             key={j}
@@ -1677,6 +1798,22 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                         markers. */}
                                     {!isStreaming && (
                                         <>
+                                            {/* Answers it offered to its own question, right
+                                                under it: a press sends one as the learner's
+                                                reply, the same as typing it. Only on the
+                                                newest message, so a reload draws the same. */}
+                                            <ChoiceButtons
+                                                choices={choices}
+                                                live={!streaming && choicesLive(displayMessages, index, streaming)}
+                                                onPick={(answer, byKeyboard) => {
+                                                    send(answer, { keepComposer: true });
+                                                    // The buttons go with the press: from the keyboard the
+                                                    // composer is next, otherwise the conversation, so focus
+                                                    // never falls out of the panel.
+                                                    if (byKeyboard) inputRef.current?.focus();
+                                                    else scroll.ref.current?.focus({ preventScroll: true });
+                                                }}
+                                            />
                                             {/* Settings this answer changed, with the way
                                                 back. Fresh turns only: re-reading an old
                                                 conversation must not re-apply what it did. */}
@@ -1803,7 +1940,20 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             silently do nothing. */
                         retryDisabled={streaming || (!turnError.text && !composer.ready.length)}
                         keptIn={turnError.keptIn}
-                        onRetry={() => { const t = turnError.text; setTurnError(null); send(t); }}
+                        onRetry={() => {
+                            const t = turnError.text;
+                            const tapped = turnError.keptIn === 'choices' || !!turnError.picked;
+                            setTurnError(null);
+                            // A pressed answer is sent again only while its question
+                            // is still the one asked: a newer message (another tab's
+                            // turn finishing) asks something else, so the answer
+                            // waits in an empty composer for the learner to send.
+                            if (turnError.keptIn === 'choices' && !(offering && newestOffer?.choices.includes(t))) {
+                                setInput(cur => (cur.trim() ? cur : t));
+                                return;
+                            }
+                            send(t, { keepComposer: tapped });
+                        }}
                         onDismiss={() => setTurnError(null)}
                     />
                 )}
@@ -1905,7 +2055,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         }}
                         rows={1}
                         aria-label={tr("Message to the assistant")}
-                        placeholder={tr("Ask anything…")}
+                        placeholder={offering ? tr("Or type your own answer…") : tr("Ask anything…")}
                         className="flex-1 min-w-0 min-h-11 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none focus:ring-1 focus:ring-inset focus:ring-accent focus:border-accent dark:focus:border-accent transition resize-none select-text"
                     />
                     {streaming ? (
