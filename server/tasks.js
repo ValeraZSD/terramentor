@@ -24,7 +24,7 @@
 
 import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { keyed } from './clientError.js';
+import { keyed, redactPaths } from './clientError.js';
 
 /**
  * How many tasks may run at once, asked on every pump.
@@ -219,10 +219,16 @@ const CAP = { message: 500, stack: 4000, body: 2000, causes: 5 };
 /** `{ final, messageKey, params }` of a final refusal; nothing for any other error. */
 export function finalSentence(err) {
     if (err?.final !== true) return {};
+    // As a route sends it (clientError.js ownWords): a key that quotes a path
+    // is no key, and a path in a value is replaced.
+    const key = typeof err.messageKey === 'string' && err.messageKey && redactPaths(err.messageKey) === err.messageKey ? err.messageKey : null;
+    if (!key) return { final: true };
     return {
         final: true,
-        ...(typeof err.messageKey === 'string' ? { messageKey: err.messageKey } : {}),
-        ...(err.params && typeof err.params === 'object' ? { params: err.params } : {}),
+        messageKey: key,
+        ...(err.params && typeof err.params === 'object'
+            ? { params: Object.fromEntries(Object.entries(err.params).map(([name, v]) => [name, typeof v === 'string' ? redactPaths(v) : v])) }
+            : {}),
     };
 }
 
