@@ -62,9 +62,9 @@ const TINT_WORDS = ['warm', 'cream', 'sepia', 'black', 'oled', 'ink', 'none', 'p
     'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose',
     'red', 'orange', 'amber', 'green', 'emerald', 'teal'];
 /** The interface languages (src/i18n/index.ts LANGUAGES), code and own name. */
-const UI_LANGUAGES = [['en', 'English'], ['de', 'Deutsch'], ['es', 'Español'], ['fr', 'Français'],
+const UI_LANGUAGES = [['en', 'English'], ['ar', 'العربية'], ['de', 'Deutsch'], ['es', 'Español'], ['fr', 'Français'],
     ['it', 'Italiano'], ['ja', '日本語'], ['nl', 'Nederlands'], ['pl', 'Polski'], ['pt', 'Português'],
-    ['ru', 'Русский'], ['uk', 'Українська'], ['zh', '中文']];
+    ['ru', 'Русский'], ['tr', 'Türkçe'], ['uk', 'Українська'], ['zh', '中文']];
 /** src/utils/numberFormat.ts NUMBER_STYLES ids, whitespace flattened. */
 const NUMBER_STYLE_IDS = ['1,234.5', '1.234,5', '1 234,5', '1 234.5', '1234.5'];
 const HEX6 = /^#[0-9a-f]{6}$/i;
