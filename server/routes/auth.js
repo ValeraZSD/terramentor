@@ -77,9 +77,6 @@ async function tailscaleHint(req) {
     return claim.login.toLowerCase() !== owner.toLowerCase() ? 'other-account' : undefined;
 }
 
-// A device that scanned the QR code in Settings (server/devices.js). The code
-// is one-time and ten minutes long; a wrong one costs a login attempt, so it
-// shares the password's throttle.
 /**
  * A request an extension's `authenticate` hook refused (server/extension.js) is
  * refused here too, answered as the gate answers it, and true. Its verdict is
@@ -93,6 +90,9 @@ function extensionRefused(req, res) {
     return true;
 }
 
+// A device that scanned the QR code in Settings (server/devices.js). The code
+// is one-time and ten minutes long; a wrong one costs a login attempt, so it
+// shares the password's throttle.
 app.post('/api/auth/pair', (req, res) => {
     // Before the code is looked at, so a refused request does not spend it.
     if (extensionRefused(req, res)) return;

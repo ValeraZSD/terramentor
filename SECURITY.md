@@ -473,7 +473,7 @@ with it, and a copy built from this repository loads none.
   OpenAI-shaped requests sent to it (the native Ollama client does not go through the hook). It
   may hide the update and desktop controls; refusing their writes is its request guard's job. A
   request its `authenticate` hook signs in counts as holding the password
-  where a signed-in password counts: the network settings, the connected-device list and the
+  wherever the password's own session counts: the network settings, the connected-device list and the
   Tailscale switch, the API key (read, regenerate, delete) and update controls only the owner may
   change. A code that connects a new device, and passing the app on to the tailnet, still take this
   computer or the password typed again. A request it refuses is refused on the sign-in routes too:
