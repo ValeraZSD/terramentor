@@ -74,7 +74,7 @@ mkdirSync(cacheDir, { recursive: true });
 const out = join(mkdtempSync(join(cacheDir, 'offer-foot-gates-')), 'bundle.cjs');
 await esbuild.build({
     stdin: {
-        contents: `export { CardProposals, LinkProposals, ProjectChangeProposals } from './src/components/AssistantProposals.tsx';`,
+        contents: `export { CardProposals, LinkProposals, ProjectChangeProposals, TopicChangeProposals } from './src/components/AssistantProposals.tsx';`,
         resolveDir: repo, loader: 'tsx',
     },
     bundle: true, format: 'cjs', platform: 'node', outfile: out,
@@ -85,7 +85,7 @@ await esbuild.build({
 });
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { CardProposals, LinkProposals, ProjectChangeProposals } = require(out);
+const { CardProposals, LinkProposals, ProjectChangeProposals, TopicChangeProposals } = require(out);
 const h = React.createElement;
 const act = (fn) => React.act(fn);
 const wait = (ms) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
@@ -200,20 +200,62 @@ async function link(found) {
 console.log('--- a course change the assistant offers ---');
 {
     globalThis.__api = {
-        getAssistantTarget: async () => ({ name: 'Dutch', icon: 'book', color: '#3b82f6', status: 'active', description: '' }),
-        applyAssistantEdit: async () => ({ current: { name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: '' }, id: 5 }),
-        undoAssistantEdit: async () => ({ current: { name: 'Dutch', icon: 'book', color: '#3b82f6', status: 'active', description: '' }, kept: [] }),
+        getAssistantTarget: async () => ({ name: 'Dutch', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }),
+        applyAssistantEdit: async () => ({ current: { name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }, id: 5 }),
+        undoAssistantEdit: async () => ({ current: { name: 'Dutch', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }, kept: [] }),
     };
     const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { name: 'Dutch A1' }, refused: [] }], turnKey: `t${++turn}` }));
     check('a rename: the button names it', !!button(m.host, 'Rename the course'), m.host.textContent);
     check('...and the foot holds the button and nothing else', rowOf(m.host, 'Rename the course')?.textContent === 'Rename the course', rowOf(m.host, 'Rename the course')?.textContent);
+    // The side-by-side card's look: one pair, an arrow on the line, only the changed words marked.
+    const pair = m.host.querySelectorAll('[data-change-pair]');
+    const side = (i) => m.host.querySelector(`[data-change-side="${i}"]`);
+    check('the change is one now/after pair, as the side-by-side card draws a fix', pair.length === 1
+        && /^Now/.test(side(0)?.textContent ?? '') && /^After you apply/.test(side(1)?.textContent ?? ''), m.host.textContent);
+    check('...with the arrow on the line between them, read as "becomes"',
+        pair[0]?.querySelector('[data-compare-seam="flow"] [role="img"]')?.getAttribute('aria-label') === 'becomes');
+    check('...the added word marked on the after side, nothing struck on the now side',
+        [...(side(1)?.querySelectorAll('ins') ?? [])].map(e => e.textContent.replace(/^Added: /, '')).join('') === 'A1'
+        && !side(0)?.querySelector('del'), side(1)?.innerHTML);
+    check('...the name drawn alike on both sides (no tinted card, no lit name)',
+        !!pair[0] && !pair[0].querySelector('[class*="accent/10"], [class*="bg-slate-50"], [class*="shadow"]'), pair[0]?.innerHTML.slice(0, 400));
+    check('...and what does not change is not drawn twice: no description, no "What changes" line',
+        !/Everyday Dutch/.test(m.host.textContent) && !/What changes/.test(m.host.textContent), m.host.textContent);
     await act(async () => { button(m.host, 'Rename the course').click(); });
     await wait(20);
     check('applied: it says so and offers Undo', /Applied/.test(m.host.textContent) && !!button(m.host, 'Undo'), m.host.textContent);
+    check('...and the pair is a record now: Before and After, never Now',
+        /^Before/.test(side(0)?.textContent ?? '') && /^After(?! you apply)/.test(side(1)?.textContent ?? ''), m.host.textContent);
     await act(async () => { button(m.host, 'Undo').click(); });
     await wait(20);
     check('undone: it says it is back as it was, and offers the change again',
         /Undone: it is back as it was\./.test(m.host.textContent) && !!button(m.host, 'Rename the course'), m.host.textContent);
+    m.done();
+}
+{
+    // A description change: under its name, removed words struck, added ones marked.
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Dutch for a café.' }),
+    };
+    const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { description: 'Dutch for a café and a train.' }, refused: [] }], turnKey: `t${++turn}` }));
+    const side = (i) => m.host.querySelector(`[data-change-side="${i}"]`);
+    check('a description change is named once on each side, the course name not drawn',
+        /Description/.test(side(0)?.textContent ?? '') && !/Dutch A1(?!”)/.test((side(0)?.textContent ?? '') + (side(1)?.textContent ?? '')), m.host.textContent);
+    check('...and only the added words are marked', [...(side(1)?.querySelectorAll('ins') ?? [])].map(e => e.textContent.replace(/^Added: /, '')).join('').includes('and a train')
+        && !/Dutch|café/.test([...(side(1)?.querySelectorAll('ins') ?? [])].map(e => e.textContent).join('')), side(1)?.innerHTML);
+    m.done();
+}
+
+console.log('--- a topic rename the assistant offers ---');
+{
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ title: 'Koffie' }),
+    };
+    const m = await mount(h(TopicChangeProposals, { topics: [{ projectId: 3, nodeId: 11, title: 'Koffie bestellen' }], labels, turnKey: `t${++turn}` }));
+    const side = (i) => m.host.querySelector(`[data-change-side="${i}"]`);
+    check('a topic rename is the same pair as a course change', m.host.querySelectorAll('[data-change-pair]').length === 1
+        && /^Now/.test(side(0)?.textContent ?? '') && !!m.host.querySelector('[data-compare-seam="flow"]'), m.host.textContent);
+    check('...with only the added word marked', [...(side(1)?.querySelectorAll('ins') ?? [])].map(e => e.textContent.replace(/^Added: /, '')).join('') === 'bestellen', side(1)?.innerHTML);
     m.done();
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    AlertTriangle, ArrowDown, ArrowRight, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2, Loader2,
+    AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2, Loader2,
     MessageSquareWarning, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, Undo2,
 } from 'lucide-react';
 import Checkbox from './Checkbox';
@@ -27,7 +27,7 @@ import { accentSolidTriplet } from '../utils/color';
 import { projectColourName } from '../../server/projectFields.js';
 import { useCreationRuns } from './creation/creationRuns';
 import { useNumberFormat } from '../hooks/useNumberFormat';
-import { listFormat, uiLocale } from '../utils/locale';
+import { uiLocale } from '../utils/locale';
 import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
@@ -36,7 +36,10 @@ import { READ_REASON, READ_REASON_OTHER } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import type { AssistantCheck, AssistantEditKind, ChatAttachment } from '../types';
-import { compareCheck, type CompareCardProposal } from '../utils/compareBlocks';
+import { compareCheck, type CompareCardProposal, type DiffRun } from '../utils/compareBlocks';
+import { diffWords, type WordPart } from '../utils/wordDiff';
+import { MarkedText, PairSeam } from './CompareCard';
+import type { TFunction } from 'i18next';
 
 /**
  * What the assistant PREPARED, drawn under its answer for the learner to press
@@ -519,138 +522,123 @@ function CourseTile({ icon, color, size = 'md' }: { icon: string | null | undefi
 
 const ICON_LABEL = new Map(PROJECT_ICONS.map(d => [d.name, d.label]));
 
-/** One short value's before → after, on one line (a topic's title). */
-function ChangeRow({ label, before, after }: { label: string; before: ReactNode; after: ReactNode }) {
-    const { t } = useTranslation();
-    return (
-        <div className="space-y-1">
-            <p className="text-sm text-slate-500 dark:text-slate-400">{label}</p>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                <span className="min-w-0 break-words text-slate-500 dark:text-slate-400">{before}</span>
-                <ArrowRight className="w-3.5 h-3.5 shrink-0 text-slate-400" role="img" aria-label={t("becomes")} />
-                <span className="min-w-0 break-words font-medium text-slate-800 dark:text-slate-100">{after}</span>
-            </div>
-        </div>
-    );
-}
-
 const STATUS_WORDS: Record<string, string> = { active: k("Active"), completed: k("Finished"), archived: k("Archived") };
 const FIELD_LABEL = new Map<string, string>([
     ['name', k("Name")], ['icon', k("Icon")], ['color', k("Colour")], ['description', k("Description")],
     ['status', k("Status")], ['new_per_day', k("New cards a day")],
 ]);
 
-type CourseValues = Record<string, string | number | null | undefined>;
-
-/**
- * A course drawn the way its card in Projects draws it, small: the tile, the
- * name, the description, and — only when the change is about them — its status
- * and its daily new cards. On the course it BECOMES (`mark`), every part that
- * changes is lit and every part that does not is dimmed, so the difference is
- * read off one card; `muted` is the course as it is, drawn beside it.
- */
-function MiniCourseCard({ v, changed, show, muted = false, mark = false }: {
-    v: CourseValues; changed: Set<string>; show: { status: boolean; perDay: boolean };
-    muted?: boolean; mark?: boolean;
-}) {
-    const { t } = useTranslation();
-    const num = useNumberFormat();
-    const lookChanged = changed.has('icon') || changed.has('color');
-    // One rule on every state, so the light means "this changes" wherever it is.
-    const lit = (f: string) => (mark && changed.has(f) ? 'rounded-md bg-accent/10 px-1 -mx-1' : '');
-    const tone = (f: string, strong: string) => (muted || (mark && !changed.has(f)) ? 'text-slate-500 dark:text-slate-400' : strong);
-    const words = (icon: unknown, hex: unknown) => {
-        const colour = projectColourName(String(hex ?? ''));
-        const label = ICON_LABEL.get(String(icon ?? ''));
-        return `${label ? t(label) : String(icon ?? '')}, ${colour ? t(colour) : String(hex ?? '')}`;
-    };
-    const description = String(v.description ?? '').trim();
-    return (
-        <div className={cx(
-            'min-w-0 space-y-2 rounded-xl border p-3',
-            muted
-                ? 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900/40'
-                : 'border-slate-300 bg-white shadow-sm dark:border-slate-600 dark:bg-slate-800',
-        )}>
-            <div className="flex min-w-0 items-center gap-2.5">
-                {/* An unchanged tile is never dimmed: a faded colour reads as a
-                    new, lighter one. */}
-                <span className={cx(
-                    'shrink-0 rounded-lg',
-                    mark && lookChanged && 'ring-2 ring-accent/50 ring-offset-2 ring-offset-white dark:ring-offset-slate-800',
-                )}>
-                    <CourseTile icon={String(v.icon ?? '')} color={String(v.color ?? '')} />
-                </span>
-                <div className="min-w-0">
-                    <p className={cx('break-words text-sm font-semibold', tone('name', 'text-slate-900 dark:text-white'), lit('name'))}>
-                        {String(v.name ?? '')}
-                    </p>
-                    {/* A colour two shades from the old one is easy to miss as
-                        a swatch, so a change of look is also said in words. */}
-                    {lookChanged
-                        ? <p className="break-words text-sm text-slate-500 dark:text-slate-400">{words(v.icon, v.color)}</p>
-                        : <span className="sr-only">{words(v.icon, v.color)}</span>}
-                </div>
-            </div>
-            <p className={cx(
-                'whitespace-pre-line break-words text-sm leading-6',
-                // The old description is there to recognise, not to read again.
-                muted && 'line-clamp-2',
-                tone('description', 'text-slate-700 dark:text-slate-200'),
-                lit('description'),
-            )}>
-                {description || <span className="italic">{t("No description")}</span>}
-            </p>
-            {show.status && (
-                <p className={cx('text-sm', tone('status', 'text-slate-700 dark:text-slate-200'), lit('status'))}>
-                    {t("Status")}: {t(STATUS_WORDS[String(v.status)] ?? String(v.status ?? ''))}
-                </p>
-            )}
-            {show.perDay && (
-                <p className={cx('text-sm', tone('new_per_day', 'text-slate-700 dark:text-slate-200'), lit('new_per_day'))}>
-                    {t("New cards a day")}: {num(Number(v.new_per_day))}
-                </p>
-            )}
-        </div>
-    );
+/** Two versions of a text as runs, the words the other side lacks marked on each. */
+function markedPair(before: string, after: string): [DiffRun[], DiffRun[]] {
+    const d = diffWords(before, after);
+    const runs = (parts: WordPart[]): DiffRun[] => parts.map(p => ({ text: p.text, changed: p.mark }));
+    return [runs(d.before), runs(d.after)];
 }
 
+/** One changed thing in a pair: drawn on the now side and the after side. */
+interface PairRow { key: string; label?: string; before: ReactNode; after: ReactNode }
+
 /**
- * The course before and after, as two of its own cards with one arrow between
- * them, so the course is recognised as a whole rather than rebuilt from
- * label/value pairs: side by side where the box is wide enough for two readable
- * cards, one above the other where it is not (a phone's drawer). Measured on
- * the box itself, never the window. The cards keep their own heights, since a
- * short old card stretched to a long new one reads as an empty grey box.
+ * A suggested change drawn the way the assistant's side-by-side card draws a
+ * fix (CompareCard.tsx): "Now" beside "After you apply" with the arrow line
+ * between them, only what changes in it, and only the words that change
+ * marked (struck red on the left, green on the right), so both sides read
+ * alike and the difference is the marks. Side by side where the box has room,
+ * one above the other where it does not (a phone's drawer); measured on the
+ * box, never the window.
  */
-function CourseChangeCards({ before, after, changed, applied }: {
-    before: CourseValues; after: CourseValues; changed: Set<string>; applied: boolean;
-}) {
+function ChangePair({ applied, rows }: { applied: boolean; rows: PairRow[] }) {
     const { t } = useTranslation();
     const ref = useRef<HTMLDivElement>(null);
     const width = useElementWidth(ref);
     const rootPx = useRootFontSize();
-    const show = { status: changed.has('status'), perDay: changed.has('new_per_day') };
-    // Two cards of at least 10rem each, the arrow and the gaps between them.
+    // Two columns of at least 10rem each, the line and the room beside it.
     const wide = width > 0 && width >= 22 * rootPx;
-    const label = 'text-sm text-slate-500 dark:text-slate-400';
-    return (
-        <div ref={ref} className={wide ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2' : 'flex flex-col gap-1.5'}>
-            <div className="flex min-w-0 flex-col gap-1">
-                {/* "Now" is only ever the left card: once applied, the left one
-                    is "Before" and the right one "After", never "Now". */}
-                <p className={label}>{applied ? t("Before") : t("Now")}</p>
-                <MiniCourseCard v={before} changed={changed} show={show} muted />
-            </div>
-            {wide
-                ? <ArrowRight className="mt-11 h-4 w-4 text-slate-400" role="img" aria-label={t("becomes")} />
-                : <ArrowDown className="h-4 w-4 self-center text-slate-400" role="img" aria-label={t("becomes")} />}
-            <div className="flex min-w-0 flex-col gap-1">
-                <p className={label}>{applied ? t("After") : t("After you apply")}</p>
-                <MiniCourseCard v={after} changed={changed} show={show} mark />
+    // Once applied, the box is a record: "Before" and "After", never "Now".
+    const names = applied ? [t("Before"), t("After")] : [t("Now"), t("After you apply")];
+    const side = (i: 0 | 1, className: string) => (
+        <div role="group" aria-label={names[i]} data-change-side={i} className={`min-w-0 ${className}`}>
+            <p className="flex min-h-8 items-center text-xs font-medium text-slate-500 dark:text-slate-400">{names[i]}</p>
+            <div className="space-y-2">
+                {rows.map(r => (
+                    <div key={r.key} className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
+                        {r.label && <p className="text-xs text-slate-500 dark:text-slate-400">{r.label}</p>}
+                        {i === 0 ? r.before : r.after}
+                    </div>
+                ))}
             </div>
         </div>
     );
+    return (
+        <div ref={ref} data-change-pair className={cx('border-y border-slate-200 dark:border-slate-700', wide && 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]')}>
+            {side(0, wide ? 'px-3 pt-1 pb-3 pe-5' : 'px-3 pt-1 pb-4')}
+            <PairSeam wide={wide} flow={0} />
+            {side(1, wide ? 'px-3 pt-1 pb-3 ps-5' : 'px-3 pt-4 pb-3')}
+        </div>
+    );
+}
+
+/** A topic's title as a pair's one row. */
+function titleRow(before: string, after: string): PairRow {
+    const [a, b] = markedPair(before, after);
+    return {
+        key: 'title',
+        before: <div className="font-medium"><MarkedText runs={a} mark="del" /></div>,
+        after: <div className="font-medium"><MarkedText runs={b} mark="ins" /></div>,
+    };
+}
+
+type CourseValues = Record<string, string | number | null | undefined>;
+
+/**
+ * What a course change changes, as rows of a pair: the course's tile and name
+ * when either changes (a new look is also said in words, since a colour two
+ * shades from the old one is easy to miss), then each other changed field
+ * under its name. Nothing that stays the same is drawn twice.
+ */
+function courseRows(t: TFunction, was: CourseValues, will: CourseValues, changed: Set<string>, num: (n: number) => string): PairRow[] {
+    const rows: PairRow[] = [];
+    const look = changed.has('icon') || changed.has('color');
+    const words = (v: CourseValues) => {
+        const colour = projectColourName(String(v.color ?? ''));
+        const label = ICON_LABEL.get(String(v.icon ?? ''));
+        return `${label ? t(label) : String(v.icon ?? '')}, ${colour ? t(colour) : String(v.color ?? '')}`;
+    };
+    const text = (before: string, after: string, className = '') => {
+        const [a, b] = markedPair(before, after);
+        return [
+            <div className={className}><MarkedText runs={a} mark="del" /></div>,
+            <div className={className}><MarkedText runs={b} mark="ins" /></div>,
+        ] as const;
+    };
+    if (changed.has('name') || look) {
+        const [nameA, nameB] = text(String(was.name ?? ''), String(will.name ?? ''), 'font-semibold');
+        const [lookA, lookB] = look ? text(words(was), words(will), 'text-slate-600 dark:text-slate-300') : [null, null];
+        const course = (v: CourseValues, name: ReactNode, lookWords: ReactNode) => (
+            <div className="flex min-w-0 items-center gap-2.5">
+                <CourseTile icon={String(v.icon ?? '')} color={String(v.color ?? '')} />
+                <div className="min-w-0">{name}{lookWords}</div>
+            </div>
+        );
+        rows.push({ key: 'course', before: course(was, nameA, lookA), after: course(will, nameB, lookB) });
+    }
+    if (changed.has('description')) {
+        const a = String(was.description ?? '').trim();
+        const b = String(will.description ?? '').trim();
+        const none = <p className="italic text-slate-500 dark:text-slate-400">{t("No description")}</p>;
+        const [da, db] = text(a, b);
+        rows.push({ key: 'description', label: t(FIELD_LABEL.get('description')!), before: a ? da : none, after: b ? db : none });
+    }
+    if (changed.has('status')) {
+        const say = (v: CourseValues) => t(STATUS_WORDS[String(v.status)] ?? String(v.status ?? ''));
+        const [sa, sb] = text(say(was), say(will));
+        rows.push({ key: 'status', label: t(FIELD_LABEL.get('status')!), before: sa, after: sb });
+    }
+    if (changed.has('new_per_day')) {
+        const [pa, pb] = text(num(Number(was.new_per_day)), num(Number(will.new_per_day)));
+        rows.push({ key: 'new_per_day', label: t(FIELD_LABEL.get('new_per_day')!), before: pa, after: pb });
+    }
+    return rows;
 }
 
 function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectEditProposal; turnKey: string; index: number }) {
@@ -660,13 +648,13 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
         kind: 'project', targetId: proposal.projectId, changes: proposal.changes as Record<string, string | number>,
         outcomeKey, source: sourceOf(turnKey, 'project', index),
     });
+    const num = useNumberFormat();
     if (change.missing || !change.current) return null;
     const now = change.current;
     // The before side: what Apply replaced, once it has; until then, now.
     const was = (f: string) => (change.outcome?.state === 'applied' && f in change.outcome.before ? change.outcome.before[f] : now[f]);
     const willBe = (f: string) => (f in proposal.changes ? proposal.changes[f as ProjectField] : was(f));
     const look = 'icon' in proposal.changes || 'color' in proposal.changes;
-    const changedWords = PROJECT_FIELDS.filter(f => f in proposal.changes).map(f => t(FIELD_LABEL.get(f) ?? f));
     const fields = PROJECT_FIELDS.filter(f => f in proposal.changes && f !== 'icon' && f !== 'color');
     // A change that is only the course's status is named by what it does.
     const onlyStatus = fields.length === 1 && fields[0] === 'status' && !look;
@@ -689,17 +677,9 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
                     ? t("Changed “{{course}}”", { course: courseName })
                     : t("Suggested change for “{{course}}”", { course: courseName })}</span>
             </div>
-            <div className="px-3 py-2 space-y-3">
-                {/* What changes, in words, before the cards: two cards ask the
-                    eye to find the differences, and a colour two shades apart
-                    is easy to miss. */}
-                {changedWords.length > 0 && (
-                    <p className="text-sm text-slate-500 dark:text-slate-400">
-                        {t("What changes: {{list}}.", { list: listFormat(changedWords) })}
-                    </p>
-                )}
-                {/* What was asked for and refused, before the cards: read after
-                    them, the cards had already promised the missing icon. */}
+            {/* What was asked for and refused, before the pair: read after
+                it, the pair had already promised the missing icon. */}
+            <div className="px-3 pt-2 space-y-2 empty:hidden">
                 {proposal.refused.map(r => (
                     <p key={r.field} className="inline-flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-300">
                         <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
@@ -708,12 +688,20 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
                                 : t("“{{value}}” is not a value the app accepts for this, so it stays as it is.", { value: r.value })}
                     </p>
                 ))}
-                <CourseChangeCards
-                    before={Object.fromEntries(PROJECT_FIELDS.map(f => [f, was(f)]))}
-                    after={Object.fromEntries(PROJECT_FIELDS.map(f => [f, willBe(f)]))}
-                    changed={new Set(Object.keys(proposal.changes))}
+            </div>
+            <div className="mt-2">
+                <ChangePair
                     applied={change.outcome?.state === 'applied'}
+                    rows={courseRows(
+                        t,
+                        Object.fromEntries(PROJECT_FIELDS.map(f => [f, was(f)])),
+                        Object.fromEntries(PROJECT_FIELDS.map(f => [f, willBe(f)])),
+                        new Set(Object.keys(proposal.changes)),
+                        num,
+                    )}
                 />
+            </div>
+            <div className="px-3 pt-3 space-y-2 empty:hidden">
                 {'status' in proposal.changes && nextStatus !== String(was('status')) && nextStatus !== 'active' && (
                     <p className="text-sm text-slate-600 dark:text-slate-300">
                         {nextStatus === 'archived'
@@ -730,12 +718,14 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
                     </p>
                 )}
             </div>
-            <ApplyFoot
-                outcome={change.outcome} busy={change.busy} inPlace={change.inPlace}
-                canApply={Object.keys(proposal.changes).length > 0}
-                onApply={change.apply} onUndo={change.undo}
-                applyLabel={applyLabel} appliedLabel={t("Applied")}
-            />
+            <div className="pt-3 empty:hidden">
+                <ApplyFoot
+                    outcome={change.outcome} busy={change.busy} inPlace={change.inPlace}
+                    canApply={Object.keys(proposal.changes).length > 0}
+                    onApply={change.apply} onUndo={change.undo}
+                    applyLabel={applyLabel} appliedLabel={t("Applied")}
+                />
+            </div>
         </div>
     );
 }
@@ -764,18 +754,22 @@ function TopicChangePreview({ proposal, label, turnKey, index }: { proposal: Top
                 <Pencil className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 truncate">{t("Rename a topic in {{course}}", { course: label.projectName })}</span>
             </div>
-            <div className="px-3 py-2 space-y-2">
-                <ChangeRow label={t("Title")} before={String(was ?? '')} after={proposal.title} />
+            <div className="mt-2">
+                <ChangePair applied={change.outcome?.state === 'applied'} rows={[titleRow(String(was ?? ''), proposal.title)]} />
+            </div>
+            <div className="px-3 pt-3 space-y-2 empty:hidden">
                 {change.note && <StaleNote text={change.note} />}
                 {change.outcome?.state === 'undone' && !!change.outcome.kept?.length && (
                     <p className="text-sm text-slate-600 dark:text-slate-300">{t("Kept: you renamed it again since.")}</p>
                 )}
             </div>
-            <ApplyFoot
-                outcome={change.outcome} busy={change.busy} inPlace={change.inPlace} canApply
-                onApply={change.apply} onUndo={change.undo}
-                applyLabel={t("Rename")} appliedLabel={t("Renamed")}
-            />
+            <div className="pt-3 empty:hidden">
+                <ApplyFoot
+                    outcome={change.outcome} busy={change.busy} inPlace={change.inPlace} canApply
+                    onApply={change.apply} onUndo={change.undo}
+                    applyLabel={t("Rename")} appliedLabel={t("Renamed")}
+                />
+            </div>
         </div>
     );
 }

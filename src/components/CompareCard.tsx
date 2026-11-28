@@ -153,18 +153,7 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
     // from the other, pointing from that one, whichever side it stands on.
     // A reader hears it between the two sides: "English … becomes Dutch …",
     // or with the fix first "Correct … comes from Wrong …".
-    const seam = (
-        <div {...(flow === null ? { 'aria-hidden': true } : {})} data-compare-seam={flow === null ? '' : 'flow'} className={`relative bg-slate-200 dark:bg-slate-700 ${wide ? 'w-px' : 'h-px'}`}>
-            {flow !== null && (
-                // Side by side it stands level with the two names ("English
-                // → Dutch"), not halfway down a long text; a finger's Copy
-                // makes the name row taller.
-                <span role="img" aria-label={flow === 0 ? t("becomes") : t("comes from")} className={`not-prose absolute left-1/2 ${wide ? 'top-5 touch:top-[1.625rem]' : 'top-1/2'} z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400`}>
-                    <ArrowRight aria-hidden="true" className={`h-3.5 w-3.5 ${arrowTurn(wide, flow)}`} />
-                </span>
-            )}
-        </div>
-    );
+    const seam = <PairSeam wide={wide} flow={flow} />;
 
     // One box holds the two sides and the note that explains them; the title
     // names the box from above, and Add card (the app's, not the answer's:
@@ -194,6 +183,26 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
 
 export default CompareCard;
 
+/**
+ * The line between two sides; an arrow on it only when one side was made from
+ * the other (`flow`: the side it points from). Side by side the arrow stands
+ * level with the two names ("English → Dutch"), not halfway down a long text;
+ * a finger's Copy makes the name row taller. The assistant's suggested changes
+ * draw their now/after pair with the same line.
+ */
+export function PairSeam({ wide, flow }: { wide: boolean; flow: 0 | 1 | null }) {
+    const { t } = useTranslation();
+    return (
+        <div {...(flow === null ? { 'aria-hidden': true } : {})} data-compare-seam={flow === null ? '' : 'flow'} className={`relative bg-slate-200 dark:bg-slate-700 ${wide ? 'w-px' : 'h-px'}`}>
+            {flow !== null && (
+                <span role="img" aria-label={flow === 0 ? t("becomes") : t("comes from")} className={`not-prose absolute left-1/2 ${wide ? 'top-5 touch:top-[1.625rem]' : 'top-1/2'} z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400`}>
+                    <ArrowRight aria-hidden="true" className={`h-3.5 w-3.5 ${arrowTurn(wide, flow)}`} />
+                </span>
+            )}
+        </div>
+    );
+}
+
 /** A side's own Copy: its text alone, code without the card around it. */
 function CopySide({ side, name }: { side: CompareSide; name: string }) {
     const { t } = useTranslation();
@@ -221,7 +230,7 @@ function CopySide({ side, name }: { side: CompareSide; name: string }) {
  * on both when neither is wrong. `<mark>` is announced as highlighted, so it
  * needs no words of its own.
  */
-function MarkedText({ runs, mark }: { runs: DiffRun[]; mark: 'del' | 'ins' | 'mark' }) {
+export function MarkedText({ runs, mark }: { runs: DiffRun[]; mark: 'del' | 'ins' | 'mark' }) {
     const { t } = useTranslation();
     const said = mark === 'del' ? t("Removed:") : mark === 'ins' ? t("Added:") : null;
     const Tag = mark;
