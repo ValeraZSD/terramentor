@@ -44,8 +44,8 @@
  * This is the only module that opens the file. `tools/secrets-gates.mjs`
  * holds that, and that no credential is written into the library again.
  */
-import { closeSync, copyFileSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync, chmodSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync, chmodSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { dataPaths } from './paths.js';
 import { KeyedError } from './clientError.js';
@@ -74,26 +74,65 @@ export function secretsFile() {
     return dataPaths().secretsPath;
 }
 
-/** A hosted copy's backup (hostedCli.js): the file as it is, to `to`, owner-only. False when there is none. */
+// Backup and restore of the credentials file for a start-up extension
+// (server/extension.js): this is the only module that may name the file. A
+// credentials file that is a link is read and replaced where the link points,
+// as every other write here does (writtenPath); neither helper writes through
+// a link at the other end.
+
+/** A backup of the credentials, to `to`, a name nothing holds yet, owner-only. False when there is none. */
 export function copyCredentialsTo(to) {
+    let bytes;
     try {
-        copyFileSync(secretsFile(), to);
+        bytes = readFileSync(writtenPath(secretsFile()));
     } catch (e) {
         if (e.code === 'ENOENT') return false;
         throw e;
+    }
+    // Created owner-only, and only where nothing stands yet (a link included).
+    const fd = openSync(to, 'wx', 0o600);
+    try {
+        writeFileSync(fd, bytes);
+        fsyncSync(fd);
+    } finally {
+        closeSync(fd);
     }
     chmodSync(to, 0o600);
     return true;
 }
 
-/** A hosted copy's restore: `from` replaces the file whole, copied beside it first. */
+/** Restoring that backup: `from` (a file, not a link) replaces the file whole, copied beside it first. */
 export function replaceCredentialsFrom(from) {
-    const to = secretsFile();
-    const incoming = `${to}.restoring`;
-    copyFileSync(from, incoming);
-    chmodSync(incoming, 0o600);
-    renameSync(incoming, to);
+    if (lstatSync(from).isSymbolicLink()) throw new Error(`${from} is a link, not a backup file`);
+    const to = writtenPath(secretsFile());
+    const bytes = readFileSync(from);
+    // Written like the app's own writes (`write` below): a new file, owner-only
+    // from the start, flushed, then renamed over. It carries a write's
+    // temporary name, so one a killed restore leaves is swept like theirs.
+    const incoming = `${to}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    const fd = openSync(incoming, 'wx', 0o600);
+    try {
+        writeFileSync(fd, bytes);
+        fsyncSync(fd);
+    } finally {
+        closeSync(fd);
+    }
+    try {
+        renameOver(incoming, to);
+    } catch (e) {
+        try { unlinkSync(incoming); } catch { /* best effort */ }
+        throw e;
+    }
+    settleRename(to);
     cache = null;
+}
+
+/** After a rename over the credentials file: owner-only, and the folder's entry flushed. */
+function settleRename(path) {
+    if (process.platform === 'win32') return;
+    try { chmodSync(path, 0o600); } catch { /* the file was created 0600 already */ }
+    // The rename is durable only once the folder's entry is.
+    try { const dfd = openSync(dirname(path), 'r'); try { fsyncSync(dfd); } finally { closeSync(dfd); } } catch { /* not every filesystem allows it */ }
 }
 
 let cache = null;   // { path, mtimeMs, size, secrets, unreadable }
@@ -238,10 +277,18 @@ export function newSecretRef() {
 
 const tmpPattern = (path) => new RegExp(`^${basename(path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.\\d+\\.[0-9a-f]{8}\\.tmp$`);
 
-/** Where a write lands: the file itself, or the target of a link to it. */
+/** Where a write lands: the file itself, or the target of a link to it, also
+ *  when that target does not exist yet (the write then creates it there, and
+ *  the link is never replaced). */
 function writtenPath(path) {
-    try { if (lstatSync(path).isSymbolicLink()) return realpathSync(path); } catch { /* absent: written here */ }
-    return path;
+    let at = path;
+    for (let hops = 0; hops < 32; hops++) {
+        let link;
+        try { link = lstatSync(at).isSymbolicLink(); } catch { return at; /* absent: written here */ }
+        if (!link) return hops === 0 ? at : realpathSync(at);
+        at = resolve(dirname(at), readlinkSync(at));
+    }
+    throw new Error(`${path}: too many links`);
 }
 
 function write(current, secrets) {
@@ -274,11 +321,7 @@ function write(current, secrets) {
         try { unlinkSync(tmp); } catch { /* best effort */ }
         throw e;
     }
-    if (process.platform !== 'win32') {
-        try { chmodSync(path, 0o600); } catch { /* the file was created 0600 already */ }
-        // The rename is durable only once the folder's entry is.
-        try { const dfd = openSync(dirname(path), 'r'); try { fsyncSync(dfd); } finally { closeSync(dfd); } } catch { /* not every filesystem allows it */ }
-    }
+    settleRename(path);
     cache = { path: current.path, mtimeMs: st.mtimeMs, size: st.size, secrets, unreadable: false };
 }
 
