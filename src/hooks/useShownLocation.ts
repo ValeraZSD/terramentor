@@ -33,6 +33,11 @@ export function useShownLocation(): Location {
     const latest = useRef(location);
     // A swap started and not drawn yet: the screen on view is still the old one.
     const waiting = useRef(false);
+    // The newest swap. An older one the browser still runs (it skipped that
+    // transition for the newer one) draws nothing: drawing there would put
+    // the next screen on view before the newer transition takes its picture
+    // of the screen it is to replace.
+    const owner = useRef<object | null>(null);
 
     useLayoutEffect(() => {
         latest.current = location;
@@ -51,7 +56,10 @@ export function useShownLocation(): Location {
         // must render before returning so the new screen is what gets shown.
         let now = true;
         waiting.current = true;
+        const swap = {};
+        owner.current = swap;
         swapScreen(() => {
+            if (owner.current !== swap) return;
             waiting.current = false;
             if (now) setShown(latest.current);
             else flushSync(() => setShown(latest.current));
