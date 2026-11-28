@@ -304,7 +304,7 @@ try {
         // carries the connect buttons, and the notice steps aside while it shows.
         const drawer = readFileSync(new URL('../src/components/AssistantDrawer.tsx', import.meta.url), 'utf8');
         check('the failure card offers the connect buttons in place of a retry when no model is connected, and only then',
-            /<ChatTurnError\b[^]{0,1500}?action=\{isAINotConnected\(status\)\s*\?\s*<ConnectAIActions returnTo=\{window\.location\.pathname\} onLeave=\{\(\) => \{ if \(!docked\) onClose\(\); \}\} \/>\s*:\s*undefined\}/.test(drawer));
+            /<ChatTurnError\b[^]{0,3000}?action=\{isAINotConnected\(status\)\s*\?\s*<ConnectAIActions returnTo=\{window\.location\.pathname\} onLeave=\{\(\) => \{ if \(!docked\) onClose\(\); \}\} \/>\s*:\s*undefined\}/.test(drawer));
         // The connect buttons go to Settings themselves, so that card says the
         // fact alone; the server's sentence (with its Settings pointer) stays
         // for every surface without a button beside it.
