@@ -146,7 +146,7 @@ export default function ProjectDates({ project, row, isDeck, editing, onEditingC
                     data-link="drift"
                     onClick={() => setEditing(true)}
                     title={t("Its topics are planned from {{from}} to {{to}}.", { from: pretty(drift.from), to: pretty(drift.to) })}
-                    className="flex items-start gap-1.5 text-left text-sm text-amber-700 dark:text-amber-400 can-hover:hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+                    className="relative flex items-start gap-1.5 text-start text-sm text-amber-700 dark:text-amber-400 can-hover:hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
                 >
                     <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
                     <span>
@@ -186,7 +186,8 @@ export default function ProjectDates({ project, row, isDeck, editing, onEditingC
                     // undated courses read as a wall of grey bars, each as loud as
                     // a real plan. Same box, same height, so setting dates moves
                     // nothing.
-                    className={`group flex items-center gap-2 w-full min-h-10 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors touch:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${hasWindow
+                    // `relative`: its `sr-only` name stays inside the grid's scroller.
+                    className={`group relative flex items-center gap-2 w-full min-h-10 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors touch:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${hasWindow
                         ? 'border border-transparent bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-200 can-hover:hover:bg-slate-200 dark:can-hover:hover:bg-slate-700'
                         : 'border border-dashed border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700/60'}`}
                 >
@@ -196,7 +197,7 @@ export default function ProjectDates({ project, row, isDeck, editing, onEditingC
                         ? <Edit2 size={15} className="shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
                         : <CalendarPlus size={15} className="shrink-0 text-accent-fg" aria-hidden="true" />}
                     {hasWindow && <span className="sr-only">{t("Change the dates for {{name}}", { name: project.name })}: </span>}
-                    <span className="min-w-0 flex-1 text-left tabular-nums">
+                    <span className="min-w-0 flex-1 text-start tabular-nums">
                         {hasWindow ? range(start!, end!) : t("Set dates")}
                     </span>
                     {verdict && <VerdictPill verdict={verdict} t={t} />}
@@ -276,7 +277,7 @@ function DateEditor({
     // every stranger guessing which was the deadline, and a caption row above
     // them would make the editor taller than the strip it replaces.
     const box = 'relative min-w-0';
-    const name = 'pointer-events-none absolute -top-1.5 left-2 z-10 px-1 text-xs leading-none '
+    const name = 'pointer-events-none absolute -top-1.5 start-2 z-10 px-1 text-xs leading-none '
         + 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400';
     const ok = 'border-slate-300 dark:border-slate-600';
     const bad = 'border-red-400 dark:border-red-500';

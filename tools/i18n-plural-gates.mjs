@@ -113,28 +113,40 @@ assert(
 // --- 3 & 4. every locale's plural shape -------------------------------------------------
 process.stdout.write('\n--- plural forms per locale ---\n');
 
+/** Languages whose noun stays singular after any number ("1 dosya", "3 dosya"), so
+ *  `_one` and `_other` match everywhere by grammar. Intl still reports two categories
+ *  for them, so every key carries both; only the flat check skips them. */
+const NOUN_STAYS_SINGULAR = new Set(['tr']);
+
 /** Bases whose singular and plural are genuinely the same words in that language.
  *  The list is per language, read against that language's own grammar, never global. */
 const SAME_BY_DESIGN = {
-    // German: "Quiz" and "Zeichen" do not change in the plural (Duden: das Quiz, die Quiz).
-    de: ['{{count}} of them.', '{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway',
-        '{{count}} quizzes in this project', 'quizzes'],
+    // German: "Zeichen" does not change in the plural.
+    de: ['{{count}} of them.', '{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway'],
     es: ['{{count}} of them.', '{{name}} —'],
-    fr: ['{{count}} of them.', '{{name}} —', '{{count}} quizzes in this project', 'quizzes'],
+    fr: ['{{count}} of them.', '{{name}} —'],
     // Italian nouns ending in a consonant are invariable (le flashcard), so the
     // loanword reads the same after 1 and after 3 — that is the language, not a lapse.
-    it: ['{{count}} of them.', '{{name}} —', '{{count}} AI tasks', 'Attaching', '{{count}} quizzes in this project', 'quizzes',
+    it: ['{{count}} of them.', '{{name}} —', '{{count}} AI tasks', 'Attaching',
         'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.'],
     nl: ['{{count}} of them.', '{{name}} —', '{{count}} occurrences', 'Show them now anyway'],
     pl: ['{{count}} of them.', '{{name}} —', '{{count}} quick questions', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
     pt: ['{{count}} of them.', '{{name}} —', '{{count}} quick questions', 'Show them now anyway'],
     ru: ['{{count}} of them.', '{{name}} —', 'Show them now anyway', 'and keep their'],
+    // Arabic avoids number agreement with a label ("العناصر المضافة: 3"), a "×" or a
+    // count that sits beside another number, so these read the same for every count.
+    ar: ['{{count}} items ', '{{count}} needs your choice', '{{date}}: {{done}} things done',
+        '{{days}} days in a row', '{{fmt}} more come back', '{{n}} of the topic', '{{name}} —',
+        '{{rows}} of {{max}} events', '{{times}} times', '{{value}} / {{value2}} cards met',
+        '{{width}} × {{height}} pixels', 'A sitting of {{n}}', 'Busiest day', 'have never been forgotten',
+        'Show them now anyway'],
     // Ukrainian neuters in -ання (завдання, читання, посилання, питання) are the same
     // word after 1 and after 3, so a flat pair there is the language, not a lapse.
     uk: ['{{count}} of them.', '{{name}} —', '{{count}} AI tasks', '{{count}} links resolved',
         '{{count}} links found', '{{label}}: {{count}} links found', 'Show them now anyway',
         'and keep their', '{{count}} questions', 'Added {{added}} readings', 'Describe {{pending}} pictures',
-        'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings', 'Show {{count}} more AI tasks'],
+        'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings', 'Show {{count}} more AI tasks',
+        'Generate {{count}} questions'],
     // English: neither sentence ties a noun to the count — "1 of them" is as
     // right as "5 of them", and the other reads its numbers out of two
     // placeholders that are formatted before they get here.
@@ -153,9 +165,12 @@ const SAME_SINCE_PLURAL_SWEEP = {
     de: ['({{length}} chars)', '{{charCount}} characters generated', '{{chars}} chars', '{{length}} chars',
         '{{resourceCount}} links', '{{thinkingChars}} characters', '{{times}} times', '{{totalResources}} links',
         '{{width}} × {{height}} pixels', 'Building widget…', 'Designing the widget…', 'Drawing…', 'Generating…',
-        'Planning the scene…', 'Reasoning…', 'The model reasoned for'],
+        'Planning the scene…', 'Reasoning…', 'The model reasoned for',
+        // The server's refusals (2026-11-21): "Zeichen" again.
+        'At most {{count}} characters', 'New password must be at least', 'Password must be at least'],
     fr: ['({{length}} chars)', '{{chars}} chars', '{{rows}} of {{max}} events', '{{times}} times'],
-    it: ['{{width}} × {{height}} pixels', 'Add {{length}} files', 'One loop,'],
+    it: ['{{width}} × {{height}} pixels', 'Add {{length}} files', 'One loop,',
+        'A message may carry at most', 'Attach at most', 'Reading {{count}} files'],
     nl: ['{{resourceCount}} links', '{{times}} times', '{{totalResources}} links'],
     pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards'],
     ru: ['({{length}} chars)', '{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
@@ -163,7 +178,7 @@ const SAME_SINCE_PLURAL_SWEEP = {
         'Planning the scene…', 'You reviewed all {{length}} flashcards'],
     uk: ['{{date}}: {{done}} things done', '{{length}} questions', '{{resourceCount}} links', '{{round}}% recalled over',
         '{{seconds}} seconds', '{{totalResources}} links', 'A sitting of {{n}}', 'Busiest day', 'Each row is a band',
-        'Predicted {{p}}%', 'You reviewed all {{length}} flashcards'],
+        'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews'],
 };
 for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
 
@@ -179,7 +194,7 @@ for (const loc of [...locales, 'en']) {
     for (const b of bases) for (const c of cats) if (d[`${b}_${c}`] === undefined) missing.push(`${b}_${c}`);
     assert(missing.length === 0, `${loc}: every plural key carries all of [${cats.join(', ')}]`, missing);
 
-    if (cats.length > 1) {
+    if (cats.length > 1 && !NOUN_STAYS_SINGULAR.has(loc)) {
         const exempt = SAME_BY_DESIGN[loc] || [];
         const flat = bases.filter((b) => {
             if (exempt.some((p) => b.startsWith(p))) return false;
@@ -202,7 +217,6 @@ const SAMPLE = [
     ['{{count}} days', { count: 0 }],
     ['{{totalResults}} results', { count: 0, totalResults: 0 }],
     ['{{fmt}} cards', { count: 0, fmt: '0' }],
-    ['quizzes', { count: 0 }],
 ];
 
 const inst = i18next.createInstance();

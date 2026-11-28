@@ -111,7 +111,7 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
     const handleDelete = async () => {
         const confirmed = await showConfirm({
             title: t("Delete Item"),
-            message: t("Delete \"{{title}}\"? This action cannot be undone.", { title: node.title }),
+            message: t("Delete \"{{title}}\"? You can bring it back from Recently deleted in Settings.", { title: node.title }),
             confirmLabel: t("Delete"),
             variant: 'danger',
         });
@@ -179,7 +179,7 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
         <>
             <div
                 ref={setNodeRef}
-                style={{ ...style, ...flash?.style, paddingLeft: `calc(min(${displayDepth} * var(--row-indent-outline), max(0px, 100% - var(--row-outline-reserve))) + var(--row-outline-start))` }}
+                style={{ ...style, ...flash?.style, paddingInlineStart: `calc(min(${displayDepth} * var(--row-indent-outline), max(0px, 100% - var(--row-outline-reserve))) + var(--row-outline-start))` }}
                 {...rowDrag}
                 data-depth={displayDepth}
                 data-tree-item-id={node.id}
@@ -190,7 +190,9 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
                 // a button role holding the drag, expand, status and ⋮ buttons
                 // it was buttons inside a button. The title below is the control.
                 onClick={() => selectNode(node.id)}
-                className={`group flex items-center gap-1.5 px-2 py-1.5 rounded-lg ${hoverCapable ? '' : 'select-none [-webkit-touch-callout:none]'} ${flash?.className ?? ''} ${held
+                // `relative`: the `sr-only` drag handle is placed against
+                // this row, inside whatever scrolls the outline.
+                className={`group relative flex items-center gap-1.5 px-2 py-1.5 rounded-lg ${hoverCapable ? '' : 'select-none [-webkit-touch-callout:none]'} ${flash?.className ?? ''} ${held
                     ? 'drag-ring bg-accent/10'
                     : `cursor-pointer transition-colors ${isDropParent
                         ? 'drop-target -outline-offset-2 bg-accent/10'
@@ -224,9 +226,9 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
                     onClick={(e) => { e.stopPropagation(); selectNode(node.id); }}
                     data-larger-wraps
                     aria-current={selectedNodeId === node.id ? 'true' : undefined}
-                    className={`flex-1 min-w-0 -mx-1 px-1 text-left text-sm truncate rounded ${FOCUS_RING} ${held || selectedNodeId === node.id ? 'font-medium text-accent-fg' : 'text-slate-700 dark:text-slate-200'}`}
+                    className={`flex-1 min-w-0 -mx-1 px-1 text-start text-sm truncate rounded ${FOCUS_RING} ${held || selectedNodeId === node.id ? 'font-medium text-accent-fg' : 'text-slate-700 dark:text-slate-200'}`}
                 >
-                    {node.title}
+                    <span dir="auto" data-larger-wraps className="inline-block max-w-full truncate align-bottom">{node.title}</span>
                 </button>
                 {isLeaf && <HeadStartMark node={node} />}
                 {held && projectedDepth !== null && (
@@ -246,7 +248,7 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
                     only children are notes is still a topic: its status mark,
                     pressable, goes there too. */}
                 {hasChildren && (isLeaf ? statusButton : (
-                    <span data-row-progress className="shrink-0 ml-1" aria-hidden="true">{getStatusIcon()}</span>
+                    <span data-row-progress className="shrink-0 ms-1" aria-hidden="true">{getStatusIcon()}</span>
                 ))}
                 {handle}
                 {/* Held, the ⋮ keeps only its height (the row's, on a phone too) and gives its width to the title. */}

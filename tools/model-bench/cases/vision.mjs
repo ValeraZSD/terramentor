@@ -210,9 +210,14 @@ async function setup(app) {
         hand: img.handwritten(), shapes: img.shapesPicture(), chart: img.barChart(), diagram: img.flowDiagram(),
     };
     const media = {};
+    // Each picture on a card of a deck: a file no live card shows is not described.
+    const deck = app.db.prepare("INSERT INTO projects (name) VALUES ('Pictures')").run().lastInsertRowid;
+    const topic = app.db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Pictures')").run(deck).lastInsertRowid;
     for (const k of ['shapes', 'chart', 'diagram']) {
         const { hash, size } = mediaStorage.put(png[k]);
-        app.db.prepare(`INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (NULL, ?, ?, 'image/png', 'image', ?)`).run(hash, `${k}.png`, size);
+        app.db.prepare(`INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, 'image/png', 'image', ?)`).run(deck, hash, `${k}.png`, size);
+        app.db.prepare("INSERT INTO flashcards (node_id, front, back, media) VALUES (?, 'Front', 'Back', ?)")
+            .run(topic, JSON.stringify({ front: [{ hash, kind: 'image', name: `${k}.png` }], back: [] }));
         media[k] = hash;
     }
     return { png, media };
@@ -336,7 +341,7 @@ export default {
                 { name: 'the word is not quoted', reply: 'A red square, a blue circle and a green triangle in a row, with a large word underneath.' },
                 { name: 'a different word', reply: 'A red square, a blue circle and a green triangle in a row, with the word "LILAC" underneath.' },
                 { name: 'no colours or shapes named', reply: 'Three coloured shapes above the word "TULIP".' },
-                { name: '"This image shows" preamble', reply: 'This image shows a red square, a blue circle and a green triangle above the word "TULIP".' },
+                { name: '"Here is" preamble', reply: 'Here is a red square, a blue circle and a green triangle above the word "TULIP".' },
                 { name: 'markdown in the description', reply: 'A **red square**, a **blue circle** and a **green triangle** above the word "TULIP".' },
                 { name: 'gives up as UNREADABLE', reply: 'UNREADABLE' },
             ],
@@ -356,7 +361,7 @@ export default {
                 { name: 'names the wrong bar as tallest', reply: 'A bar chart titled "Kilos sold" with four blue bars for Apples, Pears, Plums and Figs, where Pears is the tallest.' },
                 { name: 'reads the labels but never ranks the bars', reply: 'A bar chart titled "Kilos sold" with four blue bars labelled Apples, Pears, Plums and Figs.' },
                 { name: 'a generic description', reply: 'A bar chart with several blue bars of different heights.' },
-                { name: '"This image shows" preamble', reply: 'This image shows a bar chart of kilos sold in which Plums is the tallest bar, ahead of Pears, Figs and Apples.' },
+                { name: '"Here is" preamble', reply: 'Here is a bar chart of kilos sold in which Plums is the tallest bar, ahead of Pears, Figs and Apples.' },
                 { name: 'markdown in the description', reply: 'A bar chart titled "Kilos sold": **Plums** is the tallest bar, then Pears, Figs and Apples.' },
                 { name: 'gives up as UNREADABLE', reply: 'UNREADABLE' },
             ],
@@ -371,7 +376,7 @@ export default {
                 { name: 'labels never quoted', reply: 'Two boxes joined by two arrows, one pointing right and one pointing left.' },
                 { name: 'only the request arrow', reply: 'A box labelled Browser with an arrow labelled "request" pointing to a box labelled Server.' },
                 { name: 'direction not given', reply: 'Two boxes called Browser and Server with two arrows between them, labelled "request" and "response".' },
-                { name: '"This image shows" preamble', reply: 'This image shows a Browser box and a Server box, with a "request" arrow from Browser to Server and a "response" arrow from Server to Browser.' },
+                { name: '"Here is" preamble', reply: 'Here is a Browser box and a Server box, with a "request" arrow from Browser to Server and a "response" arrow from Server to Browser.' },
                 { name: 'gives up as UNREADABLE', reply: 'UNREADABLE' },
             ],
         },

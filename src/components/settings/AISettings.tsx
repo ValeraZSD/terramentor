@@ -23,6 +23,7 @@ import { switchSaver } from '../../utils/switchSaver';
 import { useEmbeddingStatus } from './useEmbeddingStatus';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import type { ClientSettingKey } from '../../settingKeys';
+import { serverText } from '../../utils/serverText';
 
 const hostOfUrl = (url: string) => { try { return new URL(url).host; } catch { return url; } };
 
@@ -394,7 +395,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             } else {
                 setModels([]);
                 setConnectionStatus('disconnected');
-                setConnectionError(result.error || 'Failed to load models');
+                setConnectionError(serverText(result) || tr("Failed to load models"));
             }
         } catch (e: any) {
             setModels([]);
@@ -420,7 +421,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                 await loadModels();
             } else {
                 setConnectionStatus('disconnected');
-                setConnectionError(status.error || 'Cannot connect to the AI provider');
+                setConnectionError(serverText(status) || tr("Cannot connect to the AI provider"));
                 setModels([]);
             }
         } catch (e: any) {
@@ -468,7 +469,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             for await (const progress of api.pullModel(modelToInstall)) {
                 setInstallProgress(progress);
                 if (progress.error) {
-                    setInstallError(progress.error);
+                    setInstallError(serverText(progress) ?? progress.error);
                     break;
                 }
                 if (progress.done) {
@@ -714,8 +715,14 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         >
                             {id => (
                                 <>
-                                    <div className="flex flex-col sm:flex-row gap-2">
+                                    {/* The button beside the field while the
+                                        ROW has room (the field keeps 12rem),
+                                        under it when not; `sm:` keyed this
+                                        on the window, wrong beside the
+                                        assistant. */}
+                                    <div className="flex flex-wrap gap-2">
                                         <TextInput
+                                            className="flex-[1_1_12rem]"
                                             id={id}
                                             value={newModelName}
                                             onChange={e => setNewModelName(e.target.value)}
@@ -740,7 +747,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                             <div className="flex items-center justify-between text-sm text-slate-600 dark:text-slate-300 mb-1">
                                                 <span className="truncate">{installProgress.status}</span>
                                                 {installProgress.total && installProgress.completed && (
-                                                    <span className="ml-2 tabular-nums">{getInstallProgressPercent()}%</span>
+                                                    <span className="ms-2 tabular-nums">{getInstallProgressPercent()}%</span>
                                                 )}
                                             </div>
                                             {installProgress.total && installProgress.completed && (

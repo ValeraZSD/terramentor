@@ -1,5 +1,5 @@
 import { ReactNode, CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
 import { ArrowLeft, ChevronDown, Loader2, MessageSquare, Settings } from 'lucide-react';
 import SearchBar from './SearchBar';
@@ -27,11 +27,14 @@ import { useAccentVars } from '../hooks/useAccentVars';
 import { usePhysicalKeyboard } from '../utils/platform';
 import { appMayTakeShortcut, shortcutLetter } from '../utils/escapeKey';
 import { offerAppBack } from '../utils/appBack';
+import { scrolledFromStart } from '../utils/direction';
+import { scrollRailTo } from '../utils/scrollWithin';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useTranslation } from 'react-i18next';
 import { ContentLang } from '../utils/contentLang';
+import OwnLine from './ui/OwnLine';
 
 const ASSISTANT_WIDTH_KEY = 'assistant.width';
 
@@ -105,6 +108,21 @@ export default function Layout({ children }: { children: ReactNode }) {
     // stays an overlay.
     // An exam hides the assistant, so nothing makes room for it then.
     const assistantDocked = useMediaQuery(DOCK_QUERY) && assistantOpen && !examFocus;
+    // A width dragged in a wide window is kept, but drawn no wider than the
+    // drag itself allows in THIS window (60%): a 1024px window must not lose
+    // 800px of itself to a width set at 1920.
+    // Only the drawn width is state, so a window being resized re-renders the
+    // frame only while the cap actually bites, not on every resize event.
+    const drawnFor = (stored: number) => typeof window === 'undefined'
+        ? stored
+        : Math.max(MIN_WIDTH, Math.min(stored, Math.round(window.innerWidth * 0.6)));
+    const [drawnAssistantWidth, setDrawnAssistantWidth] = useState(() => drawnFor(assistantWidth));
+    useEffect(() => {
+        const update = () => setDrawnAssistantWidth(drawnFor(assistantWidth));
+        update();
+        window.addEventListener('resize', update);
+        return () => window.removeEventListener('resize', update);
+    }, [assistantWidth]);
 
     const resizeAssistant = (px: number) => {
         setAssistantWidth(px);
@@ -115,9 +133,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     // to know a column was carved out of the right of the screen, so the width is
     // published as a CSS variable and those two offset themselves by it.
     useEffect(() => {
-        const px = assistantDocked ? `${assistantWidth}px` : '0px';
+        const px = assistantDocked ? `${drawnAssistantWidth}px` : '0px';
         document.documentElement.style.setProperty('--assistant-w', px);
-    }, [assistantDocked, assistantWidth]);
+    }, [assistantDocked, drawnAssistantWidth]);
 
     // Only name a key on a device that has keys.
     const hasKeyboard = usePhysicalKeyboard();
@@ -186,8 +204,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     // "unreachable tab" problem in a different costume.
     const tabRailRef = useRef<HTMLElement | null>(null);
     useEffect(() => {
-        const active = tabRailRef.current?.querySelector<HTMLElement>(`[data-tab="${view}"]`);
-        active?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+        // The rail alone: native scrollIntoView would also scroll the page.
+        const rail = tabRailRef.current;
+        scrollRailTo(rail?.querySelector<HTMLElement>(`[data-tab="${view}"]`), rail);
     }, [view]);
 
     // …and SAY that it scrolls. The rail hides its scrollbar (`.rail-scroll`),
@@ -200,8 +219,8 @@ export default function Layout({ children }: { children: ReactNode }) {
         const el = tabRailRef.current;
         if (!el) { setRailFade('none'); return; }
         const measure = () => {
-            const start = el.scrollLeft > 4;
-            const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+            const start = scrolledFromStart(el) > 4;
+            const end = scrolledFromStart(el) + el.clientWidth < el.scrollWidth - 4;
             setRailFade(start && end ? 'both' : start ? 'start' : end ? 'end' : 'none');
         };
         measure();
@@ -222,7 +241,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     const headerWidth = useElementWidth(headerRef);
     const rootPx = useRootFontSize();
 
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const currentProject = projects.find(p => p.id === currentProjectId);
     const { isProjectGenerating, openGenerationModal } = useAICreationContext();
     const isGenerating = currentProjectId ? isProjectGenerating(currentProjectId) : false;
@@ -373,8 +392,10 @@ export default function Layout({ children }: { children: ReactNode }) {
             if (!header || !left || !right || !searchEl || !header.clientWidth) return;
             const gapOf = (el: Element) => parseFloat(getComputedStyle(el).columnGap) || 0;
             // The title at its full length: `scrollWidth` ignores the truncation.
+            // The name is cut inside its own line (ui/OwnLine), so that line,
+            // not the h1, holds the full width.
             const natural = (kids: Element[]) => {
-                const ws = kids.map(el => (el.tagName === 'H1' ? el.scrollWidth : el.getBoundingClientRect().width)).filter(w => w > 0);
+                const ws = kids.map(el => (el.tagName === 'H1' ? (el.querySelector('[data-own-line]') ?? el).scrollWidth : el.getBoundingClientRect().width)).filter(w => w > 0);
                 return ws.reduce((s, w) => s + w, 0);
             };
             const sum = (el: HTMLElement) => {
@@ -427,7 +448,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 data-skip-link
                 href="#main-content"
                 onClick={(e) => { e.preventDefault(); mainRef.current?.focus(); }}
-                className={`sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[100] focus:rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-fg focus:shadow-lg ${FOCUS_RING}`}
+                className={`sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-[100] focus:rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-fg focus:shadow-lg ${FOCUS_RING}`}
             >
                 {t("Skip to content")}
             </a>
@@ -501,7 +522,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                         // header holds only the back arrow there.
                         view === 'settings' ? null : (
                             <h1 className="text-lg font-semibold text-slate-900 dark:text-white truncate min-w-0">
-                                {view === 'workspace' && currentProject?.name}
+                                {view === 'workspace' && currentProject?.name && <OwnLine>{currentProject.name}</OwnLine>}
                             </h1>
                         )
                     )}
@@ -576,7 +597,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                     box that clips it to nothing). Horizontal classes only, the
                     same as the real ones above. */}
                 {isGlobalView && (
-                    <div className="absolute left-0 top-0 max-w-0 overflow-hidden invisible pointer-events-none" aria-hidden="true">
+                    <div className="absolute start-0 top-0 max-w-0 overflow-hidden invisible pointer-events-none" aria-hidden="true">
                         <div ref={measureRef} className="flex w-max gap-1">
                             {globalTabs.map(tab => (
                                 <span key={tab.key} className="px-2.5 text-sm font-medium whitespace-nowrap">{tab.label}</span>
@@ -686,7 +707,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             open={assistantOpen && !examFocus}
             onClose={closeAssistant}
             docked={assistantDocked}
-            width={assistantWidth}
+            width={drawnAssistantWidth}
             onResize={resizeAssistant}
         />
         </div>

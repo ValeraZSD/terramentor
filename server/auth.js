@@ -36,6 +36,7 @@ import { SESSION_TTL_MS, createSession, endAllSessions, endSession, useSession }
 import { hostnameOf, isOwnMachineName } from './originGuard.js';
 import { operatorSetupToken } from './hosted.js';
 import { isSiteLibrary } from './siteLibrary.js';
+import { keyed } from './clientError.js';
 
 // Settings keys owned by this module. They must NEVER be exposed by the generic
 // `GET /api/settings` dump nor be writable through `PUT /api/settings/:key` —
@@ -532,7 +533,7 @@ export function recordLoginSuccess(req) {
  */
 export async function passwordThroughThrottle(req, given) {
     const wait = loginBlocked(req);
-    if (wait > 0) return { refused: { status: 429, body: { error: `Too many attempts. Try again in ${wait}s.`, retryAfter: wait } } };
+    if (wait > 0) return { refused: { status: 429, body: { ...keyed('Too many attempts. Try again in {{wait}}s.', { wait }), retryAfter: wait } } };
     recordLoginFailure(req);
     let right;
     try {
@@ -540,7 +541,7 @@ export async function passwordThroughThrottle(req, given) {
     } catch (e) {
         if (e?.code !== 'AUTH_BUSY') throw e;
         for (const key of throttleKeys(req)) refundAttempt(key);
-        return { refused: { status: 429, body: { error: 'The server is busy checking passwords. Try again in a moment.', retryAfter: 1 } } };
+        return { refused: { status: 429, body: { ...keyed('The server is busy checking passwords. Try again in a moment.'), retryAfter: 1 } } };
     }
     if (!right) return { wrong: true };
     recordLoginSuccess(req);
@@ -583,8 +584,8 @@ function isLoopbackHost(hostHeader) {
  * password? A device let in WITHOUT the password (a paired phone, the owner's
  * Tailscale account, see devices.js) is not, for the things that act on the
  * computer or decide where the app sends what it knows: the desktop's own
- * controls, updating, and the addresses in the settings (settingsSchema.js,
- * sensitivity 'network').
+ * controls, updating while a password is set (mayPressUpdates), and the
+ * addresses in the settings (settingsSchema.js, sensitivity 'network').
  */
 export function ownerPresent(req) {
     return !req.remoteAccess || hasPasswordCredential(req);
@@ -658,6 +659,17 @@ export function remoteSetupRequired(req) {
 }
 
 /**
+ * May this request press the update panel (check, download, install, the
+ * channel and the automatic check)? The owner (ownerPresent), and, while no
+ * password is set, any device that is in: the most a press does is install
+ * the newest signed release, which puts the previous one back if it does not
+ * start, and a device with no password to sign in with had no way to update.
+ */
+export function mayPressUpdates(req) {
+    return ownerPresent(req) || !isAuthEnabled();
+}
+
+/**
  * Before every /api route, the public auth routes included: may this request
  * come in without the password (devices.js)? The answer is kept on
  * `req.remoteAccess`, so every check after it stays synchronous. This
@@ -671,11 +683,23 @@ export function identifyRemoteAccess(req, res, next) {
 }
 
 let setupCode = null;
+let setupCodePrinted = { code: null, at: 0 };
+const SETUP_CODE_REPRINT_MS = 10 * 60 * 1000;
+/** The line goes to the log when the code is new, then at most every ten
+ *  minutes: a device polling its status would otherwise fill the log. */
+function printSetupLine(line) {
+    const now = Date.now();
+    // A clock set back counts as the time gone, so the line is never held back for long.
+    if (setupCodePrinted.code === setupCode && now >= setupCodePrinted.at && now - setupCodePrinted.at < SETUP_CODE_REPRINT_MS) return;
+    setupCodePrinted = { code: setupCode, at: now };
+    console.log(line);
+}
 /**
  * The one-time code for setting the first password from another machine.
  * Made on first need, kept in memory (a restart makes a new one), and printed
- * to the log each time it is made or asked for, because the log is the channel
- * only the person running the server can read (`docker compose logs`).
+ * to the log when it is made and again while it is asked for, because the log
+ * is the channel only the person running the server can read
+ * (`docker compose logs`).
  */
 export function announceSetupCode() {
     // A hosted copy given a setup token by its operator (server/hosted.js)
@@ -684,14 +708,14 @@ export function announceSetupCode() {
     const token = operatorSetupToken();
     if (token) {
         setupCode = token.toUpperCase();
-        console.log('[security] No password is set. Open the app and enter the setup token you were given to set one.');
+        printSetupLine('[security] No password is set. Open the app and enter the setup token you were given to set one.');
         return null;
     }
     if (!setupCode) {
         const raw = crypto.randomBytes(6).toString('hex').toUpperCase();
         setupCode = `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8)}`;
     }
-    console.log(`[security] No password is set, so this app answers only its own machine. To set one from another device, open the app there and enter this setup code: ${setupCode}`);
+    printSetupLine(`[security] No password is set, so this app answers only its own machine. To set one from another device, open the app there and enter this setup code: ${setupCode}`);
     return setupCode;
 }
 export function checkSetupCode(code) {
@@ -715,11 +739,11 @@ export function requireAuth(req, res, next) {
     // A site library has no password of its own: the note is the only way in.
     if (isSiteLibrary()) {
         if (siteNoteHolder(req)) return next();
-        return res.status(401).json({ error: 'Sign in again', authRequired: true, site: true });
+        return res.status(401).json({ ...keyed('Sign in again'), authRequired: true, site: true });
     }
     if (!isAuthEnabled()) {
         if (!remoteSetupRequired(req)) return next();
-        return res.status(401).json({ error: 'Set a password to use this app from another device', authRequired: true, setupRequired: true });
+        return res.status(401).json({ ...keyed('Set a password to use this app from another device'), authRequired: true, setupRequired: true });
     }
     if (isRequestAuthenticated(req)) {
         // A session in use stays signed in: its cookie goes back with a fresh
@@ -727,5 +751,5 @@ export function requireAuth(req, res, next) {
         renewSessionCookie(req, res);
         return next();
     }
-    return res.status(401).json({ error: 'Authentication required', authRequired: true });
+    return res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
 }

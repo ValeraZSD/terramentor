@@ -37,6 +37,7 @@
 import { sanitizeUrl } from './urlSafety.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
 import { userSearchWords } from './projectFields.js';
+import { KeyedError } from './clientError.js';
 
 export const VALID_NODE_STATUSES = ['not_started', 'in_progress', 'completed', 'skipped'];
 
@@ -143,10 +144,11 @@ export const READ_RESOURCE_FIELDS = ['title', 'url', 'type', 'completed', 'uuid'
  * "Stage 1" back into a topic and started teaching it. `learning_language` is
  * derived when a course is created (server/learningLanguage.js), never typed.
  * `search_words` are the learner's own (server/searchWords.js); a model's are
- * not exported, the importing app's model writes its own.
+ * not exported, the importing app's model writes its own. A topic's
+ * `generated_by` names the model that wrote it, as a question's and a card's do.
  */
 export const ROUND_TRIP_PROJECT_FIELDS = ['teaches', 'learning_language', 'search_words'];
-export const ROUND_TRIP_NODE_FIELDS = ['role'];
+export const ROUND_TRIP_NODE_FIELDS = ['role', 'generated_by'];
 
 /** `nodes.role`, as server/nodeRole.js names it (that module opens the database, so it is not imported here). */
 const NODE_ROLES = ['topic', 'pagination'];
@@ -159,8 +161,8 @@ export function isValidUuid(value) {
 }
 
 /** Structural failure: nothing importable past this point. */
-export class ImportError extends Error {
-    constructor(message) { super(message); this.name = 'ImportError'; }
+export class ImportError extends KeyedError {
+    constructor(key, params) { super(key, params); this.name = 'ImportError'; }
 }
 
 /**
@@ -399,6 +401,8 @@ export function normalizeImportTree(nodes, deps = {}) {
                 is_note: isNote,
                 uuid,
                 role,
+                // The model the file says wrote the topic, kept as its claim.
+                generated_by: declaredModel(node.generated_by, at, warnings) || undefined,
                 resources: normalizeResources(node.resources, at, warnings),
                 questions: normalizeImportQuestions(node.questions, at, warnings, deps, questionBudget, isNote),
                 flashcards: normalizeImportFlashcards(node.flashcards, at, warnings, cardBudget, isNote),
@@ -586,7 +590,11 @@ function normalizeCardMedia(raw, where, warnings) {
                 continue;
             }
             const kind = typeof m.kind === 'string' && CARD_MEDIA_KINDS.includes(m.kind) ? m.kind : null;
-            clean.push({ name, ...(kind ? { kind } : {}), ...(typeof m.alt === 'string' && m.alt ? { alt: m.alt.slice(0, 500) } : {}) });
+            // `at`: the card line a clip belongs to, so it is drawn beside that
+            // line (CardFace). Kept whole or not at all: a cut line matches no
+            // line, and the clip would only fall back to the row under the card.
+            const at = typeof m.at === 'string' && m.at.trim() && m.at.length <= LIMITS.cardSide ? m.at : null;
+            clean.push({ name, ...(kind ? { kind } : {}), ...(typeof m.alt === 'string' && m.alt ? { alt: m.alt.slice(0, 500) } : {}), ...(at ? { at } : {}) });
         }
         if (clean.length) { out[side] = clean; any = true; }
     }

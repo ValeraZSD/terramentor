@@ -47,8 +47,8 @@ has to be writable by that uid.
 
 ## From source
 
-Node.js **24** or **25** (the releases are built on 24; the flashcard scheduler, `ts-fsrs`,
-needs 24, and `better-sqlite3` supports nothing newer than 25 yet):
+Node.js **24.7** or a later **24** or **25** release (the releases are built and CI tests on 24; the
+flashcard scheduler, `ts-fsrs`, needs 24, and `better-sqlite3` supports nothing newer than 25 yet):
 
 ```bash
 git clone https://github.com/ValeraZSD/terramentor.git
@@ -84,7 +84,7 @@ Settings → Devices & security → *Other devices*. Step by step in [REMOTE_ACC
 
 ## Interface language
 
-The interface is available in twelve languages (Settings → General → *Interface language*).
+The interface is available in fourteen languages (Settings → General → *Interface language*).
 English aside, each began as a machine translation; see [I18N.md](I18N.md) to correct one or add
 yours.
 

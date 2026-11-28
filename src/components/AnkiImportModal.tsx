@@ -201,6 +201,9 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
         try {
             // A 404: the course was already deleted elsewhere, which is what Undo asked for.
             await api.deleteProject(result.projectId).catch((err: any) => { if (err?.status !== 404) throw err; });
+            // Undo removes the import for good, its media and review history
+            // with it, rather than leaving it in Recently deleted.
+            await api.purgeDeleted('projects', result.projectId).catch((err: any) => { if (err?.status !== 404) throw err; });
             await loadProjects({ silent: true });
             addToast('success', t("Import undone — every card it added has been removed."));
             close();
@@ -326,7 +329,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                     <div className="flex items-center gap-1">
                                         <IconButton onClick={() => setSample(i => (i - 1 + samples.length) % samples.length)} label={t("Previous example")} icon={<ChevronLeft size={16} />} />
                                         <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400 select-none">
-                                            {shown + 1} / {samples.length}
+                                            <span dir="ltr">{shown + 1} / {samples.length}</span>
                                         </span>
                                         <IconButton onClick={() => setSample(i => (i + 1) % samples.length)} label={t("Next example")} icon={<ChevronRight size={16} />} />
                                     </div>
@@ -463,7 +466,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                             <><ImageIcon size={12} aria-hidden="true" />{num((stats.mediaImages ?? 0))}</>
                                         )}
                                         {(stats.mediaSounds ?? 0) > 0 && (
-                                            <><Volume2 size={12} aria-hidden="true" className="ml-1.5" />{num((stats.mediaSounds ?? 0))}</>
+                                            <><Volume2 size={12} aria-hidden="true" className="ms-1.5" />{num((stats.mediaSounds ?? 0))}</>
                                         )}
                                     </span>
                                     {' '}
