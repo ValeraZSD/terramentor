@@ -234,9 +234,10 @@ function ConversationList({ conversations, currentId, disabled, onOpen, onDelete
     const room = useElementHeight(scrollerRef);
     const rootPx = useRootFontSize();
     const pinField = room === 0 || room >= PIN_FIELD_REM * rootPx;
-    // Nothing to search yet: no field.
+    // Nothing to search yet: no field. Still inside rootRef: the list mounts
+    // empty while the conversations load, and the height hook measures once.
     if (conversations.length === 0) {
-        return <p className="px-3 text-sm text-slate-500 dark:text-slate-400">{t("No conversations yet.")}</p>;
+        return <div ref={rootRef}><p className="px-3 text-sm text-slate-500 dark:text-slate-400">{t("No conversations yet.")}</p></div>;
     }
     const q = search.query.trim();
     // Waiting for the answer to these words. The last answer stays while a

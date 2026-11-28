@@ -471,6 +471,11 @@ console.log('\n7. the drawer');
         !/search\.error|Could not search the conversations/.test(drawer) && /search\.failed[\s\S]{0,900}search\.retry/.test(drawer));
     ok('before the first answer the unfiltered list fades out and the panel says it is searching',
         /const first = pending && !results;/.test(drawer) && /first \? 'opacity-0/.test(drawer) && /\{first && \([\s\S]{0,300}t\("Searching…"\)/.test(drawer));
+    // The height hook measures once, on mount, and the list mounts empty while
+    // the conversations load: an empty state outside rootRef left the room at
+    // 0 for good, so the field stayed pinned on a short panel.
+    ok('the empty list is drawn inside rootRef, so the scroller is measured when it mounts',
+        /conversations\.length === 0\) \{\s*return <div ref=\{rootRef\}>/.test(drawer));
     ok('a pending jump is spent once the conversation is drawn, found or not',
         /jumpToRef\.current = null;\s*const el = box\.querySelector/.test(drawer));
 }
