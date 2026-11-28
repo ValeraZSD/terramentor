@@ -6,6 +6,7 @@ import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { clientExtension } from './clientExtension';
+import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortCourseRow, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { LessonWrite, LookBackOffer, ProjectUpdate, RetentionForecast } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
@@ -60,7 +61,13 @@ function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
     return fetch(url, { ...init, headers });
 }
 
-async function request<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+/** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
+ *  screen is shown once the reads it started have come back). */
+function request<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+    return trackRead(sendRequest<T>(url, options), options?.method, `${BASE}${url}`);
+}
+
+async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -663,6 +670,7 @@ async function* streamChatSse(
         let msg = `Chat request failed (HTTP ${response.status})`;
         let data: any = null;
         try { data = await response.json(); msg = serverText(data) ?? msg; } catch { /* non-JSON */ }
+        if (response.status === 401 && data?.authRequired) authRequired(data);
         // `data` rides along: a 409 for attached files names which (`missing`).
         throw Object.assign(new Error(msg), { data, status: response.status });
     }
@@ -1033,8 +1041,10 @@ export const api = {
     // as an account that is not the computer's ('other-account').
     // `exposed`: no password, and the server is set up to be reachable from
     // other machines (HOST beyond loopback, a listed public name); the app
-    // shows a banner until a password is set.
-    getAuthStatus: () => request<{ enabled: boolean; authenticated: boolean; setupRequired?: boolean; tailscale?: AuthTailscaleHint; exposed?: boolean; [field: string]: unknown }>('/auth/status', { timeout: 4000 }),
+    // shows a banner until a password is set. `elsewhere`: no password, and
+    // this is a device let in without one; setting the first one here takes
+    // the setup code, like the lock screen.
+    getAuthStatus: () => request<{ enabled: boolean; authenticated: boolean; setupRequired?: boolean; tailscale?: AuthTailscaleHint; exposed?: boolean; elsewhere?: boolean; [field: string]: unknown }>('/auth/status', { timeout: 4000 }),
     // Spend the one-time code from a QR shown in Settings (server/devices.js).
     claimPairing: (code: string) => request<{ ok: boolean }>('/auth/pair', { method: 'POST', body: JSON.stringify({ code }) }),
     getDevices: () => request<{ devices: ConnectedDevice[]; tailscale: { login: string | null; on: boolean; served: boolean } }>('/devices'),
@@ -1448,7 +1458,7 @@ export const api = {
      */
     streamAssistant: async function* (
         message: string,
-        { conversationId, context, attachments = [] }: {
+        { conversationId, context, attachments = [], picked = false }: {
             conversationId: number | null;
             context: {
                 view?: string; projectId?: number | null; nodeId?: number | null; feedItemId?: number | null;
@@ -1457,12 +1467,14 @@ export const api = {
             };
             /** Ids of files already uploaded from the composer (`uploadAttachment`). */
             attachments?: number[];
+            /** The message is an answer pressed under the assistant's question, not typed. */
+            picked?: boolean;
         },
         handlers: ChatStreamHandlers,
     ) {
         yield* streamChatSse(
             `${SSE_BASE}/ai/assistant/stream`,
-            { message, conversationId, context, attachments, timeZone: clientTimeZone() },
+            { message, conversationId, context, attachments, timeZone: clientTimeZone(), ...(picked ? { picked: true } : {}) },
             handlers,
         );
     },

@@ -44,8 +44,8 @@
  * This is the only module that opens the file. `tools/secrets-gates.mjs`
  * holds that, and that no credential is written into the library again.
  */
-import { constants as fsConstants, closeSync, copyFileSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync, chmodSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync, chmodSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { dataPaths } from './paths.js';
 import { KeyedError } from './clientError.js';
@@ -115,15 +115,37 @@ export function copyCredentialsTo(to) {
 export function replaceCredentialsFrom(from) {
     if (lstatSync(from).isSymbolicLink()) throw new Error(`${from} is a link, not a backup file`);
     const to = writtenPath(secretsFile());
-    const incoming = `${to}.restoring`;
-    // A link or a file at that name (one a killed restore left) is removed,
-    // not written through: the new file is made fresh. A folder there stops
-    // the restore.
-    rmSync(incoming, { force: true });
-    copyFileSync(from, incoming, fsConstants.COPYFILE_EXCL);
-    chmodSync(incoming, 0o600);
-    renameSync(incoming, to);
+    const bytes = readFileSync(from);
+    // Written like the app's own writes (`write` below): a new file, owner-only
+    // from the start, flushed, then renamed over. It carries a write's
+    // temporary name, so one a killed restore leaves is swept like theirs.
+    const incoming = `${to}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    const fd = openSync(incoming, 'wx', 0o600);
+    try {
+        writeFileSync(fd, bytes);
+        fsyncSync(fd);
+    } finally {
+        closeSync(fd);
+    }
+    try {
+        renameOver(incoming, to);
+    } catch (e) {
+        try { unlinkSync(incoming); } catch { /* best effort */ }
+        throw e;
+    }
+    settleRename(to);
     cache = null;
+}
+
+/**
+ * After a rename over the credentials file: owner-only, and the folder's entry flushed.
+ * @param {string} path
+ */
+function settleRename(path) {
+    if (process.platform === 'win32') return;
+    try { chmodSync(path, 0o600); } catch { /* the file was created 0600 already */ }
+    // The rename is durable only once the folder's entry is.
+    try { const dfd = openSync(dirname(path), 'r'); try { fsyncSync(dfd); } finally { closeSync(dfd); } } catch { /* not every filesystem allows it */ }
 }
 
 /** @type {Loaded | null} */
@@ -291,12 +313,20 @@ export function newSecretRef() {
 const tmpPattern = (path) => new RegExp(`^${basename(path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.\\d+\\.[0-9a-f]{8}\\.tmp$`);
 
 /**
- * Where a write lands: the file itself, or the target of a link to it.
+ * Where a write lands: the file itself, or the target of a link to it, also
+ * when that target does not exist yet (the write then creates it there, and
+ * the link is never replaced).
  * @param {string} path
  */
 function writtenPath(path) {
-    try { if (lstatSync(path).isSymbolicLink()) return realpathSync(path); } catch { /* absent: written here */ }
-    return path;
+    let at = path;
+    for (let hops = 0; hops < 32; hops++) {
+        let link;
+        try { link = lstatSync(at).isSymbolicLink(); } catch { return at; /* absent: written here */ }
+        if (!link) return hops === 0 ? at : realpathSync(at);
+        at = resolve(dirname(at), readlinkSync(at));
+    }
+    throw new Error(`${path}: too many links`);
 }
 
 /**
@@ -333,11 +363,7 @@ function write(current, secrets) {
         try { unlinkSync(tmp); } catch { /* best effort */ }
         throw e;
     }
-    if (process.platform !== 'win32') {
-        try { chmodSync(path, 0o600); } catch { /* the file was created 0600 already */ }
-        // The rename is durable only once the folder's entry is.
-        try { const dfd = openSync(dirname(path), 'r'); try { fsyncSync(dfd); } finally { closeSync(dfd); } } catch { /* not every filesystem allows it */ }
-    }
+    settleRename(path);
     cache = { path: current.path, mtimeMs: st.mtimeMs, size: st.size, secrets, unreadable: false };
 }
 
