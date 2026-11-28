@@ -768,5 +768,44 @@ section('welcome: the "another hosted provider" card does not claim an OpenRoute
     globalThis.__api = undefined;
 }
 
+// ---------------------------------------------------------------------------
+section('welcome: an OpenRouter address saved with no key says the key is missing');
+{
+    // OpenRouter answers its address without a key, so the status after the
+    // save is available but keyless: ready on neither card.
+    let status = {
+        enabled: true, available: true, provider: 'openai', baseUrl: 'https://api.anthropic.com/v1',
+        hasApiKey: false, model: '',
+    };
+    globalThis.__api = {
+        getAIStatus: async () => status,
+        getModels: async () => ({ success: true, models: [] }),
+        setSetting: async (k, v) => { if (k === 'ai_openai_base_url') status = { ...status, baseUrl: v }; },
+        setAIKey: async () => { status = { ...status, hasApiKey: true }; },
+    };
+    await mounted('ConnectModel', () => h(ConnectModel, { onStatus() { } }), async (el) => {
+        await flush();
+        await flush();
+        const way = (v) => el.querySelector(`input[name="welcome_model_way"][value="${v}"]`);
+        if (!way('key')) { check('the three ways are found', false); return; }
+        check('control: a keyless library opens on the key card', way('key').checked);
+        const openrouter = buttonNamed(el, /^OpenRouter$/);
+        const save = buttonNamed(el, /^Save and connect$/);
+        if (!openrouter || !save) { check('the preset and save button are found', false); return; }
+        await press(openrouter);
+        await press(save);
+        await flush();
+        const alert = el.querySelector('[role="alert"]');
+        check('a save with no key says the key is missing', /Paste the key first/.test(alert?.textContent ?? ''), alert?.textContent ?? '(no alert)');
+        check('…and stays beside the key field', way('key').checked && !!el.querySelector('input[type="password"]'));
+        await setInput(el.querySelector('input[type="password"]'), 'sk-or-test');
+        await press(buttonNamed(el, /^Save and connect$/));
+        await flush();
+        check('control: with the key typed it moves to the OpenRouter card', way('openrouter').checked && /Connected to OpenRouter/.test(el.textContent),
+            ['openrouter', 'key', 'local'].filter((v) => way(v).checked).join(','));
+    });
+    globalThis.__api = undefined;
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
