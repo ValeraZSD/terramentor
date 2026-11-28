@@ -894,7 +894,14 @@ section('Add card, mounted: what is asked, and when Add is offered');
     // marked as asked, and their Add card never offered.
     check('the drawer looks topics up 20 at a time', /pending\.slice\(at, at \+ 20\)/.test(drawer) && /api\.resolveNodeLabels\(batch\)/.test(drawer)
         && /slice\(0, 20\)/.test(readFileSync(join(repoRoot, 'server/today.js'), 'utf8')));
-    const md = readFileSync(join(repoRoot, 'src/components/Markdown.tsx'), 'utf8');
+    // A foot function that held the labels would be rebuilt on every resolved
+    // name, and the memoised Markdown above it would redraw each settled card.
+    check('a turn keeps one Add card foot for the drawer\'s life; a resolved name reaches it by context',
+        /const compareFoots = useRef\(new Map/.test(drawer) && !/compareFoots = useMemo/.test(drawer)
+        && /foot = card => <CompareFoot card=\{card\} turnKey=\{turnKey\} \/>;/.test(drawer)
+        && /function CompareFoot[\s\S]*?labels=\{useContext\(CompareLabels\)\}/.test(drawer)
+        && /<CompareLabels\.Provider key=\{j\} value=\{labels\}>/.test(drawer));
+    const md =readFileSync(join(repoRoot, 'src/components/Markdown.tsx'), 'utf8');
     check('"Generating comparison…" names the card in the interface language', /const PendingVisual[\s\S]*?const label = t\(english\);/.test(md)
         && /"Comparison":\s*"Vergleich"/.test(readFileSync(join(repoRoot, 'src/locales/de.json'), 'utf8')));
     check('…lower-cased mid-sentence only in an English interface, never by comparing a translation with the English word',
