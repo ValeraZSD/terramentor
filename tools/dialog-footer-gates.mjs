@@ -18,7 +18,13 @@
 //   2. the frame is sized in vh alone — a `role="dialog"` element capped with
 //      `max-h-[NNvh]`/`h-[NNvh]`: on a phone `vh` ignores the address bar, so
 //      the bottom of the dialog (its footer) sits under it. DIALOG_SHELL carries
-//      the vh-then-dvh pair (`.modal-shell`).
+//      the vh-then-dvh pair (`.modal-shell`);
+//   3. a quiet button in the footer does something — a `variant="quiet"`
+//      button has no edge at rest, so beside an outlined or filled one it reads
+//      as a caption, not a button (the mastery check's "Mark done without the
+//      check" did). In a footer (DialogFooter, Modal's `footer`, a dialog's
+//      pinned `shrink-0` row) quiet is for a way out only: its label is one of
+//      WAYS_OUT. A label the gate cannot read (a variable) is not judged.
 //
 // jsdom has no layout, so this reads structure; the pixels were measured in
 // Edge for the PR. The gate proves itself on every run: each rule is fed a
@@ -51,6 +57,28 @@ const ALLOWED = [
       why: 'drawn only when the live camera is off, as the dialog\'s whole body: one sentence and this button, which never overflows' },
     { file: 'src/components/atlas/AtlasSettingsModal.tsx', tag: 'isDefaultAtlasSettings(settings)',
       why: "Reset to defaults ends the settings list it resets, like a Settings page's; Render is in its own row above" },
+];
+
+/** The labels a quiet footer button may carry: each only leaves, or stops what runs. */
+const WAYS_OUT = new Set(['Cancel', 'Close', 'Not now', 'Later', 'Set up later', 'Back', 'Done', 'Dismiss', 'Stop', 'Study More']);
+
+/**
+ * Quiet footer buttons that do something, left for a change of their own, with
+ * the reason. Matched like ALLOWED. Each is a follow-up, never a habit.
+ */
+const QUIET_ALLOWED = [
+    { file: 'src/components/MasteryGateModal.tsx', tag: 'variant="quiet" onClick={onSkip}>',
+      why: 'a failed result\'s footer holds up to four buttons; outlining two of them wraps it onto two rows, so it needs a cut first' },
+    { file: 'src/components/MasteryGateModal.tsx', tag: 'variant="quiet" onClick={onMarkAnyway}>',
+      why: 'the same four-button footer of a failed result' },
+    { file: 'src/components/MasteryGateModal.tsx', tag: 'onClick={onSkip} disabled={submitting}',
+      why: 'the question footer holds up to four buttons beside Previous and Next; it needs a cut first' },
+    { file: 'src/components/MasteryGateModal.tsx', tag: 'onClick={onMarkAnyway} disabled={submitting}',
+      why: 'the same four-button question footer' },
+    { file: 'src/components/PlacementModal.tsx', tag: 'onClick={finish}',
+      why: 'Finish now sits beside an outlined skip and a primary Next; three buttons, a change of its own' },
+    { file: 'src/components/atlas/AtlasSettingsModal.tsx', tag: "onClick={() => setMode('settings')}",
+      why: 'the way back to the settings, carried by its icon, beside Render again and Download; three buttons, a change of its own' },
 ];
 
 const nameOf = (el) => {
@@ -195,7 +223,66 @@ function checkSource(text, rel) {
             detail: `\`${vh[0].trim()}\` ignores a phone's address bar, which then covers the dialog's foot — use DIALOG_SHELL or \`modal-shell\` (vh, then dvh)`,
         });
     }
+    for (const b of footerButtons(program, textOf)) {
+        const quiet = attr(b, 'variant');
+        if (!quiet?.value || !isStringish(quiet.value) || stringText(quiet.value) !== 'quiet') continue;
+        const labels = [...(b.children ?? []).map(c => textOf(c)).join(' ')
+            .matchAll(/\b(?:t|tr|k)\(\s*(["'`])((?:(?!\1).)*)\1/g)].map(m => m[2]);
+        const doing = labels.filter(l => !WAYS_OUT.has(l));
+        if (!labels.length || !doing.length) continue;
+        if (QUIET_ALLOWED.some(a => a.file === rel && textOf(b.openingElement).includes(a.tag))) continue;
+        findings.push({
+            file: rel, line: lineOf(b), rule: 'a quiet button in the footer does something',
+            detail: `"${doing.join('" / "')}" is quiet (no edge at rest), so it reads as a caption beside the footer's other buttons — drop the variant for an outlined button at the same size, or cut it; quiet is for ${[...WAYS_OUT].slice(0, 4).join(', ')}…`,
+        });
+    }
     return findings;
+}
+
+/** The buttons a footer draws: through wrappers, fragments, both arms of a conditional and a call's JSX arguments. */
+function buttonsIn(node, out = []) {
+    if (!node) return out;
+    if (node.type === 'JSXExpressionContainer') return buttonsIn(jsxExpressionOf(node), out);
+    if (node.type === 'ParenthesizedExpression') return buttonsIn(node.expression, out);
+    if (node.type === 'LogicalExpression') return buttonsIn(node.right, out);
+    if (node.type === 'ConditionalExpression') { buttonsIn(node.consequent, out); return buttonsIn(node.alternate, out); }
+    if (node.type === 'CallExpression') { for (const a of node.arguments) buttonsIn(a, out); return out; }
+    if (node.type === 'JSXFragment') { for (const c of node.children ?? []) buttonsIn(c, out); return out; }
+    if (node.type === 'JSXElement') {
+        const name = nameOf(node);
+        if (name === 'Button' || name === 'ButtonLink') { out.push(node); return out; }
+        // Another component is read in its own file.
+        if (/^[A-Z]/.test(name) && name !== 'DialogFooter') return out;
+        for (const c of node.children ?? []) buttonsIn(c, out);
+    }
+    return out;
+}
+
+/** Every footer in a file: DialogFooter, <footer>, Modal's `footer` prop, a dialog frame's pinned `shrink-0` row. */
+function footerButtons(program, textOf) {
+    const out = [];
+    const visit = (n, frame) => {
+        if (n.type === 'JSXElement') {
+            const name = nameOf(n);
+            const cls = classText(n, textOf);
+            const role = attr(n, 'role');
+            const isFrame = (role && isStringish(role.value) && stringText(role.value) === 'dialog') || /\bDIALOG_SHELL\b/.test(cls);
+            if (name === 'DialogFooter' || name === 'footer' || (frame && /(?:^|\s)(?:flex-)?shrink-0\b/.test(cls) && !/\bDIALOG_BODY\b/.test(cls))) {
+                buttonsIn(n, out);
+                return;
+            }
+            if (name === 'Modal') {
+                const f = attr(n, 'footer');
+                if (f?.value) buttonsIn(f.value, out);
+            }
+            for (const c of n.children ?? []) visit(c, isFrame);
+            return;
+        }
+        // `{phase && <div className="shrink-0">…}` is still the frame's own row.
+        for (const c of childrenOf(n)) visit(c, frame);
+    };
+    visit(program, false);
+    return out;
 }
 
 // --- The gate proves itself first.
@@ -221,6 +308,17 @@ const FIXTURES = [
         rule: 'the last row is in the scroll',
         bad: `<div role="dialog" className={DIALOG_SHELL}><div className={DIALOG_BODY}><p>long</p><div className="flex shrink-0 gap-2"><Button>Save</Button></div></div></div>`,
         good: `<div role="dialog" className={DIALOG_SHELL}><div className={DIALOG_BODY}><p>long</p></div><div className="shrink-0 border-t flex gap-2"><Button>Save</Button></div></div>`,
+    },
+    {
+        rule: 'a quiet button in the footer does something',
+        bad: `<div role="dialog" className={DIALOG_SHELL}><div className={DIALOG_BODY}><p>x</p></div><DialogFooter>{ok ? <Button variant="quiet" className="me-auto" onClick={m}>{t("Mark done without the check")}</Button> : null}<Button variant="primary">{t("Try again")}</Button></DialogFooter></div>`,
+        good: `<div role="dialog" className={DIALOG_SHELL}><div className={DIALOG_BODY}><p>x</p></div><DialogFooter><Button variant="quiet" onClick={c}>{t("Cancel")}</Button><Button className="me-auto" onClick={m}>{t("Mark done without the check")}</Button><Button variant="primary">{t("Try again")}</Button></DialogFooter></div>`,
+    },
+    {
+        // Modal's footer prop and a frame's pinned row are footers too.
+        rule: 'a quiet button in the footer does something',
+        bad: `<div role="dialog" className="modal-shell flex flex-col">{a && <div className="flex-shrink-0 border-t"><div className="flex"><Button variant="quiet">{t("Remove schedule")}</Button></div></div>}</div>`,
+        good: `<Modal isOpen title="x" onClose={c} footer={<><Button variant="quiet">{t("Not now")}</Button><Button variant="danger">{t("Remove schedule")}</Button></>}><p>x</p><Button variant="quiet" aria-expanded={o}>{t("Show more")}</Button><p>y</p></Modal>`,
     },
     {
         rule: 'the frame is sized in vh alone',
