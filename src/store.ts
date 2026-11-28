@@ -1349,7 +1349,10 @@ export const useStore = create<AppState>((set, get) => ({
      */
     recheckAuth: async () => {
         try {
-            const { enabled, authenticated, setupRequired, tailscale, exposed, elsewhere, ...extra } = await api.getAuthStatus();
+            const status = await api.getAuthStatus();
+            const { enabled, authenticated, setupRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            // As in loadAuth: a client extension may take a signed-out page elsewhere.
+            if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
             const before = get();
             const wasLocked = before.authEnabled && !before.authenticated;
             if (before.authEnabled === enabled && before.authenticated === authenticated

@@ -670,6 +670,7 @@ async function* streamChatSse(
         let msg = `Chat request failed (HTTP ${response.status})`;
         let data: any = null;
         try { data = await response.json(); msg = serverText(data) ?? msg; } catch { /* non-JSON */ }
+        if (response.status === 401 && data?.authRequired) authRequired(data);
         // `data` rides along: a 409 for attached files names which (`missing`).
         throw Object.assign(new Error(msg), { data, status: response.status });
     }
