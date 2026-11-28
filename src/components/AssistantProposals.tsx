@@ -307,7 +307,7 @@ export function CompareCardAdd({ card, labels, turnKey }: { card: CompareCardPro
     const resolved = labels[card.nodeId];
     // `topic: 4:17` names the course too: a node of another course is no card.
     const label = (resolved?.kind === 'topic' || resolved?.kind === 'stage') && resolved.projectId === card.projectId ? resolved : null;
-    const key = `${turnKey}:compare:${card.nodeId}:${card.front}\u0000${card.back}`;
+    const key = `${turnKey}:compare:${card.nodeId}:${card.front}\u0000${card.back}:note:${card.extra ?? ''}`;
     const asked = [{ nodeId: card.nodeId, front: card.front, back: card.back }];
     if (card.reverse) asked.push({ nodeId: card.nodeId, ...card.reverse });
     // One request per direction: in one, the checker would read each

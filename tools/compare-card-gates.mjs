@@ -507,6 +507,9 @@ section('a translation is checked both ways before it is offered as a card');
         && compareCheck([ok, { verdict: 'disputed' }], true, say)?.reason === 'R:null');
     check('the remembered checks are kept per number of ways asked, so a pair that becomes a translation is asked again',
         /export function CompareCardAdd[\s\S]*?useChecks\(`\$\{key\}:check:\$\{asked\.length\}`/.test(proposals));
+    // Two pairs in one answer with the same sides and different notes are two
+    // cards: adding one must not show the other as added.
+    check('Add card remembers its outcome per note too', /export function CompareCardAdd[\s\S]*?const key = `[^`]*\$\{card\.back\}:note:\$\{card\.extra \?\? ''\}`;/.test(proposals));
     check('…and Add card passes translated ones',/export function CompareCardAdd[\s\S]*?compareCheck\([^;]*?t\("asked the other way round, \{\{reason\}\}"[^;]*?t\("the translation could not be checked"/.test(proposals));
 }
 
@@ -912,9 +915,11 @@ section('Add card, mounted: what is asked, and when Add is offered');
         && /foot = card => <CompareFoot card=\{card\} turnKey=\{turnKey\} \/>;/.test(drawer)
         && /function CompareFoot[\s\S]*?labels=\{useContext\(CompareLabels\)\}/.test(drawer)
         && /<CompareLabels\.Provider key=\{j\} value=\{labels\}>/.test(drawer));
-    const md =readFileSync(join(repoRoot, 'src/components/Markdown.tsx'), 'utf8');
+    const md = readFileSync(join(repoRoot, 'src/components/Markdown.tsx'), 'utf8');
+    // Any German word will do: the locale is a machine pass a person may correct.
+    const deComparison = JSON.parse(readFileSync(join(repoRoot, 'src/locales/de.json'), 'utf8')).Comparison;
     check('"Generating comparison…" names the card in the interface language', /const PendingVisual[\s\S]*?const label = t\(english\);/.test(md)
-        && /"Comparison":\s*"Vergleich"/.test(readFileSync(join(repoRoot, 'src/locales/de.json'), 'utf8')));
+        && typeof deComparison === 'string' && deComparison.trim() !== '' && deComparison !== 'Comparison');
     check('…lower-cased mid-sentence only in an English interface, never by comparing a translation with the English word',
         /startsWith\('en'\) \? label\.toLowerCase\(\) : label/.test(md) && !/label === english/.test(md));
 }
