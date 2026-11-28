@@ -85,9 +85,11 @@ export default function NewProjectModal({ isOpen, draft, courseLink = null, onCl
     // Every way of closing it unasked (✕, Escape, a tap outside, the system's
     // Back on the first step) asks first when there is work to lose. An import
     // that finished and Create with AI are not discards: they close directly.
+    // The same ask before a button that leaves for another page (the connect
+    // buttons: Settings, OpenRouter's sign-in).
+    const mayLeave = async () => !holdsWork.current || await confirmDiscard(t("What you typed and the material you added will not be kept."));
     const leave = async () => {
-        if (holdsWork.current && !(await confirmDiscard(t("What you typed and the material you added will not be kept.")))) return;
-        cancel();
+        if (await mayLeave()) cancel();
     };
     // The first step, two tiles, takes the height it needs; the form and the
     // run that replaces it in place share the fixed box.
@@ -103,7 +105,7 @@ export default function NewProjectModal({ isOpen, draft, courseLink = null, onCl
         // Import a course, Lessons…), so the title says it too.
         <Modal isOpen={isOpen} onClose={leave} title={t("New course")} maxWidth={COURSE_DIALOG_SIZE.maxWidth}
             className={choosing ? '' : COURSE_DIALOG_SIZE.className} fill onBack={back ?? undefined}>
-            <NewProjectForm draft={draft} courseLink={courseLink} onClose={onClose} onCancel={cancel} release={release} holdsWork={holdsWork} onChoosing={setChoosing} onBack={onBack} />
+            <NewProjectForm draft={draft} courseLink={courseLink} onClose={onClose} onCancel={cancel} mayLeave={mayLeave} release={release} holdsWork={holdsWork} onChoosing={setChoosing} onBack={onBack} />
         </Modal>
     );
 }
@@ -138,7 +140,7 @@ function Choice({ icon, title, line, onClick }: { icon: ReactNode; title: string
     );
 }
 
-function NewProjectForm({ draft, courseLink, onClose, onCancel, release, holdsWork, onChoosing, onBack }: {
+function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, release, holdsWork, onChoosing, onBack }: {
     draft: CreationInput | null;
     courseLink: string | null;
     /** Whether the first step (create or import) is showing. */
@@ -149,6 +151,8 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, release, holdsWo
     onClose: () => void;
     /** Closes and lets the staged files go. */
     onCancel: () => void;
+    /** True when nothing would be lost, or the learner agreed to lose it. */
+    mayLeave: () => Promise<boolean>;
     release: MutableRefObject<(() => void) | null>;
     /** Written on every render: does a close have work to lose? */
     holdsWork: MutableRefObject<boolean>;
@@ -634,7 +638,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, release, holdsWo
                                             {t("Connect one, or have a chatbot you already use write the course and import it here.")}
                                         </p>
                                         <div className="mt-3">
-                                            <ConnectAIActions returnTo={window.location.pathname} onLeave={onCancel} onChatbot={() => go('external')} />
+                                            <ConnectAIActions returnTo={window.location.pathname} confirmLeave={mayLeave} onLeave={onCancel} onChatbot={() => go('external')} />
                                         </div>
                                     </div>
                                 </div>

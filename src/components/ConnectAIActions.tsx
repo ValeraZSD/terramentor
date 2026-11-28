@@ -16,21 +16,29 @@ import { useTranslation } from 'react-i18next';
  *
  * `onChatbot` adds the way that needs no model at all, a course another chatbot
  * writes, as a third button of the same group (the New course form).
+ *
+ * Both connect buttons leave the page they are on (Settings, or OpenRouter's
+ * own page). `confirmLeave` is asked first by a surface holding work it would
+ * lose (a form with typed text): answered false, the press does nothing.
  */
-export default function ConnectAIActions({ returnTo, onLeave, onChatbot }: {
+export default function ConnectAIActions({ returnTo, onLeave, onChatbot, confirmLeave }: {
     /** Where OpenRouter's sign-in comes back to. */
     returnTo: string;
     onLeave?: () => void;
     onChatbot?: () => void;
+    confirmLeave?: () => Promise<boolean>;
 }) {
     const { t } = useTranslation();
     const navigate = useAppNavigate();
     const [connecting, setConnecting] = useState(false);
 
-    const settings = () => { onLeave?.(); navigate('/settings#ai'); };
+    const toSettings = () => { onLeave?.(); navigate('/settings#ai'); };
+    const settings = async () => { if (!confirmLeave || await confirmLeave()) toSettings(); };
     const connect = async () => {
+        if (confirmLeave && !(await confirmLeave())) return;
         setConnecting(true);
-        try { await connectOpenRouter(returnTo); } catch { setConnecting(false); settings(); }
+        // Already agreed to leave: a start that failed goes to Settings without asking again.
+        try { await connectOpenRouter(returnTo); } catch { setConnecting(false); toSettings(); }
     };
 
     // One row when the buttons fit the group's own width, else one even stack:
@@ -73,7 +81,7 @@ export default function ConnectAIActions({ returnTo, onLeave, onChatbot }: {
             >
                 {t("Connect OpenRouter")}
             </Button>
-            <Button variant={alternative} block={stacked} onClick={settings}>
+            <Button variant={alternative} block={stacked} onClick={() => void settings()}>
                 {t("Other ways")}
             </Button>
             {onChatbot && (

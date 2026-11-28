@@ -405,9 +405,9 @@ const bundle = (await esbuild.build({
             import { createElement as h, act } from 'react';
             import { createRoot } from 'react-dom/client';
             import { MemoryRouter } from 'react-router-dom';
-            const mountModal = (el, draft) => {
+            const mountModal = (el, draft, onClose = () => {}) => {
                 const r = createRoot(el);
-                act(() => r.render(h(MemoryRouter, null, h(NewProjectModal, { isOpen: true, draft, onClose: () => {} }))));
+                act(() => r.render(h(MemoryRouter, null, h(NewProjectModal, { isOpen: true, draft, onClose }))));
                 return r;
             };
             const mountProjects = (el) => {
@@ -453,9 +453,11 @@ const reads = [];      // { body, answer(r) }
 const discarded = [];  // staged ids let go
 const sent = [];       // creation bodies
 let aiStatus = null;   // set by a case: /api/ai/status answers it, else never
+const openRouterStarts = []; // OpenRouter sign-ins begun (the page would leave for it)
 w.fetch = (url, init = {}) => {
     const u = String(url);
     const method = (init.method || 'GET').toUpperCase();
+    if (/\/api\/ai\/openrouter\/start(\?|$)/.test(u)) { openRouterStarts.push(u); return new Promise(() => { }); }
     if (/\/api\/ai\/status(\?|$)/.test(u) && aiStatus) return Promise.resolve(json(aiStatus));
     if (/\/api\/projects(\?|$)/.test(u)) return Promise.resolve(json(library));
     if (/\/api\/short-courses(\?|$)/.test(u) && method === 'GET') return Promise.resolve(json({ courses: shortRows }));
@@ -547,6 +549,45 @@ try {
     await press('Back');
     ok('…the chatbot one opens the chatbot path, and its ← comes back to the form', onBrief && !!nameField() && !!noticeTitle(), all().textContent.slice(0, 200));
     act(() => r.unmount());
+
+    // The two connect buttons leave the form for another page, so with
+    // something typed they ask first, as ✕ and Escape do.
+    let closes = 0, asked = 0, answer = false;
+    const realConfirm = useStore.getState().showConfirm;
+    useStore.setState({ showConfirm: async () => { asked++; return answer; } });
+    await act(async () => { r = mountModal(el, null, () => { closes++; }); });
+    await settle();
+    const begin = buttons().find(b => b.textContent.includes('Create a course'));
+    if (begin) await click(begin);
+    const inNotice = (re) => { const n = noticeTitle()?.parentElement?.parentElement; return named(re).find(b => n?.contains(b)); };
+    await fill(nameField(), 'Dutch greetings');
+    const other = inNotice(/^Other ways$/);
+    if (other) await click(other);
+    const kept = { asked, closes, name: nameField()?.value };
+    const openRouter = inNotice(/^Connect OpenRouter$/);
+    if (openRouter) await click(openRouter);
+    const keptAgain = { asked, closes, starts: openRouterStarts.length, name: nameField()?.value };
+    ok('with something typed, "Other ways" asks before it leaves, and "Keep editing" keeps the form open with the text',
+        !!other && kept.asked === 1 && kept.closes === 0 && kept.name === 'Dutch greetings', kept);
+    ok('…and so does "Connect OpenRouter": kept, no sign-in begins',
+        !!openRouter && keptAgain.asked === 2 && keptAgain.closes === 0 && keptAgain.starts === 0 && keptAgain.name === 'Dutch greetings', keptAgain);
+    answer = true;
+    const otherAgain = inNotice(/^Other ways$/);
+    if (otherAgain) await click(otherAgain);
+    const connectAgain = inNotice(/^Connect OpenRouter$/);
+    if (connectAgain) await click(connectAgain);
+    ok('…while "Discard" lets it go, to Settings or to the OpenRouter sign-in', asked === 4 && closes === 1 && openRouterStarts.length === 1, { asked, closes, starts: openRouterStarts.length });
+    act(() => r.unmount());
+    // An empty form has nothing to lose: it leaves without asking.
+    await act(async () => { r = mountModal(el, null, () => { closes++; }); });
+    await settle();
+    const beginEmpty = buttons().find(b => b.textContent.includes('Create a course'));
+    if (beginEmpty) await click(beginEmpty);
+    const otherEmpty = inNotice(/^Other ways$/);
+    if (otherEmpty) await click(otherEmpty);
+    ok('…and an empty form leaves without asking', !!otherEmpty && asked === 4 && closes === 2, { asked, closes });
+    act(() => r.unmount());
+    useStore.setState({ showConfirm: realConfirm });
     aiStatus = null;
 
     await act(async () => { r = mountModal(el, null); });
