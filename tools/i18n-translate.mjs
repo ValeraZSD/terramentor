@@ -28,6 +28,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pluralCategories } from './lib/i18nKeys.mjs';
+import { serialiseLike } from './lib/localeJson.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const localesDir = resolve(here, '..', 'src', 'locales');
@@ -93,6 +94,11 @@ const ADDRESS = {
     uk: "Address the reader as 'ви' (lowercase, not capitalised), never 'ти'.",
     ja: "Use polite です/ます throughout, never the plain form.",
     zh: "Use 你 rather than 您, and drop the pronoun where Chinese UI convention would.",
+    // Arabic marks the reader's gender on every second-person verb and on the
+    // imperative, so the rule is about forms, not a pronoun: written without
+    // diacritics, the suffix ـك and a verbal noun read the same for anyone.
+    ar: "Write Modern Standard Arabic without diacritics. Buttons and menu items are verbal nouns (حفظ، إلغاء، متابعة), never an imperative (احفظ / احفظي). In sentences avoid second-person present-tense verbs and imperatives: use يمكنك + a verbal noun, يرجى + a verbal noun, a passive (تم الحفظ) or a noun. Use Arabic punctuation (، ؛ ؟) and Western digits; never add Unicode direction marks.",
+    tr: "Address the reader politely with 'siz' (-(n)ız/-(n)iz, imperative -(y)ın/-(y)in), never 'sen'. Buttons use the short form Turkish software uses (Kaydet, İptal, Sil). Never put a suffix after a {{placeholder}}: reword so the placeholder needs none ('Kurs: {{name}}').",
 };
 
 /** The form of address ADDRESS rules out, so --register can find the drift. */
@@ -106,6 +112,10 @@ const WRONG_REGISTER = {
     pl: /\b(Pan|Pani|Państwa|Państwo)\b/,
     ru: /(?<!\p{L})(ты|твой|твоя|твои|тебе|тебя|Вы|Вас|Вам|Ваш)(?!\p{L})/u,
     uk: /(?<!\p{L})(ти|твій|твоя|твої|тобі|тебе|Ви|Вас|Вам|Ваш)(?!\p{L})/u,
+    // A feminine imperative or second-person verb (ـي / ـين on a verb the app
+    // uses) is the gendered form the table rules out.
+    ar: /(?<!\p{L})(اختاري|احفظي|افتحي|اضغطي|انقري|أدخلي|تستطيعين|تريدين|ستجدين|أنتِ)(?!\p{L})/u,
+    tr: /(?<!\p{L})(sen|senin|sana|seni)(?!\p{L})/iu,
 };
 
 const SYSTEM = (lang, code) => `You translate the user interface of a study app (flashcards, lessons, schedules, a curriculum "project", an AI tutor) from English into ${lang}.
@@ -162,7 +172,8 @@ async function callModel(lang, code, items) {
 for (const code of codes) {
     const lang = LANGUAGE_NAMES[code] || code;
     const file = join(localesDir, `${code}.json`);
-    const current = existsSync(file) && !flags.has('--redo') ? JSON.parse(readFileSync(file, 'utf8')) : {};
+    const raw = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    const current = raw && !flags.has('--redo') ? JSON.parse(raw) : {};
     // A key the source no longer uses (an English string was reworded) is dropped
     // on the way in, so this run never writes it back and the gate stays green.
     const allowed = new Set(wanted(code).map((it) => it.key));
@@ -194,8 +205,7 @@ for (const code of codes) {
             if (v.trim() === it.english.trim()) { unchanged++; continue; }
             current[it.key] = v.trim();
         }
-        const sorted = Object.fromEntries(Object.keys(current).sort((a, b) => a.localeCompare(b, 'en')).map((k) => [k, current[k]]));
-        writeFileSync(file, `${JSON.stringify(sorted, null, 2)}\n`);
+        writeFileSync(file, serialiseLike(current, raw));
         process.stdout.write(`  ${Math.min(i + BATCH, todo.length)}/${todo.length}\r`);
     }
     console.log(`\n${code}: ${Object.keys(current).length} entries now; ${rejected} rejected (placeholder or empty), ${unchanged} left in English`);

@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useTranslation } from 'react-i18next';
 import { ShieldAlert } from 'lucide-react';
 import { Button } from './ui/Button';
@@ -19,7 +19,7 @@ import { useStore } from '../store';
  */
 export default function ExposedBanner() {
     const { t } = useTranslation();
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const exposed = useStore(s => s.authExposed);
     if (!exposed) return null;
     return (
@@ -32,7 +32,7 @@ export default function ExposedBanner() {
                 <p className="min-w-0 flex-1 basis-56">
                     {t("Other devices on your network can reach this app, and it has no password.")}
                 </p>
-                <Button size="sm" variant="primary" className="ml-auto" onClick={() => navigate('/settings#devices')}>
+                <Button size="sm" variant="primary" className="ms-auto" onClick={() => navigate('/settings#devices')}>
                     {t("Set a password")}
                 </Button>
             </div>

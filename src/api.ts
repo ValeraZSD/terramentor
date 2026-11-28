@@ -1,13 +1,15 @@
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
-import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenItem } from './utils/itemReports';
+import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
 import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
+import { serverText } from './utils/serverText';
+import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortCourseRow, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { LessonWrite, LookBackOffer, ProjectUpdate, RetentionForecast } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatAttachment, AttachmentRefusal, AiAction, Quiz, QuizAttempt, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, LearningInsights, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, ProjectQuiz, SearchResults, SearchSuggestion, GhostResult, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, CourseUpdatePreview, CourseUpdateSummary } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, LearningInsights, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary } from './types';
 
 const BASE = '/api';
 
@@ -33,7 +35,7 @@ async function siteRequest<T>(path: string, method: 'GET' | 'POST' = 'GET'): Pro
     const res = await fetch(path, { method, headers: { Accept: 'application/json' }, credentials: 'same-origin' });
     const body = await res.json().catch(() => ({}));
     if (res.status === 401 && body?.site) goToSiteSignIn();
-    if (!res.ok) throw new Error(body?.error || `Error ${res.status}`);
+    if (!res.ok) throw new Error(serverText(body) || `Error ${res.status}`);
     return body as T;
 }
 
@@ -80,7 +82,13 @@ function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
     return fetch(url, { ...init, headers });
 }
 
-async function request<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+/** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
+ *  screen is shown once the reads it started have come back). */
+function request<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+    return trackRead(sendRequest<T>(url, options), options?.method, `${BASE}${url}`);
+}
+
+async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -103,9 +111,7 @@ async function request<T>(url: string, options?: RequestInit & { timeout?: numbe
 
             try {
                 errorData = await res.json();
-                if (errorData.error) {
-                    errorMessage = errorData.error;
-                }
+                errorMessage = serverText(errorData) ?? errorMessage;
             } catch {
                 // Response body is not JSON — fall back to the HTTP status
             }
@@ -404,6 +410,9 @@ export interface LiveTreeNode {
     depth: number;
 }
 
+/** What decided a new course's size (server/courseShape.js). */
+export type ShapeBy = 'bounds' | 'model' | 'fallback';
+
 export interface AIProjectProgress {
     phase: string;
     message: string;
@@ -489,6 +498,15 @@ export interface AIProjectProgress {
     track?: CreationTrack;
     /** 1-based place in line while the run waits for a model slot. */
     queuePosition?: number;
+    /** On `sized`: what the course became (server/courseShape.js). */
+    shape?: 'short' | 'phased';
+    /** On `sized`: what judged it; 'bounds' = the material's length alone. */
+    by?: ShapeBy;
+    /** On `topics_written`: a short course's topics, written in one call. */
+    topics?: Array<{ title: string; description: string }>;
+    /** On `topics_written`: the short course's answer was unusable, and the
+     *  run goes on in phases. */
+    failed?: boolean;
 }
 
 /**
@@ -617,7 +635,7 @@ async function courseUpdateUpload<T>(step: 'inspect' | 'commit', file: File, fie
     const res = await apiFetch(`${BASE}/course-updates/${step}`, { method: 'POST', body: form });
     if (!res.ok) {
         let msg = `Update failed: ${res.status}`;
-        try { const d = await res.json(); if (d.error) msg = d.error; } catch { /* non-JSON */ }
+        try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
         throw Object.assign(new Error(msg), { status: res.status });
     }
     return res.json();
@@ -672,7 +690,7 @@ async function* streamChatSse(
     if (!response.ok) {
         let msg = `Chat request failed (HTTP ${response.status})`;
         let data: any = null;
-        try { data = await response.json(); if (data?.error) msg = data.error; } catch { /* non-JSON */ }
+        try { data = await response.json(); msg = serverText(data) ?? msg; } catch { /* non-JSON */ }
         // `data` rides along: a 409 for attached files names which (`missing`).
         throw Object.assign(new Error(msg), { data, status: response.status });
     }
@@ -726,7 +744,7 @@ async function* streamChatSse(
                     // frame, whose list is the STORED one (below) — measured in
                     // the stored text, not in the streamed text still on screen.
                     if (Array.isArray(json.actions) && !json.done && !json.cancelled) onActions?.(json.actions as AiAction[]);
-                    if (json.error) throw new Error(json.error);
+                    if (json.error) throw new Error(serverText(json) ?? String(json.error));
                     if (json.done || json.cancelled) {
                         // On cancel the server already persisted the partial
                         // turn (with reasoning) — same finalize path as done.
@@ -786,13 +804,11 @@ async function* streamCreationSse(path: string, payload: unknown, signal?: Abort
         if (!response.ok) {
             let errorMessage = `API error: ${response.status} ${response.statusText}`;
             try {
+                // The server's own sentence, in the interface language; an
+                // English "Server error:" glued in front would not be.
                 const errorData = await response.json();
-                if (errorData.error) {
-                    errorMessage = errorData.error;
-                }
-                if (response.status === 500) errorMessage = `Server error: ${errorMessage}`;
-                else if (response.status === 400) errorMessage = `Request error: ${errorMessage}`;
-                else if (response.status === 503) errorMessage = `Service unavailable. Is Ollama running?`;
+                errorMessage = serverText(errorData)
+                    ?? (response.status === 503 ? 'Service unavailable. Is Ollama running?' : errorMessage);
             } catch {
                 errorMessage = `Server returned ${response.status}: ${response.statusText}`;
             }
@@ -943,6 +959,11 @@ export const api = {
             finishedAt: number | null;
             queuePosition: number | null;
             track: CreationTrack | null;
+            /** Once judged: short (one level of topics) or in phases. */
+            shape?: 'short' | 'phased' | null;
+            shapeBy?: ShapeBy | null;
+            /** How many topics a short course's write made. */
+            topicsWritten?: number | null;
         }>;
     }>('/ai/creation-status'),
     getProject: (id: number) => request<Project>(`/projects/${id}`),
@@ -950,6 +971,12 @@ export const api = {
     updateProject: (id: number, updates: ProjectUpdate) => request<Project>(`/projects/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
     deleteProject: (id: number) => request<{ success: boolean }>(`/projects/${id}`, { method: 'DELETE' }),
     reorderProjects: (projectIds: number[]) => request<Project[]>('/projects/reorder', { method: 'PUT', body: JSON.stringify({ projectIds }) }),
+
+    // Recently deleted: a delete keeps the row until the learner empties the list.
+    listDeleted: () => request<{ items: DeletedItem[] }>('/deleted'),
+    restoreDeleted: (table: DeletedItem['table'], id: number) => request<{ restored: number }>(`/deleted/${table}/${id}/restore`, { method: 'POST' }),
+    emptyDeleted: (upTo: string) => request<{ removed: number }>(`/deleted?upTo=${encodeURIComponent(upTo)}`, { method: 'DELETE' }),
+    purgeDeleted: (table: DeletedItem['table'], id: number) => request<{ removed: boolean }>(`/deleted/${table}/${id}`, { method: 'DELETE' }),
 
     // Nodes
     getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`),
@@ -1034,8 +1061,10 @@ export const api = {
     // as an account that is not the computer's ('other-account').
     // `exposed`: no password, and the server is set up to be reachable from
     // other machines (HOST beyond loopback, a listed public name); the app
-    // shows a banner until a password is set.
-    getAuthStatus: () => request<{ enabled: boolean; authenticated: boolean; setupRequired?: boolean; tailscale?: AuthTailscaleHint; exposed?: boolean; site?: boolean }>('/auth/status', { timeout: 4000 }),
+    // shows a banner until a password is set. `elsewhere`: no password, and
+    // this is a device let in without one; setting the first one here takes
+    // the setup code, like the lock screen.
+    getAuthStatus: () => request<{ enabled: boolean; authenticated: boolean; setupRequired?: boolean; tailscale?: AuthTailscaleHint; exposed?: boolean; site?: boolean; elsewhere?: boolean }>('/auth/status', { timeout: 4000 }),
     // Spend the one-time code from a QR shown in Settings (server/devices.js).
     claimPairing: (code: string) => request<{ ok: boolean }>('/auth/pair', { method: 'POST', body: JSON.stringify({ code }) }),
     getDevices: () => request<{ devices: ConnectedDevice[]; tailscale: { login: string | null; on: boolean; served: boolean } }>('/devices'),
@@ -1100,7 +1129,7 @@ export const api = {
         const res = await apiFetch(`${BASE}/export/${projectId}/bundle?${bundleParams(options)}`);
         if (!res.ok) {
             let msg = `Export failed: ${res.status}`;
-            try { const d = await res.json(); if (d.error) msg = d.error; } catch { /* binary */ }
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* binary */ }
             throw new Error(msg);
         }
         return { blob: await res.blob(), filename: filenameFrom(res, `project-${projectId}.studyvault`) };
@@ -1117,7 +1146,7 @@ export const api = {
         const res = await apiFetch(`${BASE}/export/${projectId}/anki`);
         if (!res.ok) {
             let msg = `Export failed: ${res.status}`;
-            try { const d = await res.json(); if (d.error) msg = d.error; } catch { /* binary */ }
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* binary */ }
             throw new Error(msg);
         }
         let stats: AnkiExportStats | null = null;
@@ -1131,7 +1160,7 @@ export const api = {
         const res = await apiFetch(`${BASE}/import/bundle`, { method: 'POST', body: form });
         if (!res.ok) {
             let msg = `Import failed: ${res.status}`;
-            try { const d = await res.json(); if (d.error) msg = d.error; } catch { /* non-JSON */ }
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
             throw new Error(msg);
         }
         return res.json();
@@ -1187,9 +1216,6 @@ export const api = {
 
     getProjectFlashcards: (projectId: number) =>
         request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards`),
-
-    getProjectQuizzes: (projectId: number) =>
-        request<ProjectQuiz[]>(`/projects/${projectId}/quizzes`),
 
     getDueFlashcards: (projectId: number) =>
         request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards/due`),
@@ -1291,7 +1317,7 @@ export const api = {
                             throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
                         }
                         if (json.error) {
-                            throw Object.assign(new Error(json.error), { rawResponse: json.rawResponse ?? null });
+                            throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
                         }
                         if (json.done) return { stats: json.stats, insights: json.insights };
                     } catch (e) {
@@ -1406,7 +1432,7 @@ export const api = {
 
         if (!response.ok) {
             const error = await response.json();
-            throw new Error(error.error || 'Failed to pull model');
+            throw new Error(serverText(error) || 'Failed to pull model');
         }
 
         const body = response.body;
@@ -1490,14 +1516,14 @@ export const api = {
                 const body: any = xhr.response;
                 if (xhr.status >= 200 && xhr.status < 300 && body?.attachments?.[0]) {
                     const first = body.attachments[0];
-                    return resolve(first.ok ? { ...first, modelSees: body.modelSees ?? null } : first);
+                    return resolve(first.ok ? { ...first, modelSees: body.modelSees ?? null } : { ...first, error: serverText(first) ?? first.error });
                 }
                 if (xhr.status === 401 && body?.authRequired) authRequired(body);
                 // A refused body (too big, too many) is an answer about the file.
                 if (xhr.status === 413 || (xhr.status === 400 && body?.reason)) {
-                    return resolve({ ok: false, name, reason: body?.reason || 'too_large', error: body?.error || 'Upload refused' });
+                    return resolve({ ok: false, name, reason: body?.reason || 'too_large', error: serverText(body) || 'Upload refused' });
                 }
-                reject(Object.assign(new Error(body?.error || `Upload failed (HTTP ${xhr.status})`), { status: xhr.status }));
+                reject(Object.assign(new Error(serverText(body) || `Upload failed (HTTP ${xhr.status})`), { status: xhr.status }));
             };
             xhr.onerror = () => reject(new Error('The upload could not reach the app.'));
             xhr.onabort = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
@@ -1571,7 +1597,7 @@ export const api = {
             let raw: string | null = null;
             try {
                 const errData: any = await response.json();
-                if (errData?.error) message = errData.error;
+                message = serverText(errData) ?? message;
                 raw = errData?.rawResponse ?? errData?.raw_response ?? null;
             } catch { /* body wasn't JSON — keep the status-based message */ }
             throw Object.assign(new Error(message), { rawResponse: raw });
@@ -1606,7 +1632,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(json.error), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
             }
             if (json.done) return { id: json.id, questions: json.questions };
             return undefined;
@@ -1647,19 +1673,9 @@ export const api = {
      * attempt can say which were asked. A bank is worked through, never
      * sat in one go.
      */
-    drawQuiz: (quizId: number, size?: number) =>
-        request<{ size: number; bankSize: number; questions: DrawnQuestion[] }>(
-            `/ai/quizzes/${quizId}/draw${size ? `?size=${size}` : ''}`),
-
     /** The questions a mastery check asks — drawn server-side from every quiz row the node owns. */
     drawMasteryCheck: (nodeId: number) =>
         request<{ size: number; bankSize: number; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
-
-    submitQuizAttempt: (quizId: number, answers: Record<number, string>, score: number, total: number, ghostResults?: GhostResult[], asked?: AskedQuestion[], attemptId?: string, review?: SittingReviewItem[]) =>
-        request<QuizAttempt>(`/ai/quizzes/${quizId}/attempt`, {
-            method: 'POST',
-            body: JSON.stringify({ answers, score, total, ghostResults, asked, attemptId, review })
-        }),
 
     deleteQuiz: (quizId: number) => request<{ success: boolean }>(`/ai/quizzes/${quizId}`, { method: 'DELETE' }),
 
@@ -1742,7 +1758,8 @@ export const api = {
         if (scope.nodeId) q.set('nodeId', String(scope.nodeId));
         if (scope.projectId) q.set('projectId', String(scope.projectId));
         if (scope.refs?.length) q.set('refs', scope.refs.join(','));
-        return request<{ reports: ItemReport[] }>(`/item-reports?${q}`);
+        // `written`: which of the refs a model wrote (only when refs were asked).
+        return request<{ reports: ItemReport[]; written?: Record<string, WrittenBy> }>(`/item-reports?${q}`);
     },
 
     /** One report by its number, undone or not: what the assistant's prepared undo takes back. */
@@ -1835,7 +1852,7 @@ export const api = {
             body: JSON.stringify({ kind, spec, context }),
         });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data?.error || `caption request failed (${response.status})`);
+        if (!response.ok) throw new Error(serverText(data) || `caption request failed (${response.status})`);
         return { title: String(data?.title || ''), caption: String(data?.caption || '') };
     },
 
@@ -1887,7 +1904,7 @@ export const api = {
         // failure reason behind the stale original render error.
         if (!response.ok) {
             let msg = `Visual repair failed (HTTP ${response.status})`;
-            try { const d: any = await response.json(); if (d?.error) msg = d.error; } catch { /* non-JSON */ }
+            try { const d: any = await response.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
             throw new Error(msg);
         }
 
@@ -1925,7 +1942,7 @@ export const api = {
                             });
                         }
                         if (json.cancelled) throw Object.assign(new Error('the rebuild was cancelled.'), { cancelled: true });
-                        if (json.error) throw new Error(json.error);
+                        if (json.error) throw new Error(serverText(json) ?? String(json.error));
                         if (json.done) { fixed = json.code || ''; return { code: fixed, redrawn: !!json.redrawn }; }
                     } catch (e) {
                         if (e instanceof SyntaxError) continue;
@@ -1969,7 +1986,7 @@ export const api = {
             let msg = `widget build request failed (${response.status})`;
             try {
                 const j = await response.json();
-                if (j?.error) msg = j.error;
+                msg = serverText(j) ?? msg;
             } catch { /* non-JSON error body */ }
             throw new Error(msg);
         }
@@ -2006,7 +2023,7 @@ export const api = {
                         if (json.cancelled) {
                             throw Object.assign(new Error('the widget build was cancelled.'), { cancelled: true });
                         }
-                        if (json.error) throw new Error(json.error);
+                        if (json.error) throw new Error(serverText(json) ?? String(json.error));
                         if (json.miss) {
                             return {
                                 html: '', cached: false,
@@ -2052,7 +2069,7 @@ export const api = {
             let msg = `visual authoring request failed (${response.status})`;
             try {
                 const j = await response.json();
-                if (j?.error) msg = j.error;
+                msg = serverText(j) ?? msg;
             } catch { /* non-JSON error body */ }
             throw new Error(msg);
         }
@@ -2090,7 +2107,7 @@ export const api = {
                         if (json.cancelled) {
                             throw Object.assign(new Error('the drawing was cancelled.'), { cancelled: true });
                         }
-                        if (json.error) throw new Error(json.error);
+                        if (json.error) throw new Error(serverText(json) ?? String(json.error));
                         if (json.miss) {
                             return {
                                 spec: '', cached: false,
@@ -2193,7 +2210,7 @@ export const api = {
                             throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
                         }
                         if (json.error) {
-                            throw Object.assign(new Error(json.error), { rawResponse: json.rawResponse ?? null });
+                            throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
                         }
                         if (json.done) return { count: json.count, ids: json.ids };
                     } catch (e) {
@@ -2251,16 +2268,16 @@ export const api = {
     // multipart Content-Type/boundary, so this bypasses the JSON `request` helper.
     uploadDocumentFiles: async (
         files: File[],
-        opts: { projectId?: number; nodeId?: number }
+        opts: { projectId?: number; nodeId?: number; signal?: AbortSignal }
     ): Promise<{ documents: UploadedDocument[] }> => {
         const form = new FormData();
         files.forEach(f => form.append('files', f));
         if (opts.projectId) form.append('projectId', String(opts.projectId));
         if (opts.nodeId) form.append('nodeId', String(opts.nodeId));
-        const res = await apiFetch(`${BASE}/documents/upload`, { method: 'POST', body: form });
+        const res = await apiFetch(`${BASE}/documents/upload`, { method: 'POST', body: form, signal: opts.signal });
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
-            try { const d = await res.json(); if (d.error) msg = d.error; } catch { /* non-JSON */ }
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
             throw new Error(msg);
         }
         return res.json();
@@ -2274,7 +2291,7 @@ export const api = {
         const res = await apiFetch(`${BASE}/documents/staged`, { method: 'POST', body: form });
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
-            try { const d = await res.json(); if (d.error) msg = d.error; } catch { /* non-JSON */ }
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
             throw new Error(msg);
         }
         return res.json();
@@ -2297,18 +2314,6 @@ export const api = {
      *  video can take a while, so the wait is longer than a plain call's. */
     readShortSource: (body: { url?: string; transcript?: string; title?: string }, signal?: AbortSignal) =>
         request<ShortRead>('/short-courses/read', { method: 'POST', body: JSON.stringify(body), signal, timeout: 120_000 }),
-
-    readShortFile: async (file: File, signal?: AbortSignal): Promise<ShortRead> => {
-        const form = new FormData();
-        form.append('file', file);
-        const res = await apiFetch(`${BASE}/short-courses/read-file`, { method: 'POST', body: form, signal });
-        if (!res.ok) {
-            let msg = `Upload failed: ${res.status}`;
-            try { const d = await res.json(); if (d.error) msg = d.error; } catch { /* non-JSON */ }
-            throw new Error(msg);
-        }
-        return res.json();
-    },
 
     discardShortSource: (stagedId: string) =>
         request<{ ok: boolean }>(`/short-courses/read/${encodeURIComponent(stagedId)}`, { method: 'DELETE' }),
@@ -2358,6 +2363,9 @@ export const api = {
     /** The pause sent as the page goes away: `keepalive` lets it outlive the page. */
     pauseMockOnLeave: (id: number) =>
         request<{ sitting: MockSitting }>(`/mock-sittings/${id}/pause`, { method: 'POST', keepalive: true }),
+    /** Take `seconds` spent away (a call, the screen put away) off a running clock. */
+    mockAway: (id: number, seconds: number) =>
+        request<{ sitting: MockSitting }>(`/mock-sittings/${id}/away`, { method: 'POST', body: JSON.stringify({ seconds }) }),
     markMockPart: (id: number, partId: number, points: number | null) =>
         request<MockDetail>(`/mock-sittings/${id}/scores`, { method: 'PUT', body: JSON.stringify({ partId, points }) }),
     /**
@@ -2617,7 +2625,7 @@ export const api = {
         const res = await apiFetch(`${BASE}/paper/${feedItemId}/grade`, { method: 'POST', body: form });
         if (!res.ok) {
             let msg = `Grading failed: ${res.status}`;
-            try { const d = await res.json(); if (d.error) msg = d.error; } catch { /* non-JSON */ }
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
             throw new Error(msg);
         }
         const graded = await res.json();
@@ -2669,7 +2677,7 @@ export const api = {
                 let body: any = null;
                 try { body = JSON.parse(xhr.responseText); } catch { /* handled below */ }
                 if (xhr.status >= 200 && xhr.status < 300 && body) resolve(body as AnkiPreview);
-                else reject(new Error(body?.error || `Import failed (${xhr.status})`));
+                else reject(new Error(serverText(body) || `Import failed (${xhr.status})`));
             };
             xhr.onerror = () => reject(new Error('The upload failed before it reached the server.'));
             xhr.send(form);
@@ -2752,7 +2760,7 @@ export const api = {
         const contentType = response.headers.get('content-type') || '';
         if (!contentType.includes('text/event-stream')) {
             const json = await response.json();
-            if (json.error) throw new Error(json.error);
+            if (json.error) throw new Error(serverText(json) ?? String(json.error));
             return json.probe as PlacementProbe;
         }
 
@@ -2774,7 +2782,7 @@ export const api = {
                     try { json = JSON.parse(line.slice(6)); } catch { continue; }
                     if (typeof json.written === 'number') onProgress?.(json.written, json.total ?? 0);
                     if (json.cancelled) throw Object.assign(new Error('Placement was cancelled.'), { cancelled: true });
-                    if (json.error) throw new Error(json.error);
+                    if (json.error) throw new Error(serverText(json) ?? String(json.error));
                     if (json.done) return json as PlacementProbe;
                 }
             }

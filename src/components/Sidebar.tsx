@@ -7,7 +7,7 @@ import {
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useStore } from '../store';
-import { getVisibleNodes, todayStr, isLeafNode, isReadyToProve } from '../utils/tree';
+import { getVisibleNodes, todayStr, isLeafNode, isOneLevelCourse, isReadyToProve } from '../utils/tree';
 import { hexToRgba } from '../utils/color';
 import {
     FlatItem, flattenVisible, removeDescendants, getProjection, getDropPosition, illegalParent,
@@ -20,6 +20,8 @@ import { useDragA11y, useDragKeyboard, nodeTitle, keyBelongsToDrag } from '../ho
 import { endDropFlash, flashAfterDrop } from '../utils/dropFlash';
 import { moveChangesPlace } from '../utils/dragOrder';
 import { useCanHover } from '../utils/platform';
+import { fromInlineStart, inlineArrow, inlineDelta } from '../utils/direction';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { ChevronRight, ChevronDown, Circle, Clock, CheckCircle, FileText, ChevronsUpDown, GripVertical, FolderOpen, AlertTriangle, MinusCircle, CornerDownRight, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import HeadStartMark from './HeadStartMark';
@@ -29,6 +31,8 @@ import { IconButton } from './ui/Button';
 interface SidebarRowProps {
     item: FlatItem;
     projectColor: string;
+    /** The course has no phases (`isOneLevelCourse`): its top rows are topics. */
+    oneLevel: boolean;
     isActive: boolean;
     /** Non-null only for the row being dragged: the live projected nesting depth. */
     projectedDepth: number | null;
@@ -38,7 +42,7 @@ interface SidebarRowProps {
     dropParentTitle?: string | null;
 }
 
-function SidebarRow({ item, projectColor, isActive, projectedDepth, isDropParent, dropParentTitle }: SidebarRowProps) {
+function SidebarRow({ item, projectColor, oneLevel, isActive, projectedDepth, isDropParent, dropParentTitle }: SidebarRowProps) {
     const { t } = useTranslation();
     const { node, depth } = item;
     const expanded = useStore(s => s.expanded);
@@ -86,7 +90,9 @@ function SidebarRow({ item, projectColor, isActive, projectedDepth, isDropParent
     const hasChildren = node.children.length > 0;
     const isLeaf = isLeafNode(node);
     const isSelected = selectedNodeId === node.id;
-    const isRoot = shownDepth === 0;
+    // A top row is a phase, drawn with the course badge, tint and percentage,
+    // unless the course has no phases: then it is a topic like any other.
+    const isRoot = shownDepth === 0 && !oneLevel;
     const isNote = !!node.is_note;
 
     const today = todayStr();
@@ -164,13 +170,16 @@ function SidebarRow({ item, projectColor, isActive, projectedDepth, isDropParent
                 // a button. The title below is the control.
                 onClick={() => selectNode(node.id)}
                 {...rowDrag}
-                className={`flex items-center gap-1 px-2 py-1.5 rounded-lg mx-1 group ${canHover ? '' : 'select-none [-webkit-touch-callout:none]'} ${flash?.className ?? ''} ${isRoot ? 'font-medium' : ''} ${held
+                // `relative`: the drag handle is `sr-only` (absolute) until
+                // focused; placed against this row it stays inside the list's
+                // scroller, never at the page's foot.
+                className={`relative flex items-center gap-1 px-2 py-1.5 rounded-lg mx-1 group ${canHover ? '' : 'select-none [-webkit-touch-callout:none]'} ${flash?.className ?? ''} ${isRoot ? 'font-medium' : ''} ${held
                     ? 'drag-ring bg-accent/10'
                     : `cursor-pointer transition-colors ${isDropParent ? 'drop-target -outline-offset-2 bg-accent/10' : ''} ${isSelected && !isRoot && !isDropParent ? 'bg-accent/20' : ''} ${!isRoot && !isSelected && !isDropParent ? 'hover:bg-slate-100 dark:hover:bg-slate-800' : ''
                     } ${showOverdue && !isSelected && !isDropParent ? 'bg-red-50/50 dark:bg-red-900/5' : ''}`}`}
                 style={{
                     // Capped (`--row-tree-reserve`), so a deep row keeps its title.
-                    paddingLeft: `calc(min(${shownDepth} * var(--row-indent-tree), max(0px, 100% - var(--row-tree-reserve))) + 0.5rem)`,
+                    paddingInlineStart: `calc(min(${shownDepth} * var(--row-indent-tree), max(0px, 100% - var(--row-tree-reserve))) + 0.5rem)`,
                     ...rootBg,
                     ...flash?.style,
                 }}
@@ -212,15 +221,15 @@ function SidebarRow({ item, projectColor, isActive, projectedDepth, isDropParent
                     onClick={(e) => { e.stopPropagation(); selectNode(node.id); }}
                     data-row-title
                     aria-current={isSelected ? 'true' : undefined}
-                    className={`flex min-w-0 flex-1 items-center gap-1 px-1 text-left rounded ${FOCUS_RING}`}
+                    className={`flex min-w-0 flex-1 items-center gap-1 px-1 text-start rounded ${FOCUS_RING}`}
                 >
-                    <span data-larger-wraps className={`truncate text-sm ${isSelected || held ? 'font-medium' : ''} ${held ? 'text-accent-fg' : isRoot ? 'text-slate-900 dark:text-white' : showOverdue ? 'text-red-700 dark:text-red-100' : 'text-slate-700 dark:text-slate-300'
+                    <span data-larger-wraps dir="auto" className={`truncate text-sm ${isSelected || held ? 'font-medium' : ''} ${held ? 'text-accent-fg' : isRoot ? 'text-slate-900 dark:text-white' : showOverdue ? 'text-red-700 dark:text-red-100' : 'text-slate-700 dark:text-slate-300'
                         }`}>
                         {node.title}
                     </span>
 
                     {showOverdue && isRoot && (
-                        <span className="w-2 h-2 rounded-full bg-red-500 shrink-0 ml-1" title={t("Overdue")} />
+                        <span className="w-2 h-2 rounded-full bg-red-500 shrink-0 ms-1" title={t("Overdue")} />
                     )}
                 </button>
                 {/* What a row with rows under it has done, at the row's end, the
@@ -231,7 +240,7 @@ function SidebarRow({ item, projectColor, isActive, projectedDepth, isDropParent
                     not have to say the percentage; outside the title button, so
                     in high contrast its frame holds the title alone. */}
                 {(isRoot ? !isNote : hasChildren) && !untaught && (
-                    <span data-row-progress className="shrink-0 ml-1" aria-hidden="true">
+                    <span data-row-progress className="shrink-0 ms-1" aria-hidden="true">
                         {isRoot ? (
                             // The chapter row is tinted with the course colour,
                             // where the status greys fall under 4.5:1.
@@ -267,7 +276,12 @@ function SidebarRow({ item, projectColor, isActive, projectedDepth, isDropParent
     );
 }
 
-export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
+/**
+ * `width` is the width it is drawn at (the stored one, or less when the row
+ * has no room for it: utils/workspaceFit); `maxWidth` the widest a drag may
+ * make it while the columns beside it keep their minimums.
+ */
+export default function Sidebar({ isDrawer = false, width, maxWidth }: { isDrawer?: boolean; width?: number; maxWidth?: number }) {
     const { t } = useTranslation();
     const tree = useStore(s => s.tree);
     const expanded = useStore(s => s.expanded);
@@ -280,6 +294,8 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
     const toggleAllExpanded = useStore(s => s.toggleAllExpanded);
     const sidebarWidth = useStore(s => s.sidebarWidth);
     const setSidebarWidth = useStore(s => s.setSidebarWidth);
+    const maxWidthRef = useRef(maxWidth);
+    maxWidthRef.current = maxWidth;
     const moveNode = useStore(s => s.moveNode);
     const projects = useStore(s => s.projects);
     const currentProjectId = useStore(s => s.currentProjectId);
@@ -295,6 +311,7 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
 
     const project = projects.find(p => p.id === currentProjectId);
     const projectColor = project?.color || '#8B5CF6';
+    const oneLevel = useMemo(() => isOneLevelCourse(tree, project), [tree, project]);
 
     // Keep the sidebar scrolled to whatever node is selected (from any view).
     useScrollToSelected(selectedNodeId, sidebarRef);
@@ -347,7 +364,7 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
     };
 
     const handleDragMove = (event: DragMoveEvent) => {
-        setDragOffsetX(event.delta.x);
+        setDragOffsetX(inlineDelta(event.delta.x));
         if (event.over) setOverId(event.over.id as number);
     };
 
@@ -388,7 +405,9 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
     useEffect(() => {
         const handleMouseMove = (e: MouseEvent) => {
             if (!resizing.current) return;
-            setSidebarWidth(e.clientX);
+            const most = maxWidthRef.current;
+            const wanted = Math.round(fromInlineStart(e.clientX));
+            setSidebarWidth(most != null && most > 0 ? Math.min(wanted, Math.floor(most)) : wanted);
         };
 
         const handleMouseUp = () => {
@@ -415,7 +434,7 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
             const title = sidebarRef.current?.querySelector<HTMLElement>(`[data-node-id="${id}"] [data-row-title]`);
             if (title) {
                 title.focus({ preventScroll: true });
-                title.scrollIntoView({ block: 'nearest' });
+                scrollIntoViewWithin(title, { boundary: sidebarRef.current, block: 'nearest' });
             }
         };
         const handleKeyDown = (e: KeyboardEvent) => {
@@ -442,7 +461,9 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
                 ? visibleNodes.findIndex(n => n.id === cursorId)
                 : -1;
 
-            switch (e.key) {
+            // Right opens a row and Left closes it in left to right; in right
+            // to left the tree hangs from the right, so the keys swap.
+            switch (inlineArrow(e.key)) {
                 case 'ArrowDown':
                     e.preventDefault();
                     if (currentIndex < visibleNodes.length - 1) {
@@ -508,13 +529,13 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
         <div
             ref={sidebarRef}
             data-course-sidebar={isDrawer ? undefined : ''}
-            className={`bg-white dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 flex flex-col relative ${isDrawer ? 'w-full h-full' : 'shrink-0'}`}
-            style={isDrawer ? undefined : { width: sidebarWidth }}
+            className={`bg-white dark:bg-slate-800 border-e border-slate-200 dark:border-slate-700 flex flex-col relative ${isDrawer ? 'w-full h-full' : 'shrink-0'}`}
+            style={isDrawer ? undefined : { width: width ?? sidebarWidth }}
             tabIndex={0}
         >
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between shrink-0">
                 <h2 className="font-semibold text-slate-800 dark:text-white text-sm">{t("Navigation")}</h2>
-                <IconButton size="sm" onClick={toggleAllExpanded} label={t("Toggle all")} icon={<ChevronsUpDown className="w-4 h-4" />} className="-my-1.5 -mr-1.5" />
+                <IconButton size="sm" onClick={toggleAllExpanded} label={t("Toggle all")} icon={<ChevronsUpDown className="w-4 h-4" />} className="-my-1.5 -me-1.5" />
             </div>
 
             <div className="flex-1 overflow-auto py-2" data-sidebar-node-list>
@@ -535,6 +556,7 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
                                 key={item.id}
                                 item={item}
                                 projectColor={projectColor}
+                                oneLevel={oneLevel}
                                 isActive={activeId === item.id}
                                 projectedDepth={activeId === item.id && projection ? projection.depth : null}
                                 isDropParent={dropParentId != null && item.id === dropParentId}
@@ -553,7 +575,7 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
 
             {!isDrawer && (
                 <div
-                    className="absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-accent transition-colors"
+                    className="absolute top-0 end-0 w-1 h-full cursor-col-resize hover:bg-accent transition-colors"
                     onMouseDown={handleMouseDown}
                 />
             )}
