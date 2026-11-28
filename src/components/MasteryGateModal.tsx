@@ -935,20 +935,27 @@ export default function MasteryGateModal({
                     try and ONE way past the topic, so a learner with no AI is
                     never stuck (done without the check where the check is
                     advice, else Skip topic). Close is the X and Escape. A node
-                    that is not a topic gets no Try again: it would refuse again. */}
+                    that is not a topic gets no Try again: it would refuse again.
+                    The way past does something, so it is an outlined button
+                    beside Try again, not a quiet one: with no edge it read as a
+                    caption. The pair keeps ONE row on a phone: the row does not
+                    wrap, Try again keeps its width, and the way past gives up
+                    width and breaks its label over two lines inside its own
+                    edge ("Als klaar markeren zonder toets" does not fit beside
+                    "Opnieuw proberen" at 390px). Both stretch to one height. */}
                 {error && !submitted && ((!uncheckedOnly && !notTopic) || offerMarkAnyway || offerSkip) && (
-                    <DialogFooter inset="px-6">
+                    <DialogFooter inset="px-6" className="flex-nowrap">
                         {offerMarkAnyway ? (
-                            <Button variant="quiet" className="me-auto" onClick={onMarkAnyway}>
+                            <Button wrap className="me-auto self-stretch" onClick={onMarkAnyway}>
                                 {t("Mark done without the check")}
                             </Button>
                         ) : offerSkip && (
-                            <Button variant="quiet" className="me-auto" onClick={onSkip}>
+                            <Button wrap className="me-auto self-stretch" onClick={onSkip}>
                                 {t("Skip topic")}
                             </Button>
                         )}
                         {!uncheckedOnly && !notTopic && (
-                            <Button variant="primary" onClick={() => setDrawSeq(s => s + 1)}>
+                            <Button variant="primary" wrap className="shrink-0 self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
                                 {t("Try again")}
                             </Button>
                         )}
