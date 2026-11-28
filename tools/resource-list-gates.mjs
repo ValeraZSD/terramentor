@@ -15,7 +15,7 @@
 // Every case MOUNTS the real ResourceList in jsdom (store, api and i18n are
 // stubs) and reads what it draws. Deterministic, no model, no network.
 import { createRequire } from 'node:module';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -49,6 +49,7 @@ window.matchMedia = (q) => ({ matches: /pointer: fine|hover: hover/.test(q), med
 window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
 globalThis.ResizeObserver = window.ResizeObserver;
 
+mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
 const scratch = mkdtempSync(join(root, 'node_modules', '.cache', 'resource-list-gates-'));
 const out = join(scratch, 'bundle.cjs');
 
