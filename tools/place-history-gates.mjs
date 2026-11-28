@@ -26,6 +26,9 @@
 //   6. a dialog whose button went elsewhere left its Back entry under the new
 //      page: going back to the page it was opened on lands on that page, with
 //      no dialog open, and the next Back goes on from there;
+//   6d. a step back the browser lands only after a second still lands once,
+//      on its page: nothing is pushed for it meanwhile;
+//   6e. a dialog opened as soon as a step back has landed gets its Back entry;
 //   7. a move that carries router state (New course from a link) is pushed
 //      as asked;
 //   8. source: no screen calls react-router's `useNavigate` itself; they take
@@ -102,7 +105,8 @@ w.HTMLElement.prototype.scrollIntoView = function () { };
 // slow one does, is what lets a dialog's own clean-up run while the step is
 // still under way (6b; on jsdom's timing that case passed without its fix).
 const realGo = w.history.go.bind(w.history);
-w.history.go = (delta) => { setTimeout(() => realGo(delta), 30); };
+let goDelay = 30;
+w.history.go = (delta) => { setTimeout(() => realGo(delta), goDelay); };
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 w.fetch = (url) => {
     const u = String(url);
@@ -216,6 +220,37 @@ await back();
 check('Back is the Projects entry from before, as a replace leaves it', at() === '/projects', at());
 await back();
 check('then Today', at() === '/', at());
+
+section('6d. a step back that takes longer than a second still lands once');
+// Today, Projects, Atlas, Settings; the Projects tab steps back two entries,
+// and the browser takes 1.3 s to land it. A move of its own after a timeout
+// would be a new entry that the late step then counts from: Atlas.
+await tab('projects');
+await tab('atlas');
+await tab('settings');
+goDelay = 1300;
+await tab('projects');
+await act(async () => { await new Promise(r => setTimeout(r, 1500)); });
+await settle();
+goDelay = 30;
+check('it lands on Projects', at() === '/projects', at());
+await back();
+check('and Back is Today, nothing stacked on the way', at() === '/', at());
+
+section('6e. a dialog opened right after a step back lands');
+// The dialogs' rule is held while the step is under way; it must be free
+// again as soon as the step lands, not a second later.
+await tab('projects');
+await tab('atlas');
+await tab('projects');
+check('the Projects tab stepped back to Projects', at() === '/projects', at());
+await set({ a: true }); await settle();
+check('a dialog opens on it', dialogOpen(), at());
+await back();
+check('Back closes the dialog', !dialogOpen(), at());
+check('and stays on Projects', at() === '/projects', at());
+await back();
+check('the next Back is Today', at() === '/', at());
 
 section('7. a move with router state is pushed as asked');
 await tab('projects');

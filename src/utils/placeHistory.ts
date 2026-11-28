@@ -137,17 +137,23 @@ export function installPlaceHistory() {
  *  the address and the list still say where it started. */
 let pending: { timer: ReturnType<typeof setTimeout>; then: (() => void) | null } | null = null;
 
-function stepBack(delta: number, otherwise: () => void) {
+function stepBack(delta: number) {
     // The dialogs' own rule must not take this popstate for a Back, nor step
     // over a mark the closing dialog leaves meanwhile (`dialogHistory.ts`).
+    // Its flag is cleared by its own popstate listener when the step lands.
     dialogHistoryTraversing();
-    // A traversal that never lands (the browser dropped that entry after
-    // all) must not swallow the move: it is made as a new entry instead.
+    // A step not landed after a second is let go, and never followed by a
+    // move of its own: a `history.go` cannot be called back, and it counts
+    // from wherever the browser is when it runs, so a new entry made now
+    // would be stepped back from instead (two moves for one tap). The list
+    // starts over from here, so the next tap is a plain move, not a second
+    // step to an entry the browser may no longer hold; a move queued during
+    // the step is dropped for the same reason.
     const timer = setTimeout(() => {
-        const next = pending?.then;
         pending = null;
-        otherwise();
-        next?.();
+        entries = entries.slice(Math.max(pos, 0));
+        pos = 0;
+        save();
     }, 1000);
     pending = { timer, then: null };
     window.history.go(delta);
@@ -174,7 +180,7 @@ export function placeNavigate(navigate: NavigateFunction): NavigateFunction {
         // An explicit replace rewrites this entry, as asked; it never jumps.
         if (options?.replace) return navigate(to, options);
         const at = behind(target);
-        if (at >= 0) { stepBack(at - pos, () => { navigate(to, options); }); return; }
+        if (at >= 0) { stepBack(at - pos); return; }
         // A page's own top (`/settings`) from a part of it (`/settings#ai`)
         // is up, not forward: the gear pressed inside a Settings section
         // opened from a link elsewhere.
