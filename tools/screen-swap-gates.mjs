@@ -24,7 +24,8 @@
 // was never preloaded) runs through the same assertions where it can, so the
 // gate is shown to see the old bug.
 //
-// jsdom + the shipped TypeScript bundled with esbuild. No model, no server.
+// jsdom + the shipped TypeScript bundled with esbuild. No model, no server,
+// and no real clock: every hold is timed on the gate's own, moved by hand.
 import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -69,9 +70,42 @@ const check = (label, cond, extra = '') => {
     else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
 };
 const h = React.createElement;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const doc = dom.window.document;
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+
+// The gate's own clock. Every hold, cap and check below is timed on it and
+// moved by hand, so a slow or busy machine cannot turn a pass into a fail or
+// a fail into a pass: `performance.now()` and `setTimeout`, all `screenSwap`
+// reads, answer from it. React took the real timers when it loaded and keeps
+// them, so rendering still runs on its own.
+const realSetTimeout = globalThis.setTimeout;
+const clock = { now: 1000, timers: [], seq: 0 };
+globalThis.setTimeout = (fn, ms = 0, ...args) => {
+    const id = ++clock.seq;
+    clock.timers.push({ id, at: clock.now + Math.max(0, Number(ms) || 0), fn: () => fn(...args) });
+    return id;
+};
+globalThis.clearTimeout = (id) => { clock.timers = clock.timers.filter((t) => t.id !== id); };
+Object.defineProperty(performance, 'now', { value: () => clock.now, configurable: true, writable: true });
+/** Let promises and React's rendering run, with no time passing. */
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+/** Move the clock on by `ms`, running each timer that falls due, in order. */
+async function advance(ms) {
+    const end = clock.now + ms;
+    for (;;) {
+        await settle();
+        clock.timers.sort((a, b) => a.at - b.at || a.id - b.id);
+        const next = clock.timers[0];
+        if (!next || next.at > end) break;
+        clock.timers.shift();
+        clock.now = next.at;
+        next.fn();
+    }
+    clock.now = end;
+    await settle();
+}
+/** A real wait, for React alone; nothing timed reads it. */
+const sleep = (ms) => new Promise((r) => realSetTimeout(r, ms));
 
 /** A stand-in for the browser's view transition: records each update
  *  callback, runs it only when the test says, and reports when it settled. */
@@ -87,12 +121,14 @@ function installTransitions() {
     };
 }
 function removeTransitions() { delete doc.startViewTransition; }
-/** How long the update callback took to settle, `run` included. */
+/** How long the update callback held the old screen, on the gate's clock:
+ *  `during` runs inside the hold, then the clock moves on until it ends
+ *  (Infinity if it never does). */
 async function holdFor(t, during = async () => {}) {
-    const running = t.run();
+    void t.run();
     await during();
-    await running;
-    return t.settledAt - t.startedAt;
+    for (let i = 0; t.settledAt === null && i < 200; i++) await advance(50);
+    return t.settledAt === null ? Infinity : t.settledAt - t.startedAt;
 }
 
 console.log('\n--- a browser without view transitions ---');
@@ -115,21 +151,26 @@ console.log('\n--- the hold: what it waits for ---');
     const t = transitions[0];
     const ms = await holdFor(t, async () => {
         trackRead(read.promise, 'GET', '/api/projects/3/dashboard');
-        await sleep(200);
+        await advance(200);
         check('the new screen is drawn inside the swap', drawn === 1, `drawn ${drawn}`);
         check('...and is not shown while its read is out', t.settledAt === null);
         read.resolve({});
     });
-    check('it is shown soon after its read comes back', ms >= 200 && ms < 200 + 300, `${Math.round(ms)} ms`);
+    check('it is shown soon after its read comes back', ms > 200 && ms < 260, `${ms} ms`);
 }
 {
     installTransitions();
     swapScreen(() => {});
     const never = deferred();
-    const ms = await holdFor(transitions[0], async () => { trackRead(never.promise, 'GET', '/api/atlas'); });
+    let early = null;
+    const ms = await holdFor(transitions[0], async () => {
+        trackRead(never.promise, 'GET', '/api/atlas');
+        await advance(HOLD_CAP_MS - 20);
+        early = transitions[0].settledAt;
+    });
     never.resolve({});
-    check(`a read that never ends holds no longer than the cap (${HOLD_CAP_MS} ms)`,
-        ms >= HOLD_CAP_MS - 20 && ms < HOLD_CAP_MS + 300, `${Math.round(ms)} ms`);
+    check(`a read that never ends holds up to the cap (${HOLD_CAP_MS} ms) and no longer`,
+        early === null && ms >= HOLD_CAP_MS && ms < HOLD_CAP_MS + 50, `${ms} ms`);
 }
 // The other side of the list below: a read whose address only STARTS like a
 // background one is a screen's own read, and holds.
@@ -139,10 +180,10 @@ for (const url of ['/api/updatesx', '/api/versions-list', '/api/ai/modelsets']) 
     const read = deferred();
     const ms = await holdFor(transitions[0], async () => {
         trackRead(read.promise, 'GET', url);
-        await sleep(200);
+        await advance(200);
         read.resolve({});
     });
-    check(`${url} is a screen's own read and holds it`, ms >= 200, `${Math.round(ms)} ms`);
+    check(`${url} is a screen's own read and holds it`, ms > 200, `${ms} ms`);
 }
 for (const [label, method, url] of [
     ['a health check that may reach a provider', 'GET', '/api/ai/status'],
@@ -155,7 +196,7 @@ for (const [label, method, url] of [
     const never = deferred();
     const ms = await holdFor(transitions[0], async () => { trackRead(never.promise, method, url); });
     never.resolve({});
-    check(`${label} does not hold the screen`, ms < 250, `${Math.round(ms)} ms`);
+    check(`${label} does not hold the screen`, ms < 100, `${ms} ms`);
 }
 {
     installTransitions();
@@ -164,10 +205,10 @@ for (const [label, method, url] of [
     swapScreen(() => {});
     const ms = await holdFor(transitions[0], async () => {
         main.innerHTML = '<div aria-busy="true"></div><button aria-busy="true">Saving</button>';
-        await sleep(250);
+        await advance(250);
         main.querySelector('div').removeAttribute('aria-busy');
     });
-    check('a part of the screen marked busy holds it; a busy button does not', ms >= 250 && ms < 550, `${Math.round(ms)} ms`);
+    check('a part of the screen marked busy holds it; a busy button does not', ms > 250 && ms < 310, `${ms} ms`);
     main.remove();
 }
 {
@@ -177,12 +218,12 @@ for (const [label, method, url] of [
     const never = deferred();
     const ms = await holdFor(first, async () => {
         trackRead(never.promise, 'GET', '/api/feed');
-        await sleep(100);
+        await advance(100);
         swapScreen(() => {});
     });
-    check('a newer move ends the older hold at once', ms < 350, `${Math.round(ms)} ms`);
+    check('a newer move ends the older hold at once', ms < 150, `${ms} ms`);
     never.resolve({});
-    await transitions[1].run();
+    await holdFor(transitions[1]);
 }
 
 console.log('\n--- the routes follow the shown location ---');
@@ -198,16 +239,21 @@ console.log('\n--- the routes follow the shown location ---');
     await act(async () => { navigate('/b'); });
     check('after a click the OLD screen is still the one drawn', /screen A/.test(host.textContent), host.textContent);
     check('...and the store has not been told to leave it', storeSaw.join() === '/a', storeSaw.join());
-    await act(async () => { await transitions[0].run(); });
+    await act(async () => { await holdFor(transitions[0]); });
     check('the swap draws the new screen', /screen B/.test(host.textContent), host.textContent);
     check('...and moves the store with it', storeSaw.join() === '/a,/b', storeSaw.join());
 
+    // Two quick moves: the browser skips the older transition for the newer
+    // one but still runs its update callback, before the newer one takes its
+    // picture of the screen on view. That callback must draw nothing, or the
+    // picture held is the next screen (or its blank fallback), not this one.
     await act(async () => { navigate('/c'); });
     await act(async () => { navigate('/a'); });
-    await act(async () => { await transitions[1].run(); });
-    check('two quick moves end on the newer one', /screen A/.test(host.textContent), host.textContent);
-    await act(async () => { await transitions[2].run(); });
-    check('...and the later swap changes nothing', /screen A/.test(host.textContent) && storeSaw.at(-1) === '/a', storeSaw.join());
+    await act(async () => { await holdFor(transitions[1]); });
+    check('a swap a newer move replaced draws nothing: the screen on view stays for the newer one to hold',
+        /screen B/.test(host.textContent) && storeSaw.join() === '/a,/b', `${host.textContent}; ${storeSaw.join()}`);
+    await act(async () => { await holdFor(transitions[2]); });
+    check('two quick moves end on the newer one', /screen A/.test(host.textContent) && storeSaw.join() === '/a,/b,/a', `${host.textContent}; ${storeSaw.join()}`);
 
     const before = transitions.length;
     await act(async () => { navigate('/a?tab=2'); });
@@ -215,14 +261,14 @@ console.log('\n--- the routes follow the shown location ---');
 
     // A course's tab is a screen; the topic picked inside it is not.
     await act(async () => { navigate('/project/1/tree'); });
-    await act(async () => { await transitions.at(-1).run(); });
+    await act(async () => { await holdFor(transitions.at(-1)); });
     check('opening a course tab is a swap', transitions.length === before + 1 && /course tree topic none/.test(host.textContent), host.textContent);
     await act(async () => { navigate('/project/1/tree/41'); });
     check('picking a topic inside it is shown at once, with no swap',
         transitions.length === before + 1 && /course tree topic 41/.test(host.textContent) && storeSaw.at(-1) === '/project/1/tree/41', host.textContent);
     await act(async () => { navigate('/project/1/dashboard/41'); });
     check('another tab of the course is a swap again', transitions.length === before + 2, `${transitions.length - before}`);
-    await act(async () => { await transitions.at(-1).run(); });
+    await act(async () => { await holdFor(transitions.at(-1)); });
 
     // Back to the screen on view before its swap ran: the waiting swap must
     // not hold the page for a screen it no longer draws.
@@ -234,7 +280,7 @@ console.log('\n--- the routes follow the shown location ---');
     let ms = 0;
     await act(async () => { ms = await holdFor(pendingSwap, async () => { trackRead(never.promise, 'GET', '/api/feed'); }); });
     never.resolve({});
-    check('...and the swap left waiting ends at once instead of holding to the cap', ms < 350 && /course dashboard topic 41/.test(host.textContent), `${Math.round(ms)} ms, ${host.textContent}`);
+    check('...and the swap left waiting ends at once instead of holding to the cap', ms < 100 && /course dashboard topic 41/.test(host.textContent), `${ms} ms, ${host.textContent}`);
 
     // A page that rewrites its own address as it arrives (a replace on the
     // same screen) is a move within the NEW screen: its hold goes on.
@@ -244,16 +290,16 @@ console.log('\n--- the routes follow the shown location ---');
     let held = 0;
     // The swap draws from the browser's callback here, outside any act().
     globalThis.IS_REACT_ACT_ENVIRONMENT = false;
-    const settle = holdFor(arriving, async () => {
+    const settling = holdFor(arriving, async () => {
         trackRead(read.promise, 'GET', '/api/projects');
-        await sleep(30);
+        await advance(30);
         navigate('/c?seen=1', { replace: true });
-        await sleep(270);
+        await advance(270);
         read.resolve({});
     });
-    held = await settle;
+    held = await settling;
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    check('a page rewriting its own address on arrival does not cut its hold short', held >= 280 && /screen C/.test(host.textContent), `${Math.round(held)} ms, ${host.textContent}`);
+    check('a page rewriting its own address on arrival does not cut its hold short', held > 300 && held < 360 && /screen C/.test(host.textContent), `${held} ms, ${host.textContent}`);
 
     check('a course with no tab named is its dashboard, one screen with it',
         screenOf('/project/3') === screenOf('/project/3/dashboard') && screenOf('/project/3/') === screenOf('/project/3/dashboard/7')
@@ -279,7 +325,7 @@ console.log('\n--- a screen whose code was fetched in advance ---');
         const root = createRoot(host);
         await act(async () => { root.render(h(RouteChunk, { name, load })); });
         await act(async () => { await sleep(10); });
-        await new Promise((r) => setTimeout(r, 0));
+        await sleep(0);
         watch.disconnect();
         const seen = { added, text: host.textContent };
         await act(async () => { root.unmount(); });
@@ -301,24 +347,34 @@ console.log('\n--- opening the app ---');
     appRoot.innerHTML = '';
     revealFirstScreen();
     check('the app is out of sight while it starts', html.getAttribute('data-first-screen') === 'pending');
-    await sleep(200);
+    await advance(200);
     check('...and stays so while nothing is drawn yet', html.getAttribute('data-first-screen') === 'pending');
     const read = deferred();
     trackRead(read.promise, 'GET', '/api/projects');
     appRoot.innerHTML = '<main><p>Your projects</p></main>';
-    await sleep(150);
+    await advance(150);
     check('...and while the first screen\'s read is out', html.getAttribute('data-first-screen') === 'pending');
     read.resolve({});
-    await sleep(120);
+    await advance(60);
     check('it is shown once the first screen is drawn and read', !html.hasAttribute('data-first-screen'));
 
-    appRoot.innerHTML = '';
-    const started = performance.now();
+    // The welcome (and the sign-in) is drawn before the layout, so there is
+    // no `main` yet: a route still downloading there holds the start too.
+    appRoot.innerHTML = '<div class="h-full" aria-busy="true"></div>';
     revealFirstScreen();
-    while (html.hasAttribute('data-first-screen') && performance.now() - started < FIRST_SCREEN_CAP_MS + 1000) await sleep(20);
-    const ms = performance.now() - started;
+    await advance(300);
+    check('...and while the welcome\'s code is still loading, outside any main', html.getAttribute('data-first-screen') === 'pending');
+    appRoot.innerHTML = '<div><main><h1>Welcome</h1></main></div>';
+    await advance(60);
+    check('...then shown once the welcome is drawn', !html.hasAttribute('data-first-screen'));
+
+    appRoot.innerHTML = '';
+    revealFirstScreen();
+    await advance(FIRST_SCREEN_CAP_MS - 20);
+    const early = html.hasAttribute('data-first-screen');
+    await advance(40);
     check(`a start that never draws is shown at the cap (${FIRST_SCREEN_CAP_MS} ms), never kept hidden`,
-        !html.hasAttribute('data-first-screen') && ms >= FIRST_SCREEN_CAP_MS - 20 && ms < FIRST_SCREEN_CAP_MS + 200, `${Math.round(ms)} ms`);
+        early && !html.hasAttribute('data-first-screen'));
 }
 
 // The harness above wires the pieces the way the app does; these pin that the
