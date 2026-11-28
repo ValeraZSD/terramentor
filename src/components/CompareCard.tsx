@@ -94,7 +94,7 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
         // maths that do not fit a column are read whole, one above the other.
         const spill = (el: Element) => el.scrollWidth > el.clientWidth + 1;
         const bodies = ref.current.querySelectorAll('[data-compare-body="text"]');
-        if ([...bodies].some(b => spill(b) || [...b.querySelectorAll('.katex-display')].some(spill))) setCramp({ at: width, rem, block });
+        if ([...bodies].some(b => spill(b) || [...b.querySelectorAll('.katex-display')].some(spill))) setCramp(c => (c && c.at === width && c.rem === rem && c.block === block ? c : { at: width, rem, block }));
     });
     // The role words in the interface language, so a side named "Fout" in a
     // Dutch interface is the wrong one.

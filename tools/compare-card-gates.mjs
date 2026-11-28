@@ -505,8 +505,8 @@ section('a translation is checked both ways before it is offered as a card');
     check('the reasons a learner reads come from the caller, in their language',
         compareCheck([ok, no], true, say)?.reason === `R:${no.reason}` && compareCheck([ok, unk], true, say)?.reason === `U:${unk.reason}`
         && compareCheck([ok, { verdict: 'disputed' }], true, say)?.reason === 'R:null');
-    check('the remembered checks are kept per number of ways asked, so a pair that becomes a translation is asked again',
-        /export function CompareCardAdd[\s\S]*?useChecks\(`\$\{key\}:check:\$\{asked\.length\}`/.test(proposals));
+    check('the remembered checks are kept per exact cards asked, so a pair that becomes a translation, or whose reverse changes, is asked again',
+        /export function CompareCardAdd[\s\S]*?useChecks\(`\$\{key\}:check:\$\{JSON\.stringify\(asked\)\}`/.test(proposals));
     // Two pairs in one answer with the same sides and different notes are two
     // cards: adding one must not show the other as added.
     check('Add card remembers its outcome per note too', /export function CompareCardAdd[\s\S]*?const key = `[^`]*\$\{card\.back\}:note:\$\{card\.extra \?\? ''\}`;/.test(proposals));
