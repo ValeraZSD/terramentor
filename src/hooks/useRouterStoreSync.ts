@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { useLocation, useNavigate, matchPath, type Location } from 'react-router-dom';
+import { useLocation, matchPath, type Location } from 'react-router-dom';
+import { useAppNavigate } from './useAppNavigate';
 import { useStore, RouteState, WorkspaceView } from '../store';
 import { dialogHistoryRouteChanged } from './dialogHistory';
 
@@ -45,7 +46,9 @@ function decodeRoute(pathname: string): RouteState {
  *  on it would be given a Back entry on the new page. Without one, the
  *  address bar's. */
 export function useRouterStoreSync(shown?: Pick<Location, 'pathname' | 'key'>) {
-    const navigate = useNavigate();
+    // The store's moves (the header's tabs and gear, opening a course) keep
+    // one entry per place, as every screen's do.
+    const navigate = useAppNavigate();
     const location = useLocation();
     const { key, pathname } = shown ?? location;
     const setNavigate = useStore(s => s.setNavigate);
