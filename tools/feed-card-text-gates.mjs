@@ -15,7 +15,7 @@
  * Deterministic: `splitLessonHeading` is bundled from the real LessonCard with
  * every import stubbed (it uses none of them); no DOM, no model, no network.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -30,7 +30,8 @@ const check = (label, cond, extra = '') => {
     else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
 };
 
-// Inside the project: `node_modules/.cache` is ignored by git.
+// Inside the project: `node_modules/.cache` is ignored by git, and may not exist yet.
+mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
 const scratch = mkdtempSync(join(root, 'node_modules', '.cache', 'feed-card-text-'));
 const lessonCard = join(root, 'src', 'components', 'feed', 'LessonCard.tsx');
 try {
