@@ -339,8 +339,9 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
     }, [scroller, fit, measure]);
 
     // One identity for the life of the panel: `below` is NOT in it (see above).
+    // `ref` reads the scroller now (to focus it); `scrollerRef` is what attaches it.
     const scroll = useMemo(
-        () => ({ scrollerRef, contentRef, anchor, retarget, toBottom, toTop, release, measure, nextPage }),
+        () => ({ ref, scrollerRef, contentRef, anchor, retarget, toBottom, toTop, release, measure, nextPage }),
         [scrollerRef, anchor, retarget, toBottom, toTop, release, measure, nextPage],
     );
     return [scroll, below] as const;
