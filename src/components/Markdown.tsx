@@ -135,12 +135,12 @@ export function unwrapWrappedVisualFences(content: string): string {
 
 /** Header-only placeholder shown while a visual block is still streaming in. */
 const PendingVisual = memo(({ kind, language, chars }: { kind: string; language: string; chars: number }) => {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const num = useNumberFormat();
     const english = PENDING_KIND_LABELS[kind] ?? kind;
     const label = t(english);
     // English writes the kind mid-sentence in lower case; a translation keeps its own.
-    const inSentence = label === english ? label.toLowerCase() : label;
+    const inSentence = (i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('en') ? label.toLowerCase() : label;
     return (
         // `relative`, as the drawn card (VisualBlock): nothing absolute sits
         // inside today, but one added later is placed against this clipping

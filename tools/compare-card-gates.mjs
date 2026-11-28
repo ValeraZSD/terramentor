@@ -134,6 +134,18 @@ section('code in a side');
     check('a bare fence under a code language\'s name opens its code even when the first line looks like a key (`note: str = "x"`)',
         /^`{4,}compare$/m.test(keyFirst) && kf?.sides[0].kind === 'code' && kf.sides[0].text === 'note: str = "x"\nprint(note)'
         && kf.sides[1].text === 'console.log("x");' && kf.note === null, keyFirst);
+    // An empty `side: Python` closing a broken block, prose, then a whole card:
+    // the look for Python's code stops at the next card's opener.
+    const thenCard = prepareCompareFences([`${F}compare`, 'side: A', 'a', 'side: Python', F, 'Note: prose after the first block.', '',
+        `${F}compare`, 'side: X', 'x', 'side: Y', 'y', F, 'Note: more prose.'].join('\n')).body;
+    const cardsIn = [...thenCard.matchAll(/^(`{4,})compare\n([\s\S]*?)\n\1$/gm)].map(m => parseCompare(m[2])?.sides.map(s => s.text).join());
+    check('…but never past the next card\'s opener: a block ending on an empty `side: Python` leaves the next card whole',
+        JSON.stringify(cardsIn) === '["a,Python","x,y"]'
+        && thenCard.includes('prose after the first block') && thenCard.includes('more prose'), thenCard);
+    const thenCardLive = prepareCompareFences([`${F}compare`, 'side: A', 'a', 'side: Python', F, 'Note: prose after the first block.', '',
+        `${F}compare`, 'side: X', 'x', 'side: Y', 'y', F, 'Note: more prose.'].join('\n'), true);
+    check('…and while the answer still streams, both cards draw at once rather than waiting for the end',
+        thenCardLive.pending === null && (thenCardLive.body.match(/^`{4,}compare$/gm) || []).length === 2, JSON.stringify(thenCardLive).slice(0, 300));
     const raw = parseCompare('side: Python\nfor x in range(3):\n    print(x)\nside: JavaScript\nfor (let x = 0; x < 3; x++) console.log(x);');
     check('a side named after a programming language with no fence is still code in that language',
         raw && raw.sides[0].kind === 'code' && raw.sides[0].lang === 'python' && raw.sides[0].text === 'for x in range(3):\n    print(x)'
@@ -331,6 +343,8 @@ section('a side\'s own text is not read as keys');
         && oneSide.includes('a greeting') && oneSide.includes('Hello'), oneSide);
     const topicWords = prepareCompareFences(block('side: English\nHello\nTopic: greetings at work')).body;
     check('…but a topic: that is words, not ids, is kept in the prose', topicWords.includes('greetings at work') && topicWords.includes('Hello'), topicWords);
+    const oneId = prepareCompareFences(block('side: English\nHello\ntopic: 17')).body;
+    check('…while a lone id (`topic: 17`) is dropped like a pair of ids', !oneId.includes('17') && oneId.includes('Hello'), oneId);
     const talkProse = prepareCompareFences(block('side: English\nA: Hello!\nB: Hi!\nside: Dutch\nA: Hallo!\nside: German\nA: Hallo!')).body;
     check('…and three sides\' prose keeps a dialogue\'s A: and B: as they were written', talkProse.includes('A: Hello!\nB: Hi!'), talkProse);
     const titled = parseCompare('Ordering politely\nside: English\nHello\nside: Dutch\nHallo');
@@ -450,6 +464,15 @@ section('a translation is checked both ways before it is offered as a card');
         tr('side: English\nGood morning\nside: Bengali\nসুপ্রভাত') === true && tr('side: English\nGood morning\nside: Swahili\nHabari za asubuhi') === true
         && tr('side: Bangla\nসুপ্রভাত\nside: English\nGood morning') === true && tr('side: Tagalog\nMagandang umaga\nside: English\nGood morning') === true
         && compareCard(parseCompare('side: English\nGood morning\nside: Bengali\nসুপ্রভাত\ntopic: 1:2'))?.reverse !== null);
+    check('…or by its code in capitals (EN and BN), while a lower-case two-letter word is no code from outside the short list',
+        tr('side: EN\nGood morning\nside: BN\nসুপ্রভাত') === true && compareCard(parseCompare('side: EN\nGood morning\nside: BN\nসুপ্রভাত\ntopic: 1:2'))?.reverse != null
+        && cb.langOfLabel('bn') === undefined && cb.langOfLabel('IW') === undefined, JSON.stringify([cb.langOfLabel('BN'), cb.langOfLabel('bn'), cb.langOfLabel('IW')]));
+    check('…named in its own script too (English and বাংলা)', tr('side: English\nGood morning\nside: বাংলা\nসুপ্রভাত') === true
+        && compareCard(parseCompare('side: English\nGood morning\nside: বাংলা\nসুপ্রভাত\ntopic: 1:2'))?.reverse != null);
+    const codes = [['Akan', 'ak'], ['nl', 'nl'], ['Hebrew', 'he'],['עברית', 'he'], ['HE', 'he'], ['Indonesian', 'id'], ['Javanese', 'jv'], ['Yiddish', 'yi'], ['Romanian', 'ro'], ['Cantonese', 'yue']]
+        .map(([l, want]) => [l, cb.langOfLabel(l), want]);
+    check('one language, one code: a retired code never stands for it (Hebrew is he, never iw), so it carries the right lang and is not its own translation',
+        codes.every(([, got, want]) => got === want) && tr('side: Hebrew\nשלום\nside: עברית\nשלום') === false, JSON.stringify(codes));
     check('a language code is that language',tr('side: EN\nWhere is the station?\nside: NL\nWaar is het station?') === true);
     check('before/after is not', tr('before: Ik heb gegaan.\nafter: Ik ben gegaan.') === false);
     check('two versions in one language are not', tr('side: Direct\nWaar is het station?\nside: Polite\nWeet u waar het station is?') === false);
@@ -874,6 +897,8 @@ section('Add card, mounted: what is asked, and when Add is offered');
     const md = readFileSync(join(repoRoot, 'src/components/Markdown.tsx'), 'utf8');
     check('"Generating comparison…" names the card in the interface language', /const PendingVisual[\s\S]*?const label = t\(english\);/.test(md)
         && /"Comparison":\s*"Vergleich"/.test(readFileSync(join(repoRoot, 'src/locales/de.json'), 'utf8')));
+    check('…lower-cased mid-sentence only in an English interface, never by comparing a translation with the English word',
+        /startsWith\('en'\) \? label\.toLowerCase\(\) : label/.test(md) && !/label === english/.test(md));
 }
 
 rmSync(scratch, { recursive: true, force: true });
