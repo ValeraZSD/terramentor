@@ -1,5 +1,6 @@
 import { useEffect, useState, Suspense } from 'react';
-import { Routes, Route, Navigate, useParams, useLocation, useNavigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom';
+import { useAppNavigate } from './hooks/useAppNavigate';
 import { arrivedByCourseLink, onOpenedCourseLink, openedCourseLink } from './utils/openedCourseLink';
 import { useStore } from './store';
 import { setAuthRequiredHandler } from './api';
@@ -140,7 +141,7 @@ export default function App() {
     // back where it was, which would not run this again. A link opened in this
     // tab later changes neither, so it counts too.
     const { pathname, key: entry } = useLocation();
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const [linksOpened, setLinksOpened] = useState(0);
     useEffect(() => onOpenedCourseLink(() => setLinksOpened(n => n + 1)), []);
     useEffect(() => {

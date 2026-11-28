@@ -206,6 +206,7 @@ const ADJACENT_LABELS = new Set([
     'AnkiImportModal.tsx:{{cards}} cards',           // "N cards" · "from M decks"
     'ProjectImportZone.tsx:{{count}} cards',         // a linked course: name · N cards · M questions
     'GlobalFlashcardReview.tsx:{{min}} of {{length}} cards', // a row of facts: position · skipped · deleted
+    'WeeklyChart.tsx:Pace needed',                   // two line names in the chart's key
 ]);
 /**
  * Split sentences that are known and not yet rewritten. They
