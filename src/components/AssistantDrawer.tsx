@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { api } from '../api';
 import { useStore } from '../store';
 import Markdown from './Markdown';
@@ -117,6 +117,13 @@ function typingIsCheap(): boolean {
     return typeof window !== 'undefined'
         && typeof window.matchMedia === 'function'
         && window.matchMedia('(pointer: fine)').matches;
+}
+
+/** The drawer's resolved labels, read by the Add card foot under a side-by-side pair. */
+const CompareLabels = createContext<Record<number, ResolvedTarget>>({});
+
+function CompareFoot({ card, turnKey }: { card: CompareCardProposal; turnKey: string }) {
+    return <CompareCardAdd card={card} labels={useContext(CompareLabels)} turnKey={turnKey} />;
 }
 
 /** The resolved targets of one assistant message, in the order it named them. */
@@ -296,7 +303,7 @@ function DestinationButtons({ destinations, onGo }: { destinations: Destination[
  */
 export default function AssistantDrawer({ open, onClose, docked, width, onResize }: Props) {
     const { t: tr } = useTranslation();
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const num = useNumberFormat();
     const view = useStore(s => s.view);
     const currentProjectId = useStore(s => s.currentProjectId);
@@ -428,14 +435,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const [loadingHistory, setLoadingHistory] = useState(false);
     /** nodeId → the row the DATABASE returned for it. Unresolved ids stay absent. */
     const [labels, setLabels] = useState<Record<number, ResolvedTarget>>({});
-    // Add card under a side-by-side pair, one function per turn while the
-    // labels stand: a new one on every paint would redraw each settled card
-    // while another answer streams.
-    const compareFoots = useMemo(() => new Map<string, (card: CompareCardProposal) => ReactNode>(), [labels]);
+    // Add card under a side-by-side pair, one function per turn for the
+    // drawer's life: a new one would redraw each settled card. The labels
+    // reach the foot through CompareLabels, so a resolved name redraws only
+    // the foot.
+    const compareFoots = useRef(new Map<string, (card: CompareCardProposal) => ReactNode>()).current;
     const compareFootFor = (turnKey: string) => {
         let foot = compareFoots.get(turnKey);
         if (!foot) {
-            foot = card => <CompareCardAdd card={card} labels={labels} turnKey={turnKey} />;
+            foot = card => <CompareFoot card={card} turnKey={turnKey} />;
             compareFoots.set(turnKey, foot);
         }
         return foot;
@@ -1661,7 +1669,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     return shown.trim() ? (
                                                         // A side-by-side card that names a topic offers
                                                         // Add card at settle, as a prepared card does.
-                                                        <CompareFootContext.Provider key={j} value={isStreaming ? null : compareFootFor(turnKey)}>
+                                                        <CompareLabels.Provider key={j} value={labels}>
+                                                        <CompareFootContext.Provider value={isStreaming ? null : compareFootFor(turnKey)}>
                                                         <Markdown
                                                             content={shown}
                                                             // `read-answer`: what Read aloud reads.
@@ -1674,6 +1683,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                             onRepaired={repairHandlerFor(m.id)}
                                                         />
                                                         </CompareFootContext.Provider>
+                                                        </CompareLabels.Provider>
                                                     ) : null;
                                                 })}
                                             </Fragment>

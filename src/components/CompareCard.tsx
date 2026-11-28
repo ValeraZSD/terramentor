@@ -6,7 +6,7 @@ import { copyText } from '../utils/clipboard';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import {
-    compareCard, editOrder, flowOf, langOfLabel, sideMarkdown, wordDiff, SIDE_ROLES,
+    compareCard, editOrder, flowOf, langOfLabel, markedWords, sideMarkdown, SIDE_ROLES,
     type CompareBlock, type CompareCardProposal, type CompareSide, type DiffRun, type SideRole,
 } from '../utils/compareBlocks';
 import { k } from '../i18n';
@@ -46,7 +46,6 @@ export const CompareFootContext = createContext<((card: CompareCardProposal) => 
 const ROLE_LABELS: Record<SideRole, string> = {
     before: k("Before"), after: k("After"), original: k("Original"), translation: k("Translation"), wrong: k("Wrong"), correct: k("Correct"),
 };
-
 
 /**
  * How the arrow (an ArrowRight) turns to point from the side the other was
@@ -103,7 +102,7 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
         () => new Map<string, SideRole>(SIDE_ROLES.map(r => [t(ROLE_LABELS[r]).toLowerCase(), r])),
         [t, i18n.language],
     );
-    const diff = useMemo(() => wordDiff(block.sides[0], block.sides[1]), [block]);
+    const diff = useMemo(() => markedWords(block, i18n.language, roleWords), [block, i18n.language, roleWords]);
     const order = useMemo(() => editOrder(block, roleWords), [block, roleWords]);
     const flow = useMemo(() => flowOf(block, roleWords), [block, roleWords]);
     const card = useMemo(

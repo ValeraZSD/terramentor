@@ -304,7 +304,7 @@ export function compareAsProse(inner: string): string {
         const other = otherOfKey(f.key);
         const body = f.lines.join('\n').trim();
         // `topic: 4:17` is ids; `Topic: the weather` is words, kept.
-        if (other === 'topic' && TOPIC_IDS.test(f.value)) { parts.push(body); continue; }
+        if (other === 'topic' && /^\d+(\s*:\s*\d+)?$/.test(f.value)) { parts.push(body); continue; }
         if (other === 'title') { parts.push(`**${flat([f.value, body].join(' '))}**`); continue; }
         if (other) { parts.push([f.value, body].filter(Boolean).join('\n')); continue; }
         const label = body ? f.value : (role ? ROLE_WORDS[role] : '');
@@ -317,15 +317,17 @@ export function compareAsProse(inner: string): string {
 /** Languages a side's name is matched against. */
 const LANG_CODES = ['en', 'nl', 'de', 'fr', 'es', 'it', 'pt', 'pl', 'tr', 'ru', 'uk', 'ar', 'ja', 'zh', 'ko', 'sv', 'da', 'nb', 'fi', 'cs', 'sk',
     'hu', 'ro', 'bg', 'el', 'he', 'hi', 'id', 'vi', 'th', 'fa', 'hr', 'sr', 'sl', 'lt', 'lv', 'et', 'ca', 'eu', 'af', 'sw', 'ms'];
-/** English names CLDR no longer gives (it says "Bangla", "Filipino"). */
-const LANG_ALIASES: Record<string, string> = { bengali: 'bn', farsi: 'fa', tagalog: 'tl', mandarin: 'zh' };
+/** English names CLDR no longer gives (it says "Bangla", "Filipino"), and
+ *  a common language with only a three-letter code. */
+const LANG_ALIASES: Record<string, string> = { bengali: 'bn', farsi: 'fa', tagalog: 'tl', mandarin: 'zh', cantonese: 'yue' };
 const langNames = new Map<string, Map<string, string>>();
 let allCodes: string[] | null = null;
 /**
  * The language a side is named after ("Dutch", "Nederlands", "néerlandais"
- * in a French interface, "Bengali"), or undefined for a name that is not a
- * language. Any language the runtime can name counts, so a pair in a language
- * missing from a short list still gets its translation checked both ways.
+ * in a French interface, "Bengali", "বাংলা"), or undefined for a name that is
+ * not a language. Every language with a two-letter code the runtime can name
+ * counts, so a pair in a language missing from a short list still gets its
+ * translation checked both ways.
  */
 export function langOfLabel(label: string, ui = 'en'): string | undefined {
     // "Dutch (formal)" is still Dutch; "NL" is the code itself.
@@ -340,23 +342,33 @@ export function langOfLabel(label: string, ui = 'en'): string | undefined {
         const named = (locale: string) => {
             try { return new Intl.DisplayNames([locale], { type: 'language', fallback: 'none' }); } catch { return null; /* a locale this runtime lacks */ }
         };
-        // Every two-letter code the runtime has a name for.
+        // Every two-letter code the runtime has a name for, without the retired
+        // ones (`iw` for `he`, `in` for `id`): one language, one code.
         if (!allCodes) {
             const en = named('en');
             allCodes = [];
             for (let x = 97; x <= 122; x++) for (let y = 97; y <= 122; y++) {
                 const code = String.fromCharCode(x, y);
-                try { if (en?.of(code)) allCodes.push(code); } catch { /* not a code */ }
+                try {
+                    const canon = Intl.getCanonicalLocales(code)[0];
+                    if (en?.of(code) && !(canon !== code && canon.length === 2)) allCodes.push(code);
+                } catch { /* not a code */ }
             }
         }
+        // The first name given wins: the interface's, then English, then the
+        // language's own ("Nederlands", "বাংলা").
+        const table = names;
+        const add = (n: string | undefined, code: string) => { const k = n?.toLowerCase(); if (k && !table.has(k)) table.set(k, code); };
         for (const locale of [ui, 'en']) {
             const dn = named(locale);
-            for (const code of allCodes) { const n = dn?.of(code); if (n) names.set(n.toLowerCase(), code); }
+            for (const code of allCodes) add(dn?.of(code), code);
         }
-        // A language's own name ("Nederlands") for the common ones.
-        for (const code of LANG_CODES) { const n = named(code)?.of(code); if (n) names.set(n.toLowerCase(), code); }
+        for (const code of allCodes) add(named(code)?.of(code), code);
         langNames.set(ui, names);
     }
+    // Any other code counts written as one ("BN"); in lower case "it" or "no"
+    // is more likely a word than a language.
+    if (/^[A-Z]{2}$/.test(label.replace(/\s*\([^)]*\)\s*$/, '').trim()) && allCodes?.includes(name)) return name;
     return names.get(name);
 }
 
@@ -575,14 +587,21 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
                         // A key-like first line ends the block, unless the side
                         // is named after a code language (`note: str = "x"`).
                         else if (codeNamed || !isFieldLine(lines[first])) {
+                            // Another card's opener before any closer: this fence
+                            // ended the block, and that card is its own.
                             let shut = -1;
-                            for (let k = first + 1; k < lines.length; k++) if (closes(lines[k], f[1])) { shut = k; break; }
+                            let another = OPENER.test(lines[first]);
+                            for (let k = first + 1; k < lines.length && !another; k++) {
+                                if (OPENER.test(lines[k])) another = true;
+                                else if (closes(lines[k], f[1])) { shut = k; break; }
+                            }
                             const after = shut === -1 ? -1 : nextText(shut + 1);
                             // A last line still arriving (`side` of `side: JS`)
                             // is judged once it is whole.
-                            codeFollows = shut === -1 || after === -1 || (streaming && after === lines.length - 1)
-                                ? streaming
-                                : isFieldLine(lines[after]) || closes(lines[after], open[1]);
+                            codeFollows = another ? false
+                                : shut === -1 || after === -1 || (streaming && after === lines.length - 1)
+                                    ? streaming
+                                    : isFieldLine(lines[after]) || closes(lines[after], open[1]);
                         }
                     }
                     if (!codeFollows) { end = j; break; }
@@ -706,4 +725,16 @@ export function wordDiff(a: CompareSide, b: CompareSide): [DiffRun[], DiffRun[]]
         return out;
     };
     return [runs(ta, keepA), runs(tb, keepB)];
+}
+
+/**
+ * The words the card marks: `wordDiff` for two versions of a sentence. A
+ * translation is drawn as it is even when the languages share most words
+ * (Dutch and German, a line of names): its other words are not a change. A
+ * pair named as a fix (`wrong:` / `correct:`) stays marked whatever languages
+ * its sides name.
+ */
+export function markedWords(block: CompareBlock, ui = 'en', roleWords?: ReadonlyMap<string, SideRole>): [DiffRun[], DiffRun[]] | null {
+    if (editOrder(block, roleWords) === null && isTranslation(block, ui, roleWords)) return null;
+    return wordDiff(block.sides[0], block.sides[1]);
 }
