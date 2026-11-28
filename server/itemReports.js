@@ -918,7 +918,7 @@ const undoTx = db.transaction((id) => {
     // The card was withdrawn softly and comes back as the same row. A report
     // filed by an older build removed the row: it comes back from the snapshot.
     const withdrawn = undo.card ? restore('flashcards', undo.card.id, { app: true }) : null;
-    if (withdrawn?.error === 'not_deleted' && !stmt('SELECT 1 FROM flashcards WHERE id = ? /* with deleted */').get(undo.card.id)
+    if (withdrawn?.refused === 'not_deleted' && !stmt('SELECT 1 FROM flashcards WHERE id = ? /* with deleted */').get(undo.card.id)
         && stmt('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(undo.card.node_id)) {
         const cols = Object.keys(undo.card);
         stmt(`INSERT INTO flashcards (${cols.join(', ')}) VALUES (${cols.map(c => `@${c}`).join(', ')})`).run(undo.card);
