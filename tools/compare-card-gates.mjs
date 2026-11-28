@@ -129,6 +129,11 @@ section('code in a side');
     check('a `key:` line inside a side\'s code fence is code, not a field',
         b && b.sides[0].text.includes('note: str = "a line that looks like a key"') && b.note === 'Python closes the file when the block ends.', JSON.stringify(b));
     check('indentation inside code is kept', b && b.sides[0].text.includes('\n    text = f.read()'));
+    const keyFirst = prepareCompareFences(block(['side: Python', F, 'note: str = "x"', 'print(note)', F, 'side: JavaScript', F, 'console.log("x");', F].join('\n'))).body;
+    const kf = parseCompare(keyFirst.split('\n').slice(1, -1).join('\n'));
+    check('a bare fence under a code language\'s name opens its code even when the first line looks like a key (`note: str = "x"`)',
+        /^`{4,}compare$/m.test(keyFirst) && kf?.sides[0].kind === 'code' && kf.sides[0].text === 'note: str = "x"\nprint(note)'
+        && kf.sides[1].text === 'console.log("x");' && kf.note === null, keyFirst);
     const raw = parseCompare('side: Python\nfor x in range(3):\n    print(x)\nside: JavaScript\nfor (let x = 0; x < 3; x++) console.log(x);');
     check('a side named after a programming language with no fence is still code in that language',
         raw && raw.sides[0].kind === 'code' && raw.sides[0].lang === 'python' && raw.sides[0].text === 'for x in range(3):\n    print(x)'
@@ -310,8 +315,10 @@ section('a side\'s own text is not read as keys');
     const proto = parseCompare('side: JS\nconstructor: Foo\nside: B\nb');
     check('a line named like an object\'s own property is text (`constructor:`)', proto?.sides[0].text === 'constructor: Foo', JSON.stringify(proto));
     const protoNames = ['Constructor', '__proto__', 'toString'].map(n => parseCompare(`side: ${n}\nx\nside: B\n${F}\ny\n${F}`));
-    check('a side NAMED like an object\'s own property is text, and its code gets no language from it', protoNames.every(c => c
-        && c.sides[0].kind === 'text' && (c.sides[1].lang === null || typeof c.sides[1].lang === 'string')), JSON.stringify(protoNames));
+    check('a side NAMED like an object\'s own property is text', protoNames.every(c => c && c.sides[0].kind === 'text'), JSON.stringify(protoNames));
+    const protoCode = ['Constructor', '__proto__', 'hasOwnProperty'].map(n => parseCompare(`side: A\nx\nside: ${n}\n${F}\ny\n${F}`));
+    check('…and code under such a name gets no language from it', protoCode.every(c => c && c.sides[1].kind === 'code' && c.sides[1].lang === null),
+        JSON.stringify(protoCode));
     const twoNotes = parseCompare('side: Dutch\nHallo\nside: English\nHello\nNote: informal\nTip: also hoi');
     check('a note and a tip are both kept', twoNotes?.note?.includes('informal') && twoNotes?.note?.includes('also hoi'), JSON.stringify(twoNotes));
     const twoTitles = prepareCompareFences(block('title: One\ntitle: Two\nside: A\na\nside: B\nb')).body;
@@ -322,6 +329,8 @@ section('a side\'s own text is not read as keys');
     const oneSide = prepareCompareFences(block('side: English\nHello\nnote: a greeting\ntopic: 4:17')).body;
     check('a one-sided block\'s prose drops the topic\'s ids and keeps the note', !oneSide.includes('4:17') && !/\bnote:/.test(oneSide)
         && oneSide.includes('a greeting') && oneSide.includes('Hello'), oneSide);
+    const topicWords = prepareCompareFences(block('side: English\nHello\nTopic: greetings at work')).body;
+    check('…but a topic: that is words, not ids, is kept in the prose', topicWords.includes('greetings at work') && topicWords.includes('Hello'), topicWords);
     const talkProse = prepareCompareFences(block('side: English\nA: Hello!\nB: Hi!\nside: Dutch\nA: Hallo!\nside: German\nA: Hallo!')).body;
     check('…and three sides\' prose keeps a dialogue\'s A: and B: as they were written', talkProse.includes('A: Hello!\nB: Hi!'), talkProse);
     const titled = parseCompare('Ordering politely\nside: English\nHello\nside: Dutch\nHallo');
@@ -374,8 +383,13 @@ section('an arrow only where one text was made from the other');
     check('a translation written target-first still asks with the original', tc?.front.endsWith('Good morning') && tc?.back === 'Goedemorgen'
         && /English → Dutch/.test(tc?.front || ''), JSON.stringify(tc));
     const linked = compareCard(p('side: [English](https://x.example)\nGood morning\nside: Dutch*\nGoedemorgen\ntopic: 1:2'));
-    check('a side\'s name is plain text on the saved card as in the preview: no link, no mark',
+    check('a side\'s name on the saved card cannot become a markdown link or close the emphasis around it',
         linked?.front.startsWith('*\\[English\\](https://x.example) → Dutch\\**'), JSON.stringify(linked?.front));
+    const typed = compareCard(p('side: C#\nint x;\nside: snake_case\nint_x\ntopic: 1:2'));
+    check('…while a name like C# or snake_case is saved as typed, with no backslash to read in a plain-text view',
+        typed?.front.startsWith('*C# → snake_case*'), JSON.stringify(typed?.front));
+    const edged = compareCard(p('side: _private\na\nside: B\nb\ntopic: 1:2'));
+    check('…and an underscore at a word\'s edge, which could start emphasis, is still escaped', edged?.front.startsWith('*\\_private → B*'), JSON.stringify(edged?.front));
 }
 
 section('Copy and Add card');
@@ -432,7 +446,11 @@ section('a translation is checked both ways before it is offered as a card');
     const nlRoles = new Map([['origineel', 'original'], ['vertaling', 'translation']]);
     check('…or named so in the interface language', isTranslation(parseCompare('side: Origineel\nWhere is the station?\nside: Vertaling\nWaar is het station?'), 'nl', nlRoles) === true);
     check('a language name with a remark after it is still that language', tr('side: English\nWould you like a coffee?\nside: Dutch (formal)\nWilt u een koffie?') === true);
-    check('a language code is that language', tr('side: EN\nWhere is the station?\nside: NL\nWaar is het station?') === true);
+    check('a language missing from the short list is a language too, so its pair is checked both ways (Bengali, Swahili, Bangla, Tagalog)',
+        tr('side: English\nGood morning\nside: Bengali\nসুপ্রভাত') === true && tr('side: English\nGood morning\nside: Swahili\nHabari za asubuhi') === true
+        && tr('side: Bangla\nসুপ্রভাত\nside: English\nGood morning') === true && tr('side: Tagalog\nMagandang umaga\nside: English\nGood morning') === true
+        && compareCard(parseCompare('side: English\nGood morning\nside: Bengali\nসুপ্রভাত\ntopic: 1:2'))?.reverse !== null);
+    check('a language code is that language',tr('side: EN\nWhere is the station?\nside: NL\nWaar is het station?') === true);
     check('before/after is not', tr('before: Ik heb gegaan.\nafter: Ik ben gegaan.') === false);
     check('two versions in one language are not', tr('side: Direct\nWaar is het station?\nside: Polite\nWeet u waar het station is?') === false);
     check('the same language twice is not', tr('side: English\nhello\nside: English\nhi') === false);
@@ -456,13 +474,17 @@ section('a translation is checked both ways before it is offered as a card');
     check('a translation that could not be checked is not offered', compareCheck([ok, unk], true)?.verdict === 'disputed'
         && /could not be checked/.test(compareCheck([ok, unk], true)?.reason || ''), JSON.stringify(compareCheck([ok, unk], true)));
     check('…nor when the whole request failed (one verdict back for two cards)', compareCheck([unk], true)?.verdict === 'disputed');
+    check('…nor when only the first way came back: one "ok" never speaks for the way not asked', compareCheck([ok], true)?.verdict === 'disputed'
+        && /could not be checked/.test(compareCheck([ok], true)?.reason || ''), JSON.stringify(compareCheck([ok], true)));
     check('anything else that could not be checked stays offered and says so, as a prepared card', compareCheck([unk], false) === unk);
     check('still checking is still checking', compareCheck(null, true) === undefined && compareCheck([ok, undefined], true) === undefined);
     const say = { reverse: (w) => `R:${w}`, unchecked: (w) => `U:${w}` };
     check('the reasons a learner reads come from the caller, in their language',
         compareCheck([ok, no], true, say)?.reason === `R:${no.reason}` && compareCheck([ok, unk], true, say)?.reason === `U:${unk.reason}`
         && compareCheck([ok, { verdict: 'disputed' }], true, say)?.reason === 'R:null');
-    check('…and Add card passes translated ones', /export function CompareCardAdd[\s\S]*?compareCheck\([^;]*?t\("asked the other way round, \{\{reason\}\}"[^;]*?t\("the translation could not be checked"/.test(proposals));
+    check('the remembered checks are kept per number of ways asked, so a pair that becomes a translation is asked again',
+        /export function CompareCardAdd[\s\S]*?useChecks\(`\$\{key\}:check:\$\{asked\.length\}`/.test(proposals));
+    check('…and Add card passes translated ones',/export function CompareCardAdd[\s\S]*?compareCheck\([^;]*?t\("asked the other way round, \{\{reason\}\}"[^;]*?t\("the translation could not be checked"/.test(proposals));
 }
 
 section('what changed between two versions');
@@ -849,6 +871,9 @@ section('Add card, mounted: what is asked, and when Add is offered');
     // marked as asked, and their Add card never offered.
     check('the drawer looks topics up 20 at a time', /pending\.slice\(at, at \+ 20\)/.test(drawer) && /api\.resolveNodeLabels\(batch\)/.test(drawer)
         && /slice\(0, 20\)/.test(readFileSync(join(repoRoot, 'server/today.js'), 'utf8')));
+    const md = readFileSync(join(repoRoot, 'src/components/Markdown.tsx'), 'utf8');
+    check('"Generating comparison…" names the card in the interface language', /const PendingVisual[\s\S]*?const label = t\(english\);/.test(md)
+        && /"Comparison":\s*"Vergleich"/.test(readFileSync(join(repoRoot, 'src/locales/de.json'), 'utf8')));
 }
 
 rmSync(scratch, { recursive: true, force: true });

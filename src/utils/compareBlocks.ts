@@ -106,6 +106,8 @@ const FENCE_LINE = /^[ \t]{0,3}(`{3,}(?![^\n]*`)|~{3,})(.*)$/;
 const OPENER = /^[ \t]{0,3}(`{3,})[ \t]*(compare|comparison)[ \t]*$/i;
 /** A side's name and its text on one line: `side: Dutch: Hallo`. */
 const NAME_AND_TEXT = /^([^:\n]{1,30}):\s+(\S[\s\S]*)$/;
+/** A `topic:` value that is the course and topic ids, not words. */
+const TOPIC_IDS = /^(\d+)\s*:\s*(\d+)$/;
 
 const closes = (line: string, marker: string) => {
     const m = line.match(FENCE_LINE);
@@ -259,7 +261,7 @@ export function parseCompare(inner: string): CompareBlock | null {
     // A note and a tip are both said.
     const rawNote = all('note').map(fieldText).filter(Boolean).join('\n\n');
     const note = rawNote ? (rawNote.length > COMPARE_NOTE_MAX ? `${rawNote.slice(0, COMPARE_NOTE_MAX - 1).trimEnd()}…` : rawNote) : null;
-    const ids = (first('topic')?.value ?? '').match(/^(\d+)\s*:\s*(\d+)$/);
+    const ids = (first('topic')?.value ?? '').match(TOPIC_IDS);
     const projectId = ids ? asId(ids[1]) : null;
     const nodeId = ids ? asId(ids[2]) : null;
     return {
@@ -301,7 +303,8 @@ export function compareAsProse(inner: string): string {
         const role = roleOfKey(f.key);
         const other = otherOfKey(f.key);
         const body = f.lines.join('\n').trim();
-        if (other === 'topic') { parts.push(body); continue; }
+        // `topic: 4:17` is ids; `Topic: the weather` is words, kept.
+        if (other === 'topic' && TOPIC_IDS.test(f.value)) { parts.push(body); continue; }
         if (other === 'title') { parts.push(`**${flat([f.value, body].join(' '))}**`); continue; }
         if (other) { parts.push([f.value, body].filter(Boolean).join('\n')); continue; }
         const label = body ? f.value : (role ? ROLE_WORDS[role] : '');
@@ -314,27 +317,44 @@ export function compareAsProse(inner: string): string {
 /** Languages a side's name is matched against. */
 const LANG_CODES = ['en', 'nl', 'de', 'fr', 'es', 'it', 'pt', 'pl', 'tr', 'ru', 'uk', 'ar', 'ja', 'zh', 'ko', 'sv', 'da', 'nb', 'fi', 'cs', 'sk',
     'hu', 'ro', 'bg', 'el', 'he', 'hi', 'id', 'vi', 'th', 'fa', 'hr', 'sr', 'sl', 'lt', 'lv', 'et', 'ca', 'eu', 'af', 'sw', 'ms'];
+/** English names CLDR no longer gives (it says "Bangla", "Filipino"). */
+const LANG_ALIASES: Record<string, string> = { bengali: 'bn', farsi: 'fa', tagalog: 'tl', mandarin: 'zh' };
 const langNames = new Map<string, Map<string, string>>();
+let allCodes: string[] | null = null;
 /**
  * The language a side is named after ("Dutch", "Nederlands", "néerlandais"
- * in a French interface), or undefined for a name that is not a language.
+ * in a French interface, "Bengali"), or undefined for a name that is not a
+ * language. Any language the runtime can name counts, so a pair in a language
+ * missing from a short list still gets its translation checked both ways.
  */
 export function langOfLabel(label: string, ui = 'en'): string | undefined {
     // "Dutch (formal)" is still Dutch; "NL" is the code itself.
     const name = label.replace(/\s*\([^)]*\)\s*$/, '').trim().toLowerCase();
     if ((LANG_CODES as readonly string[]).includes(name)) return name;
+    const alias = own(LANG_ALIASES, name);
+    if (alias) return alias;
     if (!name || name.length > 30 || typeof Intl === 'undefined' || !('DisplayNames' in Intl)) return undefined;
     let names = langNames.get(ui);
     if (!names) {
         names = new Map();
-        for (const code of LANG_CODES) {
-            for (const locale of [ui, 'en', code]) {
-                try {
-                    const n = new Intl.DisplayNames([locale], { type: 'language' }).of(code);
-                    if (n && n !== code) names.set(n.toLowerCase(), code);
-                } catch { /* a locale this runtime lacks */ }
+        const named = (locale: string) => {
+            try { return new Intl.DisplayNames([locale], { type: 'language', fallback: 'none' }); } catch { return null; /* a locale this runtime lacks */ }
+        };
+        // Every two-letter code the runtime has a name for.
+        if (!allCodes) {
+            const en = named('en');
+            allCodes = [];
+            for (let x = 97; x <= 122; x++) for (let y = 97; y <= 122; y++) {
+                const code = String.fromCharCode(x, y);
+                try { if (en?.of(code)) allCodes.push(code); } catch { /* not a code */ }
             }
         }
+        for (const locale of [ui, 'en']) {
+            const dn = named(locale);
+            for (const code of allCodes) { const n = dn?.of(code); if (n) names.set(n.toLowerCase(), code); }
+        }
+        // A language's own name ("Nederlands") for the common ones.
+        for (const code of LANG_CODES) { const n = named(code)?.of(code); if (n) names.set(n.toLowerCase(), code); }
         langNames.set(ui, names);
     }
     return names.get(name);
@@ -430,7 +450,11 @@ export function compareCard(
     if (!block.topic) return null;
     const [a, b] = flowOf(block, roleWords) === 1 ? [block.sides[1], block.sides[0]] : block.sides;
     // A name is plain text on the card as in the preview: no link or mark.
-    const plain = (s: string) => s.replace(/[\\`*_[\]<>~$|#!]/g, ch => `\\${ch}`);
+    // Only what could mark mid-line is escaped, so `C#` and `snake_case` stay
+    // as typed wherever the card is read as text.
+    const word = /[\p{L}\p{N}]/u;
+    const plain = (s: string) => s.replace(/[\\`*[\]<>~$]/g, ch => `\\${ch}`)
+        .replace(/_/g, (ch, i: number, all: string) => (word.test(all[i - 1] ?? '') && word.test(all[i + 1] ?? '') ? ch : '\\_'));
     const way = (x: CompareSide, y: CompareSide) => (nameOf(x) && nameOf(y) ? `*${plain(nameOf(x))} → ${plain(nameOf(y))}*\n\n` : '');
     const front = `${way(a, b)}${sideMarkdown(a)}`;
     const back = sideMarkdown(b);
@@ -468,8 +492,11 @@ export function compareCheck<T extends CheckVerdict>(
 ): T | CheckVerdict | undefined {
     if (!checks || !checks.length) return undefined;
     const forward = checks[0];
-    // A failed request answers with one verdict for every card it asked about.
-    const back = translation ? (checks.length > 1 ? checks[1] : forward) : null;
+    // A failed request answers with one `unchecked` for both ways; any other
+    // lone verdict never speaks for the reverse, which was not asked.
+    const back = !translation ? null
+        : checks.length > 1 ? checks[1]
+        : forward && forward.verdict !== 'unchecked' ? { verdict: 'unchecked', reason: null } : forward;
     if (!forward || (translation && !back)) return undefined;
     if (forward.verdict === 'disputed') return forward;
     if (back?.verdict === 'disputed') return { verdict: 'disputed', reason: say.reverse(back.reason ?? null) };
@@ -492,7 +519,7 @@ export interface PreparedCompare {
  * Find every ```compare block in an answer. A card is rewritten with a fence
  * remark will not close early; what is not a card becomes prose. While
  * streaming, an unclosed block is held back; once settled, a block the model
- * forgot to close runs to the end of the answer, as the card fence's does.
+ * forgot to close is prose, so the words after it stay the answer's own.
  */
 export function prepareCompareFences(content: string, streaming = false): PreparedCompare {
     if (typeof content !== 'string' || !/compar/i.test(content) || !content.includes('```')) return { body: content, pending: null };
@@ -527,6 +554,7 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
         // The last line named a side with a label (`side: Python`), so a bare
         // fence under it may open that side's code rather than close the block.
         let named = false;
+        let codeNamed = false;
         const nextText = (from: number) => {
             for (let k = from; k < lines.length; k++) if (lines[k].trim()) return k;
             return -1;
@@ -544,7 +572,9 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
                     if (named) {
                         const first = nextText(j + 1);
                         if (first === -1) codeFollows = streaming;
-                        else if (!isFieldLine(lines[first])) {
+                        // A key-like first line ends the block, unless the side
+                        // is named after a code language (`note: str = "x"`).
+                        else if (codeNamed || !isFieldLine(lines[first])) {
                             let shut = -1;
                             for (let k = first + 1; k < lines.length; k++) if (closes(lines[k], f[1])) { shut = k; break; }
                             const after = shut === -1 ? -1 : nextText(shut + 1);
@@ -558,7 +588,7 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
                     if (!codeFollows) { end = j; break; }
                 }
                 fence = f[1];
-                named = false;
+                named = codeNamed = false;
                 continue;
             }
             if (line.trim()) {
@@ -570,6 +600,7 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
                 named = !!m && isSideKey(key) && (value
                     ? value.length <= COMPARE_LABEL_MAX && !NAME_AND_TEXT.test(value)
                     : !LOOSE_SIDE_KEYS.has(key));
+                codeNamed = named && !!own(CODE_LABELS, value.toLowerCase());
             }
         }
         if (end === -1 && streaming) {

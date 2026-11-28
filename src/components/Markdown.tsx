@@ -137,7 +137,10 @@ export function unwrapWrappedVisualFences(content: string): string {
 const PendingVisual = memo(({ kind, language, chars }: { kind: string; language: string; chars: number }) => {
     const { t } = useTranslation();
     const num = useNumberFormat();
-    const label = PENDING_KIND_LABELS[kind] ?? kind;
+    const english = PENDING_KIND_LABELS[kind] ?? kind;
+    const label = t(english);
+    // English writes the kind mid-sentence in lower case; a translation keeps its own.
+    const inSentence = label === english ? label.toLowerCase() : label;
     return (
         // `relative`, as the drawn card (VisualBlock): nothing absolute sits
         // inside today, but one added later is placed against this clipping
@@ -149,7 +152,7 @@ const PendingVisual = memo(({ kind, language, chars }: { kind: string; language:
             </div>
             <div className="flex items-center gap-2 px-4 py-6 text-sm text-slate-500 dark:text-slate-400 justify-center">
                 <Loader2 size={14} className="animate-spin" />
-                {t("Generating {{label}}…", { label: label.toLowerCase() })}{' '}{chars > 0 && <span className="tabular-nums text-slate-500 dark:text-slate-300">{t("{{chars}} chars", { count: chars, chars: num(chars) })}</span>}
+                {t("Generating {{label}}…", { label: inSentence })}{' '}{chars > 0 && <span className="tabular-nums text-slate-500 dark:text-slate-300">{t("{{chars}} chars", { count: chars, chars: num(chars) })}</span>}
             </div>
         </div>
     );
