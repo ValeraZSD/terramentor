@@ -114,18 +114,8 @@ function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; 
             </p>
         );
     }
-    // Each line claims no more than was TESTED: "Double-checked" (a second
-    // answer, given without seeing this one, matched), never "correct", since
-    // two answers agreeing is not proof; a page that opens was not read for
-    // what it says.
-    if (check.verdict === 'ok') {
-        return (
-            <p className="inline-flex items-start gap-1.5 text-sm text-slate-500 dark:text-slate-400">
-                <Check className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                {what === 'card' ? t("Double-checked") : t("The page opens.")}
-            </p>
-        );
-    }
+    // A passed check says nothing: the button being there is the result.
+    if (check.verdict === 'ok') return null;
     // A preview never opens the model's address (server/assistantChecks.js
     // `peekLink`); the Save press does, and this line says so.
     if (check.unopened) {

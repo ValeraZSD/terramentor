@@ -135,8 +135,7 @@ console.log('--- a card the assistant offers ---');
     const m = await card({ verdict: 'ok' });
     const row = rowOf(m.host, 'Add card');
     check('a card the check agreed with: Add card is live', !!button(m.host, 'Add card') && !button(m.host, 'Add card').disabled);
-    check('...the check says, beside the button, that it was double-checked', /^Add card\s*Double-checked$/.test(row?.textContent ?? ''), row?.textContent);
-    check('...in one word, without the old wording', !/second AI|not shown this answer|Checked:/.test(m.host.textContent), m.host.textContent);
+    check('...and the row holds the button alone: a passed check says nothing', /^Add card$/.test(row?.textContent ?? '') && !/Double-checked|second AI|Checked:/.test(m.host.textContent), row?.textContent);
     // jsdom draws nothing, so the class is the evidence: a narrow row puts
     // the line ABOVE the button, never under it, where it reads as a result.
     check('...and a narrow row wraps it above the button, not under it', /\bflex-wrap-reverse\b/.test(row?.className ?? ''), row?.className);
@@ -186,7 +185,7 @@ async function link(found) {
 }
 {
     const m = await link({ verdict: 'ok' });
-    check('a link whose page opened: the row says so beside Save link', /^Save link\s*The page opens\.$/.test(rowOf(m.host, 'Save link')?.textContent ?? ''), m.host.textContent);
+    check('a link whose page opened: the row holds Save link alone', /^Save link$/.test(rowOf(m.host, 'Save link')?.textContent ?? ''), m.host.textContent);
     check('...and a narrow row wraps it above the button, as a card does', /\bflex-wrap-reverse\b/.test(rowOf(m.host, 'Save link')?.className ?? ''), rowOf(m.host, 'Save link')?.className);
     m.done();
 }
