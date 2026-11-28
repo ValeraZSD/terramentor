@@ -630,7 +630,8 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             // its real error and then again, generically, on its way out; the
             // second must not overwrite the first.
             if (!isActive(task)) return task.failure ?? null;
-            task.errorMessage = message || 'Failed';
+            // A final refusal's line loses its paths, as on the queued path.
+            task.errorMessage = detail?.final === true ? redactPaths(message || 'Failed') : (message || 'Failed');
             task.failure = describeFailure(detail instanceof Error ? detail
                 : { message: task.errorMessage, ...(detail || {}) }, task);
             settle(task, 'error', { error: task.errorMessage, failure: task.failure });

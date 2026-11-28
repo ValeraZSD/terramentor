@@ -792,7 +792,7 @@ export async function auditLesson(nodeTitle, partTitle, markdown, { priorParts =
             computes,
         };
     } catch (err) {
-        if (err?.name === 'AbortError') throw err;
+        if (err?.name === 'AbortError' || err?.final === true) throw err;
         return { ok: true, available: false, reason: `auditor unavailable (${err.message})`, computes };
     }
 }
@@ -1052,7 +1052,7 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
                     reason = String(parsed.reason || 'the visual contradicts the text').slice(0, 200);
                 }
             } catch (err) {
-                if (err?.name === 'AbortError') throw err;
+                if (err?.name === 'AbortError' || err?.final === true) throw err;
                 // Unavailable checker = keep the visual. Same posture as the
                 // rest of the AI layer: an enhancement, never a dependency.
                 unchecked.push({ kind: v.kind, reason: `checker unavailable (${String(err?.message || err).slice(0, 120)})` });
@@ -1139,7 +1139,7 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
                 });
             }
         } catch (err) {
-            if (err?.name === 'AbortError') throw err;
+            if (err?.name === 'AbortError' || err?.final === true) throw err;
             failures.push(`checker unavailable (${String(err?.message || err).slice(0, 120)})`);
             continue;
         }
@@ -1176,7 +1176,7 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
             const list = parseObject(resp, 'verdicts')?.verdicts;
             if (Array.isArray(list)) verdicts = new Map(list.map((v, k) => [Number.isInteger(v?.n) ? v.n : k + 1, String(v?.correct || '').trim().toLowerCase()]));
         } catch (err) {
-            if (err?.name === 'AbortError') throw err;
+            if (err?.name === 'AbortError' || err?.final === true) throw err;
             arbiterFailed = `second look unavailable (${String(err?.message || err).slice(0, 120)})`;
         }
         for (const r of rows) {
