@@ -84,8 +84,12 @@ async function tailscaleHint(req) {
 
 // The app window's way in on a computer several accounts share: the desktop
 // launcher opens it here with a one-time proof that it can read the library's
-// key, and it leaves with a cookie (server/auth.js `handleLaunch`).
-app.get('/api/auth/launch', handleLaunch);
+// key, and it leaves with a cookie (server/auth.js `handleLaunch`). A request
+// the extension refused is turned away before the proof is read or spent.
+app.get('/api/auth/launch', (req, res) => {
+    if (extensionRefused(req, res)) return;
+    handleLaunch(req, res);
+});
 
 /**
  * A request an extension's `authenticate` hook refused (server/extension.js) is

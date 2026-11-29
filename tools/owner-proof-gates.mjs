@@ -21,6 +21,8 @@
 //      cookie, and redirects to a clean "/" that keeps no proof. It arrives as
 //      another site's navigation (the launcher's page is a file), which the
 //      origin guard lets through for this route alone.
+//   2b. A request the extension's `authenticate` hook refused gets 401 with a
+//      good proof, no cookie, and leaves the proof unspent.
 //   3. A spent, expired, other-port, wrong-key or malformed proof sets nothing,
 //      and a second cookie jar cannot reuse a proof the first one spent.
 //   4. A program on the computer sends a fresh proof per request; a replayed one
@@ -37,7 +39,7 @@
 
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,6 +56,12 @@ delete process.env.AUTH_ALLOW_OPEN_REMOTE;
 const B = new URL('../server/', import.meta.url).href;
 const { default: db, DB_PATH } = await import(B + 'database.js');
 const { createApp } = await import(B + 'app.js');
+// An extension that refuses a request marked `X-Person: out` and has no
+// opinion on any other (section 2b).
+const hooks = join(scratch, 'hooks.mjs');
+writeFileSync(hooks, "export default { authenticate: (req) => (req.headers['x-person'] === 'out' ? { signedIn: false, fields: {} } : null) };\n");
+const { loadExtension } = await import(B + 'extension.js');
+await loadExtension(hooks);
 
 let pass = 0, fail = 0;
 const ok = (label, cond, extra = '') => {
@@ -160,6 +168,19 @@ let jar = '';
     ok('…and still lands on the app\'s own page rather than an error', again.status === 303 && again.headers.location === '/');
     const other = await call('/api/projects', { cookie: ownCookieOf(again).split(';')[0] || undefined });
     ok('a second cookie jar cannot reuse the spent URL', other.status === 401);
+}
+
+console.log('\n--- 2b. a request the extension refused ---');
+{
+    // The extension's verdict is final on the public sign-in routes: a good
+    // proof on a request it turned away opens nothing and is not spent.
+    const FROM_THE_PAGE = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+    const p = proof();
+    const refused = await launch(p, { headers: { ...FROM_THE_PAGE, 'X-Person': 'out' } });
+    ok('a good proof on a refused request: 401', refused.status === 401, `status ${refused.status}`);
+    ok('…sets no owner cookie', !ownCookieOf(refused), refused.setCookie.join(' | '));
+    const later = await launch(p, { headers: FROM_THE_PAGE });
+    ok('…and leaves the proof unspent: the same URL without the refusal gets in', later.status === 303 && !!ownCookieOf(later), `status ${later.status}`);
 }
 
 console.log('\n--- 3. proofs that must not work ---');
