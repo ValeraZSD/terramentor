@@ -2349,7 +2349,7 @@
   "Ollama is not running": "Ollama draait niet",
   "Ollama is not running at {{url}}. Please start Ollama first.": "Ollama draait niet op {{url}}. Start Ollama eerst.",
   "Ollama is not running at {{url}}. Please start Ollama first. ({{code}})": "Ollama draait niet op {{url}}. Start Ollama eerst. ({{code}})",
-  "Ollama, LM Studio or llama.cpp. Teaches well with 24 GB of video memory or more.": "Ollama, LM Studio of llama.cpp. Geeft goed les met 24 GB videogeheugen of meer.",
+  "Ollama, LM Studio or llama.cpp. Teaches well with a model of the recommended size, which wants 24 GB of video memory or more.": "Ollama, LM Studio of llama.cpp. Geeft goed les met een model van het aanbevolen formaat, dat 24 GB videogeheugen of meer nodig heeft.",
   "On": "Aan",
   "on {{count}} days_one": "op {{count}} dag",
   "on {{count}} days_other": "op {{count}} dagen",

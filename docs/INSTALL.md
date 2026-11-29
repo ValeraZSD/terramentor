@@ -102,7 +102,9 @@ three newest of these are kept. A source checkout whose database code changed wi
 those is kept. If the copy cannot be written (a full disk, a folder the app may not write to), the
 app does not start and says why, and no migration runs: free the space and start again, or set
 `MIGRATE_WITHOUT_BACKUP=1` for one start to change the library without a copy. The copy holds the
-library only: keys and sign-ins live in `terramentor.secrets.json` beside it. A minor version may
+database only: keys and sign-ins live in `terramentor.secrets.json` beside it, and uploaded files
+and card pictures in the `vault` folder, so a document deleted after the upgrade comes back from
+the copy without its file. A minor version may
 migrate the database and a patch never does; every [changelog](../CHANGELOG.md) entry says which.
 
 ## What 1.0 promises

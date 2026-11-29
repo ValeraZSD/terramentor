@@ -2536,7 +2536,7 @@
   "Ollama is not running": "Ollama no está en marcha",
   "Ollama is not running at {{url}}. Please start Ollama first.": "Ollama no está en marcha en {{url}}. Inicia Ollama primero.",
   "Ollama is not running at {{url}}. Please start Ollama first. ({{code}})": "Ollama no está en marcha en {{url}}. Inicia Ollama primero. ({{code}})",
-  "Ollama, LM Studio or llama.cpp. Teaches well with 24 GB of video memory or more.": "Ollama, LM Studio o llama.cpp. Enseña bien con 24 GB de memoria de vídeo o más.",
+  "Ollama, LM Studio or llama.cpp. Teaches well with a model of the recommended size, which wants 24 GB of video memory or more.": "Ollama, LM Studio o llama.cpp. Enseña bien con un modelo del tamaño recomendado, que necesita 24 GB de memoria de vídeo o más.",
   "On": "Activado",
   "on {{count}} days_many": "en {{count}} días",
   "on {{count}} days_one": "en {{count}} día",

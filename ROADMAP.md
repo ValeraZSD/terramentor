@@ -23,8 +23,9 @@ Recall questions will get better at finding what you have started to forget. A t
 talk to is planned too, one that follows your accent and pronunciation and hears how you are
 doing from your voice.
 
-**More languages.** The interface comes in fourteen languages, and the server's refusals come in
-yours. Next are more languages and native speakers reading the translations.
+**More languages.** The interface comes in fourteen languages, and so do the server's own refusals,
+such as a file over the size limit. Next are the messages a file reader passes on, more languages
+and native speakers reading the translations.
 
 **Courses you can share.** A course can already be exported as one file, and each question and
 card a model wrote says which model it was. Next, a course you imported can fetch its author's

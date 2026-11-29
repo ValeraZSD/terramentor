@@ -2349,7 +2349,7 @@
   "Ollama is not running": "Ollama çalışmıyor",
   "Ollama is not running at {{url}}. Please start Ollama first.": "Ollama, {{url}} adresinde çalışmıyor. Lütfen önce Ollama'yı başlatın.",
   "Ollama is not running at {{url}}. Please start Ollama first. ({{code}})": "Ollama, {{url}} adresinde çalışmıyor. Lütfen önce Ollama'yı başlatın. ({{code}})",
-  "Ollama, LM Studio or llama.cpp. Teaches well with 24 GB of video memory or more.": "Ollama, LM Studio veya llama.cpp. 24 GB veya daha fazla video belleğiyle iyi öğretir.",
+  "Ollama, LM Studio or llama.cpp. Teaches well with a model of the recommended size, which wants 24 GB of video memory or more.": "Ollama, LM Studio veya llama.cpp. Önerilen boyuttaki bir modelle iyi öğretir; bu model 24 GB veya daha fazla video belleği ister.",
   "On": "Açık",
   "on {{count}} days_one": "{{count}} günde",
   "on {{count}} days_other": "{{count}} günde",

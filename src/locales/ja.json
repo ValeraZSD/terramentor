@@ -2162,7 +2162,7 @@
   "Ollama is not running": "Ollama が起動していません",
   "Ollama is not running at {{url}}. Please start Ollama first.": "{{url}} で Ollama が起動していません。先に Ollama を起動してください。",
   "Ollama is not running at {{url}}. Please start Ollama first. ({{code}})": "{{url}} で Ollama が起動していません。先に Ollama を起動してください。（{{code}}）",
-  "Ollama, LM Studio or llama.cpp. Teaches well with 24 GB of video memory or more.": "Ollama、LM Studio、llama.cpp。24GB以上のビデオメモリがあれば、しっかり教えられます。",
+  "Ollama, LM Studio or llama.cpp. Teaches well with a model of the recommended size, which wants 24 GB of video memory or more.": "Ollama、LM Studio、llama.cpp。推奨サイズのモデルならしっかり教えられます。そのモデルには24GB以上のビデオメモリが必要です。",
   "On": "オン",
   "on {{count}} days_other": "{{count}} 日間",
   "On GitHub you will also pick where you saw it.": "GitHub では、どこで見たかも選びます。",

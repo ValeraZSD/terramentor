@@ -2162,7 +2162,7 @@
   "Ollama is not running": "Ollama 未运行",
   "Ollama is not running at {{url}}. Please start Ollama first.": "{{url}} 上的 Ollama 未运行。请先启动 Ollama。",
   "Ollama is not running at {{url}}. Please start Ollama first. ({{code}})": "{{url}} 上的 Ollama 未运行。请先启动 Ollama。（{{code}}）",
-  "Ollama, LM Studio or llama.cpp. Teaches well with 24 GB of video memory or more.": "Ollama、LM Studio 或 llama.cpp。显存 24 GB 或以上时教得好。",
+  "Ollama, LM Studio or llama.cpp. Teaches well with a model of the recommended size, which wants 24 GB of video memory or more.": "Ollama、LM Studio 或 llama.cpp。使用推荐大小的模型时教得好，这类模型需要 24 GB 或以上显存。",
   "On": "开",
   "on {{count}} days_other": "共 {{count}} 天",
   "On GitHub you will also pick where you saw it.": "在 GitHub 上你还需要选择是在哪里看到的。",

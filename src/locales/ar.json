@@ -3097,7 +3097,7 @@
   "Ollama is not running": "Ollama لا يعمل",
   "Ollama is not running at {{url}}. Please start Ollama first.": "Ollama لا يعمل على {{url}}. يرجى تشغيل Ollama أولا.",
   "Ollama is not running at {{url}}. Please start Ollama first. ({{code}})": "Ollama لا يعمل على {{url}}. يرجى تشغيل Ollama أولا. ({{code}})",
-  "Ollama, LM Studio or llama.cpp. Teaches well with 24 GB of video memory or more.": "Ollama أو LM Studio أو llama.cpp. يعلّم جيدا مع 24 GB من ذاكرة الفيديو أو أكثر.",
+  "Ollama, LM Studio or llama.cpp. Teaches well with a model of the recommended size, which wants 24 GB of video memory or more.": "Ollama أو LM Studio أو llama.cpp. يعلّم جيدا مع نموذج بالحجم الموصى به، ويحتاج إلى 24 GB من ذاكرة الفيديو أو أكثر.",
   "On": "مفعل",
   "on {{count}} days_few": "في {{count}} أيام",
   "on {{count}} days_many": "في {{count}} يوما",
