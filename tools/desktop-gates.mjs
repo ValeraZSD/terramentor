@@ -13,7 +13,7 @@
  *   node tools/desktop-gates.mjs --base <sha>   (the macOS bundle's executable
  *                                               taken from that commit instead)
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, delimiter } from 'node:path';
@@ -2001,9 +2001,14 @@ console.log('\n--- the window opens on a one-time page, not a proof on the comma
     ok('an address that could end the script or the attribute is escaped', !/<\/script><script>/.test(hostile) && !/"><\/script>/.test(hostile));
 
     // Pages are swept once their proof can no longer be spent.
-    const later = Date.now() + 6 * 60 * 1000;
+    // A fixed instant: the first page is dated to it, the second launch comes
+    // six minutes later, and each page's time is set, not read from the clock.
+    const T0 = Date.UTC(2026, 0, 1, 12, 0, 0);
+    utimesSync(made.page, T0 / 1000, T0 / 1000);
+    const later = T0 + 6 * 60 * 1000;
     const second = desktopLib.writeLaunchPage({ appUrl: 'http://127.0.0.1:3017', key, profileDir: profile, proof: () => PROOF, now: () => later });
     ok('a page older than the proof\'s five minutes goes at the next launch', !existsSync(made.page) && existsSync(second.page));
+    utimesSync(second.page, later / 1000, later / 1000);
     writeFileSync(join(profile, 'launch', 'notes.txt'), 'kept');
     desktopLib.sweepLaunchPages(join(profile, 'launch'), { now: () => later + 60 * 60 * 1000 });
     ok('…and the sweep removes only launch pages', existsSync(join(profile, 'launch', 'notes.txt')) && !existsSync(second.page));

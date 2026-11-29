@@ -58,6 +58,9 @@ const SUPPRESSED = {
     'src/components/atlas/BridgeList.tsx': {
         'jsx-a11y/control-has-associated-label': 'the button shows the topic and course names, one level deeper (ui/OwnLine) than the rule looks',
     },
+    'src/components/feed/InlineQuestion.tsx': {
+        'jsx-a11y/no-autofocus': 'the box takes the caret only when the learner\'s Check opened a second try',
+    },
 };
 const require = createRequire(import.meta.url);
 const OXLINT = join(dirname(require.resolve('oxlint/package.json')), 'bin', 'oxlint');

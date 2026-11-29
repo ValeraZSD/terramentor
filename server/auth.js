@@ -712,9 +712,11 @@ const MAX_SPENT_PROOFS = 10_000;
 
 /** Take an owner proof for the port this request arrived on: true once, when it is good. */
 function spendOwnerProof(req, proof) {
-    const read = readOwnerProof(ownerKey(), proof, req?.socket?.localPort);
-    if (!read) return false;
+    // One clock read for the check and the sweep, so a proof at the end of its
+    // five minutes is not swept from the spent list and then taken again.
     const now = Math.floor(Date.now() / 1000);
+    const read = readOwnerProof(ownerKey(), proof, req?.socket?.localPort, { now });
+    if (!read) return false;
     for (const [nonce, expires] of spentProofs) if (expires < now) spentProofs.delete(nonce);
     if (spentProofs.has(read.nonce) || spentProofs.size >= MAX_SPENT_PROOFS) return false;
     spentProofs.set(read.nonce, read.expires);
@@ -873,7 +875,11 @@ export function announceSetupCode() {
 }
 function extensionSetupCode() {
     const give = extension().setupCode;
-    return typeof give === 'function' ? String(give() || '').trim() : '';
+    if (typeof give !== 'function') return '';
+    // Only a string is a code: a Promise or an object would otherwise become
+    // the code "[object Promise]", which anyone could type.
+    const code = give();
+    return typeof code === 'string' ? code.trim() : '';
 }
 export function checkSetupCode(code) {
     const expected = extensionSetupCode().toUpperCase() || setupCode;

@@ -18,7 +18,7 @@ import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
-import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait } from './questionTrust.js';
+import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills } from './drillCheck.js';
 import { learnerFaultForSlot } from './itemReports.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
@@ -1130,7 +1130,8 @@ async function generateOne(f, missing, signal) {
                 try {
                     resp = await generateResponse(user, system, [], { temperature: 0.2, signal, operation: 'authoring' });
                 } catch (err) {
-                    if (signal?.aborted || isTransient(err, signal)) throw err; // retried by generateStep
+                    // A final refusal is no verdict on the map: it ends the burst, unrecorded.
+                    if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
                     failure = err.message;
                     break;
                 }
@@ -1178,7 +1179,8 @@ async function generateOne(f, missing, signal) {
                 console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
             }
         } catch (err) {
-            if (signal?.aborted || isTransient(err, signal)) throw err; // retried by generateStep
+            // A final refusal is no verdict on the topic either: it ends the burst, unrecorded.
+            if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
             // The model could not write usable material for this topic. Record
             // it and move on: the mastery check and the card panel both still
             // generate on demand, so the learner is no worse off than before
@@ -1530,7 +1532,10 @@ async function generateOne(f, missing, signal) {
     // evidence check and the re-verification tier all read; the meta keeps the
     // record tools/feed-audit.mjs counts.
     const unchecked = questionCheck?.available === false;
-    const storedQuestion = unchecked ? markUnverified(question, questionCheck.reason) : question;
+    // The writer's "this task tests form" stands only where the verifier
+    // said so too; unchecked, it waits for the re-check with the rest.
+    const settled = settleFormFlag(question, questionCheck);
+    const storedQuestion = unchecked ? markUnverified(settled, questionCheck.reason) : settled;
     db.prepare(`
         INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
         VALUES (?, 'question', ?, ?, ?, 'ready')
@@ -1738,7 +1743,7 @@ async function runBurst() {
         // slot spinning) until something else happened to kick the writer.
         kickWhenBackoffEnds();
         console.error(`[FeedGen] Generation failed (attempt ${consecutiveFailures}, backing off):`, err.message);
-        if (handle) handle.fail(err.message, tasks.finalSentence(err));
+        if (handle) handle.fail(err.message, err);
     }
 }
 

@@ -109,7 +109,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
         <FeedCardShell
             projectColor={fc.project_color}
             projectName={fc.project_name}
-            nodeTitle={fc.node_title || 'Flashcard'}
+            nodeTitle={fc.node_title || t("Flashcard")}
             // A card met twice in one scroll needs to say WHY, or the second
             // copy reads as a duplicate the feed failed to dedupe rather than as
             // the repetition that was just asked for.
@@ -154,16 +154,20 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                     {/* autoPlay only once the learner has flipped: in the feed a
                         card arrives by SCROLLING, and a page that starts talking
                         because something drifted into view is hostile. The front's
-                        clip has a button and waits to be pressed. */}
+                        clip has a button and waits to be pressed; the flip then
+                        says the question first (`sayQuestion`), since nothing
+                        said it yet. */}
                     <div ref={faceRef} className="contents">
                         <CardFace
                             front={fc.front}
                             back={fc.back}
                             extra={fc.extra}
                             extraFront={fc.extra_front}
+                            say={fc.say}
                             flipped={flipped}
                             media={media}
                             autoPlay={flipped}
+                            sayQuestion
                             size="feed"
                         />
                     </div>

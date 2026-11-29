@@ -84,13 +84,32 @@ async function tailscaleHint(req) {
 
 // The app window's way in on a computer several accounts share: the desktop
 // launcher opens it here with a one-time proof that it can read the library's
-// key, and it leaves with a cookie (server/auth.js `handleLaunch`).
-app.get('/api/auth/launch', handleLaunch);
+// key, and it leaves with a cookie (server/auth.js `handleLaunch`). A request
+// the extension refused is turned away before the proof is read or spent.
+app.get('/api/auth/launch', (req, res) => {
+    if (extensionRefused(req, res)) return;
+    handleLaunch(req, res);
+});
+
+/**
+ * A request an extension's `authenticate` hook refused (server/extension.js) is
+ * refused here too, answered as the gate answers it, and true. Its verdict is
+ * final on these public routes as everywhere: no device key, first password or
+ * ended sessions for a request it turned away. Signing out stays open.
+ */
+function extensionRefused(req, res) {
+    const ext = extensionAuth(req);
+    if (!ext || ext.signedIn) return false;
+    res.status(401).json({ ...ext.fields, ...keyed('Sign in again'), authRequired: true });
+    return true;
+}
 
 // A device that scanned the QR code in Settings (server/devices.js). The code
 // is one-time and ten minutes long; a wrong one costs a login attempt, so it
 // shares the password's throttle.
 app.post('/api/auth/pair', (req, res) => {
+    // Before the code is looked at, so a refused request does not spend it.
+    if (extensionRefused(req, res)) return;
     const wait = loginBlocked(req);
     if (wait > 0) return res.status(429).json({ ...keyed('Too many attempts. Try again in {{wait}}s.', { wait }), retryAfter: wait });
     if (!claimPairingOffer(req.body && req.body.code)) {
@@ -132,6 +151,7 @@ app.post('/api/auth/logout', (req, res) => {
  * connected devices.
  */
 app.post('/api/auth/sign-out-everywhere', wrap(async (req, res) => {
+    if (extensionRefused(req, res)) return;
     if (!isAuthEnabled()) {
         if (!isLocalRequest(req)) return res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
         removeDevicesExcept(null);
@@ -155,6 +175,7 @@ app.post('/api/auth/sign-out-everywhere', wrap(async (req, res) => {
 // code attempts share the login throttle.
 let firstPasswordPending = false;
 app.post('/api/auth/setup', wrap(async (req, res) => {
+    if (extensionRefused(req, res)) return;
     if (isAuthEnabled()) return res.status(409).json(keyed('A password is already set'));
     const password = req.body && req.body.password;
     if (!isLocalRequest(req)) {
@@ -232,11 +253,8 @@ app.post('/api/auth/disable', wrap(async (req, res) => {
 function apiKeyRefused(req, res) {
     // An extension that signs people in itself stands for the password here
     // too (server/extension.js), with or without a password of the app's own.
+    if (extensionRefused(req, res)) return true;
     const ext = extensionAuth(req);
-    if (ext && !ext.signedIn) {
-        res.status(401).json({ ...ext.fields, ...keyed('Sign in again'), authRequired: true });
-        return true;
-    }
     if ((!ext && !isAuthEnabled()) || !isRequestAuthenticated(req)) {
         res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
         return true;

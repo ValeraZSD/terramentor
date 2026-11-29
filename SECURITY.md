@@ -124,8 +124,8 @@ different cases, covered with the other limits under "What is NOT protected".
   - **(e) Web search for an ANSWER**, described under "Web search for answers", which is also
     **off by default**.
 
-  Nothing else. There is **no telemetry, no analytics and no crash reporting**; see "Verifying
-  the no-telemetry claim" below, because you should not take our word for it.
+  Nothing else. There is **no telemetry, no analytics and no crash reporting**;
+  "Verifying the no-telemetry claim" below shows how to check it yourself.
 - **A fetch for content goes only where it was checked to go** (`server/netSafety.js`,
   `safeFetch`). A course you import, a model choosing pages from search results, or a link
   someone sent you could otherwise point the server at a service on your own computer or
@@ -593,9 +593,14 @@ with it, and a copy built from this repository loads none.
   module may provide.
 - **What a hook can change** is what the person running the server could change by editing the
   code: who is signed in, which settings the page may write, which model a call uses and the
-  requests sent to it. A request its `authenticate` hook signs in counts as holding the password
-  everywhere the password counts: the network settings, connected devices, the API key (read,
-  regenerate, delete) and update controls only the owner may change. Its `trustProxy` value decides
+  OpenAI-shaped requests sent to it (the native Ollama client does not go through the hook). It
+  may hide the update and desktop controls; refusing their writes is its request guard's job. A
+  request its `authenticate` hook signs in counts as holding the password
+  wherever the password's own session counts: the network settings, the connected-device list and the
+  Tailscale switch, the API key (read, regenerate, delete) and update controls only the owner may
+  change. A code that connects a new device, and passing the app on to the tailnet, still take this
+  computer or the password typed again. A request it refuses is refused on the sign-in routes too:
+  it pairs no device, sets no first password and ends no sessions. Its `trustProxy` value decides
   which client address and scheme the server reads from a relayed request: the address the sign-in
   throttle counts, the tailnet check behind Tailscale sign-in, the session cookie's Secure flag and
   the address offered to a phone. A request that carries a forwarded header never counts as this
@@ -636,11 +641,11 @@ These are the edges of what the app can promise, and what to do at each one.
   including your private notes. Neither is `terramentor.secrets.json` beside it: keeping your keys
   out of the library means a copy of the library does not carry them, not that the keys are
   encrypted, and any program running as you can read both files. If you need encryption at rest,
-  use full-disk encryption (BitLocker, FileVault, LUKS). We do not currently offer
-  application-level encryption.
-- **There is no multi-user model.** No roles, no per-user data separation, no record of who did
-  what (the Activity log below records what the app did, for one person). One person, one
-  machine. Do not run this as a shared service for a class.
+  use full-disk encryption (BitLocker, FileVault, LUKS).
+- **One library is one person.** Inside a library there are no roles, no per-user data
+  separation and no record of who did what (the Activity log below records what the app did,
+  for one person). Do not share one library among a class; give each person their own
+  library.
 - **The password is built for your own networks.** It keeps other people on your LAN or
   tailnet out (scrypt hashing, the sign-in throttle and server-side sign-ins described above).
   The app has no second factor, and it is not built or tested as a public web service. Over
@@ -664,8 +669,8 @@ These are the edges of what the app can promise, and what to do at each one.
   document as its extracted text. A phone photo is redrawn in the browser before it is
   uploaded, which leaves the camera's location data behind. Attached files are stored on your
   machine with their conversation and deleted with it. Local models (Ollama, llama.cpp) keep it
-  on the machine. The app cannot
-  make a remote provider private and does not pretend to. What it can do is pass on a term you
+  on the machine. A remote provider's own terms decide what it does with what you send. What
+  the app can do is pass on a term you
   set yourself: `AI_EXTRA_BODY` (see `.env.example`) merges a JSON object into every request to
   an OpenAI-compatible endpoint, chat and embeddings alike, which is how you send something like
   OpenRouter's `{"provider":{"zdr":true,"data_collection":"deny"}}`; retention there is decided
@@ -1063,7 +1068,7 @@ about ten minutes:
 2. Start a capture: `tcpdump`/Wireshark, or your OS firewall's outbound logging.
 3. Start the app, use it hard: browse the feed, open projects, add notes, run a review. Upload a
    PDF whose equations came out as empty brackets and let recovery run in "OCR only"; that is
-   the path that would download a language model if this file were lying to you.
+   the path that would download a language model, if any did.
 4. You should see **zero** outbound connections beyond loopback.
 5. Now turn AI features on and repeat. You should see connections to your configured endpoint
    (and to the connections you gave a job or chose as backups, if you did)
@@ -1138,15 +1143,14 @@ of them reaches the downloaded file.
 Report privately, not as a public issue: **valerazsd@gmail.com**. Include what you did, what
 happened, and what you expected. You will get an acknowledgement within a few days.
 
-This is a single-maintainer project. There is no bug bounty and no formal SLA. What you will
-get is an honest answer about whether it is a real problem, and if it is, a fix and a public
-note about it.
+There is no bug bounty and no formal SLA. You will get an answer on whether it is a real
+problem and, if it is, a fix and a public note about it.
 
 Please do not test against anyone else's instance.
 
 ## Supported versions
 
-Single maintainer: support means the latest release and the current `main`. Security fixes are
+Supported: the latest release and the current `main`. Security fixes are
 not backported to older tags.
 
 ## Dependency advisories
@@ -1155,6 +1159,13 @@ not backported to older tags.
 guess which of them matter, this section lists every one that is open, what it is, and whether
 it is reachable in this app. It is checked before each release; if it is out of date relative
 to `npm audit`, that is a bug; please report it.
+
+Between releases, `.github/workflows/npm-audit.yml` runs `npm audit --omit=dev
+--audit-level=high` on the lockfile every week and on every pull request that changes it, and
+goes red on a high or critical advisory in a runtime dependency. Before it audits, it runs the
+same command on a fixture lockfile pinning a version with known high advisories and fails
+unless that comes back red, so an audit that could not reach the advisory database never passes
+as a clean one. The repository's Dependabot alerts and security updates are on as well.
 
 The standing rule: an advisory is fixed promptly when it is reachable, and one that provably is
 not is still closed, in a release of its own if it needs a major-version bump.
@@ -1180,7 +1191,11 @@ growth, and a prototype write via untrusted custom stats, the only *high* outsid
 last are build-time only; `@xmldom/xmldom` runs when a `.docx` file is read, through `mammoth`. For 1.3.0: `body-parser` 2.3 → 2.4 (a compressed body with trailing bytes),
 `multer` 2.4 → 2.5 (a pending async `fileFilter`; none is async here), `dompurify` 3.4.16 →
 3.4.17 through `mermaid` (three sanitizer bypasses; mermaid sanitizes every model-written
-diagram with it, so this one was reachable) and `postcss-selector-parser` 6.1.4 → 6.1.5.
+diagram with it, so this one was reachable) and `postcss-selector-parser` 6.1.4 → 6.1.5. For
+1.7.0: `@hono/node-server` 2.1.5 → 2.1.11 through `@modelcontextprotocol/node` (a crash on a
+socket reset during a WebSocket upgrade, and a backslash read as a path separator past a
+proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp` alone and
+refuses a relayed request).
 
 Closed by an `overrides` entry, because a transitive pin held them back:
 
@@ -1208,7 +1223,7 @@ is inert until you click it.
 `validateUrlTemplate` is the boundary: https only (which is what blocks `javascript:` reaching
 an `href`), no embedded credentials, no unknown placeholders.
 
-A real add-on system is designed but **not built** (`docs/ADDONS.md`), and it will be
+The add-on system (`docs/ADDONS.md`) is a design, and it will be
 capability-based on purpose. Declarative add-ons would execute no code at all; anything that does
 run code would run sandboxed with no ambient
 network or filesystem access. This is a deliberate departure from the Obsidian/VS Code model,

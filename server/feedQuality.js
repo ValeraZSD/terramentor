@@ -792,7 +792,7 @@ export async function auditLesson(nodeTitle, partTitle, markdown, { priorParts =
             computes,
         };
     } catch (err) {
-        if (err?.name === 'AbortError') throw err;
+        if (err?.name === 'AbortError' || err?.final === true) throw err;
         return { ok: true, available: false, reason: `auditor unavailable (${err.message})`, computes };
     }
 }
@@ -945,10 +945,15 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '' 
         // than another call — and asking AFTER the cold solve keeps the primary
         // job (what is the answer) uncontaminated by a critique framing.
         const eliminable = Number.isFinite(parsed.eliminable) ? Math.max(0, Math.trunc(parsed.eliminable)) : null;
+        // Whether a typed task tests FORM, as the verifier reads it without
+        // seeing the writer's `tests_form` (answerFormats.js `settleFormFlag`
+        // keeps the flag only on a true here). null: not asked, or not said.
+        const form = parsed.form === true || parsed.form === 'true' ? true
+            : parsed.form === false || parsed.form === 'false' ? false : null;
 
         // An open answer and a reference solution are AUDITED, never solved
         // cold: many right phrasings, many right programs.
-        if (question.type === 'short_answer') return { ok: true, available: true, reason: 'open question, key not vetoed', eliminable };
+        if (question.type === 'short_answer') return { ok: true, available: true, reason: 'open question, key not vetoed', eliminable, form };
         if (question.type === 'code') return { ok: true, available: true, reason: 'reference solution audited, not vetoed', eliminable };
         // An ordering IS solvable cold, and it is exactly the closed format
         // where a disputed key must veto: the verifier orders the same items
@@ -985,9 +990,12 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '' 
         if (!agrees) {
             return { ok: false, available: true, reason: `answer key disputed (verifier chose "${String(parsed.answer).slice(0, 80)}")`, eliminable };
         }
-        return { ok: true, available: true, reason: 'verified', eliminable };
+        return { ok: true, available: true, reason: 'verified', eliminable, ...(question.type === 'fill_in' ? { form } : {}) };
     } catch (err) {
-        if (err?.name === 'AbortError') throw err;
+        // A final refusal (aiJobs.js fallsOver) is not a verifier that had no
+        // verdict: it ends the caller's run instead of storing the item
+        // unverified or asking the refused model again.
+        if (err?.name === 'AbortError' || err?.final === true) throw err;
         return { ok: true, available: false, reason: `verifier unavailable (${err.message})`, eliminable: null };
     }
 }
@@ -1049,7 +1057,7 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
                     reason = String(parsed.reason || 'the visual contradicts the text').slice(0, 200);
                 }
             } catch (err) {
-                if (err?.name === 'AbortError') throw err;
+                if (err?.name === 'AbortError' || err?.final === true) throw err;
                 // Unavailable checker = keep the visual. Same posture as the
                 // rest of the AI layer: an enhancement, never a dependency.
                 unchecked.push({ kind: v.kind, reason: `checker unavailable (${String(err?.message || err).slice(0, 120)})` });
@@ -1136,7 +1144,7 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
                 });
             }
         } catch (err) {
-            if (err?.name === 'AbortError') throw err;
+            if (err?.name === 'AbortError' || err?.final === true) throw err;
             failures.push(`checker unavailable (${String(err?.message || err).slice(0, 120)})`);
             continue;
         }
@@ -1173,7 +1181,7 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
             const list = parseObject(resp, 'verdicts')?.verdicts;
             if (Array.isArray(list)) verdicts = new Map(list.map((v, k) => [Number.isInteger(v?.n) ? v.n : k + 1, String(v?.correct || '').trim().toLowerCase()]));
         } catch (err) {
-            if (err?.name === 'AbortError') throw err;
+            if (err?.name === 'AbortError' || err?.final === true) throw err;
             arbiterFailed = `second look unavailable (${String(err?.message || err).slice(0, 120)})`;
         }
         for (const r of rows) {

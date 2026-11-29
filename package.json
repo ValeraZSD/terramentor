@@ -1,7 +1,7 @@
 {
   "name": "terramentor",
-  "version": "1.6.0",
-  "description": "An AI tutor for a whole subject: the model you connect writes every lesson and question, and it plans the course against your deadline, asks you to prove each topic before it closes, and brings back what you are forgetting.",
+  "version": "1.7.0",
+  "description": "An open-source AI tutor. Learn complex subjects from scratch: the model you connect writes the course, Terramentor plans it to your deadline, asks you to prove each topic and schedules reviews with FSRS-7.",
   "license": "AGPL-3.0-or-later",
   "author": "ValeraZSD <valerazsd@gmail.com>",
   "repository": {
@@ -43,13 +43,12 @@
     "desktop": "node --env-file-if-exists=.env desktop/launcher.js",
     "build:desktop": "node tools/build-desktop.mjs",
     "start": "npm run dev",
-    "hooks": "git config core.hooksPath .githooks",
     "setup:worktree": "node tools/worktree-setup.mjs",
     "test": "node tools/run-gates.mjs",
     "test:quick": "node tools/run-gates.mjs --quick",
     "i18n:audit": "node tools/i18n-audit.mjs",
     "i18n:extract": "node tools/i18n-extract.mjs",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit && tsc -p tsconfig.server.json"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -115,6 +114,7 @@
   },
   "devDependencies": {
     "@babel/parser": "^8.1.2",
+    "@types/node": "^24.19.4",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/react-syntax-highlighter": "^15.5.13",

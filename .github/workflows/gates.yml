@@ -48,6 +48,9 @@ on:
   # and the release workflow takes a push run that passed as its own.
   push:
     branches: [main, 'release/**']
+  # A merge made with a workflow's own token (tools/merge-robot.mjs) pushes to
+  # main without starting this workflow; the robot dispatches it on main instead.
+  workflow_dispatch:
 
 # A newer push to a pull request replaces the run of the older one. Runs on
 # main are never cancelled: each has a group of its own.
@@ -79,9 +82,6 @@ jobs:
         shell: bash
 
     steps:
-      # Full history, not the default single commit: tools/no-ai-attribution.mjs
-      # reads commit messages over a range, and a shallow clone has no range to
-      # read — it would pass by having nothing to look at.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
@@ -96,7 +96,8 @@ jobs:
 
       - name: Types
         if: matrix.shard == 'rest'
-        run: npx tsc --noEmit
+        # The frontend, then the server modules tsconfig.server.json lists.
+        run: npx tsc --noEmit && npx tsc -p tsconfig.server.json
 
       - name: Server parses
         if: matrix.shard == 'rest'
@@ -168,7 +169,8 @@ jobs:
 
       - name: Types
         if: matrix.shard == 'rest'
-        run: npx tsc --noEmit
+        # The frontend, then the server modules tsconfig.server.json lists.
+        run: npx tsc --noEmit && npx tsc -p tsconfig.server.json
 
       - name: Server parses
         if: matrix.shard == 'rest'
