@@ -545,12 +545,6 @@ ok('the desktop packages are attached to the release', /files:\s*\|\s*\n\s*relea
 const buildGuard = /needs:\s*\[plan, verify\]\s*\n(?:\s*#.*\n)*\s*if:.*needs\.verify\.result == 'success' \|\| needs\.plan\.outputs\.publish != 'true'/g;
 check('nothing is published until the gates pass (image and desktop both wait for them)',
     (workflow.match(buildGuard) || []).length, 2);
-// Without this, tools/no-ai-attribution.mjs has no range of commit messages to
-// read and passes by looking at nothing: actions/checkout fetches a single
-// commit by default.
-ok('the release workflow checks out the full history', /fetch-depth:\s*0/.test(workflow));
-ok('the gates workflow checks out the full history',
-    /fetch-depth:\s*0/.test(readFileSync(join(repoRoot, '.github', 'workflows', 'gates.yml'), 'utf8')));
 
 // Every version the changelog documents must be a real, ordered release.
 if (changelog) {

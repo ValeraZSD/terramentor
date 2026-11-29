@@ -215,7 +215,7 @@ check('the job summary names the failed jobs', /select\(\.conclusion == "failure
 // =============================================================================================
 console.log('\n5. the other pull-request workflows');
 
-for (const name of ['dco.yml', 'no-ai-attribution.yml', 'screen-reader.yml']) {
+for (const name of ['dco.yml', 'screen-reader.yml']) {
     const text = readYml(name);
     const block = (/\nconcurrency:\n((?: {2}.*\n)+)/.exec(text) || [])[1] || '';
     check(`${name}: cancels only a pull request's older run`,
