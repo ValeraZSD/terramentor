@@ -60,6 +60,8 @@ const scratch = mkdtempSync(join(tmpdir(), 'form-grading-gates-'));
 // Removed on every way out, a throw in setup or in a test included.
 const tempDirs = [scratch];
 process.on('exit', () => {
+    // The library first, or Windows keeps its WAL open and the folder stays.
+    try { db.close(); } catch { /* not opened yet, or already closed */ }
     for (const d of tempDirs) {
         try { rmSync(d, { recursive: true, force: true }); } catch { /* Windows may still hold the WAL */ }
     }
