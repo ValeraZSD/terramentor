@@ -10,6 +10,7 @@ import { isUnchecked, askedEntry } from './UncheckedKeyNote';
 import { gradeAnswer, type GradedAnswer } from '../utils/grading';
 import { useStore } from '../store';
 import { aiRuntime, slowGenerationHint, timeoutHint } from '../utils/aiHints';
+import { failureText } from '../utils/failureText';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -325,7 +326,7 @@ export default function MasteryGateModal({
                             const raw = genErr?.rawResponse || genErr?.data?.raw_response || null;
                             setRawOutput(raw);
 
-                            const reason = genErr?.message || 'Unknown error';
+                            const reason = genErr?.message || t("Unknown error");
                             // The explanation is translated; the raw `reason` in
                             // brackets is not, on purpose — it is the upstream
                             // message, and a translated copy of it would not match
@@ -373,7 +374,7 @@ export default function MasteryGateModal({
                 allQuestions = checkedOnly;
 
                 if (allQuestions.length === 0) {
-                    setError('Could not generate questions for this node.');
+                    setError(t("Could not generate questions"));
                     setLoading(false);
                     setGenerating(false);
                     return;
@@ -399,7 +400,7 @@ export default function MasteryGateModal({
             } catch (err: any) {
                 if (!cancelled) {
                     if (err?.data?.code === 'not_a_topic') setNotTopic(true);
-                    setError(err.message || 'Failed to load questions');
+                    setError(failureText(err, t("The questions could not be loaded.")));
                     setLoading(false);
                     setGenerating(false);
                 }
@@ -703,10 +704,16 @@ export default function MasteryGateModal({
                                 : <AlertTriangle className="w-10 h-10 text-amber-500 mb-3" />}
                             <p className="text-slate-600 dark:text-slate-300">{error}</p>
 
-                            {showRawOutput && (
+                            {rawOutput && (
+                                <Button variant="quiet" size="sm" className="mt-3" onClick={() => setShowRawOutput(!showRawOutput)} aria-expanded={showRawOutput}>
+                                    {showRawOutput ? t("Hide Raw Output") : t("See Raw Output")}
+                                </Button>
+                            )}
+
+                            {showRawOutput && rawOutput && (
                                 <div className="mt-4 w-full p-4 bg-slate-100 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 text-start overflow-auto max-h-[30vh]">
                                     <pre className="text-xs text-slate-800 dark:text-slate-300 whitespace-pre-wrap font-mono">
-                                        {rawOutput || t("No raw output was provided by the server. Check if your backend route includes \"rawResponse: ...\" in the error payload.")}
+                                        {rawOutput}
                                     </pre>
                                 </div>
                             )}
@@ -882,33 +889,6 @@ export default function MasteryGateModal({
                 {/* Every phase's way on sits in the foot, outside the scroll: a
                     result with a long "Review answers" list put Continue and
                     Retry below the window, as the questions once did Submit. */}
-                {error && !submitted && (
-                    // One group: the learner is never stuck — even with the AI
-                    // unavailable, they can move on honestly. No primary: with
-                    // no check to take, closing the topic without one is a way
-                    // out, never the default. All outlined, since next to
-                    // outlined buttons a bare "Close" reads as text.
-                    <DialogFooter inset="px-6">
-                        <Button onClick={onClose}>
-                            {t("Close")}
-                        </Button>
-                        {!uncheckedOnly && (
-                            <Button onClick={() => setShowRawOutput(!showRawOutput)} aria-expanded={showRawOutput}>
-                                {showRawOutput ? t("Hide Raw Output") : t("See Raw Output")}
-                            </Button>
-                        )}
-                        {offerSkip && (
-                            <Button onClick={onSkip}>
-                                {t("Skip topic")}
-                            </Button>
-                        )}
-                        {offerMarkAnyway && (
-                            <Button onClick={onMarkAnyway}>
-                                {t("Mark done without the check")}
-                            </Button>
-                        )}
-                    </DialogFooter>
-                )}
                 {submitted && shownResult && (
                     <DialogFooter inset="px-6">
                         {shownResult.passed ? (
@@ -922,9 +902,12 @@ export default function MasteryGateModal({
                             </Button>
                         ) : (
                             <>
-                                {/* The ways out of a failed check are quiet, as in
-                                    the footer while answering: a new draw is the
-                                    way on, not an outlined equal of these. */}
+                                {/* The ways out of a failed check are still quiet, as
+                                    in the footer while answering: a new draw is the
+                                    way on. Outlined, up to four buttons would wrap
+                                    this row, so it waits for a cut (QUIET_ALLOWED in
+                                    dialog-footer-gates); the footer of a check that
+                                    could not start, below, is already outlined. */}
                                 <Button variant="quiet" className="me-auto" onClick={leave}>
                                     {t("Study More")}
                                 </Button>
@@ -947,6 +930,39 @@ export default function MasteryGateModal({
                                     {t("Retry the mastery check")}
                                 </Button>
                             </>
+                        )}
+                    </DialogFooter>
+                )}
+
+                {/* A check that could not start: at most two ways on, a fresh
+                    try and ONE way past the topic, so a learner with no AI is
+                    never stuck (done without the check where the check is
+                    advice, else Skip topic). Close is the X and Escape. A node
+                    that is not a topic gets no Try again: it would refuse again.
+                    The way past does something, so it is an outlined button
+                    beside Try again, not a quiet one: with no edge it read as a
+                    caption. The pair keeps ONE row on a phone: the row does not
+                    wrap, Try again keeps its width, and the way past gives up
+                    width and breaks its label over two lines inside its own
+                    edge ("Als klaar markeren zonder toets" does not fit beside
+                    "Opnieuw proberen" at 390px). Both stretch to one height.
+                    Try again is capped at 60% of the row, so at a large text
+                    size it wraps too rather than push the row off the side. */}
+                {error && !submitted && ((!uncheckedOnly && !notTopic) || offerMarkAnyway || offerSkip) && (
+                    <DialogFooter inset="px-6" className="flex-nowrap">
+                        {offerMarkAnyway ? (
+                            <Button wrap className="me-auto self-stretch" onClick={onMarkAnyway}>
+                                {t("Mark done without the check")}
+                            </Button>
+                        ) : offerSkip && (
+                            <Button wrap className="me-auto self-stretch" onClick={onSkip}>
+                                {t("Skip topic")}
+                            </Button>
+                        )}
+                        {!uncheckedOnly && !notTopic && (
+                            <Button variant="primary" wrap className="shrink-0 max-w-[60%] self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
+                                {t("Try again")}
+                            </Button>
                         )}
                     </DialogFooter>
                 )}

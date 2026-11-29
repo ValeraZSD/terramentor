@@ -20,6 +20,7 @@ import ServingEndpointsPicker from './ServingEndpointsPicker';
 import ModelJobsSection from './ModelJobsSection';
 import JobModelsSection from './JobModelsSection';
 import { switchSaver } from '../../utils/switchSaver';
+import { failureText } from '../../utils/failureText';
 import { useEmbeddingStatus } from './useEmbeddingStatus';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import type { ClientSettingKey } from '../../settingKeys';
@@ -292,7 +293,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
         } catch (e) {
             if (endpointsFor.current === asked) {
                 setServingEndpoints(null);
-                setEndpointsError(e instanceof Error && e.message ? e.message : tr("Could not read it"));
+                setEndpointsError(failureText(e, tr("Could not read it")));
             }
         } finally {
             if (endpointsPending.current === asked) {
@@ -395,12 +396,12 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             } else {
                 setModels([]);
                 setConnectionStatus('disconnected');
-                setConnectionError(serverText(result) || tr("Failed to load models"));
+                setConnectionError(serverText(result) || tr("The models could not be listed."));
             }
         } catch (e: any) {
             setModels([]);
             setConnectionStatus('disconnected');
-            setConnectionError(e.message);
+            setConnectionError(failureText(e, tr("The models could not be listed.")));
         } finally {
             setModelsLoading(false);
         }
@@ -421,12 +422,12 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                 await loadModels();
             } else {
                 setConnectionStatus('disconnected');
-                setConnectionError(serverText(status) || tr("Cannot connect to the AI provider"));
+                setConnectionError(serverText(status) || tr("Cannot connect to the AI provider."));
                 setModels([]);
             }
         } catch (e: any) {
             setConnectionStatus('disconnected');
-            setConnectionError(e.message);
+            setConnectionError(failureText(e, tr("Cannot connect to the AI provider.")));
             setModels([]);
         }
     };

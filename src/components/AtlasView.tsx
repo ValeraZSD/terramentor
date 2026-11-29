@@ -30,6 +30,7 @@ import {
 } from './atlas/sheetGesture';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { motionReduced } from '../utils/accessibility';
+import { failureText } from '../utils/failureText';
 
 /**
  * The atlas: the whole library as one space instead of one tree per course.
@@ -282,10 +283,10 @@ export default function AtlasView() {
         } catch (e: any) {
             // A revalidation that fails behind an already-drawn map is not an
             // error the reader can act on — the map on screen is still true.
-            if (!lastAtlas) setError(e?.message || 'Could not load the atlas.');
+            if (!lastAtlas) setError(failureText(e, tr("Could not load the atlas.")));
             // …but a refresh the reader pressed for ("Check again") must say
             // it did not happen, or the press reads as nothing changed.
-            else if (refresh) addToast('error', tr("Could not load this view"), e?.message || '');
+            else if (refresh) addToast('error', tr("Could not load this view"), failureText(e, ''));
         } finally {
             setLoading(false);
         }
