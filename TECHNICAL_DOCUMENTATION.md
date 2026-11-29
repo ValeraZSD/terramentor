@@ -40,6 +40,21 @@ Single file `terramentor.db`, WAL mode, `foreign_keys = ON`. Where it lives is d
 `server/` in a checkout.
 Schema and migrations live in `server/database.js`.
 
+A start copies the library (`VACUUM INTO <db>.pre-<label>.bak`) before it may change the schema:
+when the version changed, or when the migration code or the schema differs from what the last
+finished start recorded in `settings` (`schema_code`, a hash of `database.js` and the modules it
+imports; `schema_fingerprint`, a hash of `sqlite_master` without the sqlite-vec tables). Both are
+written with `app_version` after the last migration (`server/schemaGuard.js`). A same-version copy is
+named `pre-<version>-build-<code>` and only the newest is kept, beside the three newest copies taken
+before a new version. A copy that cannot be made stops the start before any migration, with a
+translated message naming the copy and the override `MIGRATE_WITHOUT_BACKUP=1`. A column that cannot
+be added for any reason other than "duplicate column", and a table rebuild or rename that fails, stop
+the start too, except inside the portable-uuid migrations, whose own blocks log the failure and roll
+back. Each schema step that runs (a
+column added, a table rebuilt or renamed) is written to `schema_ledger` with the version that ran it;
+a library from before the ledger lists only the steps run since. `tools/schema-backup-gates.mjs` boots
+each case on a scratch library.
+
 Credentials are not in it. Provider keys, a ChatGPT sign-in's tokens, the password hash and session
 secret, the bearer key and the search engines' keys are in `terramentor.secrets.json` beside it
 (`SECRETS_PATH` moves it), read and written only by `server/secrets.js`. The library keeps the half
@@ -73,7 +88,7 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 | `quizzes`, `quiz_attempts` | Saved assessments and results. |
 | `question_log` | One row per question asked, behind the feed and the mastery check: never-asked first, then least recently asked. |
 | `answer_attempts` | One row per submitted answer set, keyed `(surface, attempt_id)`: the client makes one id per presentation and resends it on a retry, so a replay gets the stored outcome and writes nothing (`recordOnce`, `server/mastery.js`). |
-| `flashcards` | FSRS-7 state (`stability`, `stability_fast`, `fsrs_difficulty`, `state`, `lapses`, `learning_steps`; a NULL `stability_fast` beside a `stability` marks a card last scheduled by FSRS-6, seeded on read), kept in step with the live `next_review` (the due date), `last_interval` and `difficulty` (the 0–5 "higher = harder" value the UI shows); `ease_factor` is the SM-2 history a pre-FSRS card is migrated from. Card content beyond front/back: `extra`, `extra_front`, `media` (files in `media_files`), `generated_by`. |
+| `flashcards` | FSRS-7 state (`stability`, `stability_fast`, `fsrs_difficulty`, `state`, `lapses`, `learning_steps`; a NULL `stability_fast` beside a `stability` marks a card last scheduled by FSRS-6, seeded on read), kept in step with the live `next_review` (the due date), `last_interval` and `difficulty` (the 0–5 "higher = harder" value the UI shows); `ease_factor` is the SM-2 history a pre-FSRS card is migrated from. Card content beyond front/back: `extra`, `extra_front`, `media` (files in `media_files`), `generated_by`, `say` (speech marks: per line, the words a voice reads aloud, their language and how many voices; JSON, NULL = the rules decide, `server/speechMarks.js`). |
 | `review_log` | One row per review: rating, elapsed/scheduled days, state before, stability and difficulty before and after, `source` (`app` or `anki`), Anki's revlog id. Written by the flashcard update endpoint, removed on undo, imported with a deck. Input to `server/fsrsOptimizer.js`. |
 | `node_mastery`, `mastery_evidence` | BKT state and the evidence behind it, plus transfer provenance. |
 | `mastery_claims` | An outside agent's claim that the learner answered its question on a topic right or wrong (`source` `mcp`, `server/claims.js`). Kept apart from `mastery_evidence`, so nothing that reads evidence counts a claim: a right claim moves nothing, a wrong one may lower `mastery_score` once per `evidence_mark` (the newest `mastery_evidence` id on the topic when it arrived, so it lowers again only after the app records an answer of its own there, or after a rebuild from the app's own evidence has undone the lowering) and never below a seed that still stands; the gate keeps each lowering in its own estimate (§4.2) even after a rebuild. While nothing of the app's own has moved a lowered estimate, fading recall judges the topic on its score from before the claims (`server/fading.js`, §4.3). `mastery_before`/`mastery_after` say what it did. |
@@ -1143,11 +1158,13 @@ See [SECURITY.md](SECURITY.md) for the full threat model.
   keeps its words, anything internal becomes one sentence with a log reference.
 - Other devices get in without the password two ways (`server/devices.js`): a
   device connected by a one-time QR code (its key's SHA-256 in `auth_devices`),
-  or, only while no password is set, the computer's own Tailscale account as
-  vouched for by `tailscale serve`.
+  or, only once its switch is turned on (`auth_tailscale_trust` = `on`; a new
+  library has no row, which is off) and while no password is set, the
+  computer's own Tailscale account as vouched for by `tailscale serve`.
   `identifyRemoteAccess` (in `auth.js`) decides once per request, before the
   public auth routes, and leaves it on `req.remoteAccess`.
-- The database is **not encrypted at rest**, and there is no multi-user model.
+- The database is **not encrypted at rest**, and one library is one person; several people each
+  get their own library.
 - **Search providers run no code.** Manifests are declarative; `validateUrlTemplate`
   is the entire attack surface, because its output lands in an `href`:
   https-only (which is what blocks `javascript:`), no embedded credentials, only
@@ -1158,13 +1175,13 @@ See [SECURITY.md](SECURITY.md) for the full threat model.
 
 ## 11. Verification
 
-No test runner; deterministic guard scripts against scratch databases, no model
+Verification is deterministic guard scripts against scratch databases, with no model
 calls. `npm test` discovers them by filename, so this list cannot go stale.
 
 ```bash
 npm test                       # every guard suite
 npm run test:quick             # the same, without the jsdom harnesses and the browser suites
-npm run check                  # frontend types
+npm run check                  # types: the frontend, then tsconfig.server.json's modules
 node --check server/app.js     # and each server file you touched
 npm run i18n:audit             # translation coverage, report only
 
@@ -1238,14 +1255,15 @@ The modules the sections above do not cover, one line each.
 | `agentSittings.js` | The mastery checks and card reviews an MCP host draws (`mcp/views/`): the app draws, grades and schedules; a sitting is a random token held in memory (two hours idle, 64 at a time) and keys leave only after the check is submitted |
 | `agentReads.js`, `claims.js`; `mcp/` | What an outside agent reads, built on the assistant's own readers (never a topic's private notes, which `searchAll(…, { notes: false })` does not search either, and a read never writes), and its claims. `mcp/` is the MCP server itself, a separate process that reaches the library only through `/api/agent/*` and `PUT /api/nodes/:id` (the app's own completion gate, which `check_complete` sends after a passed check) (`docs/MCP.md`) |
 
-## 13. Known gaps
+## 13. Limits and edge cases
 
 - BKT's first-`score`-of-N ordering approximation on the per-question path (§4.1).
 - A document the embedding model keeps refusing is retried three times per run of
   the server, then waits for Settings → "Re-index all" or a restart; one whose
   index ended in `error` (the model answered with a fault) is never retried on its own.
-- `GET /api/embeddings/status` fires a live probe by default, which with a
-  model-swapping proxy can cost a swap just from opening Settings.
+- `GET /api/embeddings/status` probes the model live by default; `?probe=false` skips
+  the probe. Settings paints from a `?probe=false` call and then probes behind it, so
+  behind a model-swapping proxy opening Settings can still swap a model in.
 - Recall difficulty comes from the question log alone, which began in September 2026:
   a library answered before then has no per-question record, so its recalls start
   from the format prior until new answers arrive.

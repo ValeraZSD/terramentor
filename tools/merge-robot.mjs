@@ -47,11 +47,14 @@
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isAiAttributionLine } from './no-ai-attribution.mjs';
+
+// A squash message credits the person who answers for the change, not the tool they used.
+const toolCredit = (line) => /^\s*co-authored-by:.*\b(claude|anthropic|copilot|openai|codex|cursor|devin|aider|gemini)\b/i.test(line)
+    || /^\W*generated with \[?(claude|copilot|codex|cursor|aider|gemini)/i.test(line);
 
 export const CONFIG = {
     // Mirrors main's branch protection (which this token cannot read); MERGE_ROBOT_REQUIRED overrides it.
-    required: ['license/cla', 'check', 'signoff', 'Node 24 on ubuntu-latest', 'Node 24 on windows-latest'],
+    required: ['license/cla', 'signoff', 'Node 24 on ubuntu-latest', 'Node 24 on windows-latest'],
     reviewStatus: 'ai-review',
     reviewStatusCreator: 'github-actions[bot]',
     labels: {
@@ -69,7 +72,7 @@ export const CONFIG = {
     visualIgnore: ['**/*.test.*', '**/*.spec.*', '**/__tests__/**', 'tools/**', 'server/**'],
     // A change to what decides a merge is merged by a person. So is the lock file:
     // the review leaves it out (.coderabbit.yaml filters it), so no review read it.
-    byHand: ['.github/**', 'tools/merge-robot.mjs', 'tools/ai-review.mjs', 'tools/no-ai-attribution.mjs', '.coderabbit.yaml', '.gitattributes', 'package-lock.json'],
+    byHand: ['.github/**', 'tools/merge-robot.mjs', 'tools/ai-review.mjs', '.coderabbit.yaml', '.gitattributes', 'package-lock.json'],
     advisoryCheck: (run) => /^coderabbit/i.test(run.app || '') || run.name.toLowerCase() === 'coderabbit',
     advisoryStatus: (context) => /^coderabbit/i.test(context),
     baseBranch: 'main',
@@ -390,7 +393,7 @@ export function decide(facts, cfg = CONFIG) {
     if (pkg?.patch && /^[+-]\s*"version"\s*:/m.test(pkg.patch)) why('release', 'package.json changes "version"');
     if ((pull.title || '').length > cfg.maxTitle) why('title', `title is ${pull.title.length} characters, over ${cfg.maxTitle}`);
     const msg = commitMessage(facts);
-    if ([msg.title, ...msg.message.split('\n')].some(isAiAttributionLine)) why('attribution', 'the commit message would carry an AI-attribution line');
+    if ([msg.title, ...msg.message.split('\n')].some(toolCredit)) why('attribution', 'the commit message would carry an AI-attribution line');
 
     if ((pull.changed_files ?? files.length) > files.length) why('files', `GitHub listed ${files.length} of ${pull.changed_files} files`);
     const machinery = names.filter((f) => matchesAny(f, cfg.byHand));

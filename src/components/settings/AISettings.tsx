@@ -20,6 +20,7 @@ import ServingEndpointsPicker from './ServingEndpointsPicker';
 import ModelJobsSection from './ModelJobsSection';
 import JobModelsSection from './JobModelsSection';
 import { switchSaver } from '../../utils/switchSaver';
+import { failureText } from '../../utils/failureText';
 import { useEmbeddingStatus } from './useEmbeddingStatus';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import type { ClientSettingKey } from '../../settingKeys';
@@ -292,7 +293,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
         } catch (e) {
             if (endpointsFor.current === asked) {
                 setServingEndpoints(null);
-                setEndpointsError(e instanceof Error && e.message ? e.message : tr("Could not read it"));
+                setEndpointsError(failureText(e, tr("Could not read it")));
             }
         } finally {
             if (endpointsPending.current === asked) {
@@ -395,12 +396,12 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             } else {
                 setModels([]);
                 setConnectionStatus('disconnected');
-                setConnectionError(serverText(result) || tr("Failed to load models"));
+                setConnectionError(serverText(result) || tr("The models could not be listed."));
             }
         } catch (e: any) {
             setModels([]);
             setConnectionStatus('disconnected');
-            setConnectionError(e.message);
+            setConnectionError(failureText(e, tr("The models could not be listed.")));
         } finally {
             setModelsLoading(false);
         }
@@ -421,12 +422,12 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                 await loadModels();
             } else {
                 setConnectionStatus('disconnected');
-                setConnectionError(serverText(status) || tr("Cannot connect to the AI provider"));
+                setConnectionError(serverText(status) || tr("Cannot connect to the AI provider."));
                 setModels([]);
             }
         } catch (e: any) {
             setConnectionStatus('disconnected');
-            setConnectionError(e.message);
+            setConnectionError(failureText(e, tr("Cannot connect to the AI provider.")));
             setModels([]);
         }
     };
@@ -673,7 +674,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                 {tr("Age counts for as much as size. Models released in the last few months regularly beat models several times their size from a year before, so a recent small model is usually the better bet over an old large one — and a recent model in the size class above is better still.")}
                             </p>
                             <p className="text-sm text-slate-500 dark:text-slate-400">
-                                {tr("A model that fits a typical 8 GB graphics card sits near the floor and writes slowly. The recommended size wants 24 GB or more of video memory, or a large amount of system memory for a mixture-of-experts model, which is why a hosted model is the better start for most people.")}
+                                {tr("The recommended size wants 24 GB or more of video memory, or a large amount of system memory for a mixture-of-experts model. A model that fits a typical 8 GB graphics card writes weaker lessons, more slowly, so for most people a hosted model is the quicker start.")}
                             </p>
                         </div>
                     </Explain>
