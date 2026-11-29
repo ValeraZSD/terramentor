@@ -13,7 +13,8 @@
 // and the store stubbed, nothing else):
 //
 //   * while the gate is on and the topic is not proven, the mastery check is
-//     the one primary and every way to close the topic without it is `quiet`
+//     the one primary and every way to close the topic without it is an
+//     outlined button beside it (a quiet one, with no edge, read as a caption)
 //     and says so ("Mark done without the check", "Skip topic"); "Complete
 //     topic" is not offered as if it were the ordinary finish;
 //   * those ways stay reachable in one press: advisory may mark it done
@@ -21,7 +22,8 @@
 //   * proven, or with the gate off, completing IS the finish and leads;
 //   * a closed topic offers nothing that closes it again;
 //   * inside the check (questions, a failed result, a check that could not be
-//     drawn), no way out of it is ever the primary or an outlined equal.
+//     drawn), no way out of it is ever the primary; where the check could not
+//     be drawn, the one way past is outlined beside Try again.
 //
 //   node tools/finish-topic-gates.mjs               # this checkout
 //   node tools/finish-topic-gates.mjs --root DIR    # another checkout (the pre-fix tree)
@@ -234,8 +236,8 @@ try {
                 const outs = bs.filter(b => FINISH_WITHOUT_PROOF.test(b.label));
                 check(`${mode}, ${state}: the mastery check is the one primary`,
                     primaries.length === 1 && CHECK.test(primaries[0].label), describe(bs));
-                check(`${mode}, ${state}: every way to close it without the check is quiet`,
-                    outs.every(b => b.fill === 'quiet'), describe(bs));
+                check(`${mode}, ${state}: every way to close it without the check is outlined beside it`,
+                    outs.every(b => b.fill === 'neutral'), describe(bs));
                 check(`${mode}, ${state}: "Complete topic" is not offered as the ordinary finish`,
                     !bs.some(b => b.label === 'Complete topic'), describe(bs));
                 if (mode === 'advisory' && state === 'skipped') {
@@ -426,8 +428,8 @@ try {
             check(`${mode}, refused: the refusal is said`, /Not proven yet/.test(el.textContent || ''), (el.textContent || '').slice(0, 200));
             check(`${mode}, refused: the mastery check is the one primary`,
                 primaries.length === 1 && CHECK.test(primaries[0].label), describe(bs));
-            check(`${mode}, refused: the ways out are quiet`,
-                bs.filter(b => FINISH_WITHOUT_PROOF.test(b.label)).every(b => b.fill === 'quiet'), describe(bs));
+            check(`${mode}, refused: the ways out are outlined`,
+                bs.filter(b => FINISH_WITHOUT_PROOF.test(b.label)).every(b => b.fill === 'neutral'), describe(bs));
         });
     }
     const refuse = (advisory) => async () => {
@@ -447,7 +449,7 @@ try {
                 /Not proven yet/.test(el.textContent || ''), (el.textContent || '').slice(0, 200));
             check('composed with the gate off, then refused: the check leads and the way out is the mode the server named',
                 primaries.length === 1 && CHECK.test(primaries[0].label)
-                && bs.some(b => b.label === 'Mark done without the check' && b.fill === 'quiet'), describe(bs));
+                && bs.some(b => b.label === 'Mark done without the check' && b.fill === 'neutral'), describe(bs));
         });
     }
     {
@@ -567,7 +569,7 @@ try {
     g.__width = 0;
 
     // -- 2. inside the check ------------------------------------------------------
-    console.log('\n--- inside the check: no way out is the primary or an outlined equal ---');
+    console.log('\n--- inside the check: no way out is the primary ---');
     const mc = (i) => ({
         question: `Question ${i}?`, type: 'multiple_choice', options: ['A', 'B', 'C', 'D'], correct_answer: 'A',
         explanation: 'Because.', quizId: 1, index: i, uuid: `00000000-0000-4000-8000-00000000000${i}`,
@@ -590,6 +592,21 @@ try {
                 /Failed|model/i.test(el.textContent || ''), (el.textContent || '').slice(0, 200));
             check(`${mode}, the check could not be drawn: no way out of it is the primary`,
                 outs.length > 0 && outs.every(b => b.fill !== 'primary'), describe(bs));
+            // With no edge it read as a caption under the error, not a button.
+            check(`${mode}, the check could not be drawn: the way out is an outlined button`,
+                outs.length > 0 && outs.every(b => b.fill === 'neutral'), describe(bs));
+            // jsdom has no layout, so the one-row recipe is read off the classes:
+            // a row that may not wrap, Try again holding its width (capped, so a
+            // huge text size still leaves the way past room), the way past giving
+            // up width and wrapping inside its edge, both one height.
+            const again = bs.find(b => b.label === 'Try again');
+            const cls = (b) => ` ${b?.el.className} `;
+            check(`${mode}, the check could not be drawn: the way past shares Try again's row on a phone`,
+                !!again && outs.length > 0 && outs.every(b => b.el.parentElement === again.el.parentElement)
+                && / flex-nowrap /.test(cls({ el: again.el.parentElement }))
+                && / shrink-0 /.test(cls(again)) && / max-w-\[60%\] /.test(cls(again)) && / self-stretch /.test(cls(again))
+                && outs.every(b => / self-stretch /.test(cls(b)) && !/ h-10 /.test(cls(b))),
+                `${again?.el.parentElement?.className} :: ${describe(bs)}`);
             check(`${mode}, the check could not be drawn: the ways out carry the card's names`,
                 outs.every(b => SAME_NAMES.test(b.label)), describe(outs));
         });

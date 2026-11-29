@@ -424,7 +424,7 @@ export default function ScheduleModal() {
                 <div className="shrink-0 px-6 py-4 bg-slate-50 dark:bg-slate-700/30 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
                     <div>
                         {hasDate && !savedFixed && (
-                            <Button variant="quiet" onClick={remove} disabled={busy !== null} busy={busy === 'remove'}>
+                            <Button variant="danger" onClick={remove} disabled={busy !== null} busy={busy === 'remove'}>
                                 {t("Remove schedule")}
                             </Button>
                         )}
