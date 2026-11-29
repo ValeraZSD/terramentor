@@ -332,7 +332,8 @@ Design decisions worth knowing before changing it:
   an address in the command line, which other accounts can read on Linux and
   macOS. The page hands a proof to `/api/auth/launch`, which takes it once,
   sets the window's cookie and redirects to `/`. `--check` and the MCP server
-  send a fresh proof with each request instead (`X-Terramentor-Proof`).
+  on stdio send a fresh proof with each request instead (`X-Terramentor-Proof`);
+  the MCP server's HTTP listener sends none and needs a password and an API key.
 - **Data lives outside the application folder** (`server/paths.js`):
   `DB_PATH`/`VAULT_ROOT` if set, else `DATA_DIR`, else the historical layout
   under `server/` for a checkout. The launcher sets `DATA_DIR` in-process

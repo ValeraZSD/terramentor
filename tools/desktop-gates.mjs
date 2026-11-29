@@ -2001,7 +2001,8 @@ console.log('\n--- the window opens on a one-time page, not a proof on the comma
     ok('an address that could end the script or the attribute is escaped', !/<\/script><script>/.test(hostile) && !/"><\/script>/.test(hostile));
 
     // Pages are swept once their proof can no longer be spent.
-    const later = Date.now() + 6 * 60 * 1000;
+    // Six minutes after the first page was written, read from the file itself.
+    const later = statSync(made.page).mtimeMs + 6 * 60 * 1000;
     const second = desktopLib.writeLaunchPage({ appUrl: 'http://127.0.0.1:3017', key, profileDir: profile, proof: () => PROOF, now: () => later });
     ok('a page older than the proof\'s five minutes goes at the next launch', !existsSync(made.page) && existsSync(second.page));
     writeFileSync(join(profile, 'launch', 'notes.txt'), 'kept');
