@@ -64,7 +64,8 @@ The home page is a stream, one course at a time: lessons in short parts, a quest
 part, flashcards, and questions from earlier topics you are starting to forget. Diagrams, charts and animations are
 written by the model as code and checked before you see them. The assistant, open beside any
 screen, teaches the topic in front of you, answers from your own files, looks at a photo or a
-document you attach, and can change a course for you, with Undo.
+document you attach, and can change a course for you, with Undo. On a photo or a screenshot you
+attach, it highlights the part it is talking about.
 
 Being asked about what you just read makes it stick better than reading it again, and more so
 when each answer comes with why it is right or wrong; both have strong research records.
