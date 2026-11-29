@@ -204,11 +204,8 @@ vite.config.ts.timestamp-*.mjs
 
 # Local editor and assistant configuration, by PATTERN rather than by name:
 # which tools someone builds with is not the repository's business, and a
-# pattern also covers whatever dot-directory lands here next. `.github/` and
-# `.githooks/` are the project's own, so they are named back in — the hook in
-# there is what `npm run hooks` installs, and a pattern that swallowed it would
-# publish a repository whose own setup step points at nothing.
+# pattern also covers whatever dot-directory lands here next. `.github/` is the
+# project's own, so it is named back in.
 /.*/
 !/.github/
-!/.githooks/
 

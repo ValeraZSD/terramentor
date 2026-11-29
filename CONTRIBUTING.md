@@ -267,14 +267,6 @@ line falls, but a near miss can still show; the Windows run is the one that coun
   mounted, a route above the password check, and a route an earlier one answers first.
 - **Commits**: short subject (≤70 chars), imperative, one logical change. Split bundled work by
   file, never by editing files to shape a commit.
-- **The author is a person.** Use whatever tools you like, agents included, and say so in the
-  pull request as asked above. But strip the `Co-Authored-By: Claude`-style trailers some of
-  them append. GitHub builds its contributor list from those trailers and links a name to a profile only when
-  the email belongs to a real account, so an agent's no-reply address shows up as an unclickable
-  name with no commits behind it, or, when someone happens to have registered that address,
-  credits a stranger who had nothing to do with the change. Authorship records who is answerable
-  for the code. Run `npm run hooks` once and a `commit-msg` hook strips them for you; CI
-  (`tools/no-ai-attribution.mjs`) fails a PR that carries them.
 
 ## What is genuinely wanted
 
