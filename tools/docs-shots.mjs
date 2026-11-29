@@ -353,7 +353,7 @@ function pageKit(browser, base) {
         png: async (selector, margin = 0) => {
             let clip;
             if (selector) {
-                const r = await evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const b = e.getBoundingClientRect(); const scrolls = ${scrollsInside}; const scrolled = [e, ...e.querySelectorAll('*')].some((n) => scrolls(n, getComputedStyle(n))); return { x: b.x, y: b.y, w: b.width, h: b.height, W: innerWidth, H: innerHeight, sx: scrollX, sy: scrollY, scrolled }; })()`);
+                const r = await evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const b = e.getBoundingClientRect(); const scrolls = ${scrollsInside}; const scrolled = [e, ...e.querySelectorAll('*')].some((n) => scrolls(n, getComputedStyle(n))); const s = getComputedStyle(e); const radii = [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius].map((v) => parseFloat(v) || 0); return { x: b.x, y: b.y, w: b.width, h: b.height, W: innerWidth, H: innerHeight, sx: scrollX, sy: scrollY, scrolled, radii }; })()`);
                 if (!r) throw new Error(`nothing to crop to: ${selector}`);
                 // Cut off by the window, or scrolling inside itself, the picture
                 // would show the very cut a crop is for.
@@ -362,8 +362,12 @@ function pageKit(browser, base) {
                 const y = Math.max(0, Math.floor(r.y - margin));
                 // The clip is in the document's coordinates, the box in the window's.
                 clip = { x: x + r.sx, y: y + r.sy, width: Math.min(r.W, Math.ceil(r.x + r.w + margin)) - x, height: Math.min(r.H, Math.ceil(r.y + r.h + margin)) - y, scale: 1 };
+                const png = Buffer.from((await send('Page.captureScreenshot', { format: 'png', clip })).data, 'base64');
+                // Cut to the box itself, the picture would keep what shows behind
+                // a rounded box's corners (a dialog's dark backdrop): those go clear.
+                return margin > 0 ? png : roundCorners(png, { x: r.x - x, y: r.y - y, w: r.w, h: r.h, cssWidth: clip.width }, r.radii);
             }
-            return Buffer.from((await send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip } : {}) })).data, 'base64');
+            return Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64');
         },
     };
     return kit;
@@ -699,6 +703,25 @@ function compareScreen(recorded, items) {
 // ---------------------------------------------------------------------------
 // Pictures.
 // ---------------------------------------------------------------------------
+
+/**
+ * The picture with everything outside a rounded box made clear. `box` is in CSS
+ * pixels from the picture's top-left, `cssWidth` the picture's width in CSS
+ * pixels (the picture itself is that times the device's scale), `radii` the
+ * box's corner radii in CSS pixels, clockwise from the top-left.
+ */
+export async function roundCorners(png, box, radii) {
+    const { loadImage, createCanvas } = await import('@napi-rs/canvas');
+    const img = await loadImage(png);
+    const k = img.width / box.cssWidth;
+    const canvas = createCanvas(img.width, img.height);
+    const ctx = canvas.getContext('2d');
+    ctx.beginPath();
+    ctx.roundRect(box.x * k, box.y * k, box.w * k, box.h * k, radii.map((v) => v * k));
+    ctx.clip();
+    ctx.drawImage(img, 0, 0);
+    return canvas.encode('png');
+}
 
 async function writeWebp(png, file, quality) {
     const { loadImage, createCanvas } = await import('@napi-rs/canvas');

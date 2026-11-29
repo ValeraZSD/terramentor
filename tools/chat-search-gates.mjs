@@ -477,7 +477,8 @@ console.log('\n7. the drawer');
     ok('the empty list is drawn inside rootRef, so the scroller is measured when it mounts',
         /conversations\.length === 0\) \{\s*return <div ref=\{rootRef\}>/.test(drawer));
     ok('a pending jump is spent once the conversation is drawn, found or not',
-        /jumpToRef\.current = null;\s*const el = box\.querySelector/.test(drawer));
+        /jumpToRef\.current = null;\s*const el = content\.querySelector/.test(drawer)
+        && /if \(!el\) return;\s*scroll\.toRow\(el\);\s*setFoundMessageId\(id\);/.test(drawer));
 }
 
 // A library busy for a moment (another writer holds it) is a failed request

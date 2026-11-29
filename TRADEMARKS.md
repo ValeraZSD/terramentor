@@ -9,9 +9,8 @@ not grant a licence to use the Terramentor name or logo, and copying the brand f
 this repository does not put them under the licence. This file reserves them, and this notice
 applies whether or not a registration exists.
 
-The word mark TERRAMENTOR has been filed with the Benelux Office for Intellectual Property
-(BOIP) under application number 1563941, filed 27 November 2026, in Nice classes 9, 35, 41
-and 42. It is an application, not yet a registration.
+The word mark TERRAMENTOR is filed with the Benelux Office for Intellectual Property (BOIP),
+application number 1563941 of 27 November 2026, in Nice classes 9, 35, 41 and 42.
 
 ## You may, without asking
 
