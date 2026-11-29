@@ -189,6 +189,7 @@ export function ownWords(err) {
  * The key and values of an error thrown as one, for text kept and shown later
  * (a task's failure record): `{ messageKey, params }`, or `{}` when its words
  * were never a key. A key that quotes a path is no key here either (`ownWords`).
+ * @param {any} err
  */
 export function keyOf(err) {
     if (!err || typeof err !== 'object' || typeof err.messageKey !== 'string' || !err.messageKey || !err.message) return {};
@@ -343,6 +344,9 @@ export function publicBody(err) {
  * `publicBody` for a reason kept and shown later (a file the vault could not
  * read), cut to `max` characters; `fallback` when the error has no words. A
  * cut sentence is no longer the key filled in, so it keeps no key.
+ * @param {any} err
+ * @param {{ error: string }} fallback
+ * @param {number} [max]
  */
 export function keptBody(err, fallback, max = 500) {
     const body = err?.message ? publicBody(err) : fallback;
