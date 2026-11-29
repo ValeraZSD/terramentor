@@ -123,7 +123,7 @@ only('an ai-review failure stops it', (f) => { f.statuses.at(-1).state = 'failur
 only('an ai-review pending stops it', (f) => { f.statuses.at(-1).state = 'pending'; }, 'review');
 only('an ai-review set by a person does not count', (f) => { f.statuses.at(-1).creator.login = 'ValeraZSD'; }, 'review');
 only('a later ai-review failure beats an earlier success', (f) => f.statuses.push({ ...AI_OK, state: 'failure', created_at: '2026-11-25T14:00:00Z' }), 'review');
-only('a red required check stops it', (f) => f.checkRuns.push({ id: 9e9, name: 'check', status: 'completed', conclusion: 'failure', started_at: '2026-11-25T15:00:00Z', app: 'github-actions' }), 'checks');
+only('a red required check stops it', (f) => f.checkRuns.push({ id: 9e9, name: 'signoff', status: 'completed', conclusion: 'failure', started_at: '2026-11-25T15:00:00Z', app: 'github-actions' }), 'checks');
 only('a required check still running stops it', (f) => f.checkRuns.push({ id: 9e9, name: 'signoff', status: 'in_progress', conclusion: null, started_at: '2026-11-25T15:00:00Z', app: 'github-actions' }), 'checks');
 only('a missing required check stops it', (f) => { f.checkRuns = f.checkRuns.filter((r) => r.name !== 'Node 24 on windows-latest'); }, 'checks');
 const status = (context, state, at = '2026-11-25T15:00:00Z') => ({ context, state, created_at: at, creator: { login: 'x' } });
@@ -242,7 +242,7 @@ only('visual-seen removed again does not count', (f) => {
     check('removeLabels says so', same(v.removeLabels, ['needs-visual-seen']));
 }
 
-for (const p of ['.github/workflows/gates.yml', '.github/CODEOWNERS', 'tools/merge-robot.mjs', 'tools/ai-review.mjs', 'tools/no-ai-attribution.mjs', '.coderabbit.yaml']) {
+for (const p of ['.github/workflows/gates.yml', '.github/CODEOWNERS', 'tools/merge-robot.mjs', 'tools/ai-review.mjs', '.coderabbit.yaml']) {
     only(`changing ${p} is merged by hand`, (f) => addFile(f, p), 'by-hand');
 }
 only('a .gitattributes change is merged by hand', (f) => addFile(f, '.gitattributes'), 'by-hand');

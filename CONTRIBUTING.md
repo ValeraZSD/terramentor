@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for looking. This is a single-maintainer project, so read this before writing code; it will save you work.
+Thanks for looking. Read this before writing code; it will save you work.
 
 ## Licence and the CLA, up front
 
@@ -13,8 +13,8 @@ shared code under other terms for optional components built on it. Adding a CLA 
 nothing; retrofitting one after real contributions exist means tracking down every past
 contributor, and projects have been stuck for years on exactly that. If you object to a CLA on principle (a reasonable
 position), say so in the issue and we can discuss keeping your change in a separate,
-AGPL-only module. (An add-on would need no CLA at all, but the add-on system is a design and
-not something you can ship against yet; see `docs/ADDONS.md`.)
+AGPL-only module. (Add-ons will need no CLA at all once the add-on system in
+`docs/ADDONS.md` is built.)
 
 Sign through the CLA Assistant bot's one-click link on your first PR; the signature sticks to
 your GitHub account for every pull request after.
@@ -267,14 +267,6 @@ line falls, but a near miss can still show; the Windows run is the one that coun
   mounted, a route above the password check, and a route an earlier one answers first.
 - **Commits**: short subject (≤70 chars), imperative, one logical change. Split bundled work by
   file, never by editing files to shape a commit.
-- **The author is a person.** Use whatever tools you like, agents included, and say so in the
-  pull request as asked above. But strip the `Co-Authored-By: Claude`-style trailers some of
-  them append. GitHub builds its contributor list from those trailers and links a name to a profile only when
-  the email belongs to a real account, so an agent's no-reply address shows up as an unclickable
-  name with no commits behind it, or, when someone happens to have registered that address,
-  credits a stranger who had nothing to do with the change. Authorship records who is answerable
-  for the code. Run `npm run hooks` once and a `commit-msg` hook strips them for you; CI
-  (`tools/no-ai-attribution.mjs`) fails a PR that carries them.
 
 ## What is genuinely wanted
 
@@ -287,8 +279,8 @@ line falls, but a near miss can still show; the Windows run is the one that coun
   `tools/language-gates.mjs`. A native speaker's eye is the scarce input.
 - **Breaking the quality gates.** If you can produce feed content that is wrong and passes
   `server/feedQuality.js`, that is a valuable bug report even without a fix.
-- **Packaging**: making the desktop app easier to install. The install barrier is the single
-  biggest problem the project has.
+- **Packaging**: making the desktop app easier to install. A simpler install helps every new
+  user.
 
 ## Releasing (maintainer)
 

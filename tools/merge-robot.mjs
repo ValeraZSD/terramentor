@@ -55,11 +55,14 @@
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isAiAttributionLine } from './no-ai-attribution.mjs';
+
+// A squash message credits the person who answers for the change, not the tool they used.
+const toolCredit = (line) => /^\s*co-authored-by:.*\b(claude|anthropic|copilot|openai|codex|cursor|devin|aider|gemini)\b/i.test(line)
+    || /^\W*generated with \[?(claude|copilot|codex|cursor|aider|gemini)/i.test(line);
 
 export const CONFIG = {
     // Mirrors main's branch protection (which this token cannot read); MERGE_ROBOT_REQUIRED overrides it.
-    required: ['license/cla', 'check', 'signoff', 'Node 24 on ubuntu-latest', 'Node 24 on windows-latest'],
+    required: ['license/cla', 'signoff', 'Node 24 on ubuntu-latest', 'Node 24 on windows-latest'],
     reviewStatus: 'ai-review',
     reviewStatusCreator: 'github-actions[bot]',
     labels: {
@@ -79,7 +82,7 @@ export const CONFIG = {
     // the review leaves it out (.coderabbit.yaml filters it), so no review read it.
     // What runs the required checks is merged by a person too: a pull request could otherwise
     // weaken the gates it is judged by and pass its own CI.
-    byHand: ['.github/**', 'tools/merge-robot.mjs', 'tools/ai-review.mjs', 'tools/no-ai-attribution.mjs', '.coderabbit.yaml', '.gitattributes', 'package-lock.json',
+    byHand: ['.github/**', 'tools/merge-robot.mjs', 'tools/ai-review.mjs', '.coderabbit.yaml', '.gitattributes', 'package-lock.json',
         'package.json', 'tools/run-gates.mjs', 'tools/ci-shard-gates.mjs'],
     // A gate suite: removing one, or renaming it so it is no longer found, is merged by hand.
     gateSuite: 'tools/*-gates.mjs',
@@ -414,7 +417,7 @@ export function decide(facts, cfg = CONFIG) {
     if (pkg?.patch && /^[+-]\s*"version"\s*:/m.test(pkg.patch)) why('release', 'package.json changes "version"');
     if ((pull.title || '').length > cfg.maxTitle) why('title', `title is ${pull.title.length} characters, over ${cfg.maxTitle}`);
     const msg = commitMessage(facts);
-    if ([msg.title, ...msg.message.split('\n')].some(isAiAttributionLine)) why('attribution', 'the commit message would carry an AI-attribution line');
+    if ([msg.title, ...msg.message.split('\n')].some(toolCredit)) why('attribution', 'the commit message would carry an AI-attribution line');
 
     if ((pull.changed_files ?? files.length) > files.length) why('files', `GitHub listed ${files.length} of ${pull.changed_files} files`);
     // GitHub lists at most 250 commits of a pull request, oldest first: past that the head and

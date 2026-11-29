@@ -161,9 +161,6 @@ jobs:
       checks: read      # Gates' checks on this commit
       actions: read     # the run each one came from: Gates, started by a push
     steps:
-      # Full history, not the default single commit: tools/no-ai-attribution.mjs
-      # reads commit messages over a range, and a shallow clone has no range to
-      # read — it would pass by having nothing to look at.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.ref }}

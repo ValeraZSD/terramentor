@@ -349,6 +349,41 @@ for (const [file, src] of serverFiles) {
 }
 check('every error body a server route sends is built by keyed/apiError/errorFields/errorBody', bareErrorBodies);
 
+// Two shapes the scan above cannot see. A body built in a variable (`const body
+// = { error: 'Topic not found' }; res.json(body)`, or a module's `return { ok:
+// false, error: 'Unexpected response' }` that a route sends on or a screen shows
+// later) has its English where the object is written, not at the `.json(`, so
+// every `error:` property whose value is written out as text is read, wherever
+// it stands. And `res.status(400).send('Bad request')` answers in plain text,
+// which no client can render from a key.
+const BARE_ERROR_FIELD = /(?:[{,(]|^)\s*error\s*:\s*['"`]/gm;
+const TEXT_REFUSAL = /\.status\(\s*[45]\d\d\s*\)\s*(?:\.type\([^)]*\)\s*)?\.(?:send|end)\(\s*['"`]/g;
+const scanBuiltErrorBodies = (src) => [...src.matchAll(BARE_ERROR_FIELD), ...src.matchAll(TEXT_REFUSAL)];
+/**
+ * Bare English on purpose, each read before it was listed: server/version.js
+ * may import only Node built-ins (the release tool loads it alone), so its
+ * update-check results are keyed where they are read (updatePoll.js
+ * `updateErrorBody`, every one pinned by tools/server-text-gates.mjs).
+ */
+const ENGLISH_ERROR_BY_DESIGN = new Set(['server/version.js']);
+check('the body scan sees English built into a variable, a returned result and a plain-text refusal',
+    [
+        "const body = { error: 'Topic not found' };\nres.status(404).json(body);",
+        'return { ok: false, error: `GitHub responded ${res.status}` };',
+        "res.status(400).send('Bad request');",
+        'res.status(500).type("text").send("Something broke");',
+        "results.push({ ok: false, id, error: 'Extraction failed' });",
+    ].filter((sample) => scanBuiltErrorBodies(sample).length !== 1)
+        .concat(['res.json(keyed(\'Topic not found\'))', '{ error: why }', '{ ok: false, error: null }', "res.status(204).end()", "{ errorKey: 'x' }"]
+            .filter((sample) => scanBuiltErrorBodies(sample).length !== 0)));
+const builtErrorBodies = [];
+for (const [file, src] of serverFiles) {
+    const name = relative(root, file).replace(/\\/g, '/');
+    if (ENGLISH_ERROR_BY_DESIGN.has(name)) continue;
+    for (const m of scanBuiltErrorBodies(src)) builtErrorBodies.push(at(file, src, m.index));
+}
+check('no error text is written out as English outside a helper (a body kept in a variable, a returned result, res.send)', builtErrorBodies);
+
 // --- 8. every task labelKey the server sends is a key in en.json -------------
 // Same shape as 7, for the background-task dock: `tasks.createTask({ label,
 // labelKey })` and the chip renders t(task.labelKey). A key missing from
@@ -534,6 +569,115 @@ console.log('--- words that stay English round a value ---');
             message === '<<Drag the four corners onto the corners of your page.>>' ? [] : [`got ${JSON.stringify(message)}`]);
         check('…and that key exists in en.json',
             en['Drag the four corners onto the corners of your page.'] ? [] : ['missing']);
+    } finally {
+        rmSync(scratch, { recursive: true, force: true });
+    }
+}
+
+// --- 11. what a screen says when something failed ------------------------------
+// `setError(err.message || 'The placement could not be prepared.')` was the
+// shape of 19 error lines (placement, Anki import, the lock screen, the mastery
+// check, the atlas, the assistant, AI settings): the sentence a learner reads
+// exactly when something went wrong, in English under every interface
+// language. And `err.message` itself was English whenever the BROWSER wrote it
+// ("Failed to fetch" with the server down). The fallback is a key, and the
+// message goes through `failureText` (src/utils/failureText.ts), which keeps a
+// server's reason and swaps the browser's words for the screen's own sentence.
+console.log('--- what a screen says when something failed ---');
+{
+    // `message || 'Two words'` / `error ?? "…"` / `` msg || `Could not ${x}` `` /
+    // `e instanceof Error ? e.message : 'Two words'`: a sentence, not a one-word
+    // code (`reason ?? 'other'` is a lookup key, not text). Screens only: a
+    // module under src/components that builds its own Error (the GIF encoder,
+    // a sandboxed sketch) is a source of messages like api.ts, and the screen
+    // that catches it decides what the learner reads.
+    // Also the sentence handed straight to an error setter or an `error:` field
+    // with no `||` in front (`setError('Paste the reply first.')`), and a
+    // fallback after `errorMessage` / `errMsg`.
+    const BARE_FALLBACK = /(?:\b\w*(?:[Mm]essage|[Ee]rror|[Rr]eason|[Dd]etail|[Mm]sg)\s*(?:\|\||\?\?)|\.message\s*:|\bset\w*Error\(|\berror:)\s*(['"`])((?:(?!\1)[^\\\n])*[A-Za-z](?:(?!\1)[^\\\n])* (?:(?!\1)[^\\\n])*)\1/g;
+    // Words outside `${…}`: `${t(hint)} (${reason})` is built from keys.
+    const isProse = (lit) => /[A-Za-z]/.test(lit.replace(/\$\{[^}]*\}/g, ''));
+    const bareFallbacks = (src) => [...src.matchAll(BARE_FALLBACK)].map((m) => m[2]).filter(isProse);
+    // Read by no learner: the reason goes to the model that repairs a drawing.
+    const NOT_SHOWN = new Set(['src/components/visuals/VisualBlock.tsx|render failed']);
+    const screens = [...read.keys()].filter((f) => {
+        const rel = relative(root, f).replace(/\\/g, '/');
+        return rel.endsWith('.tsx') || rel.startsWith('src/hooks/') || rel === 'src/store.ts';
+    });
+    const bare = [];
+    for (const f of screens) {
+        const src = read.get(f);
+        const rel = relative(root, f).replace(/\\/g, '/');
+        for (const m of src.matchAll(BARE_FALLBACK)) {
+            if (isProse(m[2]) && !NOT_SHOWN.has(`${rel}|${m[2]}`)) bare.push(`${at(f, src, m.index)}  ${JSON.stringify(m[2])}`);
+        }
+    }
+    check('an error line a screen falls back to is a translation key, not a bare English literal', bare);
+    check('the rule still catches the shape it was written for (PlacementModal.tsx)',
+        [
+            ["setError(err.message || 'The placement could not be prepared.');", 1],
+            ["patch(key, { state: 'failed', error: e?.message || 'Upload failed' });", 1],
+            ['setError(err.msg || `Could not save ${name}`);', 1],
+            ["setError(err instanceof Error ? err.message : 'Something went wrong');", 1],
+            ['setError(failureText(err, t("The placement could not be prepared.")));', 0],
+            ["text: failText(result.reason ?? 'other')", 0],
+            ["setError(err instanceof Error ? err.message : String(err));", 0],
+            ["setError('That is not an Anki deck. Look for a file ending in .apkg.');", 1],
+            ["{ ...f, state: 'failed', error: 'This file is no longer available.', file: null }", 1],
+            ["setError(errorMessage || 'Could not do it');", 1],
+            ["setError(t('That is not an Anki deck.'));", 0],
+            ["setError('');", 0],
+        ].filter(([sample, want]) => bareFallbacks(sample).length !== want).map(([sample]) => sample));
+
+    // failureText itself, run: which messages it keeps and which it replaces.
+    const { createRequire } = await import('node:module');
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { pathToFileURL } = await import('node:url');
+    const esbuild = createRequire(import.meta.url)('esbuild');
+    const scratch = mkdtempSync(join(tmpdir(), 'i18n-failure-text-'));
+    try {
+        const outfile = join(scratch, 'failureText.mjs');
+        await esbuild.build({ entryPoints: [join(srcDir, 'utils/failureText.ts')], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent' });
+        const { failureText } = await import(pathToFileURL(outfile).href);
+        const named = (name, message) => Object.assign(new Error(message), { name });
+        const cases = [
+            ['the server is down (Chrome, Edge)', new TypeError('Failed to fetch'), 'FALLBACK'],
+            ['the server is down (Safari)', new TypeError('Load failed'), 'FALLBACK'],
+            ['a request that timed out', named('AbortError', 'signal is aborted without reason'), 'FALLBACK'],
+            ['a reply that was not JSON', new SyntaxError('Unexpected token < in JSON at position 0'), 'FALLBACK'],
+            ["the api client's own status line", new Error('API error: 502'), 'FALLBACK'],
+            ['an upload status line', new Error('Upload failed (HTTP 413)'), 'FALLBACK'],
+            ['an empty message', new Error(''), 'FALLBACK'],
+            ['nothing at all', undefined, 'FALLBACK'],
+            ['a thrown string', 'boom', 'FALLBACK'],
+            ['a status line with its reason phrase', new Error('API error: 502 Bad Gateway'), 'FALLBACK'],
+            ["a server's reason after a status, kept", new Error('Course import failed (422): missing title'), 'Course import failed (422): missing title'],
+            ['a request that timed out (TimeoutError)', named('TimeoutError', 'The operation timed out.'), 'FALLBACK'],
+            ["a server's reason, kept as it came", new Error('Incorrect password'), 'Incorrect password'],
+            ["a server's reason with a number in it, kept", new Error('Too many attempts. Try again in 30s.'), 'Too many attempts. Try again in 30s.'],
+        ];
+        check('failureText keeps a server\'s reason and gives the browser\'s words way to the screen\'s sentence',
+            cases.filter(([, err, want]) => failureText(err, 'FALLBACK') !== want)
+                .map(([label, err, want]) => `${label}: got ${JSON.stringify(failureText(err, 'FALLBACK'))}, want ${JSON.stringify(want)}`));
+
+        // Every sentence api.ts writes into an Error ITSELF is English under any
+        // interface language, so each must give way to the screen's sentence.
+        // Read from api.ts, so a new one fails here until failureText knows it.
+        const apiSrc = readFileSync(join(srcDir, 'api.ts'), 'utf8');
+        const LITERAL = /(['"`])((?:(?!\1)[^\\\n]|\\.)*)\1/g;
+        const own = new Set();
+        for (const line of apiSrc.split('\n')) {
+            if (!/new Error\(|\b(?:msg|message|errorMessage)\s*=/.test(line)) continue;
+            for (const m of line.matchAll(LITERAL)) {
+                if (/[A-Za-z]/.test(m[2]) && m[2].includes(' ')) own.add(m[2].replace(/\$\{[^}]*\}/g, '502'));
+            }
+        }
+        check(`api.ts writes sentences of its own (${own.size} found)`, own.size >= 20 ? [] : [`only ${own.size}: the scan no longer reads api.ts`]);
+        check('every sentence api.ts writes itself gives way to the screen\'s sentence',
+            [...own].filter((s) => failureText(new Error(s), 'FALLBACK') !== 'FALLBACK').map((s) => JSON.stringify(s)));
+    } catch (e) {
+        check('failureText (src/utils/failureText.ts) builds and runs', [e.message.split('\n')[0]]);
     } finally {
         rmSync(scratch, { recursive: true, force: true });
     }
