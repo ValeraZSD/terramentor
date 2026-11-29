@@ -358,7 +358,8 @@ architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.m
   and manifest; the empty `/sandbox.html` and `/runner.html` frames are open too
   (the second runs code answers in the browser, `src/runner/`). Without a
   password, another device gets in only as a device connected by a one-time QR
-  code or as the computer's own Tailscale account (`server/devices.js`); a
+  code or, once its switch is turned on (it starts off), as the computer's own
+  Tailscale account (`server/devices.js`); a
   connected device also works beside a password, Tailscale alone does not.
 - Outbound traffic is the configured model endpoint (and the OpenRouter key
   exchange when you connect it), the search engines used while the AI drafts a
@@ -373,11 +374,15 @@ architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.m
   file checked against the release manifest) and installed by a separate
   process the launcher starts after the app has exited (`desktop/updater.js`):
   swap, start, roll back if the new version does not come up.
-- **The one extension point runs no code.** Search providers are declarative
+- **Nothing a user installs runs code.** Search providers are declarative
   manifests describing *what*; the host decides *how*. An extension system with
   host privileges would void the claim for every user, not just the one who
-  installed the add-on, which is why real add-ons are still a design
-  (`docs/ADDONS.md`) rather than a feature.
+  installed the add-on, which is why add-ons are designed in full
+  (`docs/ADDONS.md`) before any is built. The one place code can be added is
+  for whoever runs the server, before it starts: a server module named in its
+  environment (`server/extension.js`) and client modules built into its copy
+  (`src/clientExtension.ts`). The app ships none, and no setting, library or
+  request can add one (SECURITY.md, "The extension point").
 
 ## 10. How to verify a change
 
@@ -387,7 +392,7 @@ network, so they run identically on a laptop and on a CI runner:
 
 ```bash
 npm test                                # every suite; prints the live per-suite counts
-npm run check                           # frontend types (tsc --noEmit)
+npm run check                           # types: frontend + tsconfig.server.json's modules
 node --check server/app.js              # (and any other server file)
 ```
 
@@ -430,8 +435,9 @@ in its `AI_*` variables), and four can write to the library;
 what each does is in its header and in
 [CONTRIBUTING.md](../CONTRIBUTING.md#before-you-open-a-pr).
 
-The frontend linters are advisory: they report findings for a human to judge,
-which is why CI does not gate on them:
+These three frontend linters are advisory: they report findings for a human to
+judge. The accessibility rules a machine can decide are gated separately
+(`tools/a11y-lint-gates.mjs` on the JSX, `tools/axe-gates.mjs` in a browser):
 
 ```bash
 node tools/style-lint.mjs               # hardcoded colours, accent misuse

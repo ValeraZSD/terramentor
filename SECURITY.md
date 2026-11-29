@@ -65,10 +65,8 @@ your data at all." Those are different claims and we only make the second one.
   nothing about you or your library; (d) the update check described below, which is **off
   by default**, and the update download, which happens only when you press the update button;
   and (e) web search for an ANSWER, described next, which is also **off by
-  default**; and (f) only on a server running the site front desk (`server/site/`, never in
-  the app on your own machine), the breached-password check when someone sets a password there,
-  described under "Accounts on a site". Nothing else. There is **no telemetry, no analytics and no crash reporting**;
-  see "Verifying the no-telemetry claim" below, because you should not take our word for it.
+  default**. Nothing else. There is **no telemetry, no analytics and no crash reporting**;
+  "Verifying the no-telemetry claim" below shows how to check it yourself.
 - **No model or asset is fetched at first use.** The one thing that could be: PDF math recovery
   falls back to OCR, and tesseract.js downloads its language model from a CDN unless it is told
   where the model already is. This app ships the English model inside the install
@@ -191,6 +189,35 @@ your data at all." Those are different claims and we only make the second one.
     (`docker compose logs app`). `AUTH_ALLOW_OPEN_REMOTE=1` turns this off. **What the app
     cannot see:** a raw TCP tunnel that sends `Host: localhost` and adds no header looks
     exactly like this computer; set a password before running one.
+  - **In the desktop app, "this computer" means the account that owns the library.** Every
+    account on a computer can reach `127.0.0.1`, so when the desktop launcher starts the server
+    (`TERRAMENTOR_DESKTOP=1`), a loopback request with no password also has to show that it can
+    read `instance.key` in the library's folder (`server/auth.js`, `server/instanceKey.js`).
+    On Linux and macOS the app makes that file readable by the owning account only. On Windows
+    it takes the permissions of its folder: the desktop app's folder under your user profile is
+    yours alone, and a library kept elsewhere (a portable copy's `data` folder, another drive)
+    has that folder's. It shows that in one of two ways:
+    - **The app's window** opens on a small page the launcher writes into its own browser
+      profile folder, inside the library's folder, rather than on an address in the browser's
+      command line, which other accounts can read on Linux and macOS. The page goes straight on
+      to `/api/auth/launch` with a proof signed with the key: it names the port, lasts five
+      minutes and is taken once. The server answers by setting an HttpOnly, `SameSite=Strict`
+      cookie, `sp_own_<port>`, signed with the same key, and redirects to `/`, so the address
+      bar never keeps the proof, and one found later in the browser's history is already
+      spent. The cookie ends when the window's browser closes, and the server stops taking one
+      older than 30 days. While the app is used it is renewed once a day, and every launch
+      makes a new one.
+    - **A program on this computer** (the launcher's own checks, the MCP server on stdio) sends
+      a fresh proof in an `X-Terramentor-Proof` header with each request.
+
+    Any other loopback request reads nothing from the library, except one that passes for the
+    computer's own Tailscale account while that switch is on (see "Two ways in without the password" below). The
+    page it opens says to start
+    Terramentor from its icon or to set a password, and setting the first password from there
+    takes the one-time setup code, like any other device. Once a password is set, the password
+    decides, as it does everywhere. `npm run dev`, `npm run standalone` and the Docker image do
+    not ask for the proof: the first two are started by the person at the keyboard, and a
+    container's requests never look local, so it already asks for the setup code.
   - **The app says when it can be reached from elsewhere with no password.** With `HOST`
     other than a loopback address, `ALLOWED_HOSTS`/`ALLOWED_ORIGINS` naming a host that is
     not this computer, or `AUTH_ALLOW_OPEN_REMOTE=1`, and no password, a strip under the
@@ -265,9 +292,14 @@ your data at all." Those are different claims and we only make the second one.
     Tailscale itself says the relayed address belongs to that login (`tailscale whois`, so a
     header a proxy passed along cannot make an address the owner's). Any program on this
     computer could send the same headers, which is why it counts only when there is no
-    password: it is trusted exactly as far as a request from this computer is.
+    password. That includes programs of other accounts on the same computer, which the
+    desktop app's owner proof (above) cannot ask for here, because `tailscale serve` relays the
+    request and adds no proof. On a computer you share with other accounts, leave this switch
+    off or set a password.
     100.64.0.0/10 is also carrier-NAT space, which is why both the Host and whois are checked.
-    On by default, one switch in Settings; the owner and each address's owner are re-read at
+    Off until you turn it on in Settings → Devices & security → *Other devices*. A switch
+    turned on before this default changed stays on; one never touched is now off, so its
+    devices connect with the one-time code once. The owner and each address's owner are re-read at
     most a minute old. **Without a password, a program that forwards outside connections to
     the app over loopback (a raw TCP tunnel such as `ngrok tcp` or `ssh -R`) and passes a
     `Host: localhost` along makes the outside look like this computer** (see "what the app
@@ -453,58 +485,39 @@ your data at all." Those are different claims and we only make the second one.
   Archive entry names are never used as filesystem paths — media files and vault originals are
   stored under the SHA-256 of their own bytes.
 
-## Accounts on a site
+## The extension point
 
-`server/site/` is a front desk for a server where several people each have their own library at
-one address (`docs/HOSTING.md`, "Many people at one address"). The app on your own machine never
-loads it. What it does:
+The app can be given one server module and some client modules of a deployment's own. None ship
+with it, and a copy built from this repository loads none.
 
-- **Each person's library is a separate process under its own system user.** The front desk
-  starts one `server/index.js` per account, as a numeric user of its own (from `SITE_UID_BASE`,
-  default 100000), with the library's folder owned by that user and readable by no one else
-  (`0700`). A library listens only on a Unix socket inside its own folder, never on a port, so
-  another library cannot connect to it. `tools/site-proofs.mjs` checks this on Linux: a library
-  is refused reading another's database, listing or writing its folder, connecting to its socket
-  and reading its environment.
-- **The front desk vouches for the person, the library checks the voucher.** Every request it
-  passes on carries a short-lived note (30 seconds) signed with a key only that library and the
-  front desk hold; a library treats a request without a valid note for itself as signed out
-  (below, "What answers without a session"), and a note
-  sent by a browser is removed before the request is passed on. Signing in and out happens only
-  at the front desk; the library's own password routes are refused.
-- **Passwords**: at least 15 characters, at most 128, stored as argon2id (19 MiB, two passes,
-  one lane, Node's built-in `crypto.argon2`), at most two hashed at once. A wrong sign-in costs
-  the same time whether or not the address has an account, and gives the same answer.
-- **Wrong guesses are counted in the site's database**, per account (five free, then a doubling
-  wait up to 15 minutes; after 100 in a row the password stops working until the operator
-  runs `node server/site/cli.js unlock <email>`) and per network (an IPv4 address or an IPv6 /64; twenty free).
-- **Sessions**: a random 32-byte token in a `__Host-` cookie (`Secure`, `HttpOnly`,
-  `SameSite=Lax`, `Path=/`); only its SHA-256 is stored. A session ends after 30 days unused or
-  90 days in all. Settings → Devices & security lists the account's sessions (device name, last
-  used, signed in; `GET /site/sessions.json`, never the token) and signs out any one of them or all
-  but the current one (`POST /site/sessions/<id>/sign-out`, `POST /site/sign-out-others`, both
-  under the same same-origin check as every other form post).
-- **Signing out clears the browser, and so does signing in.** Both answers carry
-  `Clear-Site-Data: "cache", "storage"` (signing in too, for whatever a session that ran out or
-  was ended from another device left behind), every answer from a library is sent
-  `Cache-Control: no-store`, and the app's service worker never caches `/site` pages, so the
-  next person on the same browser is not shown the last person's pages. Ending a session also
-  closes any answer still streaming to it.
-- **What answers without a session**: at the front desk, only its own `/site` pages (sign-in,
-  invite, health); every other request is sent to sign in. Behind it, a library treats the note
-  as its sign-in, so what the app answers signed out (its auth status route and the built
-  static files, the same for everyone) also answers a request with no note; only the front desk
-  can reach a library's socket to ask.
-- **Names**: bound beyond loopback, the front desk refuses to start without `SITE_HOSTS`, and
-  answers 421 to any other `Host`.
-- **The breached-password check** is the one outbound call the front desk makes. When someone
-  sets a password, the first five characters of its SHA-1 are sent to
-  `https://api.pwnedpasswords.com/range/<five characters>` with `Add-Padding: true`; the
-  password and the rest of its hash never leave the server, and the match is made on the
-  server. A password found there is refused. `SITE_BREACH_CHECK=0` turns the check off; if the
-  service does not answer in 5 seconds the password is accepted.
-- **Not there yet**: public sign-up, email, password reset, a second factor and export. The
-  front desk itself runs as root, because it must start each library as its own user.
+- **Server**: `TERRAMENTOR_EXTENSION` names a JavaScript file. `server/index.js` loads it once
+  at start, before the app is built and before anything listens; nothing reads the variable
+  again, and no setting, library, file the app stores or request can name a module. Whoever sets
+  the server's environment already chooses the code it runs, so the variable opens no new way in.
+  The path must be absolute. The hooks it may provide are listed at the top of
+  `server/extension.js`; a name not on that list, or a hook of the wrong type, stops the server
+  from starting. With none named, every hook is absent and the app behaves exactly as described
+  in the rest of this file.
+- **Client**: the build includes every module in `src/extensions/` (empty here) and the texts in
+  `src/extensions/texts/`. Vite reads the folder when it builds, so a module is part of the
+  build that holds it and nothing at run time can add one. `src/clientExtension.ts` lists what a
+  module may provide.
+- **What a hook can change** is what the person running the server could change by editing the
+  code: who is signed in, which settings the page may write, which model a call uses and the
+  OpenAI-shaped requests sent to it (the native Ollama client does not go through the hook). It
+  may hide the update and desktop controls; refusing their writes is its request guard's job. A
+  request its `authenticate` hook signs in counts as holding the password
+  wherever the password's own session counts: the network settings, the connected-device list and the
+  Tailscale switch, the API key (read, regenerate, delete) and update controls only the owner may
+  change. A code that connects a new device, and passing the app on to the tailnet, still take this
+  computer or the password typed again. A request it refuses is refused on the sign-in routes too:
+  it pairs no device, sets no first password and ends no sessions. Its `trustProxy` value decides
+  which client address and scheme the server reads from a relayed request: the address the sign-in
+  throttle counts, the tailnet check behind Tailscale sign-in, the session cookie's Secure flag and
+  the address offered to a phone. A request that carries a forwarded header never counts as this
+  machine, whatever the value. A module is trusted like the server itself; it is not
+  sandboxed. Its own outbound calls, if it makes any, are not in the list above, which covers the
+  app alone.
 
 ## What is NOT protected
 
@@ -515,11 +528,11 @@ loads it. What it does:
   including your private notes. Neither is `terramentor.secrets.json` beside it: keeping your keys
   out of the library means a copy of the library does not carry them, not that the keys are
   encrypted, and any program running as you can read both files. If you need encryption at rest,
-  use full-disk encryption (BitLocker, FileVault, LUKS). We do not currently offer
-  application-level encryption.
-- **There is no multi-user model.** No roles, no per-user data separation, no record of who did
-  what (the Activity log below records what the app did, for one person). One person, one
-  machine. Do not run this as a shared service for a class.
+  use full-disk encryption (BitLocker, FileVault, LUKS).
+- **One library is one person.** Inside a library there are no roles, no per-user data
+  separation and no record of who did what (the Activity log below records what the app did,
+  for one person). Do not share one library among a class; give each person their own
+  library.
 - **The auth gate is a gate, not a hardened perimeter.** It is designed to stop a casual passerby
   on your LAN or a mesh network, not a determined attacker. Prefer a private network
   (Tailscale/WireGuard) over port-forwarding, always.
@@ -540,8 +553,8 @@ loads it. What it does:
   document as its extracted text. A phone photo is redrawn in the browser before it is
   uploaded, which leaves the camera's location data behind. Attached files are stored on your
   machine with their conversation and deleted with it. Local models (Ollama, llama.cpp) keep it
-  on the machine. The app cannot
-  make a remote provider private and does not pretend to. What it can do is pass on a term you
+  on the machine. A remote provider's own terms decide what it does with what you send. What
+  the app can do is pass on a term you
   set yourself: `AI_EXTRA_BODY` (see `.env.example`) merges a JSON object into every request to
   an OpenAI-compatible endpoint, chat and embeddings alike, which is how you send something like
   OpenRouter's `{"provider":{"zdr":true,"data_collection":"deny"}}`; retention there is decided
@@ -835,7 +848,10 @@ while nobody runs it nothing here changes.
   agents: a program holding it can call any `/api` route the key opens, not only the MCP
   server's tools. Treat a harness config file that holds it like the password. Settings → Devices &
   security → API key → Regenerate key or Delete key ends it. Without a password the app answers only
-  this computer, and the server needs no key.
+  this computer, and the server needs no key. The desktop app with no password also asks for the
+  owner's proof (see "Until it is on" above): on stdio the server reads `instance.key` from the
+  library's folder, found the way the launcher finds it, and signs a fresh proof for each
+  request. It only reads that file and never creates it.
 - **The key goes only to this computer or over https.** A `TERRAMENTOR_URL` with plain
   `http://` to another machine is refused, because the key would cross the network unencrypted.
   A redirect from that address is not followed, so the key does not go along to another one.
@@ -851,7 +867,8 @@ while nobody runs it nothing here changes.
     - the peer is not loopback.
   - **It holds no key.** It forwards each caller's own `Authorization` header and ignores
     `TERRAMENTOR_API_KEY`, so another process on this computer cannot use it to get around the
-    password.
+    password. For the same reason it never sends the owner's proof, so the desktop app with no
+    password answers it nothing: set a password and send the API key.
 - **It is shipped, never started.** The desktop app and the Docker image carry `mcp/`, but
   the app does not run it and nothing listens for it. A harness starts it.
 
@@ -934,7 +951,7 @@ about ten minutes:
 2. Start a capture: `tcpdump`/Wireshark, or your OS firewall's outbound logging.
 3. Start the app, use it hard: browse the feed, open projects, add notes, run a review. Upload a
    PDF whose equations came out as empty brackets and let recovery run in "OCR only"; that is
-   the path that would download a language model if this file were lying to you.
+   the path that would download a language model, if any did.
 4. You should see **zero** outbound connections beyond loopback.
 5. Now turn AI features on and repeat. You should see connections to your configured endpoint
    (and to the connections you gave a job or chose as backups, if you did)
@@ -1009,15 +1026,14 @@ of them reaches the downloaded file.
 Report privately, not as a public issue: **valerazsd@gmail.com**. Include what you did, what
 happened, and what you expected. You will get an acknowledgement within a few days.
 
-This is a single-maintainer project. There is no bug bounty and no formal SLA. What you will
-get is an honest answer about whether it is a real problem, and if it is, a fix and a public
-note about it.
+There is no bug bounty and no formal SLA. You will get an answer on whether it is a real
+problem and, if it is, a fix and a public note about it.
 
 Please do not test against anyone else's instance.
 
 ## Supported versions
 
-Single maintainer: support means the latest release and the current `main`. Security fixes are
+Supported: the latest release and the current `main`. Security fixes are
 not backported to older tags.
 
 ## Dependency advisories
@@ -1026,6 +1042,13 @@ not backported to older tags.
 guess which of them matter, this section lists every one that is open, what it is, and whether
 it is reachable in this app. It is checked before each release; if it is out of date relative
 to `npm audit`, that is a bug; please report it.
+
+Between releases, `.github/workflows/npm-audit.yml` runs `npm audit --omit=dev
+--audit-level=high` on the lockfile every week and on every pull request that changes it, and
+goes red on a high or critical advisory in a runtime dependency. Before it audits, it runs the
+same command on a fixture lockfile pinning a version with known high advisories and fails
+unless that comes back red, so an audit that could not reach the advisory database never passes
+as a clean one. The repository's Dependabot alerts and security updates are on as well.
 
 The standing rule: an advisory is fixed promptly when it is reachable, and one that provably is
 not is still closed, in a release of its own if it needs a major-version bump.
@@ -1051,7 +1074,11 @@ growth, and a prototype write via untrusted custom stats, the only *high* outsid
 last are build-time only; `@xmldom/xmldom` runs when a `.docx` file is read, through `mammoth`. For 1.3.0: `body-parser` 2.3 → 2.4 (a compressed body with trailing bytes),
 `multer` 2.4 → 2.5 (a pending async `fileFilter`; none is async here), `dompurify` 3.4.16 →
 3.4.17 through `mermaid` (three sanitizer bypasses; mermaid sanitizes every model-written
-diagram with it, so this one was reachable) and `postcss-selector-parser` 6.1.4 → 6.1.5.
+diagram with it, so this one was reachable) and `postcss-selector-parser` 6.1.4 → 6.1.5. For
+1.7.0: `@hono/node-server` 2.1.5 → 2.1.11 through `@modelcontextprotocol/node` (a crash on a
+socket reset during a WebSocket upgrade, and a backslash read as a path separator past a
+proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp` alone and
+refuses a relayed request).
 
 Closed by an `overrides` entry, because a transitive pin held them back:
 
@@ -1071,13 +1098,15 @@ Closed by an `overrides` entry, because a transitive pin held them back:
 
 ## Search providers, and add-ons later
 
-**Search providers** (`docs/SEARCH_PROVIDERS.md`) are the only extension point inside the app
-(the MCP server above is a separate program that uses the app's API), and they run no code: a
-name, an icon and an https URL template that is inert until you click it.
+**Search providers** (`docs/SEARCH_PROVIDERS.md`) are the only extension point a learner can add
+from inside the app (the MCP server above is a separate program that uses the app's API; the
+start-up modules in [The extension point](#the-extension-point) are chosen by whoever starts the
+server, not from the app), and they run no code: a name, an icon and an https URL template that
+is inert until you click it.
 `validateUrlTemplate` is the boundary: https only (which is what blocks `javascript:` reaching
 an `href`), no embedded credentials, no unknown placeholders.
 
-A real add-on system is designed but **not built** (`docs/ADDONS.md`), and it will be
+The add-on system (`docs/ADDONS.md`) is a design, and it will be
 capability-based on purpose. Declarative add-ons would execute no code at all; anything that does
 run code would run sandboxed with no ambient
 network or filesystem access. This is a deliberate departure from the Obsidian/VS Code model,

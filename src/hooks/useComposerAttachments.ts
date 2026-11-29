@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import type { ChatAttachment } from '../types';
+import { serverText } from '../utils/serverText';
 import { isPicture, preflightFiles, isHeicFile, ATTACH_MAX_BYTES, type RefusalReason } from '../utils/attachments';
 import { prepareImage } from '../utils/attachImage';
+import { failureText } from '../utils/failureText';
 
 /**
  * The files waiting in the assistant composer, from the moment they are picked
@@ -43,6 +46,7 @@ const sameFile = (a: { name: string; size: number; lastModified?: number }, b: {
 const pickedAs = (h: ComposerFile) => h.file ?? h;
 
 export function useComposerAttachments() {
+    const { t } = useTranslation();
     const [files, setFiles] = useState<ComposerFile[]>([]);
     const [refusals, setRefusals] = useState<Refusal[]>([]);
     // The chat model is known not to take pictures (the upload says so), so
@@ -108,11 +112,13 @@ export function useComposerAttachments() {
                 patch(key, { state: 'ready', progress: 1, server: res, kind: res.kind });
                 if (res.kind === 'image' && typeof res.modelSees === 'boolean') setBlind(!res.modelSees);
             } else {
-                patch(key, { state: 'failed', error: res.error });
+                patch(key, { state: 'failed', error: serverText(res) ?? res.error });
             }
         } catch (e: any) {
             if (e?.name === 'AbortError' || controller.signal.aborted) return;
-            patch(key, { state: 'failed', error: e?.message || 'Upload failed' });
+            // No error text of our own: the chip says "Upload failed" in the
+            // interface language when the server gave no reason.
+            patch(key, { state: 'failed', error: failureText(e, '') || null });
         } finally {
             controllers.current.delete(key);
         }
@@ -198,11 +204,12 @@ export function useComposerAttachments() {
         if (!back.length) return;
         setFiles(prev => [
             ...back.map(f => (f.server && missing.includes(f.server.id)
-                ? { ...f, state: 'failed' as const, error: 'This file is no longer available. Remove it and attach it again.', file: null }
+                // The chip adds "Remove it to send without it." after this.
+                ? { ...f, state: 'failed' as const, error: t("This file is no longer available."), file: null }
                 : f)),
             ...prev,
         ]);
-    }, []);
+    }, [t]);
 
     const dismissRefusals = useCallback(() => setRefusals([]), []);
 

@@ -23,6 +23,7 @@ import AttachmentFigure from './attachments/AttachmentFigure';
 import { useComposerAttachments, type ComposerFile } from '../hooks/useComposerAttachments';
 import { ATTACH_MAX_FILES, isFileDrag, nextDragDepth, pastedFiles, splitImageMarkers } from '../utils/attachments';
 import { stripCitationMarkers } from '../utils/citations';
+import { failureText } from '../utils/failureText';
 import { readableAnswer } from '../utils/answerText';
 import { speakable } from '../utils/speakable';
 import { createPaintCoalescer } from '../utils/paintCoalescer';
@@ -38,11 +39,11 @@ import ChatTurnError from './ChatTurnError';
 import ReasoningPanel from './ReasoningPanel';
 import { splitTurnTimeline } from '../utils/turnTimeline';
 import { useAutoGrow } from '../hooks/useAutoGrow';
-import { useStickToBottom } from '../hooks/useStickToBottom';
+import { anchorsView, newestStoredQuestion, storedCopyOf, useReadingScroll, type PlacedQuestion } from '../hooks/useReadingScroll';
 import { useTapGuard } from '../hooks/useTapGuard';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { holdReload } from '../utils/freshness';
-import { ArrowUpRight, History, Loader2, Paperclip, RefreshCw, Send, Square, SquarePen, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUpRight, History, Loader2, Paperclip, RefreshCw, Send, Square, SquarePen, Trash2, X } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
@@ -50,6 +51,7 @@ import { Chip } from './ui/Chip';
 import type { TFunction } from 'i18next';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
+import { serverText, storedError } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { speechAvailable } from '../utils/readAloud';
@@ -467,9 +469,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // Latest messages, read outside the render cycle by persistRepair.
     const messagesRef = useRef<ChatMessage[]>([]);
     const inputRef = useAutoGrow(input, { rows: 5 });
-    // Follow the stream unless the reader scrolled up: a long answer stays
-    // readable while it arrives.
-    const scroll = useStickToBottom<HTMLDivElement>(open);
+    // A sent question goes to the top of the log and its answer is written
+    // under it; the log never moves while a reply arrives.
+    const [scroll, moreBelow] = useReadingScroll<HTMLDivElement>();
     /** Ids already sent to /api/nodes/labels, so re-renders don't re-ask. */
     const askedRef = useRef<Set<number>>(new Set());
     /**
@@ -527,6 +529,28 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const loadSeqRef = useRef(0);
     const shownLoadRef = useRef(0);
     const loadsInFlightRef = useRef(0);
+    /**
+     * A turn whose socket dropped after the server took it on (see `send`).
+     * Its answer is read back from history, and whichever load shows it first
+     * marks it fresh — before it renders, or the first render would only state
+     * its setting change instead of applying it. Only a row newer than every
+     * row the panel held at the send, under the question this turn asked: a
+     * turn that finished with no answer stores none, and the last row is then
+     * an older turn's.
+     */
+    const pendingFreshRef = useRef<{ taskId: string; afterId: number; question: string } | null>(null);
+    const markPendingFresh = useCallback((rows: ChatMessage[]) => {
+        const pending = pendingFreshRef.current;
+        if (!pending) return;
+        const status = useStore.getState().aiTasks.find(t => t.id === pending.taskId)?.status;
+        // Still running: the follow-up effect attaches, and the attach marks it.
+        if (status !== 'done') return;
+        pendingFreshRef.current = null;
+        const last = rows[rows.length - 1];
+        const asked = rows[rows.length - 2];
+        if (last?.role === 'assistant' && last.id > pending.afterId
+            && asked?.role === 'user' && asked.content === pending.question) freshIdsRef.current.add(last.id);
+    }, []);
     const loadHistory = useCallback(async (id: number | null = conversationIdRef.current) => {
         const seq = ++loadSeqRef.current;
         let rows: ChatMessage[] = [];
@@ -549,6 +573,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         for (const m of rows) {
             if (m.role === 'assistant' && m.reasoning) traces[m.id] = m.reasoning;
         }
+        markPendingFresh(rows);
         // Ahead of the render, for an older load that answers before it.
         messagesRef.current = rows;
         setMessages(rows);
@@ -560,7 +585,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             return live != null && prev[live] ? { ...traces, [live]: prev[live] } : traces;
         });
         return rows;
-    }, [switchTo]);
+    }, [switchTo, markPendingFresh]);
 
     // A reply arriving token by token is the clearest case of "not a moment to
     // reload": the text on screen is not in the database yet. `UpdatePrompt`
@@ -723,21 +748,72 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // because the first open paints an empty box and *then* fills it — sticking
     // only on `open` would scroll a list that has no rows yet. The conversation
     // list shares the scroll box and opens at its top, newest first; leaving it
-    // lands on the newest message again.
+    // lands on the newest message again. A question sent while the history was
+    // still loading outdates that load, so its end does not take the question
+    // off the top for the bottom.
+    /** The question the view was last put under, at the top of the log. */
+    const placedRef = useRef<PlacedQuestion | null>(null);
+    /** What `placedRef` held when the running history load began. */
+    const loadRef = useRef<{ placed: PlacedQuestion | null } | null>(null);
     useEffect(() => {
-        if (!open) return;
-        if (showList) { if (scroll.ref.current) scroll.ref.current.scrollTop = 0; }
-        else scroll.stick();
+        if (!open) { loadRef.current = null; return; }
+        const load = loadRef.current;
+        loadRef.current = loadingHistory ? { placed: placedRef.current } : null;
+        if (showList) scroll.toTop();
+        else if (!loadingHistory && load && placedRef.current && placedRef.current !== load.placed) return;
+        else scroll.toBottom();
     }, [open, loadingHistory, showList, scroll]);
 
-    // A turn the LEARNER just started re-arms following — you always want to see
-    // the answer to the question you just asked. Everything else respects
-    // whatever the reader has done with the scrollbar since.
+    // A question sent from this panel goes to the top of the view, and its
+    // answer is written below it; it carries a provisional (negative) id. The
+    // question of a failed turn put back beside its error card carries one too
+    // (`splicedUserIdsRef`): it keeps the top only when it is the question
+    // sent here (the server dropped it), never for a turn from another device.
+    // A stored row never moves the view: a conversation being opened lands on
+    // its newest message (above), and the stored copy of a question already
+    // placed replaces it in place (below). Nothing else a turn does moves the
+    // log: the reader reads down at their own pace.
+    const lastRow = messages[messages.length - 1];
+    const lastQuestionId = lastRow?.role === 'user' ? lastRow.id : null;
+    const lastQuestionText = lastRow?.role === 'user' ? lastRow.content : null;
+    const storedBefore = newestStoredQuestion(messages);
+    /** The words of the last question sent here, until its stored copy arrives. */
+    const sentRef = useRef<string | null>(null);
     useEffect(() => {
-        if (messages[messages.length - 1]?.role === 'user') scroll.stick(true);
+        if (lastQuestionId == null || lastQuestionId === placedRef.current?.id) return;
+        const content = lastQuestionText ?? '';
+        const putBack = splicedUserIdsRef.current.has(lastQuestionId);
+        if (!anchorsView(lastQuestionId, putBack, content, sentRef.current)) return;
+        sentRef.current = putBack ? null : content;
+        placedRef.current = { id: lastQuestionId, content, after: storedBefore };
+        scroll.anchor(lastQuestionId);
+    }, [lastQuestionId, lastQuestionText, storedBefore, scroll]);
+
+    // The question the view was put under, followed when its row changes: its
+    // provisional copy swapped for the stored one keeps the place (the room
+    // under it is measured from the new row); a question that left the list
+    // (a failed turn takes its question off) takes the room with it, or a
+    // screen of blank space would stay under the previous answer.
+    useEffect(() => {
+        const placed = placedRef.current;
+        if (!placed || messages.some(m => m.id === placed.id)) return;
+        const stored = storedCopyOf(placed, messages);
+        if (stored) {
+            sentRef.current = null;
+            placedRef.current = { ...placed, id: stored };
+            scroll.retarget(stored);
+        } else {
+            // The words stay ours: a refused turn puts this question back,
+            // and it keeps the top (anchorsView compares them).
+            placedRef.current = null;
+            scroll.release();
+        }
     }, [messages, scroll]);
 
-    useEffect(() => { scroll.follow(); }, [streamed, scroll]);
+    // Whether the reply now runs past the bottom edge: after every render,
+    // because a streamed frame, a picture or a lookup row can each make it.
+    // A no-op unless the answer changed (`measure` holds the last one).
+    useEffect(() => { scroll.measure(); });
 
     useEffect(() => { messagesRef.current = messages; }, [messages]);
 
@@ -826,6 +902,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const controller = new AbortController();
         abortRef.current = controller;
         liveTaskRef.current = taskId;
+        // Followed from here on: this attach marks the answer itself.
+        if (pendingFreshRef.current?.taskId === taskId) pendingFreshRef.current = null;
         setStreamingId(assistantId);
         contentStartedRef.current = false;
         setStreamed('');
@@ -843,6 +921,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // citation markers, and a row's position belongs to one of them.
         let settledContent: string | null = null;
         let settledActions: AiAction[] | null = null;
+        // The row the server stored the answer under (the terminal frame
+        // carries what the turn returned, its id among it).
+        let savedId: number | null = null;
         try {
             for await (const evt of api.attachTask(taskId, controller.signal)) {
                 if (evt.done || evt.cancelled) {
@@ -852,6 +933,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         settledContent = evt.content;
                         settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     }
+                    if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
                     break;
                 }
                 if (typeof evt.thinkingChunk === 'string') appendReasoning(assistantId, evt.thinkingChunk);
@@ -864,7 +946,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     setStreamed(full);
                 }
                 if (evt.error) {
-                    failed = evt.error;
+                    failed = serverText(evt) || evt.error;
                     throw new Error(evt.error);
                 }
             }
@@ -894,6 +976,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // otherwise. Never one of each.
                 const shown = settledContent ?? full;
                 const rows = settledContent != null ? settledActions : (looked.length ? looked : null);
+                // Followed live, so fresh as a turn this panel sent: a
+                // `[[set:…]]` change is applied once, with Undo. Under both ids,
+                // as `send` does, so the history reload below keeps the turn
+                // (and its apply-once key) rather than reading it as old.
+                freshIdsRef.current.add(assistantId);
+                if (savedId != null) {
+                    dbIdRef.current.set(assistantId, savedId);
+                    freshIdsRef.current.add(savedId);
+                }
                 setMessages(prev => [...prev, {
                     id: assistantId, role: 'assistant', content: shown,
                     actions: rows,
@@ -1039,9 +1130,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         created_at: new Date().toISOString(),
                     } as ChatMessage]);
                 }
-                setTurnError({ message: failed.error || 'Generation failed', text: question, keptIn: 'chat', picked: !!failed.meta?.picked });
+                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), text: question, keptIn: 'chat', picked: !!failed.meta?.picked });
             });
-    }, [open, streaming, aiTasks, loadHistory, conversationId]);
+    }, [open, streaming, aiTasks, loadHistory, conversationId, tr]);
 
     // `keepComposer`: a tapped answer under the assistant's question. It is the
     // whole message, so a draft typed meanwhile and files waiting to go stay in
@@ -1077,6 +1168,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         setStreaming(true);
         setTurnError(null);
         setStoppedPartial(false);
+        // The newest stored row before this turn: its answer, if read back
+        // from history after a dropped socket, is a row above it.
+        const knownBefore = messagesRef.current.reduce((top, m) => Math.max(top, m.id), 0);
+        pendingFreshRef.current = null;
         // A load still in flight (a change heard on the feed, a return to the
         // page) read the conversation before this question, and applied now
         // it would take the question off the screen. It is outdated instead,
@@ -1146,7 +1241,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             }
         } catch (e: any) {
             if (!controller.signal.aborted) {
-                failed = e.message || 'the request failed.';
+                failed = failureText(e, tr("The request failed."));
                 missing = Array.isArray(e?.data?.missing) ? e.data.missing.map(Number) : [];
             }
         } finally {
@@ -1178,6 +1273,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // A turn still running is followed again, and that follow says
                 // its answer; one that finished meanwhile arrives only here.
                 const lost = taskId;
+                // Finished meanwhile: the stored answer is this turn's, fresh
+                // like one that arrived on the socket, so a setting it changes
+                // is applied once (with Undo) rather than only stated.
+                pendingFreshRef.current = { taskId: lost, afterId: knownBefore, question: message };
                 loadHistory().then(rows => {
                     const last = rows?.[rows.length - 1];
                     const task = useStore.getState().aiTasks.find(t => t.id === lost);
@@ -1254,7 +1353,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             if (outdated && !dropped) loadHistory().catch(() => { });
             else if (unanswered) loadHistory().catch(() => { });
         }
-    }, [streaming, view, currentProjectId, selectedNodeId, feedFocusItemId, loadHistory, trackActions, switchTo, refreshList, say]);
+    }, [streaming, view, currentProjectId, selectedNodeId, feedFocusItemId, loadHistory, trackActions, switchTo, refreshList, say, tr]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the
     // page while another app is in front; whatever this panel showed at that
@@ -1313,9 +1412,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         setReasoningOpen({});
         userToggledReasoningRef.current.clear();
         splicedUserIdsRef.current.clear();
+        sentRef.current = null;
         setTurnError(null);
         setStoppedPartial(false);
         setShowList(false);
+        scroll.toTop();
     };
 
     const newChat = () => {
@@ -1328,11 +1429,31 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const openConversation = (c: ChatConversation) => {
         if (streaming) return;
         if (c.id === conversationIdRef.current) { setShowList(false); return; }
+        // What was on screen, put back if this one cannot be read: left
+        // pointing at a conversation it could not show, the panel would send
+        // the next message into it under an empty view. While another open is
+        // still loading, nothing real is on screen yet: a failure then leaves
+        // a new chat, which is what the empty view says.
+        const shownBefore = !loadingHistory;
+        const prevId = shownBefore ? conversationIdRef.current : null;
+        const prevMessages = shownBefore ? messagesRef.current : [];
+        const prevReasoning = shownBefore ? reasoningByMsg : {};
+        const prevError = shownBefore ? turnError : null;
+        const prevStopped = shownBefore && stoppedPartial;
         switchTo(c.id);
         resetView();
         setLoadingHistory(true);
         loadHistory(c.id)
-            .catch(e => addToast('error', tr("Could not open the conversation"), e.message))
+            .catch(e => {
+                addToast('error', tr("Could not open the conversation"), e.message);
+                if (conversationIdRef.current !== c.id) return;
+                switchTo(prevId);
+                messagesRef.current = prevMessages;
+                setMessages(prevMessages);
+                setReasoningByMsg(prevReasoning);
+                setTurnError(prevError);
+                setStoppedPartial(prevStopped);
+            })
             .finally(() => setLoadingHistory(false));
     };
 
@@ -1375,12 +1496,16 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             const next = startWidth + sign * (startX - ev.clientX);
             onResize(Math.max(MIN_WIDTH, Math.min(next, Math.round(window.innerWidth * 0.6))));
         };
+        // A cancel ends the drag too: a touch the browser takes over for a
+        // scroll or a gesture sends pointercancel and never a pointerup.
         const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
         };
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
     };
 
     // Closing on a backdrop tap is right; closing on the END of a text-selection
@@ -1447,7 +1572,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             e.preventDefault();
             dragDepth.current = nextDragDepth(dragDepth.current, 'drop');
             setDragging(false);
-            if (!streaming) composer.add(e.dataTransfer.files);
+            // Taken during a turn as well, like the "+" menu and a paste: the
+            // file waits in the composer for the next message.
+            composer.add(e.dataTransfer.files);
         },
     };
 
@@ -1593,9 +1720,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             </header>
 
             <div className="sr-only" aria-live="polite">{spoken}</div>
+            {/* The log and the one control that floats over it: the log does
+                not follow a reply, so text written past its bottom edge needs
+                something on screen that says it is there. */}
+            <div className="relative flex-1 min-h-0 flex flex-col">
             <div
-                ref={scroll.ref}
-                onScroll={scroll.onScroll}
+                ref={scroll.scrollerRef}
                 role="log"
                 aria-live="off"
                 aria-label={tr("Conversation")}
@@ -1603,7 +1733,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // or a screen reader: its button is gone, and the composer would
                 // raise a phone's keyboard.
                 tabIndex={-1}
-                className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-4 select-text outline-none"
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 select-text outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
             >
                 {showList ? (
                     <ConversationList
@@ -1613,7 +1743,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         onOpen={openConversation}
                         onDelete={removeConversation}
                     />
-                ) : (<>
+                ) : (<div ref={scroll.contentRef} className="space-y-4">
                 {loadingHistory && messages.length === 0 && (
                     <div className="flex justify-center py-6">
                         <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
@@ -1660,7 +1790,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         + writes.shorts.length + writes.saves.length + writes.wrongs.length + choices.length > 0;
                     const turnKey = String(dbIdRef.current.get(m.id) ?? m.id);
                     return (
-                    <div key={m.id} className="space-y-4">
+                    <div key={m.id} className="space-y-4" data-turn-id={m.id}>
                         {dayStarts.has(m.id) && <DateBlob iso={m.created_at} />}
                         {/* `relative`: "You said:" / "Assistant said:" are
                             `sr-only` (absolute); placed against the turn they
@@ -1937,7 +2067,23 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         </p>
                     </>
                 )}
-                </>)}
+                </div>)}
+            </div>
+            {!showList && moreBelow && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                    {/* Filled, not the outline: it floats over the text, and
+                        an outline shows the line under it through the label. */}
+                    <Button
+                        size="sm"
+                        variant="subtle"
+                        icon={<ArrowDown />}
+                        onClick={scroll.nextPage}
+                        className="pointer-events-auto shadow-md"
+                    >
+                        {streaming ? tr("Still writing below") : tr("More below")}
+                    </Button>
+                </div>
+            )}
             </div>
 
             <div className="shrink-0 border-t border-slate-200 dark:border-slate-700 p-3 space-y-2 select-none">
