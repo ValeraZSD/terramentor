@@ -330,7 +330,7 @@ section('5. the drawer: from the stored message, through the one send path');
     ok('…and none unless the whole message gives buttons, so no answer is dropped', /let choicesDrawn = choices\.length === 0;/.test(drawer));
     const failAt = drawer.indexOf('} else if (failed) {', sendAt);
     const failBlock = failAt < 0 ? '' : drawer.slice(failAt, drawer.indexOf('setTurnError(', failAt) + 120);
-    ok('a pressed answer that fails leaves the composer alone and says so to the retry', /if \(!keepComposer\) \{\s*setInput\(/.test(failBlock) && /keptIn: keepComposer \? 'choices'/.test(failBlock), failBlock.slice(0, 200));
+    ok('a pressed answer that fails leaves the composer alone and says so to the retry', /if \(!keepComposer(?: && !terminal)?\) \{\s*setInput\(/.test(failBlock) && /keptIn: keepComposer \? 'choices'/.test(failBlock), failBlock.slice(0, 200));
     const retryAt = drawer.indexOf('onRetry={() => {');
     const retry = retryAt < 0 ? '' : drawer.slice(retryAt, drawer.indexOf('onDismiss=', retryAt));
     ok('…and Try again sends it as a pressed answer again', /const tapped = turnError\.keptIn === 'choices' \|\| !!turnError\.picked;/.test(retry) && /send\(t, \{ keepComposer: tapped \}\);/.test(retry), retry.slice(0, 200));
