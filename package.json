@@ -43,7 +43,6 @@
     "desktop": "node --env-file-if-exists=.env desktop/launcher.js",
     "build:desktop": "node tools/build-desktop.mjs",
     "start": "npm run dev",
-    "hooks": "git config core.hooksPath .githooks",
     "setup:worktree": "node tools/worktree-setup.mjs",
     "test": "node tools/run-gates.mjs",
     "test:quick": "node tools/run-gates.mjs --quick",
