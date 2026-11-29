@@ -354,6 +354,10 @@ export interface AnswerCheckResult {
     unsure?: boolean;
     correct: boolean;
     explanation: string;
+    /** Wrong on form alone, on a task sent with `testsForm`; never on a content task. */
+    formMiss?: boolean;
+    /** With `formMiss`: where to look, without the answer ('' when the model's hint gave it away). */
+    hint?: string;
 }
 
 export type AIPlanNodeStatus = 'pending' | 'creating' | 'created' | 'cancelled' | 'error';
@@ -445,6 +449,10 @@ export interface AIProjectProgress {
     done?: boolean;
     cancelled?: boolean;
     error?: string;
+    /** The key `error` was filled from, and its values (`messageKey` is the
+     *  progress line's): shown with storedError() (src/utils/serverText.ts). */
+    errorKey?: string | null;
+    errorParams?: Record<string, unknown> | null;
     /** On the `error` frame: the part of the task's failure record the screen
      *  reads (screenFailure in server/routes/createProject.js). */
     failure?: FailureFacts | null;
@@ -850,6 +858,8 @@ export const api = {
             currentElementIndex: number | null;
             currentSubElementIndex: number | null;
             error: string | null;
+            errorKey?: string | null;
+            errorParams?: Record<string, unknown> | null;
             failure?: FailureFacts | null;
             runId: string;
             taskId: string | null;
@@ -963,7 +973,7 @@ export const api = {
     // shows a banner until a password is set. `elsewhere`: no password, and
     // this is a device let in without one; setting the first one here takes
     // the setup code, like the lock screen.
-    getAuthStatus: () => request<{ enabled: boolean; authenticated: boolean; setupRequired?: boolean; tailscale?: AuthTailscaleHint; exposed?: boolean; elsewhere?: boolean; [field: string]: unknown }>('/auth/status', { timeout: 4000 }),
+    getAuthStatus: () => request<{ enabled: boolean; authenticated: boolean; setupRequired?: boolean; launchRequired?: boolean; tailscale?: AuthTailscaleHint; exposed?: boolean; elsewhere?: boolean; [field: string]: unknown }>('/auth/status', { timeout: 4000 }),
     // Spend the one-time code from a QR shown in Settings (server/devices.js).
     claimPairing: (code: string) => request<{ ok: boolean }>('/auth/pair', { method: 'POST', body: JSON.stringify({ code }) }),
     getDevices: () => request<{ devices: ConnectedDevice[]; tailscale: { login: string | null; on: boolean; served: boolean } }>('/devices'),
@@ -1505,10 +1515,17 @@ export const api = {
      * code is judged on behaviour, prose on meaning — and `language` names the
      * code's language for the grader.
      */
-    checkAnswer: (question: string, correctAnswer: string, userAnswer: string, opts: { format?: string; language?: string } = {}) =>
+    checkAnswer: (
+        question: string, correctAnswer: string, userAnswer: string,
+        opts: { format?: string; language?: string; testsForm?: boolean; nodeId?: number } = {},
+    ) =>
         request<AnswerCheckResult>('/ai/check-answer', {
             method: 'POST',
-            body: JSON.stringify({ question, correctAnswer, userAnswer, format: opts.format, language: opts.language })
+            body: JSON.stringify({
+                question, correctAnswer, userAnswer, format: opts.format, language: opts.language,
+                // A task that tests form, and the topic whose course language it is judged in.
+                ...(opts.testsForm ? { testsForm: true, nodeId: opts.nodeId } : {}),
+            }),
         }),
 
     /**
