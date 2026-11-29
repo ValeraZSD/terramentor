@@ -362,9 +362,9 @@ try {
         // The card stands in the list-closed branch: with the conversation
         // list open it is not drawn, so the notice must not step aside then.
         const listAt = drawer.indexOf('{showList ? (');
-        const closedAt = drawer.indexOf(') : (<>', listAt);
+        const closedAt = drawer.indexOf(') : (<div ref={scroll.contentRef}', listAt);
         const cardAt = drawer.indexOf('{turnError && (', closedAt);
-        const branchEnd = drawer.indexOf('</>)}', closedAt);
+        const branchEnd = drawer.indexOf('</div>)}', closedAt);
         check('…and the composer\'s no-model notice steps aside while that card shows, and only then: not while the list hides it',
             listAt > 0 && closedAt > listAt && cardAt > closedAt && cardAt < branchEnd
             && /!isAIUsable\(status\) && !\(noModelCard && !showList\) && \(\s*<AIUnavailableNotice/.test(drawer),

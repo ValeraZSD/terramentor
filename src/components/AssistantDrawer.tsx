@@ -1325,7 +1325,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // look asked), hand the text back, and say why IN THE PANEL:
                 // on a phone the drawer covers the whole screen, so a toast
                 // would leave the send looking as if it did nothing.
-                setMessages(prev => prev.filter(m => m.content !== message || m.role !== 'user' || m.id !== userId));
+                // A turn the server refused outright (its error frame, no text)
+                // keeps its question in the log beside the card, as a followed
+                // turn's failure does; only a request that never reached the
+                // server takes the question back to the composer.
+                if (terminal) splicedUserIdsRef.current.set(userId, message);
+                else setMessages(prev => prev.filter(m => m.content !== message || m.role !== 'user' || m.id !== userId));
                 // The trace goes with it. The server drops its own copy of an
                 // unanswered turn for the same reason (runChatTurn), so keeping
                 // ours would leave a reasoning panel hanging under no question.
@@ -1333,11 +1338,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 trackActions([]);
                 // A pressed answer never left the composer: its button is back
                 // with the question, and the draft and files there stay theirs.
-                if (!keepComposer) {
+                if (!keepComposer && !terminal) {
                     setInput(cur => (cur.trim() ? cur : message));
                     composerRef.current.restore(sentFiles, missing);
                 }
-                setTurnError({ message: failed, text: message, keptIn: keepComposer ? 'choices' : undefined, noModel: failedNoModel });
+                setTurnError({ message: failed, text: message, keptIn: keepComposer ? 'choices' : terminal ? 'chat' : undefined, noModel: failedNoModel });
                 if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question
