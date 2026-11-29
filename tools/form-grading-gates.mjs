@@ -57,6 +57,13 @@ const serverDir = si >= 0 ? resolve(argv[si + 1]) : join(root, 'server');
 const B = pathToFileURL(serverDir + '/').href;
 
 const scratch = mkdtempSync(join(tmpdir(), 'form-grading-gates-'));
+// Removed on every way out, a throw in setup or in a test included.
+const tempDirs = [scratch];
+process.on('exit', () => {
+    for (const d of tempDirs) {
+        try { rmSync(d, { recursive: true, force: true }); } catch { /* Windows may still hold the WAL */ }
+    }
+});
 process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.DATA_DIR = scratch;
@@ -212,6 +219,17 @@ replies.checker.push(reply({ correct: false, form_error: true, hint: 'Kijk naar 
 t = await asked(() => checkAnswerWithAI(PERFECT_Q, 'Ik ben naar huis gelopen.', 'Ik heb naar huis gelopen.', { testsForm: true, lang: ruNl }));
 check('...a hint naming only words they already wrote ("huis") is kept',
     t.r?.formMiss === true && t.r?.hint === 'Kijk naar het hulpwerkwoord bij een beweging naar huis.', JSON.stringify(t.r));
+// Vowel marks are the form: a sentence key whose one word differs from the
+// answer only in its ending, and a hint that writes that word out.
+const CASE_Q = 'صحّح الجملة: قرأتُ الكتابِ';
+const CASE_KEY = 'قرأتُ الكتابَ';
+const CASE_ANSWER = 'قرأتُ الكتابِ';
+replies.checker.push(reply({ correct: false, form_error: true, hint: 'اكتب «الكتابَ» بالفتح.', explanation: 'x' }));
+t = await asked(() => checkAnswerWithAI(CASE_Q, CASE_KEY, CASE_ANSWER, { testsForm: true }));
+check('a hint writing a key word with the vowel marks the answer lacks is dropped', t.r?.formMiss === true && !t.r?.hint, JSON.stringify(t.r));
+replies.checker.push(reply({ correct: false, form_error: true, hint: 'انظر إلى الحالة: بالرفع.', explanation: 'x' }));
+t = await asked(() => checkAnswerWithAI(CASE_Q, CASE_KEY, CASE_ANSWER, { testsForm: true }));
+check('...a hint naming only the case is kept', t.r?.formMiss === true && t.r?.hint === 'انظر إلى الحالة: بالرفع.', JSON.stringify(t.r));
 replies.checker.push(reply({ correct: false, form_error: 'True', hint: 'Kijk naar het hulpwerkwoord.', explanation: 'x' }));
 t = await asked(() => checkAnswerWithAI(PERFECT_Q, 'Ik ben naar huis gelopen.', 'Ik heb naar huis gelopen.', { testsForm: true, lang: ruNl }));
 check('..."form_error": "True" (a string, any case) is read as a form miss', t.r?.formMiss === true, JSON.stringify(t.r));
@@ -292,11 +310,15 @@ r = await post({ ...base, testsForm: 'true', nodeId });
 check('a flag that is not the boolean true is no flag', r.status === 200 && IGNORE.test(lastChecker()?.system || ''));
 r = await post({ ...base, nodeId });
 check('a content task through the route: the prompt is the one it always was', r.status === 200 && lastChecker()?.system === plain.system);
+// Each request must ask the checker itself: the prompt read is its own.
+let askedSoFar = seen.checker.length;
 r = await post({ ...base, testsForm: true, nodeId: 999999 });
-check('a node that does not exist: graded as a form task with no language named', r.status === 200
+check('a node that does not exist: graded as a form task with no language named', r.status === 200 && seen.checker.length === askedSoFar + 1
     && /INCORRECT,? even when/i.test(lastChecker()?.system || '') && !/Dutch|Russian/.test(lastChecker()?.system || ''));
+askedSoFar = seen.checker.length;
 r = await post({ ...base, testsForm: true, nodeId: 'DROP TABLE' });
-check('a node id that is not a number is ignored, not an error', r.status === 200 && !/Dutch/.test(lastChecker()?.system || ''));
+check('a node id that is not a number is ignored, not an error', r.status === 200 && seen.checker.length === askedSoFar + 1
+    && /INCORRECT,? even when/i.test(lastChecker()?.system || '') && !/Dutch/.test(lastChecker()?.system || ''));
 appServer.close();
 
 // ---------------------------------------------------------------------------
@@ -474,6 +496,9 @@ check('server: a form gap does not', formats.gradeLocally({ ...gap, tests_form: 
 check('server: ...and names no slip to show', formats.spellingSlipOf({ ...gap, tests_form: true }, slip) === null);
 check('server: ...while a form gap still unchecked forgives it like any other', formats.gradeLocally({ ...gap, tests_form: true, unverified: { reason: 'x', tries: 0 } }, slip, { forgiveSpelling: true }) === true);
 
+// `--server` proves the server half only: a client failure is no part of it.
+if (si >= 0) finish();
+
 // ---------------------------------------------------------------------------
 section('7. the client');
 const require = createRequire(import.meta.url);
@@ -502,6 +527,7 @@ console.error = (...a) => { if (!/not wrapped in act/.test(String(a[0]))) consol
 const cacheDir = join(root, 'node_modules', '.cache');
 mkdirSync(cacheDir, { recursive: true });
 const bundleDir = mkdtempSync(join(cacheDir, 'form-grading-gates-'));
+tempDirs.push(bundleDir);
 const out = join(bundleDir, 'bundle.cjs');
 const stubs = {
     'react-i18next': `export const useTranslation = () => ({ t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')), i18n: { language: 'en' } });
@@ -779,9 +805,12 @@ if (InlineQuestion) {
 } else check('the feed question mounts', false);
 
 
-stub.close();
-rmSync(bundleDir, { recursive: true, force: true });
-try { db.close(); } catch { /* already closed */ }
-try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may still hold the WAL */ }
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+finish();
+
+// The temporary folders go in the exit handler above.
+function finish() {
+    try { stub.close(); } catch { /* not open */ }
+    try { db.close(); } catch { /* already closed */ }
+    console.log(`\n${pass} passed, ${fail} failed`);
+    process.exit(fail ? 1 : 0);
+}

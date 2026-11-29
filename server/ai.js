@@ -5050,15 +5050,24 @@ Write every sentence as if speaking to them directly.`,
 const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
 /**
+ * An answer as a form task compares it: `normalizeTyped`, but combining marks
+ * stay. Arabic vowel marks or a Devanagari vowel sign are the form, so
+ * كُتِبَ is not كَتَبَ.
+ */
+const formTyped = (s) => String(s ?? '').normalize('NFC').toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, '').replace(/\s+/g, ' ').trim();
+
+/**
  * Does a hint give the answer away? It does when it writes the key out, or any
  * word of the key the learner's answer is missing (in its normalised
  * spelling): with key "Ik ben naar huis gelopen." and answer "Ik heb ...",
  * "use ben" is the whole correction. A hint that hands over the answer turns
- * the second try into copying.
+ * the second try into copying. Combining marks count (`formTyped`): a hint
+ * writing «كِتابٌ» to an answer of «كِتابٍ» hands over the ending.
  */
 function hintWritesKey(hint, key, answer = '') {
-    const h = normalizeTyped(hint);
-    const k = normalizeTyped(key);
+    const h = formTyped(hint);
+    const k = formTyped(key);
     if (!h || !k) return false;
     // Chinese, Japanese, Thai and their neighbours put no space between words,
     // so there a word is no unit: the key is looked for anywhere, and each of
@@ -5068,11 +5077,13 @@ function hintWritesKey(hint, key, answer = '') {
         if (flat(h).includes(flat(k))) return true;
     } else {
         const esc = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        if (new RegExp(`(?:^|[^\\p{L}\\p{N}])${esc}(?:[^\\p{L}\\p{N}]|$)`, 'u').test(h)) return true;
+        if (new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{N}])${esc}(?:[^\\p{L}\\p{M}\\p{N}]|$)`, 'u').test(h)) return true;
     }
-    const words = (s) => s.split(/[^\p{L}\p{N}]+/u).filter(Boolean).flatMap(w => UNSPACED_SCRIPT.test(w) ? [...w] : [w]);
+    // In an unspaced script a lone mark is no word of its own.
+    const words = (s) => s.split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean)
+        .flatMap(w => UNSPACED_SCRIPT.test(w) ? [...w].filter(c => !/^\p{M}$/u.test(c)) : [w]);
     const inHint = new Set(words(h));
-    const given = new Set(words(normalizeTyped(answer)));
+    const given = new Set(words(formTyped(answer)));
     return words(k).some(w => !given.has(w) && inHint.has(w));
 }
 
@@ -5166,12 +5177,9 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     // On a form task every letter counts here, but capitals and punctuation
     // only when the task is about them, which this comparison cannot tell:
     // it leaves both out rather than fail a right answer for a full stop.
-    // Combining marks stay (normalizeTyped drops them): Arabic vowel marks or
-    // a Devanagari vowel sign are the form, so كُتِبَ is not كَتَبَ.
-    const formKey = (s) => String(s ?? '').normalize('NFC').toLowerCase()
-        .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, '').replace(/\s+/g, ' ').trim();
+    // Combining marks stay (`formTyped`).
     const ungraded = () => ({
-        correct: form ? formKey(userAnswer) === formKey(correctAnswer) : normalizedUser === normalizedCorrect,
+        correct: form ? formTyped(userAnswer) === formTyped(correctAnswer) : normalizedUser === normalizedCorrect,
         graded: false,
         explanation: code
             ? 'The AI grader could not be reached, so your code was only compared with the reference solution character by character — a different but working solution reads as wrong here. Compare the two yourself and trust what you can trace.'
