@@ -99,6 +99,16 @@ const bad = runRunner(['--shard', 'axes', '--list']);
 check('an unknown shard is refused with exit 2', bad.status === 2, bad.out);
 const empty = runRunner(['--suites-dir', join(toolsDir, 'fixtures', 'run-gates', 'basic'), '--shard', 'axe']);
 check('a shard with no suite in it fails instead of passing on nothing', empty.status === 1 && !/^PASS/m.test(empty.out), `${empty.status}\n${empty.out}`);
+
+// One suite by name, the way a contributor reruns the one that went red.
+const named = runRunner(['--list', 'security', 'dns-pinning-gates', 'tools/axe-gates.mjs', 'harness', 'tools/dock-harness/run.mjs']);
+check('suites named on the command line are listed, and nothing else',
+    named.status === 0 && JSON.stringify([...named.lines].sort()) === JSON.stringify(['tools/axe-gates.mjs', 'tools/dns-pinning-gates.mjs', 'tools/dock-harness/run.mjs', 'tools/harness/run.mjs', 'tools/security-gates.mjs']),
+    `${named.status}\n${named.out}`);
+const typo = runRunner(['--list', 'security', 'securty']);
+check('a name that matches no suite is refused with exit 2, naming it', typo.status === 2 && /"securty"/.test(typo.out),`${typo.status}\n${typo.out}`);
+const namedRun = runRunner(['--suites-dir', join(toolsDir, 'fixtures', 'run-gates', 'basic'), 'pass']);
+check('a named suite runs alone', namedRun.status === 0 && JSON.stringify(ran(namedRun.out)) === '["pass-gates.mjs"]', namedRun.out);
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort */ }
 
 // =============================================================================================
@@ -151,6 +161,10 @@ for (const p of PLATFORMS) {
         where[name] = on?.length === 1 ? { shard: on[0], at: steps.indexOf(found[0]) } : null;
         check(`${p.job}: "${name}" runs on exactly one shard`, on?.length === 1, found.map((s) => `if: ${s.if}`).join('\n') || 'no such step');
     }
+    // The server modules tsconfig.server.json lists are type-checked beside the frontend.
+    const types = steps.find((s) => s.name === 'Types');
+    check(`${p.job}: "Types" checks the frontend and tsconfig.server.json`,
+        Boolean(types) && /\bnpx tsc --noEmit\b/.test(types.text) && /\bnpx tsc -p tsconfig\.server\.json\b/.test(types.text), types?.text || 'no such step');
     // The perf table is the file perf-budget-gates writes: it is on the runner that ran that suite or nowhere.
     const perfShard = Object.keys(byShard).find((s) => byShard[s].includes('tools/perf-budget-gates.mjs'));
     const perfRunner = matrixShards.find((v) => v.split(',').includes(perfShard));
@@ -206,6 +220,19 @@ for (const name of ['dco.yml', 'no-ai-attribution.yml', 'screen-reader.yml']) {
     const block = (/\nconcurrency:\n((?: {2}.*\n)+)/.exec(text) || [])[1] || '';
     check(`${name}: cancels only a pull request's older run`,
         /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/.test(block) && /github\.run_id/.test(block), block || 'no concurrency block');
+}
+
+// =============================================================================================
+console.log('\n6. the server type-check runs wherever the frontend one does');
+
+{
+    const checkScript = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).scripts?.check || '';
+    check('npm run check runs tsconfig.server.json after tsconfig.json',
+        /^tsc --noEmit && tsc -p tsconfig\.server\.json$/.test(checkScript), checkScript);
+    const release = readYml('release.yml');
+    const verify = release.slice(release.indexOf('\n  verify:'), release.indexOf('\n  image-arch:'));
+    check('the release verify job type-checks both',
+        /\n {6}- run: npx tsc --noEmit && npx tsc -p tsconfig\.server\.json\n/.test(verify), verify.split('\n').filter((l) => l.includes('tsc')).join('\n') || 'no tsc step');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
