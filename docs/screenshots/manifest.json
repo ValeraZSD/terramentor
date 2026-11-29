@@ -263,7 +263,7 @@
         "Study days · bottom-left",
         "Study · top-left",
         "Teach me this course, starting here · middle-right",
-        "This week: {{n}} of the {{m}} topics your date needs · middle-centre",
+        "This week: {{n}} topics, {{m}} needed · middle-centre",
         "Today · middle-left",
         "Toggle all · top-left",
         "Too early to judge {{date}} · top-centre",
