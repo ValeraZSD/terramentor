@@ -72,9 +72,11 @@
  *
  * Where: a group ENDS its surface, aligned to the end, the secondary before the
  * primary (the primary is last, under the reader's right hand). A tertiary
- * action ("Remove schedule", "Finish now") is `quiet` at the group's size, at
- * the START of the same row — or, in a stacked group, last. Never a smaller
- * button tucked under the text.
+ * action that DOES something ("Remove schedule", "Mark done without the
+ * check") is outlined (`neutral`, `danger` if it removes) at the group's size,
+ * at the START of the same row — or, in a stacked group, last: quiet, with no
+ * edge, it read as a caption. Never a smaller button tucked under the text.
+ * In a dialog's footer only a way out may be quiet (dialog-footer-gates).
  *
  * A group that changes with state is written as a ternary (`a ? <X/> : <Y/>`),
  * so each state is one group; a shared shape is a props object spread on each
