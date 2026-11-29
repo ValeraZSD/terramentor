@@ -4,6 +4,20 @@ Every release up to 1.5.0 is one line. From 1.6.0 on, a release opens with its b
 on its line, then a short list of highlights, then one paragraph naming everything.
 Versions are [semantic](https://semver.org/). Git tags start at 1.0.0; the entries before it are dated history.
 
+## [1.7.0] - 2026-11-30
+
+**A whole course in one link, spoken cards, and answers to tap.**
+
+- A whole course can be shared as one link: the course rides inside the link and never reaches a server.
+- Spoken lines on a card keep one speaker each, and the card writer marks what each line says aloud.
+- The assistant can offer answers to tap, and keeps the line you read still while an answer is written.
+- A spelling slip in a form task gets a hint and one more try before the answer is shown.
+- Every language is complete, and failure messages, including ones saved for later, show in the interface language.
+- The app backs up the library before every schema change, and stops if it cannot make that copy.
+- The plan shows the week ahead: today, what is likely done, and how many topics the week needs.
+
+Screens change in one step with no blank page in between, Back keeps one history entry per place, the topic panel fits beside the docked assistant, and "Come back to this" is a toggle that no longer moves the question; Settings puts its actions beside their text, the course page has a filled close button, the way past a failed mastery check is a real button, and a long failure message on a document shows in full; the outline keeps every level on the course's goal, a device the computer already let in can set the first password and update, no device is paired from an open network, the welcome promises that you remember what you study, and what you make with the app is yours to share or sell; the server's site and hosted modes are removed, and a server runs one library with an extension point for sign-in and request checks (see [SECURITY.md](https://github.com/ValeraZSD/terramentor/blob/v1.7.0/SECURITY.md)), and the desktop app's loopback sign-in needs an owner proof; and fixes across the atlas, the assistant drawer, the app shell, Settings, review, the feed and drills, paragraphs, notes and fixes to drawings. **Database:** adds a table recording the schema each start left and the migration code that made it, a column for what a card line says aloud, and two columns for a document's translated failure reason. Nothing existing is changed or removed, and 1.6.0 opens a library 1.7.0 has migrated.
+
 ## [1.6.0] - 2026-11-25
 
 **What the app thinks you know, one course at a time, deletes you can undo.**
