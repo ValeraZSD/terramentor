@@ -11,6 +11,8 @@ import { useRootFontSize } from '../../hooks/useRootFontSize';
 import Slider from '../ui/Slider';
 import { IconButton } from '../ui/Button';
 import { useRovingGrid } from '../ui/useRovingGrid';
+import { SettingNote } from '../ui/SettingRow';
+import { resolveContrast } from '../../utils/accessibility';
 import { cx, FOCUS_RING } from '../ui/vocabulary';
 
 /** A card's narrowest width and the gap between cards, in rem. */
@@ -19,7 +21,8 @@ const GAP_REM = 0.75;
 
 /** How strongly the cards draw their pattern, whatever the page uses: a card
  *  drawn at 10 would be a blank square, and the choice here is WHICH drawing.
- *  How strong it is shows on the page around this card, live. */
+ *  How strong it is shows on the page beside this card, live, where the
+ *  window is wide enough to leave room beside it. */
 const PREVIEW_STRENGTH = 70;
 
 /**
@@ -43,6 +46,9 @@ export function PageBackground() {
     const strength = useStore(s => s.patternStrength);
     const setPagePattern = useStore(s => s.setPagePattern);
     const setPatternStrength = useStore(s => s.setPatternStrength);
+    // Higher contrast draws no pattern (store.ts), so the choice is kept but
+    // the strength has nothing to act on: say why instead.
+    const contrastMore = useStore(s => resolveContrast(s.a11y.contrast) === 'more');
 
     const images = useMemo(
         () => new Map(PAGE_PATTERN_IDS.map(id => [id, pagePatternImage(id, theme, tint, PREVIEW_STRENGTH)])),
@@ -113,7 +119,10 @@ export function PageBackground() {
                     );
                 })}
             </div>
-            {chosen !== 'none' && (
+            {chosen !== 'none' && contrastMore && (
+                <SettingNote className="px-0.5">{tr("Off while Contrast is Higher (Settings → Accessibility).")}</SettingNote>
+            )}
+            {chosen !== 'none' && !contrastMore && (
                 <div className="flex items-center gap-3 px-0.5">
                     <span aria-hidden="true" className="shrink-0 text-sm text-slate-700 dark:text-slate-200">{tr("Strength")}</span>
                     <Slider
@@ -130,10 +139,13 @@ export function PageBackground() {
                         variant="neutral"
                         onClick={() => void setPatternStrength(DEFAULT_PATTERN_STRENGTH)}
                         disabled={strength === DEFAULT_PATTERN_STRENGTH}
-                        label={tr("Reset to {{DEFAULT_UI_SCALE}}%", { DEFAULT_UI_SCALE: DEFAULT_PATTERN_STRENGTH })}
+                        label={tr("Reset pattern strength to {{value}}%", { value: DEFAULT_PATTERN_STRENGTH })}
                         icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
                     />
                 </div>
+            )}
+            {chosen !== 'none' && !contrastMore && (
+                <SettingNote className="px-0.5">{tr("Shows in the space beside the page on wider screens.")}</SettingNote>
             )}
         </div>
     );
