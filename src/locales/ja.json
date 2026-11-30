@@ -887,6 +887,7 @@
   "Connect a phone": "スマートフォンを接続",
   "Connect a server": "サーバーを接続",
   "Connect an AI model": "AIモデルを接続する",
+  "Connect an AI model so the assistant can answer": "アシスタントが回答するにはAIモデルを接続してください",
   "Connect an AI model to create a course.": "コースを作成するには AI モデルを接続してください。",
   "Connect an AI model to start learning": "学習を始めるにはAIモデルを接続してください",
   "Connect an AI, choose its model": "AIを接続し、モデルを選ぶ",
