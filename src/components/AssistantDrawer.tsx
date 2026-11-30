@@ -1382,8 +1382,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // A turn the server refused outright (its error frame, no text)
                 // keeps its question in the log beside the card, as a followed
                 // turn's failure does; only a request that never reached the
-                // server takes the question back to the composer.
-                if (terminal) splicedUserIdsRef.current.set(userId, message);
+                // server takes the question back to the composer. A question
+                // sent again from its card stays in the log either way, with
+                // its own files: the composer may hold a newer draft. A pressed
+                // answer always leaves the log, so its buttons are live again.
+                const keptInLog = !keepComposer && (terminal || !fromComposer);
+                if (keptInLog) splicedUserIdsRef.current.set(userId, message);
                 else setMessages(prev => prev.filter(m => m.content !== message || m.role !== 'user' || m.id !== userId));
                 // The trace goes with it. The server drops its own copy of an
                 // unanswered turn for the same reason (runChatTurn), so keeping
@@ -1392,17 +1396,17 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 trackActions([]);
                 // A pressed answer never left the composer: its button is back
                 // with the question, and the draft and files there stay theirs.
-                if (!keepComposer && !terminal) {
+                if (fromComposer && !terminal) {
                     setInput(cur => (cur.trim() ? cur : message));
                     composerRef.current.restore(sentFiles, missing);
                 }
                 // A question kept in the log keeps its files for Try again; one
                 // the server no longer holds is not sent again.
-                const keptFiles = terminal && !keepComposer ? sentFiles.filter(f => f.server && !missing.includes(f.server.id)) : undefined;
+                const keptFiles = keptInLog ? sentFiles.filter(f => f.server && !missing.includes(f.server.id)) : undefined;
                 // The ref at once, not at the next render: a history load
                 // started below, or already on its way, reads it to keep the
                 // question in the log.
-                setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : terminal ? 'chat' : undefined, files: keptFiles, noModel: failedNoModel });
+                setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, noModel: failedNoModel });
                 if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question

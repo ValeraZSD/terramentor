@@ -342,6 +342,49 @@ section('a refused question stays in the log, and Try again sends it again witho
         p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).length === 2
         && body.message === 'what is a vector?' && !(body.attachments?.length), JSON.stringify(body));
     check('…and the draft typed since stays in the composer', ta.value === 'my next question', `composer holds "${ta.value}"`);
+    // The retry itself fails before the server takes it on (a 409): the
+    // question came from its card, not the composer, so it stays in the log
+    // with its own (empty) file list, and the draft is not touched.
+    await p.answer(/\/ai\/assistant\/stream$/, json({ error: 'A turn is still running.' }, 409));
+    check('a retry that fails on the way keeps its question in the log and its card',
+        p.text().includes('You said: what is a vector?') && !!p.button(/^Try again/), p.text().slice(-300));
+    check('…and leaves the draft in the composer', ta.value === 'my next question', `composer holds "${ta.value}"`);
+    await p.fire(p.button(/^Try again/), 'click');
+    const third = p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url));
+    const body3 = third.length === 3 ? JSON.parse(third[2].body) : {};
+    check('…so Try again sends the question again, not the draft or its files',
+        third.length === 3 && body3.message === 'what is a vector?' && !(body3.attachments?.length), `${third.length} sends; ${JSON.stringify(body3)}`);
+    check('…and the draft is still there', ta.value === 'my next question', `composer holds "${ta.value}"`);
+    p.close();
+}
+
+section('a pressed answer the server refuses leaves the log, so its buttons and Try again work');
+{
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(8, 'Dutch')]));
+    const offer = 'How much Dutch do you know?\n\n```choices\n- I am new to it\n- I know the basics\n```';
+    await p.answer(/\/ai\/conversations\/8\/messages$/, json([msg(51, 'user', 'teach me Dutch'), msg(52, 'assistant', offer)]));
+    const pick = () => p.button(/^I know the basics$/);
+    check('the offer draws its buttons', !!pick() && !pick().disabled, p.text().slice(-300));
+    await p.fire(pick(), 'click');
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ error: 'The key was refused.' });
+    check('the refused answer is not left in the log as if asked',
+        !p.text().includes('You said: I know the basics') && !!p.button(/^Try again/), p.text().slice(-300));
+    check('…and its button can be pressed again', !!pick() && !pick().disabled, pick() ? 'disabled' : 'no button');
+    const ta = p.w.document.querySelector('textarea');
+    await p.act(async () => {
+        Object.getOwnPropertyDescriptor(p.w.HTMLTextAreaElement.prototype, 'value').set.call(ta, 'a draft of my own');
+        ta.dispatchEvent(new p.w.Event('input', { bubbles: true }));
+        await settle();
+    });
+    await p.fire(p.button(/^Try again/), 'click');
+    const sends = p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url));
+    const body = sends.length === 2 ? JSON.parse(sends[1].body) : {};
+    check('Try again sends the pressed answer again', sends.length === 2 && body.message === 'I know the basics', `${sends.length} sends; ${JSON.stringify(body)}`);
+    check('…and the draft stays in the composer', ta.value === 'a draft of my own', `composer holds "${ta.value}"`);
     p.close();
 }
 

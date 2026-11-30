@@ -350,8 +350,9 @@ try {
         // to the composer: Try again read only the composer and sent the
         // question without them.
         check('a refused question kept in the log keeps its files on the card, and Try again sends those',
-            /const keptFiles = terminal && !keepComposer \? sentFiles\.filter\(f => f\.server && !missing\.includes\(f\.server\.id\)\) : undefined;/.test(drawer)
-            && /keptIn: keepComposer \? 'choices' : terminal \? 'chat' : undefined, files: keptFiles,/.test(drawer)
+            /const keptInLog = !keepComposer && \(terminal \|\| !fromComposer\);/.test(drawer)
+            && /const keptFiles = keptInLog \? sentFiles\.filter\(f => f\.server && !missing\.includes\(f\.server\.id\)\) : undefined;/.test(drawer)
+            && /keptIn: keepComposer \? 'choices' : keptInLog \? 'chat' : undefined, files: keptFiles,/.test(drawer)
             && /send\(t, \{ keepComposer: tapped, resend: retryFiles \}\)/.test(drawer)
             && /const retryFiles = turnError \? turnError\.files \?\? \(turnError\.keptIn === 'chat' \? \[\] : undefined\) : undefined;/.test(drawer)
             && /retryDisabled=\{streaming \|\| \(!turnError\.text && \(retryFiles \? !retryFiles\.length : !composer\.ready\.length\)\)\}/.test(drawer)
