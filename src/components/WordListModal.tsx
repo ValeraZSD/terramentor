@@ -62,14 +62,19 @@ export default function WordListModal() {
     // undefined: still asking; null: no server answer (treated as no model).
     const [aiUsable, setAiUsable] = useState<boolean | undefined>(undefined);
     const fileRef = useRef<HTMLInputElement>(null);
+    // Bumped on every reset: a file or starter read that lands after the
+    // dialog closed must not fill the next one.
+    const session = useRef(0);
     const languages = useLanguages(open);
 
     const reset = () => {
+        session.current++;
         setName(''); setText(''); setWordLanguage(''); setExamples(true);
         setStarter(null); setError(null); setBusy(false);
     };
 
     const readFile = async (file: File) => {
+        const mine = session.current;
         setError(null);
         // A byte bound before reading: a 1 GB file is not read to be refused.
         if (file.size > WORD_LIST_MAX_CHARS * 4) {
@@ -78,9 +83,14 @@ export default function WordListModal() {
         }
         try {
             const body = await file.text();
+            if (mine !== session.current) return;
+            if (body.length > WORD_LIST_MAX_CHARS) {
+                setError(t("This list is longer than {{limit}} characters. Split it into smaller lists.", { limit: num(WORD_LIST_MAX_CHARS) }));
+                return;
+            }
             // A spreadsheet saved as plain "CSV" on Windows is not UTF-8, and
             // every accented letter would arrive as a replacement mark.
-            if (body.includes('�')) {
+            if (body.includes('\uFFFD')) {
                 setError(t("This file is not saved as UTF-8 text, so some letters would be lost. Save it again as \"CSV UTF-8\" and open it."));
                 return;
             }
@@ -88,7 +98,7 @@ export default function WordListModal() {
             setStarter(null);
             if (!name.trim()) setName(file.name.replace(/\.(csv|tsv|txt)$/i, '').slice(0, 200));
         } catch (err) {
-            setError(failureText(err, t("This file could not be read.")));
+            if (mine === session.current) setError(failureText(err, t("This file could not be read.")));
         }
     };
 
@@ -115,19 +125,25 @@ export default function WordListModal() {
     // What the press makes now: every row with a model, the rows with a
     // meaning without one (the rest wait for a model).
     const cards = model ? parsed.rows.length : withMeaning;
-    const leftOut = parsed.problemCount;
+    // As the server counts it: every row past the limit, not one line for them.
+    const leftOut = parsed.problemCount + Math.max(parsed.overLimit - 1, 0);
+    // The server refuses such a text; the preview reads only its start.
+    const tooLong = text.length > WORD_LIST_MAX_CHARS;
+    const starterWords = useMemo(() => new Set(starter ? starter.text.split('\n') : []), [starter]);
 
     const loadStarter = async () => {
+        const mine = session.current;
         setLoadingStarter(true);
         setError(null);
         try {
             const list = await api.getWordListStarter(STARTER_ID);
+            if (mine !== session.current) return;
             setStarter(list);
             setText(list.text);
             setWordLanguage(list.language);
             if (!name.trim()) setName(list.title);
         } catch (err) {
-            setError(failureText(err, t("The starter list could not be loaded.")));
+            if (mine === session.current) setError(failureText(err, t("The starter list could not be loaded.")));
         } finally {
             setLoadingStarter(false);
         }
@@ -140,7 +156,7 @@ export default function WordListModal() {
     };
 
     const create = async () => {
-        if (!cards || busy) return;
+        if (!cards || tooLong || busy) return;
         setBusy(true);
         setError(null);
         const ui = currentLocale().split('-')[0];
@@ -167,7 +183,10 @@ export default function WordListModal() {
                 after.push(t("{{count}} words wait for an AI model. Connect one in Settings and they are added.", { count: made.waitingTranslation }));
             }
             if (made.skipped) after.push(t("{{count}} lines left out.", { count: made.skipped }));
-            addToast('success', t("Deck made with {{count}} cards", { count: made.cards }), after.join(' ') || undefined);
+            // Every card may still be on its way (a list of words alone): the
+            // title then says the deck exists, the line under it what follows.
+            addToast('success', made.cards ? t("Deck made with {{count}} cards", { count: made.cards }) : t("Deck made"),
+                after.join(' ') || undefined);
         } catch (err) {
             setBusy(false);
             setError(failureText(err, t("The deck could not be made. Your list is still here; try again.")));
@@ -191,7 +210,7 @@ export default function WordListModal() {
     const footer = (
         <>
             <Button variant="quiet" onClick={dismiss} disabled={busy}>{t("Cancel")}</Button>
-            <Button variant="primary" onClick={create} busy={busy} disabled={!cards || aiUsable === undefined}>
+            <Button variant="primary" onClick={create} busy={busy} disabled={!cards || tooLong || aiUsable === undefined}>
                 {cards ? t("Make {{count}} cards", { count: cards }) : t("Make cards")}
             </Button>
         </>
@@ -238,7 +257,13 @@ export default function WordListModal() {
                         <TextArea id={id} rows={8} value={text} spellCheck={false} disabled={busy}
                             className="font-mono"
                             placeholder={`${t("word")}\t${t("meaning")}\n${t("word")}; ${t("meaning")}\n${t("word")}`}
-                            onChange={e => { setText(e.target.value); if (!e.target.value) setStarter(null); }} />
+                            onChange={e => {
+                                const value = e.target.value;
+                                setText(value);
+                                // The source line stays while the list is still the starter's
+                                // (edited or cut down), and goes once none of its words is left.
+                                if (starter && !value.split(/\r\n|\n|\r/).some(l => starterWords.has(l.trim()))) setStarter(null);
+                            }} />
                     )}
                 </Field>
                 <input ref={fileRef} type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" className="hidden"
@@ -325,9 +350,17 @@ export default function WordListModal() {
                             </div>
                         )}
 
+                        {tooLong && (
+                            <p role="alert" className="text-sm text-amber-800 dark:text-amber-200">
+                                {t("This list is longer than {{limit}} characters. Split it into smaller lists.", { limit: num(WORD_LIST_MAX_CHARS) })}
+                            </p>
+                        )}
                         {!model && aiUsable !== undefined && withoutMeaning > 0 && (
                             <p className="text-sm text-slate-600 dark:text-slate-300">
-                                {t("{{count}} words have no meaning yet. They become cards once an AI model is connected in Settings.", { count: withoutMeaning })}
+                                {withMeaning
+                                    ? t("{{count}} words have no meaning yet. They become cards once an AI model is connected in Settings.", { count: withoutMeaning })
+                                    // Nothing could be made now: the button is greyed, and this says why.
+                                    : t("No word has a meaning yet. Connect an AI model in Settings to write them, or put a meaning after each word.")}
                             </p>
                         )}
                     </section>
