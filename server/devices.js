@@ -27,8 +27,9 @@
 // the desktop app a request from this machine is worth the owner proof, which
 // serve cannot add, so there the Tailscale daemon itself must hold the other
 // end of the connection and the relayed device must not be this computer
-// (openedByTailscale, below). A local reverse proxy that forwards a client's headers unchanged and keeps
-// the tailnet Host would defeat it, as it would any proxy-asserted identity.
+// (openedByTailscale, below). A local reverse proxy that forwards a client's
+// headers unchanged and keeps the tailnet Host would defeat it, as it would any
+// proxy-asserted identity.
 
 import crypto from 'crypto';
 import net from 'net';
