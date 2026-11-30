@@ -230,8 +230,8 @@ export function startWordListWork(projectId, { origin = { surface: 'projects' } 
 /** At boot: every deck whose word-list work a restart interrupted. */
 export function resumeWordListWork() {
     if (!aiReady()) return 0;
-    // substr, not LIKE: `_` in the prefix would be a LIKE wildcard.
-    const rows = db.prepare('SELECT key FROM settings WHERE substr(key, 1, ?) = ?').pluck().all(PENDING_PREFIX.length, PENDING_PREFIX);
+    // GLOB, not LIKE: `_` in the prefix would be a LIKE wildcard.
+    const rows = stmt('pendingKeys', "SELECT key FROM settings WHERE key GLOB 'word_list_pending_*'").pluck().all();
     const byUuid = stmt('byUuid', 'SELECT id FROM live_projects projects WHERE uuid = ?').pluck();
     let started = 0;
     for (const key of rows) {

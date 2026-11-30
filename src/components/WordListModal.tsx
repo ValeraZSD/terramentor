@@ -149,6 +149,9 @@ export default function WordListModal() {
         }
     };
 
+    // A choice for this deck only: nothing is saved, so nothing can fail to save.
+    const chooseExamples = (on: boolean) => { setExamples(on); };
+
     const dismiss = () => {
         if (busy) return;
         reset();
@@ -379,7 +382,7 @@ export default function WordListModal() {
                     </div>
                     <Switch id="word-list-examples" label={t("Example sentence on each card")}
                         describedBy="word-list-examples-help"
-                        checked={model && examples} disabled={!model || busy} onChange={setExamples} />
+                        checked={model && examples} disabled={!model || busy} onChange={chooseExamples} />
                 </div>
             </div>
         </Modal>
