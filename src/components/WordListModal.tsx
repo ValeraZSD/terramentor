@@ -91,7 +91,8 @@ export default function WordListModal() {
                 return;
             }
             setText(body);
-            if (!name.trim()) setName(file.name.replace(/\.(csv|tsv|txt)$/i, '').slice(0, 200));
+            // The name as it is now: one typed while the file was read is kept.
+            setName(current => current.trim() ? current : file.name.replace(/\.(csv|tsv|txt)$/i, '').slice(0, 200));
         } catch (err) {
             if (mine === session.current) setError(failureText(err, t("This file could not be read.")));
         }
