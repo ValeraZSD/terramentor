@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { api } from '../api';
 import { useStore } from '../store';
@@ -8,9 +8,11 @@ import { splitSettingChanges } from '../utils/assistantSettings';
 import { inlineArrow, isRtl } from '../utils/direction';
 import { splitChecks, splitWriteBlocks } from '../utils/assistantWrites';
 import {
-    CardProposals, CheckButtons, CourseDraftProposals, ShortCourseProposals, LinkProposals, ProjectChangeProposals, ReportProposals,
-    SaveProposals, TopicChangeProposals, WrongProposals,
+    CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, ProjectChangeProposals,
+    ReportProposals, SaveProposals, TopicChangeProposals, WrongProposals,
 } from './AssistantProposals';
+import { CompareFootContext } from './CompareCard';
+import { compareTopicIds, type CompareCardProposal } from '../utils/compareBlocks';
 import { choicesLive, splitChoices } from '../utils/assistantChoices';
 import { ChoiceButtons } from './AssistantChoices';
 import { screenItems } from '../utils/itemReportStore';
@@ -120,6 +122,13 @@ function typingIsCheap(): boolean {
     return typeof window !== 'undefined'
         && typeof window.matchMedia === 'function'
         && window.matchMedia('(pointer: fine)').matches;
+}
+
+/** The drawer's resolved labels, read by the Add card foot under a side-by-side pair. */
+const CompareLabels = createContext<Record<number, ResolvedTarget>>({});
+
+function CompareFoot({ card, turnKey }: { card: CompareCardProposal; turnKey: string }) {
+    return <CompareCardAdd card={card} labels={useContext(CompareLabels)} turnKey={turnKey} />;
 }
 
 /** The resolved targets of one assistant message, in the order it named them. */
@@ -442,6 +451,19 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const [loadingHistory, setLoadingHistory] = useState(false);
     /** nodeId → the row the DATABASE returned for it. Unresolved ids stay absent. */
     const [labels, setLabels] = useState<Record<number, ResolvedTarget>>({});
+    // Add card under a side-by-side pair, one function per turn for the
+    // drawer's life: a new one would redraw each settled card. The labels
+    // reach the foot through CompareLabels, so a resolved name redraws only
+    // the foot.
+    const compareFoots = useRef(new Map<string, (card: CompareCardProposal) => ReactNode>()).current;
+    const compareFootFor = (turnKey: string) => {
+        let foot = compareFoots.get(turnKey);
+        if (!foot) {
+            foot = card => <CompareFoot card={card} turnKey={turnKey} />;
+            compareFoots.set(turnKey, foot);
+        }
+        return foot;
+    };
     /** Which model is answering, and whether it can be reached at all. */
     const [status, setStatus] = useState<AIStatus | null>(null);
     const [statusLoading, setStatusLoading] = useState(false);
@@ -719,6 +741,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 ...writes.topics.map(c => c.nodeId),
                 ...writes.links.map(c => c.nodeId),
                 ...writes.saves.flatMap(s => (s.to.kind === 'topic' ? [s.to.nodeId] : [])),
+                // A card's `topic: 4:17` may still be arriving as `4:1`.
+                ...(m.id === streamingId ? [] : compareTopicIds(m.content)),
             ];
             for (const id of ids) {
                 if (askedRef.current.has(id)) continue;
@@ -726,17 +750,20 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 pending.push(id);
             }
         }
-        if (pending.length === 0) return;
-        api.resolveNodeLabels(pending)
-            .then(rows => setLabels(prev => {
-                const next = { ...prev };
-                for (const r of rows) next[r.id] = r;
-                return next;
-            }))
-            // No button beats a button that lies — but a network blip shouldn't
-            // retire these ids for good, so let the next message try again.
-            .catch(() => { for (const id of pending) askedRef.current.delete(id); });
-    }, [open, messages]);
+        // The server reads 20 ids a request (`nodeLabels`, server/today.js).
+        for (let at = 0; at < pending.length; at += 20) {
+            const batch = pending.slice(at, at + 20);
+            api.resolveNodeLabels(batch)
+                .then(rows => setLabels(prev => {
+                    const next = { ...prev };
+                    for (const r of rows) next[r.id] = r;
+                    return next;
+                }))
+                // No button beats a button that lies — but a network blip shouldn't
+                // retire these ids for good, so let the next message try again.
+                .catch(() => { for (const id of batch) askedRef.current.delete(id); });
+        }
+    }, [open, messages, streamingId]);
 
     // Opening lands on the newest message. `loadingHistory` is in the deps
     // because the first open paints an empty box and *then* fills it — sticking
@@ -1872,8 +1899,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     const shown = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
                                                     if (!choicesDrawn && splitChoices(seg.text, arriving && j === pieces.length - 1).choices.length > 0) choicesDrawn = true;
                                                     return shown.trim() ? (
+                                                        // A side-by-side card that names a topic offers
+                                                        // Add card at settle, as a prepared card does.
+                                                        <CompareLabels.Provider key={j} value={labels}>
+                                                        <CompareFootContext.Provider value={isStreaming ? null : compareFootFor(turnKey)}>
                                                         <Markdown
-                                                            key={j}
                                                             content={shown}
                                                             // `read-answer`: what Read aloud reads.
                                                             className="read-answer text-sm leading-6 text-slate-700 dark:text-slate-200 select-text"
@@ -1884,6 +1914,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                             messageId={savedMessageId(m.id)}
                                                             onRepaired={repairHandlerFor(m.id)}
                                                         />
+                                                        </CompareFootContext.Provider>
+                                                        </CompareLabels.Provider>
                                                     ) : null;
                                                 })}
                                             </Fragment>
