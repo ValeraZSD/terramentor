@@ -20,7 +20,7 @@ import { TextInput } from './ui/Field';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { Globe2, Loader2, Map as MapIcon, RefreshCw, Search, Settings as SettingsIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useElementHeight, useElementWidth } from '../hooks/useElementWidth';
 import { CHROME_SURFACE } from './atlas/chromeSurface';
@@ -30,6 +30,7 @@ import {
 } from './atlas/sheetGesture';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { motionReduced } from '../utils/accessibility';
+import { failureText } from '../utils/failureText';
 
 /**
  * The atlas: the whole library as one space instead of one tree per course.
@@ -171,7 +172,7 @@ export default function AtlasView() {
     const num = useNumberFormat();
     const theme = useStore(s => s.theme);
     const accentColor = useStore(s => s.accentColor);
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const openProjectNode = useStore(s => s.openProjectNode);
     const addToast = useStore(s => s.addToast);
     const colorMode = useStore(s => s.atlasColorMode);
@@ -192,6 +193,21 @@ export default function AtlasView() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [selectedId, setSelectedId] = useState<number | null>(null);
+    // A rebuild numbers the regions afresh, so the same id can name another
+    // region: carry the selection over by signature, and drop it once its
+    // region is gone (else Escape spends a press on a layer nobody can see).
+    const regionsSeen = useRef(data?.regions ?? null);
+    useLayoutEffect(() => {
+        const was = regionsSeen.current;
+        const now = data?.regions ?? null;
+        regionsSeen.current = now;
+        if (!was || !now || was === now) return;
+        setSelectedId(id => {
+            if (id == null) return id;
+            const signature = was.find(r => r.id === id)?.signature;
+            return now.find(r => r.signature === signature)?.id ?? null;
+        });
+    }, [data?.regions]);
     const [query, setQuery] = useState('');
     /** Which list the index shows: the map's regions, or the courses on it. */
     const [tab, setTab] = useState<'regions' | 'courses'>('regions');
@@ -267,7 +283,10 @@ export default function AtlasView() {
         } catch (e: any) {
             // A revalidation that fails behind an already-drawn map is not an
             // error the reader can act on — the map on screen is still true.
-            if (!lastAtlas) setError(e?.message || 'Could not load the atlas.');
+            if (!lastAtlas) setError(failureText(e, tr("Could not load the atlas.")));
+            // …but a refresh the reader pressed for ("Check again") must say
+            // it did not happen, or the press reads as nothing changed.
+            else if (refresh) addToast('error', tr("Could not load this view"), failureText(e, ''));
         } finally {
             setLoading(false);
         }
@@ -556,22 +575,28 @@ export default function AtlasView() {
     const patchRegion = (signature: string, patch: Partial<AtlasRegion>) =>
         setData(d => d && ({ ...d, regions: d.regions.map(r => r.signature === signature ? { ...r, ...patch } : r) }));
 
-    const renameRegion = async (region: AtlasRegion, label: string) => {
+    // Both say whether the name was written, so the editor stays open with the
+    // reader's draft when it was not.
+    const renameRegion = async (region: AtlasRegion, label: string): Promise<boolean> => {
         try {
             await api.renameAtlasRegion(region.signature, label, region.size);
             patchRegion(region.signature, { label, labelSource: 'user' });
+            return true;
         } catch (e: any) {
             addToast('error', tr("Could not rename this region"), e?.message || '');
+            return false;
         }
     };
 
-    const resetRegionName = async (region: AtlasRegion) => {
+    const resetRegionName = async (region: AtlasRegion): Promise<boolean> => {
         try {
             await api.resetAtlasRegionName(region.signature);
             patchRegion(region.signature, { label: region.medoidLabel, labelSource: 'medoid' });
             addToast('info', tr("Back to the automatic name"), tr("A name will be written for it on the next naming pass."));
+            return true;
         } catch (e: any) {
             addToast('error', tr("Could not reset this name"), e?.message || '');
+            return false;
         }
     };
 
@@ -602,6 +627,22 @@ export default function AtlasView() {
     // apologising or pretending the feature is broken. In plain words first:
     // "embedding model" is the name Settings uses, so it is given as that name,
     // not as the explanation.
+    // No course yet: the model is not what is missing, the topics are.
+    if (data && !data.available && data.empty) {
+        return (
+            <div className="max-w-lg mx-auto mt-16 px-4 text-center">
+                <MapIcon className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-4" aria-hidden="true" />
+                <h1 className="text-xl font-semibold text-slate-900 dark:text-white mb-2">{tr("Nothing to map yet")}</h1>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
+                    {tr("Once you have a course, its topics appear here, grouped by meaning.")}
+                </p>
+                <Button variant="primary" onClick={() => navigate('/projects', { state: { create: true } })}>
+                    {tr("New course")}
+                </Button>
+            </div>
+        );
+    }
+
     if (data && !data.available) {
         return (
             <div className="max-w-lg mx-auto mt-16 px-4 text-center">
@@ -627,7 +668,7 @@ export default function AtlasView() {
                     >
                         {tr("Set it up in Settings")}
                     </Button>
-                    <Button onClick={() => load(true)} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
+                    <Button onClick={() => load(true)} busy={loading} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
                         {tr("Check again")}
                     </Button>
                 </div>

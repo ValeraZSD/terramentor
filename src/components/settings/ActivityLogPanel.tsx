@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { ScrollText, RefreshCw, Download, Trash2 } from 'lucide-react';
-import { api } from '../../api';
+import { api, type ConnectionKind } from '../../api';
+import { k } from '../../i18n';
+import { providerOf } from './connections/providers';
 import { switchSaver } from '../../utils/switchSaver';
 import { useStore } from '../../store';
 import type { ActivityEvent, ActivityStats } from '../../types';
@@ -43,6 +46,27 @@ function when(iso: string, locale: string): string {
     const sameDay = d.toDateString() === today.toDateString();
     const time = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     return sameDay ? time : `${d.toLocaleDateString(locale, { day: 'numeric', month: 'short' })} ${time}`;
+}
+
+/** A saved key put in, swapped or taken out (server `logKeyChange`), in words.
+ *  The row's detail names only WHICH key — `connection=3 kind=openrouter` or
+ *  `search=brave` — so this is all there is to say about it. */
+const KEY_EVENT_TEXT: Record<string, { connection: string; search: string }> = {
+    'key.added': { connection: k("Key added: {{provider}}"), search: k("Search key added: {{engine}}") },
+    'key.replaced': { connection: k("Key replaced: {{provider}}"), search: k("Search key replaced: {{engine}}") },
+    'key.removed': { connection: k("Key removed: {{provider}}"), search: k("Search key removed: {{engine}}") },
+};
+/** The search engines' names as Settings → Web & research shows them. */
+const SEARCH_ENGINE: Record<string, string> = { tavily: 'Tavily', brave: 'Brave', jina: 'Jina' };
+
+function keyEventText(e: ActivityEvent, t: TFunction): string | null {
+    const text = KEY_EVENT_TEXT[e.event];
+    if (!text || !e.detail) return null;
+    const connection = /^connection=\d+ kind=([a-z]+)$/.exec(e.detail);
+    if (connection) return t(text.connection, { provider: t(providerOf(connection[1] as ConnectionKind).name) });
+    const search = /^search=([a-z]+)$/.exec(e.detail);
+    if (search) return t(text.search, { engine: SEARCH_ENGINE[search[1]] ?? search[1] });
+    return null;
 }
 
 const LEVEL_DOT: Record<string, string> = {
@@ -216,7 +240,7 @@ export default function ActivityLogPanel() {
                                         all — a project's name is something to say,
                                         so "— · Log probe" is not a thing. */}
                                     <div className="ps-4 mt-0.5 text-slate-700 dark:text-slate-200 break-words">
-                                        {e.detail}
+                                        {keyEventText(e, tr) ?? e.detail}
                                         {e.detail && e.projectTitle ? ' · ' : ''}
                                         {e.projectTitle && (
                                             <span className="text-slate-500 dark:text-slate-400">{e.projectTitle}</span>

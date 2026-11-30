@@ -36,7 +36,7 @@ import {
 } from '../sourceMaterial.js';
 import { nextProjectPosition, projectFieldError } from './projectRows.js';
 import { routeTable } from './routeTable.js';
-import { apiError, keyed, publicMessage } from '../clientError.js';
+import { apiError, keyed, KeyedError, publicBody } from '../clientError.js';
 
 const app = routeTable('createProject');
 
@@ -48,16 +48,20 @@ const app = routeTable('createProject');
 // snapshot: the fields plainCause reads (src/utils/failureCause.ts) and no
 // more. The stack, the endpoint, its body and the model's raw answer stay in
 // the task's own record, the one built for bug reports. A message that did not
-// come from the model endpoint is the one publicMessage shows: the raw text of
-// a file or database error names a path or a table.
-function screenFailure(record, error, shown) {
+// come from the model endpoint is the one publicBody shows (`said`): the raw
+// text of a file or database error names a path or a table. Either way its key
+// comes with it, so the screen says it in the learner's language.
+function screenFailure(record, error, said) {
     if (!record) return null;
     const fromModel = error?.httpStatus != null || error?.emptyReply === true || error?.looped === true;
+    const { error: text, messageKey, params } = fromModel ? { error: record.message, messageKey: record.messageKey, params: record.params } : said;
     return {
-        message: fromModel ? record.message : shown,
+        message: text,
+        ...(messageKey ? { messageKey, ...(params ? { params } : {}) } : {}),
         httpStatus: record.httpStatus, model: record.model, attempts: record.attempts,
         looped: record.looped, emptyReply: record.emptyReply, reasoningTokens: record.reasoningTokens,
         produced: record.produced,
+        final: record.final, noModel: record.noModel, messageKey: record.messageKey, params: record.params,
     };
 }
 
@@ -253,7 +257,11 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             currentCategoryIndex: null,
             currentElementIndex: null,
             currentSubElementIndex: null,
+            // The error line, and the key it was filled from: `messageKey` and
+            // `params` are the progress line's.
             error: null,
+            errorKey: null,
+            errorParams: null,
             failure: null,
             queuePosition: null,
             track: null,
@@ -294,7 +302,11 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         if (typeof data.overallProgress === 'number') s.overallProgress = data.overallProgress;
         if (typeof data.summary === 'string') s.summary = data.summary;
         if (typeof data.model === 'string') s.model = data.model;
-        if (typeof data.error === 'string') s.error = data.error;
+        if (typeof data.error === 'string') {
+            s.error = data.error;
+            s.errorKey = data.errorKey ?? null;
+            s.errorParams = data.errorParams ?? null;
+        }
         if (data.failure) s.failure = data.failure;
         if (data.shape === 'short' || data.shape === 'phased') s.shape = data.shape;
         if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback') s.shapeBy = data.by;
@@ -402,7 +414,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         try {
             if (finalData) mirrorTask.finish();
             else if (userCancelled) mirrorTask.cancelled();
-            else mirrorTask.fail('AI creation failed');
+            else mirrorTask.fail(keyed('AI creation failed'));
         } catch (err) {
             console.error('[create] settling the creation task failed:', err?.message);
         }
@@ -455,6 +467,9 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
 
                     const wasCancelled =
                         userCancelled || error.name === 'AbortError';
+                    // Once per failure: an internal error is logged under a fresh ref
+                    // each time, and the course note and the screen must name the same one.
+                    const said = wasCancelled ? null : publicBody(error);
 
                     if (projectId) {
                         try {
@@ -463,11 +478,14 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
                             // leaves the row as it was.
                             clearGeneratingStmt.run(projectId);
                             savePending();
+                            // The note is part of the course (exported with it), so it
+                            // says the error in the words a learner may see, paths
+                            // removed; it stays in English, like the course text.
                             if (run.leavesNotice) markProjectAsUnfinished(
                                 projectId,
                                 wasCancelled
                                     ? 'AI creation was cancelled.'
-                                    : `AI creation failed: ${error.message}`
+                                    : `AI creation failed: ${said.error}`
                             );
                         } catch (cleanupError) {
                             console.error('[Cleanup] Failed:', cleanupError);
@@ -481,13 +499,12 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
                         // record on the frame (screenFailure).
                         // A record that cannot be built must not cost the frame: without
                         // it the stream just ends, and the screen shows a dropped run.
-                        const shown = publicMessage(error);
                         let failure = null;
-                        try { failure = screenFailure(mirrorTask.fail(error.message, error), error, shown); } catch (err) {
-                            // The frame goes out without a record; the screen shows `shown` alone.
+                        try { failure = screenFailure(mirrorTask.fail(error.message, error), error, said); } catch (err) {
+                            // The frame goes out without a record; the screen shows `said` alone.
                             console.error('[create] recording the failure failed:', err?.message);
                         }
-                        send({ phase: 'error', error: shown, failure, projectId });
+                        send({ phase: 'error', error: said.error, errorKey: said.messageKey ?? null, errorParams: said.params ?? null, failure, projectId });
                     } else {
                         // Said on the stream too: a run cancelled from the task dock or
                         // another tab must not look, to this page, like a dropped socket.
@@ -528,16 +545,19 @@ async function checkModel(send) {
     }
     if (!healthCheck.available) {
         // The status rides along, so the failure record can tell a server
-        // still loading its model (503: try again) from a wrong address.
-        throw Object.assign(new Error(`AI provider is not available: ${healthCheck.error}`),
-            healthCheck.httpStatus ? { httpStatus: healthCheck.httpStatus } : {});
+        // still loading its model (503: try again) from a wrong address. The
+        // check's own sentence is the cause, with its key when it has one.
+        const cause = healthCheck.messageKey
+            ? new KeyedError(healthCheck.messageKey, healthCheck.params)
+            : new KeyedError('AI provider is not available: {{reason}}', { reason: healthCheck.error });
+        throw Object.assign(cause, healthCheck.httpStatus ? { httpStatus: healthCheck.httpStatus } : {});
     }
 
     const availableModels = healthCheck.models.map(m => m.name);
     // No built-in default model anymore — an unselected model is a clean
     // "pick one" error for either provider, not a confusing "" lookup.
     if (!aiSettings.model) {
-        throw new Error('No model selected — choose or install one in Settings → AI & Models');
+        throw new KeyedError('No model selected — choose or install one in Settings → AI & Models');
     }
     // Strict only for Ollama — OpenAI-compatible servers may accept
     // aliases that /v1/models doesn't list (llama-swap's `aliases:`),
@@ -545,10 +565,9 @@ async function checkModel(send) {
     if (aiSettings.provider === 'ollama' && !availableModels.includes(aiSettings.model)) {
         // Asked for anyway, it answers 404 and the next model takes over.
         if (chain.length > 1) return;
-        throw new Error(
-            `Model "${aiSettings.model}" is not installed. ` +
-            `Available: ${availableModels.length > 0 ? availableModels.join(', ') : 'none'}`
-        );
+        throw availableModels.length > 0
+            ? new KeyedError('Model "{{model}}" is not installed. Available: {{available}}', { model: aiSettings.model, available: availableModels.join(', ') })
+            : new KeyedError('Model "{{model}}" is not installed, and Ollama has no models yet.', { model: aiSettings.model });
     }
 
     send({
@@ -582,7 +601,7 @@ app.post('/api/ai/create-project', (req, res) => {
     // were stored as sent. Unset (absent, null, "") still means the default.
     const unset = (v) => v === undefined || v === null || v === '';
     const fieldError = projectFieldError({ color: unset(color) ? undefined : color, icon: unset(icon) ? undefined : icon });
-    if (fieldError) return res.status(400).json(keyed(fieldError));
+    if (fieldError) return res.status(400).json(fieldError);
     // The learner's files, read when they were dropped into the dialog
     // (stagedDocuments.js) and in hand before the first model call: with them
     // the course is built FROM the files (sourceMaterial.js), and a name is no
@@ -668,6 +687,10 @@ app.post('/api/ai/create-project', (req, res) => {
         let projectSummary = '';
         let thinkingText = '';
 
+        // No model connected: the one sentence that says so, before the first
+        // call (sizing, naming and the notes below each swallow a failure).
+        chainFor('courses');
+
         // `curateResources` is read once, above, beside the tracker it sizes.
         const EST_EL_PER_CAT = 4, EST_SE_PER_EL = 4, EST_RES_PER_SE = curateResources ? 2 : 0;
 
@@ -749,7 +772,8 @@ app.post('/api/ai/create-project', (req, res) => {
                 });
             } catch (err) {
                 // Its files gone to another course: in phases they are gone too.
-                if (signal?.aborted || err?.name === 'AbortError' || err instanceof StagedClaimedError) throw err;
+                // A final refusal (aiJobs.js fallsOver) refuses the phases too.
+                if (signal?.aborted || err?.name === 'AbortError' || err?.final === true || err instanceof StagedClaimedError) throw err;
                 // The short course is made only from a good answer (nothing is
                 // half-written), so a failed one builds the course in phases.
                 console.log(`[AI] Short course failed, building in phases: ${String(err?.message || err).slice(0, 120)}`);
@@ -795,7 +819,8 @@ app.post('/api/ai/create-project', (req, res) => {
             thinkingText = thinkingError?.partial || '';
             tracker.abandon();
             console.log('[AI] Thinking phase failed:', thinkingError.message);
-            if (signal.aborted) throw thinkingError;
+            // A final refusal ends the run here; any other failure only loses the notes.
+            if (signal.aborted || thinkingError?.final === true) throw thinkingError;
         }
 
         await checkModel(send);
@@ -883,6 +908,7 @@ app.post('/api/ai/create-project', (req, res) => {
             });
         } catch (summaryError) {
             tracker.abandon();
+            if (summaryError?.final === true) throw summaryError;
             console.log('[AI] Summary failed:', summaryError.message);
             projectSummary = name;
         }

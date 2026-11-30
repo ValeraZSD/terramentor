@@ -26,9 +26,10 @@
  * cloud keys through a job's route.
  */
 import db, { NOW_ISO } from './database.js';
-import { getAISettings, NO_BALANCE_RE, REASONING_EFFORTS } from './ai.js';
+import { aiEnvOverride, getAISettings, NO_BALANCE_RE, noModelError, nothingConnected, REASONING_EFFORTS, SPEND_LIMIT_RE } from './ai.js';
 import { reconcile, settingsForConnection } from './aiConnections.js';
 import { KeyedError, statusError } from './clientError.js';
+import { extension } from './extension.js';
 
 /** Every job, in the order the settings screen lists them. */
 export const AI_JOBS = ['conversation', 'courses', 'questions', 'checks', 'vision', 'small'];
@@ -62,8 +63,6 @@ export function jobOf({ job, operation } = {}) {
     return JOB_OF_OPERATION[operation] || 'small';
 }
 
-const envOverride = () => !!(process.env.AI_PROVIDER || process.env.AI_BASE_URL
-    || process.env.AI_OLLAMA_URL || process.env.AI_MODEL);
 
 const bad = (key, params) => statusError(400, key, params);
 
@@ -167,9 +166,13 @@ export function noteFallback(job, index, err, model = '', chainSet = null) {
         const status = Number(err?.httpStatus ?? err?.status_code);
         const http = Number.isInteger(status) && status >= 100 && status <= 599 ? status : null;
         const code = [err?.code, err?.cause?.code].find(c => typeof c === 'string');
-        // A 429 or 402 whose body says the balance is gone is out of credit, not busy.
+        // A spending limit the learner set is spent (any status: a 403, 429 or
+        // 400 by provider); a 429 or 402 whose body says the balance is gone is
+        // out of credit, not busy.
+        const body = String(err?.responseBody ?? '').slice(0, 4000);
         const kind = err?.emptyReply ? 'empty'
-            : (http === 429 || http === 402) && NO_BALANCE_RE.test(String(err?.responseBody ?? '').slice(0, 4000)) ? 'credit'
+            : http && SPEND_LIMIT_RE.test(body) ? 'limit'
+            : (http === 429 || http === 402) && NO_BALANCE_RE.test(body) ? 'credit'
             : http ? 'http'
             : (code && TRANSPORT.test(code)) || err instanceof TypeError ? 'unreachable' : 'error';
         q().note.run(job, index + 1, cleanModel(model), kind, http);
@@ -203,11 +206,32 @@ function entrySettings(entry) {
  * Throws when the job has a list and every connection on it was removed:
  * the learner kept that work off the main model, and only they can say
  * where it goes now.
+ *
+ * An extension has the last word (server/extension.js `modelChain`): it may
+ * change the list, or throw.
  */
-export function chainFor(job, { model = null } = {}) {
+export function chainFor(job, options = {}) {
+    const decide = extension().modelChain;
+    const chain = chainOf(job, options, typeof decide === 'function');
+    if (typeof decide !== 'function') return chain;
+    const changed = decide(chain, job);
+    if (!Array.isArray(changed) || changed.length === 0 || !changed.every((s) => s && typeof s === 'object')) {
+        throw new Error('The extension\'s modelChain hook answered no list of connections');
+    }
+    // It may replace the chain, but a list of the defaults nobody chose (the
+    // chain handed back as it came, with nothing connected) has no model to ask.
+    if (changed.every((s) => nothingConnected(s))) throw noModelError();
+    // A list of the module's own (chain.map, a frozen constant) carries this
+    // chain's route stamp on a copy, so a fallback is still noted against the
+    // lists that were set (noteFallback).
+    if (changed === chain) return chain;
+    return Object.defineProperty([...changed], 'listsSet', { value: chain.listsSet, enumerable: false });
+}
+
+function chainOf(job, { model = null } = {}, extended = false) {
     const main = getAISettings();
     const first = model ? { ...main, model } : main;
-    if (envOverride()) return stamped([first], job, false);
+    if (aiEnvOverride()) return stamped([first], job, false);
     // An entry with no model of its own is "the connection's saved model", and
     // for the connection in use the model picker writes the active rows, not
     // the row: let the row catch up before it is read.
@@ -224,7 +248,34 @@ export function chainFor(job, { model = null } = {}) {
             { jobRouteGone: true, job, expose: true },
         );
     }
-    return stamped([first, ...routes[BACKUPS].map(entrySettings).filter(Boolean)], job, false);
+    const backups = routes[BACKUPS].map(entrySettings).filter(Boolean);
+    // Nothing connected: the main model's rows are defaults nobody chose, so
+    // the backups alone serve, and with none there is no model to ask. An
+    // extension that decides the chain decides this too.
+    if (!extended && nothingConnected(main)) {
+        if (backups.length) return stamped(backups, job, false);
+        throw noModelError();
+    }
+    return stamped([first, ...backups], job, false);
+}
+
+/**
+ * Whether a call for `job` would find a model to ask, read without side
+ * effects: the status route asks it on every poll, so it files no connection
+ * (`reconcile`) and runs no extension hook. A panel greys its sends on a false,
+ * so a false is only what the call would refuse as "no model": AI turned off,
+ * or no list of the job's own, no backups and no main model. With an
+ * extension deciding the chain, or a list of the job's own, the call speaks
+ * for itself.
+ */
+export function jobReady(job) {
+    const main = getAISettings();
+    if (!main.enabled) return false;
+    if (typeof extension().modelChain === 'function') return true;
+    if (aiEnvOverride()) return !!main.model;
+    const routes = getJobRoutes();
+    if ((routes[job] || []).length || routes[BACKUPS].length) return true;
+    return !nothingConnected(main) && !!main.model;
 }
 
 /** The settings a job's first choice runs on: what a check made BEFORE the
@@ -236,6 +287,13 @@ export function firstChoice(job, { model = null } = {}) {
         // A list of removed connections: the call itself refuses with the
         // message; a capability check before it has nothing better to ask.
         if (err?.jobRouteGone) return getAISettings();
+        // Nothing connected: the defaults, marked, never another model name.
+        if (err?.noModel) return { ...getAISettings(), unavailable: true, noModel: true };
+        // An extension refused every model for now (`unavailable`, or a
+        // `final` refusal): the settings the job would use, marked, so a
+        // probe answers "no model" instead of failing; the call itself is
+        // still refused.
+        if (err?.unavailable === true || err?.final === true) return { ...chainOf(job, { model }, true)[0], unavailable: true };
         throw err;
     }
 }
@@ -257,6 +315,9 @@ export function fallsOver(err, signal) {
     if (!err || typeof err !== 'object') return false;
     if (signal?.aborted) return false;
     if (err.name === 'AbortError' || err.name === 'TimeoutError' || err.looped) return false;
+    // A refusal that says it is final (an extension's, server/extension.js):
+    // no other model changes it.
+    if (err.final === true) return false;
     if (err.emptyReply) return true;
     const status = Number(err.httpStatus ?? err.status_code);
     if (Number.isInteger(status) && status >= 400 && status <= 599) return true;

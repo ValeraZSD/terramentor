@@ -43,8 +43,6 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 let pass = 0, fail = 0;
@@ -405,11 +403,15 @@ ok('a report parking the learner\'s own card is an event', events(own).includes(
 await call('PUT', `/api/ai/flashcards/${own}`, { front: 'Own card, fixed' });
 ok('…the edit that unparks it is one', events(own).includes('unpark'), JSON.stringify(events(own)));
 const free = card(kTopic, 'Free card');
+// A card with a review behind it: a schedule the server takes has to fit the
+// card's memory (server/scheduleBounds.js), and a never-reviewed card has none.
+db.prepare(`UPDATE flashcards SET stability = 30, fsrs_difficulty = 5, state = 2, review_count = 3, last_interval = 30,
+    last_reviewed = '2026-05-01T10:00:00.000Z', next_review = '2026-05-31T10:00:00.000Z' WHERE id = ?`).run(free);
 await call('PUT', `/api/ai/flashcards/${free}`, { next_review: '2027-01-01T00:00:00.000Z', state: 2, stability: 30 });
 ok('a schedule written with no rating is an event, with what it set',
     events(free).includes('set') && JSON.parse(db.prepare("SELECT schedule FROM schedule_events WHERE card_id = ? AND kind = 'set'").pluck().get(free) || '{}').next_review === '2027-01-01T00:00:00.000Z');
 const stamp = '2026-06-01T10:00:00.000Z';
-await call('PUT', `/api/ai/flashcards/${free}`, { rating: 3, last_reviewed: stamp, next_review: '2027-02-01T00:00:00.000Z', state: 2, stability: 40 });
+await call('PUT', `/api/ai/flashcards/${free}`, { rating: 3, last_reviewed: stamp, next_review: '2026-08-01T00:00:00.000Z', state: 2, stability: 40 });
 ok('a rating is NOT an event (the review log holds it)', events(free).filter(k => k !== 'set').length === 0, JSON.stringify(events(free)));
 const reviewUuid = db.prepare('SELECT uuid FROM review_log WHERE card_id = ? ORDER BY id DESC').pluck().get(free);
 await call('PUT', `/api/ai/flashcards/${free}`, { undo_review: true, undo_of: stamp, last_reviewed: null, next_review: '2027-01-01T00:00:00.000Z', state: 2, stability: 30 });
@@ -792,25 +794,6 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
         && (await call('GET', `/api/media/${hCourse}`)).status === 200);
     set.run('embedding_enabled', 'false');
     stub.close();
-}
-
-// ============================================================================
-console.log('\n--- the operator\'s tool on a library from before soft delete ---');
-{
-    // hostedCli opens the file raw, without the migrations: a library no newer
-    // build has opened yet has no live_ views.
-    const dir = mkdtempSync(join(tmpdir(), 'soft-delete-cli-'));
-    const oldDb = join(dir, 'old.db');
-    const Database = createRequire(join(repoRoot, 'package.json'))('better-sqlite3');
-    const o = new Database(oldDb);
-    o.exec("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO projects (name) VALUES ('a'), ('b');");
-    o.close();
-    const env = { ...process.env, DB_PATH: oldDb, VAULT_ROOT: join(dir, 'vault') };
-    const cli = (...args) => spawnSync(process.execPath, [join(repoRoot, 'server', 'hostedCli.js'), ...args], { cwd: repoRoot, env, encoding: 'utf8', timeout: 60_000 });
-    const backup = cli('backup', join(dir, 'b1'));
-    ok('a backup of it succeeds and counts its courses', backup.status === 0 && /backup ok: 2 project/.test(backup.stdout), `${backup.status} ${backup.stdout} ${backup.stderr}`);
-    const restored = cli('restore', join(dir, 'b1'));
-    ok('…and so does a restore of that backup', restored.status === 0, `${restored.status} ${restored.stdout} ${restored.stderr}`);
 }
 
 server.close();

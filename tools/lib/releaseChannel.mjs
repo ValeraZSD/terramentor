@@ -290,7 +290,7 @@ export function releasePlan({ event, refName, sha, input = {}, dry = {}, tags = 
     const newestOther = highestStable(tags.filter((t) => t !== `v${version}`));
     const latest = channel === 'stable' && !prerelease && (!newestOther || compareVersions(version, newestOther) >= 0);
     const minor = version.split('.').slice(0, 2).join('.');
-    // The major line too: docs/HOSTING.md and hosted/example.env pin `:1`.
+    // The major line too, for an image pinned to `:1`.
     const major = version.split('.')[0];
     return {
         channel, version, tag: `v${version}`, ref, previous, publish, prerelease, latest, minor,
@@ -331,6 +331,8 @@ export function draftProblems({ release, files, ref }) {
  *  runs the suite itself. */
 export const GATES_CHECKS = Object.freeze(['Node 24 on ubuntu-latest', 'Node 24 on windows-latest']);
 export const GATES_WORKFLOW = '.github/workflows/gates.yml';
+/** Run events whose checks test the commit itself, not a merge of it with a base. */
+const TESTS_THE_COMMIT = new Set(['push', 'workflow_dispatch']);
 
 /**
  * Whether the Gates workflow already passed the guard suite on exactly `sha`,
@@ -339,7 +341,9 @@ export const GATES_WORKFLOW = '.github/workflows/gates.yml';
  * `checkRuns` are the check runs GitHub holds for `sha`; `runsBySuite` maps a
  * check suite's id to the workflow run that made it. A check counts only when
  * GitHub Actions made it, in a run of the Gates workflow started by a PUSH of
- * that very commit. A pull request's run does not count: it tests a merge
+ * that very commit, or dispatched on it (the merge robot's merges start no push
+ * run, so it dispatches one on main; both kinds test the commit's own tree). A
+ * pull request's run does not count: it tests a merge
  * commit and reports on the head, so a check named here can be green on a
  * commit whose own tree was never tested. Each named check's newest run must
  * have finished with success; one still running, failed, cancelled or missing
@@ -352,9 +356,9 @@ export function gatesPassed({ sha, checkRuns = [], runsBySuite = {}, names = GAT
         const named = checkRuns.filter((c) => c?.name === name && c.head_sha === sha && c.app?.slug === 'github-actions');
         const ours = named.filter((c) => {
             const run = runsBySuite[c.check_suite?.id];
-            return !!run && run.event === 'push' && run.path === GATES_WORKFLOW && run.head_sha === sha;
+            return !!run && TESTS_THE_COMMIT.has(run.event) && run.path === GATES_WORKFLOW && run.head_sha === sha;
         });
-        if (!ours.length) return { passed: false, reason: `Gates has no "${name}" check from a push of ${sha.slice(0, 7)}.` };
+        if (!ours.length) return { passed: false, reason: `Gates has no "${name}" check from a push or dispatch of ${sha.slice(0, 7)}.` };
         const newest = ours.reduce((a, b) => (b.id > a.id ? b : a));
         const untraced = named.find((c) => c.id > newest.id && !runsBySuite[c.check_suite?.id]);
         if (untraced) {
@@ -363,7 +367,7 @@ export function gatesPassed({ sha, checkRuns = [], runsBySuite = {}, names = GAT
         if (newest.status !== 'completed') return { passed: false, reason: `Gates' "${name}" on ${sha.slice(0, 7)} is ${newest.status}, not finished.` };
         if (newest.conclusion !== 'success') return { passed: false, reason: `Gates' "${name}" on ${sha.slice(0, 7)} concluded ${newest.conclusion}.` };
     }
-    return { passed: true, reason: `Gates passed ${sha.slice(0, 7)} on its push: ${names.join(', ')}.` };
+    return { passed: true, reason: `Gates passed ${sha.slice(0, 7)} on its push or a dispatch: ${names.join(', ')}.` };
 }
 
 /**
@@ -514,7 +518,10 @@ export function sha256sums(files) {
 
 /**
  * The CHANGELOG.md section for `version`: the lines under `## [version]` up to
- * the next `## ` heading, blank lines dropped. '' when there is none.
+ * the next `## ` heading, with one blank line kept between blocks and none at
+ * either end. '' when there is none. The blank line is what ends a markdown
+ * list: without it, the line after the last highlight is read as part of that
+ * highlight.
  *
  * The heading is matched as a literal prefix, never as a regex built from the
  * version: that reads `[1.0.0]` as a character class and matches nothing, and a
@@ -527,7 +534,32 @@ export function changelogSection(text, version) {
     if (start === -1) return '';
     const after = lines.slice(start + 1);
     const end = after.findIndex((l) => l.startsWith('## '));
-    return (end === -1 ? after : after.slice(0, end)).filter((l) => l.trim()).join('\n');
+    return (end === -1 ? after : after.slice(0, end))
+        .map((l) => (l.trim() ? l : ''))
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .replace(/^\n+|\n+$/g, '');
+}
+
+/**
+ * The highlights a changelog section opens with: the section's bold headline,
+ * a sentence on a line of its own, a blank line, then the `- ` lines, then a
+ * blank line and the rest of the release's line. null when the section is not
+ * shaped so (a `**Highlights**` label is not a headline).
+ *
+ * The headline stays first because an installed app reads the published body
+ * with the parser of its own version (`releaseNote` in `server/version.js`):
+ * every version takes the first bold run of the body's prose as the title, so
+ * any other first line becomes the title of the release it is told about.
+ */
+export function highlightsOf(section) {
+    const lines = String(section || '').split('\n');
+    if (!/^\*\*[^*]+[.!?]\*\*$/.test(lines[0] || '') || lines[1] !== '') return null;
+    const items = [];
+    let i = 2;
+    for (; i < lines.length && lines[i].startsWith('- '); i++) items.push(lines[i].slice(2).trim());
+    if (!items.length || lines[i] !== '' || !(lines[i + 1] || '').trim()) return null;
+    return items;
 }
 
 const NOTES_MAX = 60000;
@@ -563,6 +595,9 @@ export function releaseBody({ channel, version, repo, changelog, nightlyText }) 
             'docker compose up -d                          # then open http://127.0.0.1:3001',
             'docker compose pull && docker compose up -d   # to update',
             '```',
+            '',
+            'The first visit shows *Connect this device*: press *Running it on a server with no screen?',
+            'Use its setup code*, enter the code `docker compose logs app` prints, and choose a password.',
         ];
     return [
         notes,

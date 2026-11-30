@@ -39,7 +39,7 @@ import { getAISettings, visionAvailability } from './ai.js';
 import { firstChoice } from './aiJobs.js';
 import { freeVaultBlobs } from './vaultBlobs.js';
 import { promptTitle } from './citations.js';
-import { k, keyed, publicBody } from './clientError.js';
+import { k, keptBody, keyed } from './clientError.js';
 
 /** Files one message (and one upload request) may carry. */
 export const ATTACH_MAX_FILES = 10;
@@ -156,18 +156,18 @@ export async function stageAttachment(buffer, originalname, now = Date.now()) {
         // redraws one the browser can draw; this is the rest.
         return refuse(name, 'unsupported', k("This picture is {{format}}, which can't be read here. Save it as JPEG or PNG and attach it again."), { format: sniffed.ext.toUpperCase() });
     } else if (sniffed?.kind === 'audio') {
-        return refuse(name, 'unsupported', k("Sound files can't be attached yet."));
+        return refuse(name, 'unsupported', k("Sound files can't be attached."));
     } else {
         let extracted;
         try {
             extracted = await extractText(buffer, originalname);
         } catch (err) {
             // The extractor's own words, with paths removed (a parser's
-            // TypeError becomes the referenced sentence); not a key.
+            // TypeError becomes the referenced sentence), with the key the
+            // extractor threw unless the sentence had to be cut.
             const reason = /no extractable text/i.test(String(err?.message)) ? 'no_text' : 'unsupported';
             if (!err?.message) return refuse(name, reason, k('This file could not be read.'));
-            const said = publicBody(err);
-            return { ok: false, name, reason, ...said, error: String(said.error).slice(0, 300) };
+            return { ok: false, name, reason, ...keptBody(err, keyed(k('This file could not be read.')), 300) };
         }
         const { text, kind, meta } = extracted;
         if (!text) return refuse(name, 'unsupported', k('This file could not be read.'));
@@ -306,7 +306,7 @@ export function rememberPicturesRefused(key) { picturesRefused.add(key); }
 export async function chatModelSees() {
     // The conversation's first choice: with a model per job, that is who reads them.
     const s = firstChoice('conversation');
-    if (!s.enabled || !s.model || picturesRefused.has(endpointKey(s))) return false;
+    if (s.unavailable || !s.enabled || !s.model || picturesRefused.has(endpointKey(s))) return false;
     return (await visionAvailability(s.model, s)) !== 'no';
 }
 

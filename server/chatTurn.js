@@ -378,13 +378,30 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const pending = attachments.map(id => getAttachment(id)).filter(Boolean);
     const convHasFiles = pending.length > 0 || conversationHasAttachments(conversationId);
     let sees = convHasFiles ? await chatModelSees() : true;
+    // The same question, last in the conversation and never answered, is
+    // this turn asked AGAIN: a turn the app stopped under (closed, restarted)
+    // wrote its question and nothing after it, and the panel's Try again sends
+    // that text once more. It is answered in place, its files with it, rather
+    // than written a second time. One turn runs at a time (routes/chat.js), so
+    // a question with no answer after it is never one still being answered.
+    const lastRow = db.prepare(`
+        SELECT id, role, content FROM chat_messages
+        WHERE conversation_id = ?
+        ORDER BY created_at DESC, id DESC LIMIT 1
+    `).get(conversationId);
+    // Only words asked again with no new files: a question sent with other
+    // files (or files alone) is a new message, and merging it would answer
+    // about both sets.
+    const askedAgain = (message.trim() !== '' && pending.length === 0
+        && lastRow?.role === 'user' && lastRow.content === message) ? lastRow.id : null;
+    const keptFiles = askedAgain ? rowsByMessage([askedAgain]).get(askedAgain) || [] : [];
     const historyRows = db.prepare(`
         SELECT id, role, content, created_at FROM chat_messages
-        WHERE conversation_id = ?
+        WHERE conversation_id = ? AND id IS NOT ?
         ORDER BY created_at DESC, id DESC LIMIT 10
-    `).all(conversationId).reverse();
+    `).all(conversationId, askedAgain).reverse();
     const filesOf = rowsByMessage(historyRows.map(r => r.id));
-    const ownPictures = pending.filter(r => pictureFor(r) !== null).length;
+    const ownPictures = [...pending, ...keptFiles].filter(r => pictureFor(r) !== null).length;
     const hot = sees ? hotPictureMessages(historyRows.map(r => r.id), filesOf, PICTURES_PER_REQUEST - ownPictures) : new Set();
     const buildHistory = (withPictures) => {
         const stamped = stampHistory(historyRows.map(r => (filesOf.has(r.id)
@@ -434,14 +451,17 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
 
     const touch = () => db.prepare('UPDATE chat_conversations SET updated_at = ? WHERE id = ?')
         .run(new Date().toISOString(), conversationId);
-    const userInfo = db.prepare('INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, ?, ?)')
-        .run(conversationId, 'user', message);
-    const userMessageId = Number(userInfo.lastInsertRowid);
+    const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, ?, ?)')
+        .run(conversationId, 'user', message).lastInsertRowid);
     touch();
     emit({ userMessageId });
 
-    // The files sent with this question become ITS files (server/chatAttachments.js).
-    const attached = claimAttachments(attachments, { conversationId, messageId: userMessageId });
+    // The files sent with this question become ITS files (server/chatAttachments.js);
+    // a question asked again keeps the ones it was first sent with.
+    const attached = [
+        ...keptFiles,
+        ...claimAttachments(attachments, { conversationId, messageId: userMessageId }),
+    ];
     const question = message.trim() ? user : '(The learner sent the attached files without a message.)';
     user = `${question}${turnAttachmentsBlock(attached, { sees })}`;
     // This message's pictures, then any a lookup before the answer reopened.
@@ -486,6 +506,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     let finalActions = null;
     const saveAssistant = () => {
         if (!fullResponse.trim() && !thinkingText.trim()) {
+            // A question asked again is left as it was found, its files with
+            // it: this retry did not write it, and the next one reuses it.
+            if (askedAgain) return null;
             // Its files go back to the composer unsent, so a retry sends them.
             releaseAttachments(userMessageId);
             db.prepare('DELETE FROM chat_messages WHERE id = ?').run(userMessageId);

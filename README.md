@@ -64,7 +64,8 @@ The home page is a stream, one course at a time: lessons in short parts, a quest
 part, flashcards, and questions from earlier topics you are starting to forget. Diagrams, charts and animations are
 written by the model as code and checked before you see them. The assistant, open beside any
 screen, teaches the topic in front of you, answers from your own files, looks at a photo or a
-document you attach, and can change a course for you, with Undo.
+document you attach, and can change a course for you, with Undo. On a photo or a screenshot you
+attach, it can highlight the part it is talking about.
 
 Being asked about what you just read makes it stick better than reading it again, and more so
 when each answer comes with why it is right or wrong; both have strong research records.
@@ -77,7 +78,7 @@ A topic is proven when you pass its mastery check (choices, numbers you work out
 type, steps you put in order, a sentence or an equation you build from pieces; code if you ask
 for it, with Python and JavaScript run against tests on your own device), or when you
 work an exercise on paper, photograph it and have it marked. Before you see a question with one right answer, the model answers it again without the answer key, and a
-key it disputes is thrown out. That catches slips, not a misconception the model holds both times. You
+key it disputes is thrown out. That catches slips in the key before a question reaches you, not a misconception the model holds both times. You
 can always skip a topic; it then stays marked as skipped, not as known. A pass mark before moving
 on has a weaker, more mixed research record than testing and feedback; Terramentor keeps it so
 that a topic counts only once you have answered for it.
@@ -126,7 +127,7 @@ and nothing said in the chat counts as proof. None of these studies tested Terra
   <img src="docs/evidence/effect-sizes-light.svg" alt="Bar chart of effect sizes from research studies. Techniques the loop uses: testing instead of rereading 0.50, quizzes in classrooms 0.50, feedback 0.48, tests spread over time 0.74, a pass mark before moving on 0.29 on standardised tests. Tutoring: human tutoring 0.29, an AI tutor given worked solutions 0.63, AI maths practice in Ghana 0.36, AI in guided sessions in Nigeria 0.24, an AI maths coach 0.06 per school year, an AI assistant offered in university courses minus 0.29, not statistically significant. The last four are working papers or preprints.">
 </picture>
 
-The studies, what they do not show, and what the AI companies' own study modes offer are in
+The studies behind each step, and what the AI companies' own study modes offer, are in
 [Why it works](docs/WHY_IT_WORKS.md).
 
 ## The model is the teacher
@@ -134,10 +135,9 @@ The studies, what they do not show, and what the AI companies' own study modes o
 Lessons and questions are written by the model you connect, pitched at what you told it about
 yourself. Switch to a newer model and the next lessons are better, with no app update.
 
-A hosted model is the right choice for most people. Open models that fit an 8 GB graphics card
-write weaker lessons, slowly; the ones that teach well want 24 GB of video memory or more. A
-lesson is written once and kept, so you pay for writing it, never for reading it again, and the
-provider's dashboard shows what you have spent.
+A hosted model is the right choice for most people; a model on your own computer teaches well
+with 24 GB of video memory or more, while one that fits an 8 GB card writes weaker lessons, slowly. A lesson is written once and kept, so you pay for writing it,
+never for reading it again, and the provider's dashboard shows what you have spent.
 
 Settings → AI & Models connects any of these; the welcome screens offer all but the ChatGPT plan:
 
@@ -177,7 +177,7 @@ review, a quiz and maths. Any list or card you can drag also moves from the keyb
 → General → Text & interface size makes everything up to 160% of its usual size, and Settings →
 Accessibility holds contrast, motion, text spacing, larger text and buttons, a reading line,
 reading aloud, time limits, confirming before an answer is graded and the single-key shortcuts. The target is WCAG 2.2 AA; [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)
-says how that is tested, what does not meet it yet, and how to report a barrier.
+says how that is tested, gives the status of each criterion, and how to report a barrier.
 
 ## Install
 
@@ -222,7 +222,7 @@ interface comes in fourteen languages, Arabic right to left ([docs/I18N.md](docs
   here to contribute.
 - [Technical reference](TECHNICAL_DOCUMENTATION.md): schema, engines, API.
 - [Security](SECURITY.md): threat model and every outbound connection.
-- [Accessibility](docs/ACCESSIBILITY.md): what is tested, the WCAG 2.2 report, known gaps.
+- [Accessibility](docs/ACCESSIBILITY.md): what is tested and the WCAG 2.2 report.
 - [Contributing](CONTRIBUTING.md), [Roadmap](ROADMAP.md), [Changelog](CHANGELOG.md).
 
 Found a wrong lesson or a bug? **Settings → Library & about → About → Report a problem** fills in
@@ -233,3 +233,11 @@ GitHub's form for you to check and send.
 Copyright © 2026 Valerii Kozhevets (ValeraZSD). **AGPL-3.0-or-later**, see [LICENSE](LICENSE);
 third-party code is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The running app
 links to its own source under Settings → Library & about → About.
+
+**What you make is yours.** The licence covers the app's code, not what you make with it. Your
+courses, cards and notes, and the files you export (`.studyvault`, JSON, `.apkg`), belong to you:
+keep them, share them or sell them, on any terms you choose. Material you brought in from someone
+else (a book, class notes, a deck) keeps its own owner and licence, and text a model wrote falls
+under your model provider's terms and your country's copyright law. You may say a course was made
+with Terramentor; you may not sell it as an official Terramentor course or use the name and logo as
+its brand ([TRADEMARKS.md](TRADEMARKS.md)).

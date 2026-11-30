@@ -34,9 +34,10 @@ import { SECRET_SEARCH_KEYS } from './searchBackends.js';
 import { DEVICE_COOKIE, DEVICE_COOKIE_MAX_AGE_S, DEVICE_SETTING_KEYS, deviceName, remoteAccessOf } from './devices.js';
 import { SESSION_TTL_MS, createSession, endAllSessions, endSession, useSession } from './authSessions.js';
 import { hostnameOf, isOwnMachineName } from './originGuard.js';
-import { operatorSetupToken } from './hosted.js';
-import { isSiteLibrary } from './siteLibrary.js';
+import { extension } from './extension.js';
 import { keyed } from './clientError.js';
+import { dataPaths } from './paths.js';
+import { OWNER_PROOF_HEADER, loadInstanceKey, ownerCookie, ownerCookieAge, readOwnerProof } from './instanceKey.js';
 
 // Settings keys owned by this module. They must NEVER be exposed by the generic
 // `GET /api/settings` dump nor be writable through `PUT /api/settings/:key` —
@@ -375,12 +376,36 @@ export function isSecureRequest(req) {
 /** Does this request already carry valid credentials (a connected device or the
  *  computer's Tailscale account — see devices.js — a session cookie, or a bearer)? */
 export function isRequestAuthenticated(req) {
+    // An extension's answer is final either way: a request it refused is not
+    // let in by a connected device or a password credential.
+    const ext = extensionAuth(req);
+    if (ext) return ext.signedIn;
     return !!req.remoteAccess || hasPasswordCredential(req);
 }
 
-/** Did the site's front desk send this request with a good note (siteLibrary.js)? */
-function siteNoteHolder(req) {
-    return isSiteLibrary() && !!req?.sitePerson;
+/**
+ * An extension's own answer for this request (server/extension.js
+ * `authenticate`): null when it leaves the request to the password gate, else
+ * `{ signedIn, fields }`. `fields` ride on the 401 and on the auth status.
+ */
+const extensionAnswers = new WeakMap();
+export function extensionAuth(req) {
+    const decide = extension().authenticate;
+    if (typeof decide !== 'function') return null;
+    // Asked once per request: the password gate, the owner check and the
+    // credential check each ask.
+    if (req && typeof req === 'object' && extensionAnswers.has(req)) return extensionAnswers.get(req);
+    const answer = decide(req);
+    let verdict = null;
+    if (answer != null) {
+        if (typeof answer !== 'object' || typeof answer.then === 'function' || typeof answer.signedIn !== 'boolean') {
+            throw new Error('The extension\'s authenticate hook answered neither null nor { signedIn: true | false }');
+        }
+        const fields = answer.fields && typeof answer.fields === 'object' ? answer.fields : {};
+        verdict = { signedIn: answer.signedIn, fields };
+    }
+    if (req && typeof req === 'object') extensionAnswers.set(req, verdict);
+    return verdict;
 }
 
 /**
@@ -394,9 +419,10 @@ function siteNoteHolder(req) {
  * there to prevent; scripts and bots use the API key.
  */
 export function hasPasswordCredential(req) {
-    // In a site library the person signed in at the front desk with their
-    // password; the note it sent stands for that.
-    if (siteNoteHolder(req)) return true;
+    // An extension that signs people in itself stands for the password, and a
+    // request it refused carries none, whatever cookie or bearer it sends.
+    const ext = extensionAuth(req);
+    if (ext) return ext.signedIn;
     const authz = req.headers.authorization || '';
     if (authz.startsWith('Bearer ')) {
         const token = authz.slice(7).trim();
@@ -404,6 +430,31 @@ export function hasPasswordCredential(req) {
         if (apiKey && timingEqual(token, apiKey)) return true;
     }
     return !!sessionOf(req);
+}
+
+/**
+ * Which password credential this request carries, as an opaque name for
+ * server/reauth.js: the API key as a bearer (named by a hash of the key, so a
+ * regenerated key is a new credential) or the live session behind the cookie.
+ * Null for everything else: a connected device, this computer with no
+ * password, an extension's own sign-in.
+ */
+export function passwordCredentialOf(req) {
+    if (extensionAuth(req)) return null;
+    const authz = req?.headers?.authorization || '';
+    if (authz.startsWith('Bearer ')) {
+        const apiKey = getApiKey();
+        if (apiKey && timingEqual(authz.slice(7).trim(), apiKey)) return apiKeyCredential();
+    }
+    const live = sessionOf(req);
+    const sid = live ? sidOf(live.token) : null;
+    return sid ? `sid:${sid}` : null;
+}
+
+/** The API key's name as `passwordCredentialOf` gives it; null with no key. */
+export function apiKeyCredential() {
+    const apiKey = getApiKey();
+    return apiKey ? `key:${crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 32)}` : null;
 }
 
 // --- login brute-force throttle (in-memory) ---
@@ -588,6 +639,7 @@ function isLoopbackHost(hostHeader) {
  * addresses in the settings (settingsSchema.js, sensitivity 'network').
  */
 export function ownerPresent(req) {
+    if (extensionAuth(req)) return hasPasswordCredential(req);
     return !req.remoteAccess || hasPasswordCredential(req);
 }
 
@@ -612,8 +664,19 @@ export function ownerPresent(req) {
  *
  * A raw TCP forward (`ssh -L`, socat) that sends `Host: localhost` and no proxy
  * header cannot be told apart from this machine; SECURITY.md says so.
+ *
+ * Under the desktop launcher a fourth thing must hold: the caller proves it is
+ * the account that owns the library (ownerProven, below). Every account on a
+ * computer reaches 127.0.0.1, so the three checks above say "this computer",
+ * and on a computer several people sign in to, that is not the owner.
  */
 export function isLocalRequest(req) {
+    if (!fromThisComputer(req)) return false;
+    return !ownerProofRequired() || ownerProven(req);
+}
+
+/** The three checks above: loopback, no proxy header, a loopback or own-name Host. */
+function fromThisComputer(req) {
     const ip = String(req?.ip || req?.socket?.remoteAddress || '');
     if (!isLoopbackIp(ip)) return false;
     const headers = req?.headers || {};
@@ -621,6 +684,122 @@ export function isLocalRequest(req) {
     // This computer's own single-label name counts too (isOwnMachineName):
     // only this machine's hosts file answers it, and the socket is loopback.
     return isLoopbackHost(headers.host) || isOwnMachineName(hostnameOf(headers.host));
+}
+
+// --- the owner of the library, among the accounts of this computer ----------
+//
+// With no password, "this computer" was let in, and a computer can have several
+// accounts: a school or library PC, a family laptop. Any of them could call
+// http://127.0.0.1:3001/api and read or change the library of whoever started
+// the app. So when the desktop launcher started this server, a loopback request
+// counts as this computer only once it proves it can read the library's key
+// (server/instanceKey.js), a file only the owning account can read:
+//
+//   - The app window. The launcher opens it on GET /api/auth/launch with a
+//     one-time proof (desktop/launcher.js `windowAddress`), which this server
+//     swaps for an HttpOnly cookie and a redirect to a clean "/".
+//   - A program the owner runs (the MCP server on stdio) sends a fresh proof
+//     with each request, in the X-Terramentor-Proof header.
+//
+// The same idea as a Jupyter server's token and a VS Code server's connection
+// token. Outside the launcher (npm run dev, npm run standalone) nothing changes:
+// nothing there opens the browser with a proof, and a server run by hand is
+// run by the person at the keyboard. Docker never sees a loopback request from
+// the host (they arrive from the container's bridge), so it already asks for a
+// password from the first visit.
+
+/** Whether this server asks loopback callers to prove they own the library. Read per call. */
+export function ownerProofRequired() {
+    return process.env.TERRAMENTOR_DESKTOP === '1';
+}
+
+/** The cookie a proven window carries. Named for the port: cookies ignore ports,
+ *  and two libraries open in one browser must not overwrite each other's. */
+const ownerCookieName = (req) => `sp_own_${Number(req?.socket?.localPort) || 0}`;
+
+/** A cookie this old is sent again with a new date, so an open window never runs out. */
+const OWNER_COOKIE_RENEW_S = 24 * 60 * 60;
+
+let ownerKeyCache = { dir: null, key: null };
+/** The library's key, read once per data folder. Null when it cannot be read or
+ *  made, and then nothing proves ownership: a password is the way in. */
+function ownerKey() {
+    const dir = dataPaths().dataDir;
+    if (ownerKeyCache.dir !== dir || !ownerKeyCache.key) ownerKeyCache = { dir, key: loadInstanceKey(dir) };
+    return ownerKeyCache.key;
+}
+
+// Proofs already taken, by nonce, until they would have expired anyway. Only a
+// holder of the key can make one, so the list cannot be grown by anyone else;
+// the cap is for the holder's own mistakes, and past it nothing more is taken.
+const spentProofs = new Map(); // nonce -> expiry (seconds)
+const MAX_SPENT_PROOFS = 10_000;
+
+/** Take an owner proof for the port this request arrived on: true once, when it is good. */
+function spendOwnerProof(req, proof) {
+    // One clock read for the check and the sweep, so a proof at the end of its
+    // five minutes is not swept from the spent list and then taken again.
+    const now = Math.floor(Date.now() / 1000);
+    const read = readOwnerProof(ownerKey(), proof, req?.socket?.localPort, { now });
+    if (!read) return false;
+    for (const [nonce, expires] of spentProofs) if (expires < now) spentProofs.delete(nonce);
+    if (spentProofs.has(read.nonce) || spentProofs.size >= MAX_SPENT_PROOFS) return false;
+    spentProofs.set(read.nonce, read.expires);
+    return true;
+}
+
+/**
+ * Has this request shown that it comes from the library's owner? A good owner
+ * cookie, or a fresh proof in the header. Asked once per request (kept on
+ * `req`): a header proof is spent the first time it is read.
+ */
+function ownerProven(req) {
+    if (req && Object.prototype.hasOwnProperty.call(req, 'ownerProof')) return !!req.ownerProof;
+    let how = null;
+    const age = ownerCookieAge(ownerKey(), parseCookies(req)[ownerCookieName(req)]);
+    if (age !== null) how = { cookie: true, age };
+    else {
+        const sent = req?.headers?.[OWNER_PROOF_HEADER];
+        if (typeof sent === 'string' && spendOwnerProof(req, sent)) how = { header: true };
+    }
+    if (req) req.ownerProof = how;
+    return !!how;
+}
+
+/** A loopback caller on a launcher-started server that has not proved it owns the library. */
+export function launchRequired(req) {
+    return ownerProofRequired() && fromThisComputer(req) && !ownerProven(req);
+}
+
+function setOwnerCookie(req, res) {
+    const key = ownerKey();
+    if (!key || res.headersSent) return;
+    appendSetCookie(res, [
+        `${ownerCookieName(req)}=${ownerCookie(key)}`,
+        'HttpOnly',
+        'Path=/',
+        'SameSite=Strict',
+    ].join('; '));
+}
+
+/**
+ * GET /api/auth/launch?proof=…: the app window's way in. A good proof that has
+ * not been used becomes the owner cookie; any other answer still goes to "/",
+ * where a browser without the cookie is shown how to get in, never an error
+ * page. The redirect drops the proof, so it is not left in the address bar or
+ * the window's history.
+ */
+export function handleLaunch(req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const proof = typeof req.query?.proof === 'string' ? req.query.proof : '';
+    if (ownerProofRequired() && fromThisComputer(req) && spendOwnerProof(req, proof)) setOwnerCookie(req, res);
+    res.redirect(303, '/');
+}
+
+/** A proven window whose cookie is a day old gets a new one. */
+function renewOwnerCookie(req, res) {
+    if (req?.ownerProof?.cookie && req.ownerProof.age >= OWNER_COOKIE_RENEW_S) setOwnerCookie(req, res);
 }
 
 /** An operator who wants the old behaviour on a trusted network says so. */
@@ -677,7 +856,7 @@ export function mayPressUpdates(req) {
  */
 export function identifyRemoteAccess(req, res, next) {
     if (isLocalRequest(req)) return next();
-    remoteAccessOf(req, parseCookies(req), { passwordSet: isAuthEnabled() })
+    remoteAccessOf(req, parseCookies(req), { passwordSet: isAuthEnabled(), ownerProof: ownerProofRequired() })
         .then((how) => { req.remoteAccess = how; }, () => { req.remoteAccess = null; })
         .finally(() => next());
 }
@@ -702,12 +881,13 @@ function printSetupLine(line) {
  * (`docker compose logs`).
  */
 export function announceSetupCode() {
-    // A hosted copy given a setup token by its operator (server/hosted.js)
-    // uses that instead, and never prints it: the operator handed it over
-    // already, and the log of a rented server is not only theirs to read.
-    const token = operatorSetupToken();
+    // An extension that hands over a code of its own (server/extension.js
+    // `setupCode`) uses that instead, and it is never printed: whoever holds it
+    // has it already.
+    // `setupCode` holds only this server's own code; the extension's is asked
+    // each time, so one it withdrew stops working at once.
+    const token = extensionSetupCode();
     if (token) {
-        setupCode = token.toUpperCase();
         printSetupLine('[security] No password is set. Open the app and enter the setup token you were given to set one.');
         return null;
     }
@@ -718,11 +898,18 @@ export function announceSetupCode() {
     printSetupLine(`[security] No password is set, so this app answers only its own machine. To set one from another device, open the app there and enter this setup code: ${setupCode}`);
     return setupCode;
 }
+function extensionSetupCode() {
+    const give = extension().setupCode;
+    if (typeof give !== 'function') return '';
+    // Only a string is a code: a Promise or an object would otherwise become
+    // the code "[object Promise]", which anyone could type.
+    const code = give();
+    return typeof code === 'string' ? code.trim() : '';
+}
 export function checkSetupCode(code) {
-    const token = operatorSetupToken();
-    if (token) setupCode = token.toUpperCase();
-    if (!setupCode || typeof code !== 'string') return false;
-    return timingEqual(code.trim().toUpperCase(), setupCode);
+    const expected = extensionSetupCode().toUpperCase() || setupCode;
+    if (!expected || typeof code !== 'string') return false;
+    return timingEqual(code.trim().toUpperCase(), expected);
 }
 /** The code is spent once a password exists. */
 export function clearSetupCode() {
@@ -736,13 +923,20 @@ export function clearSetupCode() {
  * (server/app.js) so they stay reachable while locked.
  */
 export function requireAuth(req, res, next) {
-    // A site library has no password of its own: the note is the only way in.
-    if (isSiteLibrary()) {
-        if (siteNoteHolder(req)) return next();
-        return res.status(401).json({ ...keyed('Sign in again'), authRequired: true, site: true });
+    // An extension that signs people in itself decides here (server/extension.js `authenticate`).
+    const ext = extensionAuth(req);
+    if (ext) {
+        if (ext.signedIn) return next();
+        return res.status(401).json({ ...ext.fields, ...keyed('Sign in again'), authRequired: true });
     }
     if (!isAuthEnabled()) {
-        if (!remoteSetupRequired(req)) return next();
+        if (!remoteSetupRequired(req)) {
+            renewOwnerCookie(req, res);
+            return next();
+        }
+        if (launchRequired(req)) {
+            return res.status(401).json({ ...keyed('Open Terramentor from its icon on this computer, or set a password'), authRequired: true, setupRequired: true, launchRequired: true });
+        }
         return res.status(401).json({ ...keyed('Set a password to use this app from another device'), authRequired: true, setupRequired: true });
     }
     if (isRequestAuthenticated(req)) {

@@ -170,9 +170,11 @@ console.log('\n--- an edited chat message is announced on the feed every device 
         !/seq < shownLoadRef\.current\) return rows;/.test(drawer) && /messagesRef\.current = rows;\s+setMessages\(rows\);/.test(drawer));
     // A load in flight when Send is pressed read the conversation before the
     // question: applied, it takes the question off the screen, and the
-    // answer's own path only appends. Outdated, then read again after.
+    // answer's own path only appends. Outdated, then read again after. A
+    // question asked again under its stored row adds no bubble, but still
+    // outdates the loads in flight before anything else.
     check('a send outdates the loads in flight and reads the conversation again after',
-        /const outdated = loadsInFlightRef\.current > 0;\s+shownLoadRef\.current = \+\+loadSeqRef\.current;\s+setMessages\(prev => \[\.\.\.prev, \{\s+id: userId/.test(drawer)
+        /const outdated = loadsInFlightRef\.current > 0;\s+shownLoadRef\.current = \+\+loadSeqRef\.current;\s+(?:if \(!asksAgain\) )?setMessages\(prev => \[\.\.\.prev, \{\s+id: userId/.test(drawer)
         && /if \(outdated && !dropped\) loadHistory\(\)/.test(drawer)
         && /loadsInFlightRef\.current\+\+;\s+try \{\s+rows = await api\.getConversationMessages\(id\);[\s\S]{0,300}?finally \{\s+loadsInFlightRef\.current--;/.test(drawer));
     // A reload for a change that failed must not mark the change read.
@@ -332,7 +334,7 @@ console.log('\n--- the PC looked too early: the phone\'s build starts, then fini
     await tasksNow([]);
     const m = globalThis.__mount(host, pc);
     await settle();
-    check('the first lookup missed: an offer, one call', /Described in words, not drawn yet/.test(text()) && globalThis.__author.calls.length === 1, text());
+    check('the first lookup missed: an offer, one call', /Ready to draw from this description/.test(text()) && globalThis.__author.calls.length === 1, text());
 
     // The phone's build request lands: the task list shows it queued.
     globalThis.__author.lookup = 'join';
@@ -350,7 +352,7 @@ console.log('\n--- the PC looked too early: the phone\'s build starts, then fini
 
     await act(async () => { globalThis.__author.finishJoin({ spec: svg, cached: false }); });
     await settle();
-    check('the finished drawing is shown, with no reload', drawn() && !/not drawn yet/.test(text()) && !button(/Draw it/) && !/Couldn't render/.test(text()), text());
+    check('the finished drawing is shown, with no reload', drawn() && !/Ready to draw/.test(text()) && !button(/Draw it/) && !/Couldn't render/.test(text()), text());
     m.unmount();
 }
 
@@ -364,7 +366,7 @@ console.log('\n--- the build finished before the PC heard it had started ---');
     await tasksNow([task('t2', 'visual:k2', 'done')]);
     await settle();
     check('a finished build of this key: one more lookup, answered from the cache', globalThis.__author.calls.length === 2 && globalThis.__author.calls[1].opts.cacheOnly === true, opts(globalThis.__author.calls));
-    check('…and the drawing replaces the offer', drawn() && !button(/Draw it/) && !/not drawn yet/.test(text()), text());
+    check('…and the drawing replaces the offer', drawn() && !button(/Draw it/) && !/Ready to draw/.test(text()), text());
     m.unmount();
 }
 

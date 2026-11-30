@@ -7,7 +7,7 @@ tour of the app.
 ## Desktop app
 
 Download the zip for your system from the
-[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it anywhere, and start
+[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it into a folder where it can stay (not Downloads), and start
 `Terramentor.exe` (Windows), `Terramentor.app` (macOS, Apple Silicon) or `./terramentor.sh`
 (Linux). The zip carries its own runtime, so there is nothing else to install. Windows warns once
 that the launcher is unsigned (*More info → Run anyway*). On macOS, drag `Terramentor.app` into
@@ -78,15 +78,15 @@ stops after three minutes when none ever opens.
 ## From your phone
 
 The server binds `127.0.0.1` by default. The supported way to reach your library from a phone is
-[Tailscale](https://tailscale.com): while no password is set, a phone signed in to the same
-Tailscale account opens the app as it is, and any other device is connected by scanning a code in
-Settings → Devices & security → *Other devices*. Step by step in [REMOTE_ACCESS.md](REMOTE_ACCESS.md).
+[Tailscale](https://tailscale.com): a phone is connected by scanning a code in Settings → Devices &
+security → *Other devices*, or, once you turn on *Let my Tailscale devices in* there (it starts
+off), a phone signed in to the same Tailscale account opens the app with no code while no password
+is set. Step by step in [REMOTE_ACCESS.md](REMOTE_ACCESS.md).
 
 ## Interface language
 
 The interface is available in fourteen languages (Settings → General → *Interface language*).
-English aside, each began as a machine translation; see [I18N.md](I18N.md) to correct one or add
-yours.
+Corrections and new languages are welcome; see [I18N.md](I18N.md).
 
 ## Updates
 
@@ -95,11 +95,18 @@ check is opt-in: **Check now**, and a **Check automatically** switch (every four
 installs the update in two presses, never on its own ([DESKTOP.md](DESKTOP.md#updating)); a copy
 from 1.2.0 or older, Docker and a source checkout are updated by hand. Nightly builds of `main` are
 on the releases page as pre-releases, and the desktop app's *Channel* setting follows them. Before a
-new version migrates your database, it copies it to
+start that may change the database's schema, the app copies the library to
 `terramentor.db.pre-<the version you are leaving>.bak` (updating from 1.2.0 writes
-`terramentor.db.pre-1.2.0.bak`), so a bad release is recoverable. The copy holds the library
-only: keys and sign-ins live in `terramentor.secrets.json` beside it. A minor version may migrate
-the database and a patch never does; every [changelog](../CHANGELOG.md) entry says which.
+`terramentor.db.pre-1.2.0.bak`), so you can restore the library as it was before the upgrade. The
+three newest of these are kept. A source checkout whose database code changed without a new version writes
+`terramentor.db.pre-<version>-build-<8 characters naming the build>.bak`, and only the newest of
+those is kept. If the copy cannot be written (a full disk, a folder the app may not write to), the
+app does not start and says why, and no migration runs: free the space and start again, or set
+`MIGRATE_WITHOUT_BACKUP=1` for one start to change the library without a copy. The copy holds the
+database only: keys and sign-ins live in `terramentor.secrets.json` beside it, and uploaded files
+and card pictures in the `vault` folder, so a document deleted after the upgrade comes back from
+the copy without its file. A minor version may
+migrate the database and a patch never does; every [changelog](../CHANGELOG.md) entry says which.
 
 ## What 1.0 promises
 

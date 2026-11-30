@@ -2,7 +2,9 @@ import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
 import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
-import { api, goToSiteSignIn } from './api';
+import { api } from './api';
+import { isCancelledRefusal } from './cancelledRefusal';
+import { clientExtension } from './clientExtension';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
@@ -10,6 +12,7 @@ import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFro
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
+import { failureText } from './utils/failureText';
 import { heldKeys, lessonPending, placeCheckpoints, pulledLessonWrite, pullGate, replacedKeys } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
 import { accentSolidTriplet, accentFgTriplet, parseCssColor } from './utils/color';
@@ -459,6 +462,8 @@ async function saveSetting<T>(
 let taskFeedStarted = false;
 /** Download presses whose answer has not come back (see refreshUpdates). */
 let downloadPressesInFlight = 0;
+/** Every Download press started: a read sent before one carries the state from before it (loadVersion). */
+let downloadPressesStarted = 0;
 /** Changes to the update toggle or channel not answered yet, and a count of
  *  every one started: a background re-read sent before a change, or answered
  *  while one is on the wire, carries the state from before it (refreshUpdates). */
@@ -598,14 +603,17 @@ interface AppState {
      *  lock screen says how to connect it (a QR code from the computer, Tailscale,
      *  or the log's setup code). */
     authSetupRequired: boolean;
+    /** A browser on the server's own computer that the desktop app did not open, while no
+     *  password exists: the lock screen says to open the app from its icon (server/auth.js `launchRequired`). */
+    authLaunchRequired: boolean;
     /** What the lock screen may say about Tailscale (`/api/auth/status`). */
     authTailscale: AuthTailscaleHint | null;
     /** No password, and the server is set up to be reachable from other machines (`/api/auth/status` `exposed`). */
     authExposed: boolean;
-    /** This library is run by a shared site's front desk, which signs people in and out (`/api/auth/status` `site`). */
-    authSite: boolean;
     /** No password, and this is a device let in without one, not the computer (`/api/auth/status` `elsewhere`). */
     authElsewhere: boolean;
+    /** The rest of `/api/auth/status`: fields an extension adds (server/extension.js `authenticate`). */
+    authExtra: Record<string, unknown>;
     projects: Project[];
     /** Search-provider manifests (server/searchProviders.js). Declarative data only. */
     searchProviders: SearchProvider[];
@@ -1061,10 +1069,11 @@ export const useStore = create<AppState>((set, get) => ({
     authenticated: true,
     authChecked: false,
     authSetupRequired: false,
+    authLaunchRequired: false,
     authTailscale: null,
     authExposed: false,
-    authSite: false,
     authElsewhere: false,
+    authExtra: {},
     projects: [],
     searchProviders: [],
     appVersion: null,
@@ -1312,9 +1321,11 @@ export const useStore = create<AppState>((set, get) => ({
 
     loadAuth: async () => {
         try {
-            const { enabled, authenticated, setupRequired, tailscale, exposed, site, elsewhere } = await api.getAuthStatus();
-            if (site && !authenticated) { goToSiteSignIn(); return; }
-            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authSite: !!site, authElsewhere: !!elsewhere });
+            const status = await api.getAuthStatus();
+            const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            // A client extension may take a signed-out page elsewhere (src/clientExtension.ts).
+            if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
+            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
             // A QR code's `#pair=` on a page that opens anyway (its Tailscale
             // account let it in) is never spent by the lock screen; it leaves the
             // address bar and the history all the same.
@@ -1344,13 +1355,18 @@ export const useStore = create<AppState>((set, get) => ({
      */
     recheckAuth: async () => {
         try {
-            const { enabled, authenticated, setupRequired, tailscale, exposed, site, elsewhere } = await api.getAuthStatus();
+            const status = await api.getAuthStatus();
+            const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            // As in loadAuth: a client extension may take a signed-out page elsewhere.
+            if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
             const before = get();
             const wasLocked = before.authEnabled && !before.authenticated;
             if (before.authEnabled === enabled && before.authenticated === authenticated
-                && before.authSetupRequired === !!setupRequired && before.authTailscale === (tailscale ?? null)
-                && before.authExposed === !!exposed && before.authSite === !!site && before.authElsewhere === !!elsewhere) return;
-            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authSite: !!site, authElsewhere: !!elsewhere });
+                && before.authSetupRequired === !!setupRequired && before.authLaunchRequired === !!launchRequired
+                && before.authTailscale === (tailscale ?? null)
+                && before.authExposed === !!exposed && before.authElsewhere === !!elsewhere
+                && JSON.stringify(before.authExtra) === JSON.stringify(extra)) return;
+            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
             if (wasLocked && (!enabled || authenticated)) {
                 await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
                 get().loadVersion();
@@ -1435,8 +1451,10 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     setDetailPanelWidth: async (width) => {
-        const vwCap = typeof window !== 'undefined' ? Math.round(window.innerWidth * 0.5) : 600;
-        const clamped = Math.max(300, Math.min(600, Math.max(300, vwCap), width));
+        // The learner's choice, nothing else: the room it is drawn in (the
+        // window less a docked assistant and the sidebar) is decided where it
+        // is drawn, utils/workspaceFit, and the drag already stops at it.
+        const clamped = Math.max(300, Math.min(600, Math.round(width)));
         const before = get().detailPanelWidth;
         set({ detailPanelWidth: clamped });
         await saveSetting(get, 'detailPanelWidth', String(clamped), before, clamped, value => set({ detailPanelWidth: value }));
@@ -1639,12 +1657,20 @@ export const useStore = create<AppState>((set, get) => ({
         // Two calls, both local: identity never changes, and the update verdict
         // is whatever the last check stored. Neither reaches the network, so
         // this is safe to fire on every app start regardless of the setting.
-        try {
-            const [appVersion, updateStatus] = await Promise.all([api.getVersion(), api.getUpdates()]);
-            set({ appVersion, updateStatus });
-        } catch {
-            // Identity is a nicety, not a dependency. A server too old to serve
-            // /api/version simply shows nothing in About.
+        // Settled one by one: a failed update verdict must not drop the identity.
+        // A server too old to serve /api/version simply shows nothing in About.
+        // A toggle pressed while these were on the wire wins, as in refreshUpdates.
+        // A toggle already on the wire when the load starts wins too: the read may
+        // have been answered before that toggle reached the server.
+        // A Download press works the same way, before or during the load.
+        const writePending = updateWritesInFlight > 0 || downloadPressesInFlight > 0;
+        const startedBefore = updateWritesStarted;
+        const downloadsBefore = downloadPressesStarted;
+        const [version, updates] = await Promise.allSettled([api.getVersion(), api.getUpdates()]);
+        if (version.status === 'fulfilled') set({ appVersion: version.value });
+        if (updates.status === 'fulfilled' && !writePending && downloadPressesInFlight === 0 && updateWritesInFlight === 0
+            && updateWritesStarted === startedBefore && downloadPressesStarted === downloadsBefore) {
+            set({ updateStatus: updates.value });
         }
     },
 
@@ -1706,7 +1732,7 @@ export const useStore = create<AppState>((set, get) => ({
         // in flight finds a download running instead of sending another.
         const prev = get().updateStatus;
         if (prev?.install) set({ updateStatus: { ...prev, install: { ...prev.install, phase: 'downloading', received: 0, total: 0, error: null } } });
-        downloadPressesInFlight++;
+        downloadPressesInFlight++; downloadPressesStarted++;
         let failed = false;
         try {
             set({ updateStatus: await api.downloadUpdate() });
@@ -2422,7 +2448,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (updates.status && projectId) get().checkProjectCompletion(projectId);
             return true;
         } catch (e: any) {
-            const msg = e.message || 'Failed to save changes';
+            const msg = e.message || '';
             if (e.data?.mastery_gate || msg.includes('mastery_gate')) {
                 // Completion was intercepted by the mastery gate. Open the mastery
                 // check modal; in advisory mode it also offers "mark done anyway".
@@ -2430,7 +2456,9 @@ export const useStore = create<AppState>((set, get) => ({
                 if (node) get().openMasteryGate(id, node.title, e.data?.advisory ?? true);
                 return false;
             } else {
-                get().addToast('error', i18n.t('Failed to save changes'), msg);
+                // The title already says it failed; the line under it is the
+                // server's reason, or nothing.
+                get().addToast('error', i18n.t('Failed to save changes'), failureText(e, '') || undefined);
                 return false;
             }
         }
@@ -2582,6 +2610,8 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     addToast: (type, message, details) => {
+        // A write the person cancelled at the password question is no failure to report.
+        if (type === 'error' && (isCancelledRefusal(details) || isCancelledRefusal(message))) return;
         // Collapse into an existing floating toast with the identical type + message:
         // bump its counter, keep the first one's details, and restart its countdown so it
         // lingers while duplicates keep arriving (the component re-blips on the count change).
