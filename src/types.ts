@@ -1242,6 +1242,40 @@ export interface AnkiImportResult {
     media?: number;
 }
 
+/** A word list shipped with the app (server/wordLists/), with where it came from. */
+export interface WordListStarter {
+    id: string;
+    title: string;
+    language: string;
+    publisher: string;
+    published: string;
+    source: string;
+    licence: string;
+    licenceUrl: string;
+    /** How many words. */
+    words: number;
+    /** The words, one per line, ready for the paste box. */
+    text: string;
+}
+
+/** What `POST /api/decks/word-list` made (server/wordListDeck.js). */
+export interface WordListDeckResult {
+    projectId: number;
+    name: string;
+    /** Cards made now: the rows that had a meaning. */
+    cards: number;
+    stages: number;
+    /** Lines left out (no word, too long, a repeat, the header). */
+    skipped: number;
+    /** Words with no meaning yet: cards once a model has written and checked one. */
+    waitingTranslation: number;
+    /** Cards waiting for an example sentence. */
+    waitingExample: number;
+    /** A task writing them started now. */
+    modelWork: boolean;
+    taskId: string | null;
+}
+
 export interface FeedNoticeCard {
     key: string;
     kind: 'notice';

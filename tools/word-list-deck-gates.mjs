@@ -242,6 +242,30 @@ const empty = await call('POST', '/api/decks/word-list', { text: '\n\n#only a co
 check('an empty list is refused in words', empty.status === 400 && /no words/i.test(empty.body?.error || empty.body?.message || ''), JSON.stringify(empty.body));
 const badLang = await call('POST', '/api/decks/word-list', { text: 'a;b', translateTo: 'xx-nope' });
 check('an unknown language is refused', badLang.status === 400);
+
+// Words that waited for a model: connecting one starts them, without a restart.
+const waiting = await call('POST', '/api/decks/word-list', { name: 'Waiting', text: 'huis;house\nkat', examples: false });
+check('...a word with no meaning waits while there is no model', waiting.body?.waitingTranslation === 1 && deck.pendingCount(waiting.body.projectId) === 1);
+const turnedOn = await call('PUT', '/api/settings/ai_enabled', { value: 'true' });
+await new Promise(r => setTimeout(r, 2600));
+await waitIdle();
+check('turning the model on writes the words that waited, with no restart',
+    turnedOn.status === 200 && deck.pendingCount(waiting.body.projectId) === 0
+    && db.prepare('SELECT f.back FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.front = ?').pluck().get(waiting.body.projectId, 'kat') === 'cat',
+    JSON.stringify(turnedOn));
 server.close();
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 6. the doors into the dialog ---');
+const src = (p) => readFileSync(fileURLToPath(new URL(p, root)), 'utf8');
+const zone = src('src/components/ProjectImportZone.tsx');
+check('the import zone takes .csv, .tsv and .txt files',
+    /IMPORT_ACCEPT = '[^']*\.csv,\.tsv,\.txt/.test(zone) && /IMPORTABLE_RE = [^\n]*csv\|tsv\|txt/.test(zone));
+check('...and hands them to the word-list dialog, not the course importer',
+    /\\\.\(csv\|tsv\|txt\)\$\/i\.test\(file\.name\)\)\s*\{\s*onDone\(\);\s*openWordList\(file\)/.test(src('src/hooks/useCourseFileImport.ts')));
+const dialog = src('src/components/WordListModal.tsx');
+check("the dialog's preview reads the list with the server's own reader", /from '\.\.\/utils\/wordList'/.test(dialog) && /parseWordList\(/.test(dialog));
+check('the dialog is mounted once, at the root', (src('src/components/Layout.tsx').match(/<WordListModal \/>/g) || []).length === 1);
+check('the New course import view opens it', /openWordList\(\)/.test(src('src/components/NewProjectModal.tsx')));
 stub.close();
 done();

@@ -21,7 +21,7 @@
 // box of fixed size (`COURSE_DIALOG_SIZE`). Appearance is a single tile rather
 // than a set of open controls beside the form.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
-import { ChevronRight, FileInput, Link2, MessageSquare, PenLine } from 'lucide-react';
+import { ChevronRight, FileInput, Link2, ListPlus, MessageSquare, PenLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../store';
 import { api } from '../api';
@@ -153,6 +153,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, release, holdsWo
 }) {
     const { t } = useTranslation();
     const openProject = useStore(s => s.openProject);
+    const openWordList = useStore(s => s.openWordList);
     const projects = useStore(s => s.projects);
     const uiLanguage = useStore(s => s.uiLanguage);
 
@@ -566,7 +567,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, release, holdsWo
                             <Choice
                                 icon={<FileInput className="h-5 w-5" />}
                                 title={t("Import a course")}
-                                line={t("A course file, an Anki deck, or a course another chatbot wrote.")}
+                                line={t("A course file, an Anki deck, a word list, or a course another chatbot wrote.")}
                                 onClick={() => go('import')}
                             />
                         </div>
@@ -595,6 +596,13 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, release, holdsWo
                             {!courseLink && (
                                 <Button variant="subtle" wrap icon={<MessageSquare className="h-4 w-4 shrink-0" />} onClick={() => go('external')}>
                                     {t("Or make a course with an external chatbot")}
+                                </Button>
+                            )}
+                            {/* A vocabulary list from a teacher or a book: its
+                                own dialog, with a preview of every card. */}
+                            {!courseLink && (
+                                <Button variant="subtle" wrap icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={() => { onCancel(); openWordList(); }}>
+                                    {t("Or make flashcards from a word list")}
                                 </Button>
                             )}
                         </div>

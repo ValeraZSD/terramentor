@@ -124,7 +124,7 @@ export function useLanguages(enabled: boolean): Language[] {
 
 /** A language's name in the interface's own language ("Dutch", "нидерландский"),
  *  asked of `Intl`; the catalog's English name where `Intl` has none. */
-function languageName(code: string, languages: Language[]): string {
+export function languageName(code: string, languages: Language[]): string {
     try {
         const name = new Intl.DisplayNames([uiLocale()], { type: 'language' }).of(code);
         if (name && name !== code) return name;

@@ -18,8 +18,8 @@ interface PastedCourse { name: string; cards: number; questions: number; file: F
 /** What this dropzone accepts. An Anki deck is here because it is where
  *  someone holding one looks first — "import" is the word they are after,
  *  and a separate entrance in Settings is a door they never find. */
-const IMPORT_ACCEPT = '.json,.studyvault,.zip,.apkg,.colpkg';
-const IMPORTABLE_RE = /\.(json|studyvault|zip|apkg|colpkg)$/i;
+const IMPORT_ACCEPT = '.json,.studyvault,.zip,.apkg,.colpkg,.csv,.tsv,.txt';
+const IMPORTABLE_RE = /\.(json|studyvault|zip|apkg|colpkg|csv|tsv|txt)$/i;
 
 /** `onDone` closes the dialog: called once a project exists, and before a
  *  deck is handed over. A file that fails to import leaves the dialog open. */
@@ -170,7 +170,7 @@ export default function ProjectImportZone({ onDone, link: linkGiven = '' }: {
                         kinds it takes anyway (`accept`). */}
                     <span className="min-w-0">
                         <span className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-                            {t("Add a course exported from Terramentor, or an Anki deck")}
+                            {t("Add a course exported from Terramentor, an Anki deck or a word list")}
                         </span>
                         <span className="block text-sm text-slate-500 dark:text-slate-400">
                             {t("Choose a file, or drop it here")}

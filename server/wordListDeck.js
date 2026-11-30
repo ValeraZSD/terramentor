@@ -129,7 +129,7 @@ export function createWordListDeck({
 } = {}) {
     const source = String(text ?? '');
     if (source.length > WORD_LIST_MAX_CHARS) {
-        throw new WordListError(413, 'This list is longer than {{count}} characters. Split it into smaller lists.', { count: WORD_LIST_MAX_CHARS.toLocaleString('en-US') });
+        throw new WordListError(413, 'This list is longer than {{limit}} characters. Split it into smaller lists.', { limit: WORD_LIST_MAX_CHARS.toLocaleString('en-US') });
     }
     const parsed = parseWordList(source);
     if (!parsed.rows.length) throw new WordListError(400, 'There are no words in this list to make cards from.');
@@ -226,8 +226,20 @@ export function resumeWordListWork() {
         const id = db.prepare('SELECT id FROM live_projects projects WHERE uuid = ?').pluck().get(key.slice(PENDING_PREFIX.length));
         if (id && startWordListWork(id)) started++;
     }
-    if (started) console.log(`[WordList] resuming ${started} deck(s) after restart`);
+    if (started) console.log(`[WordList] resuming ${started} deck(s)`);
     return started;
+}
+
+let resumeTimer = null;
+/** A model was connected or changed: words that waited for one are written
+ *  now, not at the next start. Debounced, as one setup writes several rows. */
+export function scheduleWordListResume({ delay = 2000 } = {}) {
+    if (resumeTimer) clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        try { resumeWordListWork(); } catch (err) { console.warn('[WordList] resume failed:', err?.message); }
+    }, delay);
+    resumeTimer.unref?.();
 }
 
 const oneLine = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');

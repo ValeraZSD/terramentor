@@ -827,6 +827,14 @@ interface AppState {
     closeAnkiImport: () => void;
     consumeAnkiImportFile: () => File | null;
 
+    /** The word-list dialog; a .csv/.tsv/.txt dropped on the import zone
+     *  arrives here, read once like the Anki file above. */
+    wordListOpen: boolean;
+    wordListFile: File | null;
+    openWordList: (file?: File) => void;
+    closeWordList: () => void;
+    consumeWordListFile: () => File | null;
+
     /** A course file whose course is already in the library, and what it
      *  would change there: the update preview is open while this is set. */
     courseUpdate: { file: File; preview: CourseUpdatePreview } | null;
@@ -1152,6 +1160,15 @@ export const useStore = create<AppState>((set, get) => ({
     consumeAnkiImportFile: () => {
         const pending = get().ankiImportFile;
         if (pending) set({ ankiImportFile: null });
+        return pending;
+    },
+    wordListOpen: false,
+    wordListFile: null,
+    openWordList: (file) => set({ wordListOpen: true, wordListFile: file ?? null }),
+    closeWordList: () => set({ wordListOpen: false, wordListFile: null }),
+    consumeWordListFile: () => {
+        const pending = get().wordListFile;
+        if (pending) set({ wordListFile: null });
         return pending;
     },
     courseUpdate: null,
