@@ -126,12 +126,16 @@ function probe(port, nonce, ms = 1500) {
  *  version (it answers anyone who asks), and none is needed: the processes of
  *  the old version are gone (`waitForExit`), so a server on this library is
  *  the one just started. A probe that does name a version must name this one.
- *  A start that quit ends the wait early: it has nothing left to come up. One
- *  that quit with 0 having started nothing may have handed itself to a copy
- *  still holding the app's single-instance lock (the tray of a start that
- *  stepped aside mid-swap, launcher.js, lets go within a second): it is made
- *  again, a few times, before the wait ends. */
-async function waitHealthy({ version, run, restart }) {
+ *  A start that quit ends the wait early: it has nothing left to come up.
+ *  With `restart` (the new version on trial), one that quit with 0 and left
+ *  nothing answering handed itself to a copy holding the app's single-instance
+ *  lock. That copy may be starting the version itself (a person's start after
+ *  the swap), so the wait goes on to its limit; or it may be going away (the
+ *  tray of a start that stepped aside mid-swap, launcher.js, lets go within a
+ *  second), so the version is started again, twice, after 1 and 4 seconds.
+ *  Each start that meets a live copy asks it for a window, hence so few. */
+const HAND_OFF_DELAYS_MS = [1000, 4000];
+async function waitHealthy({ version, run, restart = null }) {
     const until = Date.now() + (plan.timeoutMs || 120_000);
     let handOffs = 0;
     let handedOffAt = null;
@@ -146,14 +150,14 @@ async function waitHealthy({ version, run, restart }) {
         // (launcher.js `fatal`); either sign ends the wait.
         if (existsSync(join(upd, 'start-failed.txt'))) return { ok: false, why: 'exited' };
         if (run().exited()) {
-            if (run().code() !== 0 || handOffs >= 5) return { ok: false, why: 'exited' };
-            // Asked once more first: a start that opened a window on a copy
-            // already serving also ends with 0, and needs no second start.
-            if (handedOffAt === null) { handedOffAt = Date.now(); await pause(1000); continue; }
-            handOffs += 1;
-            handedOffAt = null;
-            log('the new version\'s start handed itself on and ended; starting it again');
-            restart();
+            if (!restart || run().code() !== 0) return { ok: false, why: 'exited' };
+            if (handedOffAt === null) handedOffAt = Date.now();
+            else if (handOffs < HAND_OFF_DELAYS_MS.length && Date.now() - handedOffAt >= HAND_OFF_DELAYS_MS[handOffs]) {
+                handOffs += 1;
+                handedOffAt = null;
+                log('the new version\'s start handed itself on and ended; starting it again');
+                restart();
+            }
         }
         await pause(500);
     }
@@ -320,8 +324,10 @@ function finish(result) {
         // show it under Details without repeating the sentence above.
         ...(said ? { said } : {}),
     });
-    let back = start();
-    const ok = await waitHealthy({ version: installed, run: () => back, restart: () => { back = start(); } });
+    // No second start here: the old version's tray ends with 0 after showing why
+    // it could not start, and a retry would only show that box again.
+    const back = start();
+    const ok = await waitHealthy({ version: installed, run: () => back });
     log(ok.ok ? `${installed} is running again` : `${installed} did not come back up (${ok.why})`);
 })().catch((e) => {
     log(`unexpected: ${e.stack || e.message}`);

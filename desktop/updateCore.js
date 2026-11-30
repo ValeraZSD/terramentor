@@ -467,10 +467,11 @@ export function startsMidSwap({ updateDir, startedAt, updaterAlive, env = proces
  *  report and a retry. */
 export async function undoSwap({ journal, journalFile, rename }) {
     // Files are moving again: a start from now on is not one version whole.
+    // Only a hint for a start (startsMidSwap): a write that fails does not stop the undo.
     if (journalFile && journal.swappedAt !== undefined) {
         const moving = { ...journal };
         delete moving.swappedAt;
-        writeFileSync(journalFile, JSON.stringify(moving));
+        try { writeFileSync(journalFile, JSON.stringify(moving)); } catch { /* the undo matters more */ }
     }
     for (const m of [...journal.moves].reverse()) {
         if (!existsSync(m.to)) continue;

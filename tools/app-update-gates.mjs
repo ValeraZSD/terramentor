@@ -156,14 +156,16 @@ setInterval(() => {}, 1000);`;
 // start that stepped aside mid-swap) hands itself on and ends with 0, serving
 // nothing. This one does that the first time; each start notes whether the
 // updater marked it as its own.
-const HANDS_OFF = `const handed = new URL('./handed-off.txt', import.meta.url);
+// 'always' never serves: the lock's holder never lets go.
+const HANDS_OFF = (mode) => `const handed = new URL('./handed-off.txt', import.meta.url);
 writeFileSync(new URL('./start-env.txt', import.meta.url), String(process.env.TERRAMENTOR_UPDATER_START));
-if (!existsSync(handed)) { writeFileSync(handed, 'once'); process.exit(0); }`;
+appendFileSync(new URL('./starts-${mode}.txt', import.meta.url), 'x');
+if (${mode === 'always'} || !existsSync(handed)) { writeFileSync(handed, 'once'); process.exit(0); }`;
 const APP_JS = (dies, handsOff = false) => `import http from 'node:http';
 import { createHmac } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 const [port, pidFile, keyFile] = process.argv.slice(2);
-${handsOff ? HANDS_OFF : ''}
+${handsOff ? HANDS_OFF(handsOff) : ''}
 writeFileSync(pidFile, String(process.pid));
 ${dies ? FAILS : SERVE}
 `;
@@ -1174,13 +1176,30 @@ await killApp();
     const appH = join(scratch, 'handoff');
     makeApp(appH, '1.4.1');
     const srcE = join(scratch, 'src-1.4.4');
-    makeApp(srcE, '1.4.4', { handsOff: true });
+    makeApp(srcE, '1.4.4', { handsOff: 'once' });
     const E = await publish('1.4.4', srcE);
     await appUpdate.stageUpdate({ appRoot: appH, current: '1.4.1', platform: PLATFORM, latest: E.latest, fetchImpl: loopback, releaseKeys: GATE_KEYS, now: STAGE_NOW });
     const r = runUpdater({ app: appH, timeoutMs: 15_000 });
     check('a start that handed itself on is made again, and the update stands',
         r.result.ok === true && installedVersion(appH) === '1.4.4' && existsSync(join(appH, 'handed-off.txt')) && /handed itself on/.test(r.stdout), JSON.stringify(r.result) + r.stdout);
     check('the updater marks its start as its own', readFileSync(join(appH, 'start-env.txt'), 'utf8') === '1');
+    await killApp();
+    // A holder that never lets go (or a person's own start still coming up):
+    // the version is started three times in all, and the wait runs to its
+    // limit instead of ending at the first hand-off.
+    const srcF = join(scratch, 'src-1.4.5');
+    makeApp(srcF, '1.4.5', { handsOff: 'always' });
+    const F = await publish('1.4.5', srcF);
+    await appUpdate.stageUpdate({ appRoot: appH, current: '1.4.4', platform: PLATFORM, latest: F.latest, fetchImpl: loopback, releaseKeys: GATE_KEYS, now: STAGE_NOW });
+    rmSync(join(appH, 'starts-always.txt'), { force: true });
+    const t0 = Date.now();
+    const g = runUpdater({ app: appH, timeoutMs: 8_000 });
+    // Written beside the version's app.js, a file the rollback does not move.
+    let starts = 0;
+    try { starts = readFileSync(join(appH, 'starts-always.txt'), 'utf8').length; } catch { /* none */ }
+    check('a start handed on every time: started three times in all, then the wait runs to its limit',
+        g.result.ok === false && /did not start within/.test(g.result.reason) && starts === 3 && Date.now() - t0 >= 8_000 && installedVersion(appH) === '1.4.4',
+        `${starts} starts, ${Date.now() - t0} ms, ${JSON.stringify(g.result)}`);
     await killApp();
 }
 
