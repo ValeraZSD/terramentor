@@ -593,17 +593,19 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, release, holdsWo
                             {/* `wrap`: on a phone (and in most languages) the
                                 label takes two lines. Not beside a course a
                                 link brought: that screen has one thing to do. */}
-                            {!courseLink && (
-                                <Button variant="subtle" wrap icon={<MessageSquare className="h-4 w-4 shrink-0" />} onClick={() => go('external')}>
-                                    {t("Or make a course with an external chatbot")}
-                                </Button>
-                            )}
                             {/* A vocabulary list from a teacher or a book: its
-                                own dialog, with a preview of every card. */}
+                                own dialog, with a preview of every card. The
+                                two "Or…" buttons are one column, full width,
+                                so they share both edges with the drop zone. */}
                             {!courseLink && (
-                                <Button variant="subtle" wrap icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={() => { onCancel(); openWordList(); }}>
-                                    {t("Or make flashcards from a word list")}
-                                </Button>
+                                <div className="flex flex-col gap-2">
+                                    <Button variant="subtle" wrap block icon={<MessageSquare className="h-4 w-4 shrink-0" />} onClick={() => go('external')}>
+                                        {t("Or make a course with an external chatbot")}
+                                    </Button>
+                                    <Button variant="subtle" wrap block icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={() => { onCancel(); openWordList(); }}>
+                                        {t("Or make flashcards from a word list")}
+                                    </Button>
+                                </div>
                             )}
                         </div>
                     ) : (
