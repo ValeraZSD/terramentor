@@ -35,8 +35,9 @@
 //      daemon's own relay from the owner's phone still gets in, once looked up
 //      per connection; a relay of this computer itself, or a connection whose
 //      opener cannot be read, needs the owner proof like any local request.
-//   6c. Reading who opened a loopback connection from netstat (Windows, real
-//      output) and /proc/net/tcp (Linux).
+//   6c. Reading who opened a loopback connection from netstat (Windows: rows
+//      it printed, and the shape of two clients on one port) and /proc/net/tcp
+//      (Linux); each table read by one program at a time.
 //   7. Outside the desktop launcher (npm run dev, standalone) nothing changes.
 //   8. The MCP server on stdio reads the key and proves itself; with no key it
 //      is refused and says what to set, and makes none. Its HTTP listener,
@@ -399,6 +400,33 @@ console.log('\n--- 6c. reading who opened a loopback connection ---');
     ok('…but not one that started before the service did', devices.serviceOwnsPid(SERVICE, 4321) === false);
     ok('…nor any other process', devices.serviceOwnsPid(SERVICE, 1234) === false);
     ok('…and with no Tailscale service there is no answer', devices.serviceOwnsPid('', 9688) === null);
+
+    // Each table is read by one program at a time. A caller that arrives while
+    // a read runs is answered by the next read, shared by every such caller,
+    // never by the one that started before it asked.
+    let reads = 0;
+    const pending = [];
+    const run = devices.sharedRun(() => { reads++; return new Promise(r => pending.push(r)); });
+    const now = () => process.hrtime.bigint();
+    const tick = () => new Promise(r => setImmediate(r));
+    const first = run(now());
+    await tick();
+    const during = [run(now()), run(now()), run(now())];
+    ok('tables: one read at a time however many connections ask', reads === 1, `reads ${reads}`);
+    pending[0]('first');
+    const firstAnswer = await first;
+    await tick();
+    ok('…the connections that asked during it share one read started after it', reads === 2, `reads ${reads}`);
+    for (const answer of pending.slice(1)) answer('second');
+    const duringAnswers = await Promise.all(during);
+    ok('…the first connection gets its own read, the others the next',
+        firstAnswer === 'first' && duringAnswers.every(a => a === 'second'), JSON.stringify([firstAnswer, ...duringAnswers]));
+    const readsBefore = reads;
+    const after = run(now());
+    ok('…a connection that asks after both ended starts a fresh read', reads === readsBefore + 1, `reads ${reads}`);
+    for (const answer of pending) answer(null);
+    await after;
+    ok('…and a read that fails answers no table', await devices.sharedRun(() => Promise.reject(new Error('netstat failed')))(now()) === null);
 }
 
 console.log('\n--- 6d. the real lookup on a real connection ---');
@@ -432,12 +460,15 @@ console.log('\n--- 6d. the real lookup on a real connection ---');
         ok('…and the 127.0.0.2 one on the same port is this one', devices.pidOfConnection(table, ends('127.0.0.2')) === process.pid, String(devices.pidOfConnection(table, ends('127.0.0.2'))));
     } else if (process.platform === 'linux') {
         ok('a second client opened from 127.0.0.2 on the held port', !!mine, `held port ${heldPort}`);
-        const table = `${readFileSync('/proc/net/tcp', 'utf8')}\n${readFileSync('/proc/net/tcp6', 'utf8')}`;
+        const proc = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } }; // no tcp6 with IPv6 off
+        const table = `${proc('/proc/net/tcp')}\n${proc('/proc/net/tcp6')}`;
         ok('/proc/net/tcp: each client on the held port is one row of this account\'s',
             devices.uidOfConnection(table, ends('127.0.0.1')) === process.getuid() && devices.uidOfConnection(table, ends('127.0.0.2')) === process.getuid());
     }
     const probe = mine || accepted[0];
     const verdict = probe ? await devices.connectionOwnerForTest(probe) : 'no connection';
+    // Run as root on Linux this program is what the daemon would be, so there
+    // the lookup must say so; any other account must not pass.
     const expected = process.platform === 'linux' ? process.getuid() === 0 : process.platform === 'win32' ? [false, null] : null;
     ok('the real lookup does not take this program for the Tailscale daemon',
         Array.isArray(expected) ? expected.includes(verdict) : verdict === expected, String(verdict));

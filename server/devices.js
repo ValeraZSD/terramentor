@@ -520,7 +520,8 @@ export async function remoteAccessOf(req, cookies, { passwordSet = false, ownerP
 //     Tailscale path stays closed there and the proof or a password decides.
 //
 // Asked once per connection (`tailscale serve` keeps its connections open);
-// connections that ask at the same moment share one run of each table.
+// each table is read by one program at a time, and connections that ask while
+// it runs share the read after it.
 
 const SYSTEM_ROOT = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
 const NETSTAT_EXE = path.join(SYSTEM_ROOT, 'System32', 'NETSTAT.EXE');
@@ -613,18 +614,26 @@ export function serviceOwnsPid(scriptOutput, pid) {
 }
 
 /**
- * A run of `read` shared by every caller that asks once it has started, and
- * never by one that asked before (a table read before a connection existed
- * says nothing about it).
+ * Runs of `read`, at most one at a time, each answering only callers that
+ * asked before it started (a table read before a connection existed says
+ * nothing about it): a caller that arrives mid-run waits for the next run,
+ * which every such caller shares and which starts when the current one ends.
+ * `since` is the caller's process.hrtime.bigint() when it asked.
  */
-function sharedRun(read) {
-    let last = null; // { startedAt, promise }
-    return (since) => {
-        if (last && last.startedAt >= since) return last.promise;
+export function sharedRun(read) {
+    let running = null; // { startedAt, promise }
+    let next = null;
+    const start = () => {
         const run = { startedAt: process.hrtime.bigint(), promise: null };
-        run.promise = read().catch(() => null);
-        last = run;
+        run.promise = read().catch(() => null).finally(() => { if (running === run) running = null; });
+        running = run;
         return run.promise;
+    };
+    return (since) => {
+        if (!running) return start();
+        if (running.startedAt >= since) return running.promise;
+        next ||= running.promise.then(() => { next = null; return start(); });
+        return next;
     };
 }
 const netstatRuns = {
@@ -637,6 +646,9 @@ const procRuns = sharedRun(async () => {
     const text = (await read('/proc/net/tcp')) + '\n' + (await read('/proc/net/tcp6'));
     return text.trim() ? text : null;
 });
+
+/** Whether this system has a way to tell which program opened a connection (below). */
+export const connectionOwnerReadable = () => process.platform === 'win32' || process.platform === 'linux';
 
 /**
  * Whether the Tailscale daemon holds the client end of this loopback

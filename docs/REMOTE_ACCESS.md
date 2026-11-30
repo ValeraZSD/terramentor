@@ -104,9 +104,11 @@ Everyone on your tailnet can REACH the app once step 2 is done. Who gets IN:
   is, and a password says you do not trust everything on it. The desktop app on
   Windows and Linux also checks that Tailscale's own service made the
   connection and that the relayed address is not this computer's own, so other
-  people's programs on the computer cannot pass for you. On macOS it lets no
-  device in this way: connect yours with the one-time code from Settings →
-  Devices & security → *Other devices*. Run from source or in Docker, leave it off on a
+  people's programs on the computer cannot pass for you. That service is the
+  one Tailscale installs (named `Tailscale` on Windows, running as root on
+  Linux). On macOS, or where Tailscale runs another way, it lets no device in
+  like this: connect yours with the one-time code from Settings → Devices &
+  security → *Other devices*. Run from source or in Docker, leave it off on a
   computer other people sign in to, since their programs can send the same
   claim.
 - **Any other device** (a shared machine, someone else's account on your
