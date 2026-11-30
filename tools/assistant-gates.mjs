@@ -617,15 +617,15 @@ section('the log reads like a page: the question goes up once, the answer never 
     // The calls that may move the log, and no other: opening (bottom), the
     // list and a new chat (top), a question just asked (anchor), and the
     // question leaving the list (release; retarget only renames its row), and
-    // the reader's own press of "More below" (nextPage, its onClick only). A
-    // new call, or any hand-set scrollTop/scrollTo/scrollIntoView, is a new
+    // the reader's own press of "More below" (nextPage, its onClick only), and
+    // a search result opened at its message (toRow, once per open). A new call, or any hand-set scrollTop/scrollTo/scrollIntoView, is a new
     // reason for the log to move on its own, and needs its own case here.
     // Focus that asks not to scroll (`focus({ preventScroll: true })`, after
     // a tapped answer) moves nothing, so it is the one use of the log's
     // element left out.
-    const calls = (drawerSrc.match(/scroll\.(?:anchor|toTop|toBottom|release|retarget|nextPage|ref\.current(?!\?\.focus\(\{ preventScroll: true \}\)))\b/g) || []).sort();
-    check('only opening, the list, a new chat, a new question, a dropped one and the reader\'s press move the log',
-        JSON.stringify(calls) === JSON.stringify(['scroll.anchor', 'scroll.nextPage', 'scroll.release', 'scroll.retarget', 'scroll.toBottom', 'scroll.toTop', 'scroll.toTop'])
+    const calls = (drawerSrc.match(/scroll\.(?:anchor|toTop|toBottom|toRow|release|retarget|nextPage|ref\.current(?!\?\.focus\(\{ preventScroll: true \}\)))\b/g) || []).sort();
+    check('only opening, the list, a new chat, a new question, a dropped one, a search result and the reader\'s press move the log',
+        JSON.stringify(calls) === JSON.stringify(['scroll.anchor', 'scroll.nextPage', 'scroll.release', 'scroll.retarget', 'scroll.toBottom', 'scroll.toRow', 'scroll.toTop', 'scroll.toTop'])
         && !/\.scrollTop\s*=|\.scrollTo\(|\.scrollBy\(|\.scrollIntoView\(/.test(drawerSrc), calls.join(', '));
     // A conversation cleared for another gives up the question sent here, or
     // the same words put back for another device's failed turn would move the

@@ -186,6 +186,21 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
     }, [release]);
 
     /**
+     * Show the row `el` (a search result): a third of the way down when it
+     * fits, so the turn before it shows above it; a taller one at the top.
+     * Moved by hand: scrollIntoView would also scroll the page behind an overlay.
+     */
+    const toRow = useCallback((el: HTMLElement) => {
+        release();
+        const box = ref.current;
+        if (!box) return;
+        const at = el.getBoundingClientRect();
+        const room = box.clientHeight - at.height;
+        const offset = Math.max(16, Math.min(box.clientHeight / 3, room / 2));
+        box.scrollTop += at.top - box.getBoundingClientRect().top - offset;
+    }, [release]);
+
+    /**
      * Put the turn `id` (a question just sent) at the top of the view, smoothly
      * unless the reader asked for less motion. The only scroll a turn causes.
      */
@@ -341,8 +356,8 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
     // One identity for the life of the panel: `below` is NOT in it (see above).
     // `ref` reads the scroller now (to focus it); `scrollerRef` is what attaches it.
     const scroll = useMemo(
-        () => ({ ref, scrollerRef, contentRef, anchor, retarget, toBottom, toTop, release, measure, nextPage }),
-        [scrollerRef, anchor, retarget, toBottom, toTop, release, measure, nextPage],
+        () => ({ ref, scrollerRef, contentRef, anchor, retarget, toBottom, toTop, toRow, release, measure, nextPage }),
+        [scrollerRef, anchor, retarget, toBottom, toTop, toRow, release, measure, nextPage],
     );
     return [scroll, below] as const;
 }
