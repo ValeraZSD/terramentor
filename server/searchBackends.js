@@ -22,6 +22,7 @@
 
 import { endpointBody, keyed } from './clientError.js';
 import { getSecret, setSecret } from './secrets.js';
+import { logKeyChange } from './activityLog.js';
 import { safeFetch } from './netSafety.js';
 import { readCappedJson } from './httpBody.js';
 import { userAgent } from './version.js';
@@ -82,7 +83,9 @@ export function setSearchBackendKey(provider, key) {
     const backend = backendOf(provider);
     if (!backend) throw new Error(`Unknown search backend: ${provider}`);
     const trimmed = String(key || '').trim();
+    const before = getSecret(backend.setting).trim();
     setSecret(backend.setting, trimmed);
+    logKeyChange({ before, after: trimmed, detail: `search=${provider}` });
     return !!trimmed;
 }
 
