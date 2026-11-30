@@ -72,11 +72,11 @@ type PatternSpec = (IconPattern | DotPattern) & { label: string };
 export const PAGE_PATTERNS: Record<Exclude<PagePatternId, 'none'>, PatternSpec> = {
     leaves: { kind: 'icons', label: k("Leaves"), shapes: ['leaf', 'sprout', 'leaf', 'clover', 'leafy-green', 'leaf', 'shrub'], count: 24, size: [20, 34], turn: 70, dots: 18 },
     forest: { kind: 'icons', label: k("Forest"), shapes: ['tree-pine', 'tree-deciduous', 'bird', 'tree-pine', 'mountain', 'tree-deciduous', 'squirrel'], count: 24, size: [20, 34], turn: 10, dots: 16 },
-    flowers: { kind: 'icons', label: k("Flowers"), shapes: ['flower', 'flower-2', 'rose', 'cherry', 'flower', 'bug', 'snail'], count: 24, size: [20, 32], turn: 30, dots: 18 },
-    sea: { kind: 'icons', label: k("Sea"), shapes: ['fish', 'shell', 'waves', 'anchor', 'fish', 'sailboat', 'turtle'], count: 24, size: [20, 32], turn: 15, dots: 20 },
+    flowers: { kind: 'icons', label: k("Flowers"), shapes: ['flower', 'flower-2', 'rose', 'cherry', 'flower', 'bug', 'flower-2'], count: 24, size: [20, 32], turn: 30, dots: 18 },
+    sea: { kind: 'icons', label: k("Sea"), shapes: ['fish', 'shell', 'waves', 'anchor', 'fish', 'sailboat', 'shell'], count: 24, size: [20, 32], turn: 15, dots: 20 },
     night: { kind: 'icons', label: k("Night sky"), shapes: ['moon', 'star', 'orbit', 'star', 'rocket', 'cloud', 'star', 'telescope', 'satellite'], count: 26, size: [16, 30], turn: 25, dots: 28 },
     school: { kind: 'icons', label: k("School"), shapes: ['book-open', 'pencil', 'lightbulb', 'graduation-cap', 'atom', 'globe', 'calculator', 'ruler', 'flask-conical', 'music', 'palette', 'puzzle', 'sigma', 'microscope', 'compass'], count: 26, size: [20, 30], turn: 22, dots: 12 },
-    animals: { kind: 'icons', label: k("Animals"), shapes: ['cat', 'paw-print', 'dog', 'rabbit', 'bird', 'paw-print', 'turtle'], count: 24, size: [20, 32], turn: 18, dots: 22 },
+    animals: { kind: 'icons', label: k("Animals"), shapes: ['cat', 'paw-print', 'dog', 'rabbit', 'bird', 'paw-print', 'squirrel'], count: 24, size: [20, 32], turn: 18, dots: 22 },
     shapes: { kind: 'icons', label: k("Shapes"), shapes: ['circle', 'triangle', 'square', 'hexagon', 'diamond', 'pentagon'], count: 30, size: [12, 24], turn: 45, dots: 26 },
     dots: { kind: 'dots', label: k("Dots") },
 };
