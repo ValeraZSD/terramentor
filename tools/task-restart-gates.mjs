@@ -379,8 +379,8 @@ console.log('\n=== a stopped question too long for the record ===');
     ok(`the record keeps its conversation (${LONG.length} characters of question)`, meta?.conversationId === 42 && meta?.picked === true, JSON.stringify(meta));
     ok('…and leaves the question out whole, never cut', meta != null && !('message' in meta), JSON.stringify(meta)?.slice(0, 200));
     // What the assistant panel matches the conversation's last row against.
-    ok('…keeping its first 200 characters and its length to name it by',
-        meta?.messageHead === LONG.slice(0, 200) && meta?.messageLength === LONG.length,
+    ok('…keeping its first 200 characters, its length and a hash of the whole to name it by',
+        meta?.messageHead === LONG.slice(0, 200) && meta?.messageLength === LONG.length && /^[0-9a-f]{16}$/.test(meta?.messageHash ?? ''),
         JSON.stringify({ head: meta?.messageHead?.length, length: meta?.messageLength }));
 }
 

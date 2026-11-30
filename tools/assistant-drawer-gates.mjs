@@ -17,6 +17,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
+import { questionHash } from '../src/utils/questionHash.ts';
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -315,7 +316,7 @@ section('a stopped question too long for its record is still offered again');
     const LONG = 'Why does a wave carry energy? '.repeat(600).trim();
     // The record holds the question's first characters and length, as keptMeta writes them.
     // It was retried once and stopped again, so the task started an hour AFTER its row.
-    const stopped = { id: 'ti', kind: 'today_chat', status: 'error', createdAt: '2026-11-20T11:00:00.000Z', failure: { interrupted: true, at: '2026-11-20T11:05:00.000Z' }, meta: { conversationId: 7, messageHead: LONG.slice(0, 200), messageLength: LONG.length } };
+    const stopped = { id: 'ti', kind: 'today_chat', status: 'error', createdAt: '2026-11-20T11:00:00.000Z', failure: { interrupted: true, at: '2026-11-20T11:05:00.000Z' }, meta: { conversationId: 7, messageHead: LONG.slice(0, 200), messageLength: LONG.length, messageHash: questionHash(LONG) } };
     const p = page({ tasks: [stopped] });
     await p.mount();
     await p.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
@@ -330,8 +331,10 @@ section('a stopped question too long for its record is still offered again');
     p.close();
 
     // A different question asked since and left unanswered is not the stopped one, nor is
-    // one that only starts the same way: no card for either.
-    for (const [label, other] of [['another question', 'and light?'], ['a question that starts the same way', `${LONG} And sound?`]]) {
+    // one that only starts the same way, nor one as long with the same start and another
+    // ending: no card for any of them.
+    const sameLength = `${LONG.slice(0, -1)}!`;
+    for (const [label, other] of [['another question', 'and light?'], ['a question that starts the same way', `${LONG} And sound?`], ['a question as long, with the same start and another ending,', sameLength]]) {
         const later = page({ tasks: [{ ...stopped, id: 'tj' }] });
         await later.mount();
         await later.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));

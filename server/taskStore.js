@@ -15,6 +15,7 @@
 // lived in the process that ended.
 
 import db, { NOW_ISO } from './database.js';
+import { questionHash } from '../src/utils/questionHash.ts';
 
 /** How long a stopped task's record waits to be dismissed, and how many are kept. */
 const KEEP_DAYS = 7;
@@ -29,7 +30,7 @@ const json = (v) => {
 
 /** How much of a question left out of a kept meta still names it (`messageHead`). */
 const HEAD_CHARS = 200;
-// Room held for that head and the length: 200 characters at up to six each as JSON.
+// Room held for that head, the length and the hash: 200 characters at up to six each as JSON.
 const HEAD_ROOM = 1_300;
 
 /**
@@ -37,8 +38,9 @@ const HEAD_ROOM = 1_300;
  * limit. A long question then costs the record its text, never the
  * conversation it belongs to; the text is never cut, because a retry is
  * matched to its stored question by the exact words (server/chatTurn.js).
- * What stays of it is its first characters and its length (`messageHead`,
- * `messageLength`), which the assistant panel matches against the
+ * What stays of it is its first characters, its length and a hash of the
+ * whole text (`messageHead`, `messageLength`, `messageHash`, from
+ * src/utils/questionHash.ts), which the assistant panel matches against the
  * conversation's unanswered last row to find the words.
  */
 function keptMeta(meta) {
@@ -60,6 +62,7 @@ function keptMeta(meta) {
     if (question != null && !('message' in kept)) {
         kept.messageHead = question.slice(0, HEAD_CHARS);
         kept.messageLength = question.length;
+        kept.messageHash = questionHash(question);
     }
     return json(kept);
 }

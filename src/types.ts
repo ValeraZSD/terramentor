@@ -754,10 +754,10 @@ export interface AITaskSummary {
     origin?: AITaskOrigin | null;
     /**
      * An assistant turn's question, and the conversation it was asked in. A stored
-     * record too long to keep the question has its first characters and length
-     * instead (server/taskStore.js keptMeta).
+     * record too long to keep the question has its first characters, length and
+     * hash instead (server/taskStore.js keptMeta).
      */
-    meta: { message?: string; messageHead?: string; messageLength?: number; conversationId?: number; picked?: boolean } | null;
+    meta: { message?: string; messageHead?: string; messageLength?: number; messageHash?: string; conversationId?: number; picked?: boolean } | null;
     /** A visual build's key (`widget:<hash>` / `visual:<hash>`); null for any other task. */
     buildKey?: string | null;
 }

@@ -60,6 +60,7 @@ import { serverText, storedError } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { speechAvailable } from '../utils/readAloud';
+import { questionHash } from '../utils/questionHash';
 import OwnLine from './ui/OwnLine';
 
 interface Props {
@@ -1373,8 +1374,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // card is raised only while the conversation still ends on
                 // that question with no answer after it. A question too long
                 // for the record (server/taskStore.js) is that last row when
-                // its first characters and length are the ones the record
-                // kept: a retry keeps the original row, however old, and a
+                // its first characters, length and hash are the ones the
+                // record kept: a retry keeps the original row, however old, and a
                 // different question asked since is never taken for it.
                 if (failed.failure?.interrupted) {
                     const last = rows[rows.length - 1];
@@ -1382,7 +1383,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     if (failed.meta?.message == null) {
                         const head = failed.meta?.messageHead;
                         const length = failed.meta?.messageLength;
-                        if (typeof head !== 'string' || last.content.length !== length || !last.content.startsWith(head)) return;
+                        const hash = failed.meta?.messageHash;
+                        if (typeof head !== 'string' || typeof hash !== 'string' || last.content.length !== length
+                            || !last.content.startsWith(head) || questionHash(last.content) !== hash) return;
                         question = last.content;
                     } else if (last.content !== question) return;
                 }
@@ -1394,7 +1397,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         created_at: new Date().toISOString(),
                     } as ChatMessage]);
                 }
-                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), text: question, keptIn: 'chat', picked: !!failed.meta?.picked, noModel: failed.failure?.noModel === true, stopped: failed.failure?.interrupted === true });
+                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), text: question, keptIn: 'chat', picked: !!failed.meta?.picked, stopped: failed.failure?.interrupted === true, noModel: failed.failure?.noModel === true });
             });
     }, [open, streaming, aiTasks, loadHistory, conversationId, tr]);
 
