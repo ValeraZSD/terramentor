@@ -103,13 +103,18 @@ app.put('/api/ai/key', (req, res) => {
         // The key goes to the credentials file beside the library, never into
         // it; the library keeps the origin it is bound to (ai.js, secrets.js).
         saveActiveKey(apiKey, origin);
+        // The connection in use takes the key now, not at the next read of
+        // the list, so the activity log dates the change to this request.
+        reconcile();
         return res.json({ success: true, hasApiKey: true, apiKeyOrigin: origin });
     }
     clearActiveKey();
+    reconcile();
     res.json({ success: true, hasApiKey: false });
 });
 app.delete('/api/ai/key', (req, res) => {
     clearActiveKey();
+    reconcile();
     res.json({ success: true, hasApiKey: false });
 });
 

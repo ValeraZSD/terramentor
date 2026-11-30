@@ -120,6 +120,21 @@ export function logActivity(e) {
     } catch { /* a log that can break the app is worse than no log */ }
 }
 
+/**
+ * One row when a saved key changes: `key.added`, `key.replaced` or
+ * `key.removed`. The two values are compared here and go no further; the row
+ * carries only the verb and the caller's `detail`, which names WHICH key from a
+ * closed set (`connection=3 kind=openrouter`, `search=brave`) and never any
+ * part of it. Nothing is written when the key did not change.
+ *
+ * @param {{ before: string, after: string, detail: string }} change
+ */
+export function logKeyChange({ before, after, detail }) {
+    const had = !!before, has = !!after;
+    const verb = !had && has ? 'added' : had && !has ? 'removed' : had && before !== after ? 'replaced' : null;
+    if (verb) logActivity({ area: 'ai', event: `key.${verb}`, detail });
+}
+
 /** Drop everything older than the newest MAX_ROWS rows. */
 export function trimActivityLog() {
     try {

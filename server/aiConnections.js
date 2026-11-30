@@ -30,6 +30,7 @@
  */
 import { createHmac } from 'node:crypto';
 import db from './database.js';
+import { logKeyChange } from './activityLog.js';
 import {
     DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_BASE_URL, NO_BALANCE_RE, activeKey, apiKeyOriginOf, getAISettings,
     listModelsFor, normalizeOpenAIBaseUrl, saveActiveKey, tinyReplyFor, visionAvailability, withoutKey,
@@ -203,6 +204,7 @@ function refOf(row) {
  *  is written first when saving and last when clearing, so the row never
  *  names an origin for a key the file is still about to receive. */
 function storeKey(row, key, origin) {
+    const before = row.secret_ref ? getSecret(connectionSecret(row.secret_ref, 'api_key')) : '';
     const ref = refOf(row);
     const names = [connectionSecret(ref, 'api_key'), connectionSecret(ref, 'key_origin')];
     if (key) {
@@ -212,7 +214,14 @@ function storeKey(row, key, origin) {
         db.prepare("UPDATE ai_connections SET key_origin = '' WHERE id = ?").run(row.id);
         deleteSecrets(...names);
     }
+    // Every key a connection holds is written here, the one in use included
+    // (`reconcile` copies a key saved through /api/ai/key into its row), so
+    // this is the one place a change is logged.
+    logKeyChange({ before, after: key, detail: keyDetail(row) });
 }
+
+/** Which connection, for the activity log: its id and kind, both closed. */
+const keyDetail = (row) => `connection=${row.id} kind=${row.kind}`;
 
 /** A ChatGPT connection's sign-in (tokens and the issued client id), or null. */
 export function credentialsOf(row) {
@@ -229,7 +238,9 @@ export function saveCredentials(id, creds) {
 /** Everything the file holds for a row, gone with it. */
 function forgetSecrets(row) {
     if (!row?.secret_ref) return;
+    const before = getSecret(connectionSecret(row.secret_ref, 'api_key'));
     deleteSecrets(...['api_key', 'key_origin', 'credentials'].map(f => connectionSecret(row.secret_ref, f)));
+    logKeyChange({ before, after: '', detail: keyDetail(row) });
 }
 
 /**
