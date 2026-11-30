@@ -425,6 +425,18 @@ different cases, covered with the other limits under "What is NOT protected".
   device connected without the password changes everything else, and still reads and tests
   the saved connections and reads each job's models. `settings-registry-gates.mjs`
   fails when the server reads a row that is not in that list.
+- **A card's schedule is checked before it is stored.** The review screens compute a card's next
+  stability, difficulty and due date in the browser and send them (`PUT /api/ai/flashcards/:id`,
+  and the card review in an agent's window). The server reruns the app's own scheduler
+  (`server/scheduleBounds.js`) and refuses, with a message the learner can read and nothing
+  written: a value outside FSRS's model bounds (stability 0 to 36,500 days, difficulty 1 to 10);
+  a review stamped more than a day after the server's clock; a rating whose stability, interval
+  or due date is more than twice what the scheduler gives for it at the lowest recall target a
+  course can have (0.70), on the fitted weights or the defaults; and an undo or any other write
+  that gives the card a stability or interval higher than its row and review log ever held, or a
+  due date later than twice the day its memory falls to 0.70 recall. An old tab or a broken
+  client can still write a schedule inside those bounds; it cannot hide a card for years or
+  give it a memory it never earned. `schedule-bounds-gates.mjs`.
 - **The provider key goes only to the address it was saved for.** It is stored with the origin
   (scheme, host and port) of the base URL it was entered against, and a model call to any other
   origin carries no key. The base URL is a setting, so without this anything able to change it

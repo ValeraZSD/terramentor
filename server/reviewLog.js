@@ -41,8 +41,8 @@ export function normalizeRating(raw) {
 const insertStmt = db.prepare(`
     INSERT INTO review_log (card_id, reviewed_at, rating, state_before, elapsed_days, scheduled_days,
                             stability_before, difficulty_before, stability_after, difficulty_after,
-                            source, external_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            stability_fast_before, stability_fast_after, source, external_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 // A review an earlier import brought in for a card whose whole deck is now
 // deleted: the deck was deleted and imported again, so the review follows the
@@ -59,7 +59,7 @@ const reclaimStmt = db.prepare(`
 /**
  * Record one review performed in this app.
  * @param before  the flashcard row as it was BEFORE the update
- * @param after   the fields the update wrote (stability, fsrs_difficulty, …)
+ * @param after   the fields the update wrote (stability, stability_fast, fsrs_difficulty)
  * @param rating  1-4
  */
 export function logReview({ before, after, rating, now = new Date() }) {
@@ -76,6 +76,7 @@ export function logReview({ before, after, rating, now = new Date() }) {
         before?.last_interval ?? null,
         before?.stability ?? null, before?.fsrs_difficulty ?? null,
         after?.stability ?? null, after?.fsrs_difficulty ?? null,
+        before?.stability_fast ?? null, after?.stability_fast ?? null,
         'app', null,
     );
     return Number(info.lastInsertRowid);
@@ -161,7 +162,7 @@ export function importAnkiRevlog(rows, cardIdOf) {
                 try {
                     insertStmt.run(cardId, new Date(at).toISOString(), rating, stateBefore,
                         Number(elapsed.toFixed(6)), Number(scheduled.toFixed(6)),
-                        null, null, null, null, 'anki', String(r.id));
+                        null, null, null, null, null, null, 'anki', String(r.id));
                     imported++;
                 } catch (err) {
                     if (!/UNIQUE/i.test(err.message)) throw err;
