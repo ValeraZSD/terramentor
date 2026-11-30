@@ -18,7 +18,7 @@ on:
     # Every 12 minutes, off the hour: scheduled runs at :00 are the ones GitHub delays most.
     - cron: '7-59/12 * * * *'
   workflow_run:
-    workflows: [Gates, AI review]
+    workflows: [Gates, AI review, AI review second look]
     types: [completed]
   workflow_dispatch:
 
@@ -32,6 +32,8 @@ concurrency:
 
 jobs:
   merge:
+    # A comment that is no reply ends its second-look run with the job skipped; nothing to judge.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
