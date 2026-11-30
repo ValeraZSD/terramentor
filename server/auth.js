@@ -831,7 +831,7 @@ export function mayPressUpdates(req) {
  */
 export function identifyRemoteAccess(req, res, next) {
     if (isLocalRequest(req)) return next();
-    remoteAccessOf(req, parseCookies(req), { passwordSet: isAuthEnabled() })
+    remoteAccessOf(req, parseCookies(req), { passwordSet: isAuthEnabled(), ownerProof: ownerProofRequired() })
         .then((how) => { req.remoteAccess = how; }, () => { req.remoteAccess = null; })
         .finally(() => next());
 }
