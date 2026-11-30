@@ -531,7 +531,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, release, holdsWo
                     />
                 )}
             </Field>
-            <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} />
+            <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} fit={wide} />
             <SourceFiles files={files} onAdd={addFiles} onRemove={removeFile} onLinks={addLinks} fixes={linkFixes} draft={linkDraft} onDraft={setLinkDraft} />
         </>
     );
@@ -605,8 +605,9 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, release, holdsWo
                             {/* A word list is made here, not only imported: typed,
                                 pasted or opened, in its own dialog with a preview
                                 of every card. A list FILE dropped on the import
-                                zone opens the same dialog. */}
-                            <Button variant="subtle" wrap icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={() => { onCancel(); openWordList(); }}>
+                                zone opens the same dialog. Narrow, it runs to the
+                                fields' right edge, as they and Create do. */}
+                            <Button variant="subtle" wrap block={!wide} icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={() => { onCancel(); openWordList(); }}>
                                 {t("Or make flashcards from a word list")}
                             </Button>
                         </div>
