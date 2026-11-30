@@ -589,12 +589,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         markPendingFresh(rows);
         // A refused turn's question stays beside its card ("kept above"): the
         // server dropped the unanswered turn, so no stored row brings it back,
-        // and a reload (coming back to the app) would take it off the log.
+        // and a reload (coming back to the app) would take it off the log. A
+        // stored copy is one that ends the log: the same words asked earlier
+        // and answered are another turn.
         const shown = turnErrorRef.current;
         const kept = shown?.keptIn === 'chat'
             ? messagesRef.current.find(m => m.id < 0 && m.role === 'user' && m.content === shown.text && splicedUserIdsRef.current.has(m.id))
             : undefined;
-        if (kept && [...rows].reverse().find(m => m.role === 'user')?.content !== kept.content) rows = [...rows, kept];
+        const last = rows[rows.length - 1];
+        if (kept && !(last?.role === 'user' && last.content === kept.content)) rows = [...rows, kept];
         // Ahead of the render, for an older load that answers before it.
         messagesRef.current = rows;
         setMessages(rows);
@@ -1187,7 +1190,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // produces nothing puts them back (the server hands them back too).
         const sentFiles: ComposerFile[] = keepComposer ? [] : resend?.length ? resend : files.take();
         const sentAttachments = sentFiles.map(f => f.server).filter((a): a is ChatAttachment => !!a);
-        if (!keepComposer) setInput('');
+        // A resent question was not in the composer: a draft typed since stays.
+        if (fromComposer) setInput('');
         setStreamed('');
         setStreamingId(assistantId);
         contentStartedRef.current = false;

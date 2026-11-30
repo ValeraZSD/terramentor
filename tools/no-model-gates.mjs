@@ -356,8 +356,10 @@ try {
             && /const sentFiles: ComposerFile\[\] = keepComposer \? \[\] : resend\?\.length \? resend : files\.take\(\);/.test(drawer));
         // Coming back to the app reloads the history, which has no row for
         // the refused turn; the card still said "kept above" over nothing.
-        check('…and a history load puts that question back under the stored rows, unless a stored row says it',
-            /const kept = shown\?\.keptIn === 'chat'[^]{0,250}splicedUserIdsRef\.current\.has\(m\.id\)\)[^]{0,120}if \(kept && \[\.\.\.rows\]\.reverse\(\)\.find\(m => m\.role === 'user'\)\?\.content !== kept\.content\) rows = \[\.\.\.rows, kept\];\s*\/\/[^\n]*\n\s*messagesRef\.current = rows;/.test(drawer));
+        // Only a stored copy at the END of the log is that question: the same
+        // words asked and answered earlier are another turn.
+        check('…and a history load puts that question back under the stored rows, unless the log ends with its stored copy',
+            /const kept = shown\?\.keptIn === 'chat'[^]{0,250}splicedUserIdsRef\.current\.has\(m\.id\)\)[^]{0,120}const last = rows\[rows\.length - 1\];\s*if \(kept && !\(last\?\.role === 'user' && last\.content === kept\.content\)\) rows = \[\.\.\.rows, kept\];\s*\/\/[^\n]*\n\s*messagesRef\.current = rows;/.test(drawer));
         check('the failure card offers the connect buttons in place of a retry for that refusal, and only then',
             /<ChatTurnError\b[^]{0,3000}?action=\{noModelCard\s*\?\s*<ConnectAIActions returnTo=\{window\.location\.pathname\} onLeave=\{\(\) => \{ if \(!docked\) onClose\(\); \}\} \/>\s*:\s*undefined\}/.test(drawer));
         // The connect buttons go to Settings themselves, so that card says the
