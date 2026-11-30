@@ -167,7 +167,9 @@ const OLLAMA_DOWN = 'Ollama is not running at {{url}}. Please start Ollama first
         const node = (await call('POST', '/api/nodes', { project_id: project?.id, title: 'Light' })).body;
         ok('a project and a topic to fail on', !!project?.id && !!node?.id, show(node));
 
-        // A task that fails: cards asked for while AI is switched off.
+        // A task that fails: cards asked for while AI is switched off. A model is
+        // set first: with none at all, "no model is connected" is the refusal.
+        setSettingValue('ai_model', 'm');
         setSettingValue('ai_enabled', 'false');
         await call('POST', '/api/ai/flashcards/stream', { nodeId: node.id });
         const cards = (await taskList()).find((t) => t.kind === 'flashcards');
