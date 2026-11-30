@@ -33,7 +33,9 @@ described in full further down, with the file that does it.
 - **What a caller may change.** A page may write only the settings `server/settingsSchema.js`
   lists, each in the shape its reader expects. Where the app sends requests (model addresses,
   keys, the search address) and the desktop's own controls (quit, restoring a library) change
-  only from this computer or with the password; a connected device cannot change them. It may
+  only from this computer or with the password; a connected device cannot change them. With a
+  password set, adding, changing or removing an address or key also takes the password typed
+  again within the last five minutes. It may
   install an update only while no password is set, and only the newest signed release.
 - **What leaves the computer.** A short, closed list of connections, each named below, and no
   telemetry. A request whose address came from content (a link in a course, a page the model
@@ -255,6 +257,18 @@ different cases, covered with the other limits under "What is NOT protected".
     removing the password ends every sign-in as well. The session cookie is accepted only as
     a cookie: `Authorization: Bearer` takes the API key and nothing else. Sign-ins made by a
     version before this one are not recognised, so everyone signs in once after the upgrade.
+  - **Changing an AI key, or where requests go, takes the password again** (`server/reauth.js`).
+    With a password set, saving or clearing the model key or a search key, adding a model
+    connection, giving one a new key, address or region, removing one, starting the OpenRouter
+    or ChatGPT sign-in, changing the model provider (`ai_provider`) or the model's, Ollama's or
+    SearXNG's address in the settings, and choosing the embeddings provider are refused until
+    that sign-in (or that API key) has typed the password within the last five minutes. The
+    window belongs to the one sign-in that typed it and is not extended by use; a password
+    change, **Sign out everywhere** or removing the password closes every window. Wrong
+    answers count against the same sign-in throttle. So a session cookie on its own, copied
+    or left open, cannot add, change or remove an endpoint or key. Switching between
+    connections already saved is not asked: it reaches only an address and key the owner
+    saved.
   - **A new password has at least 10 characters.** A password set before that rule, shorter
     than 10, still signs in until it is changed. Checking a password runs scrypt off the main
     thread, at most two at a time with sixteen waiting; past that a sign-in is answered "busy,
@@ -432,7 +446,10 @@ different cases, covered with the other limits under "What is NOT protected".
   password, through this writer and through every other door to them: adding, editing,
   choosing or removing a model connection, choosing which connections a job and its backups
   run on, saving the provider key or a hosted search key, the OpenRouter and ChatGPT
-  sign-ins, the embeddings provider, and pulling or deleting a local model. A
+  sign-ins, the embeddings provider, and pulling or deleting a local model. With a password
+  set, the doors that add, change or remove an address or key also take it typed again
+  within five minutes (see "Changing an AI key" above); choosing among saved connections
+  does not. A
   device connected without the password changes everything else, and still reads and tests
   the saved connections and reads each job's models. `settings-registry-gates.mjs`
   fails when the server reads a row that is not in that list.
@@ -623,7 +640,9 @@ with it, and a copy built from this repository loads none.
   wherever the password's own session counts: the network settings, the connected-device list and the
   Tailscale switch, the API key (read, regenerate, delete) and update controls only the owner may
   change. A code that connects a new device, and passing the app on to the tailnet, still take this
-  computer or the password typed again. A request it refuses is refused on the sign-in routes too:
+  computer or the password typed again. So do the AI keys and the addresses the model's calls go
+  to, and a sign-in the hook made has no password to type: with a password set, those writes stay
+  refused to it. A request it refuses is refused on the sign-in routes too:
   it pairs no device, sets no first password and ends no sessions. Its `trustProxy` value decides
   which client address and scheme the server reads from a relayed request: the address the sign-in
   throttle counts, the tailnet check behind Tailscale sign-in, the session cookie's Secure flag and
