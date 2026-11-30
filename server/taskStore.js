@@ -19,33 +19,63 @@ import db, { NOW_ISO } from './database.js';
 /** How long a stopped task's record waits to be dismissed, and how many are kept. */
 const KEEP_DAYS = 7;
 const KEEP_MAX = 20;
-/** A meta larger than this is not kept (the record still is): it is bookkeeping. */
+/** A meta larger than this is not kept whole (the record still is): it is bookkeeping. */
 const META_MAX = 16_000;
 
 const json = (v) => {
     if (v == null) return null;
     try { return JSON.stringify(v); } catch { return null; }
 };
+
+/**
+ * The meta as kept: whole when it fits, else its smallest fields up to the
+ * limit. A long question then costs the record its text, never the
+ * conversation it belongs to; the text is never cut, because a retry is
+ * matched to its stored question by the exact words (server/chatTurn.js), and
+ * the assistant panel reads a missing one from that conversation.
+ */
+function keptMeta(meta) {
+    const whole = json(meta);
+    if (whole == null || whole.length <= META_MAX) return whole;
+    if (typeof meta !== 'object' || Array.isArray(meta)) return null;
+    const fields = Object.entries(meta)
+        .map(([key, value]) => [key, value, json(key).length + 1 + (json(value) ?? 'null').length + 1])
+        .sort((a, b) => a[2] - b[2]);
+    const kept = {};
+    let size = 2;
+    for (const [key, value, n] of fields) {
+        if (size + n > META_MAX) break;
+        kept[key] = value;
+        size += n;
+    }
+    return json(kept);
+}
 const parse = (s) => {
     if (s == null) return null;
     try { return JSON.parse(s); } catch { return null; }
 };
 
 // The rows the last process left running or queued are its interrupted tasks,
-// marked once, here, as the app starts. Read before the queue takes any task,
-// so nothing this process starts can be mistaken for one.
+// marked once, by `open()`, which the queue calls as the store is plugged in
+// (tasks.js setTaskStore) and so before it can save any task of its own.
+// Importing this module writes nothing.
 const freshlyInterrupted = new Set();
-try {
-    db.transaction(() => {
-        const left = db.prepare("SELECT id FROM ai_tasks WHERE status IN ('queued', 'running')").pluck().all();
-        for (const id of left) freshlyInterrupted.add(id);
-        db.prepare(`UPDATE ai_tasks SET status = 'interrupted', interrupted_at = ${NOW_ISO} WHERE status IN ('queued', 'running')`).run();
-        db.prepare(`DELETE FROM ai_tasks WHERE status = 'interrupted' AND interrupted_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${KEEP_DAYS} days')`).run();
-        db.prepare(`DELETE FROM ai_tasks WHERE status = 'interrupted' AND id NOT IN (
-            SELECT id FROM ai_tasks WHERE status = 'interrupted' ORDER BY interrupted_at DESC, created_at DESC LIMIT ${KEEP_MAX})`).run();
-    })();
-} catch (e) {
-    console.error('[Tasks] Could not read the tasks the last run left (non-fatal):', e.message);
+let opened = false;
+function sweepLeftovers() {
+    if (opened) return;
+    opened = true;
+    try {
+        db.transaction(() => {
+            const left = db.prepare("SELECT id FROM ai_tasks WHERE status IN ('queued', 'running')").pluck().all();
+            for (const id of left) freshlyInterrupted.add(id);
+            db.prepare(`UPDATE ai_tasks SET status = 'interrupted', interrupted_at = ${NOW_ISO} WHERE status IN ('queued', 'running')`).run();
+            db.prepare(`DELETE FROM ai_tasks WHERE status = 'interrupted' AND interrupted_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${KEEP_DAYS} days')`).run();
+            db.prepare(`DELETE FROM ai_tasks WHERE status = 'interrupted' AND id NOT IN (
+                SELECT id FROM ai_tasks WHERE status = 'interrupted' ORDER BY interrupted_at DESC, created_at DESC LIMIT ${KEEP_MAX})`).run();
+        })();
+    } catch (e) {
+        console.error('[Tasks] Could not read the tasks the last run left (non-fatal):', e.message);
+    }
 }
 
 const insertStmt = db.prepare(`
@@ -73,9 +103,10 @@ function originOf(row) {
 }
 
 export const taskStore = {
+    /** Marks what the last process left running as interrupted; once per process. */
+    open() { sweepLeftovers(); },
     /** A task as tasks.js holds it, written when it is created. */
     save(task) {
-        const meta = json(task.publicMeta);
         insertStmt.run({
             id: task.id,
             kind: String(task.kind),
@@ -87,7 +118,7 @@ export const taskStore = {
             projectName: task.projectName ?? null,
             projectColor: task.projectColor ?? null,
             origin: json(task.origin),
-            meta: meta && meta.length <= META_MAX ? meta : null,
+            meta: keptMeta(task.publicMeta),
             status: task.status === 'running' ? 'running' : 'queued',
             createdAt: task.createdAt,
             startedAt: task.startedAt ?? null,

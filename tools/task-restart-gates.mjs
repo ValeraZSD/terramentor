@@ -25,7 +25,11 @@
 //   3. asking the assistant turn again answers the question already on
 //      screen: one question row, one answer, not a second copy of the question;
 //   4. a dismissed record stays gone after another restart, and one not yet
-//      dismissed is still there.
+//      dismissed is still there;
+//   5. importing the store marks nothing; a question too long for the record
+//      leaves the record its conversation, and the question out whole;
+//   6. a record the store could not delete is not lost: a dismiss is refused
+//      and can be tried again, and a finished task's is deleted by the next write.
 //
 // `--server <dir>` runs the same steps against another copy of server/ (the
 // pre-change code, e.g. `git archive origin/main server | tar -x -C temp/head`),
@@ -59,6 +63,25 @@ if (argv[0] === '--child') {
     const server = createServer(createApp());
     server.listen(0, '127.0.0.1', () => console.log(`LISTENING ${server.address().port}`));
     await new Promise(() => { });
+}
+
+// ---- the store child: one process writing or reading the task store alone ------
+// `save` writes the given task as created; `peek` only imports the store and
+// prints every row's status; `read` is the next start, which opens the store
+// (marking what the last process left) and prints the stopped records.
+if (argv[0] === '--store-child') {
+    const cfg = JSON.parse(argv[1]);
+    Object.assign(process.env, cfg.env);
+    const { taskStore } = await import(`${cfg.serverDir}taskStore.js`);
+    if (cfg.action === 'save') taskStore.save(cfg.task);
+    else if (cfg.action === 'peek') {
+        const { default: db } = await import(`${cfg.serverDir}database.js`);
+        console.log(`STATUSES ${JSON.stringify(db.prepare('SELECT id, status FROM ai_tasks').all())}`);
+    } else {
+        taskStore.open?.();
+        console.log(`STORED ${JSON.stringify(taskStore.interrupted())}`);
+    }
+    process.exit(0);
 }
 
 const SERVER_DIR = argOf('--server')
@@ -120,6 +143,8 @@ function answer(st, user) {
 // call count, 1 for its first call. `onStall` hears each one it holds.
 let stallIf = () => false;
 let onStall = () => { };
+// Which stages the stub refuses at once (HTTP 401, never retried).
+let refuseIf = () => false;
 let calls = {};
 const held = new Set();
 const stub = createServer((req, res) => {
@@ -137,6 +162,10 @@ const stub = createServer((req, res) => {
         const user = msgs.filter(m => m.role === 'user').map(text).join('\n');
         const st = stage(system, user);
         calls[st] = (calls[st] || 0) + 1;
+        if (refuseIf(st)) {
+            res.writeHead(401, { 'content-type': 'application/json' });
+            return res.end(JSON.stringify({ error: { message: 'stub refuses this key' } }));
+        }
         if (stallIf(st, calls[st])) {
             held.add(res);
             res.on('close', () => held.delete(res));
@@ -188,6 +217,13 @@ async function startServer() {
         get: (path) => fetch(`${base}${path}`).then(r => r.json()),
         post: (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
         del: (path) => fetch(`${base}${path}`, { method: 'DELETE' }).then(r => r.json()),
+        /** One file through the real upload route; its attachment row. */
+        upload: async (name, text) => {
+            const form = new FormData();
+            form.append('files', new Blob([text], { type: 'text/plain' }), name);
+            const r = await fetch(`${base}/api/ai/attachments`, { method: 'POST', body: form });
+            return (await r.json().catch(() => null))?.attachments?.[0] ?? null;
+        },
         /** Killed outright, as a crash or a closed laptop ends it: no shutdown code runs. */
         kill: () => new Promise(r => {
             if (child.exitCode !== null) return r();
@@ -226,7 +262,10 @@ calls = {};
 stallIf = (st, n) => st === 'assistant' || (st === 'elements' && n >= 2);
 const holding = (want) => new Promise(r => { const seen = new Set(); onStall = (st) => { seen.add(st); if (want.every(w => seen.has(w))) r(); }; });
 const bothHeld = holding(['assistant', 'elements']);
-srv.post('/api/ai/assistant/stream', { message: QUESTION, context: {} }).then(r => r.text()).catch(() => null);
+// The question carries a file, so asking it again must keep that file.
+const notes = await srv.upload('wave-notes.txt', 'A wave is a disturbance that moves energy.');
+ok('the question\'s file uploads', Number.isInteger(notes?.id), JSON.stringify(notes));
+srv.post('/api/ai/assistant/stream', { message: QUESTION, context: {}, attachments: notes ? [notes.id] : [] }).then(r => r.text()).catch(() => null);
 srv.post('/api/ai/create-project', { name: COURSE, description: 'Waves, then light as a wave.', content_language: 'en' }).then(r => r.text()).catch(() => null);
 await Promise.race([bothHeld, new Promise(r => setTimeout(r, 60000))]);
 const before = await srv.get('/api/tasks');
@@ -271,9 +310,22 @@ ok(`the continued course has the control's tree, nothing written twice (${course
 // record does not say which (the only one there is).
 const convId = (await srv.get('/api/ai/conversations'))[0]?.id;
 ok('the turn\'s record names that conversation', turn?.meta?.conversationId === convId, JSON.stringify({ record: turn?.meta?.conversationId, convId }));
+const filesOn = (msgs) => msgs.find(m => m.role === 'user' && m.content === QUESTION)?.attachments?.length ?? 0;
+ok('the stopped question still has its file', filesOn(convId ? await srv.get(`/api/ai/conversations/${convId}/messages`) : []) === 1);
+// A retry the provider refuses before it writes anything leaves the
+// question as it was, its file with it: it is not this retry's to drop.
+refuseIf = (st) => st === 'assistant';
+const refused = convId ? await frames(await srv.post('/api/ai/assistant/stream', { message: QUESTION, conversationId: convId, context: {} })) : [];
+refuseIf = () => false;
+ok('a refused retry ends in an error', refused.some(f => f.error) && !refused.some(f => f.done), JSON.stringify(refused.slice(-1)));
+const afterRefusal = convId ? await srv.get(`/api/ai/conversations/${convId}/messages`) : [];
+ok('…and the question is still there, once', afterRefusal.filter(m => m.role === 'user' && m.content === QUESTION).length === 1,
+    JSON.stringify(afterRefusal.map(m => [m.role, m.content.slice(0, 30)])));
+ok('…with its file', filesOn(afterRefusal) === 1, JSON.stringify(afterRefusal.map(m => m.attachments)));
 const again = convId ? await frames(await srv.post('/api/ai/assistant/stream', { message: QUESTION, conversationId: convId, context: {} })) : [];
 ok('asking again is answered', again.some(f => f.done), JSON.stringify(again.find(f => f.error)));
 const rows = convId ? await srv.get(`/api/ai/conversations/${convId}/messages`) : [];
+ok('the answered question still has its file', filesOn(rows) === 1, JSON.stringify(rows.map(m => m.attachments)));
 const asked = rows.filter(m => m.role === 'user' && m.content === QUESTION).length;
 ok(`the question is in the conversation once, not twice (${asked})`, asked === 1, JSON.stringify(rows.map(m => [m.role, m.content.slice(0, 30)])));
 ok('…followed by its one answer', rows.length === 2 && rows[1]?.role === 'assistant', JSON.stringify(rows.map(m => m.role)));
@@ -291,6 +343,75 @@ ok('the record not dismissed is still there, still stopped', list.some(t => t.id
     JSON.stringify(list.map(t => [t.kind, t.status])));
 ok('and nothing that finished is listed as stopped', !list.some(t => t.failure?.interrupted && t.id !== course?.id), JSON.stringify(list.map(t => [t.kind, t.id])));
 await srv.kill();
+
+// ---- a question too long for the record -----------------------------------------
+// The record's meta has a size limit; past it, the record still names the
+// conversation, and the question is left out whole, never cut (a retry is
+// matched to the stored question by its exact words).
+console.log('\n=== a stopped question too long for the record ===');
+{
+    const storeDir = mkdtempSync(join(scratch, 'store-'));
+    const env = { DB_PATH: join(storeDir, 'store.db'), VAULT_ROOT: join(storeDir, 'vault'), DATA_DIR: storeDir };
+    const runStore = (action, task) => new Promise((done, reject) => {
+        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--store-child', JSON.stringify({ env, serverDir: SERVER_DIR, action, task })],
+            { stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = '';
+        child.stdout.on('data', d => { out += d; });
+        child.stderr.on('data', d => { out += d; });
+        child.on('exit', code => (code === 0 ? done(out) : reject(new Error(`store child exited ${code}: ${out.slice(-600)}`))));
+    });
+    const LONG = 'Why does a wave carry energy? '.repeat(800);
+    const now = new Date().toISOString();
+    await runStore('save', {
+        id: 'long-q', kind: 'today_chat', label: 'Why does a wave carry energy?', origin: { surface: 'assistant' },
+        publicMeta: { message: LONG, conversationId: 42, attachments: [], picked: true }, status: 'running', createdAt: now, startedAt: now,
+    });
+    // A process that only imports the store (a tool, a link test) is not a start:
+    // a task another process is running must stay running.
+    const peeked = JSON.parse(/^STATUSES (.*)$/m.exec(await runStore('peek'))?.[1] ?? '[]');
+    ok('importing the store marks nothing: the running task is still running', peeked.some(r => r.id === 'long-q' && r.status === 'running'), JSON.stringify(peeked));
+    const out = await runStore('read');
+    const rows = JSON.parse(/^STORED (.*)$/m.exec(out)?.[1] ?? '[]');
+    const meta = rows.find(r => r.id === 'long-q')?.meta;
+    ok(`the record keeps its conversation (${LONG.length} characters of question)`, meta?.conversationId === 42 && meta?.picked === true, JSON.stringify(meta));
+    ok('…and leaves the question out whole, never cut', meta != null && !('message' in meta), JSON.stringify(meta)?.slice(0, 200));
+}
+
+// ---- the store fails to delete a record ------------------------------------------
+// tasks.js against a store whose delete throws while `failing` is set.
+console.log('\n=== a record the store could not delete ===');
+{
+    const tasks = await import(`${SERVER_DIR}tasks.js`);
+    const rows = new Map();
+    let failing = false;
+    const stopped = { id: 'stopped-1', kind: 'today_chat', label: 'An old question', origin: { surface: 'assistant' }, meta: { conversationId: 1 }, createdAt: '2026-01-01T00:00:00.000Z', interruptedAt: '2026-01-01T00:01:00.000Z' };
+    rows.set(stopped.id, stopped);
+    tasks.setTaskStore({
+        save(task) { rows.set(task.id, task); },
+        started() { }, project() { }, origin() { },
+        drop(id) { if (failing) throw new Error('disk I/O error'); rows.delete(id); },
+        interrupted() { return [stopped]; },
+    });
+    const listed = () => tasks.listTasks().some(t => t.id === stopped.id);
+    ok('the stopped record is listed', listed());
+    failing = true;
+    const refused = tasks.dismissTask(stopped.id);
+    ok('a dismiss the store could not write is refused', refused?.ok === false && !!refused?.messageKey, JSON.stringify(refused));
+    ok('…and the record stays listed, so it can be dismissed again', listed());
+    failing = false;
+    ok('dismissed again, it goes', tasks.dismissTask(stopped.id)?.ok === true && !listed() && !rows.has(stopped.id), JSON.stringify([...rows.keys()]));
+
+    const run = (label) => tasks.createTask({ kind: 'today_chat', label, origin: { surface: 'assistant' }, run: async () => ({ text: 'ok' }) }).task;
+    const settled = async (t) => { for (let i = 0; i < 100 && t.status !== 'done'; i++) await new Promise(r => setTimeout(r, 20)); return t.status; };
+    failing = true;
+    const first = run('First');
+    await settled(first);
+    ok('a task that finished while the delete failed is still on disk for now', rows.has(first.id));
+    failing = false;
+    const second = run('Second');
+    await settled(second);
+    ok('the next write to the store deletes it: it never comes back as stopped', !rows.has(first.id) && !rows.has(second.id), JSON.stringify([...rows.keys()]));
+}
 
 await new Promise(r => stub.close(r));
 try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* a held file; the OS temp sweep gets it */ }

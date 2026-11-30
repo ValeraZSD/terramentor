@@ -89,11 +89,22 @@ function setRunScope(fn) {
  * its record on disk, never the task.
  */
 let taskStore = null;
+/**
+ * Settled tasks whose record the store failed to delete. Left on disk, each
+ * would come back after a restart as a task the app stopped under, so every
+ * later write to the store tries them again first.
+ */
+const undropped = new Set();
 
+/** False when the store threw; true when it wrote, or nothing is kept. */
 function keeping(task, fn) {
-    if (!taskStore || !task.kept) return;
-    try { fn(taskStore); } catch (e) {
+    if (!taskStore || !task.kept) return true;
+    for (const id of undropped) {
+        try { taskStore.drop(id); undropped.delete(id); } catch { break; }
+    }
+    try { fn(taskStore); return true; } catch (e) {
         console.error(`[Tasks] Could not keep a ${task.kind} task on disk (non-fatal): ${e.message}`);
+        return false;
     }
 }
 
@@ -118,7 +129,10 @@ function setTaskStore(store) {
     taskStore = store && typeof store === 'object' ? store : null;
     if (!taskStore) return;
     let rows = [];
-    try { rows = taskStore.interrupted() || []; } catch (e) {
+    try {
+        taskStore.open?.();
+        rows = taskStore.interrupted() || [];
+    } catch (e) {
         console.error('[Tasks] Could not list the tasks the last run left (non-fatal):', e.message);
     }
     for (const row of rows) {
@@ -570,7 +584,7 @@ function settle(task, status, terminalEvent) {
     task.progress.etaMs = null;
     task.terminalEvent = terminalEvent;
     // Settled in this process: nothing for the next start to report.
-    keeping(task, s => s.drop(task.id));
+    if (!keeping(task, s => s.drop(task.id))) undropped.add(task.id);
     emit(task, terminalEvent);
     task.subscribers.clear();
     scheduleCleanup(task);
@@ -898,9 +912,11 @@ function dismissTask(id) {
     const task = tasksById.get(id);
     if (!task) return { ok: true }; // already gone — dismissing is idempotent
     if (isActive(task)) return { ok: false, ...keyed('Task is still active — cancel it first') };
+    // A stopped task's record lives on disk until this; one the store could
+    // not delete stays listed, so the dismiss can be tried again rather than
+    // the record coming back after a restart.
+    if (!keeping(task, s => s.drop(id))) return { ok: false, storeFailed: true, ...keyed('Could not dismiss this task. Try again.') };
     if (task.cleanupTimer) clearTimeout(task.cleanupTimer);
-    // A stopped task's record lives on disk until this.
-    keeping(task, s => s.drop(id));
     tasksById.delete(id);
     scheduleNotify();
     return { ok: true };
