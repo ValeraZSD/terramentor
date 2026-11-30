@@ -2574,7 +2574,9 @@ db.exec(`
 // (server/taskStore.js; the queue itself lives in memory, server/tasks.js). A
 // row still `queued` or `running` when the app starts belongs to a process
 // that ended under it, and becomes `interrupted` until the learner dismisses
-// it. Local bookkeeping: never synced, exported or backed up as content.
+// it. Local bookkeeping: server/syncTables.js lists it under `device`, a class
+// isSyncedTable() refuses, so no sync sends its rows, and no export reads it
+// (only taskStore.js does); a copy of the whole file holds it like any table.
 // `meta` is the task's public meta (what a screen reads to try it again),
 // `origin` its closed-vocabulary origin, both JSON.
 db.exec(`
