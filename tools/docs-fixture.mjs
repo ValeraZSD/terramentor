@@ -12,8 +12,9 @@
  *                   schedule routes. It ends by checking the course reads On
  *                   track, so every run shows the same screens.
  *
- * Everything is relative to today: the course started 18 days ago, five topics
- * were finished on earlier days, and the rest is planned from today.
+ * Everything is relative to this week's Monday: the course started two weeks
+ * before it, five topics were finished in those two weeks, and the rest is
+ * planned from today.
  *
  * Nothing here may import a server module at the top: this file is also
  * imported by the parent process, which must never open a library.
@@ -44,13 +45,18 @@ const CHAPTERS = [
     ]],
 ];
 
-/** Finished topics and how many days ago. */
+/**
+ * Finished topics and how many days before this week's Monday. Counted from
+ * Monday, not today, and all before it, so every weekday shows the same
+ * screens: the past weeks hold the same work, nothing is finished today, so
+ * pace and today's plan read the same, and the plan's week line counts none.
+ */
 const DONE = {
-    'Constellations and star maps': 12,
-    'Eclipses of the Sun and Moon': 9,
-    'Seasons and the tilt of the Earth': 6,
-    'The electromagnetic spectrum': 4,
-    'Refracting and reflecting telescopes': 2,
+    'Constellations and star maps': 9,
+    'Eclipses of the Sun and Moon': 6,
+    'Seasons and the tilt of the Earth': 5,
+    'The electromagnetic spectrum': 3,
+    'Refracting and reflecting telescopes': 1,
 };
 
 const STUDY = 'Spectra and what they reveal';
@@ -184,7 +190,11 @@ export async function startFixture() {
     };
 }
 
-const day = (offset) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const DAY_MS = 86_400_000;
+/** This week's Monday, 00:00 UTC (the check's browser runs in UTC). */
+const MONDAY = (() => { const d = new Date(); d.setUTCHours(0, 0, 0, 0); return d.getTime() - ((d.getUTCDay() + 6) % 7) * DAY_MS; })();
+/** A date `offset` days from this week's Monday. */
+const day = (offset) => new Date(MONDAY + offset * DAY_MS).toISOString().slice(0, 10);
 
 /** In the parent, once the server answers. Returns the ids the states need. */
 export async function prepare({ api, dbPath }) {
@@ -214,7 +224,7 @@ export async function prepare({ api, dbPath }) {
         db.close();
     }
 
-    const planned = await api.post(`/api/projects/${project}/schedule`, { startDate: day(-18), deadline: day(42), studyDays: [1, 2, 3, 4, 5, 6, 7] });
+    const planned = await api.post(`/api/projects/${project}/schedule`, { startDate: day(-14), deadline: day(42), studyDays: [1, 2, 3, 4, 5, 6, 7] });
     if (planned.status !== 200) throw new Error(`fixture: schedule ${planned.status} ${JSON.stringify(planned.json)}`);
     // Each finished topic was planned for the day it was finished; the rest is planned from today.
     const write = new Database(dbPath);
@@ -229,6 +239,7 @@ export async function prepare({ api, dbPath }) {
     if (replanned.status !== 200) throw new Error(`fixture: recalibrate ${replanned.status} ${JSON.stringify(replanned.json)}`);
     const pace = (await api.get(`/api/projects/${project}/pace`)).json;
     if (pace?.paceStatus !== 'on_track') throw new Error(`fixture: the course reads ${JSON.stringify(pace)}, not on track`);
+    if (pace.weekSoFar?.count !== 0) throw new Error(`fixture: this week reads ${JSON.stringify(pace.weekSoFar)}, not empty`);
 
     // The atlas draws only topics with a vector: wait for the import's sweep.
     const reader = new Database(dbPath, { readonly: true });
