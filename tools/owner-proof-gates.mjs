@@ -30,20 +30,30 @@
 //   5. The cookie: a forged or month-old one is refused, a day-old one renewed.
 //   6. Another account cannot set the first password, and relayed or LAN-addressed
 //      requests stay "another device" with or without the cookie.
+//   6b. Tailscale serve: another account typing serve's headers is refused,
+//      for the owner's phone or for this computer's own tailnet address; the
+//      daemon's own relay from the owner's phone still gets in, once looked up
+//      per connection; a relay of this computer itself, or a connection whose
+//      opener cannot be read, needs the owner proof like any local request.
+//   6c. Reading who opened a loopback connection from netstat (Windows: rows
+//      it printed, and the shape of two clients on one port) and /proc/net/tcp
+//      (Linux); each table read by one program at a time.
 //   7. Outside the desktop launcher (npm run dev, standalone) nothing changes.
 //   8. The MCP server on stdio reads the key and proves itself; with no key it
 //      is refused and says what to set, and makes none. Its HTTP listener,
-//      which any account can call, sends no proof.
+//      which any account can call, sends no proof. The children run on this
+//      file's pinned instant too (a preload), never the wall clock.
 //   9. The window's owner sets the first password without a code, and from
 //      then on the password decides, not the window's cookie.
 
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { Agent, request } from 'node:http';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const scratch = mkdtempSync(join(tmpdir(), 'owner-proof-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -63,6 +73,23 @@ writeFileSync(hooks, "export default { authenticate: (req) => (req.headers['x-pe
 const { loadExtension } = await import(B + 'extension.js');
 await loadExtension(hooks);
 
+// Tailscale (section 6b): a stand-in for its CLI, so this file never reaches the
+// machine's real Tailscale, and for the lookup of which program opened a
+// loopback connection. The connections this file opens as "the Tailscale
+// daemon" are listed by their client address and port; every other one is
+// another account. Section 6d runs the real lookup.
+const devices = await import(B + 'devices.js');
+devices.setTailscaleRunnerForTest(async () => null);
+const daemonEnds = new Set();
+let ownerLookups = 0;
+let ownerLookupFails = false;
+const lookedUpPorts = [];
+devices.setConnectionOwnerForTest(async ({ remoteAddress, remotePort }) => {
+    ownerLookups++;
+    lookedUpPorts.push(remotePort);
+    return ownerLookupFails ? null : daemonEnds.has(`${remoteAddress}|${remotePort}`);
+});
+
 let pass = 0, fail = 0;
 const ok = (label, cond, extra = '') => {
     if (cond) { pass++; console.log(`  ok    ${label}`); }
@@ -73,7 +100,6 @@ if (!DB_PATH.startsWith(scratch)) { console.error(`refusing: the library is ${DB
 
 // A gate never reads the wall clock: proofs and cookies expire against Date.now.
 const T0 = Date.parse('2026-11-27T12:00:00Z');
-const WALL_CLOCK = Date.now;
 let clockAt = T0;
 Date.now = () => clockAt;
 const seconds = () => Math.floor(clockAt / 1000);
@@ -99,12 +125,16 @@ function cookieValue({ key = KEY, at = seconds(), nonce = crypto.randomBytes(16)
 }
 const COOKIE = `sp_own_${port}`;
 
-function call(path, { method = 'GET', cookie, host, headers: extra = {}, body } = {}) {
+/**
+ * One request. `agent`: an http.Agent, or false for a connection of its own.
+ * `daemon: true` lists the connection as one the Tailscale daemon opened.
+ */
+function call(path, { method = 'GET', cookie, host, headers: extra = {}, body, agent, daemon = false } = {}) {
     const headers = { Host: host || `127.0.0.1:${port}`, ...extra };
     if (cookie) headers.Cookie = cookie;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     return new Promise((resolve, reject) => {
-        const req = request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
+        const req = request({ host: '127.0.0.1', port, path, method, headers, ...(agent !== undefined ? { agent } : {}) }, (res) => {
             let text = '';
             res.setEncoding('utf8');
             res.on('data', c => { text += c; });
@@ -115,6 +145,11 @@ function call(path, { method = 'GET', cookie, host, headers: extra = {}, body } 
             });
         });
         req.on('error', reject);
+        // The client side's 'connect' comes before the server reads a byte.
+        if (daemon) {
+            const mark = (s) => daemonEnds.add(`${s.localAddress}|${s.localPort}`);
+            req.on('socket', (s) => { if (s.localPort) mark(s); else s.once('connect', () => mark(s)); });
+        }
         if (body !== undefined) req.write(JSON.stringify(body));
         req.end();
     });
@@ -248,6 +283,228 @@ console.log('\n--- 6. what stays another device ---');
     ok('another account cannot end the connected devices', out.status === 401);
 }
 
+console.log('\n--- 6b. Tailscale serve: the real relay, and another account typing its headers ---');
+{
+    const OWNER = 'owner@example.com';
+    const PC = 'desk.tail1234.ts.net';
+    const SELF_IP = '100.100.7.7';      // this computer on the tailnet
+    const PHONE_IP = '100.101.2.3';     // the owner's phone
+    devices.setTailscaleOwnerForTest(OWNER, PC, [SELF_IP, 'fd7a:115c:a1e0::7']);
+    devices.setTailscalePeersForTest({ [PHONE_IP]: OWNER, [SELF_IP]: OWNER });
+    devices.setTailscaleTrust(true);
+    // What `tailscale serve` sends (measured from tailscale 1.104.7 on Windows,
+    // a browser on this computer opening its own tailnet name).
+    const viaServe = (from, opts = {}) => call('/api/projects', {
+        host: PC,
+        headers: { 'Tailscale-User-Login': OWNER, 'X-Forwarded-For': from, 'X-Forwarded-Host': PC, 'X-Forwarded-Proto': 'https' },
+        agent: false,
+        ...opts,
+    });
+
+    const forged = await viaServe(PHONE_IP);
+    ok('another account typing serve\'s headers for the owner\'s phone: refused', forged.status === 401, `status ${forged.status}`);
+    const forgedSelf = await viaServe(SELF_IP);
+    ok('…or for this computer\'s own tailnet address: refused', forgedSelf.status === 401, `status ${forgedSelf.status}`);
+    const real = await viaServe(PHONE_IP, { daemon: true });
+    ok('the daemon\'s own relay from the owner\'s phone still gets in', real.status === 200, `status ${real.status}`);
+    const realSelf = await viaServe(SELF_IP, { daemon: true });
+    ok('the daemon relaying a browser on THIS computer needs the owner proof like any local request', realSelf.status === 401, `status ${realSelf.status}`);
+    ownerLookupFails = true;
+    const unknown = await viaServe(PHONE_IP, { daemon: true });
+    ok('a connection whose opener cannot be read: refused', unknown.status === 401, `status ${unknown.status}`);
+    ownerLookupFails = false;
+
+    const kept = new Agent({ keepAlive: true, maxSockets: 1 });
+    ownerLookups = 0;
+    const one = await viaServe(PHONE_IP, { daemon: true, agent: kept });
+    const two = await viaServe(PHONE_IP, { daemon: true, agent: kept });
+    kept.destroy();
+    ok('two requests on one kept-alive connection look its opener up once', one.status === 200 && two.status === 200 && ownerLookups === 1,
+        `status ${one.status}/${two.status}, lookups ${ownerLookups}`);
+
+    // A lookup that could not be read is not remembered: the same connection
+    // is asked again on its next request.
+    const retry = new Agent({ keepAlive: true, maxSockets: 1 });
+    ownerLookups = 0;
+    lookedUpPorts.length = 0;
+    ownerLookupFails = true;
+    const failed = await viaServe(PHONE_IP, { daemon: true, agent: retry });
+    ownerLookupFails = false;
+    const again = await viaServe(PHONE_IP, { daemon: true, agent: retry });
+    retry.destroy();
+    ok('a kept-alive connection whose first lookup failed is looked up again on its next request',
+        failed.status === 401 && again.status === 200 && ownerLookups === 2 && lookedUpPorts[0] === lookedUpPorts[1],
+        `status ${failed.status}/${again.status}, lookups ${ownerLookups}, ports ${lookedUpPorts.join('/')}`);
+
+    devices.setTailscaleTrust(false);
+    devices.setTailscalePeersForTest(null);
+    devices.setTailscaleOwnerForTest(null);
+}
+
+console.log('\n--- 6c. reading who opened a loopback connection ---');
+{
+    // `netstat -ano -p TCP` on Windows 10: rows 2-5 while `tailscale serve`
+    // relayed one request to a listener on 38791 (PID 25952) and a plain curl
+    // sent another; each connection is listed once from each end. Rows 6-9 are
+    // the shape netstat printed for two clients on one port, one from
+    // 127.0.0.1 and one from 127.0.0.2 (owners changed here so the two can be
+    // told apart): another account can open the second beside the daemon's.
+    const NETSTAT = [
+        '',
+        'Active Connections',
+        '',
+        '  Proto  Local Address          Foreign Address        State           PID',
+        '  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1180',
+        '  TCP    127.0.0.1:38791        127.0.0.1:53044        ESTABLISHED     25952',
+        '  TCP    127.0.0.1:53044        127.0.0.1:38791        ESTABLISHED     9688',
+        '  TCP    127.0.0.1:38791        127.0.0.1:53045        ESTABLISHED     25952',
+        '  TCP    127.0.0.1:53045        127.0.0.1:38791        ESTABLISHED     10700',
+        '  TCP    127.0.0.1:57061        127.0.0.1:57062        ESTABLISHED     46892',
+        '  TCP    127.0.0.1:57061        127.0.0.2:57062        ESTABLISHED     46892',
+        '  TCP    127.0.0.1:57062        127.0.0.1:57061        ESTABLISHED     9688',
+        '  TCP    127.0.0.2:57062        127.0.0.1:57061        ESTABLISHED     7777',
+        '  TCP    127.0.0.1:57070        127.0.0.1:57061        TIME_WAIT       0',
+        '  TCP    [::1]:57063            [::1]:57061            ESTABLISHED     9688',
+        '',
+    ].join('\r\n');
+    const end = (address, port) => ({ address, port });
+    const pidOf = (client, server) => devices.pidOfConnection(NETSTAT, { client, server });
+    const L = '127.0.0.1';
+    ok('Windows: the program at the client end of the relayed connection (the daemon\'s child), not the server\'s end',
+        pidOf(end(L, 53044), end(L, 38791)) === 9688, String(pidOf(end(L, 53044), end(L, 38791))));
+    ok('…and of the plain one', pidOf(end(L, 53045), end(L, 38791)) === 10700);
+    ok('…a client on the daemon\'s port from 127.0.0.2 is its own program, not the daemon',
+        pidOf(end('127.0.0.2', 57062), end(L, 57061)) === 7777, String(pidOf(end('127.0.0.2', 57062), end(L, 57061))));
+    ok('…while the daemon\'s own row still reads as the daemon', pidOf(end(L, 57062), end(L, 57061)) === 9688);
+    ok('…a connection waiting out TIME_WAIT has no owner', pidOf(end(L, 57070), end(L, 57061)) === null);
+    ok('…::1 is read from its bracketed form', pidOf(end('::1', 57063), end('::1', 57061)) === 9688);
+    ok('…and nothing for a connection it does not list', pidOf(end(L, 60000), end(L, 38791)) === null);
+
+    // /proc/net/tcp as the kernel prints it (proc_net_tcp.rst): addresses in
+    // hex, each 32-bit word in host order, the port after the colon, the state
+    // (01 = ESTABLISHED, 06 = TIME_WAIT) fourth and the uid eighth.
+    // 0xCEB4 = 52916, 0x9787 = 38791; 0100007F = 127.0.0.1, 0200007F = 127.0.0.2.
+    const PROC = [
+        '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
+        '   0: 0100007F:9787 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 41001 1 0000000000000000 100 0 0 10 0',
+        '   1: 0100007F:CEB4 0100007F:9787 01 00000000:00000000 00:00000000 00000000     0        0 41002 1 0000000000000000 20 4 30 10 -1',
+        '   2: 0100007F:9787 0100007F:CEB4 01 00000000:00000000 00:00000000 00000000  1000        0 41003 1 0000000000000000 20 4 30 10 -1',
+        '   3: 0100007F:CEB5 0100007F:9787 01 00000000:00000000 00:00000000 00000000  1001        0 41004 1 0000000000000000 20 4 30 10 -1',
+        '   4: 0200007F:CEB4 0100007F:9787 01 00000000:00000000 00:00000000 00000000  1001        0 41005 1 0000000000000000 20 4 30 10 -1',
+        '   5: 0100007F:CEB8 0100007F:9787 06 00000000:00000000 03:00001770 00000000     0        0 0 3 0000000000000000',
+    ].join('\n');
+    const PROC6 = [
+        '  sl  local_address                         remote address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
+        '   0: 00000000000000000000000001000000:CEB7 00000000000000000000000001000000:9787 01 00000000:00000000 00:00000000 00000000     0        0 41006 1 0000000000000000 20 4 30 10 -1',
+        '   1: 0000000000000000FFFF00000100007F:CEB9 0000000000000000FFFF00000100007F:9787 01 00000000:00000000 00:00000000 00000000     0        0 41007 1 0000000000000000 20 4 30 10 -1',
+    ].join('\n');
+    const uidOf = (text, client, server) => devices.uidOfConnection(text, { client, server });
+    ok('Linux: the owner of the client end of the connection (root), not the server\'s end (1000)',
+        uidOf(PROC, end(L, 52916), end(L, 38791)) === 0, String(uidOf(PROC, end(L, 52916), end(L, 38791))));
+    ok('…another account\'s connection', uidOf(PROC, end(L, 52917), end(L, 38791)) === 1001);
+    ok('…the same port from 127.0.0.2 is that account\'s, not root\'s', uidOf(PROC, end('127.0.0.2', 52916), end(L, 38791)) === 1001);
+    ok('…a TIME_WAIT row (always root\'s) is no answer', uidOf(PROC, end(L, 52920), end(L, 38791)) === null);
+    ok('…::1 from /proc/net/tcp6', uidOf(PROC6, end('::1', 52919), end('::1', 38791)) === 0);
+    ok('…and an IPv4-mapped address from it', uidOf(PROC6, end('::ffff:127.0.0.1', 52921), end('::ffff:127.0.0.1', 38791)) === 0);
+
+    // What the service query printed on Windows 10 (the service is 6956, its
+    // child 9688), plus a process whose recorded parent id is the service's but
+    // which started before it: an orphan whose parent's id was given again.
+    const SERVICE = 'S 6956 134404933600676440\r\nC 9688 134404933608645630\r\nC 4321 134404933500000000\r\n';
+    ok('Windows: the service\'s process is the daemon', devices.serviceOwnsPid(SERVICE, 6956) === true);
+    ok('…and so is the child it started', devices.serviceOwnsPid(SERVICE, 9688) === true);
+    ok('…but not one that started before the service did', devices.serviceOwnsPid(SERVICE, 4321) === false);
+    ok('…nor any other process', devices.serviceOwnsPid(SERVICE, 1234) === false);
+    ok('…and with no Tailscale service there is no answer', devices.serviceOwnsPid('', 9688) === null);
+    // The child's id may have been given again between the connection table
+    // read and the service query: a child created after the read is not the
+    // process that held the connection.
+    ok('a child created after the connection table was read does not count', devices.serviceOwnsPid(SERVICE, 9688, { seenBy: 134404933608645629n }) === false);
+    ok('…one created before it does', devices.serviceOwnsPid(SERVICE, 9688, { seenBy: 134404933608645630n }) === true);
+    ok('…and the service\'s own process counts whenever it started', devices.serviceOwnsPid(SERVICE, 6956, { seenBy: 1n }) === true);
+    const realNow = Date.now;
+    let epoch, later;
+    try { Date.now = () => 0; epoch = devices.fileTimeNow(); Date.now = () => 1; later = devices.fileTimeNow(); } finally { Date.now = realNow; }
+    // 1 Jan 1970 is 116444736000000000 in a file time (ToFileTimeUtc), and a millisecond is 10,000 ticks.
+    ok('now as a file time is on the clock the service query prints', epoch === 116444736000000000n && later - epoch === 10000n, `${epoch} ${later}`);
+
+    // Each table is read by one program at a time. A caller that arrives while
+    // a read runs is answered by the next read, shared by every such caller,
+    // never by the one that started before it asked.
+    let reads = 0;
+    const pending = [];
+    const run = devices.sharedRun(() => { reads++; return new Promise(r => pending.push(r)); });
+    const now = () => process.hrtime.bigint();
+    const tick = () => new Promise(r => setImmediate(r));
+    const first = run(now());
+    await tick();
+    const during = [run(now()), run(now()), run(now())];
+    ok('tables: one read at a time however many connections ask', reads === 1, `reads ${reads}`);
+    pending[0]('first');
+    const firstAnswer = await first;
+    await tick();
+    ok('…the connections that asked during it share one read started after it', reads === 2, `reads ${reads}`);
+    for (const answer of pending.slice(1)) answer('second');
+    const duringAnswers = await Promise.all(during);
+    ok('…the first connection gets its own read, the others the next',
+        firstAnswer === 'first' && duringAnswers.every(a => a === 'second'), JSON.stringify([firstAnswer, ...duringAnswers]));
+    const readsBefore = reads;
+    const after = run(now());
+    ok('…a connection that asks after both ended starts a fresh read', reads === readsBefore + 1, `reads ${reads}`);
+    for (const answer of pending) answer(null);
+    await after;
+    ok('…and a read that fails answers no table', await devices.sharedRun(() => Promise.reject(new Error('netstat failed')))(now()) === null);
+}
+
+console.log('\n--- 6d. the real lookup on a real connection ---');
+{
+    // Another program holds a connection from 127.0.0.1; this one opens one
+    // from 127.0.0.2 on the same client port, as another account could beside
+    // the daemon's. Each must read as its own program.
+    const accepted = [];
+    const listener = net.createServer((s) => accepted.push(s));
+    await new Promise(r => listener.listen(0, '127.0.0.1', r));
+    const sport = listener.address().port;
+    const holder = spawn(process.execPath, ['-e', `const s = require('net').connect(${sport}, '127.0.0.1', () => console.log('port ' + s.localPort)); setTimeout(() => {}, 60000);`],
+        { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    const heldPort = await new Promise((resolve) => {
+        let out = '';
+        const timer = setTimeout(() => resolve(null), 15_000);
+        holder.stdout.on('data', (d) => { out += d; const m = /port (\d+)/.exec(out); if (m) { clearTimeout(timer); resolve(Number(m[1])); } });
+    });
+    const twoWays = process.platform === 'win32' || process.platform === 'linux';
+    const beside = heldPort && twoWays ? await new Promise((resolve) => {
+        const c = net.connect({ host: '127.0.0.1', port: sport, localAddress: '127.0.0.2', localPort: heldPort }, () => resolve(c));
+        c.on('error', () => resolve(null));
+    }) : null;
+    for (let i = 0; i < 200 && accepted.length < (beside ? 2 : 1); i++) await new Promise(r => setTimeout(r, 10));
+    const mine = accepted.find(s => s.remoteAddress === '127.0.0.2');
+    const ends = (address) => ({ client: { address, port: heldPort }, server: { address: '127.0.0.1', port: sport } });
+    if (process.platform === 'win32') {
+        ok('a second client opened from 127.0.0.2 on the held port', !!mine, `held port ${heldPort}`);
+        const table = execFileSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'NETSTAT.EXE'), ['-ano', '-p', 'TCP'], { encoding: 'latin1', windowsHide: true });
+        ok('netstat: the 127.0.0.1 client is the other program', devices.pidOfConnection(table, ends('127.0.0.1')) === holder.pid, String(devices.pidOfConnection(table, ends('127.0.0.1'))));
+        ok('…and the 127.0.0.2 one on the same port is this one', devices.pidOfConnection(table, ends('127.0.0.2')) === process.pid, String(devices.pidOfConnection(table, ends('127.0.0.2'))));
+    } else if (process.platform === 'linux') {
+        ok('a second client opened from 127.0.0.2 on the held port', !!mine, `held port ${heldPort}`);
+        const proc = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } }; // no tcp6 with IPv6 off
+        const table = `${proc('/proc/net/tcp')}\n${proc('/proc/net/tcp6')}`;
+        ok('/proc/net/tcp: each client on the held port is one row of this account\'s',
+            devices.uidOfConnection(table, ends('127.0.0.1')) === process.getuid() && devices.uidOfConnection(table, ends('127.0.0.2')) === process.getuid());
+    }
+    const probe = mine || accepted[0];
+    const verdict = probe ? await devices.connectionOwnerForTest(probe) : 'no connection';
+    // Run as root on Linux this program is what the daemon would be, so there
+    // the lookup must say so; any other account must not pass.
+    const expected = process.platform === 'linux' ? process.getuid() === 0 : process.platform === 'win32' ? [false, null] : null;
+    ok('the real lookup does not take this program for the Tailscale daemon',
+        Array.isArray(expected) ? expected.includes(verdict) : verdict === expected, String(verdict));
+    beside?.destroy();
+    holder.kill();
+    for (const s of accepted) s.destroy();
+    listener.close();
+}
+
 console.log('\n--- 7. outside the desktop launcher ---');
 {
     delete process.env.TERRAMENTOR_DESKTOP;
@@ -260,10 +517,12 @@ console.log('\n--- 7. outside the desktop launcher ---');
 
 console.log('\n--- 8. the MCP server a harness starts ---');
 {
-    // The child process signs with the real clock, so the server reads it too
-    // for this part; nothing below depends on what time it is, only on the two
-    // clocks agreeing.
-    Date.now = WALL_CLOCK;
+    // The child signs its proofs with its own clock: a preload pins it to this
+    // file's instant, so the server and the child agree without either reading
+    // the wall clock. Timers (the RPC timeouts) do not read Date.now.
+    const pinClock = join(scratch, 'pin-clock.mjs');
+    writeFileSync(pinClock, 'const at = Number(process.env.OWNER_PROOF_GATES_NOW);\nDate.now = () => at;\n');
+    const PRELOAD = ['--import', pathToFileURL(pinClock).href];
     const PROJECT = 'Owner proof course';
     db.prepare("INSERT INTO projects (name, color) VALUES (?, '#0369a1')").run(PROJECT);
     const ENTRY = fileURLToPath(new URL('../mcp/index.js', import.meta.url));
@@ -271,11 +530,11 @@ console.log('\n--- 8. the MCP server a harness starts ---');
     const childEnv = (extra) => {
         const env = { ...process.env };
         for (const k of Object.keys(env)) if (k.startsWith('TERRAMENTOR_') || k === 'DATA_DIR' || k === 'DB_PATH' || k === 'VAULT_ROOT') delete env[k];
-        return { ...env, ...extra };
+        return { ...env, OWNER_PROOF_GATES_NOW: String(clockAt), ...extra };
     };
     /** One tools/call over stdio, the way a harness starts the server. */
     async function overStdio(env) {
-        const child = spawn(process.execPath, [ENTRY], { env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+        const child = spawn(process.execPath, [...PRELOAD, ENTRY], { env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
         let buf = '';
         const answers = new Map();
         child.stdout.setEncoding('utf8');
@@ -308,7 +567,7 @@ console.log('\n--- 8. the MCP server a harness starts ---');
     rmSync(elsewhere, { recursive: true, force: true });
 
     // The HTTP listener answers any process on this computer: it must not vouch for them.
-    const h = spawn(process.execPath, [ENTRY, '--http', '--port', '0'], { env: childEnv({ TERRAMENTOR_URL: appUrl, DATA_DIR: scratch }), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const h = spawn(process.execPath, [...PRELOAD, ENTRY, '--http', '--port', '0'], { env: childEnv({ TERRAMENTOR_URL: appUrl, DATA_DIR: scratch }), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const mcpPort = await new Promise((resolve) => {
         let out = '';
         const timer = setTimeout(() => resolve(null), 20_000);
@@ -331,7 +590,6 @@ console.log('\n--- 8. the MCP server a harness starts ---');
         ok('the HTTP listener, though it could read the key, sends no proof: refused', !t.includes(PROJECT) && /cannot vouch/.test(t), t.slice(0, 200));
     } else ok('the HTTP listener started', false);
     h.kill();
-    Date.now = () => clockAt;
 }
 
 console.log('\n--- 9. the owner sets the first password (last: it ends the no-password rules above) ---');

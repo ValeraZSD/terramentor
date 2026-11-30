@@ -2504,6 +2504,12 @@ addColumnIfMissing('projects', 'look_back_skipped_at', 'TEXT DEFAULT NULL');
 // later visit (routes/documents.js). NULL on older rows: they show the English.
 addColumnIfMissing('documents', 'error_key', 'TEXT DEFAULT NULL');
 addColumnIfMissing('documents', 'error_params', 'TEXT DEFAULT NULL');
+// A review's FSRS-7 fast trace beside its slow one. The fast trace can stand far
+// above any slow stability the card ever had, so an undo that restores it is
+// checked against the trace it held before that review (server/scheduleBounds.js).
+// NULL on rows from before, and on imported history.
+addColumnIfMissing('review_log', 'stability_fast_before', 'REAL DEFAULT NULL');
+addColumnIfMissing('review_log', 'stability_fast_after', 'REAL DEFAULT NULL');
 // A topic's misses and right answers in time order, read per topic by the slip
 // rule (fading.js SLIPPED_TOPIC) on every recall round and by recallOrder's
 // "right since"; surface last, since the "right since" reads name none.
@@ -2562,6 +2568,35 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (${NOW_ISO})
   );
   CREATE INDEX IF NOT EXISTS idx_schedule_events_card ON schedule_events(card_id, id);
+`);
+
+// The AI tasks a person started, kept while they are queued or running
+// (server/taskStore.js; the queue itself lives in memory, server/tasks.js). A
+// row still `queued` or `running` when the app starts belongs to a process
+// that ended under it, and becomes `interrupted` until the learner dismisses
+// it. Local bookkeeping: server/syncTables.js lists it under `device`, a class
+// isSyncedTable() refuses, so no sync sends its rows, and no export reads it
+// (only taskStore.js does); a copy of the whole file holds it like any table.
+// `meta` is the task's public meta (what a screen reads to try it again),
+// `origin` its closed-vocabulary origin, both JSON.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_tasks (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    label TEXT,
+    label_key TEXT,
+    label_params TEXT,
+    project_id INTEGER,
+    node_id INTEGER,
+    project_name TEXT,
+    project_color TEXT,
+    origin TEXT,
+    meta TEXT,
+    status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'interrupted')),
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    interrupted_at TEXT
+  );
 `);
 
 // A portable uuid on every synced table (server/syncTables.js), after the

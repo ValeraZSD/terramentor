@@ -33,7 +33,8 @@ import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction,
 import AiModelBadge from './AiModelBadge';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
-import { isAIUsable } from '../utils/aiStatus';
+import { isAIUsable, isAINotConnected } from '../utils/aiStatus';
+import ConnectAIActions from './ConnectAIActions';
 import CopyButton from './CopyButton';
 import ChatTurnError from './ChatTurnError';
 import ReasoningPanel from './ReasoningPanel';
@@ -59,6 +60,7 @@ import { serverText, storedError } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { speechAvailable } from '../utils/readAloud';
+import { questionHash } from '../utils/questionHash';
 import OwnLine from './ui/OwnLine';
 
 interface Props {
@@ -547,11 +549,28 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const dragDepth = useRef(0);
     // The last turn that failed to send, shown inline above the composer with a
     // retry. Cleared on the next send, on retry, or when dismissed. `keptIn`
-    // says where the question went — the composer, or the transcript as its own
-    // bubble (a task that settled while unwatched) — and the card says the same.
+    // says where the question went: the composer, or the transcript as its own
+    // bubble (a task that settled while unwatched). The card does not say it;
+    // the learner sees it there.
     // `picked`: the turn was an answer pressed under a question, so Try again
     // sends it the same way and leaves the composer's draft and files alone.
-    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean } | null>(null);
+    // `noModel`: the turn was refused because no model is connected (the
+    // server's own flag on the failure, server/tasks.js finalSentence). The
+    // card shows its connect buttons only while the status still says nothing
+    // is connected (`noModelCard`); the flag alone says which failure it was.
+    // `files`: the attachments of a question kept in the transcript, which
+    // never went back to the composer, so Try again sends them again.
+    // `stopped`: the card of a turn the app stopped under (a kept record), raised
+    // only while its question is the conversation's unanswered last message.
+    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean } | null>(null);
+    // For a history load, which replaces the log: the question kept beside
+    // this card has no stored row, so the load puts it back under the rows.
+    const turnErrorRef = useRef(turnError);
+    turnErrorRef.current = turnError;
+    // What Try again sends with the question: a question kept in the transcript
+    // takes its own files, or none (a followed turn's card names none), never
+    // the composer's; one that went back to the composer is sent from there.
+    const retryFiles = turnError ? turnError.files ?? (turnError.keptIn === 'chat' ? [] : undefined) : undefined;
     const [streaming, setStreaming] = useState(false);
     const [streamed, setStreamedNow] = useState('');
     // The arriving answer is drawn as one markdown document, parsed whole on
@@ -689,8 +708,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
      * only the server knows the real ones.
      *
      * Resolves null, and changes nothing, when another conversation was opened
-     * while it was in flight: that one owns the panel now. A conversation
-     * deleted elsewhere (404) leaves a new chat.
+     * while it was in flight: that one owns the panel now. A conversation that
+     * is gone (404: deleted elsewhere, or dropped with the failed first turn
+     * that made it) leaves a new chat and resolves its empty list, so a failure
+     * card the caller raises still shows.
      *
      * Two loads of one conversation can overlap (a change heard on the feed
      * while the turn's own reload is in flight) and answer out of order. An
@@ -733,8 +754,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 rows = await api.getConversationMessages(id);
             } catch (e: any) {
                 if (!/not found/i.test(String(e?.message))) throw e;
-                if (conversationIdRef.current === id) switchTo(null);
-                return null;
+                if (conversationIdRef.current !== id) return null;
+                switchTo(null);
+                id = null;
             } finally {
                 loadsInFlightRef.current--;
             }
@@ -747,6 +769,17 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             if (m.role === 'assistant' && m.reasoning) traces[m.id] = m.reasoning;
         }
         markPendingFresh(rows);
+        // A refused turn's question stays beside its card ("kept above"): the
+        // server dropped the unanswered turn, so no stored row brings it back,
+        // and a reload (coming back to the app) would take it off the log. A
+        // stored copy is one that ends the log: the same words asked earlier
+        // and answered are another turn.
+        const shown = turnErrorRef.current;
+        const kept = shown?.keptIn === 'chat'
+            ? messagesRef.current.find(m => m.id < 0 && m.role === 'user' && m.content === shown.text && splicedUserIdsRef.current.has(m.id))
+            : undefined;
+        const last = rows[rows.length - 1];
+        if (kept && !(last?.role === 'user' && last.content === kept.content)) rows = [...rows, kept];
         // Ahead of the render, for an older load that answers before it.
         messagesRef.current = rows;
         setMessages(rows);
@@ -826,7 +859,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         };
         check();
         const id = window.setInterval(check, 60_000);
-        return () => { alive = false; window.clearInterval(id); };
+        // Back from another tab or window, where a model may just have been
+        // connected: Send must not stay greyed for the rest of the minute.
+        const onVisible = () => { if (document.visibilityState === 'visible') check(); };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => { alive = false; window.clearInterval(id); document.removeEventListener('visibilitychange', onVisible); };
     }, [open, streaming, aiConfigRev]);
 
     // As an overlay, the drawer takes selection away from the whole document so
@@ -1121,6 +1158,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // The terminal error frame, kept for the finally block: a followed turn
         // that failed has to say so in THIS panel, not only in the dock.
         let failed: string | null = null;
+        let failedNoModel = false;
         let terminal = false;
         // The terminal frame's STORED answer and the rows measured in it — a
         // pair: the streamed text and the stored one differ by the resolved
@@ -1153,6 +1191,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 }
                 if (evt.error) {
                     failed = serverText(evt) || evt.error;
+                    failedNoModel = evt.failure?.noModel === true;
                     throw new Error(evt.error);
                 }
             }
@@ -1231,7 +1270,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             created_at: new Date().toISOString(),
                         } as ChatMessage]);
                     }
-                    setTurnError({ message: failed, text: question, keptIn: 'chat', picked: !!taskMeta?.picked });
+                    setTurnError({ message: failed, text: question, keptIn: 'chat', picked: !!taskMeta?.picked, noModel: failedNoModel });
                 }
             }
         }
@@ -1291,6 +1330,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // retry hands the text back.
     // The dock keeps finished tasks briefly; that is the window this reads, so
     // a panel opened later shows nothing, which is right — the turn is over.
+    // A record of a turn the app stopped under is kept until dismissed; it is
+    // raised only while its question is still the last, unanswered message.
     useEffect(() => {
         if (!open || streaming) return;
         // Only this conversation's: a card about a question asked in another
@@ -1323,11 +1364,31 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .catch(() => { })
             .then(rows => {
                 if (!openRef.current || abortRef.current || !rows) return;
-                const question = failed.meta?.message ?? '';
+                let question = failed.meta?.message ?? '';
                 // The last user row already saying it means the turn was
                 // partially answered and its row survived — splice nothing,
                 // the card sits under the existing question.
                 const lastUser = [...rows].reverse().find(m => m.role === 'user');
+                // A record of a turn the app stopped under stays until it is
+                // dismissed (days, not minutes), so it outlives its retry: the
+                // card is raised only while the conversation still ends on
+                // that question with no answer after it. A question too long
+                // for the record (server/taskStore.js) is that last row when
+                // its first characters, length and hash are the ones the
+                // record kept: a retry keeps the original row, however old, and a
+                // different question asked since is never taken for it.
+                if (failed.failure?.interrupted) {
+                    const last = rows[rows.length - 1];
+                    if (!last || last.role !== 'user') return;
+                    if (failed.meta?.message == null) {
+                        const head = failed.meta?.messageHead;
+                        const length = failed.meta?.messageLength;
+                        const hash = failed.meta?.messageHash;
+                        if (typeof head !== 'string' || typeof hash !== 'string' || last.content.length !== length
+                            || !last.content.startsWith(head) || questionHash(last.content) !== hash) return;
+                        question = last.content;
+                    } else if (last.content !== question) return;
+                }
                 if (question && (!lastUser || lastUser.content !== question)) {
                     const bubbleId = -Date.now() - 2;
                     splicedUserIdsRef.current.set(bubbleId, question);
@@ -1336,18 +1397,31 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         created_at: new Date().toISOString(),
                     } as ChatMessage]);
                 }
-                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), text: question, keptIn: 'chat', picked: !!failed.meta?.picked });
+                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), text: question, keptIn: 'chat', picked: !!failed.meta?.picked, stopped: failed.failure?.interrupted === true, noModel: failed.failure?.noModel === true });
             });
     }, [open, streaming, aiTasks, loadHistory, conversationId, tr]);
+
+    // A stopped turn's card holds only while the log still ends on its question:
+    // history read since that shows an answer after it (the question asked again
+    // on another device) retires the card.
+    useEffect(() => {
+        if (!turnError?.stopped || streaming) return;
+        const last = messages[messages.length - 1];
+        if (!last || last.role !== 'user' || last.content !== turnError.text) setTurnError(null);
+    }, [messages, turnError, streaming]);
 
     // `keepComposer`: a tapped answer under the assistant's question. It is the
     // whole message, so a draft typed meanwhile and files waiting to go stay in
     // the composer for the next send, and an upload still running holds nothing.
-    const send = useCallback(async (text: string, { keepComposer = false }: { keepComposer?: boolean } = {}) => {
+    // `resend`: a refused question's own attachments, sent again by Try again in
+    // place of the composer's, which belong to the next draft. Given at all
+    // (even empty), the send is that retry and leaves the composer alone.
+    const send = useCallback(async (text: string, { keepComposer = false, resend }: { keepComposer?: boolean; resend?: ComposerFile[] } = {}) => {
         const message = text.trim();
         // A message may be files alone; it waits for an upload still running.
         const files = composerRef.current;
-        if (streaming || (!keepComposer && (files.busy || files.failed.length > 0)) || (!message && (keepComposer || !files.ready.length))) return;
+        const fromComposer = !keepComposer && resend === undefined;
+        if (streaming || (fromComposer && (files.busy || files.failed.length > 0)) || (!message && (keepComposer || (resend ? !resend.length : !files.ready.length)))) return;
 
         // A spliced bubble saying exactly what is being sent now IS that send's
         // text — retire it so the real send replaces it instead of stacking a
@@ -1365,15 +1439,27 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const assistantId = userId - 1;
         // The chips leave the composer and ride on the question; a turn that
         // produces nothing puts them back (the server hands them back too).
-        const sentFiles: ComposerFile[] = keepComposer ? [] : files.take();
+        const sentFiles: ComposerFile[] = keepComposer ? [] : resend ?? files.take();
         const sentAttachments = sentFiles.map(f => f.server).filter((a): a is ChatAttachment => !!a);
-        if (!keepComposer) setInput('');
+        // The same words, with no new files, under a STORED question that has
+        // no answer (a turn the app stopped under): the server answers that
+        // row rather than writing another (runChatTurn), so the screen shows
+        // the one it has, and a failure leaves it there.
+        const shown = messagesRef.current;
+        const lastShown = shown[shown.length - 1];
+        const asksAgain = !!message && sentAttachments.length === 0
+            && lastShown?.role === 'user' && lastShown.id > 0 && lastShown.content === message;
+        // A resent question was not in the composer: a draft typed since stays.
+        if (fromComposer) setInput('');
         setStreamed('');
         setStreamingId(assistantId);
         contentStartedRef.current = false;
         setStreaming(true);
         setTurnError(null);
         setStoppedPartial(false);
+        // A new chat learns its id from the turn; if the turn fails, the
+        // server drops that conversation, so the panel goes back to none.
+        const startedNew = conversationIdRef.current == null;
         // The newest stored row before this turn: its answer, if read back
         // from history after a dropped socket, is a row above it.
         const knownBefore = messagesRef.current.reduce((top, m) => Math.max(top, m.id), 0);
@@ -1384,7 +1470,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // and the conversation is read again once the turn settles.
         const outdated = loadsInFlightRef.current > 0;
         shownLoadRef.current = ++loadSeqRef.current;
-        setMessages(prev => [...prev, {
+        if (!asksAgain) setMessages(prev => [...prev, {
             id: userId, role: 'user', content: message, created_at: new Date().toISOString(),
             ...(sentAttachments.length ? { attachments: sentAttachments.map(a => ({ ...a, sent: true })) } : {}),
         } as ChatMessage]);
@@ -1393,6 +1479,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         abortRef.current = controller;
         let full = '';
         let failed = '';
+        let failedNoModel = false;
         // Attached files the server no longer had (a 409 names them).
         let missing: number[] = [];
         // The row the server persisted for this turn. The optimistic message
@@ -1416,6 +1503,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // the rows streamed live are measured in the streamed text, and cutting
         // the stored one at their positions lands a few characters off.
         let settledActions: AiAction[] | null = null;
+        // Reasoning arrived: the server keeps a failed turn that got this far
+        // (its question and the trace), so its failure is read from history.
+        let reasoned = false;
         setShowList(false);
         try {
             const stream = api.streamAssistant(message, {
@@ -1432,7 +1522,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             }, {
                 signal: controller.signal,
                 onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; terminal = true; stopped = !!meta.cancelled; },
-                onThinkingChunk: delta => appendReasoning(assistantId, delta),
+                onThinkingChunk: delta => { if (delta.trim()) reasoned = true; appendReasoning(assistantId, delta); },
                 onTask: id => { taskId = id; liveTaskRef.current = id; attachedRef.current.add(id); },
                 onNote: setNote,
                 onActions: trackActions,
@@ -1446,8 +1536,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 setStreamed(full);
             }
         } catch (e: any) {
+            // The server's error frame on a turn that produced nothing (no
+            // model, a refused key): the server dropped the turn, so it is
+            // settled here and the card below says why. A turn that wrote or
+            // reasoned first is kept by the server; it stays on the follow-up
+            // path, which reads it back and raises the card under it.
+            if (e?.turnEnded && !full.trim() && !reasoned) terminal = true;
             if (!controller.signal.aborted) {
                 failed = failureText(e, tr("The request failed."));
+                failedNoModel = e?.noModel === true;
                 missing = Array.isArray(e?.data?.missing) ? e.data.missing.map(Number) : [];
             }
         } finally {
@@ -1536,7 +1633,20 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // look asked), hand the text back, and say why IN THE PANEL:
                 // on a phone the drawer covers the whole screen, so a toast
                 // would leave the send looking as if it did nothing.
-                setMessages(prev => prev.filter(m => m.content !== message || m.role !== 'user' || m.id !== userId));
+                // A turn the server refused outright (its error frame, no text)
+                // keeps its question in the log beside the card, as a followed
+                // turn's failure does; only a request that never reached the
+                // server takes the question back to the composer. A question
+                // sent again from its card stays in the log either way, with
+                // its own files: the composer may hold a newer draft. A pressed
+                // answer always leaves the log, so its buttons are live again.
+                // A question asked again under its stored row added no bubble
+                // of its own: the stored one stays, whatever the failure.
+                const keptInLog = !keepComposer && (terminal || !fromComposer);
+                if (!asksAgain) {
+                    if (keptInLog) splicedUserIdsRef.current.set(userId, message);
+                    else setMessages(prev => prev.filter(m => m.content !== message || m.role !== 'user' || m.id !== userId));
+                }
                 // The trace goes with it. The server drops its own copy of an
                 // unanswered turn for the same reason (runChatTurn), so keeping
                 // ours would leave a reasoning panel hanging under no question.
@@ -1544,11 +1654,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 trackActions([]);
                 // A pressed answer never left the composer: its button is back
                 // with the question, and the draft and files there stay theirs.
-                if (!keepComposer) {
+                if (fromComposer && !terminal) {
                     setInput(cur => (cur.trim() ? cur : message));
                     composerRef.current.restore(sentFiles, missing);
                 }
-                setTurnError({ message: failed, text: message, keptIn: keepComposer ? 'choices' : undefined });
+                // A question kept in the log keeps its files for Try again; one
+                // the server no longer holds is not sent again.
+                const keptFiles = keptInLog ? sentFiles.filter(f => f.server && !missing.includes(f.server.id)) : undefined;
+                // The ref at once, not at the next render: a history load
+                // started below, or already on its way, reads it to keep the
+                // question in the log.
+                setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, noModel: failedNoModel });
+                if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question
             // with the empty turn (runChatTurn), so the history is read again
@@ -1558,6 +1675,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // What the outdated load came to read; a dropped turn reads it above.
             if (outdated && !dropped) loadHistory().catch(() => { });
             else if (unanswered) loadHistory().catch(() => { });
+            // A question asked again added no bubble, trusting the stored one;
+            // if that row was answered meanwhile (another device), the server
+            // stored a new question, so the log is read to show what it holds.
+            else if (asksAgain && !dropped) loadHistory().catch(() => { });
         }
     }, [streaming, view, currentProjectId, selectedNodeId, feedFocusItemId, loadHistory, trackActions, switchTo, refreshList, say, tr]);
 
@@ -1835,6 +1956,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // own" over a message that shows no buttons.
     const offering = !showList && !!newestOffer && choicesLive(displayMessages, newest, streaming)
         && newestOffer.choices.length > 0 && !!renderBody(displayMessages[newest].content).trim();
+    // The failed turn was the no-model refusal and nothing is connected still:
+    // its card says that alone and carries the connect buttons. Any other
+    // failure (a job's own route that broke) keeps its own words and "Try again",
+    // and so does this one once the chat job has a model of its own.
+    const noModelCard = !!turnError?.noModel && isAINotConnected(status) && status?.chatReady !== true;
+    // The model cannot answer, and the panel knows it before anything is
+    // typed: AI turned off, or no model on the list a chat turn reads (the
+    // server's `chatReady`, so a job with its own model is not held by an empty
+    // main model). Every way to send waits, greyed, under the notice that says
+    // why, instead of failing after the press. A server that is only
+    // unreachable may be back by the next press, so it does not hold Send.
+    const cannotAnswer = status?.chatReady === false;
 
     const panel = (
         <aside
@@ -2133,6 +2266,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                             <ChoiceButtons
                                                 choices={choices}
                                                 live={!streaming && choicesLive(displayMessages, index, streaming)}
+                                                disabled={cannotAnswer}
                                                 onPick={(answer, byKeyboard) => {
                                                     send(answer, { keepComposer: true });
                                                     // The buttons go with the press: from the keyboard the
@@ -2262,12 +2396,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
 
                 {turnError && (
                     <ChatTurnError
-                        message={turnError.message}
+                        /* With no model connected the card carries the connect
+                            buttons below, so it says the fact alone, not the
+                            way to Settings beside a button that goes there. */
+                        message={noModelCard ? tr("No AI model is connected.") : turnError.message}
                         /* A followed turn whose question text did not survive in the
                             task's meta has nothing to retry — an empty send would
                             silently do nothing. */
-                        retryDisabled={streaming || (!turnError.text && !composer.ready.length)}
-                        keptIn={turnError.keptIn}
+                        retryDisabled={streaming || cannotAnswer || (!turnError.text && (retryFiles ? !retryFiles.length : !composer.ready.length))}
                         onRetry={() => {
                             const t = turnError.text;
                             const tapped = turnError.keptIn === 'choices' || !!turnError.picked;
@@ -2280,9 +2416,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                 setInput(cur => (cur.trim() ? cur : t));
                                 return;
                             }
-                            send(t, { keepComposer: tapped });
+                            send(t, { keepComposer: tapped, resend: retryFiles });
                         }}
                         onDismiss={() => setTurnError(null)}
+                        /* With no model connected a retry meets the same
+                            refusal: the card offers the way to connect one,
+                            the same buttons as the notice it stands in for. */
+                        action={noModelCard
+                            ? <ConnectAIActions returnTo={window.location.pathname} onLeave={() => { if (!docked) onClose(); }} />
+                            : undefined}
                     />
                 )}
 
@@ -2328,13 +2470,19 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 {/* Said BEFORE the learner types, not after a send fails: with AI
                     off the header still names the model, and the first sign of
                     trouble was an error under a question already written. Only
-                    on a status the server gave — `null` is "not asked yet". */}
-                {status && !streaming && !isAIUsable(status) && (
+                    on a status the server gave — `null` is "not asked yet".
+                    While a failed turn's card says no model is connected and
+                    carries the connect buttons, it stands in for this notice;
+                    the conversation list hides that card, so the notice is
+                    back while the list is open. Nor does it ask for a model
+                    the chat job already has on its own list. */}
+                {status && !streaming && !isAIUsable(status) && !(noModelCard && !showList) && !(isAINotConnected(status) && status.chatReady === true) && (
                     <AIUnavailableNotice status={status} onLeave={() => { if (!docked) onClose(); }} />
                 )}
                 {stoppedPartial && !streaming && !showList && (
                     <Button
                         size="sm"
+                        disabled={cannotAnswer}
                         onClick={() => send(tr("Please continue your previous answer from exactly where you stopped."))}
                         title={tr("Ask the AI to continue where it stopped")}
                         icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
@@ -2347,7 +2495,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 {messages.length === 0 && !streaming && !showList && composer.files.length === 0 && (
                     <div className="flex flex-wrap gap-1.5">
                         {(behind ? [...QUICK_PROMPTS, BEHIND_PROMPT] : QUICK_PROMPTS).map(p => (
-                            <Chip key={p} onClick={() => send(tr(p))}>
+                            <Chip key={p} disabled={cannotAnswer} onClick={() => send(tr(p))}>
                                 {tr(p)}
                             </Chip>
                         ))}
@@ -2386,7 +2534,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         onChange={e => setInput(e.target.value)}
                         onKeyDown={e => {
                             // An IME's Enter confirms a conversion; it is not a send.
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(input); }
+                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!cannotAnswer) send(input); }
                         }}
                         // A picture or file on the clipboard (a screenshot, a
                         // file copied in Explorer) is an attachment, not text:
@@ -2411,7 +2559,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             onClick={() => send(input)}
                             // Files alone are a message; an upload still running is waited for.
                             // and one that failed holds Send until it is retried or removed.
-                            disabled={composer.busy || composer.failed.length > 0 || (!input.trim() && !composer.ready.length)}
+                            disabled={cannotAnswer || composer.busy || composer.failed.length > 0 || (!input.trim() && !composer.ready.length)}
                             label={composer.busy ? tr("Waiting for the upload to finish")
                                 : composer.failed.length ? tr("Try the failed file again, or remove it") : tr("Send")}
                             tooltip={composer.busy || composer.failed.length > 0}

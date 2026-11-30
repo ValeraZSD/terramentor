@@ -6,7 +6,7 @@ it uses are defined in the [glossary](#glossary) at the end.
 ## Before you start
 
 **Install.** Download the zip for Windows, macOS (Apple Silicon) or Linux from the
-[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it anywhere and start
+[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it into a folder where it can stay (not Downloads) and start
 it; it carries its own runtime, so nothing else is installed. Its window is drawn by a
 Chromium-family browser already on the computer (Edge, Chrome and the like); with none, it opens
 in your default browser as a tab and works the same. The steps for each system, and

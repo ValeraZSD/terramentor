@@ -617,6 +617,9 @@ console.log('\n--- with a password set ---');
     ok('a password session reads the API key', (await call('/api/auth/apikey', { cookie: session })).status === 200);
     // The other half of ownerPresent: the password, typed on the phone, moves
     // the addresses; the phone's device key alone, with a password set, does not.
+    // Moving an address takes the password again (server/reauth.js).
+    const confirmed = await call('/api/auth/confirm', { method: 'POST', from: PHONE, cookie: session, body: { password: 'correct horse' } });
+    ok('a password session on a phone confirms the password', confirmed.status === 200, confirmed.status);
     const typed = await call('/api/settings/searxng_url', { method: 'PUT', from: PHONE, cookie: session, body: { value: 'https://searx.phone.example' } });
     ok('a password session on a phone moves an address', typed.status === 200, typed.status);
     const keyOnly = await call('/api/settings/searxng_url', { method: 'PUT', from: PHONE, cookie: phoneCookie, body: { value: 'https://searx.device.example' } });
@@ -806,7 +809,8 @@ console.log('\n--- the pure parts ---');
     ok('…and https+insecure when the app does its own TLS', devices.serveArgs(443, 3001, true).at(-1) === 'https+insecure://localhost:3001');
 
     const status = (extra = {}) => ({ BackendState: 'Running', Self: { UserID: 7, DNSName: 'PC.tail.ts.net.', ...extra }, User: { 7: { LoginName: 'me@x.org' } } });
-    ok('this computer is its own user\'s login and its own tailnet name', JSON.stringify(devices.ownerFromStatus(status())) === JSON.stringify({ login: 'me@x.org', host: 'pc.tail.ts.net' }));
+    ok('this computer is its own user\'s login and its own tailnet name', JSON.stringify(devices.ownerFromStatus(status())) === JSON.stringify({ login: 'me@x.org', host: 'pc.tail.ts.net', ips: [] }));
+    ok('…and its own tailnet addresses, lower case', JSON.stringify(devices.ownerFromStatus(status({ TailscaleIPs: ['100.97.28.23', 'FD7A:115C:A1E0::DD3B:1C18'] }))?.ips) === JSON.stringify(['100.97.28.23', 'fd7a:115c:a1e0::dd3b:1c18']));
     ok('a TAGGED computer has no owner', devices.ownerFromStatus(status({ Tags: ['tag:server'] })) === null);
     ok('a stopped Tailscale has no owner', devices.ownerFromStatus({ ...status(), BackendState: 'Stopped' }) === null);
     ok('no status has no owner', devices.ownerFromStatus(null) === null);

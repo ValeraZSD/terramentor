@@ -14,7 +14,19 @@ import { Ollama as OllamaSdk } from 'ollama';
 import { localEndpointFetch } from './netSafety.js';
 
 export class Ollama extends OllamaSdk {
-    constructor(config = {}) {
-        super({ ...config, fetch: localEndpointFetch(config.fetch ?? fetch) });
+    /**
+     * `signal`, when given, rides on every request the client sends: the SDK's
+     * own `abort()` reaches a streamed request only once its response arrived.
+     * It is added outside `localEndpointFetch`, which resolves a typed name for
+     * its metadata check only while the fetch it wraps is the real one.
+     */
+    constructor({ signal, ...config } = {}) {
+        const checked = localEndpointFetch(config.fetch ?? fetch);
+        super({
+            ...config,
+            fetch: signal
+                ? (input, init = {}) => checked(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal })
+                : checked,
+        });
     }
 }

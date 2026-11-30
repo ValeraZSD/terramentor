@@ -7,7 +7,7 @@ tour of the app.
 ## Desktop app
 
 Download the zip for your system from the
-[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it anywhere, and start
+[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it into a folder where it can stay (not Downloads), and start
 `Terramentor.exe` (Windows), `Terramentor.app` (macOS, Apple Silicon) or `./terramentor.sh`
 (Linux). The zip carries its own runtime, so there is nothing else to install. Windows warns once
 that the launcher is unsigned (*More info → Run anyway*). On macOS, drag `Terramentor.app` into

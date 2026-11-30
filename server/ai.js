@@ -25,7 +25,8 @@ import { COURSE_SIZES, DEFAULT_COURSE_SIZE, rangeText } from './courseSize.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
-import { endpointBody, keyed, learnerError, ownWords, publicBody } from './clientError.js';
+import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
+import { SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
@@ -218,8 +219,12 @@ export function getAISettings() {
     };
     let ollamaModel = '';
     let openaiModel = '';
+    let providerRow = false;
     settings.forEach(s => {
-        if (s.key === 'ai_provider' && s.value) result.provider = s.value === 'openai' ? 'openai' : 'ollama';
+        if (s.key === 'ai_provider' && s.value) {
+            providerRow = true;
+            result.provider = s.value === 'openai' ? 'openai' : 'ollama';
+        }
         if (s.key === 'ai_ollama_url') result.ollamaUrl = s.value;
         if (s.key === 'ai_openai_base_url' && s.value) result.baseUrl = s.value;
         if (s.key === 'ai_model') ollamaModel = s.value;
@@ -245,6 +250,10 @@ export function getAISettings() {
     if (process.env.AI_BASE_URL) result.baseUrl = process.env.AI_BASE_URL;
     if (process.env.AI_OLLAMA_URL) result.ollamaUrl = process.env.AI_OLLAMA_URL;
     if (process.env.AI_MODEL) result.model = process.env.AI_MODEL;
+    // Whether anyone said where the model is: a provider row (a connection in
+    // use, or the welcome's own address card) or the environment. Without
+    // either, `provider: 'ollama'` above is only the default (nothingConnected).
+    result.chosen = providerRow || aiEnvOverride();
 
     // The key goes only to the ORIGIN it was saved for. The base URL is an
     // ordinary preference (the generic settings writer takes it), so without
@@ -270,6 +279,35 @@ export function getAISettings() {
     }
     result.apiKeyWithheld = !result.apiKey && !!(saved.stored || process.env.AI_API_KEY || process.env.OPENAI_API_KEY);
     return result;
+}
+
+/** The environment names the model for this process (a batch tool, a
+ *  deployment): its settings win over the library's (aiJobs.js chainOf). */
+export const aiEnvOverride = () => !!(process.env.AI_PROVIDER || process.env.AI_BASE_URL
+    || process.env.AI_OLLAMA_URL || process.env.AI_MODEL);
+
+/** What a library with no model connected is told, by every surface that
+ *  would have called one. */
+export const NO_MODEL = k('No AI model is connected. Connect one in Settings → AI & Models.');
+
+/**
+ * Nothing connected: no provider row, no saved connection, no model, and no
+ * environment override (a new install, or a library whose last connection was
+ * removed). The `ollama` provider such settings carry is a default nobody
+ * chose, so no call goes to its address and nothing names it. A settings
+ * object built from a saved connection carries no `chosen` and counts as
+ * connected; one `firstChoice` marked `noModel` does not.
+ */
+export function nothingConnected(settings) {
+    if (settings?.noModel === true) return true;
+    return settings?.chosen === false && !settings.connectionId && settings.provider !== 'openai' && !settings.model;
+}
+
+/** The refusal a call makes with nothing connected: final (no other model is
+ *  asked, nothing retries), and `unavailable` like an extension's "no model
+ *  for now", so a capability probe answers "no model" (aiJobs.js firstChoice). */
+export function noModelError() {
+    return Object.assign(new KeyedError(NO_MODEL), { noModel: true, unavailable: true, final: true, expose: true });
 }
 
 /** The settings row that records which origin the saved provider key belongs
@@ -430,8 +468,14 @@ export function aiProvenanceFields(overrides = {}) {
     return raw ? JSON.parse(raw) : {};
 }
 
-function createOllamaClient(settings = getAISettings()) {
-    return new Ollama({ host: settings.ollamaUrl });
+/**
+ * `signal`, when given, rides on every request the client sends. The client's
+ * own `abort()` reaches a streamed request only once its response has arrived
+ * (ollama-js registers it then), so a stall or a cancel before the headers
+ * would otherwise leave the model generating on the host (server/ollamaClient.js).
+ */
+function createOllamaClient(settings = getAISettings(), signal = null) {
+    return new Ollama({ host: settings.ollamaUrl, ...(signal ? { signal } : {}) });
 }
 
 // OpenAI-compatible client (plain fetch — no SDK dependency)
@@ -583,8 +627,12 @@ function retryAfterMs(res) {
  *  will not change in seconds, so it is an answer, not a reason to wait. Read
  *  from a clone, so the caller still gets the body. */
 export const NO_BALANCE_RE = /insufficient_quota|insufficient (account )?balance|no resource package|exceeded_current_quota|package has expired|arrearage/i;
+export { SPEND_LIMIT_RE };
 async function saysNoBalance(res) {
-    try { return NO_BALANCE_RE.test((await res.clone().text()).slice(0, 4000)); } catch { return false; }
+    try {
+        const text = (await res.clone().text()).slice(0, 4000);
+        return NO_BALANCE_RE.test(text) || SPEND_LIMIT_RE.test(text);
+    } catch { return false; }
 }
 
 /** Exponential backoff with jitter, so several queued tasks do not retry in lockstep. */
@@ -908,7 +956,7 @@ export async function modelSupportsThinking(model = getAISettings().model, setti
     // have no equivalent — we never send `think`, but reasoning models behind
     // llama.cpp/OpenRouter surface their channel as `reasoning_content` in the
     // stream, which streamResponse maps to 'thinking' events anyway.
-    if (settings.provider !== 'ollama') return false;
+    if (settings.provider !== 'ollama' || nothingConnected(settings)) return false;
     // Keyed by server too: a job may run on a second Ollama with its own models.
     const key = `${settings.ollamaUrl}|${model}`;
     if (thinkingSupportCache.has(key)) return thinkingSupportCache.get(key);
@@ -973,7 +1021,7 @@ const visionSupportCache = new Map(); // model (or `base|model`) → { result, a
 // `unknown`: what an Ollama probe that failed answers; 'no' for the callers
 // about to send a picture, 'maybe' for a screen that only describes the model.
 export async function visionAvailability(model = getAISettings().model, settings = getAISettings(), { unknown = 'no' } = {}) {
-    if (!settings.enabled || !model) return 'no';
+    if (!settings.enabled || !model || nothingConnected(settings)) return 'no';
     if (settings.provider !== 'ollama') return catalogueVision(settings, model);
     const cached = visionSupportCache.get(`${settings.ollamaUrl}|${model}`);
     if (cached && Date.now() - cached.at < VISION_CACHE_TTL_MS) return cached.result;
@@ -1242,6 +1290,7 @@ export async function tinyReplyFor(settings, { signal } = {}) {
  *  connection in use unless a caller names the one it will ask (a job's first
  *  choice, aiJobs.js). */
 export async function checkOllamaHealth(settings = getAISettings()) {
+    if (nothingConnected(settings)) return { available: false, noModel: true, ...keyed(NO_MODEL) };
     if (settings.provider === 'openai') {
         try {
             const models = await openAIListModels(settings);
@@ -1356,9 +1405,16 @@ export function statusHealth(settings = getAISettings(), { check = checkOllamaHe
 // another model behind it (the call moves on by itself, aiJobs.js fallsOver).
 // A job whose connections were all removed throws, as the call itself would.
 export async function probeAiReachable({ timeoutMs = 4000, job = null } = {}) {
-    const chain = job ? (await aiJobs()).chainFor(job) : [getAISettings()];
+    let chain;
+    try {
+        chain = job ? (await aiJobs()).chainFor(job) : [getAISettings()];
+    } catch (err) {
+        if (err?.noModel) return { ok: false, noModel: true, ...keyed(NO_MODEL) };
+        throw err;
+    }
     const settings = chain[0];
     if (!settings.enabled) return { ok: false, ...keyed('AI features are disabled') };
+    if (nothingConnected(settings)) return { ok: false, noModel: true, ...keyed(NO_MODEL) };
     if (!settings.model) return { ok: false, ...keyed('No model selected — choose one in Settings → AI & Models') };
     try {
         if (settings.provider === 'openai') {
@@ -1394,6 +1450,7 @@ export async function probeAiReachable({ timeoutMs = 4000, job = null } = {}) {
 
 export async function getInstalledModels() {
     const settings = getAISettings();
+    if (nothingConnected(settings)) return { success: false, noModel: true, ...keyed(NO_MODEL), models: [] };
     if (settings.provider === 'openai') {
         try {
             const models = await openAIListModels(settings, { timeoutMs: 10000 });
@@ -1426,7 +1483,9 @@ export async function getInstalledModels() {
 // Model Management
 
 export async function* pullModel(modelName) {
-    if (getAISettings().provider !== 'ollama') {
+    const settings = getAISettings();
+    if (nothingConnected(settings)) throw noModelError();
+    if (settings.provider !== 'ollama') {
         throw learnerError('Installing models is only available with the Ollama provider');
     }
     const ollama = createOllamaClient();
@@ -1438,7 +1497,9 @@ export async function* pullModel(modelName) {
 }
 
 export async function deleteModel(modelName) {
-    if (getAISettings().provider !== 'ollama') {
+    const settings = getAISettings();
+    if (nothingConnected(settings)) return { success: false, noModel: true, ...keyed(NO_MODEL) };
+    if (settings.provider !== 'ollama') {
         return { success: false, ...keyed('Removing models is only available with the Ollama provider') };
     }
     try {
@@ -1680,6 +1741,42 @@ export function isReasoningLoop(err) {
 }
 
 /**
+ * How long a model stream may go without producing anything — no reasoning,
+ * no answer, no tool call — before it is ended. Counted per gap, from the
+ * request (so a provider that never answers counts too) and from each part,
+ * and only while the stream is being waited on.
+ *
+ * 240 s. The slowest wait for a first token measured on a real provider here
+ * was 143 s (a tutor turn on a DeepInfra-routed model at medium effort, 1 Oct
+ * 2026), so the limit is 1.7 times that; it is also the longest allowance the
+ * app gives one creation outline call (`STRUCTURE_ALLOWANCES_MS`, 240 s), and
+ * it ends before the 300 s body timeout of Node's own fetch would. Bytes that
+ * carry nothing (an aggregator's `: PROCESSING` comment lines) do not count:
+ * they say the connection is up, not that the model is working. A tool call
+ * counts once it is whole (the OpenAI path gathers its argument fragments and
+ * yields the call at the round's end), which is fine for the short lookups a
+ * turn makes; a model that streams one call's arguments for four minutes
+ * would be ended.
+ *
+ * An object so a gate can shrink it; nothing else writes it.
+ */
+export const STREAM_IDLE = { ms: 240_000 };
+
+/** The error a stalled stream ends with: keyed, flagged, never retried. */
+function streamStalledError(settings, idleMs) {
+    const err = learnerError(
+        "The model sent nothing for {{count}} seconds, so the app stopped waiting. Try again; if it keeps happening, the model's server may be busy, so pick another model in Settings → AI & Models.",
+        { count: Math.round(idleMs / 1000) },
+    );
+    err.name = 'TimeoutError';
+    return tagAIError(err, { stalled: true, idleMs, provider: settings.provider, model: settings.model });
+}
+
+/** Node's fetch ends a silent body on its own after 300 s; that is the same stall. */
+const isTransportStall = (err) => [err?.code, err?.cause?.code]
+    .some(c => c === 'UND_ERR_BODY_TIMEOUT' || c === 'UND_ERR_HEADERS_TIMEOUT');
+
+/**
  * Streams a reply from the first model in its job's list that can, like
  * `generateResponse`, with one rule more: once anything has been yielded —
  * a word, a line of thinking, a tool call — it is on the learner's screen, so
@@ -1753,10 +1850,49 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
     // the reader abandoned and one the model cut short look identical in the
     // console; here they are `content` characters against a duration.
     const startedAt = Date.now();
+    // When the wait for the next part began: a transport stall reports how long
+    // the app waited, counted as the idle watch counts it, not the request's
+    // age nor the time the caller took between parts.
+    let waitingSince = startedAt;
     let produced = 0;
     let failure = null;
+    // The idle watch (STREAM_IDLE). Armed only while the NEXT part is awaited,
+    // so a caller that takes its time between parts is never counted against
+    // the provider; on firing, the request is aborted (which frees whatever
+    // slot the caller holds as the error unwinds) and the stall error replaces
+    // the abort it causes.
+    const idleMs = STREAM_IDLE.ms;
+    let stalled = null;
+    let idleTimer = null;
+    // Raced against the part rather than trusted to the abort alone: a wire
+    // adapter that does not hear the signal would otherwise keep the wait.
+    const idle = () => new Promise((_, reject) => {
+        idleTimer = setTimeout(() => {
+            stalled = streamStalledError(settings, idleMs);
+            inner.abort(stalled);
+            reject(stalled);
+        }, idleMs);
+    });
+    const parts = streamResponseRaw(prompt, systemPrompt, context, { ...options, settings, signal: inner.signal })[Symbol.asyncIterator]();
+    let finished = false;
     try {
-        for await (const part of streamResponseRaw(prompt, systemPrompt, context, { ...options, settings, signal: inner.signal })) {
+        for (;;) {
+            let step;
+            waitingSince = Date.now();
+            const next = parts.next();
+            // A part that loses the race settles later, aborted; nobody reads it.
+            next.catch(() => { });
+            try {
+                step = await Promise.race([next, idle()]);
+            } catch (err) {
+                if (stalled) throw stalled;
+                if (isTransportStall(err) && !signal?.aborted) throw streamStalledError(settings, Date.now() - waitingSince);
+                throw err;
+            } finally {
+                clearTimeout(idleTimer);
+            }
+            if (step.done) { finished = true; break; }
+            const part = step.value;
             if (part && part.type === 'content' && part.content) produced += part.content.length;
             if (part && part.type === 'thinking' && part.content) {
                 thinking += part.content;
@@ -1777,6 +1913,10 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
         failure = err;
         throw err;
     } finally {
+        // What `for await` did on an early exit: close the provider's stream,
+        // so its reader is cancelled. Not awaited: after a stall the part it
+        // would wait behind may never settle.
+        if (!finished) parts.return?.().catch(() => { });
         signal?.removeEventListener('abort', onAbort);
         const why = failure ? failureFacts(failure) : null;
         logActivity({
@@ -1860,7 +2000,7 @@ async function* streamResponseRaw(
     // The Ollama provider keeps the text protocol — its OpenAI-compatible
     // tool surface differs enough that the native loop does not attempt it.
 
-    const ollama = createOllamaClient(settings);
+    const ollama = createOllamaClient(settings, signal);
 
     // Honor the caller's abort signal: ollama.abort() cancels the client's
     // in-flight streamed requests, so cancellation actually stops generation

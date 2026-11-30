@@ -33,7 +33,9 @@ described in full further down, with the file that does it.
 - **What a caller may change.** A page may write only the settings `server/settingsSchema.js`
   lists, each in the shape its reader expects. Where the app sends requests (model addresses,
   keys, the search address) and the desktop's own controls (quit, restoring a library) change
-  only from this computer or with the password; a connected device cannot change them. It may
+  only from this computer or with the password; a connected device cannot change them. With a
+  password set, adding, changing or removing an address or key also takes the password typed
+  again within the last five minutes. It may
   install an update only while no password is set, and only the newest signed release.
 - **What leaves the computer.** A short, closed list of connections, each named below, and no
   telemetry. A request whose address came from content (a link in a course, a page the model
@@ -255,6 +257,18 @@ different cases, covered with the other limits under "What is NOT protected".
     removing the password ends every sign-in as well. The session cookie is accepted only as
     a cookie: `Authorization: Bearer` takes the API key and nothing else. Sign-ins made by a
     version before this one are not recognised, so everyone signs in once after the upgrade.
+  - **Changing an AI key, or where requests go, takes the password again** (`server/reauth.js`).
+    With a password set, saving or clearing the model key or a search key, adding a model
+    connection, giving one a new key, address or region, removing one, starting the OpenRouter
+    or ChatGPT sign-in, changing the model provider (`ai_provider`) or the model's, Ollama's or
+    SearXNG's address in the settings, and choosing the embeddings provider are refused until
+    that sign-in (or that API key) has typed the password within the last five minutes. The
+    window belongs to the one sign-in that typed it and is not extended by use; a password
+    change, **Sign out everywhere** or removing the password closes every window. Wrong
+    answers count against the same sign-in throttle. So a session cookie on its own, copied
+    or left open, cannot add, change or remove an endpoint or key. Switching between
+    connections already saved is not asked: it reaches only an address and key the owner
+    saved.
   - **A new password has at least 10 characters.** A password set before that rule, shorter
     than 10, still signs in until it is changed. Checking a password runs scrypt off the main
     thread, at most two at a time with sixteen waiting; past that a sign-in is answered "busy,
@@ -298,9 +312,10 @@ different cases, covered with the other limits under "What is NOT protected".
     - **A program on this computer** (the launcher's own checks, the MCP server on stdio) sends
       a fresh proof in an `X-Terramentor-Proof` header with each request.
 
-    Any other loopback request reads nothing from the library, except one that passes for the
-    computer's own Tailscale account while that switch is on (see "Two ways in without the
-    password" below; the other limits are under "What is NOT protected"). The page it opens says
+    Any other loopback request reads nothing from the library, except one that the Tailscale
+    daemon itself relays from another of the owner's devices while that switch is on (see "Two
+    ways in without the password" below; the other limits are under "What is NOT protected").
+    The page it opens says
     to start Terramentor from its icon or to set a password, and setting the first password from
     there takes the one-time setup code, like any other device. Once a password is set, the password
     decides, as it does everywhere. `npm run dev`, `npm run standalone` and the Docker image do
@@ -380,10 +395,20 @@ different cases, covered with the other limits under "What is NOT protected".
     Tailscale itself says the relayed address belongs to that login (`tailscale whois`, so a
     header a proxy passed along cannot make an address the owner's). Any program on this
     computer could send the same headers, which is why it counts only when there is no
-    password. That includes programs of other accounts on the same computer, which the
-    desktop app's owner proof (above) cannot ask for here, because `tailscale serve` relays the
-    request and adds no proof. On a computer you share with other accounts, leave this switch
-    off or set a password.
+    password. In the desktop app, where a request from this computer also needs the owner
+    proof (above) and `tailscale serve` adds none, two more things must hold. The program
+    holding the other end of the connection, found by both of its addresses and both ports, is
+    the Tailscale daemon: on Windows the process of the service named `Tailscale`, or a process
+    whose parent is that service and that started after it (`netstat -ano` and the service's
+    processes, read after the request arrived); on Linux the owner of the established
+    connection is root (`/proc/net/tcp`, `/proc/net/tcp6`). An ordinary account can make
+    neither. And the relayed address is not this computer's own tailnet address, because the
+    daemon relays a browser on this computer, whichever account runs it, with the owner's login
+    too. Where the program cannot be read (macOS; a `tailscaled` that runs without root on
+    Linux, or a service under another name on Windows; a lookup that fails), the desktop app
+    lets no Tailscale request in without the owner proof: use a connected device or a password
+    there. A connection's answer is kept while it stays open; one that could not be read is
+    asked again on its next request.
     100.64.0.0/10 is also carrier-NAT space, which is why both the Host and whois are checked.
     Off until you turn it on in Settings → Devices & security → *Other devices*. A switch
     turned on before this default changed stays on; one never touched is now off, so its
@@ -421,10 +446,26 @@ different cases, covered with the other limits under "What is NOT protected".
   password, through this writer and through every other door to them: adding, editing,
   choosing or removing a model connection, choosing which connections a job and its backups
   run on, saving the provider key or a hosted search key, the OpenRouter and ChatGPT
-  sign-ins, the embeddings provider, and pulling or deleting a local model. A
+  sign-ins, the embeddings provider, and pulling or deleting a local model. With a password
+  set, the doors that add, change or remove an address or key also take it typed again
+  within five minutes (see "Changing an AI key" above); choosing among saved connections
+  does not. A
   device connected without the password changes everything else, and still reads and tests
   the saved connections and reads each job's models. `settings-registry-gates.mjs`
   fails when the server reads a row that is not in that list.
+- **A card's schedule is checked before it is stored.** The review screens compute a card's next
+  stability, difficulty and due date in the browser and send them (`PUT /api/ai/flashcards/:id`,
+  and the card review in an agent's window). The server reruns the app's own scheduler
+  (`server/scheduleBounds.js`) and refuses, with a message the learner can read and nothing
+  written: a value outside FSRS's model bounds (stability 0 to 36,500 days, difficulty 1 to 10);
+  a review stamped more than a day after the server's clock; a rating whose stability, fast
+  trace, interval or due date is more than twice what the scheduler gives for it at the card's
+  course target (judged at 0.90 when the course is higher), on the fitted weights or the defaults; and an undo or any other write that gives the card a
+  stability or interval higher than its row and review log ever held, or a due date later than
+  twice the day its memory falls to 0.70 recall, the lowest target a course can have. The bounds
+  catch a broken client, a stale tab and a wrong clock. A client that sets out to push one
+  card's schedule out can still gain up to twice per write, inside its own library.
+  `schedule-bounds-gates.mjs`.
 - **The provider key goes only to the address it was saved for.** It is stored with the origin
   (scheme, host and port) of the base URL it was entered against, and a model call to any other
   origin carries no key. The base URL is a setting, so without this anything able to change it
@@ -433,7 +474,10 @@ different cases, covered with the other limits under "What is NOT protected".
   `AI_API_KEY_ORIGIN`, else `https://api.openai.com`. It never follows the stored base URL.
 - **Connect OpenRouter makes one request, and only when pressed.** The button (the welcome screen,
   Settings → AI & Models, the feed's setup card) sends your browser to `openrouter.ai/auth` with a
-  PKCE challenge, a random state and this app's own address to come back to. You sign in and
+  PKCE challenge, a random state and this app's own address to come back to. It also asks
+  openrouter.ai to fill in a credit limit of USD 10 and the label `Terramentor` on the key it
+  makes, so a key that leaks can spend at most that; you see both on the approval page and can
+  change or clear the limit there. The app sets no limit of its own. You sign in and
   approve there; openrouter.ai sends the browser back with a one-time code and the same state,
   and the server makes one POST to `https://openrouter.ai/api/v1/auth/keys` with that code and
   the verifier it kept in memory. A return whose state is not the one this attempt sent is
@@ -599,7 +643,9 @@ with it, and a copy built from this repository loads none.
   wherever the password's own session counts: the network settings, the connected-device list and the
   Tailscale switch, the API key (read, regenerate, delete) and update controls only the owner may
   change. A code that connects a new device, and passing the app on to the tailnet, still take this
-  computer or the password typed again. A request it refuses is refused on the sign-in routes too:
+  computer or the password typed again. So do the AI keys and the addresses the model's calls go
+  to, and a sign-in the hook made has no password to type: with a password set, those writes stay
+  refused to it. A request it refuses is refused on the sign-in routes too:
   it pairs no device, sets no first password and ends no sessions. Its `trustProxy` value decides
   which client address and scheme the server reads from a relayed request: the address the sign-in
   throttle counts, the tailnet check behind Tailscale sign-in, the session cookie's Secure flag and
@@ -622,14 +668,12 @@ These are the edges of what the app can promise, and what to do at each one.
   protections (its updates, its malware scanner, full-disk encryption) on.
 - **On a computer shared with other accounts, set a password.** Without one, the desktop app
   answers only the account that owns the library (see "In the desktop app, 'this computer'
-  means the account that owns the library"), with two exceptions:
-  - the computer's own Tailscale account, only if you turn that switch on (it starts off),
-    because any program on the computer can send the headers `tailscale serve` adds;
-  - a page another account serves on another port of `127.0.0.1`, if you open it in the app's
-    window: a browser sends a site's cookies to every port of that site, so the page receives
-    the window's owner cookie, and the server accepts a copy of it for up to 30 days.
+  means the account that owns the library"), with one exception: a page another account serves
+  on another port of `127.0.0.1`, if you open it in the app's window. A browser sends a site's
+  cookies to every port of that site, so the page receives the window's owner cookie, and the
+  server accepts a copy of it for up to 30 days.
 
-  With a password set, neither counts: every request needs the password, the API key or a
+  With a password set, that does not count either: every request needs the password, the API key or a
   connected device, whichever account sends it. One thing a password does not change is who
   can read the files. A library in a folder other accounts can read (on Windows, a portable
   copy's `data` folder or one on another drive takes that folder's permissions) is readable to

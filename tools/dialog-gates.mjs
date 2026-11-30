@@ -464,6 +464,44 @@ section('a connection saved in the Add dialog is reported however the dialog clo
     delete globalThis.__api;
 }
 
+section('the key field links where a spending limit is set, only for the providers that offer one');
+{
+    // A key with a limit costs at most the limit if it leaks. The pages are
+    // the providers' own, named here rather than read from providers.ts.
+    const { AddConnectionDialog } = surfaces;
+    const kinds = {
+        openrouter: { baseUrl: 'https://openrouter.ai/api/v1', key: 'required', keyUrl: 'https://openrouter.ai/settings/keys' },
+        anthropic: { baseUrl: 'https://api.anthropic.com/v1', key: 'required', format: 'anthropic', keyUrl: 'https://platform.claude.com/settings/keys' },
+        openai: { baseUrl: 'https://api.openai.com/v1', key: 'required', keyUrl: 'https://platform.openai.com/api-keys' },
+        ollama: { baseUrl: 'http://127.0.0.1:11434', key: 'none', editable: true },
+        custom: { baseUrl: 'http://127.0.0.1:1234/v1', key: 'optional', editable: true },
+    };
+    const mountKind = (kind) => act(() => {
+        root1 ??= createRoot(host);
+        root1.render(h(AddConnectionDialog, { open: kind != null, kinds, initialKind: kind ?? undefined, onClose() { }, onDone() { } }));
+    });
+    const limitLinks = () => [...doc.querySelectorAll('[role="dialog"] a')].filter((a) => /spending limit/i.test(a.textContent));
+    renderModal(false);
+    for (const [kind, href] of [
+        ['openrouter', 'https://openrouter.ai/settings/keys'],
+        ['openai', 'https://platform.openai.com/settings/organization/limits'],
+        ['anthropic', 'https://platform.claude.com/settings/spend-limits'],
+    ]) {
+        mountKind(kind);
+        const links = limitLinks();
+        // (This harness's t() does not fill in {{site}}; ai-key-limit-gates checks the site's name.)
+        check(`${kind}: one link, to its own limits page`, links.length === 1 && links[0].getAttribute('href') === href,
+            JSON.stringify(links.map((a) => [a.getAttribute('href'), a.textContent])));
+        check(`${kind}: …opened in a new tab without the opener`, links[0]?.target === '_blank' && /noopener/.test(links[0]?.rel ?? ''));
+        mountKind(null);
+    }
+    for (const kind of ['ollama', 'custom']) {
+        mountKind(kind);
+        check(`${kind}: no spending-limit link (it runs on the learner's own machine)`, limitLinks().length === 0, limitLinks().map((a) => a.textContent).join(' | '));
+        mountKind(null);
+    }
+}
+
 section('closing gives focus and scroll back');
 {
     renderModal(false);

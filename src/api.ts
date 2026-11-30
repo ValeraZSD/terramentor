@@ -7,6 +7,7 @@ import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
 import { clientExtension } from './clientExtension';
+import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortCourseRow, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { LessonWrite, LookBackOffer, ProjectUpdate, RetentionForecast } from './types';
@@ -22,6 +23,18 @@ const BASE = '/api';
 let onAuthRequired: (() => void) | null = null;
 export function setAuthRequiredHandler(fn: (() => void) | null) {
     onAuthRequired = fn;
+}
+
+// With a password set, a change to an AI key or to where the app sends its
+// requests is refused until the password is typed again (server/reauth.js,
+// `reauthRequired`). The dialog that asks registers here
+// (components/PasswordAgainDialog.tsx); a right answer sends the write again,
+// once. Without a handler, or after "Cancel", the refusal is the error.
+/** How the question ended: the right password, the person's Cancel, or the dialog went away (unmount). */
+export type ReauthAnswer = 'confirmed' | 'cancelled' | 'gone';
+let onReauthRequired: (() => Promise<ReauthAnswer>) | null = null;
+export function setReauthHandler(fn: (() => Promise<ReauthAnswer>) | null) {
+    onReauthRequired = fn;
 }
 
 function authRequired(body: Record<string, unknown> | null | undefined) {
@@ -68,7 +81,7 @@ function request<T>(url: string, options?: RequestInit & { timeout?: number }): 
     return trackRead(sendRequest<T>(url, options), options?.method, `${BASE}${url}`);
 }
 
-async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }, reauthAsked = false): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -97,6 +110,13 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             }
 
             if (res.status === 401 && errorData.authRequired) authRequired(errorData);
+            if (res.status === 403 && errorData.reauthRequired && !reauthAsked && onReauthRequired) {
+                clearTimeout(timeoutId);
+                const answer = await onReauthRequired();
+                // A caller that gave up while the dialog was open does not get its write sent.
+                if (answer === 'confirmed' && !options?.signal?.aborted) return sendRequest<T>(url, options, true);
+                if (answer === 'cancelled') noteCancelledRefusal(errorMessage);
+            }
 
             const err = new Error(errorMessage) as any;
             err.status = res.status;
@@ -189,7 +209,7 @@ export type ConnectionKind = 'openrouter' | 'anthropic' | 'openai' | 'gemini' | 
 
 /** Why a connection test failed — a code the screen words in the learner's language. */
 export type ConnectionFailure = 'key' | 'credit' | 'rate' | 'model' | 'unreachable' | 'timeout' | 'empty'
-    | 'needs_model' | 'plan_limit' | 'plan_not_eligible' | 'other';
+    | 'needs_model' | 'plan_limit' | 'plan_not_eligible' | 'spend_limit' | 'other';
 
 export interface ConnectionTest {
     ok: boolean;
@@ -250,7 +270,7 @@ export interface AIJobsResponse {
     fallbacks: Record<string, AIFallbackNote>;
 }
 
-/** `kind`: http (see `status`) | credit | unreachable | empty | error. `place` counts from 1;
+/** `kind`: http (see `status`) | credit | limit | unreachable | empty | error. `place` counts from 1;
  *  `model` is the one that failed, as named then ('' when it had no name). */
 export interface AIFallbackNote { at: string; place: number; model: string; kind: string; status: number | null; times: number }
 
@@ -696,7 +716,12 @@ async function* streamChatSse(
         // frame, whose list is the STORED one (below) — measured in
         // the stored text, not in the streamed text still on screen.
         if (Array.isArray(json.actions) && !json.done && !json.cancelled) onActions?.(json.actions as AiAction[]);
-        if (json.error) throw new Error(serverText(json) ?? String(json.error));
+        // An error frame is the turn's last frame: the server ended
+        // it. `turnEnded` tells the caller this is not a socket that
+        // died under a running turn, which it would follow again.
+        // `noModel`: the refusal is "no AI model is connected"
+        // (the failure record's own flag, server/tasks.js).
+        if (json.error) throw Object.assign(new Error(serverText(json) ?? String(json.error)), { turnEnded: true, noModel: json.failure?.noModel === true });
         if (json.done || json.cancelled) {
             // On cancel the server already persisted the partial
             // turn (with reasoning) — same finalize path as done.
@@ -987,6 +1012,9 @@ export const api = {
     changePassword: (currentPassword: string, newPassword: string) =>
         request<{ ok: boolean }>('/auth/change', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }),
     disableAuth: (password: string) => request<{ ok: boolean }>('/auth/disable', { method: 'POST', body: JSON.stringify({ password }) }),
+    /** The password again, before a change server/reauth.js keeps behind it (PasswordAgainDialog). */
+    confirmPassword: (password: string) =>
+        request<{ ok: boolean }>('/auth/confirm', { method: 'POST', body: JSON.stringify({ password }) }),
     // Ends every other password session and every connected device, password
     // unchanged; this browser gets a fresh session.
     signOutEverywhere: (password: string) => request<{ ok: boolean }>('/auth/sign-out-everywhere', { method: 'POST', body: JSON.stringify({ password }) }),
