@@ -52,7 +52,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: k('The app was closed or restarted while this was running. What it had already saved is kept; start it again from where you began it.') };
     }
     if (f.stalled) {
-        return { messageKey: k('The model went quiet in the middle of its reply and sent nothing more, so the app stopped waiting. Trying again usually works; if it keeps happening, the server behind the model is overloaded or another model may answer.') };
+        return { messageKey: k('The model sent nothing for too long, so the app stopped waiting. Trying again usually works; if it keeps happening, the server behind the model is overloaded or another model may answer.') };
     }
     if (f.looped) {
         return { messageKey: k('The model went round in circles in its reasoning — the same few lines over and over — and was stopped. Local models do this most on long lists of instructions; a shorter question, or a different model in Settings → AI & Models, usually avoids it.') };
