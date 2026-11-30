@@ -9,7 +9,7 @@ import {
 import {
     addDevice, claimPairingOffer, deviceName, removeDevicesExcept, tailscaleLoginOf, tailscaleOwner, tailscaleTrustOn,
 } from '../devices.js';
-import { REAUTH_WINDOW_MS, confirmFor } from '../reauth.js';
+import { REAUTH_WINDOW_MS, confirmFor, forgetConfirmations } from '../reauth.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { k, keyed } from '../clientError.js';
@@ -163,6 +163,7 @@ app.post('/api/auth/sign-out-everywhere', wrap(async (req, res) => {
     if (check.refused) return res.status(check.refused.status).json(check.refused.body);
     if (check.wrong) return res.status(401).json(keyed('Password is incorrect'));
     endEverySession();
+    forgetConfirmations();
     removeDevicesExcept(req.device?.id);
     if (!req.device) setSessionCookie(res, issueToken(req), isSecureRequest(req));
     res.json({ ok: true });
@@ -247,6 +248,7 @@ app.post('/api/auth/change', wrap(async (req, res) => {
         return res.status(400).json(keyed('New password must be at least {{count}} characters', { count: MIN_PASSWORD_LENGTH }));
     }
     await setPassword(newPassword); // a new secret, every session ended → logs out other devices
+    forgetConfirmations(); // the API key outlives a password change; its window does not
     // …and ends every connected device but this one: a changed password is
     // the answer to "something leaked", and a device key is a credential too.
     removeDevicesExcept(req.device?.id);
@@ -260,6 +262,7 @@ app.post('/api/auth/disable', wrap(async (req, res) => {
     if (!isRequestAuthenticated(req)) return res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
     if (await currentPasswordRefused(req, res, req.body && req.body.password, k('Password is incorrect'))) return;
     clearAuth();
+    forgetConfirmations();
     clearSessionCookie(res, isSecureRequest(req));
     res.json({ ok: true });
 }));

@@ -472,7 +472,9 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     app.use('/api/ai/connections', freshPasswordWhen(req => writes(req)
         // Testing a key or an address saves nothing; using, testing or
         // reading a saved connection changes no key and no address; nor does
-        // picking another model on one.
+        // picking another model on one. Switching between connections already
+        // saved (here and in /api/ai/jobs) is not asked: it reaches only an
+        // address and key the owner saved.
         && !(req.method === 'POST' && req.body?.testOnly)
         && !(req.method === 'POST' && DIRECT.test(req.path))
         && !(req.method === 'PATCH' && ['apiKey', 'baseUrl', 'region'].every(f => req.body?.[f] === undefined))));
@@ -483,6 +485,9 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
         try { key = decodeURIComponent(req.path.split('/')[1] || ''); } catch { return true; }
         return settingSpec(key)?.sensitivity === 'network';
     }));
+    // The embeddings provider decides where document text goes; switching the
+    // feature on or naming its model does not.
+    app.use('/api/embeddings/settings', freshPasswordWhen(req => writes(req) && req.body?.provider !== undefined));
     if (desktop) app.use(desktop.protectedRouter);
 
     mount(projectsApi.listRoutes);

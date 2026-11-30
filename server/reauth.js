@@ -23,14 +23,15 @@
 // changes these freely; a device let in without the password was already kept
 // out of them (app.js `onTheComputer`, auth.js ownerPresent).
 //
-// What asks (app.js mounts `requireFreshPassword` on each, in one block):
+// What asks (app.js mounts `freshPasswordWhen` on each, in one block):
 // saving or clearing the provider key, a search backend's key, adding a
 // connection, giving one a new key, address or region, removing one, starting
-// the OpenRouter or ChatGPT sign-in, and the settings rows that say where
-// requests go (settingsSchema.js sensitivity 'network'). What does not: a
-// test-only try (nothing is saved), picking a model or a saved connection
-// (every saved one was confirmed when it was saved), and the OpenRouter
-// return, which only spends an attempt a confirmed start made.
+// the OpenRouter or ChatGPT sign-in, the settings rows that say where
+// requests go (settingsSchema.js sensitivity 'network') and the embeddings
+// provider. What does not: a test-only try (nothing is saved), picking a
+// model, switching to a connection already saved (it reaches only an address
+// and key the owner saved), and the OpenRouter return, which only spends an
+// attempt a confirmed start made.
 import { isAuthEnabled, passwordCredentialOf } from './auth.js';
 import { keyed } from './clientError.js';
 
@@ -57,6 +58,11 @@ export function confirmFor(req) {
     confirmed.delete(id); // re-inserted last, so the cap drops older windows first
     confirmed.set(id, now + REAUTH_WINDOW_MS);
     return true;
+}
+
+/** Close every window: the password changed or was removed, or every sign-in ended. */
+export function forgetConfirmations() {
+    confirmed.clear();
 }
 
 /** Has the credential on this request typed the password within the window? */

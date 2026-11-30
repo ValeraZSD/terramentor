@@ -118,6 +118,21 @@ const writers = (id) => [
     { name: 'settings: the Ollama address', method: 'PUT', path: '/api/settings/ai_ollama_url', body: { value: 'http://127.0.0.1:11434' }, past: 200 },
     { name: 'settings: the provider', method: 'PUT', path: '/api/settings/ai_provider', body: { value: 'openai' }, past: 200 },
     { name: 'settings: the SearXNG address', method: 'PUT', path: '/api/settings/searxng_url', body: { value: 'http://127.0.0.1:8888' }, past: 200 },
+    { name: 'the embeddings provider', method: 'POST', path: '/api/embeddings/settings', body: { provider: 'openai' }, past: 200 },
+];
+
+/**
+ * The same writes spelt the ways Express also routes them: another case, a
+ * trailing slash, an encoded key, a model pick that carries a key. A check
+ * that matched only the plain spelling would let these through.
+ */
+const variants = (id) => [
+    { name: 'the key route in capitals', method: 'PUT', path: '/API/AI/KEY', body: { apiKey: 'sk-variant', baseUrl: 'https://api.example.com/v1' } },
+    { name: 'the key route with a trailing slash', method: 'PUT', path: '/api/ai/key/', body: { apiKey: 'sk-variant', baseUrl: 'https://api.example.com/v1' } },
+    { name: 'the provider row with an encoded underscore', method: 'PUT', path: '/api/settings/ai%5Fprovider', body: { value: 'openai' } },
+    { name: 'a model pick that also clears the key', method: 'PATCH', path: `/api/ai/connections/${id}`, body: { model: 'm', apiKey: '' } },
+    { name: 'an address change with a trailing slash', method: 'PATCH', path: `/api/ai/connections/${id}/`, body: { baseUrl: 'http://127.0.0.1:7/v1' } },
+    { name: 'the OpenRouter start in capitals', method: 'POST', path: '/api/AI/OpenRouter/Start', body: { callbackUrl: 'http://127.0.0.1:5173/connect/openrouter' } },
 ];
 
 /** What changes no key and no address, and is never asked. */
@@ -127,6 +142,8 @@ const exempt = (id) => [
     { name: 'using a saved connection', method: 'POST', path: `/api/ai/connections/${id}/use` },
     { name: 'a display setting', method: 'PUT', path: '/api/settings/theme', body: { value: 'dark' } },
     { name: 'the OpenRouter return (bound to a started attempt)', method: 'POST', path: '/api/ai/openrouter/finish', body: { code: 'c', state: 's' } },
+    { name: 'using a saved connection, with an address and key in the body', method: 'POST', path: `/api/ai/connections/${id}/use/`, body: { baseUrl: 'http://127.0.0.1:6/v1', apiKey: 'sk-smuggled' } },
+    { name: 'switching embeddings on, no provider named', method: 'POST', path: '/api/embeddings/settings', body: { enabled: true } },
 ];
 
 // ChatGPT's sign-in is asked from a page on 127.0.0.2, which it refuses (409)
@@ -155,11 +172,16 @@ try {
     const session = cookieOf(login, 'sp_sid');
     ok('signed in', login.status === 200 && !!session, `${login.status}`);
     const baseRow = () => db.prepare("SELECT value FROM settings WHERE key = 'ai_openai_base_url'").get()?.value;
+    const row = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value;
     db.prepare("UPDATE settings SET value = 'https://start.example.org/v1' WHERE key = 'ai_openai_base_url'").run();
     const id2 = savedConnection();
     const countBefore = connections.listConnections().connections.length;
     const baseBefore = baseRow();
     const keyBefore = savedKey();
+    const providerBefore = row('ai_provider');
+    const embeddingBefore = row('embedding_provider');
+    const connBefore = () => connections.listConnections().connections.find(c => c.id === id2);
+    const id2Before = JSON.stringify(connBefore());
     for (const w of writers(id2)) {
         const r = await send(w, { cookie: session });
         ok(`${w.name}: refused, reauthRequired`, asked(r), `${r.status} ${JSON.stringify(r.body)?.slice(0, 160)}`);
@@ -173,10 +195,30 @@ try {
         ok('…the saved connection is still there, on its address', list.connections.some(c => c.id === id2 && /127\.0\.0\.1:9\b/.test(c.baseUrl)), JSON.stringify(list.connections.map(c => [c.id, c.baseUrl])));
         ok('…and no connection was added', list.connections.length === countBefore, `${countBefore} → ${list.connections.length}`);
         ok('…and the model address row is unchanged', baseRow() === baseBefore, `${baseBefore} → ${baseRow()}`);
+        ok('…nor the embeddings provider', row('embedding_provider') === embeddingBefore, `${embeddingBefore} → ${row('embedding_provider')}`);
     }
+    for (const w of variants(id2)) {
+        const r = await send(w, { cookie: session });
+        ok(`asked: ${w.name}`, asked(r), `${r.status} ${JSON.stringify(r.body)?.slice(0, 160)}`);
+    }
+    ok('…none of them wrote: the key, the provider and the connection are as they were',
+        savedKey() === keyBefore && row('ai_provider') === providerBefore && JSON.stringify(connBefore()) === id2Before,
+        `${savedKey()} ${row('ai_provider')} ${JSON.stringify(connBefore())}`);
     for (const w of exempt(id2)) {
         const r = await send(w, { cookie: session });
         ok(`not asked: ${w.name}`, !asked(r) && r.status !== 401, `${r.status} ${JSON.stringify(r.body)?.slice(0, 160)}`);
+    }
+    {
+        // What is let through saves no key and no new address: the model pick lands,
+        // and using the saved connection points the model at that connection's own address and key.
+        const after = connBefore();
+        const everyAddress = JSON.stringify(connections.listConnections().connections.map(c => c.baseUrl));
+        ok('…the let-through writes brought in no new key or address',
+            [keyBefore, 'sk-gate-saved'].includes(savedKey()) && !!after && [baseBefore, after.baseUrl].includes(baseRow()) && row('embedding_provider') === embeddingBefore
+            && !!after && after.baseUrl.includes('127.0.0.1:9') && !everyAddress.includes('127.0.0.1:6'),
+            `key ${keyBefore}->${savedKey()} emb ${embeddingBefore}->${row('embedding_provider')} addrs ${JSON.stringify(connections.listConnections().connections.map(c => c.baseUrl))}`);
+        ok('…and the test-only try added no connection', connections.listConnections().connections.length === countBefore,
+            `${countBefore} → ${connections.listConnections().connections.length}`);
     }
 
     // ── 3. wrong answers are wrong guesses of the sign-in throttle ────────────
@@ -242,6 +284,13 @@ try {
         const fresh = auth.regenerateApiKey();
         const renewed = await send(w, { bearer: fresh });
         ok('a regenerated API key starts unconfirmed', asked(renewed), `${renewed.status}`);
+        // The API key outlives a password change; the window it opened does not.
+        await call('/api/auth/confirm', { method: 'POST', bearer: fresh, body: { password: 'correct horse battery' } });
+        ok('…confirmed, it goes through', (await send(w, { bearer: fresh })).status === 200);
+        const changed = await call('/api/auth/change', { method: 'POST', bearer: fresh, body: { currentPassword: 'correct horse battery', newPassword: 'correct horse battery 2' } });
+        ok('the password is changed', changed.status === 200, `${changed.status}`);
+        const afterChange = await send(w, { bearer: fresh });
+        ok('…and the same API key is asked again', asked(afterChange), `${afterChange.status}`);
     }
 } finally {
     server.close();
