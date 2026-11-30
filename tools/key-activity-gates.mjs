@@ -194,6 +194,16 @@ console.log('\n--- the key in use: PUT and DELETE /api/ai/key ---');
     okStatus('DELETE it again', await api('/api/ai/key', 'DELETE'));
     okStatus('PUT an empty key', await api('/api/ai/key', 'PUT', { apiKey: '' }));
     expectRows('clearing a key that is not there writes nothing', []);
+
+    // …and when that address lands, the connection made for it takes the key:
+    // one row, naming it, and none for the connection it left.
+    okStatus('PUT a key for an address not saved yet', await api('/api/ai/key', 'PUT', { apiKey: KEYS.main1, baseUrl: 'http://127.0.0.2:9/v1' }));
+    expectRows('…writes nothing yet', []);
+    put('ai_openai_base_url', 'http://127.0.0.2:9/v1');
+    const moved = await api('/api/ai/connections');
+    const now = moved.json?.activeId;
+    check('the address made a connection of its own', Number.isInteger(now) && now !== id, JSON.stringify(moved.json));
+    expectRows('once it lands, one key.added for that connection', [`ai key.added connection=${now} kind=custom`]);
 }
 
 // ── the key "Connect OpenRouter" brings back ───────────────────────────────
