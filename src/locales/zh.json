@@ -600,7 +600,7 @@
   "Application": "应用",
   "Applied": "已应用",
   "Apply": "应用",
-  "Approve a key for this app on openrouter.ai, without copying one. Or paste a key you already have:": "在 openrouter.ai 为本应用批准一个密钥，无需复制。或粘贴你已有的密钥：",
+  "Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:": "在 openrouter.ai 为本应用批准一个密钥，无需复制；该页面会为它填入 10 美元的消费上限，你可以修改。或粘贴你已有的密钥：",
   "Apricot": "杏色",
   "Archive": "归档",
   "Archive expands too large (> {{mb}} MB uncompressed); refusing as a possible zip bomb.": "压缩包解压后过大（> {{mb}} MB）；疑似 zip 炸弹，已拒绝。",

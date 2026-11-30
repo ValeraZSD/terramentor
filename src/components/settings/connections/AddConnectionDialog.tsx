@@ -322,7 +322,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                             >
                                 {t("Sign in with OpenRouter")}
                             </Button>
-                            <p className="text-sm text-slate-500 dark:text-slate-400">{t("Approve a key for this app on openrouter.ai, without copying one. Or paste a key you already have:")}</p>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">{t("Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:")}</p>
                         </div>
                     )}
 

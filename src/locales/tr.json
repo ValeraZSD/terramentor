@@ -748,7 +748,7 @@
   "Application": "Uygulama",
   "Applied": "Uygulandı",
   "Apply": "Uygula",
-  "Approve a key for this app on openrouter.ai, without copying one. Or paste a key you already have:": "openrouter.ai üzerinde bu uygulama için bir anahtarı kopyalamadan onaylayın. Ya da zaten sahip olduğunuz bir anahtarı yapıştırın:",
+  "Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:": "openrouter.ai üzerinde bu uygulama için bir anahtarı kopyalamadan onaylayın; o sayfa anahtara değiştirebileceğiniz 10 USD harcama sınırı koyar. Ya da zaten sahip olduğunuz bir anahtarı yapıştırın:",
   "Apricot": "Kayısı",
   "Archive": "Arşivle",
   "Archive expands too large (> {{mb}} MB uncompressed); refusing as a possible zip bomb.": "Arşiv açıldığında çok büyüyor (sıkıştırılmamış hâli {{mb}} MB'tan büyük); olası bir zip bombası olarak reddedildi.",

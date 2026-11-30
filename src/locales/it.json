@@ -896,7 +896,7 @@
   "Application": "Applicazione",
   "Applied": "Applicato",
   "Apply": "Applica",
-  "Approve a key for this app on openrouter.ai, without copying one. Or paste a key you already have:": "Approva una chiave per questa app su openrouter.ai, senza copiarne una. Oppure incolla una chiave che hai già:",
+  "Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:": "Approva una chiave per questa app su openrouter.ai, senza copiarne una; quella pagina le imposta un limite di spesa di 10 USD, che puoi cambiare. Oppure incolla una chiave che hai già:",
   "Apricot": "Albicocca",
   "Archive": "Archivio",
   "Archive expands too large (> {{mb}} MB uncompressed); refusing as a possible zip bomb.": "L'archivio decompresso diventa troppo grande (> {{mb}} MB); rifiutato come possibile zip bomb.",

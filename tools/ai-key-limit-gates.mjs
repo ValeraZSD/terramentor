@@ -86,6 +86,9 @@ try {
         const limit = url?.searchParams.get('limit');
         check('it asks for a credit limit, in the shape openrouter.ai accepts', /^\d{1,6}(\.\d{1,2})?$/.test(limit ?? '') && Number(limit) > 0, String(limit));
         check('the limit is USD 10', Number(limit) === 10, String(limit));
+        // The dialog tells the learner the amount before they press Sign in.
+        const said = /fills in a USD (\d+(?:\.\d+)?) spending limit/.exec(readFileSync('src/components/settings/connections/AddConnectionDialog.tsx', 'utf8'));
+        check('the sign-in line names the same amount the sign-in asks for', said && Number(said[1]) === Number(limit), said ? `says ${said[1]}, asks ${limit}` : 'no amount in the sign-in line');
         check('it names the key, so it can be found on the keys page', (url?.searchParams.get('key_label') ?? '').length > 0, url?.search);
         check('…and keeps what the exchange needs', ['callback_url', 'code_challenge', 'state'].every(p => url?.searchParams.get(p)) && url?.searchParams.get('code_challenge_method') === 'S256', url?.search);
         check('starting fetched nothing (the browser goes there, not the server)', offHost.length === before, offHost.slice(before).join(', '));

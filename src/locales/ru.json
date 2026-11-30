@@ -1044,7 +1044,7 @@
   "Application": "Приложение",
   "Applied": "Применено",
   "Apply": "Применить",
-  "Approve a key for this app on openrouter.ai, without copying one. Or paste a key you already have:": "Одобрите ключ для этого приложения на openrouter.ai, ничего не копируя. Или вставьте ключ, который у вас уже есть:",
+  "Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:": "Одобрите ключ для этого приложения на openrouter.ai, ничего не копируя; эта страница задаст ему лимит расходов 10 USD, который можно изменить. Или вставьте ключ, который у вас уже есть:",
   "Apricot": "Абрикосовый",
   "Archive": "Архив",
   "Archive expands too large (> {{mb}} MB uncompressed); refusing as a possible zip bomb.": "Архив после распаковки слишком велик (> {{mb}} МБ); отклонён как возможная zip-бомба.",

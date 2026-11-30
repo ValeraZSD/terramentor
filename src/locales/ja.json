@@ -600,7 +600,7 @@
   "Application": "アプリケーション",
   "Applied": "適用しました",
   "Apply": "適用",
-  "Approve a key for this app on openrouter.ai, without copying one. Or paste a key you already have:": "openrouter.ai でこのアプリ用のキーを承認します。キーのコピーは不要です。お持ちのキーを貼り付けることもできます：",
+  "Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:": "openrouter.ai でこのアプリ用のキーを承認します。キーのコピーは不要です。そのページでキーに 10 USD の利用上限が入力されており、変更できます。お持ちのキーを貼り付けることもできます：",
   "Apricot": "アプリコット",
   "Archive": "アーカイブ",
   "Archive expands too large (> {{mb}} MB uncompressed); refusing as a possible zip bomb.": "アーカイブの展開後のサイズが大きすぎます (> {{mb}} MB)。zip 爆弾の可能性があるため拒否しました。",
