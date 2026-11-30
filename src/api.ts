@@ -38,8 +38,9 @@ export function setReauthHandler(fn: (() => Promise<ReauthAnswer>) | null) {
 
 // After "Cancel" the write's caller still gets its error (its busy state has to
 // end), but the person chose this: the error toast it would raise says nothing
-// they do not know, so the store drops it (`addToast`). Only the refusal text
-// of a cancel in the last few seconds is dropped.
+// they do not know, so the store drops it (`addToast`). Only a toast whose
+// message or details IS the refusal text, within a few seconds of the cancel,
+// is dropped; a caller that wraps the text in a sentence of its own still shows it.
 let cancelledRefusal: { text: string; until: number } | null = null;
 export function isCancelledRefusal(text: string | undefined): boolean {
     return !!text && !!cancelledRefusal && cancelledRefusal.until > Date.now() && cancelledRefusal.text === text;
@@ -1015,11 +1016,11 @@ export const api = {
     changePassword: (currentPassword: string, newPassword: string) =>
         request<{ ok: boolean }>('/auth/change', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }),
     disableAuth: (password: string) => request<{ ok: boolean }>('/auth/disable', { method: 'POST', body: JSON.stringify({ password }) }),
-    // Ends every other password session and every connected device, password
-    // unchanged; this browser gets a fresh session.
     /** The password again, before a change server/reauth.js keeps behind it (PasswordAgainDialog). */
     confirmPassword: (password: string) =>
-        request<{ ok: boolean; windowSeconds: number }>('/auth/confirm', { method: 'POST', body: JSON.stringify({ password }) }),
+        request<{ ok: boolean }>('/auth/confirm', { method: 'POST', body: JSON.stringify({ password }) }),
+    // Ends every other password session and every connected device, password
+    // unchanged; this browser gets a fresh session.
     signOutEverywhere: (password: string) => request<{ ok: boolean }>('/auth/sign-out-everywhere', { method: 'POST', body: JSON.stringify({ password }) }),
     getApiKey: () => request<{ apiKey: string | null }>('/auth/apikey'),
     regenerateApiKey: () => request<{ apiKey: string }>('/auth/apikey/regenerate', { method: 'POST' }),

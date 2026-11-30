@@ -90,7 +90,9 @@ export default function PasswordAgainDialog() {
         try {
             await api.confirmPassword(password);
             setPassword('');
-            settle('confirmed', question);
+            // The window belongs to the sign-in, not to the question: if this one
+            // was cancelled and another opened meanwhile, that one is answered too.
+            settle('confirmed');
         } catch (err: any) {
             if (question !== asking) return;
             const wait = Number(err?.data?.retryAfter);
@@ -106,8 +108,10 @@ export default function PasswordAgainDialog() {
             }
             // A wrong answer is retyped, not edited: the field is emptied and focused.
             setPassword('');
-            setBusy(false);
             setRefused(n => n + 1);
+        } finally {
+            // Unless another question's own check has taken the dialog over.
+            if (asking === null || asking === question) setBusy(false);
         }
     };
 
