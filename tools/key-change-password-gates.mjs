@@ -133,6 +133,7 @@ const variants = (id) => [
     { name: 'the key route in capitals', method: 'PUT', path: '/API/AI/KEY', body: { apiKey: 'sk-variant', baseUrl: 'https://api.example.com/v1' } },
     { name: 'the key route with a trailing slash', method: 'PUT', path: '/api/ai/key/', body: { apiKey: 'sk-variant', baseUrl: 'https://api.example.com/v1' } },
     { name: 'the provider row with an encoded underscore', method: 'PUT', path: '/api/settings/ai%5Fprovider', body: { value: 'openai' } },
+    { name: 'a settings write naming no row in its path', method: 'PUT', path: '/api/settings', body: { ai_provider: 'openai' } },
     { name: 'a model pick that also clears the key', method: 'PATCH', path: `/api/ai/connections/${id}`, body: { model: 'm', apiKey: '' } },
     { name: 'an address change with a trailing slash', method: 'PATCH', path: `/api/ai/connections/${id}/`, body: { baseUrl: 'http://127.0.0.1:7/v1' } },
     { name: 'the OpenRouter start in capitals', method: 'POST', path: '/api/AI/OpenRouter/Start', body: { callbackUrl: 'http://127.0.0.1:5173/connect/openrouter' } },

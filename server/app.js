@@ -483,7 +483,8 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
         if (!writes(req)) return false;
         let key;
         try { key = decodeURIComponent(req.path.split('/')[1] || ''); } catch { return true; }
-        return settingSpec(key)?.sensitivity === 'network';
+        // A write that names no row in its path could carry any row in its body.
+        return !key || settingSpec(key)?.sensitivity === 'network';
     }));
     // The embeddings provider decides where document text goes; switching the
     // feature on or naming its model does not.
