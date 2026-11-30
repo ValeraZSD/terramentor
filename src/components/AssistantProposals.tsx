@@ -491,8 +491,10 @@ function ApplyFoot({ outcome, busy, inPlace, canApply, onApply, onUndo, applyLab
         <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
             <Button size="sm" variant="neutral" icon={<Check className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} disabled={inPlace} onClick={onApply}>{applyLabel}</Button>
             {/* The heading and the button say nothing is done yet; after an
-                Undo the same button is back, so say why. */}
-            {outcome?.state === 'undone' && (
+                Undo the same button is back, so say why. An Undo that kept
+                fields changed since says so above, and "back as it was"
+                would contradict it. */}
+            {outcome?.state === 'undone' && !outcome.kept?.length && (
                 <span className="text-sm text-slate-500 dark:text-slate-400">{t("Undone: it is back as it was.")}</span>
             )}
         </div>

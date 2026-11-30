@@ -232,6 +232,23 @@ console.log('--- a course change the assistant offers ---');
     m.done();
 }
 {
+    // An Undo that keeps a name changed since: the kept line says so, and the
+    // foot must not say "back as it was" beside it.
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ name: 'Dutch', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }),
+        applyAssistantEdit: async () => ({ current: { name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }, id: 6 }),
+        undoAssistantEdit: async () => ({ current: { name: 'Dutch B1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }, kept: ['name'] }),
+    };
+    const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { name: 'Dutch A1' }, refused: [] }], turnKey: `t${++turn}` }));
+    await act(async () => { button(m.host, 'Rename the course').click(); });
+    await wait(20);
+    await act(async () => { button(m.host, 'Undo').click(); });
+    await wait(20);
+    check('undone with a field kept: the kept line says so, and the foot does not claim all is back',
+        /Kept what you changed since/.test(m.host.textContent) && !/Undone: it is back as it was\./.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+{
     // A description change: under its name, removed words struck, added ones marked.
     globalThis.__api = {
         getAssistantTarget: async () => ({ name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Dutch for a café.' }),
