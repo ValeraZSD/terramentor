@@ -106,7 +106,7 @@ type UndoStep =
  * covering the control pressed hundreds of times a session to show a progress
  * chip is the wrong trade. It reappears the moment the session closes.
  */
-const SURFACE = 'fixed inset-0 z-[45] safe-p-0 flex flex-col overflow-hidden bg-slate-100 dark:bg-slate-900';
+const SURFACE = 'fixed inset-0 z-[45] safe-p-0 flex flex-col overflow-hidden page-canvas';
 
 /** The session's own screens (cards waiting, paused, complete) are the whole
  *  screen and are pressed on a phone: their actions stack at full width, lg. */

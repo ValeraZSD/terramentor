@@ -60,7 +60,7 @@ export default function DeckDashboard() {
 
     if (loading && !deck) {
         return (
-            <div className="flex flex-1 items-center justify-center bg-slate-100 dark:bg-slate-900">
+            <div className="flex flex-1 items-center justify-center page-canvas">
                 <div className="text-center">
                     <Loader2 className="mx-auto mb-4 h-10 w-10 animate-spin text-accent-fg" />
                     <p className="font-medium text-slate-600 dark:text-slate-300">{t("Counting your cards…")}</p>
@@ -70,7 +70,7 @@ export default function DeckDashboard() {
     }
     if (!deck || currentProjectId == null) {
         return (
-            <div className="flex flex-1 items-center justify-center bg-slate-100 dark:bg-slate-900">
+            <div className="flex flex-1 items-center justify-center page-canvas">
                 <div className="text-center text-slate-400">
                     <Layers className="mx-auto mb-3 h-12 w-12 opacity-50" />
                     <p className="text-lg font-medium">{t("No deck data")}</p>
@@ -99,7 +99,7 @@ export default function DeckDashboard() {
     };
 
     return (
-        <div className="flex-1 overflow-auto bg-slate-100 dark:bg-slate-900">
+        <div className="flex-1 overflow-auto page-canvas [--lane:28rem]">
             <div className="mx-auto max-w-4xl space-y-4 p-4 sm:space-y-6 sm:p-6">
 
                 <div className="flex items-start justify-between gap-3">
