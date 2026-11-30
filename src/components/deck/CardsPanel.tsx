@@ -12,6 +12,7 @@ import { TextInput } from '../ui/Field';
 import DeckBar from './DeckBar';
 import DeckForecast from './DeckForecast';
 import DeckStages from './DeckStages';
+import WordListWaiting from './WordListWaiting';
 import { RetentionButton, RetentionEditor } from './RetentionTarget';
 import { fmt } from './deckPalette';
 import { useTranslation } from 'react-i18next';
@@ -340,6 +341,9 @@ export default function CardsPanel({
                 this panel is part of (`DashboardSection`). */}
             <DashboardSection icon={Layers} title={t("Your cards")}>
                 <DeckBar totals={deck.totals} matureDays={deck.matureDays} />
+                {deck.wordList && (
+                    <WordListWaiting projectId={projectId} status={deck.wordList} onStarted={() => void load({ silent: true })} />
+                )}
                 {deck.reviewed > 0 && (
                     <p className="mt-4 border-t border-slate-100 pt-3 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
                         {/* Not "retention". True retention is the share of

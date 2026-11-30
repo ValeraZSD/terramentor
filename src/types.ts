@@ -45,6 +45,9 @@ export interface DeckData {
     currentStageId: number | null;
     /** The recall target its cards are scheduled for (`getRetention`), not observed recall. */
     desiredRetention: number;
+    /** A deck made from a word list, while words still wait for a meaning
+     *  (`words`, not cards yet) or cards for a sentence (`sentences`). */
+    wordList?: { words: number; sentences: number; running: boolean; held: boolean; modelReady: boolean };
 }
 
 /** GET /api/projects/:id/deck/retention-forecast: answers a day each target would ask for. */

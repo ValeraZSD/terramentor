@@ -169,7 +169,8 @@ export default function WordListModal() {
                 text,
                 wordLanguage: wordLanguage || null,
                 translateTo: isSupportedLanguage(ui) ? ui : 'en',
-                examples: model && examples,
+                // With no model yet the sentences wait in the deck, like the meanings.
+                examples,
             });
             await loadProjects();
             reset();
@@ -206,7 +207,10 @@ export default function WordListModal() {
             case 'too-long': return t("Longer than {{count}} characters", { count: WORD_FIELD_MAX });
             case 'duplicate': return t("Same as line {{line}}", { line: p.firstLine });
             case 'header': return t("Column titles");
-            case 'over-limit': return t("Past the limit of {{limit}} words, with {{more}} more", { limit: num(WORD_LIST_MAX_ROWS), more: num(parsed.overLimit) });
+            // `overLimit` counts this line too.
+            case 'over-limit': return parsed.overLimit > 1
+                ? t("Past the limit of {{limit}} words, with {{more}} more", { limit: num(WORD_LIST_MAX_ROWS), more: num(parsed.overLimit - 1) })
+                : t("Past the limit of {{limit}} words", { limit: num(WORD_LIST_MAX_ROWS) });
         }
     };
 
@@ -377,12 +381,12 @@ export default function WordListModal() {
                         <p id="word-list-examples-help" className="text-sm text-slate-500 dark:text-slate-400">
                             {model
                                 ? t("AI writes a short sentence that uses the word, and it is checked before it goes on the card.")
-                                : t("Connect an AI model in Settings to add a sentence that uses each word.")}
+                                : t("A short sentence that uses the word, written and checked once an AI model is connected in Settings.")}
                         </p>
                     </div>
                     <Switch id="word-list-examples" label={t("Example sentence on each card")}
                         describedBy="word-list-examples-help"
-                        checked={model && examples} disabled={!model || busy} onChange={chooseExamples} />
+                        checked={examples} disabled={busy} onChange={chooseExamples} />
                 </div>
             </div>
         </Modal>

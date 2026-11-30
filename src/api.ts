@@ -2443,6 +2443,10 @@ export const api = {
         timeout: 120000,
     }),
 
+    /** Ask again for every meaning and sentence a word-list deck still waits for. */
+    continueWordList: (projectId: number) =>
+        request<{ taskId: string | null }>(`/projects/${projectId}/deck/word-list/continue`, { method: 'POST' }),
+
     // Card media. Descriptions serve the tutor and a screen reader from one
     // string; the sweep is a background chain, so progress is polled.
     getMediaDescriptionStatus: (projectId?: number) =>
