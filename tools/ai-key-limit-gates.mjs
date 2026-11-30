@@ -19,7 +19,7 @@
 // that passes loopback through and refuses everything else, on a scratch
 // library set in-process.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -194,6 +194,13 @@ try {
         const providers = await loadTs('src/components/settings/connections/providers.ts');
         const text = providers.FAILURE_TEXT?.spend_limit ?? '';
         check('a test that hit the limit has its own sentence', /spending limit/i.test(text) && !/copied/i.test(text), text);
+
+        // The client's copy of the pattern says the same as the server's.
+        const { SPEND_LIMIT_RE } = await import('../server/spendLimit.js');
+        const clientSource = /const SPEND_LIMIT = \/(.+)\/(\w*);/.exec(readFileSync('src/utils/failureCause.ts', 'utf8'));
+        check('the client reads a spent limit by the same pattern as the server',
+            clientSource && clientSource[1].toLowerCase() === SPEND_LIMIT_RE.source.toLowerCase() && clientSource[2] === SPEND_LIMIT_RE.flags && SPEND_LIMIT_RE.flags.includes('i'),
+            clientSource ? `${clientSource[1]} vs ${SPEND_LIMIT_RE.source}` : 'no SPEND_LIMIT literal in failureCause.ts');
 
         const { plainCause, retryMayHelp } = await loadTs('src/utils/failureCause.ts');
         // The record as the chat client fills it (server/ai.js): the message
