@@ -121,6 +121,20 @@ function unquote(field: string): string {
 }
 
 const DIRECTIVE = /^#\s*separator\s*:\s*(tab|semicolon|comma|pipe|space)\s*$/i;
+/** Anki's notes export names the columns that are not fields (`#tags column:3`). */
+const META_COLUMN = /^#\s*(guid|notetype|deck|tags)\s+column\s*:\s*(\d+)\s*$/i;
+
+/** The 0-based columns an Anki export marks as id, note type, deck or tags. */
+function metaColumns(lines: string[]): Set<number> {
+    const cols = new Set<number>();
+    for (const line of lines) {
+        const t = line.trim();
+        if (!t.startsWith('#')) break;
+        const m = META_COLUMN.exec(t);
+        if (m && Number(m[2]) >= 1) cols.add(Number(m[2]) - 1);
+    }
+    return cols;
+}
 
 function chooseSeparator(lines: string[]): WordListSeparator {
     for (const line of lines) {
@@ -139,7 +153,7 @@ function chooseSeparator(lines: string[]): WordListSeparator {
 
 /** The key two rows are the same card by: the same word with the same translation. */
 const sameKey = (word: string, translation: string) =>
-    `${word.normalize('NFC').toLocaleLowerCase()}\u0000${translation.normalize('NFC').toLocaleLowerCase()}`;
+    `${word.normalize('NFC').toLowerCase()}\u0000${translation.normalize('NFC').toLowerCase()}`;
 
 const shown = (line: string) => (line.length > 120 ? `${line.slice(0, 119)}…` : line);
 
@@ -148,9 +162,10 @@ const shown = (line: string) => (line.length > 120 ? `${line.slice(0, 119)}…` 
  * to that many characters (the server refuses such a text before it gets here).
  */
 export function parseWordList(input: string): ParsedWordList {
-    const text = String(input ?? '').slice(0, WORD_LIST_MAX_CHARS).replace(/^﻿/, '');
+    const text = String(input ?? '').slice(0, WORD_LIST_MAX_CHARS).replace(/^\uFEFF/, '');
     const lines = text.split(/\r\n|\n|\r/);
     const separator = chooseSeparator(lines);
+    const skipColumns = metaColumns(lines);
     const rows: WordRow[] = [];
     const problems: WordProblem[] = [];
     let problemCount = 0;
@@ -172,7 +187,9 @@ export function parseWordList(input: string): ParsedWordList {
 
         let parts: string[];
         if (separator === 'none') parts = [trimmed];
-        else if (separator === 'comma' && !raw.includes('"')) parts = splitLine(raw, ',', 2);
+        else if (skipColumns.size) {
+            parts = splitLine(raw, SEPARATOR_CHAR[separator], Infinity).filter((_, i) => !skipColumns.has(i));
+        } else if (separator === 'comma' && !raw.includes('"')) parts = splitLine(raw, ',', 2);
         else parts = splitLine(raw, SEPARATOR_CHAR[separator], 3);
         const [word = '', translation = '', example = ''] = parts;
 

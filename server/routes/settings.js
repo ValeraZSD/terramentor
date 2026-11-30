@@ -12,7 +12,7 @@ import { ICON_SETTING_KEYS } from '../iconArt.js';
 import { refreshDesktopIcon } from '../desktopIcon.js';
 import { currentAppIcon } from '../appIconSettings.js';
 import { scheduleSearchWords } from '../searchWords.js';
-import { scheduleWordListResume } from '../wordListDeck.js';
+import { PENDING_PREFIX as WORD_LIST_PENDING, scheduleWordListResume } from '../wordListDeck.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
@@ -32,7 +32,9 @@ app.get('/api/settings', (req, res) => {
         // via /api/auth/*, and the cloud provider key via /api/ai/key (the AI
         // panel learns whether a key is saved from /api/ai/status, never its
         // value).
-        settings.forEach(s => { if (!isSecretSettingKey(s.key)) result[s.key] = s.value; });
+        // A word list's work left (up to 5,000 words) is the server's own
+        // queue; no screen reads it, so it is not sent on every load.
+        settings.forEach(s => { if (!isSecretSettingKey(s.key) && !s.key.startsWith(WORD_LIST_PENDING)) result[s.key] = s.value; });
         res.json(result);
     } catch (err) {
         console.error('[Settings] DB error:', err.message);

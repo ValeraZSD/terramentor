@@ -54,6 +54,10 @@ const TRUTH = {
 };
 const WRITES_TRANSLATION = { zzz: 'banana', vraag: 'question' }; // zzz: a wrong one, disputed
 let checkerDown = false;
+// Only the pass that shows no pool fails: the pool pass alone still answers.
+let freePassDown = false;
+// Called on every writing call (a test deletes a deck mid-run with it).
+let onWrite = null;
 const prompts = { write: [], check: [], arbiter: [] };
 const stub = createServer((req, res) => {
     let body = '';
@@ -65,6 +69,7 @@ const stub = createServer((req, res) => {
         let content;
         if (/study a vocabulary list/.test(system)) {
             prompts.write.push({ system, user });
+            onWrite?.();
             const items = [];
             for (const m of user.matchAll(/^(\d+)\. (\S+)(?: = (.+)| \(translate\))$/gm)) {
                 const [, n, word] = m;
@@ -77,7 +82,7 @@ const stub = createServer((req, res) => {
             }
             content = JSON.stringify({ items });
         } else if (/checking a practice drill/.test(system)) {
-            if (checkerDown) { res.writeHead(500); res.end('{"error":{"message":"stub: checker down"}}'); return; }
+            if (checkerDown || (freePassDown && !/POOL/.test(user))) { res.writeHead(500); res.end('{"error":{"message":"stub: checker down"}}'); return; }
             prompts.check.push({ system, user });
             const answers = [];
             for (const m of user.matchAll(/^(\d+)\. (.+)$/gm)) {
@@ -134,9 +139,13 @@ check('tab: word, translation, example', same(rowsOf('huis\thouse\tHet huis is g
 check('semicolon: a comma in the translation stays', same(rowsOf('huis;house, home\nkat;cat'), [['huis', 'house, home', ''], ['kat', 'cat', '']]));
 check('comma: only the first comma splits', same(rowsOf('huis,house, home\nkat,cat'), [['huis', 'house, home', ''], ['kat', 'cat', '']]));
 check('CSV quotes and a doubled quote', same(rowsOf('"huis, het",house\n"zeggen","to say ""hi"""'), [['huis, het', 'house', ''], ['zeggen', 'to say "hi"', '']]));
-check('one word per line, blank lines skipped, CRLF and a BOM', same(rowsOf('﻿huis\r\n\r\n  kat  \r\n'), [['huis', '', ''], ['kat', '', '']]));
+check('one word per line, blank lines skipped, CRLF and a BOM', same(rowsOf('\uFEFFhuis\r\n\r\n  kat  \r\n'), [['huis', '', ''], ['kat', '', '']]));
 check("Anki's #separator line is obeyed and # lines are skipped",
     same(rowsOf('#separator:semicolon\n#html:false\nhuis;house,home'), [['huis', 'house,home', '']]));
+check("Anki's tags column is not read as an example sentence",
+    same(rowsOf('#separator:tab\n#html:false\n#tags column:3\nhuis\thouse\tnoun A1'), [['huis', 'house', '']]));
+check("...nor its id column as the word",
+    same(rowsOf('#separator:tab\n#guid column:1\nf8Kq2*x\thuis\thouse\tHet huis is groot.'), [['huis', 'house', 'Het huis is groot.']]));
 const header = parseWordList('Word;Translation\nhuis;house');
 check('a header row is reported, not made a card', same(header.rows.map(r => r.word), ['huis']) && header.problems[0]?.reason === 'header');
 const odd = parseWordList(`huis;house\n;house\n${'x'.repeat(201)};long\nhuis;house\nbank;bench\nbank;bank (money)`);
@@ -182,13 +191,21 @@ check("the learner's own sentence is kept", byFront.kat?.extra === 'De kat slaap
 check('a written translation that passes the check makes a card', byFront.vraag?.back === 'question'
     && (() => { try { return JSON.parse(byFront.vraag.generated_by).fields.includes('back'); } catch { return false; } })());
 check('a translation the check disputes makes no card', !byFront.zzz && result.translationsLeftOut === 1, JSON.stringify(result));
+const zzzLeft = () => JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'word_list_pending_' || (SELECT uuid FROM projects WHERE id = ?)").pluck().get(list.projectId) || '{"items":[]}').items;
+check("...but the learner's word is kept for the next run, not dropped",
+    result.waiting === 1 && same(zzzLeft().map(i => [i.word, i.runs, !!i.parked]), [['zzz', 1, false]]), JSON.stringify(zzzLeft()));
 check('the generation call names its operation and the word list, not the learner',
     prompts.write.length > 0 && /1\. fiets = bicycle/.test(prompts.write[0].user) && /zzz \(translate\)/.test(prompts.write[0].user));
 check('the translation check never sees the pairing in the writing order (a pool pass ran)',
     prompts.check.some(p => /POOL/.test(p.user) && /words and their meaning/.test(p.user)));
-check('nothing waits once the work is done', deck.pendingCount(list.projectId) === 0);
+check('only that word waits once the work is done', deck.pendingCount(list.projectId) === 1);
 // The boom sentence came back unusable each round: retried, then counted.
-check('an item with no usable result is retried, then counted', result.unchecked === 1, JSON.stringify(result));
+check('an example sentence with no usable result is retried, then given up and counted', result.unchecked === 1, JSON.stringify(result));
+await deck.runWordListWork(list.projectId);
+await deck.runWordListWork(list.projectId);
+check(`after ${deck.MAX_RUNS} runs the word is parked: still kept, no longer asked for`,
+    same(zzzLeft().map(i => [i.word, i.runs, !!i.parked]), [['zzz', deck.MAX_RUNS, true]]) && deck.startWordListWork(list.projectId) === null,
+    JSON.stringify(zzzLeft()));
 
 checkerDown = true;
 const closed = deck.createWordListDeck({ name: 'Checker down', text: 'huis;house\nhond;dog\nvraag' });
@@ -196,8 +213,40 @@ const r2 = await deck.runWordListWork(closed.projectId);
 const closedCards = db.prepare('SELECT f.front, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').all(closed.projectId);
 check('with no check to be had, no sentence is written (fails closed)', closedCards.every(c => c.extra === null), JSON.stringify(closedCards));
 check('...and no unchecked translation makes a card', !closedCards.some(c => c.front === 'vraag'));
-check('...and every item is counted, not dropped silently', r2.unchecked === 3, JSON.stringify(r2));
+check("...the two sentences are given up and counted, and the learner's word waits for the next run",
+    r2.unchecked === 2 && r2.waiting === 1 && deck.pendingCount(closed.projectId) === 1, JSON.stringify(r2));
 checkerDown = false;
+
+// One pass of the two failing is not a check: nothing it alone passed is written.
+freePassDown = true;
+const half = deck.createWordListDeck({ name: 'Half a check', text: 'huis;house\nkat' });
+const r3 = await deck.runWordListWork(half.projectId);
+const halfCards = db.prepare('SELECT f.front, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').all(half.projectId);
+check('with one of the two check passes down, no sentence and no written meaning goes in',
+    halfCards.length === 1 && halfCards[0].extra === null && r3.waiting === 1, JSON.stringify({ halfCards, r3 }));
+freePassDown = false;
+
+// The cards and the row of work left are one write: a failed row write
+// leaves no card, so the next run cannot write one twice.
+const twice = deck.createWordListDeck({ name: 'One write', text: 'huis\nkat', examples: false });
+db.exec(`CREATE TEMP TRIGGER wl_no_ins BEFORE INSERT ON settings WHEN NEW.key LIKE 'word!_list!_pending!_%' ESCAPE '!' BEGIN SELECT RAISE(ABORT, 'row write failed'); END;
+    CREATE TEMP TRIGGER wl_no_upd BEFORE UPDATE ON settings WHEN NEW.key LIKE 'word!_list!_pending!_%' ESCAPE '!' BEGIN SELECT RAISE(ABORT, 'row write failed'); END;
+    CREATE TEMP TRIGGER wl_no_del BEFORE DELETE ON settings WHEN OLD.key LIKE 'word!_list!_pending!_%' ESCAPE '!' BEGIN SELECT RAISE(ABORT, 'row write failed'); END;`);
+let threw = false;
+try { await deck.runWordListWork(twice.projectId); } catch { threw = true; }
+db.exec('DROP TRIGGER wl_no_ins; DROP TRIGGER wl_no_upd; DROP TRIGGER wl_no_del;');
+const cardsOf = (id) => db.prepare('SELECT f.front FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.front').pluck().all(id);
+check('a failed write of the work left writes no card either', threw && cardsOf(twice.projectId).length === 0, JSON.stringify(cardsOf(twice.projectId)));
+await deck.runWordListWork(twice.projectId);
+check('...and the next run writes each card once', same(cardsOf(twice.projectId), ['huis', 'kat']), JSON.stringify(cardsOf(twice.projectId)));
+
+// A deck deleted while the model works costs no more calls.
+const doomed = deck.createWordListDeck({ name: 'Deleted', text: Array.from({ length: 45 }, (_, i) => `d${i}`).join('\n'), examples: false });
+const writesBefore = prompts.write.length;
+onWrite = () => { db.prepare("UPDATE projects SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(doomed.projectId); };
+await deck.runWordListWork(doomed.projectId);
+onWrite = null;
+check('a deck deleted mid-run stops the run after the batch in flight', prompts.write.length - writesBefore === 1, `${prompts.write.length - writesBefore} writing calls`);
 
 // ---------------------------------------------------------------------------
 console.log('\n--- 4. restart and cancel ---');
@@ -211,10 +260,15 @@ await waitIdle();
 check('...and finishes it', deck.pendingCount(later.projectId) === 0
     && db.prepare("SELECT COUNT(*) AS n FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.extra IS NOT NULL").get(later.projectId).n === 2);
 const cancelled = deck.createWordListDeck({ name: 'Cancelled', text: Array.from({ length: 60 }, (_, i) => `w${i};t${i}`).join('\n') });
+const writesBeforeCancel = prompts.write.length;
 const task = deck.startWordListWork(cancelled.projectId);
 cancelTask(task.id);
 await waitIdle();
 check('a cancel clears the work left', deck.pendingCount(cancelled.projectId) === 0);
+check('...and stops the work: at most the call in flight, no sentence written',
+    prompts.write.length - writesBeforeCancel <= 1
+    && db.prepare('SELECT COUNT(*) FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.extra IS NOT NULL').pluck().get(cancelled.projectId) === 0,
+    `${prompts.write.length - writesBeforeCancel} writing calls`);
 
 // ---------------------------------------------------------------------------
 console.log('\n--- 5. the routes and the starter list ---');
@@ -246,8 +300,12 @@ check('an unknown language is refused', badLang.status === 400);
 // Words that waited for a model: connecting one starts them, without a restart.
 const waiting = await call('POST', '/api/decks/word-list', { name: 'Waiting', text: 'huis;house\nkat', examples: false });
 check('...a word with no meaning waits while there is no model', waiting.body?.waitingTranslation === 1 && deck.pendingCount(waiting.body.projectId) === 1);
+const dump = await call('GET', '/api/settings');
+check('...and its queue is not sent with every settings load', dump.status === 200 && 'ai_enabled' in dump.body
+    && !Object.keys(dump.body).some(k => k.startsWith(deck.PENDING_PREFIX)));
 const turnedOn = await call('PUT', '/api/settings/ai_enabled', { value: 'true' });
-await new Promise(r => setTimeout(r, 2600));
+// The resume is debounced: wait for its effect, not for a fixed time.
+for (let i = 0; i < 200 && deck.pendingCount(waiting.body.projectId) !== 0; i++) await new Promise(r => setTimeout(r, 50));
 await waitIdle();
 check('turning the model on writes the words that waited, with no restart',
     turnedOn.status === 200 && deck.pendingCount(waiting.body.projectId) === 0

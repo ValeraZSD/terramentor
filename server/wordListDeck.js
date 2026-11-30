@@ -20,17 +20,21 @@
 // every generated card already takes: a translation is answered from the word
 // alone, twice; an example sentence is read with its word in bold and the
 // checker says what that word means THERE, which catches a sentence that uses
-// the word in another sense, or uses another word. Each item must get a
-// verdict and pass: no verdict is not a pass, so a model-written line that
-// could not be checked is never shown (it waits for the next run, at most
-// MAX_TRIES runs). Grammar polish is not judged by this check.
+// the word in another sense. Each item must get a verdict from a check whose
+// passes all ran, and pass: no verdict is not a pass, so a model-written line
+// that could not be checked is never shown. Grammar polish is not judged by
+// this check.
 //
-// ## Surviving a restart
+// ## Surviving a restart, and never losing a word
 //
 // The work still to do lives in a per-project settings row
-// (`word_list_pending_<uuid>`), rewritten after every batch, so a restart
-// resumes it (`resumeWordListWork`, called at boot) and a word that gave no
-// translation is never silently lost. Cancelling the task clears it.
+// (`word_list_pending_<uuid>`), rewritten in the same transaction as each
+// batch's cards, so a restart resumes it (`resumeWordListWork`, called at
+// boot and when a model is connected) and never writes a card twice. A word
+// whose meaning got no verdict, or a disputed one, in MAX_TRIES rounds stays
+// in that row for the next run; after MAX_RUNS runs it is parked there, kept
+// but no longer asked for. Only an example sentence for a card that exists
+// is given up on. Cancelling the task clears the row.
 
 import { readFileSync } from 'node:fs';
 import db from './database.js';
@@ -50,8 +54,10 @@ export const PENDING_PREFIX = 'word_list_pending_';
 
 /** Words per model call: one call writes this many sentences. */
 export const BATCH = 20;
-/** Runs an item may go without a verdict before it is left out and counted. */
+/** Rounds within one run an item may go without a verdict. */
 export const MAX_TRIES = 3;
+/** Runs a word with no checked meaning is asked for before it is parked. */
+export const MAX_RUNS = 3;
 /** The longest example sentence kept. */
 export const EXAMPLE_MAX = 240;
 
@@ -91,8 +97,12 @@ export function starterList(id) {
     };
 }
 
-let liveProjectStmt = null;
-const liveProject = () => (liveProjectStmt ??= db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?'));
+// Statements prepared once, on first use (the module loads before the schema
+// exists in some tools).
+const stmts = {};
+const stmt = (name, sql) => (stmts[name] ??= db.prepare(sql));
+const liveProject = () => stmt('liveProject', 'SELECT 1 FROM live_projects projects WHERE id = ?');
+const projectRow = () => stmt('projectRow', 'SELECT name, color FROM live_projects projects WHERE id = ?');
 
 function readPending(projectId) {
     const raw = readProjectSetting(PENDING_PREFIX, projectId);
@@ -110,7 +120,7 @@ function writePending(projectId, pending) {
     else writeProjectSetting(PENDING_PREFIX, projectId, JSON.stringify(pending));
 }
 
-/** How many words of this deck still wait for the model, for the deck view. */
+/** How many items of this deck still wait for the model, parked ones included. */
 export function pendingCount(projectId) {
     const p = readPending(projectId);
     return p ? p.items.length : 0;
@@ -201,8 +211,8 @@ export function createWordListDeck({
  */
 export function startWordListWork(projectId, { origin = { surface: 'projects' } } = {}) {
     const pending = readPending(projectId);
-    if (!pending?.items.length || !aiReady()) return null;
-    const project = db.prepare('SELECT name, color FROM live_projects projects WHERE id = ?').get(projectId);
+    if (!pending?.items.some(it => !it.parked) || !aiReady()) return null;
+    const project = projectRow().get(projectId);
     if (!project) return null;
     const { task } = tasks.createTask({
         kind: 'flashcards',
@@ -220,10 +230,12 @@ export function startWordListWork(projectId, { origin = { surface: 'projects' } 
 /** At boot: every deck whose word-list work a restart interrupted. */
 export function resumeWordListWork() {
     if (!aiReady()) return 0;
-    const rows = db.prepare('SELECT key FROM settings WHERE key LIKE ?').pluck().all(`${PENDING_PREFIX}%`);
+    // substr, not LIKE: `_` in the prefix would be a LIKE wildcard.
+    const rows = db.prepare('SELECT key FROM settings WHERE substr(key, 1, ?) = ?').pluck().all(PENDING_PREFIX.length, PENDING_PREFIX);
+    const byUuid = stmt('byUuid', 'SELECT id FROM live_projects projects WHERE uuid = ?').pluck();
     let started = 0;
     for (const key of rows) {
-        const id = db.prepare('SELECT id FROM live_projects projects WHERE uuid = ?').pluck().get(key.slice(PENDING_PREFIX.length));
+        const id = byUuid.get(key.slice(PENDING_PREFIX.length));
         if (id && startWordListWork(id)) started++;
     }
     if (started) console.log(`[WordList] resuming ${started} deck(s)`);
@@ -296,10 +308,13 @@ const stampWith = (fields) => {
 };
 
 /**
- * One batch: ask, read, check, write. Returns counts. Items that got no
- * verdict come back in `retry`.
+ * One batch: ask, read, check, write. Returns counts, or `{ projectGone }`.
+ * Items that got no verdict come back in `retry`; words whose written meaning
+ * was disputed in `disputed`. `settle(counts)` runs inside the write
+ * transaction, so the row of work left is written with the cards.
  */
-async function runBatch(projectId, batch, pending, deckName, { signal }) {
+async function runBatch(projectId, batch, pending, deckName, { signal, settle }) {
+    if (!liveProject().get(projectId)) return { projectGone: true };
     const { system, user } = wordListPrompt(batch, pending);
     const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', job: 'questions' });
     const reply = parseObjectResponse(resp, { key: 'items' })?.items;
@@ -329,14 +344,14 @@ async function runBatch(projectId, batch, pending, deckName, { signal }) {
     const tPassed = new Set();
     const tLeft = new Set();
     if (tCheck.length) {
-        const { gone, judged } = await checkItemKeys(deckName, {
+        const { gone, judged, failedPasses } = await checkItemKeys(deckName, {
             title: `${deckName}: words and their meaning in ${target}`,
             promptLabel: `What does this word mean in ${target}?`,
             items: tCheck.map(d => ({ prompt: wordOf(d.it), answer: d.translation, distractors: [] })),
         }, { signal });
         tCheck.forEach((d, i) => {
             if (gone.has(i)) tLeft.add(d);
-            else if (judged.has(i)) tPassed.add(d);
+            else if (judged.has(i) && !failedPasses) tPassed.add(d);
         });
     }
     const hasTranslation = (d) => !!d.it.translation || tPassed.has(d);
@@ -346,7 +361,7 @@ async function runBatch(projectId, batch, pending, deckName, { signal }) {
     const ePassed = new Set();
     const eLeft = new Set();
     if (eCheck.length) {
-        const { gone, judged } = await checkItemKeys(deckName, {
+        const { gone, judged, failedPasses } = await checkItemKeys(deckName, {
             title: `${deckName}: example sentences`,
             promptLabel: `What does the word in bold mean in this sentence, in ${target}?`,
             items: eCheck.map(d => ({
@@ -356,18 +371,18 @@ async function runBatch(projectId, batch, pending, deckName, { signal }) {
         }, { signal });
         eCheck.forEach((d, i) => {
             if (gone.has(i)) eLeft.add(d);
-            else if (judged.has(i)) ePassed.add(d);
+            else if (judged.has(i) && !failedPasses) ePassed.add(d);
         });
     }
 
     // 3. Write. Per item, what passed is written; what was disputed is left
     // out and counted; what came back unusable or got no verdict is retried
     // (`retry`), never shown unchecked.
-    const counts = { cards: 0, examples: 0, translationsLeftOut: 0, examplesLeftOut: eLeft.size, retry: [] };
-    if (!liveProject().get(projectId)) return counts;
-    const insert = db.prepare('INSERT INTO flashcards (node_id, front, back, extra, generated_by) VALUES (?, ?, ?, ?, ?)');
-    const update = db.prepare('UPDATE flashcards SET extra = ?, generated_by = ? WHERE id = ? AND extra IS NULL');
-    const liveNode = db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?');
+    const counts = { cards: 0, examples: 0, translationsLeftOut: 0, examplesLeftOut: eLeft.size, retry: [], disputed: [] };
+    if (!liveProject().get(projectId)) return { projectGone: true };
+    const insert = stmt('insert', 'INSERT INTO flashcards (node_id, front, back, extra, generated_by) VALUES (?, ?, ?, ?, ?)');
+    const update = stmt('update', 'UPDATE flashcards SET extra = ?, generated_by = ? WHERE id = ? AND extra IS NULL');
+    const liveNode = stmt('liveNode', 'SELECT 1 FROM live_nodes nodes WHERE id = ?');
     db.transaction(() => {
         for (const d of drafts) {
             const exampleOk = ePassed.has(d);
@@ -378,7 +393,8 @@ async function runBatch(projectId, batch, pending, deckName, { signal }) {
                 else if (exampleOwed) counts.retry.push(d.it);
                 continue;
             }
-            if (tLeft.has(d)) { counts.translationsLeftOut++; continue; }
+            // The learner's word stays: a later run asks for its meaning again.
+            if (tLeft.has(d)) { counts.translationsLeftOut++; counts.disputed.push(d.it); continue; }
             if (!tPassed.has(d)) { counts.retry.push(d.it); continue; }
             if (!liveNode.get(d.it.nodeId)) continue;
             const extra = exampleOk ? d.example.plain : (d.it.example || null);
@@ -391,46 +407,74 @@ async function runBatch(projectId, batch, pending, deckName, { signal }) {
                 counts.retry.push({ cardId, nodeId: d.it.nodeId, word: d.it.word, translation: d.translation, tries: d.it.tries });
             }
         }
+        settle?.(counts);
     })();
     return counts;
+}
+
+/** A word with no checked meaning, kept for the next run (parked after MAX_RUNS). */
+function keepForNextRun(it) {
+    const { tries: _tries, ...rest } = it;
+    const runs = (it.runs ?? 0) + 1;
+    return runs >= MAX_RUNS ? { ...rest, runs, parked: true } : { ...rest, runs };
 }
 
 /**
  * The task body: every pending item, BATCH at a time, in up to MAX_TRIES
  * rounds (an item that came back unusable or unchecked goes into the next
- * round; after the last it is left out and counted as `unchecked`). The
- * pending row is rewritten after each batch, so what is written is never
- * asked for twice and a restart resumes where it stopped.
+ * round). After the last round an example sentence for an existing card is
+ * given up and counted as `unchecked`; a word with no checked meaning is kept
+ * for the next run (`waiting`). The pending row is rewritten in each batch's
+ * write transaction, so what is written is never asked for twice and a
+ * restart resumes where it stopped. A deck deleted meanwhile stops the run.
  */
 export async function runWordListWork(projectId, { emit = () => {}, signal } = {}) {
     const pending = readPending(projectId);
-    const project = db.prepare('SELECT name FROM live_projects projects WHERE id = ?').get(projectId);
+    const project = projectRow().get(projectId);
     if (!pending || !project) return { cards: 0, examples: 0 };
-    const total = pending.items.length;
-    const result = { cards: 0, examples: 0, translationsLeftOut: 0, examplesLeftOut: 0, unchecked: 0 };
+    const parked = pending.items.filter(it => it.parked);
+    const result = { cards: 0, examples: 0, translationsLeftOut: 0, examplesLeftOut: 0, unchecked: 0, waiting: 0 };
     let done = 0;
-    let queue = pending.items;
+    let queue = pending.items.filter(it => !it.parked);
+    const total = queue.length;
     let later = [];
+    let kept = [];
     try {
         while (queue.length) {
             const batch = queue.slice(0, BATCH);
-            const c = await runBatch(projectId, batch, pending, project.name, { signal });
+            let next = null;
+            const c = await runBatch(projectId, batch, pending, project.name, {
+                signal,
+                settle: (counts) => {
+                    const nextLater = [...later];
+                    const nextKept = [...kept];
+                    let unchecked = 0;
+                    for (const it of counts.retry) {
+                        const tries = (it.tries ?? 0) + 1;
+                        if (tries < MAX_TRIES) nextLater.push({ ...it, tries });
+                        else if (it.cardId) unchecked++;
+                        else nextKept.push(keepForNextRun(it));
+                    }
+                    for (const it of counts.disputed) nextKept.push(keepForNextRun(it));
+                    let nextQueue = queue.slice(batch.length);
+                    const roundOver = !nextQueue.length;
+                    if (roundOver) nextQueue = nextLater;
+                    next = { queue: nextQueue, later: roundOver ? [] : nextLater, kept: nextKept, unchecked };
+                    writePending(projectId, { ...pending, items: [...next.queue, ...next.later, ...next.kept, ...parked] });
+                },
+            });
+            // Deleted while the model worked: nothing more is asked for it.
+            if (c.projectGone || !next) return result;
             result.cards += c.cards;
             result.examples += c.examples;
             result.translationsLeftOut += c.translationsLeftOut;
             result.examplesLeftOut += c.examplesLeftOut;
-            for (const it of c.retry) {
-                const tries = (it.tries ?? 0) + 1;
-                if (tries >= MAX_TRIES) result.unchecked++;
-                else later.push({ ...it, tries });
-            }
-            queue = queue.slice(batch.length);
-            if (!queue.length) { queue = later; later = []; }
+            result.unchecked += next.unchecked;
+            ({ queue, later, kept } = next);
             done += batch.length;
-            pending.items = [...queue, ...later];
-            writePending(projectId, pending);
-            emit({ percent: Math.min(99, Math.round((done / Math.max(total, done + queue.length)) * 100)) });
+            emit({ percent: Math.min(99, Math.round((done / Math.max(total, done + queue.length + later.length)) * 100)) });
         }
+        result.waiting = kept.length + parked.length;
     } catch (err) {
         if (err?.name === 'AbortError' || signal?.aborted) {
             clearProjectSetting(PENDING_PREFIX, projectId);
