@@ -1680,6 +1680,38 @@ export function isReasoningLoop(err) {
 }
 
 /**
+ * How long a model stream may go without producing anything — no reasoning,
+ * no answer, no tool call — before it is ended. Counted per gap, from the
+ * request (so a provider that never answers counts too) and from each part,
+ * and only while the stream is being waited on.
+ *
+ * 240 s. The slowest wait for a first token measured on a real provider here
+ * was 143 s (a tutor turn on a DeepInfra-routed model at medium effort, 1 Oct
+ * 2026), so the limit is 1.7 times that; it is also the longest allowance the
+ * app gives one creation outline call (`STRUCTURE_ALLOWANCES_MS`, 240 s), and
+ * it ends before the 300 s body timeout of Node's own fetch would. Bytes that
+ * carry nothing (an aggregator's `: PROCESSING` comment lines) do not count:
+ * they say the connection is up, not that the model is working.
+ *
+ * An object so a gate can shrink it; nothing else writes it.
+ */
+export const STREAM_IDLE = { ms: 240_000 };
+
+/** The error a stalled stream ends with: keyed, flagged, never retried. */
+function streamStalledError(settings, idleMs) {
+    const err = learnerError(
+        'The model stopped sending for {{seconds}} seconds, so the request was ended. Try again; if it keeps happening, the provider is overloaded or another model in Settings → AI & Models may answer.',
+        { seconds: Math.round(idleMs / 1000) },
+    );
+    err.name = 'TimeoutError';
+    return tagAIError(err, { stalled: true, idleMs, provider: settings.provider, model: settings.model });
+}
+
+/** Node's fetch ends a silent body on its own after 300 s; that is the same stall. */
+const isTransportStall = (err) => [err?.code, err?.cause?.code]
+    .some(c => c === 'UND_ERR_BODY_TIMEOUT' || c === 'UND_ERR_HEADERS_TIMEOUT');
+
+/**
  * Streams a reply from the first model in its job's list that can, like
  * `generateResponse`, with one rule more: once anything has been yielded —
  * a word, a line of thinking, a tool call — it is on the learner's screen, so
@@ -1755,8 +1787,42 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
     const startedAt = Date.now();
     let produced = 0;
     let failure = null;
+    // The idle watch (STREAM_IDLE). Armed only while the NEXT part is awaited,
+    // so a caller that takes its time between parts is never counted against
+    // the provider; on firing, the request is aborted (which frees whatever
+    // slot the caller holds as the error unwinds) and the stall error replaces
+    // the abort it causes.
+    const idleMs = STREAM_IDLE.ms;
+    let stalled = null;
+    let idleTimer = null;
+    // Raced against the part rather than trusted to the abort alone: a wire
+    // adapter that does not hear the signal would otherwise keep the wait.
+    const idle = () => new Promise((_, reject) => {
+        idleTimer = setTimeout(() => {
+            stalled = streamStalledError(settings, idleMs);
+            inner.abort(stalled);
+            reject(stalled);
+        }, idleMs);
+    });
+    const parts = streamResponseRaw(prompt, systemPrompt, context, { ...options, settings, signal: inner.signal })[Symbol.asyncIterator]();
+    let finished = false;
     try {
-        for await (const part of streamResponseRaw(prompt, systemPrompt, context, { ...options, settings, signal: inner.signal })) {
+        for (;;) {
+            let step;
+            const next = parts.next();
+            // A part that loses the race settles later, aborted; nobody reads it.
+            next.catch(() => { });
+            try {
+                step = await Promise.race([next, idle()]);
+            } catch (err) {
+                if (stalled) throw stalled;
+                if (isTransportStall(err) && !signal?.aborted) throw streamStalledError(settings, Date.now() - startedAt);
+                throw err;
+            } finally {
+                clearTimeout(idleTimer);
+            }
+            if (step.done) { finished = true; break; }
+            const part = step.value;
             if (part && part.type === 'content' && part.content) produced += part.content.length;
             if (part && part.type === 'thinking' && part.content) {
                 thinking += part.content;
@@ -1777,6 +1843,10 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
         failure = err;
         throw err;
     } finally {
+        // What `for await` did on an early exit: close the provider's stream,
+        // so its reader is cancelled. Not awaited: after a stall the part it
+        // would wait behind may never settle.
+        if (!finished) parts.return?.().catch(() => { });
         signal?.removeEventListener('abort', onAbort);
         const why = failure ? failureFacts(failure) : null;
         logActivity({

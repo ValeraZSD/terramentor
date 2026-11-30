@@ -14,7 +14,7 @@ const FINISH_REASONS = new Set(['stop', 'length', 'content_filter', 'tool_calls'
  * send back: OpenRouter and llama.cpp both echo the request into a 400, so the
  * message of a failed call can hold the learner's prompt, a line of their
  * document, or the key the request carried. So a failed event says which kind
- * of failure (`timeout`, `aborted`, `looped`, `emptyReply`, `http`, a network
+ * of failure (`stalled`, `interrupted`, `timeout`, `aborted`, `looped`, `emptyReply`, `http`, a network
  * code, else `error`), the HTTP status, how many attempts and the finish
  * reason — every one a number or a word from a fixed list. Takes a thrown
  * error or the task's failure record (tasks.js `describeFailure`), which carry
@@ -28,6 +28,10 @@ export function failureFacts(err) {
     let kind = 'error';
     if (e.emptyReply === true) kind = 'emptyReply';
     else if (e.looped === true) kind = 'looped';
+    // A stream that went quiet (ai.js STREAM_IDLE) is a timeout of its own
+    // kind; a task the app stopped under (tasks.js) failed at nothing.
+    else if (e.stalled === true) kind = 'stalled';
+    else if (e.interrupted === true) kind = 'interrupted';
     else if (e.name === 'TimeoutError') kind = 'timeout';
     else if (e.name === 'AbortError') kind = 'aborted';
     else if (http) kind = 'http';
