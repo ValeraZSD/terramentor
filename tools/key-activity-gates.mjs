@@ -71,6 +71,9 @@ const KEYS = {
     search2: 'gate-search-two-V1xE',
 };
 // What an address may carry besides the origin: the gate looks for these too.
+// Such an address fails its connection test (fetch refuses credentials in a
+// URL), so that connection is saved through "save anyway", which a server on
+// the learner's own network is offered.
 const ADDRESS_MARKS = ['gateuserMARK', 'gatepassMARK', 'gatequeryMARK'];
 const MARKED_BASE = `http://gateuserMARK:gatepassMARK@127.0.0.1:${STUB_PORT}/v1?token=gatequeryMARK`;
 
@@ -141,6 +144,24 @@ console.log('\n--- a saved connection: add, change, clear, set again, remove ---
     expectRows('removing a connection that held a key writes one key.removed', [`ai key.removed connection=${id} kind=custom`]);
 }
 
+// ── switching between keyed connections changes no key ─────────────────────
+console.log('\n--- two keyed connections: switch, switch back, remove the one in use ---');
+{
+    const add = (key) => api('/api/ai/connections', 'POST', { kind: 'custom', baseUrl: STUB, apiKey: key });
+    const a = (await add(KEYS.conn1)).json?.id;
+    const b = (await add(KEYS.conn2)).json?.id;
+    check('both were saved', Number.isInteger(a) && Number.isInteger(b) && a !== b, `${a}, ${b}`);
+    expectRows('two key.added, one each', [`ai key.added connection=${a} kind=custom`, `ai key.added connection=${b} kind=custom`]);
+    okStatus('use the second', await api(`/api/ai/connections/${b}/use`, 'POST'));
+    okStatus('use the first again', await api(`/api/ai/connections/${a}/use`, 'POST'));
+    okStatus('list them', await api('/api/ai/connections'));
+    expectRows('switching which one is in use writes nothing', []);
+    okStatus('remove the one in use', await api(`/api/ai/connections/${a}`, 'DELETE'));
+    expectRows('one key.removed for it, none for the one that takes over', [`ai key.removed connection=${a} kind=custom`]);
+    okStatus('remove the other', await api(`/api/ai/connections/${b}`, 'DELETE'));
+    expectRows('one key.removed', [`ai key.removed connection=${b} kind=custom`]);
+}
+
 // ── the key in use, through /api/ai/key ────────────────────────────────────
 console.log('\n--- the key in use: PUT and DELETE /api/ai/key ---');
 {
@@ -158,6 +179,11 @@ console.log('\n--- the key in use: PUT and DELETE /api/ai/key ---');
     check('the PUT itself writes one key.added, naming the connection that holds it',
         JSON.stringify(afterPut) === JSON.stringify(expected), `expected ${JSON.stringify(expected)}, got ${JSON.stringify(afterPut)}`);
     expectRows('…and reading the list after it writes nothing more', []);
+
+    // The URL field saves on a debounce: a key can arrive for an address the
+    // library does not hold yet. The connection in use keeps its key until then.
+    okStatus('PUT a key for an address not saved yet', await api('/api/ai/key', 'PUT', { apiKey: KEYS.main2, baseUrl: 'http://127.0.0.2:9/v1' }));
+    expectRows('…writes nothing, and takes no key from the connection in use', []);
 
     okStatus('PUT another key', await api('/api/ai/key', 'PUT', { apiKey: KEYS.main2, baseUrl: STUB }));
     expectRows('one key.replaced', [`ai key.replaced connection=${id} kind=custom`]);

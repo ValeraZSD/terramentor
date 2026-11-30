@@ -138,6 +138,13 @@ export function identityOf(rows) {
     return { kind, base, configured: true };
 }
 
+/** The origin the active rows send a key to, or '' when they describe no
+ *  hosted model. A key bound anywhere else is not this connection's yet. */
+export function activeKeyOrigin() {
+    const rows = activeRows();
+    return rows.ai_provider === 'openai' ? apiKeyOriginOf(identityOf(rows).base) : '';
+}
+
 /**
  * Has this library connected a model at all? Read off what `getAISettings()`
  * returns, env overrides included. A new install's rows say `ollama` with no

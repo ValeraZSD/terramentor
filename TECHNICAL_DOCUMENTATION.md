@@ -1218,6 +1218,14 @@ Settings → Library & about, downloaded one event per line (`GET /api/activity`
 `tools/activity-log-gates.mjs`, which also scans every `logActivity(` call site for
 learner content.
 
+A saved key that is added, replaced or removed writes one row through
+`logKeyChange()`: `key.added`, `key.replaced` or `key.removed`, detail
+`connection=<id> kind=<kind>` or `search=<engine>`. A connection's key is logged in
+`storeKey`/`forgetSecrets` (`server/aiConnections.js`), which every AI key reaches,
+the one saved through `/api/ai/key` by `reconcile()`; a search key in
+`setSearchBackendKey`. The app's own access key and a ChatGPT sign-in are not
+keys of this kind and write no row. Guard: `tools/key-activity-gates.mjs`.
+
 The download opens with a **study summary** (`server/studySummary.js`,
 `activityExport()`): counts computed from `study_time`, `review_log` (source `app`),
 `mastery_evidence`, `nodes` (topics marked done, by `completed_at`), `node_mastery` (proven = `estimateProven` over work leaves, the

@@ -14,7 +14,7 @@ import { localEndpointFetch } from '../netSafety.js';
 import { readCappedJson } from '../httpBody.js';
 import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
-import { aiConnected, reconcile } from '../aiConnections.js';
+import { activeKeyOrigin, aiConnected, reconcile } from '../aiConnections.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { apiError, endpointBody, errorFields, keyed, publicBody, publicMessage } from '../clientError.js';
@@ -105,7 +105,10 @@ app.put('/api/ai/key', (req, res) => {
         saveActiveKey(apiKey, origin);
         // The connection in use takes the key now, not at the next read of
         // the list, so the activity log dates the change to this request.
-        reconcile();
+        // Only when the stored address is already that origin: while the URL
+        // field's save is still in flight, the rows name the OLD connection,
+        // which must keep its key until the new address lands.
+        if (activeKeyOrigin() === origin) reconcile();
         return res.json({ success: true, hasApiKey: true, apiKeyOrigin: origin });
     }
     clearActiveKey();
