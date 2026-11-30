@@ -439,7 +439,7 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
     const liveNode = stmt('liveNode', 'SELECT 1 FROM live_nodes nodes WHERE id = ?');
     // The same word and meaning already a card of this deck (the list held
     // the word twice, once with a meaning): not written again.
-    const sameCard = stmt('sameCard', `SELECT 1 FROM flashcards f JOIN live_nodes nodes ON nodes.id = f.node_id
+    const sameCard = stmt('sameCard', `SELECT 1 FROM live_flashcards f JOIN live_nodes nodes ON nodes.id = f.node_id
         WHERE nodes.project_id = ? AND f.front = ? AND lower(f.back) = lower(?) LIMIT 1`);
     db.transaction(() => {
         for (const d of drafts) {
