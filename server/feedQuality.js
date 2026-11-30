@@ -1105,7 +1105,7 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
  * more call that sees both side by side, unlabelled (`feed_drill_arbiter`),
  * and an item is removed only when that look rejects its key.
  *
- * Returns `{ gone: Map<index, reason>, unchecked: string | null }`: `unchecked`
+ * Returns `{ gone: Map<index, reason>, unchecked: string | null, judged: Set<index> }`: `unchecked`
  * says why some items got no verdict from either pass, and an item with no
  * verdict is never in `gone` — a checker that could not answer is not
  * evidence against the item (verifyQuestion's rule).
@@ -1199,7 +1199,10 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
     const unchecked = failures.length ? failures[0]
         : arbiterFailed ? arbiterFailed
             : unjudged ? `${unjudged} of ${items.length} items got no verdict` : null;
-    return { gone, unchecked };
+    // `judged`: the items a pass gave a verdict on. A caller that must fail
+    // closed per item (a word list's example sentences) keeps only items that
+    // are judged and not gone.
+    return { gone, unchecked, judged };
 }
 
 /**
