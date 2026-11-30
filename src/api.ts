@@ -24,6 +24,25 @@ export function setAuthRequiredHandler(fn: (() => void) | null) {
     onAuthRequired = fn;
 }
 
+// With a password set, a change to an AI key or to where the app sends its
+// requests is refused until the password is typed again (server/reauth.js,
+// `reauthRequired`). The dialog that asks registers here
+// (components/PasswordAgainDialog.tsx); a right answer sends the write again,
+// once. Without a handler, or after "Cancel", the refusal is the error.
+let onReauthRequired: (() => Promise<boolean>) | null = null;
+export function setReauthHandler(fn: (() => Promise<boolean>) | null) {
+    onReauthRequired = fn;
+}
+
+// After "Cancel" the write's caller still gets its error (its busy state has to
+// end), but the person chose this: the error toast it would raise says nothing
+// they do not know, so the store drops it (`addToast`). Only the refusal text
+// of a cancel in the last few seconds is dropped.
+let cancelledRefusal: { text: string; until: number } | null = null;
+export function isCancelledRefusal(text: string | undefined): boolean {
+    return !!text && !!cancelledRefusal && cancelledRefusal.until > Date.now() && cancelledRefusal.text === text;
+}
+
 function authRequired(body: Record<string, unknown> | null | undefined) {
     // A client extension may take a signed-out answer elsewhere (src/clientExtension.ts).
     if (clientExtension.onSignedOut?.(body ?? {}) === true) return;
@@ -68,7 +87,7 @@ function request<T>(url: string, options?: RequestInit & { timeout?: number }): 
     return trackRead(sendRequest<T>(url, options), options?.method, `${BASE}${url}`);
 }
 
-async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }, reauthAsked = false): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -97,6 +116,11 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             }
 
             if (res.status === 401 && errorData.authRequired) authRequired(errorData);
+            if (res.status === 403 && errorData.reauthRequired && !reauthAsked && onReauthRequired) {
+                clearTimeout(timeoutId);
+                if (await onReauthRequired()) return sendRequest<T>(url, options, true);
+                cancelledRefusal = { text: errorMessage, until: Date.now() + 5000 };
+            }
 
             const err = new Error(errorMessage) as any;
             err.status = res.status;
@@ -989,6 +1013,9 @@ export const api = {
     disableAuth: (password: string) => request<{ ok: boolean }>('/auth/disable', { method: 'POST', body: JSON.stringify({ password }) }),
     // Ends every other password session and every connected device, password
     // unchanged; this browser gets a fresh session.
+    /** The password again, before a change server/reauth.js keeps behind it (PasswordAgainDialog). */
+    confirmPassword: (password: string) =>
+        request<{ ok: boolean; windowSeconds: number }>('/auth/confirm', { method: 'POST', body: JSON.stringify({ password }) }),
     signOutEverywhere: (password: string) => request<{ ok: boolean }>('/auth/sign-out-everywhere', { method: 'POST', body: JSON.stringify({ password }) }),
     getApiKey: () => request<{ apiKey: string | null }>('/auth/apikey'),
     regenerateApiKey: () => request<{ apiKey: string }>('/auth/apikey/regenerate', { method: 'POST' }),

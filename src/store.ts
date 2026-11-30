@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
 import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
-import { api } from './api';
+import { api, isCancelledRefusal } from './api';
 import { clientExtension } from './clientExtension';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
@@ -2609,6 +2609,8 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     addToast: (type, message, details) => {
+        // A write the person cancelled at the password question is no failure to report.
+        if (type === 'error' && (isCancelledRefusal(details) || isCancelledRefusal(message))) return;
         // Collapse into an existing floating toast with the identical type + message:
         // bump its counter, keep the first one's details, and restart its countdown so it
         // lingers while duplicates keep arriving (the component re-blips on the count change).
