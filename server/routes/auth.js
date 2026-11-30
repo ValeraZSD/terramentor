@@ -2,12 +2,13 @@
 import {
     MIN_PASSWORD_LENGTH, announceSetupCode, checkSetupCode, clearAuth, clearSessionCookie, clearSetupCode,
     deleteApiKey, endEverySession, endRequestSession, exposedWithoutPassword, extensionAuth, getApiKey, handleLaunch, hasPasswordCredential,
-    isAuthEnabled, isLocalRequest, isRequestAuthenticated, isSecureRequest, issueToken, launchRequired, loginBlocked, passwordCredentialOf, passwordThroughThrottle,
+    isAuthEnabled, isLocalRequest, isRequestAuthenticated, isSecureRequest, issueToken, launchRequired, loginBlocked, ownerProofRequired,
+    passwordCredentialOf, passwordThroughThrottle,
     recordLoginFailure, recordLoginSuccess, regenerateApiKey, remoteSetupRequired, renewSessionCookie, setDeviceCookie,
     setPassword, setSessionCookie,
 } from '../auth.js';
 import {
-    addDevice, claimPairingOffer, deviceName, removeDevicesExcept, tailscaleLoginOf, tailscaleOwner, tailscaleTrustOn,
+    addDevice, claimPairingOffer, connectionOwnerReadable, deviceName, removeDevicesExcept, tailscaleLoginOf, tailscaleOwner, tailscaleTrustOn,
 } from '../devices.js';
 import { REAUTH_WINDOW_MS, confirmFor, forgetConfirmations } from '../reauth.js';
 import { wrap } from './request.js';
@@ -74,6 +75,9 @@ app.get('/api/auth/status', async (req, res) => {
  */
 async function tailscaleHint(req) {
     if (!tailscaleTrustOn()) return undefined;
+    // The desktop app lets a Tailscale device in only where it can tell the
+    // daemon's connection from another program's (server/devices.js).
+    if (ownerProofRequired() && !connectionOwnerReadable()) return undefined;
     const owner = await tailscaleOwner().catch(() => null);
     if (!owner) return undefined;
     const claim = tailscaleLoginOf(req);
