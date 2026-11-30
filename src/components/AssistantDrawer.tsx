@@ -1164,13 +1164,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // whole message, so a draft typed meanwhile and files waiting to go stay in
     // the composer for the next send, and an upload still running holds nothing.
     // `resend`: a refused question's own attachments, sent again by Try again in
-    // place of the composer's, which belong to the next draft.
+    // place of the composer's, which belong to the next draft. Given at all
+    // (even empty), the send is that retry and leaves the composer alone.
     const send = useCallback(async (text: string, { keepComposer = false, resend }: { keepComposer?: boolean; resend?: ComposerFile[] } = {}) => {
         const message = text.trim();
         // A message may be files alone; it waits for an upload still running.
         const files = composerRef.current;
-        const fromComposer = !keepComposer && !resend?.length;
-        if (streaming || (fromComposer && (files.busy || files.failed.length > 0)) || (!message && !resend?.length && (keepComposer || !files.ready.length))) return;
+        const fromComposer = !keepComposer && resend === undefined;
+        if (streaming || (fromComposer && (files.busy || files.failed.length > 0)) || (!message && (keepComposer || (resend ? !resend.length : !files.ready.length)))) return;
 
         // A spliced bubble saying exactly what is being sent now IS that send's
         // text — retire it so the real send replaces it instead of stacking a
@@ -1188,7 +1189,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const assistantId = userId - 1;
         // The chips leave the composer and ride on the question; a turn that
         // produces nothing puts them back (the server hands them back too).
-        const sentFiles: ComposerFile[] = keepComposer ? [] : resend?.length ? resend : files.take();
+        const sentFiles: ComposerFile[] = keepComposer ? [] : resend ?? files.take();
         const sentAttachments = sentFiles.map(f => f.server).filter((a): a is ChatAttachment => !!a);
         // A resent question was not in the composer: a draft typed since stays.
         if (fromComposer) setInput('');
@@ -1394,7 +1395,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // A question kept in the log keeps its files for Try again; one
                 // the server no longer holds is not sent again.
                 const keptFiles = terminal && !keepComposer ? sentFiles.filter(f => f.server && !missing.includes(f.server.id)) : undefined;
-                setTurnError({ message: failed, text: message, keptIn: keepComposer ? 'choices' : terminal ? 'chat' : undefined, files: keptFiles, noModel: failedNoModel });
+                // The ref at once, not at the next render: a history load
+                // started below, or already on its way, reads it to keep the
+                // question in the log.
+                setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : terminal ? 'chat' : undefined, files: keptFiles, noModel: failedNoModel });
                 if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question

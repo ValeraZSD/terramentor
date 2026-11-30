@@ -309,5 +309,41 @@ section('a file dropped during a turn is attached');
     p.close();
 }
 
+section('a refused question stays in the log, and Try again sends it again without touching the composer');
+{
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+    const before = [msg(41, 'user', 'hello'), msg(42, 'assistant', 'Hi there, colours it is.')];
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json(before));
+    await p.type('what is a vector?');
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    // The server refuses the turn before a word: its error frame ends it.
+    await s.frame({ error: 'The key was refused.' });
+    check('the refused question stays in the log beside its card',
+        p.text().includes('You said: what is a vector?') && !!p.button(/^Try again/), p.text().slice(-300));
+    // Coming back to the app reads the history again: it has no row for the
+    // refused turn, and another tab's turn has landed meanwhile.
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    const reread = await p.answer(/\/ai\/conversations\/7\/messages$/, json([...before, msg(43, 'user', 'and blue?'), msg(44, 'assistant', 'Blue works too.')]), { last: true });
+    check('…and a history read after it keeps it there', reread && p.text().includes('Blue works too.') && p.text().includes('You said: what is a vector?'), `history read: ${reread}; ${p.text().slice(-300)}`);
+    // A draft typed since, not sent.
+    const ta = p.w.document.querySelector('textarea');
+    await p.act(async () => {
+        Object.getOwnPropertyDescriptor(p.w.HTMLTextAreaElement.prototype, 'value').set.call(ta, 'my next question');
+        ta.dispatchEvent(new p.w.Event('input', { bubbles: true }));
+        await settle();
+    });
+    await p.fire(p.button(/^Try again/), 'click');
+    const resent = p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).at(-1);
+    const body = resent ? JSON.parse(resent.body) : {};
+    check('Try again (a question sent with no files) sends that question again, with no files',
+        p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).length === 2
+        && body.message === 'what is a vector?' && !(body.attachments?.length), JSON.stringify(body));
+    check('…and the draft typed since stays in the composer', ta.value === 'my next question', `composer holds "${ta.value}"`);
+    p.close();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

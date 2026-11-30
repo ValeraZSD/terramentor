@@ -337,7 +337,7 @@ try {
         // route can fail for another reason while the main model is unset.
         check('the card\'s no-model state is the turn\'s own refusal, while nothing is connected still',
             /const noModelCard = !!turnError\?\.noModel && isAINotConnected\(status\);/.test(drawer));
-        const setters = drawer.match(/setTurnError\(\{[^\r\n]*\}\);/g) || [];
+        const setters = drawer.match(/setTurnError\((?:turnErrorRef\.current = )?\{[^\r\n]*\}\);/g) || [];
         check('…and every failed turn the panel raises carries that flag from the server\'s failure record',
             setters.length >= 3 && setters.every(s => /noModel: /.test(s))
             && setters.some(s => /noModel: failedNoModel \}\);$/.test(s) && /keptIn: 'chat'/.test(s))
@@ -353,7 +353,9 @@ try {
             /const keptFiles = terminal && !keepComposer \? sentFiles\.filter\(f => f\.server && !missing\.includes\(f\.server\.id\)\) : undefined;/.test(drawer)
             && /keptIn: keepComposer \? 'choices' : terminal \? 'chat' : undefined, files: keptFiles,/.test(drawer)
             && /send\(t, \{ keepComposer: tapped, resend: turnError\.files \}\)/.test(drawer)
-            && /const sentFiles: ComposerFile\[\] = keepComposer \? \[\] : resend\?\.length \? resend : files\.take\(\);/.test(drawer));
+            && /const sentFiles: ComposerFile\[\] = keepComposer \? \[\] : resend \?\? files\.take\(\);/.test(drawer)
+            && /const fromComposer = !keepComposer && resend === undefined;/.test(drawer)
+            && /setTurnError\(turnErrorRef\.current = \{ message: failed, text: message,/.test(drawer));
         // Coming back to the app reloads the history, which has no row for
         // the refused turn; the card still said "kept above" over nothing.
         // Only a stored copy at the END of the log is that question: the same
