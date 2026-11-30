@@ -1472,8 +1472,9 @@ export async function getInstalledModels() {
 // Model Management
 
 export async function* pullModel(modelName) {
-    if (nothingConnected(getAISettings())) throw noModelError();
-    if (getAISettings().provider !== 'ollama') {
+    const settings = getAISettings();
+    if (nothingConnected(settings)) throw noModelError();
+    if (settings.provider !== 'ollama') {
         throw learnerError('Installing models is only available with the Ollama provider');
     }
     const ollama = createOllamaClient();
@@ -1485,8 +1486,9 @@ export async function* pullModel(modelName) {
 }
 
 export async function deleteModel(modelName) {
-    if (nothingConnected(getAISettings())) return { success: false, noModel: true, ...keyed(NO_MODEL) };
-    if (getAISettings().provider !== 'ollama') {
+    const settings = getAISettings();
+    if (nothingConnected(settings)) return { success: false, noModel: true, ...keyed(NO_MODEL) };
+    if (settings.provider !== 'ollama') {
         return { success: false, ...keyed('Removing models is only available with the Ollama provider') };
     }
     try {
