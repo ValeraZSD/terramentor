@@ -255,6 +255,14 @@ different cases, covered with the other limits under "What is NOT protected".
     removing the password ends every sign-in as well. The session cookie is accepted only as
     a cookie: `Authorization: Bearer` takes the API key and nothing else. Sign-ins made by a
     version before this one are not recognised, so everyone signs in once after the upgrade.
+  - **Changing an AI key, or where requests go, takes the password again** (`server/reauth.js`).
+    With a password set, saving or clearing the model key or a search key, adding a model
+    connection, giving one a new key, address or region, removing one, starting the OpenRouter
+    or ChatGPT sign-in, and changing the model, Ollama or SearXNG address in the settings are
+    refused until that sign-in (or that API key) has typed the password within the last five
+    minutes. The window belongs to the one sign-in that typed it and is not extended by use.
+    Wrong answers count against the same sign-in throttle. So a session cookie on its own,
+    copied or left open, cannot point the app's model at another endpoint and key.
   - **A new password has at least 10 characters.** A password set before that rule, shorter
     than 10, still signs in until it is changed. Checking a password runs scrypt off the main
     thread, at most two at a time with sixteen waiting; past that a sign-in is answered "busy,
