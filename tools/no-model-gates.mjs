@@ -352,7 +352,9 @@ try {
         check('a refused question kept in the log keeps its files on the card, and Try again sends those',
             /const keptFiles = terminal && !keepComposer \? sentFiles\.filter\(f => f\.server && !missing\.includes\(f\.server\.id\)\) : undefined;/.test(drawer)
             && /keptIn: keepComposer \? 'choices' : terminal \? 'chat' : undefined, files: keptFiles,/.test(drawer)
-            && /send\(t, \{ keepComposer: tapped, resend: turnError\.files \}\)/.test(drawer)
+            && /send\(t, \{ keepComposer: tapped, resend: retryFiles \}\)/.test(drawer)
+            && /const retryFiles = turnError \? turnError\.files \?\? \(turnError\.keptIn === 'chat' \? \[\] : undefined\) : undefined;/.test(drawer)
+            && /retryDisabled=\{streaming \|\| \(!turnError\.text && \(retryFiles \? !retryFiles\.length : !composer\.ready\.length\)\)\}/.test(drawer)
             && /const sentFiles: ComposerFile\[\] = keepComposer \? \[\] : resend \?\? files\.take\(\);/.test(drawer)
             && /const fromComposer = !keepComposer && resend === undefined;/.test(drawer)
             && /setTurnError\(turnErrorRef\.current = \{ message: failed, text: message,/.test(drawer));

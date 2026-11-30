@@ -389,6 +389,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // this card has no stored row, so the load puts it back under the rows.
     const turnErrorRef = useRef(turnError);
     turnErrorRef.current = turnError;
+    // What Try again sends with the question: a question kept in the transcript
+    // takes its own files, or none (a followed turn's card names none), never
+    // the composer's; one that went back to the composer is sent from there.
+    const retryFiles = turnError ? turnError.files ?? (turnError.keptIn === 'chat' ? [] : undefined) : undefined;
     const [streaming, setStreaming] = useState(false);
     const [streamed, setStreamedNow] = useState('');
     // The arriving answer is drawn as one markdown document, parsed whole on
@@ -2092,7 +2096,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         /* A followed turn whose question text did not survive in the
                             task's meta has nothing to retry — an empty send would
                             silently do nothing. */
-                        retryDisabled={streaming || (!turnError.text && !composer.ready.length && !turnError.files?.length)}
+                        retryDisabled={streaming || (!turnError.text && (retryFiles ? !retryFiles.length : !composer.ready.length))}
                         keptIn={turnError.keptIn}
                         onRetry={() => {
                             const t = turnError.text;
@@ -2106,7 +2110,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                 setInput(cur => (cur.trim() ? cur : t));
                                 return;
                             }
-                            send(t, { keepComposer: tapped, resend: turnError.files });
+                            send(t, { keepComposer: tapped, resend: retryFiles });
                         }}
                         onDismiss={() => setTurnError(null)}
                         /* With no model connected a retry meets the same
