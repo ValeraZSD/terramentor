@@ -29,8 +29,10 @@ export function setAuthRequiredHandler(fn: (() => void) | null) {
 // `reauthRequired`). The dialog that asks registers here
 // (components/PasswordAgainDialog.tsx); a right answer sends the write again,
 // once. Without a handler, or after "Cancel", the refusal is the error.
-let onReauthRequired: (() => Promise<boolean>) | null = null;
-export function setReauthHandler(fn: (() => Promise<boolean>) | null) {
+/** How the question ended: the right password, the person's Cancel, or the dialog went away (unmount). */
+export type ReauthAnswer = 'confirmed' | 'cancelled' | 'gone';
+let onReauthRequired: (() => Promise<ReauthAnswer>) | null = null;
+export function setReauthHandler(fn: (() => Promise<ReauthAnswer>) | null) {
     onReauthRequired = fn;
 }
 
@@ -118,8 +120,10 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             if (res.status === 401 && errorData.authRequired) authRequired(errorData);
             if (res.status === 403 && errorData.reauthRequired && !reauthAsked && onReauthRequired) {
                 clearTimeout(timeoutId);
-                if (await onReauthRequired()) return sendRequest<T>(url, options, true);
-                cancelledRefusal = { text: errorMessage, until: Date.now() + 5000 };
+                const answer = await onReauthRequired();
+                // A caller that gave up while the dialog was open does not get its write sent.
+                if (answer === 'confirmed' && !options?.signal?.aborted) return sendRequest<T>(url, options, true);
+                if (answer === 'cancelled') cancelledRefusal = { text: errorMessage, until: Date.now() + 5000 };
             }
 
             const err = new Error(errorMessage) as any;

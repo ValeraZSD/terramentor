@@ -4,7 +4,7 @@ import Modal from './Modal';
 import { Button } from './ui/Button';
 import { Field, PasswordInput } from './ui/Field';
 import { KeyRound } from 'lucide-react';
-import { api, setReauthHandler } from '../api';
+import { api, setReauthHandler, type ReauthAnswer } from '../api';
 import { uiLocale } from '../utils/locale';
 
 // With a password set, the server keeps a change to an AI key, or to where the
@@ -14,28 +14,28 @@ import { uiLocale } from '../utils/locale';
 // sends the same write again. So every screen that saves a key (Settings, the
 // connection dialog, the welcome) gets this one dialog without a line of its own.
 
-let asking: Promise<boolean> | null = null;
-let answer: ((confirmed: boolean) => void) | null = null;
+let asking: Promise<ReauthAnswer> | null = null;
+let answer: ((result: ReauthAnswer) => void) | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(l => l());
 
 /** Open the dialog, or join the one already open: writes refused together share one answer. */
-function askForPassword(): Promise<boolean> {
+function askForPassword(): Promise<ReauthAnswer> {
     if (!asking) {
-        asking = new Promise<boolean>(resolve => { answer = resolve; });
+        asking = new Promise<ReauthAnswer>(resolve => { answer = resolve; });
         emit();
     }
     return asking;
 }
 
-function settle(confirmed: boolean, question: Promise<boolean> | null = asking) {
+function settle(result: ReauthAnswer, question: Promise<ReauthAnswer> | null = asking) {
     // An answer that arrives after its dialog was cancelled must not settle the next one.
     if (question === null || question !== asking) return;
     const resolve = answer;
     asking = null;
     answer = null;
     emit();
-    resolve?.(confirmed);
+    resolve?.(result);
 }
 
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
@@ -61,13 +61,13 @@ export default function PasswordAgainDialog() {
         return () => {
             setReauthHandler(null);
             // A dialog taken away mid-question answers "no": the write it held is not sent.
-            if (asking) settle(false);
+            if (asking) settle('gone');
         };
     }, []);
 
     // A fresh field each time it opens.
     useEffect(() => {
-        if (open) { setPassword(''); setError(null); setBusy(false); }
+        if (open) { setPassword(''); setError(null); setBusy(false); setLockedUntil(0); }
     }, [open]);
 
     useEffect(() => {
@@ -79,7 +79,7 @@ export default function PasswordAgainDialog() {
 
     // Cancel stays live during the check: the write is simply not sent, and a
     // confirmation that lands afterwards only opens the window.
-    const cancel = () => settle(false);
+    const cancel = () => settle('cancelled');
 
     const submit = async (e: FormEvent) => {
         e.preventDefault();
@@ -90,11 +90,12 @@ export default function PasswordAgainDialog() {
         try {
             await api.confirmPassword(password);
             setPassword('');
-            settle(true, question);
+            settle('confirmed', question);
         } catch (err: any) {
             if (question !== asking) return;
             const wait = Number(err?.data?.retryAfter);
-            if (err?.status === 429 && wait > 0) {
+            // A lockout names the time; a "busy, try again in a moment" (a second or two) keeps the server's sentence.
+            if (err?.status === 429 && wait >= 30) {
                 const until = Date.now() + wait * 1000;
                 const time = new Date(until).toLocaleTimeString(uiLocale(), { hour: 'numeric', minute: '2-digit' })
                     .replace(/\s/g, String.fromCharCode(0xa0)); // "1:21 PM" never splits across lines
