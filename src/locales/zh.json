@@ -3330,6 +3330,7 @@
   "The camera could not be opened here. Take a photo of the code instead.": "此处无法打开相机。请改为拍下二维码的照片。",
   "The card is removed and its ratings won't count. You can undo this.": "卡片会被移除，它的评分不计入。可以撤销。",
   "The card's new schedule does not fit its review history, so it was not saved. Reload the page and try again.": "该卡片的新复习计划与其以往的复习记录不符，因此未保存。请刷新页面后重试。",
+  "The card's new schedule holds a value the scheduler cannot use, so it was not saved. Reload the page and try again.": "该卡片的新复习计划包含复习调度无法使用的值，因此未保存。请刷新页面后重试。",
   "The chance you still remember a card when it comes back. Higher means better recall and more reviews. Counts include new cards, over the next 30 days.": "卡片回来时你仍记得它的概率。越高表示记得越牢，复习也越多。数量包含新卡片，统计未来 30 天。",
   "The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.": "ChatGPT 登录已结束。请在“设置 → AI 与模型”中重新登录。",
   "The clock is a whole number of minutes, at least 1": "计时是不少于 1 的整数分钟",

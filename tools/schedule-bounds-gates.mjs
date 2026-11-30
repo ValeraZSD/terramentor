@@ -40,6 +40,7 @@ delete process.env.AI_API_KEY; delete process.env.OPENAI_API_KEY; delete process
 const B = new URL('../server/', import.meta.url).href;
 const { default: db } = await import(B + 'database.js');
 const srs = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
+const { setRetention } = await import(B + 'decks.js');
 const { FSRS7_DEFAULT_WEIGHTS, clipFSRS7Parameters } = await import('ts-fsrs/models/fsrs-7');
 
 let pass = 0, fail = 0;
@@ -155,6 +156,43 @@ const refused = async (label, body, id = reviewed) => {
     await refused('a never-reviewed card given a stability without a rating is refused', { stability: 30, stability_fast: 3 }, fresh);
     const edit = await put(reviewed, { front: 'edited front' });
     check('a text edit (no schedule) is still taken', edit.status === 200 && rowOf(reviewed).front === 'edited front', show(edit));
+    const ease = await refused('a write carrying only an ease that is text is refused', { ease_factor: 'x' });
+    check('  ...with the message for a value the scheduler cannot use', ease.body?.reason === 'not_a_number'
+        && ease.body?.messageKey !== ten.body?.messageKey && ease.body?.messageKey !== clock.body?.messageKey, JSON.stringify(ease.body));
+
+    // Each history ceiling on its own: only the one field is above what the card has had.
+    const snap = srs.srsSnapshot(row, row.last_reviewed);
+    const highestFast = db.prepare('SELECT MAX(stability_fast_after) AS f FROM review_log WHERE card_id = ?').get(reviewed).f;
+    const fastOnly = await refused('a restore whose fast trace alone is above anything the card had is refused',
+        { ...snap, stability_fast: Math.max(highestFast, row.stability_fast) * 3 });
+    check('  ...naming the fast trace', fastOnly.body?.field === 'stability_fast', JSON.stringify(fastOnly.body));
+    const intervalOnly = await refused('a restore whose interval alone is above anything the card had is refused',
+        { ...snap, last_interval: 400 });
+    check('  ...naming the interval', intervalOnly.body?.field === 'last_interval', JSON.stringify(intervalOnly.body));
+}
+
+{
+    // Where the line sits: the slack is twice the scheduler's own answer.
+    const at = new Date(NOW - 60_000);
+    const start = rowOf(reviewed);
+    const honest = srs.computeSrsUpdate(start, 'good', at);
+    const days = (Date.parse(honest.next_review) - at.getTime()) / DAY;
+    const near = await put(reviewed, { ...honest, next_review: iso(at.getTime() + days * 1.9 * DAY) });
+    check(`a due date 1.9 times the scheduler's ${Math.round(days)} days is taken (inside the slack)`, near.status === 200, show(near));
+    const undo = await put(reviewed, srs.srsSnapshot(start, honest.last_reviewed));
+    check('  (and undone)', undo.status === 200 && scheduleOf(rowOf(reviewed)) === scheduleOf(start), show(undo));
+    await refused('a due date 2.5 times the scheduler\'s is refused', { ...honest, next_review: iso(at.getTime() + days * 2.5 * DAY) });
+
+    // The bound follows the card's own course target, the one the client rates with.
+    const easyNew = mkCard();
+    const easy = srs.computeSrsUpdate(rowOf(easyNew), 'easy', at, 0.9);
+    await refused('a new card rated Easy and set ten years out at the 0.90 target is refused',
+        { ...easy, next_review: iso(at.getTime() + 3652 * DAY) }, easyNew);
+    const asIfLowest = srs.computeSrsUpdate(rowOf(easyNew), 'easy', at, 0.7);
+    await refused('a rating scheduled at 0.70 in a course whose target is 0.90 is refused (a stale tab reloads)',
+        asIfLowest, easyNew);
+    const own = await put(easyNew, easy);
+    check('the same Easy at the course\'s own 0.90 is taken', own.status === 200, show(own));
 }
 
 // ---------------------------------------------------------------------------
@@ -218,6 +256,7 @@ const scenarios = [
 let writes = 0;
 for (const s of scenarios) {
     setFitted(s.serverW);
+    check(`  (course target set to ${s.retention})`, setRetention(pid, s.retention) === s.retention);
     const all = [];
     for (let c = 0; c < 10; c++) {
         const id = mkCard();
@@ -228,6 +267,7 @@ for (const s of scenarios) {
     check(`honest walks are taken: ${s.label}`, all.length === 0, all.slice(0, 3).join(' | '));
 }
 setFitted(null);
+setRetention(pid, 0.9);
 check(`  (the walks kept ${writes} logged reviews after their undos)`, writes > 1000, `${writes}`);
 
 {
@@ -253,9 +293,10 @@ check(`  (the walks kept ${writes} logged reviews after their undos)`, writes > 
 }
 
 {
-    // Honest Easy presses on time at the lowest target: the interval passes ten
-    // years and every write is still taken.
+    // Honest Easy presses on time in a course at the lowest target: the interval
+    // passes ten years and every write is still taken.
     srs.configureSrs({ w: null });
+    setRetention(pid, 0.7);
     const id = mkCard();
     let at = NOW - 365 * 80 * DAY, longest = 0, refusedAt = null;
     for (let i = 0; i < 40 && at < NOW - DAY; i++) {

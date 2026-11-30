@@ -431,12 +431,13 @@ different cases, covered with the other limits under "What is NOT protected".
   (`server/scheduleBounds.js`) and refuses, with a message the learner can read and nothing
   written: a value outside FSRS's model bounds (stability 0 to 36,500 days, difficulty 1 to 10);
   a review stamped more than a day after the server's clock; a rating whose stability, interval
-  or due date is more than twice what the scheduler gives for it at the lowest recall target a
-  course can have (0.70), on the fitted weights or the defaults; and an undo or any other write
-  that gives the card a stability or interval higher than its row and review log ever held, or a
-  due date later than twice the day its memory falls to 0.70 recall. An old tab or a broken
-  client can still write a schedule inside those bounds; it cannot hide a card for years or
-  give it a memory it never earned. `schedule-bounds-gates.mjs`.
+  or due date is more than twice what the scheduler gives for it at the card's course target,
+  on the fitted weights or the defaults; and an undo or any other write that gives the card a
+  stability or interval higher than its row and review log ever held, or a due date later than
+  twice the day its memory falls to 0.70 recall, the lowest target a course can have. The bounds
+  catch a broken client, a stale tab and a wrong clock. A client that sets out to push one
+  card's schedule out can still gain up to twice per write, inside its own library.
+  `schedule-bounds-gates.mjs`.
 - **The provider key goes only to the address it was saved for.** It is stored with the origin
   (scheme, host and port) of the base URL it was entered against, and a model call to any other
   origin carries no key. The base URL is a setting, so without this anything able to change it

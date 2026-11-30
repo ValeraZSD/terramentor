@@ -4405,6 +4405,7 @@
   "The camera could not be opened here. Take a photo of the code instead.": "تعذر فتح الكاميرا هنا. يمكن التقاط صورة للرمز بدلا من ذلك.",
   "The card is removed and its ratings won't count. You can undo this.": "تمت إزالة البطاقة ولن تحتسب تقييماتها. يمكن التراجع عن ذلك.",
   "The card's new schedule does not fit its review history, so it was not saved. Reload the page and try again.": "الجدول الجديد للبطاقة لا يتوافق مع مراجعاتها السابقة، لذلك لم يُحفظ. أعد تحميل الصفحة وحاول مرة أخرى.",
+  "The card's new schedule holds a value the scheduler cannot use, so it was not saved. Reload the page and try again.": "يحتوي الجدول الجديد للبطاقة على قيمة لا يستطيع المُجدوِل استخدامها، لذلك لم يُحفظ. أعد تحميل الصفحة وحاول مرة أخرى.",
   "The chance you still remember a card when it comes back. Higher means better recall and more reviews. Counts include new cards, over the next 30 days.": "احتمال تذكر البطاقة عند عودتها. القيمة الأعلى تعني تذكرا أفضل ومراجعات أكثر. تشمل الأعداد البطاقات الجديدة على مدى الأيام الثلاثين القادمة.",
   "The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.": "انتهى تسجيل الدخول إلى ChatGPT. يرجى تسجيل الدخول مجددا من الإعدادات ← الذكاء الاصطناعي والنماذج.",
   "The clock is a whole number of minutes, at least 1": "الساعة عدد صحيح من الدقائق، لا يقل عن 1",

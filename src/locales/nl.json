@@ -3545,6 +3545,7 @@
   "The camera could not be opened here. Take a photo of the code instead.": "De camera kon hier niet worden geopend. Maak in plaats daarvan een foto van de code.",
   "The card is removed and its ratings won't count. You can undo this.": "De kaart wordt verwijderd en de beoordelingen ervan tellen niet. Je kunt dit ongedaan maken.",
   "The card's new schedule does not fit its review history, so it was not saved. Reload the page and try again.": "Het nieuwe schema van de kaart past niet bij de herhalingen tot nu toe en is daarom niet opgeslagen. Laad de pagina opnieuw en probeer het nog eens.",
+  "The card's new schedule holds a value the scheduler cannot use, so it was not saved. Reload the page and try again.": "Het nieuwe schema van de kaart bevat een waarde waar de planner niets mee kan en is daarom niet opgeslagen. Laad de pagina opnieuw en probeer het nog eens.",
   "The chance you still remember a card when it comes back. Higher means better recall and more reviews. Counts include new cards, over the next 30 days.": "De kans dat je een kaart nog weet als die terugkomt. Hoger betekent beter onthouden en meer herhalingen. De aantallen tellen nieuwe kaarten mee, over de komende 30 dagen.",
   "The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.": "De ChatGPT-login is beëindigd. Log opnieuw in via Instellingen → AI & Modellen.",
   "The clock is a whole number of minutes, at least 1": "De klok is een geheel aantal minuten, minstens 1",

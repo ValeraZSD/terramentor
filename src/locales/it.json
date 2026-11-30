@@ -3760,6 +3760,7 @@
   "The camera could not be opened here. Take a photo of the code instead.": "Impossibile aprire la fotocamera qui. Scatta invece una foto del codice.",
   "The card is removed and its ratings won't count. You can undo this.": "La carta viene rimossa e le sue valutazioni non conteranno. Puoi annullarlo.",
   "The card's new schedule does not fit its review history, so it was not saved. Reload the page and try again.": "La nuova programmazione della scheda non è coerente con i suoi ripassi precedenti, quindi non è stata salvata. Ricarica la pagina e riprova.",
+  "The card's new schedule holds a value the scheduler cannot use, so it was not saved. Reload the page and try again.": "La nuova programmazione della scheda contiene un valore che il pianificatore non può usare, quindi non è stata salvata. Ricarica la pagina e riprova.",
   "The chance you still remember a card when it comes back. Higher means better recall and more reviews. Counts include new cards, over the next 30 days.": "La probabilità che ti ricordi ancora una carta quando ritorna. Più alta significa un richiamo migliore e più ripassi. I conteggi includono le carte nuove, nei prossimi 30 giorni.",
   "The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.": "L'accesso a ChatGPT è terminato. Accedi di nuovo in Impostazioni → IA e modelli.",
   "The clock is a whole number of minutes, at least 1": "Il cronometro è un numero intero di minuti, almeno 1",

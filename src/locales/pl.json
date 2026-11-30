@@ -3975,6 +3975,7 @@
   "The camera could not be opened here. Take a photo of the code instead.": "Nie udało się tu otworzyć aparatu. Zrób zamiast tego zdjęcie kodu.",
   "The card is removed and its ratings won't count. You can undo this.": "Fiszka zostaje usunięta, a jej oceny nie będą liczone. Możesz to cofnąć.",
   "The card's new schedule does not fit its review history, so it was not saved. Reload the page and try again.": "Nowy harmonogram fiszki nie pasuje do jej dotychczasowych powtórek, więc nie został zapisany. Odśwież stronę i spróbuj ponownie.",
+  "The card's new schedule holds a value the scheduler cannot use, so it was not saved. Reload the page and try again.": "Nowy harmonogram fiszki zawiera wartość, której planista nie może użyć, więc nie został zapisany. Odśwież stronę i spróbuj ponownie.",
   "The chance you still remember a card when it comes back. Higher means better recall and more reviews. Counts include new cards, over the next 30 days.": "Szansa, że nadal pamiętasz kartę, gdy do ciebie wraca. Wyższa oznacza lepsze zapamiętanie i więcej powtórek. Liczby obejmują nowe karty z najbliższych 30 dni.",
   "The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.": "Logowanie do ChatGPT wygasło. Zaloguj się ponownie w Ustawienia → AI i modele.",
   "The clock is a whole number of minutes, at least 1": "Zegar to liczba całkowita minut, co najmniej 1",

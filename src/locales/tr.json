@@ -3545,6 +3545,7 @@
   "The camera could not be opened here. Take a photo of the code instead.": "Kamera burada açılamadı. Bunun yerine kodun fotoğrafını çekin.",
   "The card is removed and its ratings won't count. You can undo this.": "Kart kaldırıldı ve puanları sayılmayacak. Bunu geri alabilirsiniz.",
   "The card's new schedule does not fit its review history, so it was not saved. Reload the page and try again.": "Kartın yeni programı önceki tekrarlarıyla uyuşmuyor, bu yüzden kaydedilmedi. Sayfayı yeniden yükleyip tekrar deneyin.",
+  "The card's new schedule holds a value the scheduler cannot use, so it was not saved. Reload the page and try again.": "Kartın yeni programı, planlayıcının kullanamayacağı bir değer içeriyor, bu yüzden kaydedilmedi. Sayfayı yeniden yükleyip tekrar deneyin.",
   "The chance you still remember a card when it comes back. Higher means better recall and more reviews. Counts include new cards, over the next 30 days.": "Bir kart geri geldiğinde onu hâlâ hatırlıyor olma olasılığınız. Daha yüksek, daha iyi hatırlama ve daha çok tekrar demektir. Sayılara önümüzdeki 30 gündeki yeni kartlar da dahildir.",
   "The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.": "ChatGPT girişi sona erdi. Ayarlar → Yapay zekâ ve modeller bölümünden yeniden giriş yapın.",
   "The clock is a whole number of minutes, at least 1": "Süre, en az 1 olan bir tam sayıda dakika olmalı",

@@ -3975,6 +3975,7 @@
   "The camera could not be opened here. Take a photo of the code instead.": "Здесь не удалось открыть камеру. Сфотографируйте код.",
   "The card is removed and its ratings won't count. You can undo this.": "Карточка удалена, её оценки не засчитываются. Это можно отменить.",
   "The card's new schedule does not fit its review history, so it was not saved. Reload the page and try again.": "Новое расписание карточки не согласуется с её прошлыми повторениями, поэтому оно не сохранено. Перезагрузите страницу и попробуйте ещё раз.",
+  "The card's new schedule holds a value the scheduler cannot use, so it was not saved. Reload the page and try again.": "Новое расписание карточки содержит значение, с которым планировщик не может работать, поэтому оно не сохранено. Перезагрузите страницу и попробуйте ещё раз.",
   "The chance you still remember a card when it comes back. Higher means better recall and more reviews. Counts include new cards, over the next 30 days.": "Вероятность, что вы всё ещё помните карточку, когда она вернётся. Чем выше, тем лучше запоминание и больше повторений. В подсчёт входят новые карточки, на ближайшие 30 дней.",
   "The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.": "Вход в ChatGPT завершён. Войдите снова в Настройки → ИИ и модели.",
   "The clock is a whole number of minutes, at least 1": "Время на часах — целое число минут, не меньше 1",

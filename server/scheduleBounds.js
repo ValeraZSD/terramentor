@@ -16,37 +16,44 @@
 //     0..36500 days, difficulty 1..10; state 0..3);
 //   - a review stamped more than a day after the server's clock;
 //   - a RATING whose stability, fast trace, interval or due date is more than
-//     twice what the scheduler gives for that rating at the lowest recall
-//     target a course can have (`MIN_RETENTION`, 0.70: the longest intervals),
-//     under the learner's fitted weights and under the published defaults;
+//     twice what the scheduler gives for that rating at the card's own course
+//     target (`getRetention`, the one every review surface rates with), under
+//     the learner's fitted weights and under the published defaults;
 //   - any OTHER schedule write (an undo's restore, a bare set) that gives the
 //     card a stability or interval higher than it has ever had (its row and
 //     its review log), or a due date later than twice the day its memory, as
-//     written, falls to 0.70 recall.
+//     written, falls to the lowest target a course can have (`MIN_RETENTION`,
+//     0.70): an undo puts back a due date written under whatever target the
+//     course had at the time of the review.
 //
-// "Twice, plus a day" is slack for a client whose weights or course target are
-// a step behind the server's, not a tuning knob: an honest client's write sits
-// at or under 1x (tools/schedule-bounds-gates.mjs walks thousands of them).
+// The slack (twice, and at least one day) is room for a client whose fitted
+// weights are a step behind the server's, not a tuning knob: an honest
+// client's write matches the server's own result (tools/schedule-bounds-gates.mjs
+// walks thousands of them). The bounds stop a broken client, a stale tab or a
+// wrong clock; a client that sets out to inflate a card can still climb about
+// twice per write, and that only hides its own learner's card.
 
 import { FSRS7Algorithm, FSRS7_DEFAULT_WEIGHTS, FSRS7_MODEL_BOUNDS, checkFSRS7Parameters } from 'ts-fsrs/models/fsrs-7';
 import db from './database.js';
 import { getSetting } from './settingsStore.js';
-import { keyed } from './clientError.js';
+import { k, keyed } from './clientError.js';
+import { getRetention } from './decks.js';
 import { normalizeRating } from './reviewLog.js';
 import { MIN_RETENTION, computeSrsUpdate, configureSrs, memoryStateOf } from '../src/utils/srs.ts';
 
 const DAY_MS = 86_400_000;
 /** How far a review stamp may run ahead of the server's clock: two devices' clocks, a time zone set wrong. */
 export const CLOCK_SKEW_MS = DAY_MS;
-/** Room for a client a step behind the server (older weights, another course target): twice, plus a day. */
+/** Room for a client whose fitted weights are a step behind the server's: twice, and at least one day. */
 const SLACK = 2;
 const roomFor = (expected) => Math.max(expected * SLACK, expected + 1);
 
-export const SCHEDULE_REFUSED = 'The card\'s new schedule does not fit its review history, so it was not saved. Reload the page and try again.';
-export const CLOCK_AHEAD = 'This device\'s clock is ahead of the app\'s, so the review was not saved. Set the right date and time, then try again.';
+export const SCHEDULE_REFUSED = k('The card\'s new schedule does not fit its review history, so it was not saved. Reload the page and try again.');
+export const SCHEDULE_UNUSABLE = k('The card\'s new schedule holds a value the scheduler cannot use, so it was not saved. Reload the page and try again.');
+export const CLOCK_AHEAD = k('This device\'s clock is ahead of the app\'s, so the review was not saved. Set the right date and time, then try again.');
 
 /** Fields that make a write a schedule write. A text edit carries none and is never checked here. */
-const SCHEDULE_FIELDS = ['stability', 'stability_fast', 'fsrs_difficulty', 'state', 'last_interval', 'next_review', 'last_reviewed'];
+const SCHEDULE_FIELDS = ['stability', 'stability_fast', 'fsrs_difficulty', 'state', 'last_interval', 'next_review', 'last_reviewed', 'ease_factor'];
 const RATING_NAMES = [null, 'again', 'hard', 'good', 'easy'];
 
 const refuse = (field, reason, key = SCHEDULE_REFUSED) => ({ status: 400, json: { ...keyed(key), field, reason } });
@@ -62,12 +69,24 @@ function fittedWeights() {
     return w;
 }
 
+// One scheduler per weight set in use: the defaults and the current fit. A
+// refit adds a key, so the cache is emptied when it holds more than a few.
 const algorithms = new Map();
 function algorithmFor(w) {
     const key = JSON.stringify(w);
     let a = algorithms.get(key);
-    if (!a) { a = new FSRS7Algorithm(w ?? FSRS7_DEFAULT_WEIGHTS, FSRS7_MODEL_BOUNDS); algorithms.set(key, a); }
+    if (!a) {
+        if (algorithms.size >= 4) algorithms.clear();
+        a = new FSRS7Algorithm(w ?? FSRS7_DEFAULT_WEIGHTS, FSRS7_MODEL_BOUNDS);
+        algorithms.set(key, a);
+    }
     return a;
+}
+
+/** The recall target the card's course rates with, the one the client used (src/utils/projectRetention.ts). */
+function retentionOf(before) {
+    const row = db.prepare('SELECT project_id FROM live_nodes WHERE id = ?').get(before.node_id);
+    return getRetention(row?.project_id ?? null);
 }
 
 /**
@@ -120,20 +139,20 @@ export function checkScheduleWrite(before, body = {}, now = new Date()) {
     //    scheduler throws on them while the rating buttons are drawn.
     for (const name of ['stability', 'stability_fast', 'fsrs_difficulty', 'last_interval', 'ease_factor']) {
         const v = body[name];
-        if (v !== undefined && v !== null && !(isNumber(v) && v >= 0)) return refuse(name, 'not_a_number');
+        if (v !== undefined && v !== null && !(isNumber(v) && v >= 0)) return refuse(name, 'not_a_number', SCHEDULE_UNUSABLE);
     }
     for (const name of ['stability', 'stability_fast', 'last_interval']) {
-        if (isNumber(body[name]) && body[name] > FSRS7_MODEL_BOUNDS.sMax) return refuse(name, 'range');
+        if (isNumber(body[name]) && body[name] > FSRS7_MODEL_BOUNDS.sMax) return refuse(name, 'range', SCHEDULE_UNUSABLE);
     }
     if (isNumber(body.fsrs_difficulty) && (body.fsrs_difficulty < FSRS7_MODEL_BOUNDS.dMin || body.fsrs_difficulty > FSRS7_MODEL_BOUNDS.dMax)) {
-        return refuse('fsrs_difficulty', 'range');
+        return refuse('fsrs_difficulty', 'range', SCHEDULE_UNUSABLE);
     }
     if (body.state !== undefined && body.state !== null && !(Number.isInteger(body.state) && body.state >= 0 && body.state <= 3)) {
-        return refuse('state', 'range');
+        return refuse('state', 'range', SCHEDULE_UNUSABLE);
     }
     for (const name of ['next_review', 'last_reviewed']) {
         const v = body[name];
-        if (v !== undefined && v !== null && !Number.isFinite(timeOf(v))) return refuse(name, 'not_a_date');
+        if (v !== undefined && v !== null && !Number.isFinite(timeOf(v))) return refuse(name, 'not_a_date', SCHEDULE_UNUSABLE);
     }
     const stamped = timeOf(body.last_reviewed);
     if (Number.isFinite(stamped) && stamped > now.getTime() + CLOCK_SKEW_MS) return refuse('last_reviewed', 'clock_ahead', CLOCK_AHEAD);
@@ -143,17 +162,22 @@ export function checkScheduleWrite(before, body = {}, now = new Date()) {
     return checkRestore(before, body, now);
 }
 
-/** A rating: no more than twice what the scheduler gives for it at the longest target. */
+/**
+ * A rating: no more than twice what the scheduler gives for it at the card's
+ * course target. A tab still rating at a lower target than the course now has
+ * is refused, and its message says to reload, which picks up the new target.
+ */
 function checkRating(before, body, ratingName, at) {
     let expected;
     try {
-        expected = underEachWeightSet(() => computeSrsUpdate(before, ratingName, at, MIN_RETENTION));
+        const retention = retentionOf(before);
+        expected = underEachWeightSet(() => computeSrsUpdate(before, ratingName, at, retention));
     } catch {
         // A stored row the scheduler cannot read: the client could not have
         // computed from it either, so its write is checked as a restore.
         return checkRestore(before, body, at);
     }
-    const most = (k) => Math.max(...expected.map(e => (isNumber(e[k]) ? e[k] : 0)));
+    const most = (field) => Math.max(...expected.map(e => (isNumber(e[field]) ? e[field] : 0)));
     for (const name of ['stability', 'stability_fast', 'last_interval']) {
         if (isNumber(body[name]) && body[name] > roomFor(most(name))) return refuse(name, 'above_scheduler');
     }
@@ -182,10 +206,12 @@ function checkRestore(before, body, now) {
     const due = timeOf(body.next_review);
     if (!Number.isFinite(due)) return null;
     // The card as it will be stored, so a due date is judged against the memory it is written with.
+    // A stability sent without a fast trace clears the stored one (cardWrite.js), so it is cleared here too.
     const card = { ...before };
-    for (const k of [...SCHEDULE_FIELDS, 'review_count', 'ease_factor', 'learning_steps', 'lapses']) {
-        if (body[k] !== undefined) card[k] = body[k];
+    for (const field of [...SCHEDULE_FIELDS, 'review_count', 'learning_steps', 'lapses']) {
+        if (body[field] !== undefined) card[field] = body[field];
     }
+    if (body.stability !== undefined && body.stability_fast === undefined) card.stability_fast = null;
     const last = timeOf(card.last_reviewed);
     const from = Number.isFinite(last) ? Math.min(last, now.getTime()) : now.getTime();
     let days;
