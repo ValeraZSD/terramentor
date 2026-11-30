@@ -2564,6 +2564,33 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_schedule_events_card ON schedule_events(card_id, id);
 `);
 
+// The AI tasks a person started, kept while they are queued or running
+// (server/taskStore.js; the queue itself lives in memory, server/tasks.js). A
+// row still `queued` or `running` when the app starts belongs to a process
+// that ended under it, and becomes `interrupted` until the learner dismisses
+// it. Local bookkeeping: never synced, exported or backed up as content.
+// `meta` is the task's public meta (what a screen reads to try it again),
+// `origin` its closed-vocabulary origin, both JSON.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_tasks (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    label TEXT,
+    label_key TEXT,
+    label_params TEXT,
+    project_id INTEGER,
+    node_id INTEGER,
+    project_name TEXT,
+    project_color TEXT,
+    origin TEXT,
+    meta TEXT,
+    status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'interrupted')),
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    interrupted_at TEXT
+  );
+`);
+
 // A portable uuid on every synced table (server/syncTables.js), after the
 // first four above. Same pattern: a column, an AFTER INSERT trigger that gives
 // a new row a random uuid, a UNIQUE index. Rows that predate the column are

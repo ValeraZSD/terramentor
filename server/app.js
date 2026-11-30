@@ -7,6 +7,7 @@ import db, { DB_PATH } from './database.js';
 import { aiConcurrency, withAnswerScope } from './ai.js';
 import { identifyRemoteAccess, mayPressUpdates, ownerPresent, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
+import { taskStore } from './taskStore.js';
 import { failureFacts, logActivity } from './activityLog.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -103,12 +104,15 @@ tasks.setTaskObserver(({ phase, id, kind, projectId, ms, origin }) => {
     logActivity({
         area: 'task',
         event: `task.${phase}`,
-        level: phase === 'error' ? 'error' : phase === 'unusable' ? 'warn' : 'info',
+        level: phase === 'error' ? 'error' : phase === 'unusable' || phase === 'interrupted' ? 'warn' : 'info',
         ms,
         projectId: projectId ?? undefined,
         detail: why ? `${what} · ${why}` : what,
     });
 });
+// After the observer: the tasks the last process left are logged once, as
+// `task.interrupted`, by the start that finds them (server/taskStore.js).
+tasks.setTaskStore(taskStore);
 
 // First in the chain on purpose: this measures what the CLIENT waited for, so it
 // has to start counting before the body parser and the auth gate. Silent unless

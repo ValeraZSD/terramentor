@@ -1,0 +1,297 @@
+// tools/task-restart-gates.mjs — work the app was in the middle of when it
+// stopped says so after the restart, and starting it again writes nothing twice.
+//
+// Run:  node tools/task-restart-gates.mjs [--server <dir>]
+//
+// The task list lived in memory only, so a server that stopped mid-task (an
+// update, a crash, a closed laptop) came back with an empty dock: a course
+// creation or an assistant turn the learner was waiting on was simply gone.
+// Every task a person started is now kept on disk while it runs
+// (server/taskStore.js), and one left running or queued is shown at the next
+// start as stopped, with a keyed sentence, until the learner dismisses it.
+//
+// This kills a REAL server process (a child of this one, on a scratch library,
+// talking to a stub model on loopback: nothing billed, nothing leaves the
+// machine) in the middle of a course creation and an assistant turn, starts it
+// again on the same library, and asserts:
+//
+//   1. both tasks are listed as stopped: an error with `interrupted` on its
+//      record and the keyed line, the course's id on the creation, and the
+//      conversation and question on the assistant turn (the panel's Try again
+//      reads them);
+//   2. the course offers Continue creating, and continuing it builds the same
+//      tree an uninterrupted creation builds, with no topic written twice;
+//   3. asking the assistant turn again answers the question already on
+//      screen: one question row, one answer, not a second copy of the question;
+//   4. a dismissed record stays gone after another restart, and one not yet
+//      dismissed is still there.
+//
+// `--server <dir>` runs the same steps against another copy of server/ (the
+// pre-change code, e.g. `git archive origin/main server | tar -x -C temp/head`),
+// which is expected to fail 1, 3 and 4.
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+
+const argv = process.argv.slice(2);
+const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
+
+// ---- the child: one server process on the library it is given ----------------
+// Its environment is set here, in-process, from the arguments, before anything
+// that reads it is imported: never from the shell that started it.
+if (argv[0] === '--child') {
+    const cfg = JSON.parse(argv[1]);
+    Object.assign(process.env, cfg.env);
+    const { default: db } = await import(`${cfg.serverDir}database.js`);
+    const set = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    set.run('ai_enabled', 'true');
+    set.run('creation_find_resources', 'false');   // no web search from a gate
+    set.run('embedding_enabled', 'false');
+    set.run('ai_web_search', 'off');
+    set.run('ui_language', 'en');
+    const { createApp } = await import(`${cfg.serverDir}app.js`);
+    const server = createServer(createApp());
+    server.listen(0, '127.0.0.1', () => console.log(`LISTENING ${server.address().port}`));
+    await new Promise(() => { });
+}
+
+const SERVER_DIR = argOf('--server')
+    ? pathToFileURL(resolve(argOf('--server')) + '/').href
+    : new URL('../server/', import.meta.url).href;
+
+const scratch = mkdtempSync(join(tmpdir(), 'task-restart-gates-'));
+
+let pass = 0, fail = 0;
+const ok = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${String(extra).slice(0, 400)}` : ''}`); }
+};
+
+// ---- the stub model -------------------------------------------------------------
+// The course stages as tools/creation-timeout-gates.mjs answers them; an
+// assistant answer is a short sentence. A stage in `stall` is never answered,
+// and `onStall` hears it.
+const stage = (system, user) =>
+    system.includes('review the name and description') ? 'identity'
+    : system.includes('Write out your thoughts') ? 'thinking'
+    : system.includes('Summarize this learning project') ? 'summary'
+    : system.includes('top-level categories') ? 'categories'
+    : system.includes('Create sub-topics (elements)') ? 'elements'
+    : system.includes('for EVERY topic') ? 'sub_batch'
+    : system.includes('detailed sub-elements (leaf nodes)') ? 'sub_one'
+    : user.includes('What makes a wave') ? 'assistant'
+    : 'other';
+
+function answer(st, user) {
+    if (st === 'identity') return JSON.stringify({ keep_name: true, name: '', keep_description: true, description: '', reason: 'both are good' });
+    if (st === 'thinking') return 'Plan: waves first, then light.';
+    if (st === 'summary') return 'A course on waves and light.';
+    if (st === 'categories') return JSON.stringify({ categories: [
+        { title: 'Waves', description: 'What a wave is' },
+        { title: 'Light', description: 'Light as a wave' },
+    ] });
+    if (st === 'elements') return JSON.stringify({ elements: user.includes('Learning Phase: Light') ? [
+        { title: 'Describing light', description: 'Rays and wavefronts' },
+        { title: 'Lenses and mirrors', description: 'Images' },
+    ] : [
+        { title: 'Describing a wave', description: 'Amplitude, wavelength, frequency' },
+        { title: 'Wave behaviour', description: 'Reflection, refraction, interference' },
+    ] });
+    if (st === 'sub_batch') {
+        const listed = [...user.matchAll(/^\d+\. (.+?)(?: — .*)?$/gm)].map(m => m[1]);
+        return JSON.stringify({ topics: listed.map(title => ({
+            element: title,
+            subElements: [{ title: `${title}: the idea`, description: 'The idea' }, { title: `${title}: in practice`, description: 'Practice' }],
+        })) });
+    }
+    if (st === 'sub_one') return JSON.stringify({ subElements: [{ title: 'One leaf', description: 'One' }] });
+    if (st === 'assistant') return 'A wave carries energy from place to place without carrying matter.';
+    return 'NONE';
+}
+
+
+// Which calls the stub leaves unanswered: `(stage, n)` with n the stage's
+// call count, 1 for its first call. `onStall` hears each one it holds.
+let stallIf = () => false;
+let onStall = () => { };
+let calls = {};
+const held = new Set();
+const stub = createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+        if (req.url.endsWith('/models')) {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            return res.end(JSON.stringify({ data: [{ id: 'stub-model' }] }));
+        }
+        const body = JSON.parse(raw || '{}');
+        const msgs = body.messages || [];
+        const text = (m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
+        const system = msgs.filter(m => m.role === 'system').map(text).join('\n');
+        const user = msgs.filter(m => m.role === 'user').map(text).join('\n');
+        const st = stage(system, user);
+        calls[st] = (calls[st] || 0) + 1;
+        if (stallIf(st, calls[st])) {
+            held.add(res);
+            res.on('close', () => held.delete(res));
+            onStall(st);
+            return;
+        }
+        const content = answer(st, user);
+        if (body.stream) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+            res.write('data: [DONE]\n\n');
+            return res.end();
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 20 } }));
+    });
+});
+await new Promise(r => stub.listen(0, '127.0.0.1', r));
+
+const childEnv = {
+    DB_PATH: join(scratch, 'test.db'),
+    VAULT_ROOT: join(scratch, 'vault'),
+    DATA_DIR: scratch,
+    AI_PROVIDER: 'openai',
+    AI_BASE_URL: `http://127.0.0.1:${stub.address().port}/v1`,
+    AI_MODEL: 'stub-model',
+    AI_API_KEY: 'stub-key',
+};
+
+/** Start a server process on the scratch library; resolves with its handle. */
+async function startServer() {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--child', JSON.stringify({ env: childEnv, serverDir: SERVER_DIR })], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let log = '';
+    child.stderr.on('data', d => { log += d; });
+    const port = await new Promise((resolvePort, reject) => {
+        const timer = setTimeout(() => reject(new Error(`server did not start: ${log.slice(-800)}`)), 60000);
+        createInterface({ input: child.stdout }).on('line', (line) => {
+            log += `${line}\n`;
+            const m = /^LISTENING (\d+)$/.exec(line);
+            if (m) { clearTimeout(timer); resolvePort(Number(m[1])); }
+        });
+        child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`server exited (${code}): ${log.slice(-800)}`)); });
+    });
+    const base = `http://127.0.0.1:${port}`;
+    return {
+        get: (path) => fetch(`${base}${path}`).then(r => r.json()),
+        post: (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        del: (path) => fetch(`${base}${path}`, { method: 'DELETE' }).then(r => r.json()),
+        /** Killed outright, as a crash or a closed laptop ends it: no shutdown code runs. */
+        kill: () => new Promise(r => {
+            if (child.exitCode !== null) return r();
+            child.once('exit', r);
+            child.kill('SIGKILL');
+        }),
+    };
+}
+
+/** SSE frames of a response, read to its end. */
+async function frames(res) {
+    const text = await res.text();
+    return text.split('\n\n').filter(l => l.startsWith('data: ')).map(l => JSON.parse(l.slice(6)));
+}
+
+const INTERRUPTED_KEY = 'The app stopped before this finished.';
+const COURSE = 'Waves and Light';
+const QUESTION = 'What makes a wave a wave?';
+
+// ---- a creation nothing stops: the tree to compare with ------------------------
+console.log('\n=== a creation nothing stops ===');
+let srv = await startServer();
+const control = await frames(await srv.post('/api/ai/create-project', { name: 'Control course', description: 'Waves, then light as a wave.', content_language: 'en' }));
+const controlId = control.find(f => f.phase === 'complete')?.projectId;
+ok('the control creation completes', !!controlId, JSON.stringify(control.find(f => f.phase === 'error')));
+const titlesOf = async (s, id) => (await s.get(`/api/projects/${id}/nodes`)).filter(n => !n.is_note).map(n => `${n.parent_id == null ? '' : '·'}${n.title}`).sort();
+const controlTitles = controlId ? await titlesOf(srv, controlId) : [];
+ok(`its tree: 2 phases × 2 sections × 2 topics = 14 nodes (got ${controlTitles.length})`, controlTitles.length === 14);
+
+// ---- the server stops under two tasks -------------------------------------------
+console.log('\n=== the app stops in the middle of a creation and an assistant turn ===');
+calls = {};
+// The assistant's answer is never sent (its question row is written by then);
+// the course's second sections call is never answered (the first phase is
+// written by then).
+stallIf = (st, n) => st === 'assistant' || (st === 'elements' && n >= 2);
+const holding = (want) => new Promise(r => { const seen = new Set(); onStall = (st) => { seen.add(st); if (want.every(w => seen.has(w))) r(); }; });
+const bothHeld = holding(['assistant', 'elements']);
+srv.post('/api/ai/assistant/stream', { message: QUESTION, context: {} }).then(r => r.text()).catch(() => null);
+srv.post('/api/ai/create-project', { name: COURSE, description: 'Waves, then light as a wave.', content_language: 'en' }).then(r => r.text()).catch(() => null);
+await Promise.race([bothHeld, new Promise(r => setTimeout(r, 60000))]);
+const before = await srv.get('/api/tasks');
+ok('both tasks are running when the app stops', ['today_chat', 'create_project'].every(kind => before.some(t => t.kind === kind && t.status === 'running')),
+    JSON.stringify(before.map(t => [t.kind, t.status])));
+// The control's settled task is still listed beside it: the running one is this course.
+const courseId = before.find(t => t.kind === 'create_project' && t.status === 'running')?.projectId ?? null;
+ok('the course being created already has its row', courseId != null && courseId !== controlId, String(courseId));
+await srv.kill();
+for (const res of held) res.destroy();
+stallIf = () => false;
+
+// ---- after the restart -----------------------------------------------------------
+console.log('\n=== after the restart ===');
+srv = await startServer();
+let list = await srv.get('/api/tasks');
+const course = list.find(t => t.kind === 'create_project' && t.projectId !== controlId);
+const turn = list.find(t => t.kind === 'today_chat');
+for (const [name, t] of [['the creation', course], ['the assistant turn', turn]]) {
+    ok(`${name} is listed`, !!t, JSON.stringify(list.map(x => [x.kind, x.status])));
+    ok(`${name} is an error, not running`, t?.status === 'error', t?.status);
+    ok(`${name}'s record says the app stopped under it`, t?.failure?.interrupted === true, JSON.stringify(t?.failure)?.slice(0, 300));
+    ok(`${name}'s line is the keyed sentence`, t?.errorKey === INTERRUPTED_KEY && t?.error === INTERRUPTED_KEY, JSON.stringify({ key: t?.errorKey, error: t?.error }));
+    ok(`${name} keeps where it came from`, !!t?.failure?.origin?.surface, JSON.stringify(t?.failure?.origin));
+}
+ok('the creation keeps its course and its name', course?.projectId === courseId && courseId != null && course?.label === COURSE, JSON.stringify({ projectId: course?.projectId, courseId, label: course?.label }));
+ok('…and leads back to that course', course?.failure?.origin?.surface === 'project' && course?.failure?.origin?.projectId === courseId, JSON.stringify(course?.failure?.origin));
+ok('the assistant turn keeps its conversation and question (the panel\'s Try again reads them)',
+    Number.isInteger(turn?.meta?.conversationId) && turn?.meta?.message === QUESTION, JSON.stringify(turn?.meta));
+
+// Continue creating: the safe retry of a course.
+const offer = courseId ? await srv.get(`/api/ai/continue-creation/${courseId}`) : null;
+ok('the course offers Continue creating', offer?.canContinue === true, JSON.stringify(offer));
+const cont = courseId ? await frames(await srv.post('/api/ai/continue-creation', { projectId: courseId })) : [];
+ok('continuing it completes', cont.some(f => f.phase === 'complete'), JSON.stringify(cont.find(f => f.phase === 'error')));
+const courseTitles = courseId ? await titlesOf(srv, courseId) : [];
+ok(`the continued course has the control's tree, nothing written twice (${courseTitles.length} nodes)`,
+    JSON.stringify(courseTitles) === JSON.stringify(controlTitles), JSON.stringify(courseTitles));
+
+// Ask the turn again, as the panel's Try again does.
+// The conversation from the library itself, so this is asked even where the
+// record does not say which (the only one there is).
+const convId = (await srv.get('/api/ai/conversations'))[0]?.id;
+ok('the turn\'s record names that conversation', turn?.meta?.conversationId === convId, JSON.stringify({ record: turn?.meta?.conversationId, convId }));
+const again = convId ? await frames(await srv.post('/api/ai/assistant/stream', { message: QUESTION, conversationId: convId, context: {} })) : [];
+ok('asking again is answered', again.some(f => f.done), JSON.stringify(again.find(f => f.error)));
+const rows = convId ? await srv.get(`/api/ai/conversations/${convId}/messages`) : [];
+const asked = rows.filter(m => m.role === 'user' && m.content === QUESTION).length;
+ok(`the question is in the conversation once, not twice (${asked})`, asked === 1, JSON.stringify(rows.map(m => [m.role, m.content.slice(0, 30)])));
+ok('…followed by its one answer', rows.length === 2 && rows[1]?.role === 'assistant', JSON.stringify(rows.map(m => m.role)));
+
+// ---- dismissed stays dismissed ------------------------------------------------
+console.log('\n=== a dismissed record and a kept one, across another restart ===');
+if (turn) await srv.del(`/api/tasks/${turn.id}`);
+list = await srv.get('/api/tasks');
+ok('the dismissed record leaves the list', !list.some(t => t.id === turn?.id));
+await srv.kill();
+srv = await startServer();
+list = await srv.get('/api/tasks');
+ok('after another restart it is still gone', !list.some(t => t.id === turn?.id), JSON.stringify(list.map(t => [t.kind, t.status])));
+ok('the record not dismissed is still there, still stopped', list.some(t => t.id === course?.id && t.status === 'error' && t.failure?.interrupted === true),
+    JSON.stringify(list.map(t => [t.kind, t.status])));
+ok('and nothing that finished is listed as stopped', !list.some(t => t.failure?.interrupted && t.id !== course?.id), JSON.stringify(list.map(t => [t.kind, t.id])));
+await srv.kill();
+
+await new Promise(r => stub.close(r));
+try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* a held file; the OS temp sweep gets it */ }
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

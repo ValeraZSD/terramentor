@@ -19,8 +19,12 @@
 // *external* task (registerExternal): it manages its own pipeline and runs
 // outside the queue, but still shows up in the list with progress + cancel.
 //
-// All state is in-memory: this is a local single-user app; a server restart
-// legitimately clears the queue (the UI feed simply shows it empty again).
+// The queue itself is in memory, and nothing resumes after a restart. What a
+// restart must not do is make work a person was waiting on vanish without a
+// word: each task a person started is also kept on disk while it runs (a store
+// injected by server/app.js, server/taskStore.js), and one the last process
+// was running or holding in the queue is listed again at start as stopped,
+// with a keyed sentence, until it is dismissed (setTaskStore below).
 
 import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
@@ -76,6 +80,87 @@ let runScope = (fn) => fn();
 
 function setRunScope(fn) {
     runScope = typeof fn === 'function' ? fn : (f) => f();
+}
+
+/**
+ * Where the tasks a person started are kept while they run, injected like the
+ * two above (server/taskStore.js); absent, nothing is kept, as in the tools
+ * that use this module without a library. A store that throws costs the task
+ * its record on disk, never the task.
+ */
+let taskStore = null;
+
+function keeping(task, fn) {
+    if (!taskStore || !task.kept) return;
+    try { fn(taskStore); } catch (e) {
+        console.error(`[Tasks] Could not keep a ${task.kind} task on disk (non-fatal): ${e.message}`);
+    }
+}
+
+/**
+ * Only work a person started is kept: the app's own jobs (feed preparation,
+ * indexing, region naming) start again by themselves, and a list of them
+ * stopped would be noise about nothing anyone asked for.
+ */
+const worthKeeping = (task) => !!task.origin && task.origin.surface !== 'app' && !HOUSEKEEPING_KINDS.has(task.kind);
+
+/** The dock line of a task the app stopped under. */
+const INTERRUPTED_LINE = k('The app stopped before this finished.');
+
+/**
+ * Plug in the store, and list the tasks the last process was running or
+ * holding when it ended (taskStore.interrupted) as stopped records: status
+ * `error`, `interrupted` on the record, no timer that clears them. Their own
+ * screens try them again (Continue creating on a course, the assistant panel's
+ * Try again); a dismiss forgets one here and on disk.
+ */
+function setTaskStore(store) {
+    taskStore = store && typeof store === 'object' ? store : null;
+    if (!taskStore) return;
+    let rows = [];
+    try { rows = taskStore.interrupted() || []; } catch (e) {
+        console.error('[Tasks] Could not list the tasks the last run left (non-fatal):', e.message);
+    }
+    for (const row of rows) {
+        if (tasksById.has(row.id)) continue;
+        const task = {
+            id: row.id,
+            kind: row.kind, label: row.label, labelKey: row.labelKey ?? null, labelParams: row.labelParams ?? null,
+            projectId: row.projectId ?? null, nodeId: row.nodeId ?? null,
+            projectName: row.projectName ?? null, projectColor: row.projectColor ?? null,
+            origin: normalizeOrigin(row.origin),
+            publicMeta: row.meta ?? null,
+            dedupeKey: null,
+            status: 'error',
+            createdAt: row.createdAt,
+            startedAt: row.startedAt ?? null,
+            finishedAt: row.interruptedAt ?? new Date().toISOString(),
+            progress: { thinking: 0, content: 0, percent: null, phase: null, message: null, etaMs: null },
+            content: '',
+            thinkingText: '',
+            terminalEvent: null,
+            errorMessage: INTERRUPTED_LINE,
+            failure: null,
+            subscribers: new Set(),
+            abort: new AbortController(),
+            run: null,
+            external: true,
+            cancelHook: null,
+            kept: true,
+        };
+        task.failure = {
+            ...describeFailure({ name: 'Interrupted', message: INTERRUPTED_LINE, messageKey: INTERRUPTED_LINE, interrupted: true }, task),
+            // When the app noticed, and no running time: the clock between
+            // the start and now includes however long the app was closed.
+            at: task.finishedAt,
+            elapsedMs: null,
+        };
+        task.terminalEvent = errorFrame(task);
+        tasksById.set(task.id, task);
+        // Said once, by the start that found it, not by every later one.
+        if (row.fresh) observe(task, 'interrupted', { ms: null });
+    }
+    if (rows.length) scheduleNotify();
 }
 
 function observe(task, phase, extra = {}) {
@@ -291,6 +376,14 @@ function describeFailure(err, task) {
         // The model was stopped for going round in circles in its reasoning
         // (streamResponse in ai.js) — a cause the record can name outright.
         looped: e.looped === true ? true : null,
+        // The stream went quiet for the app's idle limit and was ended
+        // (STREAM_IDLE in ai.js): a cause with its own advice, and the limit
+        // that was waited out.
+        stalled: e.stalled === true ? true : null,
+        idleMs: e.stalled === true && Number.isFinite(e.idleMs) ? e.idleMs : null,
+        // The app stopped (closed, restarted, updated) while the task ran
+        // (interruptedRecord below).
+        interrupted: e.interrupted === true ? true : null,
         // The endpoint answered, and the answer was empty (emptyReplyError in
         // ai.js). What it spent getting there is the whole diagnosis, so the
         // two numbers travel with the flag.
@@ -476,6 +569,8 @@ function settle(task, status, terminalEvent) {
     // record would be read as one.
     task.progress.etaMs = null;
     task.terminalEvent = terminalEvent;
+    // Settled in this process: nothing for the next start to report.
+    keeping(task, s => s.drop(task.id));
     emit(task, terminalEvent);
     task.subscribers.clear();
     scheduleCleanup(task);
@@ -492,6 +587,7 @@ function pump() {
         runningCount += 1;
         task.status = 'running';
         task.startedAt = new Date().toISOString();
+        keeping(task, s => s.started(task.id, task.startedAt));
         emit(task, { status: 'running' });
 
         Promise.resolve()
@@ -585,6 +681,8 @@ function createTask({ kind, label, labelKey = null, labelParams = null, projectI
         cancelHook: null,
     };
     tasksById.set(task.id, task);
+    task.kept = worthKeeping(task);
+    keeping(task, s => s.save(task));
     queue.push(task.id);
     scheduleNotify();
     pump();
@@ -621,6 +719,8 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
         cancelHook: cancel,
     };
     tasksById.set(task.id, task);
+    task.kept = worthKeeping(task);
+    keeping(task, s => s.save(task));
     scheduleNotify();
     return {
         id: task.id,
@@ -633,6 +733,7 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             task.projectId = projectId;
             if (projectName) task.projectName = projectName;
             if (projectColor) task.projectColor = projectColor;
+            if (isActive(task)) keeping(task, s => s.project(task.id, projectId, projectName, projectColor));
             scheduleNotify();
         },
         // A job that walks many things (the feed generator over the focus
@@ -643,6 +744,7 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             const next = normalizeOrigin(origin);
             if (!next) return;
             task.origin = next;
+            if (isActive(task)) keeping(task, s => s.origin(task.id, next));
             scheduleNotify();
         },
         finish() { settle(task, 'done', { done: true }); },
@@ -797,6 +899,8 @@ function dismissTask(id) {
     if (!task) return { ok: true }; // already gone — dismissing is idempotent
     if (isActive(task)) return { ok: false, ...keyed('Task is still active — cancel it first') };
     if (task.cleanupTimer) clearTimeout(task.cleanupTimer);
+    // A stopped task's record lives on disk until this.
+    keeping(task, s => s.drop(id));
     tasksById.delete(id);
     scheduleNotify();
     return { ok: true };
@@ -807,6 +911,7 @@ export {
     setConcurrencyProvider,
     setTaskObserver,
     setRunScope,
+    setTaskStore,
     registerExternal,
     interactiveActive,
     findActive,
