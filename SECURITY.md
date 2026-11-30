@@ -627,7 +627,9 @@ with it, and a copy built from this repository loads none.
   wherever the password's own session counts: the network settings, the connected-device list and the
   Tailscale switch, the API key (read, regenerate, delete) and update controls only the owner may
   change. A code that connects a new device, and passing the app on to the tailnet, still take this
-  computer or the password typed again. A request it refuses is refused on the sign-in routes too:
+  computer or the password typed again. So do the AI keys and the addresses the model's calls go
+  to, and a sign-in the hook made has no password to type: with a password set, those writes stay
+  refused to it. A request it refuses is refused on the sign-in routes too:
   it pairs no device, sets no first password and ends no sessions. Its `trustProxy` value decides
   which client address and scheme the server reads from a relayed request: the address the sign-in
   throttle counts, the tailnet check behind Tailscale sign-in, the session cookie's Secure flag and

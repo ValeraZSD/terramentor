@@ -80,6 +80,11 @@ export function forgetConfirmations() {
     confirmed.clear();
 }
 
+/** Close one credential's window. */
+export function forgetConfirmationOf(id) {
+    confirmed.delete(id);
+}
+
 /** Has the credential on this request typed the password within the window? */
 export function recentlyConfirmed(req) {
     const id = passwordCredentialOf(req);

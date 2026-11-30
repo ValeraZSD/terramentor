@@ -302,6 +302,17 @@ try {
         ok('every sign-in is ended', everywhere.status === 200, `${everywhere.status}`);
         const afterEverywhere = await send(w, { bearer: fresh });
         ok('…and the same API key is asked again', asked(afterEverywhere), `${afterEverywhere.status}`);
+        // Whoever reads the key can send it: the key's window does not pass to a sign-in that reads it.
+        await call('/api/auth/confirm', { method: 'POST', bearer: fresh, body: { password: 'correct horse battery 2' } });
+        const ownRead = await call('/api/auth/apikey', { bearer: fresh });
+        ok('the key reads itself', ownRead.status === 200 && ownRead.body?.apiKey === fresh, `${ownRead.status}`);
+        ok('…and its window stays open', (await send(w, { bearer: fresh })).status === 200);
+        const login = await call('/api/auth/login', { method: 'POST', body: { password: 'correct horse battery 2' } });
+        const reader = cookieOf(login, 'sp_sid');
+        const read = await call('/api/auth/apikey', { cookie: reader });
+        ok('another sign-in that has not confirmed reads the key', read.status === 200 && read.body?.apiKey === fresh, `${read.status}`);
+        const ridden = await send(w, { bearer: fresh });
+        ok('…and the key is asked again, so the reader cannot use its window', asked(ridden), `${ridden.status}`);
         // A check that began before every window closed (scrypt takes a while) opens none when it ends.
         const asKey = { headers: { authorization: `Bearer ${fresh}` } };
         const since = reauth?.confirmationGeneration?.();

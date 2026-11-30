@@ -444,13 +444,17 @@ export function passwordCredentialOf(req) {
     const authz = req?.headers?.authorization || '';
     if (authz.startsWith('Bearer ')) {
         const apiKey = getApiKey();
-        if (apiKey && timingEqual(authz.slice(7).trim(), apiKey)) {
-            return `key:${crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 32)}`;
-        }
+        if (apiKey && timingEqual(authz.slice(7).trim(), apiKey)) return apiKeyCredential();
     }
     const live = sessionOf(req);
     const sid = live ? sidOf(live.token) : null;
     return sid ? `sid:${sid}` : null;
+}
+
+/** The API key's name as `passwordCredentialOf` gives it; null with no key. */
+export function apiKeyCredential() {
+    const apiKey = getApiKey();
+    return apiKey ? `key:${crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 32)}` : null;
 }
 
 // --- login brute-force throttle (in-memory) ---

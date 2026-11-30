@@ -1,6 +1,6 @@
 // /api/auth: the single-user password gate. Registered before the gate itself.
 import {
-    MIN_PASSWORD_LENGTH, announceSetupCode, checkSetupCode, clearAuth, clearSessionCookie, clearSetupCode,
+    MIN_PASSWORD_LENGTH, announceSetupCode, apiKeyCredential, checkSetupCode, clearAuth, clearSessionCookie, clearSetupCode,
     deleteApiKey, endEverySession, endRequestSession, exposedWithoutPassword, extensionAuth, getApiKey, handleLaunch, hasPasswordCredential,
     isAuthEnabled, isLocalRequest, isRequestAuthenticated, isSecureRequest, issueToken, launchRequired, loginBlocked, ownerProofRequired,
     passwordCredentialOf, passwordThroughThrottle,
@@ -10,7 +10,7 @@ import {
 import {
     addDevice, claimPairingOffer, connectionOwnerReadable, deviceName, removeDevicesExcept, tailscaleLoginOf, tailscaleOwner, tailscaleTrustOn,
 } from '../devices.js';
-import { confirmFor, confirmationGeneration, forgetConfirmations } from '../reauth.js';
+import { confirmFor, confirmationGeneration, forgetConfirmationOf, forgetConfirmations } from '../reauth.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { k, keyed } from '../clientError.js';
@@ -166,8 +166,8 @@ app.post('/api/auth/sign-out-everywhere', wrap(async (req, res) => {
     const check = await passwordThroughThrottle(req, req.body && req.body.password);
     if (check.refused) return res.status(check.refused.status).json(check.refused.body);
     if (check.wrong) return res.status(401).json(keyed('Password is incorrect'));
-    endEverySession();
-    forgetConfirmations();
+    // The windows close even if ending the sessions throws part-way.
+    try { endEverySession(); } finally { forgetConfirmations(); }
     removeDevicesExcept(req.device?.id);
     if (!req.device) setSessionCookie(res, issueToken(req), isSecureRequest(req));
     res.json({ ok: true });
@@ -253,8 +253,9 @@ app.post('/api/auth/change', wrap(async (req, res) => {
     if (typeof newPassword !== 'string' || newPassword.length < MIN_PASSWORD_LENGTH) {
         return res.status(400).json(keyed('New password must be at least {{count}} characters', { count: MIN_PASSWORD_LENGTH }));
     }
-    await setPassword(newPassword); // a new secret, every session ended → logs out other devices
-    forgetConfirmations(); // the API key outlives a password change; its window does not
+    // A new secret, every session ended → logs out other devices. The API key
+    // outlives a password change; its window does not, even if this throws part-way.
+    try { await setPassword(newPassword); } finally { forgetConfirmations(); }
     // …and ends every connected device but this one: a changed password is
     // the answer to "something leaked", and a device key is a credential too.
     removeDevicesExcept(req.device?.id);
@@ -267,8 +268,7 @@ app.post('/api/auth/disable', wrap(async (req, res) => {
     if (!isAuthEnabled()) return res.json({ ok: true });
     if (!isRequestAuthenticated(req)) return res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
     if (await currentPasswordRefused(req, res, req.body && req.body.password, k('Password is incorrect'))) return;
-    clearAuth();
-    forgetConfirmations();
+    try { clearAuth(); } finally { forgetConfirmations(); }
     clearSessionCookie(res, isSecureRequest(req));
     res.json({ ok: true });
 }));
@@ -294,6 +294,10 @@ function apiKeyRefused(req, res) {
 }
 app.get('/api/auth/apikey', (req, res) => {
     if (apiKeyRefused(req, res)) return;
+    // Whoever reads the key can send it: a window the key itself opened
+    // (server/reauth.js) does not pass to another sign-in that reads it.
+    const key = apiKeyCredential();
+    if (key && passwordCredentialOf(req) !== key) forgetConfirmationOf(key);
     res.json({ apiKey: getApiKey() });
 });
 app.post('/api/auth/apikey/regenerate', (req, res) => {
