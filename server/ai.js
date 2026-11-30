@@ -471,14 +471,10 @@ export function aiProvenanceFields(overrides = {}) {
  * `signal`, when given, rides on every request the client sends. The client's
  * own `abort()` reaches a streamed request only once its response has arrived
  * (ollama-js registers it then), so a stall or a cancel before the headers
- * would otherwise leave the model generating on the host.
+ * would otherwise leave the model generating on the host (server/ollamaClient.js).
  */
 function createOllamaClient(settings = getAISettings(), signal = null) {
-    if (!signal) return new Ollama({ host: settings.ollamaUrl });
-    return new Ollama({
-        host: settings.ollamaUrl,
-        fetch: (url, init = {}) => fetch(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal }),
-    });
+    return new Ollama({ host: settings.ollamaUrl, ...(signal ? { signal } : {}) });
 }
 
 // OpenAI-compatible client (plain fetch — no SDK dependency)
