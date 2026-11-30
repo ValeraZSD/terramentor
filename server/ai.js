@@ -1789,6 +1789,9 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
     // the reader abandoned and one the model cut short look identical in the
     // console; here they are `content` characters against a duration.
     const startedAt = Date.now();
+    // When the last part arrived: a transport stall reports the silence since
+    // then, not the age of the whole request.
+    let lastPartAt = startedAt;
     let produced = 0;
     let failure = null;
     // The idle watch (STREAM_IDLE). Armed only while the NEXT part is awaited,
@@ -1820,12 +1823,13 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
                 step = await Promise.race([next, idle()]);
             } catch (err) {
                 if (stalled) throw stalled;
-                if (isTransportStall(err) && !signal?.aborted) throw streamStalledError(settings, Date.now() - startedAt);
+                if (isTransportStall(err) && !signal?.aborted) throw streamStalledError(settings, Date.now() - lastPartAt);
                 throw err;
             } finally {
                 clearTimeout(idleTimer);
             }
             if (step.done) { finished = true; break; }
+            lastPartAt = Date.now();
             const part = step.value;
             if (part && part.type === 'content' && part.content) produced += part.content.length;
             if (part && part.type === 'thinking' && part.content) {

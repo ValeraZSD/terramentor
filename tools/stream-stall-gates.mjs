@@ -21,7 +21,9 @@
 //   4. a provider that sends only keep-alive comments ends the same way;
 //   5. a provider that never answers at all ends the same way;
 //   6. a cancel before the limit is still a cancel, not a stall;
-//   7. the activity log records the stall as a fact (`stalled`), not text.
+//   7. the activity log records the stall as a fact (`stalled`), not text;
+//   8. the transport's own body timeout, after output, is a stall that reports
+//      the silence since the last part, not the request's age.
 //
 // `--server <dir>` runs the same cases against another copy of server/ (the
 // pre-change code, e.g. `git archive origin/main server | tar -x -C temp/head`).
@@ -33,6 +35,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 
 const argv = process.argv.slice(2);
 const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
@@ -57,6 +60,8 @@ const ok = (label, cond, extra = '') => {
 const IDLE_MS = 2000;
 const STEP_MS = 400;          // a steady stream's gap: well under the limit
 const STEPS = 8;              // …and 3.2 s in all: well over it
+const QUIET_AFTER = 8;        // parts sent before a transport stall (3.2 s of output)
+const BODY_TIMEOUT_MS = 1000; // the transport's own limit in case 8
 const open = new Set();       // requests the stub is still holding
 let closedEarly = 0;          // requests the APP closed before the stub ended them
 
@@ -87,6 +92,15 @@ const stub = createServer((req, res) => {
             const t = setInterval(() => {
                 sse(res, { choices: [{ delta: { content: `p${n} ` } }] });
                 if (++n === STEPS) { clearInterval(t); finish(); }
+            }, STEP_MS);
+            timers.add(t);
+            return;
+        }
+        if (user.includes('PARTS_THEN_QUIET')) {
+            let n = 0;
+            const t = setInterval(() => {
+                sse(res, { choices: [{ delta: { content: `q${n} ` } }] });
+                if (++n === QUIET_AFTER) clearInterval(t); // …and nothing after them
             }, STEP_MS);
             timers.add(t);
             return;
@@ -244,6 +258,33 @@ console.log('\n=== a cancel while a stream is quiet ===');
     ok('the stream ends on the abort, not at the limit', thrown != null && took < IDLE_MS, `${took} ms`);
     ok('…and what it throws is not a stall', thrown?.stalled !== true && thrown?.name !== 'TimeoutError',
         JSON.stringify({ name: thrown?.name, stalled: thrown?.stalled, message: String(thrown?.message).slice(0, 120) }));
+}
+
+// ---- 8. the transport's own limit, after output ---------------------------------
+// Node's fetch ends a silent body by itself (undici's body timeout, 300 s in
+// the app; shrunk here through the global dispatcher, with the app's limit
+// raised above it). The silence it reports is the gap since the last part, not
+// the request's age: 3.2 s of steady output came first.
+console.log('\n=== the transport ends a body that went silent after output ===');
+{
+    const require = createRequire(import.meta.url);
+    const { Agent, getGlobalDispatcher, setGlobalDispatcher } = require('undici');
+    const was = getGlobalDispatcher();
+    setGlobalDispatcher(new Agent({ bodyTimeout: BODY_TIMEOUT_MS }));
+    if (ai.STREAM_IDLE) ai.STREAM_IDLE.ms = 60_000;
+    let thrown = null;
+    try {
+        for await (const part of ai.streamResponse('PARTS_THEN_QUIET please', 'You are a stub.', [], {})) void part;
+    } catch (err) { thrown = err; }
+    setGlobalDispatcher(was);
+    if (ai.STREAM_IDLE) ai.STREAM_IDLE.ms = IDLE_MS;
+    ok('it ends as a stall', thrown?.stalled === true, JSON.stringify({ name: thrown?.name, code: thrown?.cause?.code, message: String(thrown?.message).slice(0, 160) }));
+    // undici's timers tick coarsely (up to about twice the limit); the request's
+    // age is the output time plus that, so anything under the output time is
+    // the gap alone.
+    const outputMs = QUIET_AFTER * STEP_MS;
+    ok(`…and reports the silence since the last part, not the request's age (${thrown?.idleMs} ms, output took ${outputMs} ms)`,
+        typeof thrown?.idleMs === 'number' && thrown.idleMs >= BODY_TIMEOUT_MS / 2 && thrown.idleMs < outputMs, String(thrown?.idleMs));
 }
 
 for (const res of open) res.destroy();
