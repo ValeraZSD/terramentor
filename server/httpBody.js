@@ -230,6 +230,11 @@ export function errorSummary(text) {
             const upstreamText = typeof upstream === 'string' ? upstream
                 : upstream && typeof upstream === 'object' ? JSON.stringify(upstream) : '';
             if (upstreamText.trim()) out.raw = clip(upstreamText.trim());
+            // Which of OpenRouter's limits refused it (`openrouter_key_limit`,
+            // `openrouter_workspace_budget`…): the message alone does not
+            // always say it was a limit the learner set (SPEND_LIMIT_RE, ai.js).
+            const source = clip(e?.metadata?.limit_source, 60);
+            if (source) out.source = source;
         }
         return Object.keys(out).length ? JSON.stringify({ error: out }) : '';
     }

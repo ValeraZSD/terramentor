@@ -26,6 +26,7 @@ import { LEAVING_FRAME } from './leavingFrame.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, keyed, learnerError, ownWords, publicBody } from './clientError.js';
+import { SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
@@ -583,12 +584,7 @@ function retryAfterMs(res) {
  *  will not change in seconds, so it is an answer, not a reason to wait. Read
  *  from a clone, so the caller still gets the body. */
 export const NO_BALANCE_RE = /insufficient_quota|insufficient (account )?balance|no resource package|exceeded_current_quota|package has expired|arrearage/i;
-/** A spending limit the learner set at the provider is used up: OpenRouter's
- *  per-key limit (`limit_source: openrouter_key_limit`), OpenAI's project or
- *  organization limit (a 429), Anthropic's workspace limit. Also an answer,
- *  not a wait: it lifts when the learner raises it or the month turns.
- *  Mirrored in src/utils/failureCause.ts. */
-export const SPEND_LIMIT_RE = /openrouter_key_limit|key limit exceeded|(project|organization)_spend_limit_exceeded|specified workspace API usage limits/i;
+export { SPEND_LIMIT_RE };
 async function saysNoBalance(res) {
     try {
         const text = (await res.clone().text()).slice(0, 4000);

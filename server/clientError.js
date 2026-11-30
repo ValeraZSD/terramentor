@@ -43,6 +43,7 @@
 //     collects it into en.json like the app's own k().
 
 import crypto from 'node:crypto';
+import { SPEND_LIMIT_RE } from './spendLimit.js';
 
 // A thrown value is typed `any` throughout: it is usually an Error carrying
 // some of `code`, `status`, `httpStatus`, `expose`, `messageKey`, `params`,
@@ -218,6 +219,9 @@ const AI_ANSWERED = {
     404: k("The AI model's endpoint answered {{status}}. Check the model name in Settings → AI & Models. (ref {{ref}})"),
     429: k("The AI model's endpoint answered {{status}}. It is limiting requests; try again in a moment. (ref {{ref}})"),
 };
+// Whatever the status (a 403, 429 or 400 by provider): a limit the learner set
+// is spent, so neither "check the key" nor "try again in a moment" helps.
+const AI_LIMIT = k("The AI model's endpoint answered {{status}}: a spending limit set at the provider is used up. Raise the limit on the provider's site to go on. (ref {{ref}})");
 const AI_FAILED = k("The AI model's endpoint answered {{status}}. The endpoint itself failed; try again, or pick another model. (ref {{ref}})");
 const AI_OTHER = k("The AI model's endpoint answered {{status}}. (ref {{ref}})");
 
@@ -231,7 +235,8 @@ function aiSentence(err) {
     const status = Number(err.httpStatus);
     if (!Number.isInteger(status)) return null;
     const { ref } = /** @type {{ ref: string }} */ (referenced(err).params);
-    return keyed(AI_ANSWERED[status] || (status >= 500 ? AI_FAILED : AI_OTHER), { status, ref });
+    const limit = SPEND_LIMIT_RE.test(String(err.responseBody ?? '').slice(0, 4000));
+    return keyed(limit ? AI_LIMIT : AI_ANSWERED[status] || (status >= 500 ? AI_FAILED : AI_OTHER), { status, ref });
 }
 
 /**

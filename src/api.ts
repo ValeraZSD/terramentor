@@ -250,7 +250,7 @@ export interface AIJobsResponse {
     fallbacks: Record<string, AIFallbackNote>;
 }
 
-/** `kind`: http (see `status`) | credit | unreachable | empty | error. `place` counts from 1;
+/** `kind`: http (see `status`) | credit | limit | unreachable | empty | error. `place` counts from 1;
  *  `model` is the one that failed, as named then ('' when it had no name). */
 export interface AIFallbackNote { at: string; place: number; model: string; kind: string; status: number | null; times: number }
 

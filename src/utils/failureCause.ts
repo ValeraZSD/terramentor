@@ -12,7 +12,7 @@ const TOO_LONG = /context[_ -]?(length|size|window)|maximum context|prompt (is )
 /** A spending limit the learner set at the provider is used up. Each provider
  *  sends it with another status (OpenRouter 403 or 402, OpenAI 429, Anthropic
  *  400), so it is read from the words. Mirrors SPEND_LIMIT_RE in server/ai.js. */
-const SPEND_LIMIT = /openrouter_key_limit|key limit exceeded|(project|organization)_spend_limit_exceeded|specified workspace api usage limits/i;
+const SPEND_LIMIT = /openrouter_(key_limit|guardrail_budget|workspace_budget)|(project|organization)_spend_limit_exceeded|specified workspace api usage limits/i;
 
 /** Would the same request, sent again unchanged, likely get through? Yes for a
  *  passing fault (a rate limit, a server error, a timeout, a model that looped
@@ -57,7 +57,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     // Before the status rules: a spent limit comes as a 403, a 429 or a 400,
     // and each of those would otherwise be named as something else.
     if (SPEND_LIMIT.test(msg)) {
-        return { messageKey: k("The provider refused the request because a spending limit set there is used up. Raise the limit on the provider's site, or wait for it to reset.") };
+        return { messageKey: k("The provider refused the request because a spending limit set there is used up. Raise the limit on the provider's site to go on.") };
     }
     if (f.looped) {
         return { messageKey: k('The model went round in circles in its reasoning — the same few lines over and over — and was stopped. Local models do this most on long lists of instructions; a shorter question, or a different model in Settings → AI & Models, usually avoids it.') };

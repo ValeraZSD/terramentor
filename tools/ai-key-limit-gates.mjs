@@ -120,43 +120,84 @@ try {
     // ── 3 ───────────────────────────────────────────────────────────────────
     console.log('\n3. a spent limit reads as the limit');
     {
-        const why = (o) => conns.describeConnectionFailure(o).reason;
-        // The bodies the providers document for a spent limit.
-        const OR_KEY_LIMIT = '{"error":{"code":403,"message":"Key limit exceeded","metadata":{"limit_source":"openrouter_key_limit"}}}';
+        // The shapes the providers document for a spent limit. OpenRouter's
+        // field is `error.metadata.limit_source`, beside a message that may not
+        // say "limit" (its docs' example: "Budget limit exceeded (weekly
+        // limit)…" for a guardrail); a key's own limit has no example message,
+        // so the one below names no limit and only the field can tell.
+        const orBudget = (source, status = 403) => JSON.stringify({ error: { code: status, message: 'Request refused. $10.00 of $10.00 used.', metadata: { limit_source: source, limit_usd: 10, spend_usd: 10 } } });
+        const OR_KEY_LIMIT = orBudget('openrouter_key_limit');
+        const OR_IN_FLIGHT = JSON.stringify({ error: { code: 402, message: 'This request would exceed your available credits given your current in-flight requests.', metadata: { reason: 'in_flight_budget_exhausted', limit_source: 'openrouter_in_flight_budget' } } });
         const OAI_PROJECT = '{"error":{"message":"You exceeded your project spend limit.","type":"insufficient_quota","code":"project_spend_limit_exceeded"}}';
         const OAI_ORG = '{"error":{"message":"Organization spend limit reached.","code":"organization_spend_limit_exceeded"}}';
         const ANTH_WORKSPACE = '{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."}}';
-        check('OpenRouter\'s 403 for the key\'s own limit is the limit, not a wrong key', why({ status: 403, body: OR_KEY_LIMIT }) === 'spend_limit', why({ status: 403, body: OR_KEY_LIMIT }));
-        check('…and the same limit as a 402', why({ status: 402, body: OR_KEY_LIMIT }) === 'spend_limit');
-        check('OpenAI\'s project limit (a 429) is the limit, not a busy server', why({ status: 429, body: OAI_PROJECT }) === 'spend_limit', why({ status: 429, body: OAI_PROJECT }));
-        check('OpenAI\'s organization limit too', why({ status: 429, body: OAI_ORG }) === 'spend_limit');
-        check('Anthropic\'s workspace limit (a 400) is the limit', why({ status: 400, body: ANTH_WORKSPACE }) === 'spend_limit', why({ status: 400, body: ANTH_WORKSPACE }));
-        check('a plain 403 is still a refused key', why({ status: 403, body: '{"error":{"message":"Forbidden"}}' }) === 'key');
-        check('a plain insufficient_quota is still no credit', why({ status: 429, body: '{"error":{"code":"insufficient_quota"}}' }) === 'credit');
 
-        // A spent limit sent as a 429 is an answer: waiting a few seconds and
-        // asking twice more changes nothing. A stub OpenAI-compatible server
-        // lists one model and refuses every reply with OpenAI's organization limit.
-        const stub = { replies: 0 };
+        // Every case goes through a stub provider, so the body is reduced
+        // (httpBody.js errorSummary) exactly as a real refusal is before
+        // anything classifies it. The stub lists one model, then answers every
+        // reply with the body under test.
+        const stub = { replies: 0, status: 200, body: '' };
         const stubSrv = createServer((req, res) => {
             if (req.url.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"data":[{"id":"stub-model"}]}'); return; }
             stub.replies++;
-            res.writeHead(429, { 'content-type': 'application/json' });
-            res.end(OAI_ORG);
+            res.writeHead(stub.status, { 'content-type': 'application/json' });
+            res.end(stub.body);
         });
         const STUB = await listen(stubSrv);
         const ai = await import('../server/ai.js');
-        const tested = await conns.testSettings({ ...ai.getAISettings(), provider: 'openai', baseUrl: `http://127.0.0.1:${STUB}/v1`, apiKey: 'sk-gate-1234', model: 'stub-model' });
+        const testWith = async (status, body) => {
+            Object.assign(stub, { replies: 0, status, body });
+            return conns.testSettings({ ...ai.getAISettings(), provider: 'openai', baseUrl: `http://127.0.0.1:${STUB}/v1`, apiKey: 'sk-gate-1234', model: 'stub-model' });
+        };
+        for (const [label, status, body] of [
+            ['OpenRouter\'s key limit (a 403) is the limit, not a wrong key', 403, OR_KEY_LIMIT],
+            ['OpenRouter\'s guardrail budget too', 403, orBudget('openrouter_guardrail_budget')],
+            ['OpenRouter\'s workspace budget too', 403, orBudget('openrouter_workspace_budget')],
+            ['OpenAI\'s project limit (a 429) is the limit, not a busy server', 429, OAI_PROJECT],
+            ['OpenAI\'s organization limit too', 429, OAI_ORG],
+            ['Anthropic\'s workspace limit (a 400) is the limit', 400, ANTH_WORKSPACE],
+        ]) {
+            const tested = await testWith(status, body);
+            check(label, !tested.ok && tested.step === 'reply' && tested.reason === 'spend_limit', JSON.stringify(tested));
+        }
+        // A spent limit sent as a 429 is an answer: waiting a few seconds and
+        // asking twice more changes nothing.
+        await testWith(429, OAI_ORG);
+        check('…and the 429 is asked once, not three times', stub.replies === 1, `${stub.replies} replies asked for`);
+        const inFlight = await testWith(402, OR_IN_FLIGHT);
+        check('OpenRouter\'s in-flight budget (a short wait) is not called a limit', inFlight.reason !== 'spend_limit', JSON.stringify(inFlight));
+        const plain403 = await testWith(403, '{"error":{"message":"Forbidden","code":403}}');
+        check('a plain 403 is still a refused key', plain403.reason === 'key', JSON.stringify(plain403));
+        const quota = await testWith(429, '{"error":{"code":"insufficient_quota"}}');
+        check('a plain insufficient_quota is still no credit', quota.reason === 'credit', JSON.stringify(quota));
         stubSrv.close();
-        check('a connection test that meets the limit says so', !tested.ok && tested.step === 'reply' && tested.reason === 'spend_limit', JSON.stringify(tested));
-        check('…after one request, not three', stub.replies === 1, `${stub.replies} replies asked for`);
+
+        // A job that fell over to its next model notes why, and the server's
+        // own sentence for the refusal names the limit too. Both read the
+        // reduced body the model call carries.
+        const { errorSummary } = await import('../server/httpBody.js');
+        const refusal = (status, body) => ({ httpStatus: status, responseBody: errorSummary(body) });
+        const jobs = await import('../server/aiJobs.js');
+        const clientError = await import('../server/clientError.js');
+        const jobModels = await loadTs('src/components/settings/jobModels.ts');
+        for (const [name, status, body] of [['OpenRouter', 403, OR_KEY_LIMIT], ['OpenAI', 429, OAI_PROJECT], ['Anthropic', 400, ANTH_WORKSPACE]]) {
+            jobs.noteFallback('small', 0, refusal(status, body), 'model-a');
+            const note = jobs.getFallbackNotes().small;
+            check(`${name}: the fallback note says the limit`, note?.kind === 'limit' && jobModels.fallbackCause?.(note) === 'limit', JSON.stringify(note));
+            const said = clientError.errorBody(refusal(status, body), 500);
+            check(`${name}: the server's sentence names the limit, not the key or a wait`, /spending limit/.test(said?.messageKey ?? '') && !/API key|in a moment/.test(said?.messageKey ?? ''), JSON.stringify(said));
+        }
+        jobs.noteFallback('small', 0, refusal(429, '{"error":{"message":"slow down"}}'), 'model-a');
+        check('a plain 429 fallback is still busy', jobModels.fallbackCause?.(jobs.getFallbackNotes().small) === 'busy', JSON.stringify(jobs.getFallbackNotes().small));
+        check('a plain 403 sentence still points at the key', /API key/.test(clientError.errorBody(refusal(403, '{"error":{"message":"Forbidden"}}'), 500)?.messageKey ?? ''));
 
         const providers = await loadTs('src/components/settings/connections/providers.ts');
         const text = providers.FAILURE_TEXT?.spend_limit ?? '';
         check('a test that hit the limit has its own sentence', /limit/i.test(text) && !/copied/i.test(text), text);
 
         const { plainCause, retryMayHelp } = await loadTs('src/utils/failureCause.ts');
-        const inUse = (status, body) => ({ message: `Chat request to https://example.test/v1 failed (${status}): ${body}`, httpStatus: status });
+        // The record's message carries the reduced body, as the chat client words it.
+        const inUse = (status, body) => ({ message: `Chat request to https://example.test/v1 failed (${status}): ${errorSummary(body)}`, httpStatus: status });
         for (const [name, status, body] of [['OpenRouter', 403, OR_KEY_LIMIT], ['OpenAI', 429, OAI_PROJECT], ['Anthropic', 400, ANTH_WORKSPACE]]) {
             const cause = plainCause(inUse(status, body))?.messageKey ?? '';
             check(`${name}: a job stopped by the limit says so`, /spending limit/i.test(cause), cause);

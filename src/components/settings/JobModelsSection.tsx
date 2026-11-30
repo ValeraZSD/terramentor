@@ -476,6 +476,7 @@ function FallbackNoteText({ note }: { note: AIFallbackNote }) {
         down: tr("{{when}}: {{model}} was down, so the next model was tried.", v),
         key: tr("{{when}}: {{model}} refused the key, so the next model was tried.", v),
         credit: tr("{{when}}: {{model}} was out of credit, so the next model was tried.", v),
+        limit: tr("{{when}}: {{model}} reached a spending limit set at its provider, so the next model was tried.", v),
         notFound: tr("{{when}}: {{model}} was not found (HTTP 404), so the next model was tried.", v),
         refused: tr("{{when}}: {{model}} refused the request (HTTP {{status}}), so the next model was tried.", v),
         unreachable: tr("{{when}}: {{model}} could not be reached, so the next model was tried.", v),

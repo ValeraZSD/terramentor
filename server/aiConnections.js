@@ -472,8 +472,8 @@ export function describeConnectionFailure({ status, body = '', message = '', cau
     }
     if (/subscription_sharing_usage_limit_exceeded|limit for this app is used up/i.test(text)) return { reason: 'plan_limit' };
     if (/subscription_sharing_user_not_eligible|cannot use its plan/i.test(text)) return { reason: 'plan_not_eligible' };
-    // A limit the learner set at the provider is spent: OpenRouter's per-key
-    // limit (a 403 or 402 naming `openrouter_key_limit`), OpenAI's project or
+    // A limit the learner set at the provider is spent: OpenRouter's key,
+    // guardrail or workspace limit (a 403 naming its `limit_source`), OpenAI's project or
     // organization limit (a 429, typed insufficient_quota), Anthropic's
     // workspace limit (a 400). Read before "credit" and "key", which would
     // send the learner to top up or re-paste a key that is fine.
