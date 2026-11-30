@@ -430,9 +430,9 @@ different cases, covered with the other limits under "What is NOT protected".
   and the card review in an agent's window). The server reruns the app's own scheduler
   (`server/scheduleBounds.js`) and refuses, with a message the learner can read and nothing
   written: a value outside FSRS's model bounds (stability 0 to 36,500 days, difficulty 1 to 10);
-  a review stamped more than a day after the server's clock; a rating whose stability, interval
-  or due date is more than twice what the scheduler gives for it at the card's course target,
-  on the fitted weights or the defaults; and an undo or any other write that gives the card a
+  a review stamped more than a day after the server's clock; a rating whose stability, fast
+  trace, interval or due date is more than twice what the scheduler gives for it at the card's
+  course target (judged at 0.90 when the course is higher), on the fitted weights or the defaults; and an undo or any other write that gives the card a
   stability or interval higher than its row and review log ever held, or a due date later than
   twice the day its memory falls to 0.70 recall, the lowest target a course can have. The bounds
   catch a broken client, a stale tab and a wrong clock. A client that sets out to push one

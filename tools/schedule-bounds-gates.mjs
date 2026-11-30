@@ -196,6 +196,14 @@ const refused = async (label, body, id = reviewed) => {
         asIfLowest, easyNew);
     const own = await put(easyNew, easy);
     check('the same Easy at the course\'s own 0.90 is taken', own.status === 200, show(own));
+
+    // A surface drawn before the project list arrives rates at the app-wide
+    // 0.90 (src/utils/projectRetention.ts), even in a course at 0.97.
+    check('  (course target set to 0.97)', setRetention(pid, 0.97) === 0.97);
+    const coldStart = mkCard();
+    const early = await put(coldStart, srs.computeSrsUpdate(rowOf(coldStart), 'easy', at, 0.9));
+    check('a rating at the 0.90 fallback in a 0.97 course is taken', early.status === 200, show(early));
+    setRetention(pid, 0.9);
 }
 
 // ---------------------------------------------------------------------------

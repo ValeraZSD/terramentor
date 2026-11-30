@@ -17,8 +17,9 @@
 //   - a review stamped more than a day after the server's clock;
 //   - a RATING whose stability, fast trace, interval or due date is more than
 //     twice what the scheduler gives for that rating at the card's own course
-//     target (`getRetention`, the one every review surface rates with), under
-//     the learner's fitted weights and under the published defaults;
+//     target (`getRetention`, the one every review surface rates with; above
+//     0.90 it is judged at 0.90, the target a surface uses until the project
+//     list arrives), under the learner's fitted weights and the defaults;
 //   - any OTHER schedule write (an undo's restore, a bare set) that gives the
 //     card a stability or interval higher than it has ever had (its row and
 //     its review log), or a due date later than twice the day its memory, as
@@ -39,7 +40,7 @@ import { getSetting } from './settingsStore.js';
 import { k, keyed } from './clientError.js';
 import { getRetention } from './decks.js';
 import { normalizeRating } from './reviewLog.js';
-import { MIN_RETENTION, computeSrsUpdate, configureSrs, memoryStateOf } from '../src/utils/srs.ts';
+import { MIN_RETENTION, REQUEST_RETENTION, computeSrsUpdate, configureSrs, memoryStateOf } from '../src/utils/srs.ts';
 
 const DAY_MS = 86_400_000;
 /** How far a review stamp may run ahead of the server's clock: two devices' clocks, a time zone set wrong. */
@@ -83,10 +84,16 @@ function algorithmFor(w) {
     return a;
 }
 
-/** The recall target the card's course rates with, the one the client used (src/utils/projectRetention.ts). */
+/**
+ * The recall target a rating is judged at: the card's course target, the one
+ * the client rates with (src/utils/projectRetention.ts), but never above the
+ * app-wide 0.90. A surface drawn before the project list arrives rates at 0.90
+ * for a moment, which in a 0.97 course gives intervals about four times
+ * longer; that press is honest and is taken.
+ */
 function retentionOf(before) {
     const row = db.prepare('SELECT project_id FROM live_nodes WHERE id = ?').get(before.node_id);
-    return getRetention(row?.project_id ?? null);
+    return Math.min(getRetention(row?.project_id ?? null), REQUEST_RETENTION);
 }
 
 /**
@@ -164,13 +171,13 @@ export function checkScheduleWrite(before, body = {}, now = new Date()) {
 
 /**
  * A rating: no more than twice what the scheduler gives for it at the card's
- * course target. A tab still rating at a lower target than the course now has
+ * course target (`retentionOf`). A tab still rating at a lower target than the course now has
  * is refused, and its message says to reload, which picks up the new target.
  */
 function checkRating(before, body, ratingName, at) {
+    const retention = retentionOf(before);
     let expected;
     try {
-        const retention = retentionOf(before);
         expected = underEachWeightSet(() => computeSrsUpdate(before, ratingName, at, retention));
     } catch {
         // A stored row the scheduler cannot read: the client could not have
