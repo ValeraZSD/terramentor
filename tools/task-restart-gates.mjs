@@ -1,5 +1,6 @@
 // tools/task-restart-gates.mjs — work the app was in the middle of when it
-// stopped says so after the restart, and starting it again writes nothing twice.
+// stopped is listed as stopped after the restart, and starting it again writes
+// nothing twice.
 //
 // Run:  node tools/task-restart-gates.mjs [--server <dir>]
 //
