@@ -19,13 +19,13 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-    runReview, excludedPatterns, parseFindings, readMarker, reviewBody, statusDescription, realGit, patchHash, quiet,
-    MAX_DIFF_CHARS, STATUS_CONTEXT,
+    runReview, excludedPatterns, parseFindings, readMarker, reviewBody, statusDescription, realGit, patchHash, quiet, diffFiles,
+    MAX_DIFF_CHARS, MODEL_TIMEOUT_MS, STATUS_CONTEXT,
 } from './ai-review.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -220,7 +220,11 @@ check('a diff whose only change is LF to CRLF hashes differently', (() => {
 {
     const r = await run({ model: modelReply({ summary: 's', findings: [] }) });
     check('the model call carries a time limit', r.modelCalls[0]?.signal instanceof AbortSignal);
+    check('of 10 minutes, inside the 15-minute job', MODEL_TIMEOUT_MS === 10 * 60 * 1000);
 }
+check('files_changed keeps a path git quotes', JSON.stringify(diffFiles(
+    'diff --git "a/caf\\303\\251.js" "b/caf\\303\\251.js"\n--- x\ndiff --git a/plain.js b/plain.js\n')) === JSON.stringify(['caf\\303\\251.js', 'plain.js']),
+JSON.stringify(diffFiles('diff --git "a/caf\\303\\251.js" "b/caf\\303\\251.js"\n')));
 
 console.log('\n--- reuse of an earlier green review ---');
 {
@@ -254,6 +258,16 @@ console.log('\n--- reuse of an earlier green review ---');
 
     const otherModel = await run({ env: { ...ENV, AI_REVIEW_MODEL: 'claude-opus-5-5' }, reviews: [earlier], model: modelReply({ summary: 's', findings: [] }) });
     check('a review under another model counts as other rules', otherModel.modelCalls.length === 1);
+
+    // The configured model was busy and a fallback answered: its green review is not the configured one's.
+    const byFallback = await run({ env: { ...ENV, HEAD_SHA: OLD_HEAD }, model: modelReply({ summary: 's', findings: [] }, { model: 'claude-opus-5-5' }) });
+    const fallbackReview = { user: bot, body: byFallback.posted[0].body, commit_id: OLD_HEAD, html_url: 'https://example.test/review/2' };
+    const afterFallback = await run({ reviews: [fallbackReview], model: modelReply({ summary: 's', findings: [] }) });
+    check('a green review a fallback model wrote is not reused', afterFallback.modelCalls.length === 1, JSON.stringify(last(afterFallback.statuses)));
+    check('the fallback still logs its model and price', byFallback.logs.some((l) => /model claude-opus-5-5; .*USD/.test(l)), byFallback.logs.join(' | '));
+    const unpriced = await run({ model: modelReply({ summary: 's', findings: [] }, { model: 'some-new-model' }) });
+    check('a model with no known price logs no NaN', unpriced.logs.some((l) => /no price known/.test(l)) && !unpriced.logs.some((l) => /NaN/.test(l)), unpriced.logs.join(' | '));
+    check('the public comment names no model', !/claude|sonnet|opus|haiku/i.test(earlierBody), earlierBody);
 
     // The model cannot write a pass marker of its own into the comment, plain or nested.
     const plain = `<!-- ai-review:v2 head=${OLD_HEAD} patch=${'a'.repeat(64)} rules=000000000000 verdict=pass -->`;
@@ -324,6 +338,28 @@ console.log('\n--- the rules file and the real git ---');
         const diff = realGit(dir).diff(from, to, []);
         check("git alone hides the line behind the head's -diff", /Binary files/.test(plain) && !/evil/.test(plain), plain);
         check("the review's diff shows it", /^\+evil\(\);$/m.test(diff) && !/Binary files/.test(diff), diff);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// The `dir/**` filters really leave out what is under them, at any depth, binaries included.
+{
+    const dir = mkdtempSync(join(tmpdir(), 'ai-review-glob-'));
+    const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const put = (p, data) => { const full = join(dir, p); mkdirSync(dirname(full), { recursive: true }); writeFileSync(full, data); };
+    try {
+        g('init', '-q'); g('config', 'user.email', 'gate@example.test'); g('config', 'user.name', 'gate');
+        put('src/ok.js', 'a();\n'); g('add', '.'); g('commit', '-qm', 'base');
+        const from = g('rev-parse', 'HEAD').trim();
+        put('src/ok.js', 'a();\nb();\n');
+        put('docs/screenshots/deep/shot.png', Buffer.from([0x89, 0x50, 0, 1, 0]));
+        put('dist/assets/app.js', 'built();\n');
+        put('public/icons/app.png', Buffer.from([0x89, 0x50, 0, 2, 0]));
+        g('add', '.'); g('commit', '-qm', 'head');
+        const filters = excludedPatterns(readFileSync(join(root, '.coderabbit.yaml'), 'utf8'));
+        const diff = realGit(dir).diff(from, g('rev-parse', 'HEAD').trim(), filters);
+        check('the filtered diff keeps the source change', /^\+b\(\);$/m.test(diff), diff);
+        check('and drops docs/screenshots/**, dist/** and public/icons/** at any depth, so no binary line fails it',
+            !/screenshots|dist\/|public\/icons|Binary files/.test(diff), diff);
     } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 

@@ -20,13 +20,15 @@
  * No network: every call goes to the recordings or the fake.
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
     CONFIG, collect, decide, replaying, makeApi, main, globRe, matchesAny, signoffs, commitMessage, labelState, latestRuns,
     mainSince, pushTimes,
 } from './merge-robot.mjs';
+import { excludedPatterns, expandBraces } from './ai-review.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtureDir = join(here, 'fixtures', 'merge-robot');
@@ -64,9 +66,11 @@ console.log('recorded pull requests');
 {
     // #364: changes AssistantDrawer.tsx and en.json; `visual-seen` went on at 11:48:51, after its last
     // push (first run 11:44:17); main's merges since (e6f6945, 1d894c4, b5839f2) do not touch its
-    // files. Only the label and review miss.
+    // files. The label and review miss, and it changes tools/run-gates.mjs (adds a suite), which
+    // decides what the required checks run: merged by hand.
     const v = decide(await factsOf(364));
-    check('#364 skips only for label and review', same(codes(v), ['no-label', 'review']), codes(v).join(','));
+    check('#364 skips for label, review and the gate runner', same(codes(v), ['no-label', 'review', 'by-hand']), codes(v).join(','));
+    check('#364 names tools/run-gates.mjs', /tools\/run-gates\.mjs/.test(text(v)), text(v));
 }
 {
     // #365: visual (en.json) and seen; Node ubuntu failed once and passed on a re-run; head pushed
@@ -135,6 +139,46 @@ only('a red CodeRabbit run is advisory', (f) => f.checkRuns.push({ id: 9e9, name
 only('GitHub saying conflict stops it', (f) => { f.pull.mergeable = false; f.pull.mergeable_state = 'dirty'; }, 'conflict');
 only('mergeability not worked out yet waits', (f) => { f.pull.mergeable = null; }, 'mergeable');
 only('a blocked merge waits', (f) => { f.pull.mergeable_state = 'blocked'; }, 'mergeable');
+
+// What the required checks run is merged by hand.
+only('a change to package.json (its scripts run the checks) is merged by hand', (f) => { f.mainMoved = { known: true, before: 'b'.repeat(40), commits: [], files: [] }; addFile(f, 'package.json'); }, 'by-hand');
+only('a change to the gate runner is merged by hand', (f) => addFile(f, 'tools/run-gates.mjs'), 'by-hand');
+only('a change to the CI shard list is merged by hand', (f) => addFile(f, 'tools/ci-shard-gates.mjs'), 'by-hand');
+only('removing a gate suite is merged by hand', (f) => addFile(f, 'tools/slow-log-gates.mjs', { status: 'removed' }), 'by-hand');
+only('renaming a gate suite so the runner no longer finds it is merged by hand',
+    (f) => addFile(f, 'tools/slow-log-checks.mjs', { status: 'renamed', previous_filename: 'tools/slow-log-gates.mjs' }), 'by-hand');
+only('renaming a gate suite to another suite name keeps it', (f) => addFile(f, 'tools/slow-gates.mjs', { status: 'renamed', previous_filename: 'tools/slow-log-gates.mjs' }), 'MERGE');
+only('changing a gate suite keeps it (the review reads it)', (f) => addFile(f, 'tools/slow-log-gates.mjs'), 'MERGE');
+only('adding a gate suite keeps it', (f) => addFile(f, 'tools/new-gates.mjs', { status: 'added' }), 'MERGE');
+
+// Paths the review leaves out: only pictures and translated locales merge unread.
+only('a translated locale (left out of the review) merges', (f) => addFile(f, 'src/locales/de.json'), 'MERGE');
+only('a file under dist/ (nothing reviewed it) is merged by hand', (f) => addFile(f, 'dist/assets/app.js'), 'by-hand');
+{
+    const f = green(); addFile(f, 'docs/screenshots/run.js');
+    const v = decide(f);
+    check('a script under docs/screenshots/ is merged by hand', codes(v).includes('by-hand') && /leaves out docs\/screenshots\/run\.js/.test(text(v)), text(v));
+}
+only('moving code into dist/ is merged by hand, under either name',
+    (f) => addFile(f, 'dist/x.js', { status: 'renamed', previous_filename: 'server/x.js' }), 'by-hand');
+{
+    const pic = green(); addFile(pic, 'public/icons/app.png');
+    const svg = green(); addFile(svg, 'public/icons/app.svg');
+    const vp = decide(pic), vs = decide(svg);
+    check('an icon picture waits only for visual-seen', same(codes(vp), ['visual']), codes(vp).join(','));
+    check('an SVG icon (text the review never read) is merged by hand', codes(vs).includes('by-hand'), codes(vs).join(','));
+    const shot = green(); addFile(shot, 'docs/screenshots/deep/today.webp'); shot.pull.labels.push({ name: 'visual-seen' });
+    shot.events.push({ event: 'labeled', label: { name: 'visual-seen' }, created_at: '2099-01-01T00:00:00Z' });
+    const vshot = decide(shot);
+    check('a screenshot with visual-seen merges', vshot.merge, text(vshot));
+}
+check('the robot\'s unreviewed list is the review\'s path filters',
+    same(CONFIG.unreviewed.flatMap(expandBraces), excludedPatterns(readFileSync(join(here, '..', '.coderabbit.yaml'), 'utf8'))),
+    `${CONFIG.unreviewed.flatMap(expandBraces).join(' ')} vs ${excludedPatterns(readFileSync(join(here, '..', '.coderabbit.yaml'), 'utf8')).join(' ')}`);
+
+// GitHub lists at most 250 commits of a pull request.
+only('a commit list GitHub cut short is merged by hand', (f) => { f.pull.commits = f.commits.length + 1; }, 'commits');
+only('a full commit list keeps it', (f) => { f.pull.commits = f.commits.length; }, 'MERGE');
 
 const mainFiles = (files) => (f) => { f.mainMoved = { known: true, before: 'b'.repeat(40), commits: ['f'.repeat(40)], files }; };
 {
@@ -209,8 +253,13 @@ only('the robot\'s own tests are not machinery', (f) => addFile(f, 'tools/merge-
 only('a title like "Release 1.7.0" is a release', (f) => { f.pull.title = 'Release 1.7.0'; }, 'release');
 only('a title like "v1.7.0" is a release', (f) => { f.pull.title = 'v1.7.0 notes'; }, 'release');
 // main's release commit b5839f2 (after CI) changed package.json, so these start from a main that did not.
-only('a package.json "version" change is a release', (f) => mainFiles([])(f) || addFile(f, 'package.json', { patch: '@@ -2,3 +2,3 @@\n-  "version": "1.6.0",\n+  "version": "1.7.0",' }), 'release');
-only('a package.json dependency change is not', (f) => mainFiles([])(f) || addFile(f, 'package.json', { patch: '@@ -20,3 +20,3 @@\n-    "zod": "^4.1.0",\n+    "zod": "^4.2.0",' }), 'MERGE');
+{
+    // package.json is merged by hand in any case; the version line also names it a release.
+    const rel = green(); mainFiles([])(rel); addFile(rel, 'package.json', { patch: '@@ -2,3 +2,3 @@\n-  "version": "1.6.0",\n+  "version": "1.7.0",' });
+    const dep = green(); mainFiles([])(dep); addFile(dep, 'package.json', { patch: '@@ -20,3 +20,3 @@\n-    "zod": "^4.1.0",\n+    "zod": "^4.2.0",' });
+    check('a package.json "version" change is a release', same(codes(decide(rel)), ['by-hand', 'release']), codes(decide(rel)).join(','));
+    check('a package.json dependency change is not a release', same(codes(decide(dep)), ['by-hand']), codes(decide(dep)).join(','));
+}
 only('a 50-character title fits', (f) => { f.pull.title = 'x'.repeat(50); }, 'MERGE');
 only('a 51-character title does not', (f) => { f.pull.title = 'x'.repeat(51); }, 'title');
 // The squash body is only the Signed-off-by lines, so the title is the one way an attribution line could get in.
@@ -497,6 +546,91 @@ const run = async (env, fake, argv = ['--repo', 'ValeraZSD/terramentor']) => {
     check('live: a 409 (head moved) is reported, nothing dispatched, run ends 0',
         code === 0 && /GitHub refused to merge #367/.test(out) && !fake.calls.some((c) => /dispatches$/.test(c.path)), out);
 }
+for (const status of [403, 422]) {
+    // A rule GitHub enforces refuses the oldest every time: the others must still merge.
+    const fake = fakeGitHub([greenBook(), greenBook(9367)], { mergeStatus: (p) => (/\/pulls\/367\/merge$/.test(p) ? status : 200) });
+    const { code, out } = await run({ MERGE_ROBOT: 'on' }, fake);
+    check(`live: a ${status} on the oldest moves on to the next`, code === 0 && /GitHub refused to merge #367/.test(out) && /Merged #9367/.test(out), out);
+}
+{
+    // A 502 may have merged it after all: no second merge in the same run.
+    const fake = fakeGitHub([greenBook(), greenBook(9367)], { mergeStatus: (p) => (/\/pulls\/367\/merge$/.test(p) ? 502 : 200) });
+    const inner = fake.fetch;
+    // Only the oldest gets the 502; the next one would merge if it were tried.
+    fake.fetch = async (url, init) => (init.method === 'PUT' && /\/pulls\/367\/merge$/.test(url)
+        ? (fake.calls.push({ method: 'PUT', path: url.slice(API.length) }), { ok: false, status: 502, text: async () => '<html><body>Bad gateway</body></html>' })
+        : inner(url, init));
+    const { code, out } = await run({ MERGE_ROBOT: 'on' }, fake);
+    const puts = fake.calls.filter((c) => c.method === 'PUT').map((c) => c.path);
+    const rereads = fake.calls.filter((c) => c.method === 'GET' && c.path === '/repos/ValeraZSD/terramentor/pulls/367');
+    check('live: a 502 (HTML body) ends the merging with a warning, no second merge tried, run ends 0',
+        code === 0 && /No clear answer merging #367: GitHub PUT .*: 502/.test(out) && /::warning::/.test(out)
+        && puts.join() === '/repos/ValeraZSD/terramentor/pulls/367/merge', `${puts.join()} | ${out}`);
+    check('live: then asks GitHub, and dispatches nothing for a pull request it says is not merged',
+        rereads.length === 3 && /#367 is not merged/.test(out) && !fake.calls.some((c) => /dispatches$/.test(c.path)), `${rereads.length} | ${out}`);
+}
+{
+    // The 502 hid a merge that went through: it is reported and tested like any other.
+    const fake = fakeGitHub([greenBook(), greenBook(9367)]);
+    const inner = fake.fetch;
+    let putDone = false;
+    fake.fetch = async (url, init) => {
+        if (init.method === 'PUT' && /\/pulls\/367\/merge$/.test(url)) {
+            fake.calls.push({ method: 'PUT', path: url.slice(API.length) });
+            putDone = true;
+            return { ok: false, status: 502, text: async () => '<html>Bad gateway</html>' };
+        }
+        const res = await inner(url, init);
+        if (putDone && init.method === 'GET' && /\/pulls\/367$/.test(url)) {
+            const body = JSON.parse(await res.text());
+            return { ok: true, status: 200, text: async () => JSON.stringify({ ...body, merged: true, merge_commit_sha: MERGED_SHA }) };
+        }
+        return res;
+    };
+    const { code, out } = await run({ MERGE_ROBOT: 'on' }, fake);
+    const dispatches = fake.calls.filter((c) => c.method === 'POST' && /dispatches$/.test(c.path));
+    const puts = fake.calls.filter((c) => c.method === 'PUT');
+    check('live: a 502 on a merge GitHub then confirms is reported as merged, Gates dispatched once',
+        code === 0 && new RegExp(`Merged #367 as ${MERGED_SHA}`).test(out) && puts.length === 1
+        && dispatches.length === 1 && dispatches[0].body.ref === 'main', `${dispatches.length} | ${out}`);
+}
+for (const [status, message, exit] of [[401, 'Bad credentials', 1], [429, 'Too many requests', 0], [403, 'API rate limit exceeded', 0], [403, 'Resource not accessible by integration', 1]]) {
+    // These refuse the robot, not the pull request: trying the next one would get the same.
+    const fake = fakeGitHub([greenBook(), greenBook(9367)]);
+    const inner = fake.fetch;
+    fake.fetch = async (url, init) => (init.method === 'PUT' && /\/pulls\/367\/merge$/.test(url)
+        ? (fake.calls.push({ method: 'PUT', path: url.slice(API.length) }), { ok: false, status, text: async () => JSON.stringify({ message }) })
+        : inner(url, init));
+    const { code, out } = await run({ MERGE_ROBOT: 'on' }, fake);
+    const puts = fake.calls.filter((c) => c.method === 'PUT').map((c) => c.path);
+    check(`live: a ${status} "${message}" stops the merging, dispatches nothing, run ends ${exit}`,
+        code === exit && /GitHub refused the robot/.test(out) && /::(warning|error)::merging stopped/.test(out)
+        && puts.join() === '/repos/ValeraZSD/terramentor/pulls/367/merge' && !fake.calls.some((c) => /dispatches$/.test(c.path)), `${code} ${puts.join()} | ${out}`);
+}
+{
+    const api = makeApi({ token: 't', readOnly: true, fetch: async () => ({ ok: false, status: 502, text: async () => '<html>Bad gateway</html>' }) });
+    let err = null;
+    try { await api.get('/x'); } catch (e) { err = e; }
+    check('the client reports an HTML error page by its status', err?.status === 502 && /502/.test(err.message), String(err));
+    const odd = makeApi({ token: 't', fetch: async () => ({ ok: true, status: 200, text: async () => '<html>' }) });
+    let err2 = null;
+    try { await odd.get('/x'); } catch (e) { err2 = e; }
+    check('and refuses a 200 that is not JSON', /not JSON/.test(err2?.message || ''), String(err2));
+}
+{
+    // The job summary is written even when the run crashes.
+    const dir = mkdtempSync(join(tmpdir(), 'merge-robot-summary-'));
+    const summary = join(dir, 'summary.md');
+    let threw = false;
+    try {
+        await main(['--repo', 'ValeraZSD/terramentor'], { GITHUB_TOKEN: 'fake', GITHUB_STEP_SUMMARY: summary }, () => {},
+            async () => ({ ok: false, status: 500, text: async () => '' }));
+    } catch { threw = true; }
+    let written = '';
+    try { written = readFileSync(summary, 'utf8'); } catch { /* not written */ }
+    check('a crashed run still writes its summary', threw && /## Merge robot/.test(written), JSON.stringify(written));
+    rmSync(dir, { recursive: true, force: true });
+}
 {
     const b = greenBook();
     const filesKey = Object.keys(b.book).find((k) => /\/files\?/.test(k));
@@ -520,6 +654,53 @@ const run = async (env, fake, argv = ['--repo', 'ValeraZSD/terramentor']) => {
     const fake = fakeGitHub([greenBook()]);
     const { out } = await run({ MERGE_ROBOT_REQUIRED: 'check, Shard 1 of 4' }, fake);
     check('MERGE_ROBOT_REQUIRED replaces the required list', /Shard 1 of 4 has not reported/.test(out) && /Nothing to merge/.test(out), out);
+}
+
+// ---------------------------------------------------------------- part four: the workflows
+// What the review's and the robot's trust rests on, read from the workflow files themselves.
+console.log('the workflows keep their trust claims');
+{
+    const wf = (name) => readFileSync(join(here, '..', '.github', 'workflows', name), 'utf8').replace(/\r\n/g, '\n');
+    // Comment lines dropped: the claims are about what runs, not what the header says.
+    const code = (text) => text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+    // Every `run:` script, one-line or block, read from the RAW text: a `#` line inside a block
+    // scalar is script, and GitHub still expands a `${{ }}` written there. A block ends at the
+    // first line not indented past the `run` key itself, so a sibling key after `- run: |` is
+    // not swept in.
+    const runBlocks = (text) => {
+        const out = [];
+        const lines = text.split('\n');
+        for (let i = 0; i < lines.length; i++) {
+            const m = lines[i].match(/^(\s*(?:-\s+)?)run:\s*(.*)$/);
+            if (!m) continue;
+            if (!/^[|>]/.test(m[2])) { out.push(m[2]); continue; }
+            const block = [];
+            for (let j = i + 1; j < lines.length && (lines[j].trim() === '' || lines[j].match(/^\s*/)[0].length > m[1].length); j++) block.push(lines[j]);
+            out.push(block.join('\n'));
+        }
+        return out;
+    };
+    const rawReview = wf('ai-review.yml'), rawRobot = wf('merge-robot.yml');
+    const review = code(rawReview), robot = code(rawRobot);
+    check('ai-review runs on pull_request, never pull_request_target', /^\s+pull_request:/m.test(review) && !/pull_request_target/.test(review));
+    check('ai-review skips forks and drafts', /head\.repo\.full_name == github\.repository/.test(review) && /draft == false/.test(review));
+    check('ai-review runs the script copied out of the BASE commit', /git show "\$BASE_SHA:tools\/ai-review\.mjs" > "\$RUNNER_TEMP\/ai-review\.mjs"/.test(review)
+        && /node "\$RUNNER_TEMP\/ai-review\.mjs"/.test(review) && !/node tools\/ai-review\.mjs/.test(review));
+    check('ai-review installs nothing from the head', !/npm (ci|install)|npx /.test(review));
+    check('merge-robot checks out main', /^\s*ref: main\s*$/m.test(robot));
+    for (const [name, text, raw] of [['ai-review', review, rawReview], ['merge-robot', robot, rawRobot]]) {
+        check(`${name} keeps no git credentials in the checkout`, /persist-credentials: false/.test(text));
+        const blocks = runBlocks(raw);
+        check(`${name} has run steps to check`, blocks.length > 0);
+        check(`${name} puts no \${{ }} expression inside a run script (values come in through env)`, blocks.every((b) => !/\$\{\{/.test(b)), blocks.join(' || '));
+    }
+    check('the run-script reader finds a ${{ }} it should refuse',
+        runBlocks('    steps:\n      - run: |\n          echo ${{ github.event.pull_request.title }}\n').some((b) => /\$\{\{/.test(b)));
+    check('and one on a # line inside the script, which GitHub still expands',
+        runBlocks('    steps:\n      - run: |\n          # ${{ github.event.pull_request.title }}\n          echo hi\n').some((b) => /\$\{\{/.test(b)));
+    const sibling = runBlocks('    steps:\n      - run: |\n          echo hi\n        env:\n          T: ${{ github.token }}\n');
+    check('but not a sibling key after the script', sibling.length === 1 && !/\$\{\{/.test(sibling[0]), JSON.stringify(sibling));
+    check('and not a commented-out run step', runBlocks('      # - run: echo ${{ x }}\n').length === 0);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

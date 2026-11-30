@@ -11,8 +11,11 @@
  *   - not a release: title like a version or "Release …", no `"version"` change
  *     in package.json
  *   - touches nothing the merge machinery itself runs on (workflows, this
- *     script, the review script, the review rules) and not the lock file, which
- *     the review filters out: those merge by hand
+ *     script, the review script, the review rules), nothing that decides what
+ *     the required checks run (package.json, the gate runner, a removed gate
+ *     suite), and no file the review leaves out unless it is a picture or a
+ *     translated locale: those merge by hand
+ *   - GitHub lists every commit of it (at most 250)
  *   - every required check is green on the head, every other check finished
  *     and none red (the review bot's comments are advisory and not counted)
  *   - the commit status `ai-review` is success on the head, set by Actions
@@ -42,7 +45,12 @@
  * A merge made with the workflow's token starts no workflow (GitHub's rule for
  * that token), so main's push-triggered Gates run would not happen. After a
  * merge the robot dispatches Gates on main itself; `workflow_dispatch` is the
- * one event that token may start.
+ * one event that token may start. The release path counts that dispatched run
+ * as a push run of the same commit (tools/lib/releaseChannel.mjs gatesPassed).
+ *
+ * Merging: one per run. GitHub refusing a pull request (any 4xx) moves on to
+ * the next; an unclear answer (5xx, no answer) ends the run's merging, because
+ * the merge may have gone through. The job summary is written however it ends.
  */
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -72,7 +80,18 @@ export const CONFIG = {
     visualIgnore: ['**/*.test.*', '**/*.spec.*', '**/__tests__/**', 'tools/**', 'server/**'],
     // A change to what decides a merge is merged by a person. So is the lock file:
     // the review leaves it out (.coderabbit.yaml filters it), so no review read it.
-    byHand: ['.github/**', 'tools/merge-robot.mjs', 'tools/ai-review.mjs', '.coderabbit.yaml', '.gitattributes', 'package-lock.json'],
+    // What runs the required checks is merged by a person too: a pull request could otherwise
+    // weaken the gates it is judged by and pass its own CI.
+    byHand: ['.github/**', 'tools/merge-robot.mjs', 'tools/ai-review.mjs', '.coderabbit.yaml', '.gitattributes', 'package-lock.json',
+        'package.json', 'tools/run-gates.mjs', 'tools/ci-shard-gates.mjs'],
+    // A gate suite: removing one, or renaming it so it is no longer found, is merged by hand.
+    gateSuite: 'tools/*-gates.mjs',
+    // The paths the review leaves out (.coderabbit.yaml `path_filters`; a gate holds the two
+    // lists equal). Nothing reviewed a file there, so only the kinds below merge unattended:
+    // pictures a person passes with `visual-seen` (and the screenshot manifest that travels
+    // with them), and the machine-translated locales. An SVG is text: by hand.
+    unreviewed: ['src/locales/{de,es,fr,it,ja,nl,pl,pt,ru,uk,zh}.json', 'package-lock.json', 'dist/**', 'public/icons/**', 'docs/screenshots/**'],
+    unreviewedOk: ['src/locales/*.json', 'public/icons/**/*.{png,ico,icns,webp}', 'docs/screenshots/**/*.{png,jpg,jpeg,gif,webp,mp4}', 'docs/screenshots/manifest.json'],
     advisoryCheck: (run) => /^coderabbit/i.test(run.app || '') || run.name.toLowerCase() === 'coderabbit',
     advisoryStatus: (context) => /^coderabbit/i.test(context),
     baseBranch: 'main',
@@ -125,11 +144,16 @@ export function makeApi({ token, fetch = globalThis.fetch, readOnly = true, base
                 ...(body ? { 'content-type': 'application/json' } : {}),
             },
             body: body ? JSON.stringify(body) : undefined,
+            // A hung call ends as an error with no status, well inside the job's 10 minutes.
+            signal: AbortSignal.timeout(60_000),
         });
         const text = await res.text();
-        const json = text ? JSON.parse(text) : null;
-        if (!res.ok) {
-            const err = new Error(`GitHub ${method} ${path}: ${res.status} ${json?.message || ''}`.trim());
+        // A proxy's 502 page is HTML: the status decides, the body is only read for its message.
+        let json = null, parsed = true;
+        try { json = text ? JSON.parse(text) : null; } catch { parsed = false; }
+        if (!res.ok || !parsed) {
+            const why = !res.ok ? (json?.message || '') : 'the answer is not JSON';
+            const err = new Error(`GitHub ${method} ${path}: ${res.status} ${why}`.trim());
             err.status = res.status;
             throw err;
         }
@@ -159,7 +183,7 @@ export function replaying(book) {
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && k in o).map((k) => [k, o[k]]));
 export const trim = {
     pull: (p) => ({
-        ...pick(p, ['number', 'title', 'draft', 'state', 'mergeable', 'mergeable_state', 'changed_files', 'html_url', 'created_at']),
+        ...pick(p, ['number', 'title', 'draft', 'state', 'mergeable', 'mergeable_state', 'changed_files', 'commits', 'html_url', 'created_at']),
         user: { login: p.user?.login },
         labels: (p.labels || []).map((l) => ({ name: l.name })),
         head: { sha: p.head?.sha, ref: p.head?.ref, repo: { full_name: p.head?.repo?.full_name ?? null } },
@@ -396,8 +420,19 @@ export function decide(facts, cfg = CONFIG) {
     if ([msg.title, ...msg.message.split('\n')].some(toolCredit)) why('attribution', 'the commit message would carry an AI-attribution line');
 
     if ((pull.changed_files ?? files.length) > files.length) why('files', `GitHub listed ${files.length} of ${pull.changed_files} files`);
+    // GitHub lists at most 250 commits of a pull request, oldest first: past that the head and
+    // its Signed-off-by lines are missing, and so are commits made after `visual-seen`.
+    if (pull.commits != null && pull.commits > (facts.commits || []).length) {
+        why('commits', `GitHub listed ${(facts.commits || []).length} of ${pull.commits} commits: merge by hand`);
+    }
     const machinery = names.filter((f) => matchesAny(f, cfg.byHand));
     if (machinery.length) why('by-hand', `changes merge machinery (${machinery.slice(0, 3).join(', ')}): merge by hand`);
+    const gone = files.filter((f) => (f.status === 'removed' && matchesAny(f.filename, [cfg.gateSuite]))
+        || (f.previous_filename && matchesAny(f.previous_filename, [cfg.gateSuite]) && !matchesAny(f.filename, [cfg.gateSuite])))
+        .map((f) => f.previous_filename || f.filename);
+    if (gone.length) why('by-hand', `removes a gate suite (${gone.slice(0, 3).join(', ')}): merge by hand`);
+    const unread = names.filter((f) => matchesAny(f, cfg.unreviewed) && !matchesAny(f, cfg.unreviewedOk) && !matchesAny(f, cfg.byHand));
+    if (unread.length) why('by-hand', `the review leaves out ${unread.slice(0, 3).join(', ')}${unread.length > 3 ? ` and ${unread.length - 3} more` : ''}: merge by hand`);
 
     // Checks on the head.
     const runs = latestRuns(checkRuns);
@@ -508,6 +543,34 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
         return 0;
     }
 
+    // The summary is written however the run ends: a crash still shows what was judged, and why it stopped.
+    try {
+        return await judgeAndMerge(args, env, cfg, say, out, fetchImpl);
+    } catch (e) {
+        lines.push(`\nThe run stopped: ${e.message}`);
+        throw e;
+    } finally {
+        // A summary that cannot be written never hides the run's own error.
+        try {
+            if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+        } catch (e) {
+            out(`::warning::could not write the job summary: ${e.message}`);
+        }
+    }
+}
+
+// A merge with the workflow's token starts no push run on main, so Gates is started by hand:
+// release verify then finds a run that tested the commit (tools/lib/releaseChannel.mjs).
+async function dispatchGates(api, repo, cfg, ref, say, out) {
+    try {
+        await api.post(`/repos/${repo}/actions/workflows/${cfg.gatesWorkflow}/dispatches`, { ref });
+        say(`Dispatched ${cfg.gatesWorkflow} on ${ref}.`);
+    } catch (e) {
+        out(`::warning::could not start ${cfg.gatesWorkflow} on ${ref}: ${e.message}`);
+    }
+}
+
+async function judgeAndMerge(args, env, cfg, say, out, fetchImpl) {
     const repo = args.repo || env.GITHUB_REPOSITORY;
     if (!repo) throw new Error('give --repo OWNER/NAME');
     const live = env.MERGE_ROBOT === 'on' && !args.dryRun && !args.record;
@@ -543,6 +606,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
 
     for (const v of verdicts) say(render(v));
 
+    let failed = false;
     if (live) {
         for (const v of verdicts.filter((x) => x.addLabels?.length || x.removeLabels?.length)) {
             try {
@@ -553,7 +617,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
             }
         }
         // The oldest candidate GitHub accepts is merged; one it refuses does not hold up the rest.
-        let merged = null;
+        let merged = null, unclear = null;
         for (const first of verdicts.filter((v) => v.merge)) {
             // Judged again just before the merge: a label, draft or push in the meantime counts.
             let fresh, again;
@@ -573,9 +637,45 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
                 merged = { first, fresh, res: await merge(api, fresh) };
                 break;
             } catch (e) {
-                // 405 not mergeable, 409 the head moved since it was judged: the next run judges it again.
-                if (e.status !== 405 && e.status !== 409) throw e;
-                say(`\nGitHub refused to merge #${first.number}: ${e.message}`);
+                // A refusal of the robot itself, not of this pull request: a bad token (401), a
+                // rate limit (429, or 403 saying so) or a missing permission. Every other
+                // candidate would get the same, so the run stops trying. A bad token or a missing
+                // permission will not pass by itself, so it fails the run; a rate limit does.
+                const limited = e.status === 429 || (e.status === 403 && /rate limit/i.test(e.message));
+                const barred = e.status === 401 || (e.status === 403 && /not accessible by integration/i.test(e.message));
+                if (limited || barred) {
+                    say(`\nGitHub refused the robot (${e.message}); nothing more is tried in this run.`);
+                    out(`::${barred ? 'error' : 'warning'}::merging stopped: ${e.message}`);
+                    if (barred) failed = true;
+                    break;
+                }
+                // Any other 4xx is a refusal of this one pull request (405 not mergeable, 409 the
+                // head moved, 403 or 422 a rule GitHub enforces): the next candidate is tried, and
+                // the next run judges this one again.
+                if (e.status >= 400 && e.status < 500) {
+                    say(`\nGitHub refused to merge #${first.number}: ${e.message}`);
+                    continue;
+                }
+                // A 5xx or no answer may still have merged it, and a second merge in the same
+                // run would land on a main nobody tested: stop here, the next run looks again.
+                say(`\nNo clear answer merging #${first.number}: ${e.message}. Nothing more is merged in this run.`);
+                out(`::warning::merging #${first.number} got no clear answer: ${e.message}`);
+                unclear = fresh;
+                break;
+            }
+        }
+        // After an unclear answer GitHub is asked whether it merged. Only a merge it confirms is
+        // treated as one; dispatching on a guess would start Gates on every run while a pull
+        // request keeps failing, since each Gates run wakes the robot again.
+        if (unclear) {
+            try {
+                const now = await api.get(`/repos/${repo}/pulls/${unclear.pull.number}`);
+                if (now?.merged && now.merge_commit_sha) {
+                    const first = verdicts.find((v) => v.number === unclear.pull.number);
+                    merged = { first, fresh: unclear, res: { sha: now.merge_commit_sha } };
+                } else say(`#${unclear.pull.number} is not merged; the next run looks again.`);
+            } catch (e) {
+                out(`::warning::could not read #${unclear.pull.number} after the unclear answer: ${e.message}`);
             }
         }
         if (merged) {
@@ -591,12 +691,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
             } catch (e) {
                 out(`::warning::could not read the squash commit: ${e.message}`);
             }
-            try {
-                await api.post(`/repos/${repo}/actions/workflows/${cfg.gatesWorkflow}/dispatches`, { ref: fresh.pull.base.ref });
-                say(`Dispatched ${cfg.gatesWorkflow} on ${fresh.pull.base.ref}.`);
-            } catch (e) {
-                out(`::warning::could not start ${cfg.gatesWorkflow} on ${fresh.pull.base.ref}: ${e.message}`);
-            }
+            await dispatchGates(api, repo, cfg, fresh.pull.base.ref, say, out);
         } else if (!verdicts.some((v) => v.merge)) say('\nNothing to merge.');
     } else {
         const next = verdicts.find((v) => v.merge);
@@ -605,8 +700,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
             say(`Would label #${v.number}: ${[...v.addLabels.map((l) => `+${l}`), ...v.removeLabels.map((l) => `-${l}`)].join(' ')}`);
         }
     }
-    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
-    return 0;
+    return failed ? 1 : 0;
 }
 
 if (process.argv[1] && process.argv[1].replace(/\\/g, '/').endsWith('/merge-robot.mjs')) {
