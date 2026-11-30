@@ -25,7 +25,8 @@
 //      writer goes through and the change is there. Another session is still
 //      asked, and the window closes on time.
 //   5. A script holding the API key is asked the same way, and confirms the
-//      same way.
+//      same way. A password change or Sign out everywhere closes its window,
+//      and a check that began before that opens none.
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
@@ -48,6 +49,7 @@ const { createApp } = await import(B + 'app.js');
 const auth = await import(B + 'auth.js');
 const connections = await import(B + 'aiConnections.js');
 const secrets = await import(B + 'secrets.js');
+const reauth = await import(B + 'reauth.js');
 // The provider key as the credentials file holds it, whatever origin it is bound to.
 const savedKey = () => secrets.getSecret(secrets.ACTIVE_KEY) || '';
 
@@ -291,6 +293,20 @@ try {
         ok('the password is changed', changed.status === 200, `${changed.status}`);
         const afterChange = await send(w, { bearer: fresh });
         ok('…and the same API key is asked again', asked(afterChange), `${afterChange.status}`);
+        // Sign out everywhere leaves the API key alone; the window it opened closes.
+        await call('/api/auth/confirm', { method: 'POST', bearer: fresh, body: { password: 'correct horse battery 2' } });
+        ok('confirmed again, it goes through', (await send(w, { bearer: fresh })).status === 200);
+        const everywhere = await call('/api/auth/sign-out-everywhere', { method: 'POST', bearer: fresh, body: { password: 'correct horse battery 2' } });
+        ok('every sign-in is ended', everywhere.status === 200, `${everywhere.status}`);
+        const afterEverywhere = await send(w, { bearer: fresh });
+        ok('…and the same API key is asked again', asked(afterEverywhere), `${afterEverywhere.status}`);
+        // A check that began before every window closed (scrypt takes a while) opens none when it ends.
+        const asKey = { headers: { authorization: `Bearer ${fresh}` } };
+        const since = reauth.confirmationGeneration();
+        reauth.forgetConfirmations();
+        ok('a confirmation begun before every window closed opens none', reauth.confirmFor(asKey, since) === false);
+        ok('…and the same key still gets one from a check begun after', reauth.confirmFor(asKey, reauth.confirmationGeneration()) === true);
+        reauth.forgetConfirmations();
     }
 } finally {
     server.close();

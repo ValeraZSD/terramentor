@@ -10,7 +10,7 @@ import {
 import {
     addDevice, claimPairingOffer, connectionOwnerReadable, deviceName, removeDevicesExcept, tailscaleLoginOf, tailscaleOwner, tailscaleTrustOn,
 } from '../devices.js';
-import { REAUTH_WINDOW_MS, confirmFor, forgetConfirmations } from '../reauth.js';
+import { confirmFor, confirmationGeneration, forgetConfirmations } from '../reauth.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { k, keyed } from '../clientError.js';
@@ -238,9 +238,11 @@ app.post('/api/auth/confirm', wrap(async (req, res) => {
     // A connected device holds no password credential to open a window for,
     // and is kept out of these changes anyway (app.js onTheComputer).
     if (!passwordCredentialOf(req)) return res.status(403).json(keyed('Only on the computer itself, or with the password'));
+    const since = confirmationGeneration();
     if (await currentPasswordRefused(req, res, req.body && req.body.password, k('Password is incorrect'))) return;
-    confirmFor(req);
-    res.json({ ok: true, windowSeconds: REAUTH_WINDOW_MS / 1000 });
+    // The password changed, or every sign-in ended, while it was checked.
+    if (!confirmFor(req, since)) return res.status(401).json(keyed('Password is incorrect'));
+    res.json({ ok: true });
 }));
 
 app.post('/api/auth/change', wrap(async (req, res) => {

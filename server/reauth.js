@@ -49,8 +49,22 @@ function sweep(now) {
     }
 }
 
-/** Open the window for the credential this request carries. False when it carries none to open it for. */
-export function confirmFor(req) {
+// Bumped each time every window closes. A password check started before that
+// (scrypt takes a while) opens no window when it finishes: it checked the old
+// password, or a sign-in that has since ended.
+let generation = 0;
+
+/** Read before checking the password; hand it to `confirmFor` after. */
+export function confirmationGeneration() {
+    return generation;
+}
+
+/**
+ * Open the window for the credential this request carries. False when it
+ * carries none to open it for, or every window closed since `since` was read.
+ */
+export function confirmFor(req, since = generation) {
+    if (since !== generation) return false;
     const id = passwordCredentialOf(req);
     if (!id) return false;
     const now = Date.now();
@@ -62,6 +76,7 @@ export function confirmFor(req) {
 
 /** Close every window: the password changed or was removed, or every sign-in ended. */
 export function forgetConfirmations() {
+    generation++;
     confirmed.clear();
 }
 
