@@ -1,0 +1,69 @@
+# The second look: a failed `ai-review` whose blocking findings were answered
+# on the pull request gets one more model call, no tools, that keeps or
+# withdraws each finding (tools/ai-review.mjs, runSecondLook). Every finding
+# withdrawn sets `ai-review` to success; one kept, or anything that is not a
+# clean answer, leaves it red.
+#
+# A reply is a comment that names the reviewed head ("ai-review of <sha>"),
+# written after the review by the owner or a collaborator, never a bot. The `if`
+# below starts a runner only for such a comment; the script checks every rule
+# again, tries at most twice per head, and never judges the same replies twice.
+#
+# Trust: `issue_comment` always runs main's copy of this file, and the checkout
+# below is main, so the script and the rules are main's. The pull request's head
+# is fetched only as git objects to diff and read; nothing from it is installed
+# or run. The token can comment and set statuses; it cannot push. A fork's pull
+# request is skipped by the script (its head is not in this repository).
+name: AI review second look
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+# Replies on one pull request are judged one after another. A newer reply may
+# replace one still waiting; nothing is lost, as each run reads every reply there
+# is when it starts. Any other comment gets a group of its own (its id), so it
+# never replaces a waiting reply. The condition is the job's `if`, repeated.
+concurrency:
+  group: ai-review-second-look-${{ github.event.issue.number }}-${{ (github.event.issue.pull_request && contains(github.event.comment.body, 'ai-review of ') && contains(fromJSON('["OWNER","COLLABORATOR"]'), github.event.comment.author_association) && github.event.comment.user.type != 'Bot') && 'reply' || github.event.comment.id }}
+  cancel-in-progress: false
+
+jobs:
+  second-look:
+    if: >-
+      github.event.issue.pull_request &&
+      contains(github.event.comment.body, 'ai-review of ') &&
+      contains(fromJSON('["OWNER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      github.event.comment.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Judge the replies
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
+          AI_REVIEW_EFFORT: ${{ vars.AI_REVIEW_EFFORT }}
+          AI_REVIEW_ROUND: second-look
+        run: |
+          git fetch --no-tags --quiet origin "+refs/pull/$PR_NUMBER/head:refs/remotes/pull/head"
+          node tools/ai-review.mjs

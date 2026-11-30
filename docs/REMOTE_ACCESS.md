@@ -101,7 +101,14 @@ Everyone on your tailnet can REACH the app once step 2 is done. Who gets IN:
   account is connecting and removes any forged claim. It works only while no
   password is set: the claim reaches the app the same way a program running on
   the computer would, so it is trusted exactly as far as the computer itself
-  is, and a password says you do not trust everything on it. Leave it off on a
+  is, and a password says you do not trust everything on it. The desktop app on
+  Windows and Linux also checks that Tailscale's own service made the
+  connection and that the relayed address is not this computer's own, so other
+  people's programs on the computer cannot pass for you. That service is the
+  one Tailscale installs (named `Tailscale` on Windows, running as root on
+  Linux). On macOS, or where Tailscale runs another way, it lets no device in
+  like this: connect yours with the one-time code from Settings → Devices &
+  security → *Other devices*. Run from source or in Docker, leave it off on a
   computer other people sign in to, since their programs can send the same
   claim.
 - **Any other device** (a shared machine, someone else's account on your

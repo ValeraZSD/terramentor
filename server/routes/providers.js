@@ -15,6 +15,7 @@ import { readCappedJson } from '../httpBody.js';
 import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
 import { activeKeyOrigin, aiConnected, reconcile } from '../aiConnections.js';
+import { jobReady } from '../aiJobs.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { apiError, endpointBody, errorFields, keyed, publicBody, publicMessage } from '../clientError.js';
@@ -75,12 +76,19 @@ app.post('/api/searxng/test', async (req, res) => {
 app.get('/api/ai/status', wrap(async (req, res) => {
     // Never echo the API key (it may come from .env, not just the settings the
     // client already knows) — expose only whether one is configured.
-    const { apiKey, ...settings } = getAISettings();
+    // `chosen` is the server's own bookkeeping (ai.js), not a setting.
+    const { apiKey, chosen, ...settings } = getAISettings();
     const health = await statusHealth(undefined, { fresh: req.query.fresh === '1' });
     // A ChatGPT plan has a sign-in, not a key; to everything that asks "can
     // this app reach a hosted model", the two are the same answer.
     const hasApiKey = !!apiKey || (settings.apiFormat === 'chatgpt' && hasPlanSignIn(settings.connectionId));
-    res.json({ ...settings, hasApiKey, connected: aiConnected(settings), ...health });
+    // Whether the assistant's turn and a course run would find a model: read
+    // from each job's own list (aiJobs.js `jobReady`), never the main model
+    // alone, since a job can have a model of its own while that one is unset.
+    res.json({
+        ...settings, hasApiKey, connected: aiConnected(settings),
+        chatReady: jobReady('conversation'), coursesReady: jobReady('courses'), ...health,
+    });
 }));
 
 // The provider key's own write route, beside the status endpoint that reports
