@@ -48,9 +48,14 @@ export default function ConnectionsPanel({ onChanged, onActive }: {
         if (data) activeRef.current?.(data.connections.find(c => c.active) ?? null);
     }, [data]);
 
+    // Reads overlap (a pick, a test, a switch each ask): only the newest is drawn,
+    // or an older answer landing last puts back the model or row it replaced.
+    const loads = useRef(0);
     const load = async () => {
+        const n = ++loads.current;
         try {
             const r = await api.getConnections();
+            if (n !== loads.current) return r;
             setData(r);
             // A sign-in not finished yet (no model, plan notice unsaid): finish
             // it — unless it was closed during this visit (it asks again next time).
@@ -124,7 +129,9 @@ export default function ConnectionsPanel({ onChanged, onActive }: {
 
     const use = async (c: SavedConnection) => {
         try {
-            setData(await api.useConnection(c.id));
+            const r = await api.useConnection(c.id);
+            loads.current++;
+            setData(r);
             onChanged();
         } catch (e: any) { addToast('error', t("Could not switch connection"), e?.message); }
     };
@@ -144,6 +151,7 @@ export default function ConnectionsPanel({ onChanged, onActive }: {
         if (!ok) return;
         try {
             const r = await api.removeConnection(c.id);
+            loads.current++;
             setData(r);
             if (c.kind === 'chatgpt' && r.revoked === false) addToast('error', t("Removed here, but OpenAI did not confirm the sign-out. You can disconnect the app in ChatGPT's settings."));
             if (c.active) onChanged();

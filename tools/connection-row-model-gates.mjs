@@ -15,7 +15,8 @@
  * reconcile() does, and the dialogs, menu and picker of providers are stand-ins.
  *
  *   node tools/connection-row-model-gates.mjs
- *   node tools/connection-row-model-gates.mjs --head   (the panel as it was at HEAD, to watch the case fail)
+ *   node tools/connection-row-model-gates.mjs --at <ref>   (the panel as it is at a git ref, e.g. the commit
+ *                                                          before the fix, to watch the cases fail)
  */
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -24,7 +25,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const HEAD = process.argv.includes('--head');
+const atArg = process.argv.indexOf('--at');
+const AT = atArg >= 0 ? process.argv[atArg + 1] : null;
+const HEAD = !!AT;
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail = '') => {
@@ -57,9 +60,9 @@ const stubs = {
 
 mkdirSync(path.join(ROOT, 'node_modules', '.cache'), { recursive: true });
 const scratch = mkdtempSync(path.join(ROOT, 'node_modules', '.cache', 'connection-row-model-gates-'));
-// At HEAD the file is read from git into a sibling of the real one, so its relative imports still resolve.
-const panelAbs = HEAD ? path.join(panelDir, `.head-ConnectionsPanel-${process.pid}.tsx`) : path.join(panelDir, 'ConnectionsPanel.tsx');
-if (HEAD) writeFileSync(panelAbs, execFileSync('git', ['show', 'HEAD:src/components/settings/connections/ConnectionsPanel.tsx'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 }));
+// At a ref the file is read from git into a sibling of the real one, so its relative imports still resolve.
+const panelAbs = HEAD ? path.join(panelDir, `.at-ConnectionsPanel-${process.pid}.tsx`) : path.join(panelDir, 'ConnectionsPanel.tsx');
+if (HEAD) writeFileSync(panelAbs, execFileSync('git', ['show', `${AT}:src/components/settings/connections/ConnectionsPanel.tsx`], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 }));
 const out = path.join(scratch, 'bundle.cjs');
 try {
     await esbuild.build({
@@ -105,13 +108,19 @@ const host = window.document.getElementById('root');
 // The server: the in-use row's model is whatever the model setting holds.
 let savedModel = 'z-ai/glm-5.3-flash';
 let reads = 0;
+// A read can be held back, to answer after a later one.
+let holdNext = false;
+const held = [];
+const listOf = (model) => ({
+    kinds: {},
+    connections: [{ id: 1, kind: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', hasKey: true, keyHint: '…9dde', model, active: true }],
+});
 globalThis.__api = async (name) => {
     if (name === 'getConnections') {
         reads++;
-        return {
-            kinds: {},
-            connections: [{ id: 1, kind: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', hasKey: true, keyHint: '…9dde', model: savedModel, active: true }],
-        };
+        const answer = listOf(savedModel);
+        if (holdNext) { holdNext = false; return new Promise((r) => held.push(() => r(answer))); }
+        return answer;
     }
     return { success: true };
 };
@@ -138,6 +147,19 @@ const before = reads;
 await act(async () => root.render(React.createElement(ConnectionsPanel, { onChanged: () => {}, onActive: (c) => { reported = c; } })));
 await flush();
 ok('a re-render with no write does not read the list again', reads === before, `${reads - before} extra read(s)`);
+
+// Two quick picks: the first pick's read answers last, and must not win.
+const bump = () => act(async () => useStore.setState((s) => ({ aiConfigRev: s.aiConfigRev + 1 })));
+savedModel = 'model-first';
+holdNext = true;
+await bump();
+savedModel = 'model-second';
+await bump();
+await flush();
+await act(async () => { held.splice(0).forEach((release) => release()); });
+await flush();
+ok('an older read answering last does not put its model back', line().includes('model-second') && !line().includes('model-first'), line());
+ok('nor reports it to the page', reported?.model === 'model-second', String(reported?.model));
 
 await act(async () => root.unmount());
 rmSync(scratch, { recursive: true, force: true });
