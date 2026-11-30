@@ -258,11 +258,15 @@ different cases, covered with the other limits under "What is NOT protected".
   - **Changing an AI key, or where requests go, takes the password again** (`server/reauth.js`).
     With a password set, saving or clearing the model key or a search key, adding a model
     connection, giving one a new key, address or region, removing one, starting the OpenRouter
-    or ChatGPT sign-in, and changing the model, Ollama or SearXNG address in the settings are
-    refused until that sign-in (or that API key) has typed the password within the last five
-    minutes. The window belongs to the one sign-in that typed it and is not extended by use.
-    Wrong answers count against the same sign-in throttle. So a session cookie on its own,
-    copied or left open, cannot point the app's model at another endpoint and key.
+    or ChatGPT sign-in, changing the model provider (`ai_provider`) or the model, Ollama or
+    SearXNG address in the settings, and choosing the embeddings provider are refused until
+    that sign-in (or that API key) has typed the password within the last five minutes. The
+    window belongs to the one sign-in that typed it and is not extended by use; a password
+    change, **Sign out everywhere** or removing the password closes every window. Wrong
+    answers count against the same sign-in throttle. So a session cookie on its own, copied
+    or left open, cannot add, change or remove an endpoint or key. Switching between
+    connections already saved is not asked: it reaches only an address and key the owner
+    saved.
   - **A new password has at least 10 characters.** A password set before that rule, shorter
     than 10, still signs in until it is changed. Checking a password runs scrypt off the main
     thread, at most two at a time with sixteen waiting; past that a sign-in is answered "busy,
