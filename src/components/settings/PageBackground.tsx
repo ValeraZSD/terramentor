@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { Check, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
@@ -6,8 +6,16 @@ import {
     PAGE_PATTERN_IDS, PAGE_PATTERNS, DEFAULT_PATTERN_STRENGTH, MIN_PATTERN_STRENGTH,
     MAX_PATTERN_STRENGTH, PATTERN_STRENGTH_STEP, pagePatternImage,
 } from '../../utils/pagePattern';
+import { useElementWidth } from '../../hooks/useElementWidth';
+import { useRootFontSize } from '../../hooks/useRootFontSize';
 import Slider from '../ui/Slider';
 import { IconButton } from '../ui/Button';
+import { useRovingGrid } from '../ui/useRovingGrid';
+import { cx, FOCUS_RING } from '../ui/vocabulary';
+
+/** A card's narrowest width and the gap between cards, in rem. */
+const CARD_MIN_REM = 6.5;
+const GAP_REM = 0.75;
 
 /** How strongly the cards draw their pattern, whatever the page uses: a card
  *  drawn at 10 would be a blank square, and the choice here is WHICH drawing.
@@ -41,23 +49,52 @@ export function PageBackground() {
         [theme, tint],
     );
 
+    // One choice of ten is a radio group, one stop on the tab path, moved
+    // through with the arrows like the colour swatches above it. Up and Down
+    // move a row, so the hook needs the row length the grid actually drew:
+    // the same arithmetic as `auto-fill` on the grid's own width.
+    const gridRef = useRef<HTMLDivElement>(null);
+    const width = useElementWidth(gridRef);
+    const rootPx = useRootFontSize();
+    const columns = width > 0
+        ? Math.max(1, Math.floor((width + GAP_REM * rootPx) / ((CARD_MIN_REM + GAP_REM) * rootPx)))
+        : 1;
+    const { itemProps } = useRovingGrid({
+        count: PAGE_PATTERN_IDS.length,
+        index: PAGE_PATTERN_IDS.indexOf(chosen),
+        columns,
+        onSelect: i => void setPagePattern(PAGE_PATTERN_IDS[i]),
+    });
+
     return (
         <div className="space-y-3">
             {/* Cards keep a width a name fits in, and as many sit on a line as
                 the card holding them has room for (its width, not the window's). */}
-            <div role="group" aria-label={tr("Background")} className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))]">
-                {PAGE_PATTERN_IDS.map(id => {
+            <div
+                ref={gridRef}
+                role="radiogroup"
+                aria-label={tr("Background")}
+                className="grid"
+                style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_MIN_REM}rem, 1fr))`, gap: `${GAP_REM}rem` }}
+            >
+                {PAGE_PATTERN_IDS.map((id, i) => {
                     const selected = chosen === id;
                     const image = images.get(id);
                     return (
                         <button
                             key={id}
                             type="button"
+                            role="radio"
+                            aria-checked={selected}
                             onClick={() => void setPagePattern(id)}
-                            aria-pressed={selected}
-                            className={`flex flex-col text-start rounded-xl border-2 overflow-hidden transition bg-slate-100 dark:bg-slate-900 ${selected
-                                ? 'border-accent-fg ring-2 ring-accent-fg/30'
-                                : 'border-slate-200 dark:border-slate-700 can-hover:hover:border-slate-300 dark:can-hover:hover:border-slate-600'}`}
+                            {...itemProps(i)}
+                            className={cx(
+                                'flex flex-col text-start rounded-xl border-2 overflow-hidden transition bg-slate-100 dark:bg-slate-900',
+                                FOCUS_RING,
+                                selected
+                                    ? 'border-accent-fg ring-2 ring-accent-fg/30'
+                                    : 'border-slate-200 dark:border-slate-700 can-hover:hover:border-slate-300 dark:can-hover:hover:border-slate-600',
+                            )}
                         >
                             {/* The drawing at three fifths of its page size, so a
                                 card this small still holds several shapes. */}
