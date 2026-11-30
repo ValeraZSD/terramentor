@@ -533,6 +533,10 @@ export default function TaskDock() {
             for (const task of useStore.getState().aiTasks) {
                 if (task.status === 'running' || task.status === 'queued') continue;
                 if (!task.finishedAt) continue;
+                // One the last run of the app left unfinished waits for its ✕:
+                // its `finishedAt` is when the app stopped, so the countdown
+                // would take it away the second the dock is first seen.
+                if (task.failure?.interrupted) continue;
                 if (holdsRef.current.has(task.id) || askedRef.current.has(task.id)) continue;
                 const since = Date.parse(task.finishedAt);
                 if (Number.isFinite(since) && now - since >= autoDismissMs(task.status)) beginExit(task.id);

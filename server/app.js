@@ -7,6 +7,7 @@ import db, { DB_PATH } from './database.js';
 import { aiConcurrency, withAnswerScope } from './ai.js';
 import { identifyRemoteAccess, mayPressUpdates, ownerPresent, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
+import { taskStore } from './taskStore.js';
 import { failureFacts, logActivity } from './activityLog.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -105,7 +106,7 @@ tasks.setTaskObserver(({ phase, id, kind, projectId, ms, origin }) => {
     logActivity({
         area: 'task',
         event: `task.${phase}`,
-        level: phase === 'error' ? 'error' : phase === 'unusable' ? 'warn' : 'info',
+        level: phase === 'error' ? 'error' : phase === 'unusable' || phase === 'interrupted' ? 'warn' : 'info',
         ms,
         projectId: projectId ?? undefined,
         detail: why ? `${what} · ${why}` : what,
@@ -350,6 +351,12 @@ const tailMiddleware = app.takeRoutes();
  * instances, which is what a second app in a test wants.
  */
 export function createApp({ port = () => Number(process.env.PORT) || 3001, onShutdown = () => {} } = {}) {
+    // Here, not at import: a process that only imports this module (a link
+    // test, a tool) must not mark another process's running tasks as stopped.
+    // After the observer (set at import): the tasks the last process left are
+    // logged once, as `task.interrupted`, by the start that finds them
+    // (server/taskStore.js). A second app in one process lists nothing twice.
+    tasks.setTaskStore(taskStore);
     const app = express();
     const hooks = extension();
     // Trust a loopback proxy only (e.g. `tailscale serve` → localhost). This lets

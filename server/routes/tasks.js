@@ -36,7 +36,7 @@ app.post('/api/tasks/:id/cancel', (req, res) => {
 // Dismiss a finished task from the list (the dock's ✕ on a done/failed chip).
 app.delete('/api/tasks/:id', (req, res) => {
     const result = tasks.dismissTask(req.params.id);
-    if (!result.ok) return res.status(400).json(errorFields(result));
+    if (!result.ok) return res.status(result.storeFailed ? 500 : 400).json(errorFields(result));
     res.json({ success: true });
 });
 

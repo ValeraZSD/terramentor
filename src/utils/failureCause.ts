@@ -29,7 +29,7 @@ export function retryMayHelp(f: FailureFacts | null): boolean {
     // A refusal that says it is final: sending it again changes nothing.
     if (f.final) return false;
     const msg = (f.message || '').toLowerCase();
-    if (f.looped || f.emptyReply) return true;
+    if (f.looped || f.emptyReply || f.stalled || f.interrupted) return true;
     if (TOO_LONG.test(msg)) return false;
     if (spentLimit(f)) return false;
     if (f.httpStatus != null) return f.httpStatus === 408 || f.httpStatus === 425 || f.httpStatus === 429 || f.httpStatus >= 500;
@@ -56,6 +56,12 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     // A final refusal names its own cause (server/tasks.js finalSentence).
     if (f.final && f.messageKey) {
         return { messageKey: f.messageKey, ...(f.params ? { params: f.params } : {}) };
+    }
+    if (f.interrupted) {
+        return { messageKey: k('The app was closed or restarted while this was running. Anything it saved before then is kept. To finish, start it again.') };
+    }
+    if (f.stalled) {
+        return { messageKey: k("The model sent nothing for too long, so the app stopped waiting. Try again; if it keeps happening, the model's server may be busy, so pick another model in Settings → AI & Models.") };
     }
     // Before the status rules: a spent limit comes as a 403, a 429 or a 400,
     // and each of those would otherwise be named as something else.
