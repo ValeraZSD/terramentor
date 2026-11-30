@@ -2230,7 +2230,7 @@
   "on your paper": "あなたの用紙上で",
   "On YouTube, open the description and press Show transcript, then copy it here.": "YouTubeで概要欄を開き、「文字起こしを表示」を押して、ここにコピーしてください。",
   "Once you have a course, its topics appear here, grouped by meaning.": "コースができると、そのトピックが意味ごとにまとめられてここに表示されます。",
-  "One account for models from every major lab, paid per use. You can set a spending limit on their site.": "主要な研究所すべてのモデルを1つのアカウントで、使った分だけ支払い。サイト上で利用上限を設定できます。",
+  "One account for models from every major lab, paid per use, with a spending limit you set on their site. Some models are free, up to a number of requests a day.": "主要な研究所すべてのモデルを1つのアカウントで、使った分だけ支払い。サイト上で利用上限を設定できます。一部のモデルは無料で、1日に送れるリクエスト数に上限があります。",
   "one answer moves a topic about {{pct}} of the way, and {{pct2}} of answers go wrong on a topic you do know": "1 回の解答でトピックが約 {{pct}} 進み、知っているトピックでも {{pct2}} の解答は外れる、という前提です",
   "One connection is used at a time, for everything: lessons, questions, checks and the assistant. The others stay saved.": "一度に使う接続は一つで、レッスン、問題、チェック、アシスタントのすべてに使われます。ほかの接続は保存されたままです。",
   "One exercise to work by hand and photograph for marking. Many topics get none.": "手で解いて写真を撮り、採点してもらう演習。多くのトピックにはありません。",
