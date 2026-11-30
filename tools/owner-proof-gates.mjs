@@ -400,6 +400,17 @@ console.log('\n--- 6c. reading who opened a loopback connection ---');
     ok('…but not one that started before the service did', devices.serviceOwnsPid(SERVICE, 4321) === false);
     ok('…nor any other process', devices.serviceOwnsPid(SERVICE, 1234) === false);
     ok('…and with no Tailscale service there is no answer', devices.serviceOwnsPid('', 9688) === null);
+    // The child's id may have been given again between the connection table
+    // read and the service query: a child created after the read is not the
+    // process that held the connection.
+    ok('a child created after the connection table was read does not count', devices.serviceOwnsPid(SERVICE, 9688, { seenBy: 134404933608645629n }) === false);
+    ok('…one created before it does', devices.serviceOwnsPid(SERVICE, 9688, { seenBy: 134404933608645630n }) === true);
+    ok('…and the service\'s own process counts whenever it started', devices.serviceOwnsPid(SERVICE, 6956, { seenBy: 1n }) === true);
+    const realNow = Date.now;
+    let epoch, later;
+    try { Date.now = () => 0; epoch = devices.fileTimeNow(); Date.now = () => 1; later = devices.fileTimeNow(); } finally { Date.now = realNow; }
+    // 1 Jan 1970 is 116444736000000000 in a file time (ToFileTimeUtc), and a millisecond is 10,000 ticks.
+    ok('now as a file time is on the clock the service query prints', epoch === 116444736000000000n && later - epoch === 10000n, `${epoch} ${later}`);
 
     // Each table is read by one program at a time. A caller that arrives while
     // a read runs is answered by the next read, shared by every such caller,

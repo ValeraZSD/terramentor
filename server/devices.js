@@ -598,9 +598,12 @@ export function uidOfConnection(text, { client, server }) {
 /**
  * Is `pid` the Tailscale service's process, or one it started? From the
  * output of SERVICE_PROCESSES_SCRIPT: a process whose parent id is the
- * service's counts only if it was created after the service was.
+ * service's counts only if it was created after the service was, and, given
+ * `seenBy` (a Windows file time), no later than that: a child created after
+ * the connection table was read may have been given the id of the process
+ * that held the connection and has since exited.
  */
-export function serviceOwnsPid(scriptOutput, pid) {
+export function serviceOwnsPid(scriptOutput, pid, { seenBy = null } = {}) {
     let service = null;
     const children = [];
     for (const line of String(scriptOutput || '').split(/\r?\n/)) {
@@ -611,8 +614,11 @@ export function serviceOwnsPid(scriptOutput, pid) {
     }
     if (!service) return null;
     if (pid === service.pid) return true;
-    return children.some(c => c.pid === pid && c.created >= service.created);
+    return children.some(c => c.pid === pid && c.created >= service.created && (seenBy == null || c.created <= seenBy));
 }
+
+/** Now as a Windows file time (100 ns ticks since 1601 UTC), the clock the service query prints. */
+export const fileTimeNow = () => (BigInt(Date.now()) + 11_644_473_600_000n) * 10_000n;
 
 /**
  * Runs of `read`, at most one at a time, each answering only callers that
@@ -660,10 +666,14 @@ async function connectionOwnerIsTailscale({ localAddress, localPort, remoteAddre
     const asked = process.hrtime.bigint();
     if (process.platform === 'win32') {
         const table = await netstatRuns[bareIp(remoteAddress).includes(':') ? 'TCPv6' : 'TCP'](asked);
+        // The table has been read by now: whatever held the row's id then was
+        // created before this moment.
+        const seenBy = fileTimeNow();
         const pid = table == null ? null : pidOfConnection(table, ends);
         if (pid == null) return null;
-        // Read after the row, so the process now holding that id is the one judged.
-        return serviceOwnsPid(await serviceRuns(process.hrtime.bigint()), pid);
+        // Read after the row, so the process now holding that id is the one
+        // judged, and a child created since the row was read does not count.
+        return serviceOwnsPid(await serviceRuns(process.hrtime.bigint()), pid, { seenBy });
     }
     if (process.platform === 'linux') {
         const table = await procRuns(asked);
