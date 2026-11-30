@@ -353,10 +353,12 @@ check('...and the next run writes each card once', same(cardsOf(twice.projectId)
 // A deck deleted while the model works costs no more calls.
 const doomed = deck.createWordListDeck({ name: 'Deleted', text: Array.from({ length: 45 }, (_, i) => `d${i}`).join('\n'), examples: false });
 const writesBefore = prompts.write.length;
+const checksBefore = prompts.check.length;
 onWrite = () => { db.prepare("UPDATE projects SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(doomed.projectId); };
 await deck.runWordListWork(doomed.projectId);
 onWrite = null;
 check('a deck deleted mid-run stops the run after the batch in flight', prompts.write.length - writesBefore === 1, `${prompts.write.length - writesBefore} writing calls`);
+check('...and asks for no check of what that call wrote', prompts.check.length === checksBefore, `${prompts.check.length - checksBefore} check calls`);
 
 // ---------------------------------------------------------------------------
 console.log('\n--- 4. restart and cancel ---');
