@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import Modal from './Modal';
 import { Button } from './ui/Button';
 import { Field, PasswordInput } from './ui/Field';
-import { KeyRound } from 'lucide-react';
 import { api, setReauthHandler, type ReauthAnswer } from '../api';
 import { uiLocale } from '../utils/locale';
 
@@ -121,12 +120,11 @@ export default function PasswordAgainDialog() {
             onClose={cancel}
             title={t("Confirm it's you")}
             maxWidth="max-w-md"
-            layer="z-[110]"
+            layer="z-[105]"
             footer={(
                 <div className="flex flex-wrap gap-2 ms-auto">
                     <Button variant="quiet" onClick={cancel}>{t("Cancel")}</Button>
-                    {/* The icon is what busy swaps for its spinner, so the button keeps its width. */}
-                    <Button type="submit" form={formId} variant="primary" icon={<KeyRound className="w-4 h-4" aria-hidden="true" />} busy={busy} disabled={!password || locked}>
+                    <Button type="submit" form={formId} variant="primary" busy={busy} disabled={!password || locked}>
                         {t("Confirm")}
                     </Button>
                 </div>
@@ -142,7 +140,6 @@ export default function PasswordAgainDialog() {
                             <PasswordInput
                                 id={id}
                                 ref={field}
-                                autoFocus
                                 autoComplete="current-password"
                                 value={password}
                                 onChange={e => { setPassword(e.target.value); if (!locked) setError(null); }}
