@@ -145,10 +145,16 @@ function chooseSeparator(lines: string[]): WordListSeparator {
     // A separator inside a quoted field ("house; home") is part of the field,
     // so the guess reads each line with its quoted fields taken out.
     const data = lines.filter(l => l.trim() && !l.trim().startsWith('#')).map(l => l.replace(/"(?:[^"]|"")*"/g, '""'));
-    if (data.some(l => l.includes('\t'))) return 'tab';
-    if (data.some(l => l.includes(';'))) return 'semicolon';
-    if (data.some(l => l.includes(','))) return 'comma';
-    return 'none';
+    // The separator most lines hold wins, so one meaning written "house; home"
+    // in a comma list does not split every other line at the semicolon. A tie
+    // goes to tab, then semicolon, then comma.
+    let best: WordListSeparator = 'none';
+    let bestLines = 0;
+    for (const sep of ['tab', 'semicolon', 'comma'] as const) {
+        const n = data.filter(l => l.includes(SEPARATOR_CHAR[sep])).length;
+        if (n > bestLines) { best = sep; bestLines = n; }
+    }
+    return best;
 }
 
 /** The key two rows are the same card by: the same word with the same translation. */
@@ -190,8 +196,12 @@ export function parseWordList(input: string): ParsedWordList {
         let parts: string[];
         // A one-column list may still quote its words ("huis, het").
         if (separator === 'none') parts = [unquote(trimmed)];
-        // Space-separated: the line's own indent and doubled spaces are not empty fields.
-        else if (separator === 'space') parts = splitLine(trimmed.replace(/ {2,}/g, ' '), ' ', skipColumns.size ? Infinity : 3).filter((_, i) => !skipColumns.has(i));
+        // Space-separated: the line's own indent and doubled spaces are not empty
+        // fields; spaces inside a quoted field ("ice  cream") are its own.
+        else if (separator === 'space') {
+            const single = trimmed.replace(/"(?:[^"]|"")*"|( {2,})/g, (m, run) => (run ? ' ' : m));
+            parts = splitLine(single, ' ', skipColumns.size ? Infinity : 3).filter((_, i) => !skipColumns.has(i));
+        }
         else if (skipColumns.size) {
             parts = splitLine(raw, SEPARATOR_CHAR[separator], Infinity).filter((_, i) => !skipColumns.has(i));
         } else if (separator === 'comma' && !raw.includes('"')) parts = splitLine(raw, ',', 2);
