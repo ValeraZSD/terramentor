@@ -427,6 +427,9 @@ export async function swapIn({ appRoot, nextDir, previousDir, names, journalFile
     return journal;
 }
 
+/** Set in the environment of the start the updater makes itself (updater.js `start`). */
+export const UPDATER_START_ENV = 'TERRAMENTOR_UPDATER_START';
+
 /**
  * Did this process start while an update was still moving the app's files?
  * Such a start may have read some of its modules from the old version and some
@@ -438,12 +441,15 @@ export async function swapIn({ appRoot, nextDir, previousDir, names, journalFile
  * Only while an updater is at work (`updaterAlive`): a journal with none left
  * is a swap cut short, which the launcher undoes before anything else. A start
  * after the swap, while the updater waits for the new version to answer, is
- * the new version whole and goes ahead; the updater's own start is one of
- * those. A journal from an updater that does not mark the end of its swap is
- * judged from the files: over once every recorded move is made and nothing is
- * left in `next` to move.
+ * the new version whole and goes ahead. The updater's own start always goes
+ * ahead: it says so in its environment (UPDATER_START_ENV), so it never hangs
+ * on two processes' clocks agreeing. A journal from an updater that does not
+ * mark the end of its swap is judged from the files: over once every recorded
+ * move is made and nothing is left in `next` to move. A rollback drops the
+ * mark first (undoSwap), so a start during one is judged that way too.
  */
-export function startsMidSwap({ updateDir, startedAt, updaterAlive }) {
+export function startsMidSwap({ updateDir, startedAt, updaterAlive, env = process.env }) {
+    if (env[UPDATER_START_ENV] === '1') return false;
     let journal;
     try { journal = JSON.parse(readFileSync(join(updateDir, 'swap.json'), 'utf8')); } catch { return false; }
     if (!updaterAlive()) return false;
@@ -460,6 +466,12 @@ export function startsMidSwap({ updateDir, startedAt, updaterAlive }) {
  *  The staged files go back to `nextDir`, which a failed version keeps for the
  *  report and a retry. */
 export async function undoSwap({ journal, journalFile, rename }) {
+    // Files are moving again: a start from now on is not one version whole.
+    if (journalFile && journal.swappedAt !== undefined) {
+        const moving = { ...journal };
+        delete moving.swappedAt;
+        writeFileSync(journalFile, JSON.stringify(moving));
+    }
     for (const m of [...journal.moves].reverse()) {
         if (!existsSync(m.to)) continue;
         // Moves are undone newest first, so nothing should stand where this one

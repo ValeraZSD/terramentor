@@ -514,13 +514,16 @@ async function finishInterruptedSwap() {
  * (updateCore.js `startsMidSwap`)? Then it may be half one version and half
  * the other, and it leaves the start to the updater, which opens the window. */
 async function startedMidSwap() {
+    // The updater's mark is for this start alone, not for whatever it starts in turn.
+    const env = { ...process.env };
+    delete process.env.TERRAMENTOR_UPDATER_START;
     if (!existsSync(join(updateDir, 'swap.json'))) return false;
     try {
         const core = await import('./updateCore.js');
-        return core.startsMidSwap({ updateDir, startedAt: performance.timeOrigin, updaterAlive: () => updaterRunning() });
+        return core.startsMidSwap({ updateDir, startedAt: performance.timeOrigin, updaterAlive: () => updaterRunning(), env });
     } catch {
         // Its own module could not be read: the files are moving under it.
-        return updaterRunning();
+        return env.TERRAMENTOR_UPDATER_START !== '1' && updaterRunning();
     }
 }
 

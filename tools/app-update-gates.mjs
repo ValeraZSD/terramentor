@@ -152,23 +152,31 @@ setTimeout(() => process.exit(0), 60000);`;
 // error box: the updater must end the trial on the file, not wait out its limit.
 const FAILS = `writeFileSync(new URL('./.update/start-failed.txt', import.meta.url), 'The server failed to start.');
 setInterval(() => {}, 1000);`;
-const APP_JS = (dies) => `import http from 'node:http';
+// A start that finds the app's single-instance lock still held (the tray of a
+// start that stepped aside mid-swap) hands itself on and ends with 0, serving
+// nothing. This one does that the first time; each start notes whether the
+// updater marked it as its own.
+const HANDS_OFF = `const handed = new URL('./handed-off.txt', import.meta.url);
+writeFileSync(new URL('./start-env.txt', import.meta.url), String(process.env.TERRAMENTOR_UPDATER_START));
+if (!existsSync(handed)) { writeFileSync(handed, 'once'); process.exit(0); }`;
+const APP_JS = (dies, handsOff = false) => `import http from 'node:http';
 import { createHmac } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 const [port, pidFile, keyFile] = process.argv.slice(2);
+${handsOff ? HANDS_OFF : ''}
 writeFileSync(pidFile, String(process.pid));
 ${dies ? FAILS : SERVE}
 `;
 
 const SHARED = Array.from({ length: 120 }, () => randomBytes(6144).toString('base64'));
 
-function makeApp(dir, version, { dies = false, changed = 'one' } = {}) {
+function makeApp(dir, version, { dies = false, changed = 'one', handsOff = false } = {}) {
     // Windows lets a just-killed process hold its folder for a moment.
     rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     const put = (rel, text) => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
     put('package.json', JSON.stringify({ name: 'terramentor', version, type: 'module' }));
     put('build.json', JSON.stringify({ version, commit: 'gate' }));
-    put('app.js', APP_JS(dies));
+    put('app.js', APP_JS(dies, handsOff));
     put('server/version.js', readFileSync(join(repoRoot, 'server/version.js')));
     put('server/instanceKey.js', readFileSync(join(repoRoot, 'server/instanceKey.js')));
     put('desktop/updateCore.js', withGateKeys(readFileSync(join(repoRoot, 'desktop/updateCore.js'), 'utf8')));
@@ -1041,13 +1049,23 @@ await killApp();
     makeApp(next, '5.0.1');
     const names = core.appTopLevel(core.parseFileList(readFileSync(join(app, 'files.json'), 'utf8')));
     const markJf = join(scratch, 'marked.json');
-    let seen = null;
+    const seen = [];
     const before = Date.now();
-    await core.swapIn({ appRoot: app, nextDir: next, previousDir: join(scratch, 'marked-prev'), names, journalFile: markJf,
-        rename: (a, b) => { renameSync(a, b); seen ??= JSON.parse(readFileSync(markJf, 'utf8')); } });
+    const journal = await core.swapIn({ appRoot: app, nextDir: next, previousDir: join(scratch, 'marked-prev'), names, journalFile: markJf,
+        rename: (a, b) => { seen.push(JSON.parse(readFileSync(markJf, 'utf8')).swappedAt); renameSync(a, b); } });
     const after = JSON.parse(readFileSync(markJf, 'utf8'));
     check('the journal names no end while files are moving, and the end once the last one moved',
-        seen && seen.swappedAt === undefined && after.swappedAt >= before && after.swappedAt <= Date.now() && after.moves.length > 0, JSON.stringify({ seen, swappedAt: after.swappedAt }));
+        seen.length === after.moves.length && seen.every((s) => s === undefined) && after.swappedAt >= before && after.swappedAt <= Date.now(), JSON.stringify({ seen, swappedAt: after.swappedAt }));
+    // A rollback moves files again: the mark goes before the first move back.
+    const during = [];
+    await core.undoSwap({ journal, journalFile: markJf, rename: (a, b) => {
+        during.push(JSON.parse(readFileSync(markJf, 'utf8')).swappedAt);
+        renameSync(a, b);
+    } });
+    check('a rollback drops the end mark before it moves anything back', during.length > 0 && during.every((s) => s === undefined), JSON.stringify(during));
+    check('the updater\'s own start goes ahead whatever the clocks say',
+        asks({ moves: [], swappedAt: ended }, 0) === true
+        && core.startsMidSwap({ updateDir: upd, startedAt: 0, updaterAlive: alive, env: { TERRAMENTOR_UPDATER_START: '1' } }) === false);
     const launcher = readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8');
     const main = launcher.slice(launcher.indexOf('// --- main'));
     check('the launcher asks before it looks for a running copy, and leaves without starting one',
@@ -1145,6 +1163,24 @@ await killApp();
     const r = runUpdater({ proofless: true, timeoutMs: 4_000 });
     check('a server that cannot prove the instance key is not taken for the new version',
         r.result.ok === false && r.result.step === 'start' && r.result.failed === '1.4.3' && installedVersion() === '1.4.1', JSON.stringify(r.result));
+    await killApp();
+}
+
+// 3g3. The new version's start hands itself on to a copy still holding the
+// app's single-instance lock (the tray of a start that stepped aside mid-swap)
+// and ends with 0. The updater starts it again rather than roll a good update
+// back, and marks every start it makes as its own.
+{
+    const appH = join(scratch, 'handoff');
+    makeApp(appH, '1.4.1');
+    const srcE = join(scratch, 'src-1.4.4');
+    makeApp(srcE, '1.4.4', { handsOff: true });
+    const E = await publish('1.4.4', srcE);
+    await appUpdate.stageUpdate({ appRoot: appH, current: '1.4.1', platform: PLATFORM, latest: E.latest, fetchImpl: loopback, releaseKeys: GATE_KEYS, now: STAGE_NOW });
+    const r = runUpdater({ app: appH, timeoutMs: 15_000 });
+    check('a start that handed itself on is made again, and the update stands',
+        r.result.ok === true && installedVersion(appH) === '1.4.4' && existsSync(join(appH, 'handed-off.txt')) && /handed itself on/.test(r.stdout), JSON.stringify(r.result) + r.stdout);
+    check('the updater marks its start as its own', readFileSync(join(appH, 'start-env.txt'), 'utf8') === '1');
     await killApp();
 }
 
