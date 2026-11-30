@@ -195,6 +195,12 @@ console.log('\n--- the key in use: PUT and DELETE /api/ai/key ---');
     okStatus('PUT an empty key', await api('/api/ai/key', 'PUT', { apiKey: '' }));
     expectRows('clearing a key that is not there writes nothing', []);
 
+    // A clear sent for an address not saved yet leaves the connection in use alone.
+    okStatus('PUT a key again', await api('/api/ai/key', 'PUT', { apiKey: KEYS.main1, baseUrl: STUB }));
+    expectRows('one key.added', [`ai key.added connection=${id} kind=custom`]);
+    okStatus('PUT an empty key for an address not saved yet', await api('/api/ai/key', 'PUT', { apiKey: '', baseUrl: 'http://127.0.0.2:9/v1' }));
+    expectRows('…removes nothing from the connection in use', []);
+
     // …and when that address lands, the connection made for it takes the key:
     // one row, naming it, and none for the connection it left.
     okStatus('PUT a key for an address not saved yet', await api('/api/ai/key', 'PUT', { apiKey: KEYS.main1, baseUrl: 'http://127.0.0.2:9/v1' }));

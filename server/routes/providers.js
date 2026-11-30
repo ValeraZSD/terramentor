@@ -120,7 +120,10 @@ app.put('/api/ai/key', (req, res) => {
         return res.json({ success: true, hasApiKey: true, apiKeyOrigin: origin });
     }
     clearActiveKey();
-    reconcile();
+    // The same guard for a clear that names the address on screen: one for an
+    // address not saved yet leaves the connection in use its key. A clear
+    // that names no address (and the DELETE) means the connection in use.
+    if (!baseUrl || activeKeyOrigin() === apiKeyOriginOf(process.env.AI_BASE_URL || baseUrl)) reconcile();
     res.json({ success: true, hasApiKey: false });
 });
 app.delete('/api/ai/key', (req, res) => {
