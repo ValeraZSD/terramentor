@@ -23,14 +23,19 @@
 // What the second one rests on: the header is believed only on a request that
 // looks exactly like `tailscale serve` relaying to this computer
 // (tailscaleLoginOf). Any program on this machine could send the same thing,
-// so it is worth what a request from this machine is worth, and no more. A
-// local reverse proxy that forwards a client's headers unchanged and keeps
+// so it is worth what a request from this machine is worth, and no more. In
+// the desktop app a request from this machine is worth the owner proof, which
+// serve cannot add, so there the Tailscale daemon itself must hold the other
+// end of the connection and the relayed device must not be this computer
+// (openedByTailscale, below). A local reverse proxy that forwards a client's headers unchanged and keeps
 // the tailnet Host would defeat it, as it would any proxy-asserted identity.
 
 import crypto from 'crypto';
 import net from 'net';
 import os from 'os';
+import path from 'path';
 import { execFile } from 'child_process';
+import { readFile } from 'fs/promises';
 import db from './database.js';
 import { logActivity } from './activityLog.js';
 
@@ -288,10 +293,10 @@ export function serveProblemOf(result) {
 }
 
 /**
- * This computer on Tailscale: `{ login, host }` — the login it is signed in
- * with and its own name on the tailnet (`pc.tail1234.ts.net`) — or null (no
- * Tailscale, not running, or a TAGGED machine, which belongs to no person and
- * so has no owner to recognise).
+ * This computer on Tailscale: `{ login, host, ips }` — the login it is signed
+ * in with, its own name on the tailnet (`pc.tail1234.ts.net`) and its own
+ * tailnet addresses — or null (no Tailscale, not running, or a TAGGED machine,
+ * which belongs to no person and so has no owner to recognise).
  */
 export function ownerFromStatus(status) {
     const self = status && status.Self;
@@ -300,8 +305,12 @@ export function ownerFromStatus(status) {
     const user = status.User && status.User[self.UserID];
     const login = user && typeof user.LoginName === 'string' ? user.LoginName.trim() : '';
     const host = typeof self.DNSName === 'string' ? self.DNSName.trim().replace(/\.$/, '').toLowerCase() : '';
-    return login && login !== 'tagged-devices' && host ? { login, host } : null;
+    const ips = Array.isArray(self.TailscaleIPs) ? self.TailscaleIPs.filter(ip => typeof ip === 'string').map(bareIp) : [];
+    return login && login !== 'tagged-devices' && host ? { login, host, ips } : null;
 }
+
+/** An address as compared here: lower case, no IPv4-mapped prefix. */
+const bareIp = (ip) => String(ip || '').trim().toLowerCase().replace(/^::ffff:/, '');
 
 /** A minute: signing out of Tailscale or switching accounts reaches the app that quickly. */
 const OWNER_FRESH_MS = 60 * 1000;
@@ -332,8 +341,8 @@ export async function tailscaleOwner() {
 }
 
 /** For the gates: put this computer's Tailscale identity in the cache without a CLI. */
-export function setTailscaleOwnerForTest(login, host = 'desk.tail1234.ts.net') {
-    ownerCache = { self: login ? { login, host } : null, at: login === undefined ? 0 : Date.now(), pending: null };
+export function setTailscaleOwnerForTest(login, host = 'desk.tail1234.ts.net', ips = []) {
+    ownerCache = { self: login ? { login, host, ips: ips.map(bareIp) } : null, at: login === undefined ? 0 : Date.now(), pending: null };
 }
 
 export function tailscaleTrustOn() {
@@ -448,7 +457,7 @@ export function setTailscalePeersForTest(map) {
  * password and stopped by one. A password set means the owner does not trust
  * everything on this machine, and then neither does this.
  */
-export async function remoteAccessOf(req, cookies, { passwordSet = false } = {}) {
+export async function remoteAccessOf(req, cookies, { passwordSet = false, ownerProof = false } = {}) {
     const device = deviceForToken(cookies[DEVICE_COOKIE]);
     if (device) { req.device = device; return 'device'; }
     if (passwordSet || !tailscaleTrustOn()) return null;
@@ -458,7 +467,160 @@ export async function remoteAccessOf(req, cookies, { passwordSet = false } = {})
     if (!self || self.login.toLowerCase() !== claim.login.toLowerCase() || self.host !== claim.host) return null;
     // And Tailscale itself must agree that the relayed address is the owner's.
     const peer = await loginOfPeer(claim.ip);
-    return peer && peer.toLowerCase() === self.login.toLowerCase() ? 'tailscale' : null;
+    if (!peer || peer.toLowerCase() !== self.login.toLowerCase()) return null;
+    if (ownerProof) {
+        // Under the desktop owner proof, "this computer" is not enough: the
+        // headers must come from the Tailscale daemon itself, relaying another
+        // device. A browser on this computer opening its own tailnet name is
+        // relayed by the real daemon with the owner's login (measured), so this
+        // computer's own addresses count as this computer: the proof decides.
+        const ips = Array.isArray(self.ips) ? self.ips : [];
+        if (!ips.length || ips.includes(bareIp(claim.ip))) return null;
+        if (!(await openedByTailscale(req.socket))) return null;
+    }
+    return 'tailscale';
+}
+
+// --- which program opened a loopback connection ------------------------------
+//
+// Under the desktop launcher (auth.js `ownerProofRequired`) a loopback request
+// is the owner's only with the owner proof, and `tailscale serve` relays the
+// owner's other devices with no proof, in headers any account on this computer
+// can type. What another account cannot make is a connection that belongs to
+// the Tailscale daemon, so there the Tailscale path also asks which program
+// holds the client end of the connection:
+//
+//   - Windows: `netstat -ano` names its process; it must be the Tailscale
+//     service's or one the service started (measured on tailscale 1.104.7:
+//     serve connects from a child of the service). A standard account can
+//     neither run a program as the service nor give one the service as its
+//     parent.
+//   - Linux: /proc/net/tcp names its owner; the daemon runs as root.
+//   - Anywhere else, or when the answer cannot be read: not the daemon, so the
+//     Tailscale path stays closed there and the proof or a password decides.
+//
+// Asked once per connection: `tailscale serve` keeps its connections open.
+
+const SYSTEM_ROOT = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+const NETSTAT_EXE = path.join(SYSTEM_ROOT, 'System32', 'NETSTAT.EXE');
+const POWERSHELL_EXE = path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+// The Tailscale service's process and the processes it started, one id a line.
+const DAEMON_PIDS_SCRIPT = "$s = Get-CimInstance Win32_Service -Filter \"Name='Tailscale'\"; "
+    + 'if ($s -and $s.ProcessId) { $s.ProcessId; (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($s.ProcessId)").ProcessId }';
+
+const portOfSocketText = (s) => { const m = /:(\d+)$/.exec(s); return m ? Number(m[1]) : null; };
+const isLoopbackSocketText = (s) => /^(127\.\d+\.\d+\.\d+|\[::1\]|\[::ffff:127\.\d+\.\d+\.\d+\]):\d+$/i.test(s);
+
+/**
+ * The process id `netstat -ano` gives the CLIENT end of a loopback connection
+ * to `serverPort` from `peerPort`, or null. The server's own end is listed too,
+ * the other way round, and is never the answer.
+ */
+export function pidOfConnection(text, { serverPort, peerPort }) {
+    for (const line of String(text || '').split(/\r?\n/)) {
+        const f = line.trim().split(/\s+/);
+        if (f.length < 4 || !/^TCP/i.test(f[0])) continue;
+        const [, local, foreign] = f;
+        if (portOfSocketText(local) !== peerPort || portOfSocketText(foreign) !== serverPort) continue;
+        if (!isLoopbackSocketText(local) || !isLoopbackSocketText(foreign)) continue;
+        const pid = Number(f[f.length - 1]);
+        return Number.isInteger(pid) && pid > 0 ? pid : null;
+    }
+    return null;
+}
+
+/** A /proc/net/tcp{,6} address (`0100007F:CEB4`): `{ loopback, port }`. */
+function procAddress(s) {
+    const [hex, portHex] = String(s || '').split(':');
+    if (!hex || !portHex) return null;
+    const port = parseInt(portHex, 16);
+    // IPv4 in host (little-endian) order, so 127.x.x.x ends in 7F; IPv6 as four
+    // such words: ::1, or ::ffff:127.x.x.x.
+    const loopback = /^[0-9A-F]{6}7F$/i.test(hex)
+        || /^0{24}01000000$/i.test(hex)
+        || /^0{16}FFFF0000[0-9A-F]{6}7F$/i.test(hex);
+    return { loopback, port };
+}
+
+/** The uid /proc/net/tcp gives the CLIENT end of a loopback connection to `serverPort` from `peerPort`, or null. */
+export function uidOfConnection(text, { serverPort, peerPort }) {
+    for (const line of String(text || '').split('\n')) {
+        const f = line.trim().split(/\s+/);
+        if (f.length < 8 || !/^\d+:$/.test(f[0])) continue;
+        const local = procAddress(f[1]);
+        const remote = procAddress(f[2]);
+        if (!local || !remote || local.port !== peerPort || remote.port !== serverPort) continue;
+        if (!local.loopback || !remote.loopback) continue;
+        const uid = Number(f[7]);
+        return Number.isInteger(uid) && uid >= 0 ? uid : null;
+    }
+    return null;
+}
+
+const DAEMON_PIDS_FRESH_MS = 10 * 1000;
+let daemonPidsCache = { pids: null, at: 0, pending: null };
+/** The Tailscale service's process ids on Windows (see DAEMON_PIDS_SCRIPT), or null; read at most every ten seconds. */
+async function tailscaleDaemonPids() {
+    if (daemonPidsCache.pids && Date.now() - daemonPidsCache.at < DAEMON_PIDS_FRESH_MS) return daemonPidsCache.pids;
+    if (!daemonPidsCache.pending) {
+        daemonPidsCache.pending = runCli(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-Command', DAEMON_PIDS_SCRIPT], 10_000)
+            .then(stdoutOf)
+            .then((out) => {
+                const pids = new Set(String(out || '').split(/\r?\n/).map(s => Number(s.trim())).filter(n => Number.isInteger(n) && n > 0));
+                daemonPidsCache = { pids: pids.size ? pids : null, at: Date.now(), pending: null };
+                return daemonPidsCache.pids;
+            }, () => { daemonPidsCache = { pids: null, at: 0, pending: null }; return null; });
+    }
+    return daemonPidsCache.pending;
+}
+
+/**
+ * Whether the Tailscale daemon holds the client end of this loopback
+ * connection: true, false, or null when it cannot be told.
+ */
+async function connectionOwnerIsTailscale({ localPort, remotePort, remoteAddress }) {
+    const ends = { serverPort: localPort, peerPort: remotePort };
+    if (process.platform === 'win32') {
+        const v6 = remoteAddress.includes(':') && !remoteAddress.startsWith('::ffff:');
+        const pid = pidOfConnection(stdoutOf(await runCli(NETSTAT_EXE, ['-ano', '-p', v6 ? 'TCPv6' : 'TCP'], 10_000)), ends);
+        if (pid == null) return null;
+        const daemon = await tailscaleDaemonPids();
+        return daemon ? daemon.has(pid) : null;
+    }
+    if (process.platform === 'linux') {
+        const file = remoteAddress.includes(':') && !remoteAddress.startsWith('::ffff:') ? '/proc/net/tcp6' : '/proc/net/tcp';
+        const text = await readFile(file, 'utf8').catch(() => null);
+        const uid = text == null ? null : uidOfConnection(text, ends);
+        return uid == null ? null : uid === 0;
+    }
+    return null;
+}
+let connectionOwner = connectionOwnerIsTailscale;
+
+/** For the gates: stand in for the lookup (`fn({ localPort, remotePort, remoteAddress })` → true, false or null). */
+export function setConnectionOwnerForTest(fn) {
+    connectionOwner = fn || connectionOwnerIsTailscale;
+}
+
+const connectionVerdicts = new WeakMap(); // socket -> Promise<boolean>
+/**
+ * Did the Tailscale daemon open this loopback connection? Asked once per
+ * connection; an answer that could not be read is refused and asked again on
+ * the connection's next request.
+ */
+export function openedByTailscale(socket) {
+    if (!socket || !isLoopback(String(socket.remoteAddress || ''))) return Promise.resolve(false);
+    const known = connectionVerdicts.get(socket);
+    if (known) return known;
+    const asked = Promise.resolve()
+        .then(() => connectionOwner({ localPort: socket.localPort, remotePort: socket.remotePort, remoteAddress: String(socket.remoteAddress) }))
+        .then((v) => v, () => null)
+        .then((v) => {
+            if (v === null || v === undefined) connectionVerdicts.delete(socket);
+            return v === true;
+        });
+    connectionVerdicts.set(socket, asked);
+    return asked;
 }
 
 // --- where a phone can reach this app ----------------------------------------
