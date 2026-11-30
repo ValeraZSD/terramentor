@@ -269,6 +269,32 @@ console.log('\n--- someone else wrote while the model answered: nothing is overw
     check('a failed look does not overwrite a newer green either', failedLate.statuses.length === 0, JSON.stringify(failedLate.statuses));
 }
 
+console.log('\n--- a green look whose status write was lost is applied again, without a call ---');
+{
+    const green = await run();
+    const looked = { id: 610, user: BOT, body: green.posted[0].body, commit_id: HEAD, submitted_at: '2026-11-30T10:06:00Z', html_url: 'https://example.test/review/610' };
+    const again = await run({ reviews: [review(), looked] });
+    check('the status goes green from the posted look, no model call', again.modelCalls.length === 0 && again.statuses.length === 1
+        && again.statuses[0].state === 'success' && /second look: 2 findings withdrawn/.test(again.statuses[0].description)
+        && again.statuses[0].target_url === 'https://example.test/review/610', JSON.stringify(again.statuses));
+    check('and nothing new is posted', again.posted.length === 0);
+}
+
+console.log('\n--- a review the second look cannot take is said on the status ---');
+{
+    const other = await run({ reviews: [review({ body: failedReviewBody().replace(`rules=${RULES_HASH}`, 'rules=000000000000') })] });
+    check('a review under other rules or by another model: no call, the status says re-run the review', other.modelCalls.length === 0 && other.posted.length === 0
+        && other.statuses.length === 1 && other.statuses[0].state === 'failure' && /no second look: .*re-run the review/.test(other.statuses[0].description),
+        JSON.stringify(other.statuses));
+    const said = { ...FAILED, id: 21, description: other.statuses[0].description };
+    check('the same refusal is not written twice', (await run({ statuses: [said, FAILED], reviews: [review({ body: failedReviewBody().replace(`rules=${RULES_HASH}`, 'rules=000000000000') })] })).statuses.length === 0);
+}
+{
+    const wide = await run({ comments: [reply({ body: `ai-review of ${HEAD.slice(0, 7)}: see server/x.js:1-100000.` })] });
+    const content = wide.modelCalls[0]?.body.messages[0].content || '';
+    check('a reply citing a huge range does not push the finding\'s own lines out', /^800\| useQuick\(quick\);$/m.test(content) && !/^899\| /m.test(content));
+}
+
 console.log('\n--- what counts as a reply ---');
 {
     check('a reply naming the full head counts', (await run({ comments: [reply({ body: `ai-review of ${HEAD}: fine.` })] })).modelCalls.length === 1);
@@ -300,7 +326,6 @@ console.log('\n--- what is never looked at again ---');
     check('a review a person posted: no call', noCall(await run({ reviews: [review({ user: { login: 'owner', type: 'User' } })] })));
     const busy = Array.from({ length: 120 }, (_, i) => ({ id: 1 + i, user: { login: 'someone', type: 'User' }, body: 'lgtm', commit_id: HEAD, submitted_at: REVIEWED_AT }));
     check('the review on the second page of reviews is found', (await run({ reviews: [...busy, review()] })).modelCalls.length === 1);
-    check('a review written under other rules (main changed them since): no call', noCall(await run({ reviews: [review({ body: failedReviewBody().replace(`rules=${RULES_HASH}`, 'rules=000000000000') })] })));
     const summary = failedReviewBody().replace('Two defects.', '- **major** `a.js:1` a summary that looks like a finding');
     check('a summary line shaped like a finding is not read as one', parseReviewDefects(summary).ok && parseReviewDefects(summary).defects.length === 2,
         JSON.stringify(parseReviewDefects(summary)));

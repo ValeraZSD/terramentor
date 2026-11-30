@@ -713,6 +713,8 @@ console.log('the workflows keep their trust claims');
     // A comment that is no reply gets a group of its own, so it can never push a waiting reply's run out.
     const group = second.match(/group: ai-review-second-look-\$\{\{ github\.event\.issue\.number \}\}-\$\{\{ \((.*)\) && 'reply' \|\| github\.event\.comment\.id \}\}/);
     check('only replies share a concurrency group; any other comment has its own', group && JSON.stringify(clauses(group[1])) === JSON.stringify(REPLY_CLAUSES), group?.[1]);
+    // A look cancelled mid-call is paid for and leaves no status, so it would not count against the cap.
+    check('a running second look is never cancelled by the next reply', /^concurrency:\n {2}group: .*\n {2}cancel-in-progress: false$/m.test(second));
     check('the robot ignores a wake from a run whose job was skipped (a comment that was no reply)',
         /^ {4}if: github\.event_name != 'workflow_run' \|\| github\.event\.workflow_run\.conclusion != 'skipped'$/m.test(robot));
     check('the second look reads the head only as fetched git objects', /git fetch --no-tags --quiet origin "\+refs\/pull\/\$PR_NUMBER\/head:/.test(second)
