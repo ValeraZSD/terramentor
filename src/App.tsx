@@ -8,6 +8,7 @@ import { useRouterStoreSync } from './hooks/useRouterStoreSync';
 import { useShownLocation } from './hooks/useShownLocation';
 import AuthGate from './components/AuthGate';
 import Layout from './components/Layout';
+import PasswordAgainDialog from './components/PasswordAgainDialog';
 import { ErrorBoundary, workspaceFallback } from './components/ErrorBoundary';
 import RouteChunk, { preloadRouteChunk } from './components/RouteChunk';
 import FeedView from './components/feed/FeedView';
@@ -157,7 +158,8 @@ export default function App() {
     // A new library is set up before the app is shown; until the settings say
     // which it is, nothing is drawn rather than the wrong one (store `welcome`).
     if (welcome === 'unknown') return null;
-    if (welcome === 'needed' && !welcomeWaits) return <RouteChunk name={k("Welcome")} load={importWelcome} />;
+    // The welcome connects a model too, so the password dialog rides along.
+    if (welcome === 'needed' && !welcomeWaits) return <><RouteChunk name={k("Welcome")} load={importWelcome} /><PasswordAgainDialog /></>;
 
     const workspace = (
         <RouteChunk name={k("Workspace")} load={importWorkspace} fallback={workspaceFallback} />
@@ -166,6 +168,7 @@ export default function App() {
     return (
         <ErrorBoundary componentName={k("Application")}>
             <UpdatePrompt />
+            <PasswordAgainDialog />
             <Layout>
                 <Suspense fallback={<RouteFallback />}>
                     <Routes location={shown}>

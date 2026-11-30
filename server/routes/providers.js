@@ -144,6 +144,13 @@ app.delete('/api/ai/key', (req, res) => {
 // costing the learner the attempt they actually started.
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const OPENROUTER_CONNECT_TTL_MS = 10 * 60 * 1000;
+// The approval form on openrouter.ai starts with this credit limit, in US
+// dollars, and this label on the key it makes. The learner sees both there and
+// may change or clear the limit before approving; the app enforces nothing
+// itself. A leaked key then costs at most its limit. Without `limit` the form's
+// default is no limit at all.
+const OPENROUTER_KEY_LIMIT_USD = '10';
+const OPENROUTER_KEY_LABEL = 'Terramentor';
 let openRouterPending = null;   // { verifier, state, at }
 
 /** Do two strings match, in time that does not depend on where they differ? */
@@ -170,6 +177,8 @@ app.post('/api/ai/openrouter/start', (req, res) => {
     url.searchParams.set('code_challenge', createHash('sha256').update(verifier).digest('base64url'));
     url.searchParams.set('code_challenge_method', 'S256');
     url.searchParams.set('state', state);
+    url.searchParams.set('limit', OPENROUTER_KEY_LIMIT_USD);
+    url.searchParams.set('key_label', OPENROUTER_KEY_LABEL);
     res.json({ url: url.toString() });
 });
 

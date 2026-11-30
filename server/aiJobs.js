@@ -26,7 +26,7 @@
  * cloud keys through a job's route.
  */
 import db, { NOW_ISO } from './database.js';
-import { aiEnvOverride, getAISettings, NO_BALANCE_RE, noModelError, nothingConnected, REASONING_EFFORTS } from './ai.js';
+import { aiEnvOverride, getAISettings, NO_BALANCE_RE, noModelError, nothingConnected, REASONING_EFFORTS, SPEND_LIMIT_RE } from './ai.js';
 import { reconcile, settingsForConnection } from './aiConnections.js';
 import { KeyedError, statusError } from './clientError.js';
 import { extension } from './extension.js';
@@ -166,9 +166,13 @@ export function noteFallback(job, index, err, model = '', chainSet = null) {
         const status = Number(err?.httpStatus ?? err?.status_code);
         const http = Number.isInteger(status) && status >= 100 && status <= 599 ? status : null;
         const code = [err?.code, err?.cause?.code].find(c => typeof c === 'string');
-        // A 429 or 402 whose body says the balance is gone is out of credit, not busy.
+        // A spending limit the learner set is spent (any status: a 403, 429 or
+        // 400 by provider); a 429 or 402 whose body says the balance is gone is
+        // out of credit, not busy.
+        const body = String(err?.responseBody ?? '').slice(0, 4000);
         const kind = err?.emptyReply ? 'empty'
-            : (http === 429 || http === 402) && NO_BALANCE_RE.test(String(err?.responseBody ?? '').slice(0, 4000)) ? 'credit'
+            : http && SPEND_LIMIT_RE.test(body) ? 'limit'
+            : (http === 429 || http === 402) && NO_BALANCE_RE.test(body) ? 'credit'
             : http ? 'http'
             : (code && TRANSPORT.test(code)) || err instanceof TypeError ? 'unreachable' : 'error';
         q().note.run(job, index + 1, cleanModel(model), kind, http);
