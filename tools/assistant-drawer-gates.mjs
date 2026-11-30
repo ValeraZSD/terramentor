@@ -403,6 +403,12 @@ section('with no model to answer, every way to send waits instead of failing aft
     check('…and Send is greyed', !!send && send.disabled, send ? 'enabled' : 'no Send button');
     const chips = [...p.w.document.querySelectorAll('button')].filter(b => b.className.includes('rounded-full') && /\S/.test(b.textContent || ''));
     check('…and so is every starter question', chips.length > 0 && chips.every(b => b.disabled), chips.map(b => `${b.textContent}:${b.disabled}`).join(', '));
+    // Two testers read the home page's "to start learning" over a greyed Send
+    // as unrelated to their question: the panel's title names the assistant.
+    const titled = p.text();
+    check('…and the notice over them says the assistant needs a model to answer, not the home page\'s "to start learning"',
+        titled.includes('Connect an AI model so the assistant can answer') && !titled.includes('to start learning') && !!p.button(/^Connect OpenRouter/),
+        titled.slice(-400));
     // A model connected in another tab: coming back asks again, and Send
     // works without waiting for the minute's poll.
     await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });

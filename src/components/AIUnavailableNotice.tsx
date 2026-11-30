@@ -17,14 +17,19 @@ interface Props {
     className?: string;
     /** Runs before the connect buttons open Settings (`ConnectAIActions`). */
     onLeave?: () => void;
+    /** The title when nothing is connected, for a surface whose own action
+     *  waits on the model: the assistant's greyed Send needs a title that
+     *  names the assistant, not the shared "to start learning". */
+    connectHeadline?: string;
 }
 
 // One provider-aware "AI not available" notice, shared by every surface that gates
 // on AI status. The copy comes from describeAIUnavailable(status), so it always
 // matches the *selected* provider (never hardcodes Ollama).
-export default function AIUnavailableNotice({ status, onRetry, variant = 'inline', className = '', onLeave }: Props) {
+export default function AIUnavailableNotice({ status, onRetry, variant = 'inline', className = '', onLeave, connectHeadline }: Props) {
     const { t } = useTranslation();
-    const info = describeAIUnavailable(status);
+    const shared = describeAIUnavailable(status);
+    const info = shared.connect && connectHeadline ? { ...shared, headline: connectHeadline } : shared;
     const connect = info.connect && (
         <div className="mt-2"><ConnectAIActions returnTo={window.location.pathname} onLeave={onLeave} /></div>
     );
