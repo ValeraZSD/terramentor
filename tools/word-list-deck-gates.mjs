@@ -157,6 +157,10 @@ check("Anki's #separator:space splits at the space",
     same(rowsOf('#separator:space\nhuis house'), [['huis', 'house', '']]));
 check('...an indented line or a doubled space is no empty field',
     same(rowsOf('#separator:space\n  huis house\nkat  cat'), [['huis', 'house', ''], ['kat', 'cat', '']]));
+check('...and the spaces inside a quoted field are kept',
+    same(rowsOf('#separator:space\n"ice  cream" ijs'), [['ice  cream', 'ijs', '']]), JSON.stringify(rowsOf('#separator:space\n"ice  cream" ijs')));
+check('one meaning written "house; home" in a comma list does not make it a semicolon list',
+    same(rowsOf('huis,house; home\nkat,cat'), [['huis', 'house; home', ''], ['kat', 'cat', '']]), JSON.stringify(rowsOf('huis,house; home\nkat,cat')));
 check('a one-column list of quoted words reads them without their quotes',
     same(rowsOf('"huis, het"\n"kat, de"'), [['huis, het', '', ''], ['kat, de', '', '']]));
 check("Anki's #separator line is obeyed and # lines are skipped",
