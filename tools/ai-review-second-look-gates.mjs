@@ -300,7 +300,8 @@ console.log('\n--- what counts as a reply ---');
     check('a reply naming the full head counts', (await run({ comments: [reply({ body: `ai-review of ${HEAD}: fine.` })] })).modelCalls.length === 1);
     check('a reply naming another head is not one', noCall(await run({ comments: [reply({ body: `ai-review of ${OLD_HEAD.slice(0, 7)}: fine.` })] })));
     check('a reply naming fewer than 7 characters of the head is not one', noCall(await run({ comments: [reply({ body: `ai-review of ${HEAD.slice(0, 6)}: fine.` })] })));
-    check('a comment older than the review is not one', noCall(await run({ comments: [reply({ created_at: '2026-11-30T09:59:59Z' })] })));
+    check('a review with no submitted time (still pending) takes no reply: no call', noCall(await run({ reviews: [review({ submitted_at: null })] })));
+    check('a comment older than the review is not one',noCall(await run({ comments: [reply({ created_at: '2026-11-30T09:59:59Z' })] })));
     // MEMBER is left out: in an organisation a member may only read, and so cannot push the branch.
     for (const assoc of ['NONE', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'MANNEQUIN', 'MEMBER']) {
         check(`a comment by ${assoc} is not one`, noCall(await run({ comments: [reply({ author_association: assoc })] })));
@@ -361,6 +362,16 @@ console.log('\n--- what is never looked at again ---');
     const afterFailures = await run({ statuses: [...failedLooks, FAILED],
         comments: [reply(), reply({ id: 9005, created_at: '2026-11-30T10:09:00Z', body: `ai-review of ${HEAD.slice(0, 7)}: once more.` })] });
     check(`after ${MAX_SECOND_LOOKS} failed looks on one head: no more calls`, afterFailures.modelCalls.length === 0, `${afterFailures.modelCalls.length} calls`);
+    // Two failed looks, then the review re-run on the same head (pending, then a new failure, a new
+    // review): the full status list keeps every earlier status, so the attempts still count.
+    const rerunReview = { ...review(), id: 502, submitted_at: '2026-11-30T11:00:00Z' };
+    const afterRerun = await run({
+        reviews: [review(), rerunReview],
+        statuses: [{ ...FAILED, id: 51 }, { ...FAILED, id: 50, state: 'pending', description: 'reviewing' }, ...failedLooks, FAILED],
+        comments: [reply({ id: 9006, created_at: '2026-11-30T11:05:00Z' })],
+    });
+    check('a review re-run on the same head after two failed looks does not reset the count', afterRerun.modelCalls.length === 0
+        && /no second look: 2 tried on this head already/.test(afterRerun.statuses[0]?.description || ''), JSON.stringify(afterRerun.statuses));
     const busyStatuses = [...Array.from({ length: 100 }, (_, i) => ({ ...FAILED, id: 40 + i, context: 'other' })), ...failedLooks, FAILED];
     check('failed looks on the second page of statuses count too', (await run({ statuses: busyStatuses })).modelCalls.length === 0);
     check('a second look on an older head does not count against this one', (await run({ reviews: [review(), ...looks.map((l) => ({ ...l, commit_id: OLD_HEAD }))] })).modelCalls.length === 1);
