@@ -21,6 +21,16 @@ import { routeTable } from './routeTable.js';
 const app = routeTable('connections');
 
 const idOf = (req) => Number(req.params.id) || 0;
+
+// The jobs word-list work runs as: writing (`questions`) and its checks (`checks`).
+const WORD_LIST_JOBS = ['questions', 'checks'];
+/** Whether word-list calls can reach this saved connection: a word-list job's
+ *  own list names it, or the job has no list and the backups name it. */
+function wordListUses(id) {
+    const routes = getJobRoutes();
+    const names = (places) => places.some(p => p.connectionId === id);
+    return WORD_LIST_JOBS.some(job => (routes[job]?.length ? names(routes[job]) : names(routes[BACKUPS])));
+}
 // A refusal this module wrote (an unknown kind, no such connection) is a 4xx
 // and keeps its words; anything else is clientError's fixed sentence.
 const fail = (res, err) => {
@@ -103,9 +113,7 @@ app.patch('/api/ai/connections/:id', (req, res) => {
         updateConnection(idOf(req), { model, apiKey, baseUrl, region });
         scheduleSearchWords();
         const list = listConnections();
-        // The active connection, or one a job's own list (or the backups) names.
-        const feedsAJob = Object.values(getJobRoutes()).some(places => places.some(p => p.connectionId === idOf(req)));
-        if (list.activeId === idOf(req) || feedsAJob) scheduleWordListResume();
+        if (list.activeId === idOf(req) || wordListUses(idOf(req))) scheduleWordListResume();
         res.json(list);
     } catch (err) { fail(res, err); }
 });
@@ -156,12 +164,16 @@ app.get('/api/ai/jobs', (req, res) => {
 /* Every job back on the main model and no backups, in one write. */
 app.delete('/api/ai/jobs', (req, res) => {
     clearJobRoutes();
+    // The word-list jobs are back on the main model: words that waited are asked for again.
+    scheduleWordListResume();
     res.json({ routes: getJobRoutes(), fallbacks: getFallbackNotes() });
 });
 
 app.put('/api/ai/jobs/:job', (req, res) => {
     try {
         setJobRoute(req.params.job, req.body?.route);
+        // A word-list job got other models: words that waited are asked for again.
+        if (WORD_LIST_JOBS.includes(req.params.job) || req.params.job === BACKUPS) scheduleWordListResume();
         res.json({ routes: getJobRoutes(), fallbacks: getFallbackNotes() });
     } catch (err) { fail(res, err); }
 });
