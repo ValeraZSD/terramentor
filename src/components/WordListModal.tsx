@@ -57,8 +57,8 @@ export default function WordListModal() {
     // undefined: still asking; null: no server answer (treated as no model).
     const [aiUsable, setAiUsable] = useState<boolean | undefined>(undefined);
     const fileRef = useRef<HTMLInputElement>(null);
-    // Bumped on every reset: a file read that lands after the
-    // dialog closed must not fill the next one.
+    // Bumped on every reset and every file read: a read that lands after the
+    // dialog closed, or after another file was chosen, fills nothing.
     const session = useRef(0);
     const languages = useLanguages(open);
 
@@ -69,7 +69,8 @@ export default function WordListModal() {
     };
 
     const readFile = async (file: File) => {
-        const mine = session.current;
+        // Each read its own number: a slow earlier file must not replace a later one.
+        const mine = ++session.current;
         setError(null);
         // A byte bound before reading: a 1 GB file is not read to be refused.
         if (file.size > WORD_LIST_MAX_CHARS * 4) {

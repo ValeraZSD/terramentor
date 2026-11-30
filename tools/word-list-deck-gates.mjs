@@ -49,16 +49,20 @@ const done = () => {
 // writer gets some of them wrong on purpose.
 const TRUTH = {
     fiets: 'bicycle', bank: 'bench', huis: 'house', kat: 'cat', hond: 'dog', boom: 'tree',
-    zzz: 'sleep', vraag: 'question', hotel: 'hotel', lang: 'long',
+    zzz: 'sleep', vraag: 'question', hotel: 'hotel', lang: 'long', duur: 'not cheap',
 };
+// duur: the writer's meaning is a PART of the true one ("cheap" in "not
+// cheap"), the reversal a containment match would let through.
 // zzz: a wrong one, disputed. hotel: a meaning spelled like its word. lang: too
 // long for the cold pass, so never written.
-const WRITES_TRANSLATION = { zzz: 'banana', vraag: 'question', hotel: 'hotel', lang: 'a word that is said about a long thing' };
+const WRITES_TRANSLATION = { zzz: 'banana', vraag: 'question', hotel: 'hotel', lang: 'a word that is said about a long thing', duur: 'cheap' };
 // The word a check prompt asks about, in each of the shapes the module sends.
 const askedWord = (text) => /form of "([^"]+)"/.exec(text)?.[1] ?? /^the word "([^"]+)"$/.exec(text)?.[1] ?? text.replace(/ \(.*\)$/, '').trim();
 let checkerDown = false;
 // Only the pass that shows no pool fails: the pool pass alone still answers.
 let freePassDown = false;
+// When set: the words the pass with no pool answers; it says nothing about the rest.
+let freePassOnly = null;
 // Called on every writing call (a test deletes a deck mid-run with it).
 let onWrite = null;
 const prompts = { write: [], check: [], arbiter: [] };
@@ -91,6 +95,7 @@ const stub = createServer((req, res) => {
             for (const m of user.matchAll(/^(\d+)\. (.+)$/gm)) {
                 const text = m[2];
                 const word = askedWord(text);
+                if (freePassOnly && !/POOL/.test(user) && !freePassOnly.has(word)) continue;
                 // A sentence about money uses "bank" as the institution.
                 const answer = /geld op de \*\*bank\*\*/.test(text) ? 'financial institution' : (TRUTH[word] ?? 'thing');
                 answers.push({ n: Number(m[1]), answer });
@@ -143,6 +148,14 @@ check('semicolon: a comma in the translation stays', same(rowsOf('huis;house, ho
 check('comma: only the first comma splits', same(rowsOf('huis,house, home\nkat,cat'), [['huis', 'house, home', ''], ['kat', 'cat', '']]));
 check('CSV quotes and a doubled quote', same(rowsOf('"huis, het",house\n"zeggen","to say ""hi"""'), [['huis, het', 'house', ''], ['zeggen', 'to say "hi"', '']]));
 check('one word per line, blank lines skipped, CRLF and a BOM', same(rowsOf('\uFEFFhuis\r\n\r\n  kat  \r\n'), [['huis', '', ''], ['kat', '', '']]));
+check('a separator inside a quoted field does not decide the list\'s separator',
+    same(rowsOf('"huis","house; home"\n"kat","cat"'), [['huis', 'house; home', ''], ['kat', 'cat', '']]));
+check("Anki's #separator:space splits at the space",
+    same(rowsOf('#separator:space\nhuis house'), [['huis', 'house', '']]));
+check('...an indented line or a doubled space is no empty field',
+    same(rowsOf('#separator:space\n  huis house\nkat  cat'), [['huis', 'house', ''], ['kat', 'cat', '']]));
+check('a one-column list of quoted words reads them without their quotes',
+    same(rowsOf('"huis, het"\n"kat, de"'), [['huis, het', '', ''], ['kat, de', '', '']]));
 check("Anki's #separator line is obeyed and # lines are skipped",
     same(rowsOf('#separator:semicolon\n#html:false\nhuis;house,home'), [['huis', 'house,home', '']]));
 check("Anki's tags column is not read as an example sentence",
@@ -240,8 +253,8 @@ const r2 = await deck.runWordListWork(closed.projectId);
 const closedCards = db.prepare('SELECT f.front, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').all(closed.projectId);
 check('with no check to be had, no sentence is written (fails closed)', closedCards.every(c => c.extra === null), JSON.stringify(closedCards));
 check('...and no unchecked translation makes a card', !closedCards.some(c => c.front === 'vraag'));
-check("...the two sentences are given up and counted, and the learner's word waits for the next run",
-    r2.unchecked === 2 && r2.waiting === 1 && deck.pendingCount(closed.projectId) === 1, JSON.stringify(r2));
+check("...the two sentences are counted and wait with the learner's word for the next run or a Continue",
+    r2.unchecked === 2 && r2.waiting === 3 && deck.pendingCount(closed.projectId) === 3, JSON.stringify(r2));
 checkerDown = false;
 
 // One pass of the two failing is not a check: nothing it alone passed is written.
@@ -250,8 +263,42 @@ const half = deck.createWordListDeck({ name: 'Half a check', text: 'huis;house\n
 const r3 = await deck.runWordListWork(half.projectId);
 const halfCards = db.prepare('SELECT f.front, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').all(half.projectId);
 check('with one of the two check passes down, no sentence and no written meaning goes in',
-    halfCards.length === 1 && halfCards[0].extra === null && r3.waiting === 1, JSON.stringify({ halfCards, r3 }));
+    halfCards.length === 1 && halfCards[0].extra === null && r3.waiting === 2, JSON.stringify({ halfCards, r3 }));
 freePassDown = false;
+
+// Both passes ran, but each answered a different word: no word had its two verdicts.
+freePassOnly = new Set(['hond']);
+const split = deck.createWordListDeck({ name: 'Split check', text: 'kat\nhond', examples: false });
+await deck.runWordListWork(split.projectId);
+const splitCards = db.prepare('SELECT f.front FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').pluck().all(split.projectId);
+check('a meaning only one of the two passes answered is not written', !splitCards.includes('kat') && splitCards.includes('hond'), JSON.stringify(splitCards));
+freePassOnly = null;
+
+// The checker's "not cheap" contains the writer's "cheap": a reversal, sent to
+// the second look, which keeps it out.
+const reversal = deck.createWordListDeck({ name: 'Reversal', text: 'duur', examples: false });
+await deck.runWordListWork(reversal.projectId);
+const revCards = db.prepare('SELECT f.back FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').pluck().all(reversal.projectId);
+check('a meaning the check answers the opposite of is not written', !revCards.includes('cheap'), JSON.stringify(revCards));
+
+// The same word twice, once with its meaning and once with only a sentence:
+// the sentence reaches the one card.
+const dupSentence = deck.createWordListDeck({ name: 'Sentence twin', text: 'kat;cat\nkat;;De kat slaapt.', examples: false });
+await deck.runWordListWork(dupSentence.projectId);
+const twinCards = db.prepare('SELECT f.front, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').all(dupSentence.projectId);
+check("a duplicate row's own sentence goes on the card that had none",
+    twinCards.length === 1 && twinCards[0].extra === 'De kat slaapt.', JSON.stringify(twinCards));
+
+// The learner edits a card's meaning before its sentence is written: the
+// sentence, checked against the old meaning, is not put beside the new one.
+const edited = deck.createWordListDeck({ name: 'Edited back', text: 'huis;house' });
+db.prepare("UPDATE flashcards SET back = 'home' WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)").run(edited.projectId);
+await deck.runWordListWork(edited.projectId);
+const editedCard = db.prepare('SELECT f.back, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').get(edited.projectId);
+check('a sentence for a meaning the learner changed meanwhile is not written', editedCard.back === 'home' && editedCard.extra === null, JSON.stringify(editedCard));
+
+check('a sentence in a script with no spaces between words is usable', !!deck.usableExample('毎朝**猫**に餌をやる。'));
+check('...a bare bolded word still is not', deck.usableExample('**猫**') === null && deck.usableExample('**kat** slaapt') === null);
 
 // The cards and the row of work left are one write: a failed row write
 // leaves no card, so the next run cannot write one twice.

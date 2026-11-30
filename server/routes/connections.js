@@ -79,7 +79,10 @@ app.post('/api/ai/connections', wrap(async (req, res) => {
     let id;
     try { id = addConnection({ kind, baseUrl, region, apiKey, model }); } catch (err) { return fail(res, err); }
     if (use || listConnections().activeId === null) useConnection(id);
-    scheduleSearchWords(); scheduleWordListResume();
+    scheduleSearchWords();
+    // Word-list work resumes only when the model it would use changed: a saved
+    // connection left unselected changes nothing for words that wait.
+    if (listConnections().activeId === id) scheduleWordListResume();
     res.json({ id, test: result, ...listConnections() });
 }));
 
@@ -96,7 +99,15 @@ app.patch('/api/ai/connections/:id', (req, res) => {
     for (const v of [model, apiKey, baseUrl, region]) {
         if (v !== undefined && typeof v !== 'string') return res.status(400).json(apiError('Fields must be strings'));
     }
-    try { updateConnection(idOf(req), { model, apiKey, baseUrl, region }); scheduleSearchWords(); scheduleWordListResume(); res.json(listConnections()); } catch (err) { fail(res, err); }
+    try {
+        updateConnection(idOf(req), { model, apiKey, baseUrl, region });
+        scheduleSearchWords();
+        const list = listConnections();
+        // The active connection, or one a job's own list (or the backups) names.
+        const feedsAJob = Object.values(getJobRoutes()).some(places => places.some(p => p.connectionId === idOf(req)));
+        if (list.activeId === idOf(req) || feedsAJob) scheduleWordListResume();
+        res.json(list);
+    } catch (err) { fail(res, err); }
 });
 
 app.delete('/api/ai/connections/:id', wrap(async (req, res) => {

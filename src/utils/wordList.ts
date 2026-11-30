@@ -34,7 +34,7 @@ export const EXAMPLE_FIELD_MAX = 500;
 /** How many problems the reader lists one by one; the rest are counted. */
 export const WORD_LIST_MAX_PROBLEMS = 200;
 
-export type WordListSeparator = 'tab' | 'semicolon' | 'comma' | 'pipe' | 'none';
+export type WordListSeparator = 'tab' | 'semicolon' | 'comma' | 'pipe' | 'space' | 'none';
 
 export interface WordRow {
     /** 1-based line in the text, for the preview. */
@@ -69,7 +69,7 @@ export interface ParsedWordList {
 }
 
 const SEPARATOR_CHAR: Record<Exclude<WordListSeparator, 'none'>, string> = {
-    tab: '\t', semicolon: ';', comma: ',', pipe: '|',
+    tab: '\t', semicolon: ';', comma: ',', pipe: '|', space: ' ',
 };
 
 /** Column names a spreadsheet puts in its first row. Only a first row whose
@@ -139,12 +139,12 @@ function metaColumns(lines: string[]): Set<number> {
 function chooseSeparator(lines: string[]): WordListSeparator {
     for (const line of lines) {
         const m = DIRECTIVE.exec(line.trim());
-        if (m) {
-            const name = m[1].toLowerCase();
-            return name === 'space' ? 'none' : (name as WordListSeparator);
-        }
+        // Named by the file itself (Anki's export header), space included.
+        if (m) return m[1].toLowerCase() as WordListSeparator;
     }
-    const data = lines.filter(l => l.trim() && !l.trim().startsWith('#'));
+    // A separator inside a quoted field ("house; home") is part of the field,
+    // so the guess reads each line with its quoted fields taken out.
+    const data = lines.filter(l => l.trim() && !l.trim().startsWith('#')).map(l => l.replace(/"(?:[^"]|"")*"/g, '""'));
     if (data.some(l => l.includes('\t'))) return 'tab';
     if (data.some(l => l.includes(';'))) return 'semicolon';
     if (data.some(l => l.includes(','))) return 'comma';
@@ -188,7 +188,10 @@ export function parseWordList(input: string): ParsedWordList {
         firstData = false;
 
         let parts: string[];
-        if (separator === 'none') parts = [trimmed];
+        // A one-column list may still quote its words ("huis, het").
+        if (separator === 'none') parts = [unquote(trimmed)];
+        // Space-separated: the line's own indent and doubled spaces are not empty fields.
+        else if (separator === 'space') parts = splitLine(trimmed.replace(/ {2,}/g, ' '), ' ', skipColumns.size ? Infinity : 3).filter((_, i) => !skipColumns.has(i));
         else if (skipColumns.size) {
             parts = splitLine(raw, SEPARATOR_CHAR[separator], Infinity).filter((_, i) => !skipColumns.has(i));
         } else if (separator === 'comma' && !raw.includes('"')) parts = splitLine(raw, ',', 2);

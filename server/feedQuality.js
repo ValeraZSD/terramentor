@@ -1105,7 +1105,11 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
  * more call that sees both side by side, unlabelled (`feed_drill_arbiter`),
  * and an item is removed only when that look rejects its key.
  *
- * Returns `{ gone: Map<index, reason>, unchecked: string | null, judged: Set<index>, failedPasses: number }`: `unchecked`
+ * `exact`: only the same answer agrees, so a cold answer that merely contains
+ * the key ("not expensive" for "expensive") goes to the second look too. A
+ * word's meaning needs it; a drill's numbers and names do not.
+ *
+ * Returns `{ gone: Map<index, reason>, unchecked: string | null, judged: Set<index>, judgedEveryPass: Set<index>, failedPasses: number }`: `unchecked`
  * says why some items got no verdict from either pass, and an item with no
  * verdict is never in `gone` — a checker that could not answer is not
  * evidence against the item (verifyQuestion's rule).
@@ -1118,10 +1122,11 @@ export function isShortKey(key) {
     return s.length > 0 && s.length <= 32 && s.split(/\s+/).length <= 4;
 }
 
-export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
+export async function checkItemKeys(nodeTitle, set, { signal, exact = false } = {}) {
     const items = set.items;
     const gone = new Map(drillDefects(items).map(d => [d.i, d.reason]));
     const judged = new Set();
+    const judgedIn = []; // per pass: the items that pass gave a verdict on
     const echoed = new Set();
     const contested = new Map(); // index → { theirs, free }: a cold answer that is not the key
     const failures = [];
@@ -1149,16 +1154,19 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
             continue;
         }
         if (!verdicts || verdicts.size === 0) { failures.push('checker returned nothing usable'); continue; }
+        const passJudged = new Set();
+        judgedIn.push(passJudged);
         items.forEach((it, i) => {
             if (!verdicts.has(i)) return;
             const theirs = verdicts.get(i);
-            const agrees = sameOption(theirs, it.answer) || sameAnswer(theirs, it.answer);
+            const agrees = sameOption(theirs, it.answer) || (!exact && sameAnswer(theirs, it.answer));
             const echo = !agrees && (sameOption(theirs, it.prompt) || partners(it.answer).some(p => sameOption(p, theirs)));
             if (echo) { echoed.add(i); return; }
             // A free answer says nothing about a long key, nor about whether
             // the drill's own values are ambiguous: only the pool pass shows them.
             if (free && (!isShortKey(it.answer) || /^ambiguous$/i.test(theirs))) return;
             judged.add(i);
+            passJudged.add(i);
             if (gone.has(i) || agrees || contested.has(i)) return;
             if (/^ambiguous$/i.test(theirs)) gone.set(i, 'more than one value in the set answers it');
             else contested.set(i, { theirs, free });
@@ -1200,10 +1208,12 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
         : arbiterFailed ? arbiterFailed
             : unjudged ? `${unjudged} of ${items.length} items got no verdict` : null;
     // `judged`: the items a pass gave a verdict on. A caller that must fail
-    // closed per item (a word list's example sentences) keeps only items that
-    // are judged and not gone, and only when no pass failed (`failedPasses`):
-    // one pass alone is not the two-pass check.
-    return { gone, unchecked, judged, failedPasses: failures.length };
+    // closed per item (a word list) keeps only items in `judgedEveryPass` and
+    // not gone: one pass's verdict alone is not the two-pass check, even when
+    // both passes ran and each answered a different part of the set.
+    const judgedEveryPass = new Set(judgedIn.length < ITEM_CHECK_PASSES ? []
+        : [...judged].filter(i => judgedIn.every(s => s.has(i))));
+    return { gone, unchecked, judged, judgedEveryPass, failedPasses: failures.length };
 }
 
 /**

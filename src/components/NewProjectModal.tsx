@@ -652,7 +652,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
                                 of every card. A list FILE dropped on the import
                                 zone opens the same dialog. Narrow, it runs to the
                                 fields' right edge, as they and Create do. */}
-                            <Button variant="subtle" wrap block={!wide} icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={() => { onCancel(); openWordList(); }}>
+                            <Button variant="subtle" wrap block={!wide} icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={async () => { if (!(await mayLeave())) return; onCancel(); openWordList(); }}>
                                 {t("Or make flashcards from a word list")}
                             </Button>
                         </div>

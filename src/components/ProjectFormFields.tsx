@@ -119,7 +119,9 @@ export function useLanguages(enabled: boolean): Language[] {
             .catch(() => { });
         return () => { cancelled = true; };
     }, [enabled]);
-    return languages;
+    // A picker mounted before another one filled the cache reads the cache:
+    // its own state would stay empty, offering only Automatic.
+    return languages.length ? languages : (languageCache || languages);
 }
 
 /** A language's name in the interface's own language ("Dutch", "нидерландский"),

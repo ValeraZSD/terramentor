@@ -229,6 +229,12 @@ export function startWordListWork(projectId, { origin = { surface: 'projects' } 
  * task, or null (no model, or nothing waits).
  */
 export function continueWordList(projectId, opts) {
+    // A run already holds this row and writes it back when its batch ends: a
+    // reset now would be overwritten. The page joins that run instead.
+    const running = tasks.findByDedupeKey(`word-list:${projectId}`);
+    // A run being cancelled is not joined: it pauses the row as it ends, and
+    // the page offers Continue again once it has.
+    if (running) return running.abort?.signal.aborted ? null : running;
     const p = readPending(projectId);
     if (!p?.items.length) return null;
     const items = p.items.map(({ runs: _runs, parked: _parked, tries: _tries, ...it }) => it);
@@ -283,9 +289,14 @@ export function usableExample(raw) {
     if (!s || s.length > EXAMPLE_MAX) return null;
     if (!boldSpan(s)) return null;
     const plain = s.replace(/\*\*/g, '');
-    if (plain.split(/\s+/).length < 3) return null;
+    if (wordCount(plain) < 3) return null;
     return { marked: s, plain };
 }
+
+// Words by the language's own rules: Japanese, Chinese or Thai write a
+// sentence with no spaces, and a split on spaces would count it as one word.
+const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
+const wordCount = (s) => [...WORDS.segment(s)].filter(seg => seg.isWordLike).length;
 
 /**
  * A model's translation, or null: one line, and short enough for the check to
@@ -366,16 +377,21 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
     const tPassed = new Set();
     const tLeft = new Set();
     if (tCheck.length) {
-        const { gone, judged, failedPasses } = await checkItemKeys(deckName, {
+        const { gone, judgedEveryPass, failedPasses } = await checkItemKeys(deckName, {
             title: `${deckName}: words and their meaning in ${target}`,
             promptLabel: `What does this word mean in ${target}?`,
             items: tCheck.map(d => ({ prompt: wordOf(d.it), answer: d.translation, distractors: [] })),
-        }, { signal });
-        tCheck.forEach((d, i) => {
-            if (gone.has(i)) tLeft.add(d);
-            else if (judged.has(i) && !failedPasses) tPassed.add(d);
-        });
+        }, { signal, exact: true });
+        // A pass that failed decides nothing, for or against: the word is retried.
+        if (!failedPasses) {
+            tCheck.forEach((d, i) => {
+                if (gone.has(i)) tLeft.add(d);
+                else if (judgedEveryPass.has(i)) tPassed.add(d);
+            });
+        }
     }
+    // Deleted while the model worked: no more calls are made for it.
+    if (!liveProject().get(projectId)) return { projectGone: true };
     const hasTranslation = (d) => !!d.it.translation || tPassed.has(d);
 
     // 2. Example sentences: what the bold word means THERE.
@@ -384,20 +400,34 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
     const eLeft = new Set(drafts.filter(d => d.example && hasTranslation(d) && !isShortKey(d.translation)));
     const eCheck = drafts.filter(d => d.example && hasTranslation(d) && !eLeft.has(d));
     const ePassed = new Set();
+    // Sentences the check could not judge (a pass failed, or no verdict):
+    // they wait for a later run instead of being given up.
+    const eUnjudged = new Set(eCheck);
     if (eCheck.length) {
-        const { gone, judged, failedPasses } = await checkItemKeys(deckName, {
+        const { gone, judgedEveryPass, failedPasses } = await checkItemKeys(deckName, {
             title: `${deckName}: example sentences`,
             promptLabel: `What does the word in bold mean in this sentence, in ${target}?`,
             items: eCheck.map(d => ({
                 prompt: `${d.example.marked} (the word in bold is a form of "${d.it.word}")`,
                 answer: d.translation, distractors: [],
             })),
-        }, { signal });
-        eCheck.forEach((d, i) => {
-            if (gone.has(i)) eLeft.add(d);
-            else if (judged.has(i) && !failedPasses) ePassed.add(d);
-        });
+        }, { signal, exact: true });
+        // As above: with a pass failed, a sentence is neither written nor
+        // left out, but asked for again once the check can be had.
+        if (!failedPasses) {
+            eCheck.forEach((d, i) => {
+                if (gone.has(i)) eLeft.add(d);
+                else if (judgedEveryPass.has(i)) ePassed.add(d);
+                else return;
+                eUnjudged.delete(d);
+            });
+        }
     }
+    // A card's sentence still owed, marked when the check (not the sentence) failed.
+    const owed = (d, it) => {
+        const { checkDown: _down, ...rest } = it;
+        return eUnjudged.has(d) ? { ...rest, checkDown: true } : rest;
+    };
 
     // 3. Write. Per item, what passed is written; what was disputed is left
     // out and counted; what came back unusable or got no verdict is retried
@@ -405,20 +435,24 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
     const counts = { cards: 0, examples: 0, translationsLeftOut: 0, examplesLeftOut: eLeft.size, duplicates: 0, retry: [], disputed: [] };
     if (!liveProject().get(projectId)) return { projectGone: true };
     const insert = stmt('insert', 'INSERT INTO flashcards (node_id, front, back, extra, generated_by) VALUES (?, ?, ?, ?, ?)');
-    const update = stmt('update', 'UPDATE flashcards SET extra = ?, generated_by = ? WHERE id = ? AND extra IS NULL');
+    // Only while the card still says the meaning the sentence was checked
+    // against: a back the learner edited meanwhile drops the sentence (asking
+    // again would check it against the old meaning held in the pending row).
+    const update = stmt('update', 'UPDATE flashcards SET extra = ?, generated_by = ? WHERE id = ? AND extra IS NULL AND back = ?');
     const liveNode = stmt('liveNode', 'SELECT 1 FROM live_nodes nodes WHERE id = ?');
     // The same word and meaning already a card of this deck (the list held
     // the word twice, once with a meaning): not written again.
-    const sameCard = stmt('sameCard', `SELECT 1 FROM live_flashcards f JOIN live_nodes nodes ON nodes.id = f.node_id
+    const sameCard = stmt('sameCard', `SELECT f.id, f.extra FROM live_flashcards f JOIN live_nodes nodes ON nodes.id = f.node_id
         WHERE nodes.project_id = ? AND f.front = ? AND lower(f.back) = lower(?) LIMIT 1`);
+    const addExtra = stmt('addExtra', 'UPDATE flashcards SET extra = ? WHERE id = ? AND extra IS NULL');
     db.transaction(() => {
         for (const d of drafts) {
             const exampleOk = ePassed.has(d);
             // A sentence still owed: wanted, not written, not disputed.
             const exampleOwed = d.wantsExample && !exampleOk && !eLeft.has(d);
             if (d.it.cardId) {
-                if (exampleOk && update.run(d.example.plain, stampWith(['extra']), d.it.cardId).changes) counts.examples++;
-                else if (exampleOwed) counts.retry.push(d.it);
+                if (exampleOk && update.run(d.example.plain, stampWith(['extra']), d.it.cardId, d.translation).changes) counts.examples++;
+                else if (exampleOwed) counts.retry.push(owed(d, d.it));
                 continue;
             }
             // The learner's word stays: a later run asks for its meaning again.
@@ -426,7 +460,13 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
             if (!tPassed.has(d)) { counts.retry.push(d.it); continue; }
             // Its topic was deleted: the learner removed those words with it.
             if (!liveNode.get(d.it.nodeId)) continue;
-            if (sameCard.get(projectId, d.it.word, d.translation)) { counts.duplicates++; continue; }
+            const twin = sameCard.get(projectId, d.it.word, d.translation);
+            if (twin) {
+                // The list's own sentence still reaches the card that has none.
+                if (d.it.example && twin.extra == null) addExtra.run(d.it.example, twin.id);
+                counts.duplicates++;
+                continue;
+            }
             const extra = exampleOk ? d.example.plain : (d.it.example || null);
             const cardId = Number(insert.run(d.it.nodeId, d.it.word, d.translation, extra,
                 stampWith(exampleOk ? ['back', 'extra'] : ['back'])).lastInsertRowid);
@@ -434,7 +474,7 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
             if (exampleOk) counts.examples++;
             // The card is in; its sentence is asked for again on the next round.
             else if (exampleOwed) {
-                counts.retry.push({ cardId, nodeId: d.it.nodeId, word: d.it.word, translation: d.translation, tries: d.it.tries });
+                counts.retry.push(owed(d, { cardId, nodeId: d.it.nodeId, word: d.it.word, translation: d.translation, tries: d.it.tries }));
             }
         }
         settle?.(counts);
@@ -444,7 +484,7 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
 
 /** A word with no checked meaning, kept for the next run (parked after MAX_RUNS). */
 function keepForNextRun(it) {
-    const { tries: _tries, ...rest } = it;
+    const { tries: _tries, checkDown: _down, ...rest } = it;
     const runs = (it.runs ?? 0) + 1;
     return runs >= MAX_RUNS ? { ...rest, runs, parked: true } : { ...rest, runs };
 }
@@ -452,9 +492,9 @@ function keepForNextRun(it) {
 /**
  * The task body: every pending item, BATCH at a time, in up to MAX_TRIES
  * rounds (an item that came back unusable or unchecked goes into the next
- * round). After the last round an example sentence for an existing card is
- * given up and counted as `unchecked`; a word with no checked meaning is kept
- * for the next run (`waiting`). The pending row is rewritten in each batch's
+ * round). After the last round a word with no checked meaning, and a card
+ * still owed its sentence (also counted as `unchecked`), are kept for the next
+ * run (`waiting`). The pending row is rewritten in each batch's
  * write transaction, so what is written is never asked for twice and a
  * restart resumes where it stopped. A deck deleted meanwhile stops the run.
  */
@@ -482,8 +522,14 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
                     for (const it of counts.retry) {
                         const tries = (it.tries ?? 0) + 1;
                         if (tries < MAX_TRIES) nextLater.push({ ...it, tries });
-                        else if (it.cardId) unchecked++;
-                        else nextKept.push(keepForNextRun(it));
+                        else if (!it.cardId) nextKept.push(keepForNextRun(it));
+                        else {
+                            unchecked++;
+                            // A sentence the check could not judge waits like a word
+                            // (the next run or a Continue asks again); one that came
+                            // back unusable every time is given up.
+                            if (it.checkDown) nextKept.push(keepForNextRun(it));
+                        }
                     }
                     for (const it of counts.disputed) nextKept.push(keepForNextRun(it));
                     let nextQueue = queue.slice(batch.length);
