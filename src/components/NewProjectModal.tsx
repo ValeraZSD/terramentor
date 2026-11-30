@@ -593,24 +593,22 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, release, holdsWo
                             {/* `wrap`: on a phone (and in most languages) the
                                 label takes two lines. Not beside a course a
                                 link brought: that screen has one thing to do. */}
-                            {/* A vocabulary list from a teacher or a book: its
-                                own dialog, with a preview of every card. The
-                                two "Or…" buttons are one column, full width,
-                                so they share both edges with the drop zone. */}
                             {!courseLink && (
-                                <div className="flex flex-col gap-2">
-                                    <Button variant="subtle" wrap block icon={<MessageSquare className="h-4 w-4 shrink-0" />} onClick={() => go('external')}>
-                                        {t("Or make a course with an external chatbot")}
-                                    </Button>
-                                    <Button variant="subtle" wrap block icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={() => { onCancel(); openWordList(); }}>
-                                        {t("Or make flashcards from a word list")}
-                                    </Button>
-                                </div>
+                                <Button variant="subtle" wrap icon={<MessageSquare className="h-4 w-4 shrink-0" />} onClick={() => go('external')}>
+                                    {t("Or make a course with an external chatbot")}
+                                </Button>
                             )}
                         </div>
                     ) : (
                         <div className="space-y-4">
                             {form}
+                            {/* A word list is made here, not only imported: typed,
+                                pasted or opened, in its own dialog with a preview
+                                of every card. A list FILE dropped on the import
+                                zone opens the same dialog. */}
+                            <Button variant="subtle" wrap icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={() => { onCancel(); openWordList(); }}>
+                                {t("Or make flashcards from a word list")}
+                            </Button>
                         </div>
                     )}
                 </div>
