@@ -16,6 +16,8 @@ import { extension } from './extension.js';
 import { compressJson, precompressedStatic } from './httpCompression.js';
 import { slowRequestLog } from './slowLog.js';
 import { errorBody, keyed } from './clientError.js';
+import { freshPasswordWhen } from './reauth.js';
+import { settingSpec } from './settingsSchema.js';
 import { buildId } from './buildId.js';
 import { SANDBOX_FRAME_PATH, sendSandboxFrame } from './sandboxFrame.js';
 import { RUNNER_FRAME_PATH, sendRunnerFrame } from './runnerFrame.js';
@@ -453,6 +455,34 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     app.use('/api/search/keys', (req, res, next) =>
         (/^\/[^/]+\/test$/.test(req.path) ? next() : onTheComputer(req, res, next)));
     app.use('/api/embeddings/settings', onTheComputer);
+    // With a password set, a change to an AI key, or to where the model's
+    // calls and the search terms go, takes the password again within the last
+    // five minutes (server/reauth.js). After onTheComputer, so a device let in
+    // without the password is refused for being one, not asked for a password.
+    // Each family asks for every write but the ones named here, so a route
+    // added later asks until it is let off on purpose.
+    const writes = (req) => req.method !== 'GET' && req.method !== 'HEAD';
+    const DIRECT = /^\/[^/]+\/(test|plan-notice|use)\/?$/i;
+    app.use('/api/ai/key', freshPasswordWhen(writes));
+    app.use('/api/ai/openrouter', freshPasswordWhen(req =>
+        // The return only spends an attempt a confirmed start made, and may
+        // come back after the window has closed.
+        writes(req) && !/^\/finish\/?$/i.test(req.path)));
+    app.use('/api/ai/chatgpt', freshPasswordWhen(writes));
+    app.use('/api/ai/connections', freshPasswordWhen(req => writes(req)
+        // Testing a key or an address saves nothing; using, testing or
+        // reading a saved connection changes no key and no address; nor does
+        // picking another model on one.
+        && !(req.method === 'POST' && req.body?.testOnly)
+        && !(req.method === 'POST' && DIRECT.test(req.path))
+        && !(req.method === 'PATCH' && ['apiKey', 'baseUrl', 'region'].every(f => req.body?.[f] === undefined))));
+    app.use('/api/search/keys', freshPasswordWhen(req => writes(req) && !(req.method === 'POST' && /^\/[^/]+\/test\/?$/i.test(req.path))));
+    app.use('/api/settings', freshPasswordWhen(req => {
+        if (!writes(req)) return false;
+        let key;
+        try { key = decodeURIComponent(req.path.split('/')[1] || ''); } catch { return true; }
+        return settingSpec(key)?.sensitivity === 'network';
+    }));
     if (desktop) app.use(desktop.protectedRouter);
 
     mount(projectsApi.listRoutes);

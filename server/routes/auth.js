@@ -2,13 +2,14 @@
 import {
     MIN_PASSWORD_LENGTH, announceSetupCode, checkSetupCode, clearAuth, clearSessionCookie, clearSetupCode,
     deleteApiKey, endEverySession, endRequestSession, exposedWithoutPassword, extensionAuth, getApiKey, handleLaunch, hasPasswordCredential,
-    isAuthEnabled, isLocalRequest, isRequestAuthenticated, isSecureRequest, issueToken, launchRequired, loginBlocked, passwordThroughThrottle,
+    isAuthEnabled, isLocalRequest, isRequestAuthenticated, isSecureRequest, issueToken, launchRequired, loginBlocked, passwordCredentialOf, passwordThroughThrottle,
     recordLoginFailure, recordLoginSuccess, regenerateApiKey, remoteSetupRequired, renewSessionCookie, setDeviceCookie,
     setPassword, setSessionCookie,
 } from '../auth.js';
 import {
     addDevice, claimPairingOffer, deviceName, removeDevicesExcept, tailscaleLoginOf, tailscaleOwner, tailscaleTrustOn,
 } from '../devices.js';
+import { REAUTH_WINDOW_MS, confirmFor } from '../reauth.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { k, keyed } from '../clientError.js';
@@ -219,6 +220,23 @@ async function currentPasswordRefused(req, res, given, error) {
     if (check.wrong) { res.status(401).json(keyed(error)); return true; }
     return false;
 }
+
+/**
+ * The password again, before a change server/reauth.js keeps behind it: an AI
+ * key, or where the model's calls go. A right answer opens a short window for
+ * this session (or this API key); wrong answers share the login throttle.
+ */
+app.post('/api/auth/confirm', wrap(async (req, res) => {
+    if (extensionRefused(req, res)) return;
+    if (!isAuthEnabled()) return res.status(409).json(keyed('No password is set'));
+    if (!isRequestAuthenticated(req)) return res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
+    // A connected device holds no password credential to open a window for,
+    // and is kept out of these changes anyway (app.js onTheComputer).
+    if (!passwordCredentialOf(req)) return res.status(403).json(keyed('Only on the computer itself, or with the password'));
+    if (await currentPasswordRefused(req, res, req.body && req.body.password, k('Password is incorrect'))) return;
+    confirmFor(req);
+    res.json({ ok: true, windowSeconds: REAUTH_WINDOW_MS / 1000 });
+}));
 
 app.post('/api/auth/change', wrap(async (req, res) => {
     if (!isAuthEnabled()) return res.status(409).json(keyed('No password is set'));

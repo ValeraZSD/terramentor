@@ -432,6 +432,27 @@ export function hasPasswordCredential(req) {
     return !!sessionOf(req);
 }
 
+/**
+ * Which password credential this request carries, as an opaque name for
+ * server/reauth.js: the API key as a bearer (named by a hash of the key, so a
+ * regenerated key is a new credential) or the live session behind the cookie.
+ * Null for everything else: a connected device, this computer with no
+ * password, an extension's own sign-in.
+ */
+export function passwordCredentialOf(req) {
+    if (extensionAuth(req)) return null;
+    const authz = req?.headers?.authorization || '';
+    if (authz.startsWith('Bearer ')) {
+        const apiKey = getApiKey();
+        if (apiKey && timingEqual(authz.slice(7).trim(), apiKey)) {
+            return `key:${crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 32)}`;
+        }
+    }
+    const live = sessionOf(req);
+    const sid = live ? sidOf(live.token) : null;
+    return sid ? `sid:${sid}` : null;
+}
+
 // --- login brute-force throttle (in-memory) ---
 //
 // Every check of the password, a pairing code or the setup code goes through
