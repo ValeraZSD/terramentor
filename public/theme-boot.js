@@ -42,6 +42,7 @@
                 t.theme = wanted;
                 t.themeVars = t.otherVars;
                 t.themeSurface = t.otherSurface;
+                t.pagePattern = t.otherPagePattern;
             }
         }
         if (t.theme) {
@@ -64,6 +65,13 @@
         // first paint too: applied afterwards it re-lays out the whole
         // app in front of the user on every load.
         if (t.uiScale) root.style.fontSize = ((16 * t.uiScale) / 100) + 'px';
+        // The page pattern (Settings → General → Appearance → Background) is
+        // drawn in the page's colour, so it is cached computed, like the
+        // surfaces, and lands with them; `src/utils/pagePattern.ts` makes it.
+        if (t.pagePattern && t.pagePatternId) {
+            root.style.setProperty('--page-pattern', t.pagePattern);
+            root.setAttribute('data-page-pattern', t.pagePatternId);
+        }
         if (t.accentRgb) root.style.setProperty('--accent-rgb', t.accentRgb);
         if (t.accentFgRgb) root.style.setProperty('--accent-fg-rgb', t.accentFgRgb);
         // The phone's status bar / URL bar is painted from this, and it

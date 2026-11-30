@@ -21,6 +21,61 @@ html.dark {
   background-color: rgb(var(--c-slate-900));
 }
 
+/* THE PAGE CANVAS: the colour behind a screen's content, and where a page
+   pattern is drawn (Settings → General → Appearance → Background;
+   src/utils/pagePattern.ts makes the tile and puts it on `--page-pattern`).
+
+   With no pattern it is exactly `bg-slate-100 dark:bg-slate-900`. With one,
+   the tile repeats as the canvas's own background, which stays put while the
+   content scrolls over it, and a veil in the page colour lies over the
+   reading column so text sits on a page that is almost plain: the column is
+   `--lane` either side of the middle (each canvas sets its own), and the veil
+   fades out over 5rem past it, leaving the margins the whole drawing.
+   LANE_VEIL in pagePattern.ts is the 0.95 and 0.8 here, and says why they
+   differ. */
+.page-canvas {
+  background-color: rgb(var(--c-slate-100));
+}
+
+.dark .page-canvas {
+  background-color: rgb(var(--c-slate-900));
+}
+
+html[data-page-pattern] .page-canvas {
+  --page-veil: rgb(var(--c-slate-100) / 0.95);
+  background-image:
+    linear-gradient(90deg,
+      transparent calc(50% - var(--lane, 21rem) - 5rem),
+      var(--page-veil) calc(50% - var(--lane, 21rem)),
+      var(--page-veil) calc(50% + var(--lane, 21rem)),
+      transparent calc(50% + var(--lane, 21rem) + 5rem)),
+    var(--page-pattern);
+  background-size: 100% 100%, 20rem 20rem;
+  background-repeat: no-repeat, repeat;
+  background-position: 0 0, center top;
+}
+
+html.dark[data-page-pattern] .page-canvas {
+  --page-veil: rgb(var(--c-slate-900) / 0.8);
+}
+
+/* More contrast, a forced palette and paper get the plain page. */
+html[data-page-pattern][data-contrast="more"] .page-canvas {
+  background-image: none;
+}
+
+@media (forced-colors: active) {
+  html[data-page-pattern] .page-canvas {
+    background-image: none;
+  }
+}
+
+@media print {
+  html[data-page-pattern] .page-canvas {
+    background-image: none;
+  }
+}
+
 /* THE SCREEN'S COVERED EDGES. `index.html` asks for the whole screen
    (`viewport-fit=cover`, and on iOS a `black-translucent` status bar), so an
    installed app on a notched or island iPhone is drawn under the status bar,

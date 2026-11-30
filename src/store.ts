@@ -26,6 +26,7 @@ import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
+import { type PagePatternId, DEFAULT_PAGE_PATTERN, clampPatternStrength, isPagePatternId, pagePatternImage } from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
@@ -148,6 +149,14 @@ interface ThemeCache {
      *  does not show the default mark for the first few hundred milliseconds of
      *  every load and then swap. */
     iconHref?: string;
+    /** The page pattern (Settings → General → Appearance → Background) as the
+     *  CSS `url()` the boot script puts on `--page-pattern`, for the painted
+     *  mode and, when the theme follows the system, the other one. Null is no
+     *  pattern. The choice itself rides beside it for the store's first state. */
+    pagePattern?: string | null;
+    otherPagePattern?: string | null;
+    pagePatternId?: string;
+    pagePatternStrength?: number;
 }
 
 const readThemeCache = (): ThemeCache => {
@@ -185,6 +194,41 @@ let contrastMore = false;
  *  read, so the app is the untinted app rather than a guess. */
 const initialThemeTint = (): string =>
     parseCssColor(readThemeCache().themeTint) || DEFAULT_THEME_TINT;
+
+/** The page pattern this device painted last, until the settings load says. */
+let pagePatternPref: { id: PagePatternId; strength: number } = (() => {
+    const cache = readThemeCache();
+    return {
+        id: isPagePatternId(cache.pagePatternId) ? cache.pagePatternId : DEFAULT_PAGE_PATTERN,
+        strength: clampPatternStrength(cache.pagePatternStrength),
+    };
+})();
+
+/**
+ * The page pattern onto the document: `--page-pattern` for the canvases that
+ * draw it (`.page-canvas` in index.css) and `data-page-pattern` to switch them
+ * on. Painted in the page's own colour, so it is redrawn with the theme: every
+ * caller of `applyThemeToDom` lands here.
+ */
+const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) => {
+    const root = document.documentElement;
+    const { id, strength } = pagePatternPref;
+    const image = pagePatternImage(id, theme, tint, strength);
+    if (image) {
+        root.style.setProperty('--page-pattern', image);
+        root.setAttribute('data-page-pattern', id);
+    } else {
+        root.style.removeProperty('--page-pattern');
+        root.removeAttribute('data-page-pattern');
+    }
+    const other: Theme = theme === 'dark' ? 'light' : 'dark';
+    patchThemeCache({
+        pagePattern: image,
+        otherPagePattern: choice === 'system' ? pagePatternImage(id, other, tint, strength) : undefined,
+        pagePatternId: id,
+        pagePatternStrength: strength,
+    });
+};
 
 /** Push the global accent onto the document root so non-project screens
  *  (projects grid, settings) pick it up. The workspace overrides these per
@@ -234,6 +278,7 @@ const applyThemeToDom = (theme: Theme, tint: string, choice: ThemeChoice = theme
     });
     applyThemeColorMeta(surface);
     rememberPaintedSurfaces(theme, tint, surface);
+    applyPagePatternToDom(theme, tint, choice);
 };
 
 /**
@@ -554,6 +599,9 @@ interface AppState {
     accentColor: string;
     /** Which cut of the mark, on what colour, how round. See `utils/appIcon.ts`. */
     appIcon: AppIcon;
+    /** The drawing behind a screen's content, and how strongly it is drawn. See `utils/pagePattern.ts`. */
+    pagePattern: PagePatternId;
+    patternStrength: number;
     /** Whole-interface zoom, as a percentage. See `applyUiScale`. */
     uiScale: number;
     /** Interface language preference: 'auto' (follow the browser) or a locale code. */
@@ -900,6 +948,8 @@ interface AppState {
     /** Change one or more of the three icon choices; the rest are kept. */
     setAppIcon: (patch: Partial<AppIcon>) => Promise<void>;
     setUiScale: (scale: number) => Promise<void>;
+    setPagePattern: (id: PagePatternId) => Promise<void>;
+    setPatternStrength: (strength: number) => Promise<void>;
     setUiLanguage: (code: string) => Promise<void>;
     setSidebarWidth: (width: number) => Promise<void>;
     setDetailPanelWidth: (width: number) => Promise<void>;
@@ -1059,6 +1109,8 @@ export const useStore = create<AppState>((set, get) => ({
     themeTint: initialThemeTint(),
     accentColor: DEFAULT_ACCENT_COLOR,
     appIcon: DEFAULT_APP_ICON,
+    pagePattern: pagePatternPref.id,
+    patternStrength: pagePatternPref.strength,
     uiScale: initialUiScale(),
     aiProvider: null,
     aiModel: null,
@@ -1440,6 +1492,30 @@ export const useStore = create<AppState>((set, get) => ({
         await saveSetting(get, 'ui_scale', String(pct), before, pct, paint);
     },
 
+    setPagePattern: async (id) => {
+        const value = isPagePatternId(id) ? id : DEFAULT_PAGE_PATTERN;
+        const before = get().pagePattern;
+        const paint = (next: PagePatternId) => {
+            set({ pagePattern: next });
+            pagePatternPref = { ...pagePatternPref, id: next };
+            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+        };
+        paint(value);
+        await saveSetting(get, 'page_pattern', value, before, value, paint);
+    },
+
+    setPatternStrength: async (strength) => {
+        const value = clampPatternStrength(strength);
+        const before = get().patternStrength;
+        const paint = (next: number) => {
+            set({ patternStrength: next });
+            pagePatternPref = { ...pagePatternPref, strength: next };
+            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+        };
+        paint(value);
+        await saveSetting(get, 'page_pattern_strength', String(value), before, value, paint);
+    },
+
     setSidebarWidth: async (width) => {
         // Cap against the viewport so a narrow laptop can't let the sidebar
         // starve the center pane.
@@ -1594,6 +1670,10 @@ export const useStore = create<AppState>((set, get) => ({
             const atlasSettings = normalizeAtlasSettings(settings[ATLAS_SETTINGS_KEY]);
             const drillTimeScale = normalizeDrillTimeScale(settings.drill_time_scale);
             const uiScale = clampUiScale(settings.ui_scale ?? DEFAULT_UI_SCALE);
+            // Unknown (a pattern a later build added) is no pattern, never a guess.
+            const pagePattern = isPagePatternId(settings.page_pattern) ? settings.page_pattern : DEFAULT_PAGE_PATTERN;
+            const patternStrength = clampPatternStrength(settings.page_pattern_strength);
+            pagePatternPref = { id: pagePattern, strength: patternStrength };
             const uiLanguage = settings.ui_language || 'auto';
             // An unknown or absent value follows the interface language.
             const numberFormat = isNumberStyle(settings.number_format) ? settings.number_format : NUMBER_AUTO;
@@ -1622,7 +1702,7 @@ export const useStore = create<AppState>((set, get) => ({
             writeWelcomeCache(welcome === 'done');
             const keyShortcuts = settings.key_shortcuts !== 'false';
             setSingleKeyShortcuts(keyShortcuts);
-            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, uiScale, keyShortcuts, atlasColorMode, atlasSurface, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
+            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, uiScale, keyShortcuts, atlasColorMode, atlasSurface, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
             if (!codeRunner) void loadedRunner()?.then((m) => m.closeSpareRunner()).catch(() => { /* it did not load */ });
