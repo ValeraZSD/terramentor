@@ -2101,6 +2101,8 @@ export interface AIStatus {
     connected?: boolean;
     /** False when the assistant could not answer: AI off, or no model on the list its turn reads. */
     chatReady?: boolean;
+    /** The same for writing a course (the `courses` job). */
+    coursesReady?: boolean;
     model: string;
     enabled: boolean;
     available: boolean;

@@ -403,6 +403,16 @@ section('with no model to answer, every way to send waits instead of failing aft
     check('…and Send is greyed', !!send && send.disabled, send ? 'enabled' : 'no Send button');
     const chips = [...p.w.document.querySelectorAll('button')].filter(b => b.className.includes('rounded-full') && /\S/.test(b.textContent || ''));
     check('…and so is every starter question', chips.length > 0 && chips.every(b => b.disabled), chips.map(b => `${b.textContent}:${b.disabled}`).join(', '));
+    // A model connected in another tab: coming back asks again, and Send
+    // works without waiting for the minute's poll.
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    const reasked = await p.answer(/\/ai\/status/, json({ provider: 'openai', ollamaUrl: '', baseUrl: 'http://127.0.0.1:9/v1', hasApiKey: false, connected: true, chatReady: true, model: 'm', enabled: true, available: true }));
+    check('coming back to the page asks the status again', reasked, p.requests.map(q => q.url).join(' '));
+    const again = p.button(/^Send$/);
+    check('…and with a model now, Send is live again', !!again && !again.disabled, again ? 'disabled' : 'no Send button');
+    await p.fire(again, 'click');
+    check('…and sends the question that waited', p.requests.some(q => /\/ai\/assistant\/stream$/.test(q.url) && JSON.parse(q.body).message === 'what is a vector?'),
+        p.requests.map(q => q.url).join(' '));
     p.close();
 }
 

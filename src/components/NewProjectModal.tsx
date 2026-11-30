@@ -168,7 +168,9 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
     const [noModel, setNoModel] = useState(false);
     useEffect(() => {
         let live = true;
-        api.getAIStatus().then(s => { if (live) setNoModel(isAINotConnected(s)); }).catch(() => { });
+        // Both: nothing connected (what the notice says) and no model on the
+        // course job's own list either (a job can have one of its own).
+        api.getAIStatus().then(s => { if (live) setNoModel(isAINotConnected(s) && s.coursesReady === false); }).catch(() => { });
         return () => { live = false; };
     }, []);
 

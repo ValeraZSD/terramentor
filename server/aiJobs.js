@@ -255,6 +255,25 @@ function chainOf(job, { model = null } = {}, extended = false) {
     return stamped([first, ...backups], job, false);
 }
 
+/**
+ * Whether a call for `job` would find a model to ask, read without side
+ * effects: the status route asks it on every poll, so it files no connection
+ * (`reconcile`) and runs no extension hook. A panel greys its sends on a false,
+ * so a false is only what the call would refuse as "no model": AI turned off,
+ * or no list of the job's own, no backups and no main model. With an
+ * extension deciding the chain, or a list of the job's own, the call speaks
+ * for itself.
+ */
+export function jobReady(job) {
+    const main = getAISettings();
+    if (!main.enabled) return false;
+    if (typeof extension().modelChain === 'function') return true;
+    if (aiEnvOverride()) return !!main.model;
+    const routes = getJobRoutes();
+    if ((routes[job] || []).length || routes[BACKUPS].length) return true;
+    return !nothingConnected(main) && !!main.model;
+}
+
 /** The settings a job's first choice runs on: what a check made BEFORE the
  *  call (can it see pictures, does it take native tools) must ask about. */
 export function firstChoice(job, { model = null } = {}) {

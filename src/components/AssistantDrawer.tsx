@@ -548,13 +548,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const dragDepth = useRef(0);
     // The last turn that failed to send, shown inline above the composer with a
     // retry. Cleared on the next send, on retry, or when dismissed. `keptIn`
-    // says where the question went — the composer, or the transcript as its own
-    // bubble (a task that settled while unwatched) — and the card says the same.
+    // says where the question went: the composer, or the transcript as its own
+    // bubble (a task that settled while unwatched). The card does not say it;
+    // the learner sees it there.
     // `picked`: the turn was an answer pressed under a question, so Try again
     // sends it the same way and leaves the composer's draft and files alone.
     // `noModel`: the turn was refused because no model is connected (the
-    // server's own flag on the failure, server/tasks.js finalSentence), not
-    // read from the status, which describes the main model only.
+    // server's own flag on the failure, server/tasks.js finalSentence). The
+    // card shows its connect buttons only while the status still says nothing
+    // is connected (`noModelCard`); the flag alone says which failure it was.
     // `files`: the attachments of a question kept in the transcript, which
     // never went back to the composer, so Try again sends them again.
     const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean } | null>(null);
@@ -854,7 +856,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         };
         check();
         const id = window.setInterval(check, 60_000);
-        return () => { alive = false; window.clearInterval(id); };
+        // Back from another tab or window, where a model may just have been
+        // connected: Send must not stay greyed for the rest of the minute.
+        const onVisible = () => { if (document.visibilityState === 'visible') check(); };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => { alive = false; window.clearInterval(id); document.removeEventListener('visibilitychange', onVisible); };
     }, [open, streaming, aiConfigRev]);
 
     // As an overlay, the drawer takes selection away from the whole document so

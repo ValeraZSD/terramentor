@@ -501,6 +501,32 @@ try {
         check('a chat job with a model of its own is ready while the main model is unset',
             routed.chatReady === true && routed.connected === false, JSON.stringify({ chatReady: routed.chatReady, connected: routed.connected }));
         check('…and not while AI is turned off', off.chatReady === false, JSON.stringify({ chatReady: off.chatReady }));
+        check('…and a course run is asked for on its own list: the chat job\'s model does not make it ready',
+            routed.coursesReady === false, JSON.stringify({ coursesReady: routed.coursesReady }));
+        // The status is polled every minute: asking it files no connection
+        // (a chat call does, aiConnections.js reconcile) and changes no row.
+        setRow.run('ai_provider', 'openai');
+        setRow.run('ai_openai_base_url', 'http://127.0.0.1:9/v1');
+        setRow.run('ai_openai_model', 'm');
+        const rowsOf = () => JSON.stringify([db.prepare('SELECT * FROM ai_connections').all(), db.prepare("SELECT key, value FROM settings WHERE key LIKE 'ai_%' ORDER BY key").all()]);
+        const before = rowsOf();
+        const polled = await (await api('/api/ai/status')).json();
+        const unchanged = rowsOf() === before;
+        for (const k of ['ai_provider', 'ai_openai_base_url', 'ai_openai_model']) dropRow.run(k);
+        db.prepare('DELETE FROM ai_connections').run();
+        dropRow.run('ai_active_connection');
+        check('asking the status writes nothing, and a chosen endpoint is ready', unchanged && polled.chatReady === true, JSON.stringify({ unchanged, chatReady: polled.chatReady }));
+        // The welcome's local card: Ollama chosen, no model picked yet. The
+        // call refuses ("No model selected"), so Send must wait for it too.
+        setRow.run('ai_provider', 'ollama');
+        const unpicked = await (await api('/api/ai/status')).json();
+        dropRow.run('ai_provider');
+        check('Ollama chosen with no model picked is not ready either', unpicked.chatReady === false && unpicked.coursesReady === false,
+            JSON.stringify({ chatReady: unpicked.chatReady, coursesReady: unpicked.coursesReady }));
+        check('the status passes no server bookkeeping through', !('chosen' in polled), Object.keys(polled).join(','));
+        const form = readFileSync(new URL('../src/components/NewProjectModal.tsx', import.meta.url), 'utf8');
+        check('New course holds Create with AI only when the course job has no model either',
+            /setNoModel\(isAINotConnected\(s\) && s\.coursesReady === false\)/.test(form));
     }
 
     console.log('\n--- a learner who chose Ollama, with it down ---');
