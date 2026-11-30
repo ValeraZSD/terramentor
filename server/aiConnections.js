@@ -45,7 +45,7 @@ import { statusError } from './clientError.js';
  *  hosted service and only a default for one the learner addresses. */
 export const CONNECTION_KINDS = {
     openrouter: { baseUrl: 'https://openrouter.ai/api/v1', key: 'required', keyUrl: 'https://openrouter.ai/settings/keys' },
-    anthropic: { baseUrl: 'https://api.anthropic.com/v1', key: 'required', format: 'anthropic', keyUrl: 'https://console.anthropic.com/settings/keys' },
+    anthropic: { baseUrl: 'https://api.anthropic.com/v1', key: 'required', format: 'anthropic', keyUrl: 'https://platform.claude.com/settings/keys' },
     openai: { baseUrl: 'https://api.openai.com/v1', key: 'required', keyUrl: 'https://platform.openai.com/api-keys' },
     gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', key: 'required', keyUrl: 'https://aistudio.google.com/apikey' },
     chatgpt: { baseUrl: 'https://api.openai.com/v1', key: 'none', format: 'chatgpt' },

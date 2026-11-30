@@ -471,7 +471,7 @@ section('the key field links where a spending limit is set, only for the provide
     const { AddConnectionDialog } = surfaces;
     const kinds = {
         openrouter: { baseUrl: 'https://openrouter.ai/api/v1', key: 'required', keyUrl: 'https://openrouter.ai/settings/keys' },
-        anthropic: { baseUrl: 'https://api.anthropic.com/v1', key: 'required', format: 'anthropic', keyUrl: 'https://console.anthropic.com/settings/keys' },
+        anthropic: { baseUrl: 'https://api.anthropic.com/v1', key: 'required', format: 'anthropic', keyUrl: 'https://platform.claude.com/settings/keys' },
         openai: { baseUrl: 'https://api.openai.com/v1', key: 'required', keyUrl: 'https://platform.openai.com/api-keys' },
         ollama: { baseUrl: 'http://127.0.0.1:11434', key: 'none', editable: true },
         custom: { baseUrl: 'http://127.0.0.1:1234/v1', key: 'optional', editable: true },

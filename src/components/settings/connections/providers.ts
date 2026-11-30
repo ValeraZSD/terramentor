@@ -49,7 +49,7 @@ export interface ProviderInfo {
 export const PROVIDERS: ProviderInfo[] = [
     { kind: 'openrouter', group: 'signin', name: 'OpenRouter', mono: 'OR', blurb: k("Models from every major lab with one account, paid as you use them."), keyPlaceholder: 'sk-or-…', keyWhere: 'openrouter.ai', limitUrl: 'https://openrouter.ai/settings/keys' },
     { kind: 'chatgpt', group: 'signin', name: 'ChatGPT', mono: 'C', blurb: k("Sign in and use your own ChatGPT Plus or Pro plan. No key."), },
-    { kind: 'anthropic', group: 'key', name: 'Anthropic', family: 'Claude', mono: 'A', blurb: k("Claude, with your own Anthropic API key and its credit."), keyPlaceholder: 'sk-ant-…', keyWhere: 'console.anthropic.com', limitUrl: 'https://platform.claude.com/settings/spend-limits' },
+    { kind: 'anthropic', group: 'key', name: 'Anthropic', family: 'Claude', mono: 'A', blurb: k("Claude, with your own Anthropic API key and its credit."), keyPlaceholder: 'sk-ant-…', keyWhere: 'platform.claude.com', limitUrl: 'https://platform.claude.com/settings/spend-limits' },
     // "API" in the name: beside "ChatGPT" (a plan, signed in) a bare "OpenAI"
     // was read as the same thing.
     { kind: 'openai', group: 'key', name: 'OpenAI API', family: 'GPT', mono: 'O', blurb: k("GPT models, with your own OpenAI API key."), keyPlaceholder: 'sk-…', keyWhere: 'platform.openai.com', limitUrl: 'https://platform.openai.com/settings/organization/limits' },
