@@ -620,7 +620,7 @@ console.log('\n--- with a password set ---');
     // Moving an address takes the password again (server/reauth.js).
     const confirmed = await call('/api/auth/confirm', { method: 'POST', from: PHONE, cookie: session, body: { password: 'correct horse' } });
     ok('a password session on a phone confirms the password', confirmed.status === 200, confirmed.status);
-    const typed =await call('/api/settings/searxng_url', { method: 'PUT', from: PHONE, cookie: session, body: { value: 'https://searx.phone.example' } });
+    const typed = await call('/api/settings/searxng_url', { method: 'PUT', from: PHONE, cookie: session, body: { value: 'https://searx.phone.example' } });
     ok('a password session on a phone moves an address', typed.status === 200, typed.status);
     const keyOnly = await call('/api/settings/searxng_url', { method: 'PUT', from: PHONE, cookie: phoneCookie, body: { value: 'https://searx.device.example' } });
     ok('…which a device key alone, with a password set, may not', keyOnly.status === 403, keyOnly.status);
