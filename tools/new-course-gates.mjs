@@ -528,7 +528,7 @@ try {
     // the chatbot route beside the two connect buttons, not a lone button
     // under the notice. The notice is found by its title, the buttons by
     // their words.
-    aiStatus = { enabled: true, connected: false, available: false, provider: 'ollama', model: '' };
+    aiStatus = { enabled: true, connected: false, chatReady: false, coursesReady: false, available: false, provider: 'ollama', model: '' };
     await act(async () => { r = mountModal(el, null); });
     await settle();
     const start = buttons().find(b => b.textContent.includes('Create a course'));

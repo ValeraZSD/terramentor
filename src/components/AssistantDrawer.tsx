@@ -1908,8 +1908,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         && newestOffer.choices.length > 0 && !!renderBody(displayMessages[newest].content).trim();
     // The failed turn was the no-model refusal and nothing is connected still:
     // its card says that alone and carries the connect buttons. Any other
-    // failure (a job's own route that broke) keeps its own words and "Try again".
-    const noModelCard = !!turnError?.noModel && isAINotConnected(status);
+    // failure (a job's own route that broke) keeps its own words and "Try again",
+    // and so does this one once the chat job has a model of its own.
+    const noModelCard = !!turnError?.noModel && isAINotConnected(status) && status?.chatReady !== true;
     // The model cannot answer, and the panel knows it before anything is
     // typed: AI turned off, or no model on the list a chat turn reads (the
     // server's `chatReady`, so a job with its own model is not held by an empty
@@ -2423,8 +2424,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     While a failed turn's card says no model is connected and
                     carries the connect buttons, it stands in for this notice;
                     the conversation list hides that card, so the notice is
-                    back while the list is open. */}
-                {status && !streaming && !isAIUsable(status) && !(noModelCard && !showList) && (
+                    back while the list is open. Nor does it ask for a model
+                    the chat job already has on its own list. */}
+                {status && !streaming && !isAIUsable(status) && !(noModelCard && !showList) && !(isAINotConnected(status) && status.chatReady === true) && (
                     <AIUnavailableNotice status={status} onLeave={() => { if (!docked) onClose(); }} />
                 )}
                 {stoppedPartial && !streaming && !showList && (

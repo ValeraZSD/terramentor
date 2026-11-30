@@ -338,7 +338,7 @@ try {
         // status: the status describes the main model, and a job with its own
         // route can fail for another reason while the main model is unset.
         check('the card\'s no-model state is the turn\'s own refusal, while nothing is connected still',
-            /const noModelCard = !!turnError\?\.noModel && isAINotConnected\(status\);/.test(drawer));
+            /const noModelCard = !!turnError\?\.noModel && isAINotConnected\(status\) && status\?\.chatReady !== true;/.test(drawer));
         const setters = drawer.match(/setTurnError\((?:turnErrorRef\.current = )?\{[^\r\n]*\}\);/g) || [];
         check('…and every failed turn the panel raises carries that flag from the server\'s failure record',
             setters.length >= 3 && setters.every(s => /noModel: /.test(s))
@@ -388,7 +388,7 @@ try {
         const branchEnd = drawer.indexOf('</div>)}', closedAt);
         check('…and the composer\'s no-model notice steps aside while that card shows, and only then: not while the list hides it',
             listAt > 0 && closedAt > listAt && cardAt > closedAt && cardAt < branchEnd
-            && /!isAIUsable\(status\) && !\(noModelCard && !showList\) && \(\s*<AIUnavailableNotice/.test(drawer),
+            && /!isAIUsable\(status\) && !\(noModelCard && !showList\) && !\(isAINotConnected\(status\) && status\.chatReady === true\) && \(\s*<AIUnavailableNotice/.test(drawer),
             JSON.stringify({ listAt, closedAt, cardAt, branchEnd }));
         check('the panel holds every way to send on the server\'s answer, not on the main model',
             /const cannotAnswer = status\?\.chatReady === false;/.test(drawer)

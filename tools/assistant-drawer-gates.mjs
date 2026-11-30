@@ -416,5 +416,25 @@ section('with no model to answer, every way to send waits instead of failing aft
     p.close();
 }
 
+section('a no-model refusal offers Try again while the chat job has a model of its own, the connect buttons while it has none');
+{
+    const p = page();
+    await p.mount();
+    const base = { provider: 'ollama', ollamaUrl: '', baseUrl: '', hasApiKey: false, connected: false, model: '', enabled: true, available: false };
+    await p.answer(/\/ai\/status/, json({ ...base, chatReady: true }));
+    await p.answer(/\/ai\/conversations$/, json([]));
+    await p.type('what is a vector?');
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ error: 'No AI model is connected. Connect one in Settings → AI & Models.', failure: { noModel: true } });
+    check('with the chat job ready, the card offers Try again and no connect buttons',
+        !!p.button(/^Try again/) && !p.button(/^Connect /), p.text().slice(-300));
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    await p.answer(/\/ai\/status/, json({ ...base, chatReady: false }), { last: true });
+    check('…and with no model on its list either, the connect buttons take Try again\'s place',
+        !p.button(/^Try again/) && !!p.button(/^Connect /), p.text().slice(-300));
+    p.close();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
