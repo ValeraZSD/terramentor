@@ -49,7 +49,8 @@ const { createApp } = await import(B + 'app.js');
 const auth = await import(B + 'auth.js');
 const connections = await import(B + 'aiConnections.js');
 const secrets = await import(B + 'secrets.js');
-const reauth = await import(B + 'reauth.js');
+// Missing on a tree without the re-ask: its checks then fail instead of the whole run stopping.
+const reauth = await import(B + 'reauth.js').catch(() => null);
 // The provider key as the credentials file holds it, whatever origin it is bound to.
 const savedKey = () => secrets.getSecret(secrets.ACTIVE_KEY) || '';
 
@@ -302,11 +303,11 @@ try {
         ok('…and the same API key is asked again', asked(afterEverywhere), `${afterEverywhere.status}`);
         // A check that began before every window closed (scrypt takes a while) opens none when it ends.
         const asKey = { headers: { authorization: `Bearer ${fresh}` } };
-        const since = reauth.confirmationGeneration();
-        reauth.forgetConfirmations();
-        ok('a confirmation begun before every window closed opens none', reauth.confirmFor(asKey, since) === false);
-        ok('…and the same key still gets one from a check begun after', reauth.confirmFor(asKey, reauth.confirmationGeneration()) === true);
-        reauth.forgetConfirmations();
+        const since = reauth?.confirmationGeneration?.();
+        reauth?.forgetConfirmations?.();
+        ok('a confirmation begun before every window closed opens none', since !== undefined && reauth.confirmFor(asKey, since) === false);
+        ok('…and the same key still gets one from a check begun after', since !== undefined && reauth.confirmFor(asKey, reauth.confirmationGeneration()) === true);
+        reauth?.forgetConfirmations?.();
     }
 } finally {
     server.close();
