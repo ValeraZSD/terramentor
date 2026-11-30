@@ -1765,7 +1765,7 @@ export const STREAM_IDLE = { ms: 240_000 };
 /** The error a stalled stream ends with: keyed, flagged, never retried. */
 function streamStalledError(settings, idleMs) {
     const err = learnerError(
-        'The model stopped sending for {{count}} seconds, so the request was ended. Try again; if it keeps happening, the provider is overloaded or another model in Settings → AI & Models may answer.',
+        "The model sent nothing for {{count}} seconds, so the app stopped waiting. Try again; if it keeps happening, the model's server may be busy, so pick another model in Settings → AI & Models.",
         { count: Math.round(idleMs / 1000) },
     );
     err.name = 'TimeoutError';

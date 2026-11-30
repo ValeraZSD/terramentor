@@ -171,7 +171,7 @@ async function settled(id, ms) {
 }
 // Long enough for the limit and a busy CI host; a pre-change stall never ends.
 const WAIT_MS = IDLE_MS + 5000;
-const STALL_KEY = 'The model stopped sending for {{count}} seconds, so the request was ended. Try again; if it keeps happening, the provider is overloaded or another model in Settings → AI & Models may answer.';
+const STALL_KEY = "The model sent nothing for {{count}} seconds, so the app stopped waiting. Try again; if it keeps happening, the model's server may be busy, so pick another model in Settings → AI & Models.";
 
 function assertStall(label, s, startedAt) {
     ok(`${label}: the task ends in an error`, s?.status === 'error', JSON.stringify(s?.status));

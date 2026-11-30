@@ -58,10 +58,10 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: f.messageKey, ...(f.params ? { params: f.params } : {}) };
     }
     if (f.interrupted) {
-        return { messageKey: k('The app was closed or restarted while this was running. What it had already saved is kept; start it again from where you began it.') };
+        return { messageKey: k('The app was closed or restarted while this was running. Anything it saved before then is kept. To finish, start it again.') };
     }
     if (f.stalled) {
-        return { messageKey: k('The model sent nothing for too long, so the app stopped waiting. Trying again usually works; if it keeps happening, the server behind the model is overloaded or another model may answer.') };
+        return { messageKey: k("The model sent nothing for too long, so the app stopped waiting. Try again; if it keeps happening, the model's server may be busy, so pick another model in Settings → AI & Models.") };
     }
     // Before the status rules: a spent limit comes as a 403, a 429 or a 400,
     // and each of those would otherwise be named as something else.
