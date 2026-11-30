@@ -309,8 +309,23 @@ export function ownerFromStatus(status) {
     return login && login !== 'tagged-devices' && host ? { login, host, ips } : null;
 }
 
-/** An address as compared here: lower case, no IPv4-mapped prefix. */
-const bareIp = (ip) => String(ip || '').trim().toLowerCase().replace(/^::ffff:/, '');
+/**
+ * An address as compared here: lower case, IPv6 in its canonical form (so
+ * `fd7a:115c:a1e0:0:0:0:0:7` is `fd7a:115c:a1e0::7`), and an IPv4-mapped
+ * address as the IPv4 address it carries.
+ */
+function bareIp(ip) {
+    let s = String(ip || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (net.isIPv6(s)) {
+        try { s = new URL(`http://[${s}]`).hostname.replace(/^\[|\]$/g, ''); } catch { /* kept as typed */ }
+        const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(s);
+        if (mapped) {
+            const hi = parseInt(mapped[1], 16), lo = parseInt(mapped[2], 16);
+            s = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+        }
+    }
+    return s;
+}
 
 /** A minute: signing out of Tailscale or switching accounts reaches the app that quickly. */
 const OWNER_FRESH_MS = 60 * 1000;
@@ -490,119 +505,176 @@ export async function remoteAccessOf(req, cookies, { passwordSet = false, ownerP
 // the Tailscale daemon, so there the Tailscale path also asks which program
 // holds the client end of the connection:
 //
-//   - Windows: `netstat -ano` names its process; it must be the Tailscale
-//     service's or one the service started (measured on tailscale 1.104.7:
-//     serve connects from a child of the service). A standard account can
-//     neither run a program as the service nor give one the service as its
-//     parent.
-//   - Linux: /proc/net/tcp names its owner; the daemon runs as root.
+//   - Windows: `netstat -ano` names the process at the client end, the row
+//     matched on both addresses and both ports (another account can open a
+//     connection from 127.0.0.2 on the daemon's own client port). It must be
+//     the Tailscale service's process, or one whose parent is the service and
+//     that started after it: a parent id outlives its process and can be given
+//     to a new one, so the id alone proves nothing. Measured on tailscale
+//     1.104.7: serve connects from a child of the service. A standard account
+//     can neither run a program as the service nor give one the service as its
+//     parent. Both tables are read after the request arrived.
+//   - Linux: /proc/net/tcp and tcp6 name the owner of the ESTABLISHED row with
+//     both ends; the daemon runs as root.
 //   - Anywhere else, or when the answer cannot be read: not the daemon, so the
 //     Tailscale path stays closed there and the proof or a password decides.
 //
-// Asked once per connection: `tailscale serve` keeps its connections open.
+// Asked once per connection (`tailscale serve` keeps its connections open);
+// connections that ask at the same moment share one run of each table.
 
 const SYSTEM_ROOT = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
 const NETSTAT_EXE = path.join(SYSTEM_ROOT, 'System32', 'NETSTAT.EXE');
 const POWERSHELL_EXE = path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-// The Tailscale service's process and the processes it started, one id a line.
-const DAEMON_PIDS_SCRIPT = "$s = Get-CimInstance Win32_Service -Filter \"Name='Tailscale'\"; "
-    + 'if ($s -and $s.ProcessId) { $s.ProcessId; (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($s.ProcessId)").ProcessId }';
+// The Tailscale service's process (`S <pid> <created>`) and the processes
+// whose parent id is the service's (`C <pid> <created>`), creation as a FILETIME.
+const SERVICE_PROCESSES_SCRIPT = "$s = Get-CimInstance Win32_Service -Filter \"Name='Tailscale'\"; "
+    + "if ($s -and $s.ProcessId) { $p = Get-CimInstance Win32_Process -Filter \"ProcessId=$($s.ProcessId)\"; "
+    + "if ($p) { 'S ' + $p.ProcessId + ' ' + $p.CreationDate.ToFileTimeUtc(); "
+    + "Get-CimInstance Win32_Process -Filter \"ParentProcessId=$($s.ProcessId)\" | ForEach-Object { 'C ' + $_.ProcessId + ' ' + $_.CreationDate.ToFileTimeUtc() } } }";
 
-const portOfSocketText = (s) => { const m = /:(\d+)$/.exec(s); return m ? Number(m[1]) : null; };
-const isLoopbackSocketText = (s) => /^(127\.\d+\.\d+\.\d+|\[::1\]|\[::ffff:127\.\d+\.\d+\.\d+\]):\d+$/i.test(s);
+/** An endpoint as compared here: `address|port`, IPv6 canonical, an IPv4-mapped address as plain IPv4. */
+function endpointKey(address, port) {
+    return `${bareIp(address)}|${Number(port)}`;
+}
+
+/** A netstat endpoint (`127.0.0.1:53044`, `[::1]:53044`) as an endpointKey, or null. */
+function netstatEndpoint(text) {
+    const m = /^\[?([^\]]*?)\]?:(\d+)$/.exec(String(text || ''));
+    return m ? endpointKey(m[1], m[2]) : null;
+}
 
 /**
- * The process id `netstat -ano` gives the CLIENT end of a loopback connection
- * to `serverPort` from `peerPort`, or null. The server's own end is listed too,
- * the other way round, and is never the answer.
+ * The process id `netstat -ano` gives the client end of one connection, or
+ * null: `client` and `server` are `{ address, port }`. Only a row with both
+ * ends exactly; a closed connection waiting out TIME_WAIT (process 0) is not
+ * an owner, and two owners for one connection is no answer.
  */
-export function pidOfConnection(text, { serverPort, peerPort }) {
+export function pidOfConnection(text, { client, server }) {
+    const from = endpointKey(client.address, client.port);
+    const to = endpointKey(server.address, server.port);
+    const pids = new Set();
     for (const line of String(text || '').split(/\r?\n/)) {
         const f = line.trim().split(/\s+/);
         if (f.length < 4 || !/^TCP/i.test(f[0])) continue;
-        const [, local, foreign] = f;
-        if (portOfSocketText(local) !== peerPort || portOfSocketText(foreign) !== serverPort) continue;
-        if (!isLoopbackSocketText(local) || !isLoopbackSocketText(foreign)) continue;
+        if (netstatEndpoint(f[1]) !== from || netstatEndpoint(f[2]) !== to) continue;
         const pid = Number(f[f.length - 1]);
-        return Number.isInteger(pid) && pid > 0 ? pid : null;
+        if (Number.isInteger(pid) && pid > 0) pids.add(pid);
     }
-    return null;
+    return pids.size === 1 ? [...pids][0] : null;
 }
 
-/** A /proc/net/tcp{,6} address (`0100007F:CEB4`): `{ loopback, port }`. */
-function procAddress(s) {
-    const [hex, portHex] = String(s || '').split(':');
-    if (!hex || !portHex) return null;
-    const port = parseInt(portHex, 16);
-    // IPv4 in host (little-endian) order, so 127.x.x.x ends in 7F; IPv6 as four
-    // such words: ::1, or ::ffff:127.x.x.x.
-    const loopback = /^[0-9A-F]{6}7F$/i.test(hex)
-        || /^0{24}01000000$/i.test(hex)
-        || /^0{16}FFFF0000[0-9A-F]{6}7F$/i.test(hex);
-    return { loopback, port };
+/** A /proc/net/tcp{,6} endpoint (`0100007F:CEB4`) as an endpointKey, or null. */
+function procEndpoint(text) {
+    const [hex, portHex] = String(text || '').split(':');
+    if (!/^([0-9A-F]{8}|[0-9A-F]{32})$/i.test(hex || '') || !/^[0-9A-F]{4}$/i.test(portHex || '')) return null;
+    // Each 32-bit word in host (little-endian) order: 127.0.0.1 is 0100007F.
+    const bytes = hex.match(/.{8}/g).flatMap(w => w.match(/../g).reverse().map(b => parseInt(b, 16)));
+    const address = bytes.length === 4
+        ? bytes.join('.')
+        : Array.from({ length: 8 }, (_, i) => ((bytes[2 * i] << 8) | bytes[2 * i + 1]).toString(16)).join(':');
+    return endpointKey(address, parseInt(portHex, 16));
 }
 
-/** The uid /proc/net/tcp gives the CLIENT end of a loopback connection to `serverPort` from `peerPort`, or null. */
-export function uidOfConnection(text, { serverPort, peerPort }) {
+/**
+ * The uid /proc/net/tcp{,6} gives the client end of one ESTABLISHED
+ * connection (state 01), or null: `client` and `server` are `{ address, port }`.
+ */
+export function uidOfConnection(text, { client, server }) {
+    const from = endpointKey(client.address, client.port);
+    const to = endpointKey(server.address, server.port);
+    const uids = [];
     for (const line of String(text || '').split('\n')) {
         const f = line.trim().split(/\s+/);
-        if (f.length < 8 || !/^\d+:$/.test(f[0])) continue;
-        const local = procAddress(f[1]);
-        const remote = procAddress(f[2]);
-        if (!local || !remote || local.port !== peerPort || remote.port !== serverPort) continue;
-        if (!local.loopback || !remote.loopback) continue;
+        if (f.length < 8 || !/^\d+:$/.test(f[0]) || f[3] !== '01') continue;
+        if (procEndpoint(f[1]) !== from || procEndpoint(f[2]) !== to) continue;
         const uid = Number(f[7]);
-        return Number.isInteger(uid) && uid >= 0 ? uid : null;
+        if (Number.isInteger(uid) && uid >= 0) uids.push(uid);
     }
-    return null;
+    return uids.length === 1 ? uids[0] : null;
 }
 
-const DAEMON_PIDS_FRESH_MS = 10 * 1000;
-let daemonPidsCache = { pids: null, at: 0, pending: null };
-/** The Tailscale service's process ids on Windows (see DAEMON_PIDS_SCRIPT), or null; read at most every ten seconds. */
-async function tailscaleDaemonPids() {
-    if (daemonPidsCache.pids && Date.now() - daemonPidsCache.at < DAEMON_PIDS_FRESH_MS) return daemonPidsCache.pids;
-    if (!daemonPidsCache.pending) {
-        daemonPidsCache.pending = runCli(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-Command', DAEMON_PIDS_SCRIPT], 10_000)
-            .then(stdoutOf)
-            .then((out) => {
-                const pids = new Set(String(out || '').split(/\r?\n/).map(s => Number(s.trim())).filter(n => Number.isInteger(n) && n > 0));
-                daemonPidsCache = { pids: pids.size ? pids : null, at: Date.now(), pending: null };
-                return daemonPidsCache.pids;
-            }, () => { daemonPidsCache = { pids: null, at: 0, pending: null }; return null; });
+/**
+ * Is `pid` the Tailscale service's process, or one it started? From the
+ * output of SERVICE_PROCESSES_SCRIPT: a process whose parent id is the
+ * service's counts only if it was created after the service was.
+ */
+export function serviceOwnsPid(scriptOutput, pid) {
+    let service = null;
+    const children = [];
+    for (const line of String(scriptOutput || '').split(/\r?\n/)) {
+        const m = /^([SC]) (\d+) (\d+)$/.exec(line.trim());
+        if (!m) continue;
+        const entry = { pid: Number(m[2]), created: BigInt(m[3]) };
+        if (m[1] === 'S') service = entry; else children.push(entry);
     }
-    return daemonPidsCache.pending;
+    if (!service) return null;
+    if (pid === service.pid) return true;
+    return children.some(c => c.pid === pid && c.created >= service.created);
 }
+
+/**
+ * A run of `read` shared by every caller that asks once it has started, and
+ * never by one that asked before (a table read before a connection existed
+ * says nothing about it).
+ */
+function sharedRun(read) {
+    let last = null; // { startedAt, promise }
+    return (since) => {
+        if (last && last.startedAt >= since) return last.promise;
+        const run = { startedAt: process.hrtime.bigint(), promise: null };
+        run.promise = read().catch(() => null);
+        last = run;
+        return run.promise;
+    };
+}
+const netstatRuns = {
+    TCP: sharedRun(async () => stdoutOf(await runCli(NETSTAT_EXE, ['-ano', '-p', 'TCP'], 10_000))),
+    TCPv6: sharedRun(async () => stdoutOf(await runCli(NETSTAT_EXE, ['-ano', '-p', 'TCPv6'], 10_000))),
+};
+const serviceRuns = sharedRun(async () => stdoutOf(await runCli(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-Command', SERVICE_PROCESSES_SCRIPT], 10_000)));
+const procRuns = sharedRun(async () => {
+    const read = (f) => readFile(f, 'utf8').catch(() => '');
+    const text = (await read('/proc/net/tcp')) + '\n' + (await read('/proc/net/tcp6'));
+    return text.trim() ? text : null;
+});
 
 /**
  * Whether the Tailscale daemon holds the client end of this loopback
  * connection: true, false, or null when it cannot be told.
  */
-async function connectionOwnerIsTailscale({ localPort, remotePort, remoteAddress }) {
-    const ends = { serverPort: localPort, peerPort: remotePort };
+async function connectionOwnerIsTailscale({ localAddress, localPort, remoteAddress, remotePort }) {
+    const ends = { client: { address: remoteAddress, port: remotePort }, server: { address: localAddress, port: localPort } };
+    const asked = process.hrtime.bigint();
     if (process.platform === 'win32') {
-        const v6 = remoteAddress.includes(':') && !remoteAddress.startsWith('::ffff:');
-        const pid = pidOfConnection(stdoutOf(await runCli(NETSTAT_EXE, ['-ano', '-p', v6 ? 'TCPv6' : 'TCP'], 10_000)), ends);
+        const table = await netstatRuns[bareIp(remoteAddress).includes(':') ? 'TCPv6' : 'TCP'](asked);
+        const pid = table == null ? null : pidOfConnection(table, ends);
         if (pid == null) return null;
-        const daemon = await tailscaleDaemonPids();
-        return daemon ? daemon.has(pid) : null;
+        // Read after the row, so the process now holding that id is the one judged.
+        return serviceOwnsPid(await serviceRuns(process.hrtime.bigint()), pid);
     }
     if (process.platform === 'linux') {
-        const file = remoteAddress.includes(':') && !remoteAddress.startsWith('::ffff:') ? '/proc/net/tcp6' : '/proc/net/tcp';
-        const text = await readFile(file, 'utf8').catch(() => null);
-        const uid = text == null ? null : uidOfConnection(text, ends);
+        const table = await procRuns(asked);
+        const uid = table == null ? null : uidOfConnection(table, ends);
         return uid == null ? null : uid === 0;
     }
     return null;
 }
 let connectionOwner = connectionOwnerIsTailscale;
 
-/** For the gates: stand in for the lookup (`fn({ localPort, remotePort, remoteAddress })` → true, false or null). */
+/** For the gates: stand in for the lookup (`fn({ localAddress, localPort, remoteAddress, remotePort })` → true, false or null). */
 export function setConnectionOwnerForTest(fn) {
     connectionOwner = fn || connectionOwnerIsTailscale;
 }
+/** For the gates: the real lookup, run on a socket of their own. */
+export const connectionOwnerForTest = (socket) => connectionOwnerIsTailscale(endsOf(socket));
+
+const endsOf = (socket) => ({
+    localAddress: String(socket.localAddress || ''), localPort: socket.localPort,
+    remoteAddress: String(socket.remoteAddress || ''), remotePort: socket.remotePort,
+});
 
 const connectionVerdicts = new WeakMap(); // socket -> Promise<boolean>
+let unreadableSaid = false;
 /**
  * Did the Tailscale daemon open this loopback connection? Asked once per
  * connection; an answer that could not be read is refused and asked again on
@@ -613,10 +685,16 @@ export function openedByTailscale(socket) {
     const known = connectionVerdicts.get(socket);
     if (known) return known;
     const asked = Promise.resolve()
-        .then(() => connectionOwner({ localPort: socket.localPort, remotePort: socket.remotePort, remoteAddress: String(socket.remoteAddress) }))
+        .then(() => connectionOwner(endsOf(socket)))
         .then((v) => v, () => null)
         .then((v) => {
-            if (v === null || v === undefined) connectionVerdicts.delete(socket);
+            if (v === null || v === undefined) {
+                connectionVerdicts.delete(socket);
+                if (!unreadableSaid) {
+                    unreadableSaid = true;
+                    console.warn('[devices] could not tell which program opened a Tailscale connection; it gets in only with the owner proof');
+                }
+            }
             return v === true;
         });
     connectionVerdicts.set(socket, asked);

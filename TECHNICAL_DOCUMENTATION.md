@@ -1162,6 +1162,9 @@ See [SECURITY.md](SECURITY.md) for the full threat model.
   or, only once its switch is turned on (`auth_tailscale_trust` = `on`; a new
   library has no row, which is off) and while no password is set, the
   computer's own Tailscale account as vouched for by `tailscale serve`.
+  Under the desktop owner proof the Tailscale path also needs the daemon at
+  the other end of the connection and a relayed address that is not this
+  computer's own (`openedByTailscale`, `remoteAccessOf`).
   `identifyRemoteAccess` (in `auth.js`) decides once per request, before the
   public auth routes, and leaves it on `req.remoteAccess`.
 - The database is **not encrypted at rest**, and one library is one person; several people each

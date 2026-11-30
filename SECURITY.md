@@ -383,14 +383,18 @@ different cases, covered with the other limits under "What is NOT protected".
     computer could send the same headers, which is why it counts only when there is no
     password. In the desktop app, where a request from this computer also needs the owner
     proof (above) and `tailscale serve` adds none, two more things must hold. The program
-    holding the other end of the connection is the Tailscale daemon: on Windows the Tailscale
-    service's process or one it started (`netstat -ano` and the service's process id), on
-    Linux a root process (`/proc/net/tcp`); another ordinary account can make neither. And the
-    relayed address is not this computer's own tailnet address, because the daemon relays a
-    browser on this computer, whichever account runs it, with the owner's login too. Where the
-    program cannot be read (macOS, or a lookup that fails), the desktop app lets no Tailscale
-    request in without the owner proof: use a connected device or a password there. The answer
-    is read once per connection.
+    holding the other end of the connection, found by both of its addresses and both ports, is
+    the Tailscale daemon: on Windows the process of the service named `Tailscale`, or a process
+    whose parent is that service and that started after it (`netstat -ano` and the service's
+    processes, read after the request arrived); on Linux the owner of the established
+    connection is root (`/proc/net/tcp`, `/proc/net/tcp6`). An ordinary account can make
+    neither. And the relayed address is not this computer's own tailnet address, because the
+    daemon relays a browser on this computer, whichever account runs it, with the owner's login
+    too. Where the program cannot be read (macOS; a `tailscaled` that runs without root on
+    Linux, or a service under another name on Windows; a lookup that fails), the desktop app
+    lets no Tailscale request in without the owner proof: use a connected device or a password
+    there. A connection's answer is kept while it stays open; one that could not be read is
+    asked again on its next request.
     100.64.0.0/10 is also carrier-NAT space, which is why both the Host and whois are checked.
     Off until you turn it on in Settings → Devices & security → *Other devices*. A switch
     turned on before this default changed stays on; one never touched is now off, so its

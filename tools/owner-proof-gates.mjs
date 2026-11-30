@@ -46,9 +46,10 @@
 //      then on the password decides, not the window's cookie.
 
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Agent, request } from 'node:http';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -74,15 +75,16 @@ await loadExtension(hooks);
 // Tailscale (section 6b): a stand-in for its CLI, so this file never reaches the
 // machine's real Tailscale, and for the lookup of which program opened a
 // loopback connection. The connections this file opens as "the Tailscale
-// daemon" are listed by their client port; every other one is another account.
+// daemon" are listed by their client address and port; every other one is
+// another account. Section 6d runs the real lookup.
 const devices = await import(B + 'devices.js');
 devices.setTailscaleRunnerForTest(async () => null);
-const daemonPorts = new Set();
+const daemonEnds = new Set();
 let ownerLookups = 0;
 let ownerLookupFails = false;
-devices.setConnectionOwnerForTest?.(async ({ remotePort }) => {
+devices.setConnectionOwnerForTest(async ({ remoteAddress, remotePort }) => {
     ownerLookups++;
-    return ownerLookupFails ? null : daemonPorts.has(remotePort);
+    return ownerLookupFails ? null : daemonEnds.has(`${remoteAddress}|${remotePort}`);
 });
 
 let pass = 0, fail = 0;
@@ -141,7 +143,10 @@ function call(path, { method = 'GET', cookie, host, headers: extra = {}, body, a
         });
         req.on('error', reject);
         // The client side's 'connect' comes before the server reads a byte.
-        if (daemon) req.on('socket', (s) => { if (s.localPort) daemonPorts.add(s.localPort); else s.once('connect', () => daemonPorts.add(s.localPort)); });
+        if (daemon) {
+            const mark = (s) => daemonEnds.add(`${s.localAddress}|${s.localPort}`);
+            req.on('socket', (s) => { if (s.localPort) mark(s); else s.once('connect', () => mark(s)); });
+        }
         if (body !== undefined) req.write(JSON.stringify(body));
         req.end();
     });
@@ -321,9 +326,12 @@ console.log('\n--- 6b. Tailscale serve: the real relay, and another account typi
 
 console.log('\n--- 6c. reading who opened a loopback connection ---');
 {
-    // `netstat -ano -p TCP` on Windows 10 while `tailscale serve` relayed one
-    // request to a listener on 38791 (PID 25952), and a plain curl another.
-    // Each connection is listed twice, once from each end.
+    // `netstat -ano -p TCP` on Windows 10: rows 2-5 while `tailscale serve`
+    // relayed one request to a listener on 38791 (PID 25952) and a plain curl
+    // sent another; each connection is listed once from each end. Rows 6-9 are
+    // the shape netstat printed for two clients on one port, one from
+    // 127.0.0.1 and one from 127.0.0.2 (owners changed here so the two can be
+    // told apart): another account can open the second beside the daemon's.
     const NETSTAT = [
         '',
         'Active Connections',
@@ -334,35 +342,109 @@ console.log('\n--- 6c. reading who opened a loopback connection ---');
         '  TCP    127.0.0.1:53044        127.0.0.1:38791        ESTABLISHED     9688',
         '  TCP    127.0.0.1:38791        127.0.0.1:53045        ESTABLISHED     25952',
         '  TCP    127.0.0.1:53045        127.0.0.1:38791        ESTABLISHED     10700',
-        '  TCP    192.168.1.20:53046     127.0.0.1:38791        ESTABLISHED     4444',
+        '  TCP    127.0.0.1:57061        127.0.0.1:57062        ESTABLISHED     46892',
+        '  TCP    127.0.0.1:57061        127.0.0.2:57062        ESTABLISHED     46892',
+        '  TCP    127.0.0.1:57062        127.0.0.1:57061        ESTABLISHED     9688',
+        '  TCP    127.0.0.2:57062        127.0.0.1:57061        ESTABLISHED     7777',
+        '  TCP    127.0.0.1:57070        127.0.0.1:57061        TIME_WAIT       0',
+        '  TCP    [::1]:57063            [::1]:57061            ESTABLISHED     9688',
         '',
     ].join('\r\n');
-    const pidOf = (serverPort, peerPort) => devices.pidOfConnection?.(NETSTAT, { serverPort, peerPort });
-    ok('Windows: the program at the client end of the relayed connection (the daemon\'s child), not the server\'s end', pidOf(38791, 53044) === 9688, String(pidOf(38791, 53044)));
-    ok('…and of the plain one', pidOf(38791, 53045) === 10700, String(pidOf(38791, 53045)));
-    ok('…nor a row that is not loopback at both ends', pidOf(38791, 53046) === null, String(pidOf(38791, 53046)));
-    ok('…and nothing for a connection it does not list', pidOf(38791, 60000) === null, String(pidOf(38791, 60000)));
+    const end = (address, port) => ({ address, port });
+    const pidOf = (client, server) => devices.pidOfConnection(NETSTAT, { client, server });
+    const L = '127.0.0.1';
+    ok('Windows: the program at the client end of the relayed connection (the daemon\'s child), not the server\'s end',
+        pidOf(end(L, 53044), end(L, 38791)) === 9688, String(pidOf(end(L, 53044), end(L, 38791))));
+    ok('…and of the plain one', pidOf(end(L, 53045), end(L, 38791)) === 10700);
+    ok('…a client on the daemon\'s port from 127.0.0.2 is its own program, not the daemon',
+        pidOf(end('127.0.0.2', 57062), end(L, 57061)) === 7777, String(pidOf(end('127.0.0.2', 57062), end(L, 57061))));
+    ok('…while the daemon\'s own row still reads as the daemon', pidOf(end(L, 57062), end(L, 57061)) === 9688);
+    ok('…a connection waiting out TIME_WAIT has no owner', pidOf(end(L, 57070), end(L, 57061)) === null);
+    ok('…::1 is read from its bracketed form', pidOf(end('::1', 57063), end('::1', 57061)) === 9688);
+    ok('…and nothing for a connection it does not list', pidOf(end(L, 60000), end(L, 38791)) === null);
 
     // /proc/net/tcp as the kernel prints it (proc_net_tcp.rst): addresses in
-    // hex, the port after the colon, uid the eighth column. 0xCEB4 = 52916,
-    // 0x9787 = 38791. The daemon's end is root's; the server's end is uid 1000.
+    // hex, each 32-bit word in host order, the port after the colon, the state
+    // (01 = ESTABLISHED, 06 = TIME_WAIT) fourth and the uid eighth.
+    // 0xCEB4 = 52916, 0x9787 = 38791; 0100007F = 127.0.0.1, 0200007F = 127.0.0.2.
     const PROC = [
         '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
         '   0: 0100007F:9787 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 41001 1 0000000000000000 100 0 0 10 0',
         '   1: 0100007F:CEB4 0100007F:9787 01 00000000:00000000 00:00000000 00000000     0        0 41002 1 0000000000000000 20 4 30 10 -1',
         '   2: 0100007F:9787 0100007F:CEB4 01 00000000:00000000 00:00000000 00000000  1000        0 41003 1 0000000000000000 20 4 30 10 -1',
         '   3: 0100007F:CEB5 0100007F:9787 01 00000000:00000000 00:00000000 00000000  1001        0 41004 1 0000000000000000 20 4 30 10 -1',
-        '   4: 0101A8C0:CEB6 0100007F:9787 01 00000000:00000000 00:00000000 00000000     0        0 41005 1 0000000000000000 20 4 30 10 -1',
+        '   4: 0200007F:CEB4 0100007F:9787 01 00000000:00000000 00:00000000 00000000  1001        0 41005 1 0000000000000000 20 4 30 10 -1',
+        '   5: 0100007F:CEB8 0100007F:9787 06 00000000:00000000 03:00001770 00000000     0        0 0 3 0000000000000000',
     ].join('\n');
     const PROC6 = [
         '  sl  local_address                         remote address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode',
         '   0: 00000000000000000000000001000000:CEB7 00000000000000000000000001000000:9787 01 00000000:00000000 00:00000000 00000000     0        0 41006 1 0000000000000000 20 4 30 10 -1',
+        '   1: 0000000000000000FFFF00000100007F:CEB9 0000000000000000FFFF00000100007F:9787 01 00000000:00000000 00:00000000 00000000     0        0 41007 1 0000000000000000 20 4 30 10 -1',
     ].join('\n');
-    const uidOf = (text, serverPort, peerPort) => devices.uidOfConnection?.(text, { serverPort, peerPort });
-    ok('Linux: the owner of the client end of the connection (root), not the server\'s end (1000)', uidOf(PROC, 38791, 52916) === 0, String(uidOf(PROC, 38791, 52916)));
-    ok('…another account\'s connection', uidOf(PROC, 38791, 52917) === 1001, String(uidOf(PROC, 38791, 52917)));
-    ok('…nor a row that is not loopback at both ends', uidOf(PROC, 38791, 52918) === null, String(uidOf(PROC, 38791, 52918)));
-    ok('…and ::1 from /proc/net/tcp6', uidOf(PROC6, 38791, 52919) === 0, String(uidOf(PROC6, 38791, 52919)));
+    const uidOf = (text, client, server) => devices.uidOfConnection(text, { client, server });
+    ok('Linux: the owner of the client end of the connection (root), not the server\'s end (1000)',
+        uidOf(PROC, end(L, 52916), end(L, 38791)) === 0, String(uidOf(PROC, end(L, 52916), end(L, 38791))));
+    ok('…another account\'s connection', uidOf(PROC, end(L, 52917), end(L, 38791)) === 1001);
+    ok('…the same port from 127.0.0.2 is that account\'s, not root\'s', uidOf(PROC, end('127.0.0.2', 52916), end(L, 38791)) === 1001);
+    ok('…a TIME_WAIT row (always root\'s) is no answer', uidOf(PROC, end(L, 52920), end(L, 38791)) === null);
+    ok('…::1 from /proc/net/tcp6', uidOf(PROC6, end('::1', 52919), end('::1', 38791)) === 0);
+    ok('…and an IPv4-mapped address from it', uidOf(PROC6, end('::ffff:127.0.0.1', 52921), end('::ffff:127.0.0.1', 38791)) === 0);
+
+    // What the service query printed on Windows 10 (the service is 6956, its
+    // child 9688), plus a process whose recorded parent id is the service's but
+    // which started before it: an orphan whose parent's id was given again.
+    const SERVICE = 'S 6956 134404933600676440\r\nC 9688 134404933608645630\r\nC 4321 134404933500000000\r\n';
+    ok('Windows: the service\'s process is the daemon', devices.serviceOwnsPid(SERVICE, 6956) === true);
+    ok('…and so is the child it started', devices.serviceOwnsPid(SERVICE, 9688) === true);
+    ok('…but not one that started before the service did', devices.serviceOwnsPid(SERVICE, 4321) === false);
+    ok('…nor any other process', devices.serviceOwnsPid(SERVICE, 1234) === false);
+    ok('…and with no Tailscale service there is no answer', devices.serviceOwnsPid('', 9688) === null);
+}
+
+console.log('\n--- 6d. the real lookup on a real connection ---');
+{
+    // Another program holds a connection from 127.0.0.1; this one opens one
+    // from 127.0.0.2 on the same client port, as another account could beside
+    // the daemon's. Each must read as its own program.
+    const accepted = [];
+    const listener = net.createServer((s) => accepted.push(s));
+    await new Promise(r => listener.listen(0, '127.0.0.1', r));
+    const sport = listener.address().port;
+    const holder = spawn(process.execPath, ['-e', `const s = require('net').connect(${sport}, '127.0.0.1', () => console.log('port ' + s.localPort)); setTimeout(() => {}, 60000);`],
+        { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    const heldPort = await new Promise((resolve) => {
+        let out = '';
+        const timer = setTimeout(() => resolve(null), 15_000);
+        holder.stdout.on('data', (d) => { out += d; const m = /port (\d+)/.exec(out); if (m) { clearTimeout(timer); resolve(Number(m[1])); } });
+    });
+    const twoWays = process.platform === 'win32' || process.platform === 'linux';
+    const beside = heldPort && twoWays ? await new Promise((resolve) => {
+        const c = net.connect({ host: '127.0.0.1', port: sport, localAddress: '127.0.0.2', localPort: heldPort }, () => resolve(c));
+        c.on('error', () => resolve(null));
+    }) : null;
+    for (let i = 0; i < 200 && accepted.length < (beside ? 2 : 1); i++) await new Promise(r => setTimeout(r, 10));
+    const mine = accepted.find(s => s.remoteAddress === '127.0.0.2');
+    const ends = (address) => ({ client: { address, port: heldPort }, server: { address: '127.0.0.1', port: sport } });
+    if (process.platform === 'win32') {
+        ok('a second client opened from 127.0.0.2 on the held port', !!mine, `held port ${heldPort}`);
+        const table = execFileSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'NETSTAT.EXE'), ['-ano', '-p', 'TCP'], { encoding: 'latin1', windowsHide: true });
+        ok('netstat: the 127.0.0.1 client is the other program', devices.pidOfConnection(table, ends('127.0.0.1')) === holder.pid, String(devices.pidOfConnection(table, ends('127.0.0.1'))));
+        ok('…and the 127.0.0.2 one on the same port is this one', devices.pidOfConnection(table, ends('127.0.0.2')) === process.pid, String(devices.pidOfConnection(table, ends('127.0.0.2'))));
+    } else if (process.platform === 'linux') {
+        ok('a second client opened from 127.0.0.2 on the held port', !!mine, `held port ${heldPort}`);
+        const table = `${readFileSync('/proc/net/tcp', 'utf8')}\n${readFileSync('/proc/net/tcp6', 'utf8')}`;
+        ok('/proc/net/tcp: each client on the held port is one row of this account\'s',
+            devices.uidOfConnection(table, ends('127.0.0.1')) === process.getuid() && devices.uidOfConnection(table, ends('127.0.0.2')) === process.getuid());
+    }
+    const probe = mine || accepted[0];
+    const verdict = probe ? await devices.connectionOwnerForTest(probe) : 'no connection';
+    const expected = process.platform === 'linux' ? process.getuid() === 0 : process.platform === 'win32' ? [false, null] : null;
+    ok('the real lookup does not take this program for the Tailscale daemon',
+        Array.isArray(expected) ? expected.includes(verdict) : verdict === expected, String(verdict));
+    beside?.destroy();
+    holder.kill();
+    for (const s of accepted) s.destroy();
+    listener.close();
 }
 
 console.log('\n--- 7. outside the desktop launcher ---');
