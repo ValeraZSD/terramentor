@@ -95,9 +95,11 @@ export default function Workspace() {
     // A deck that is one part has nothing to navigate: its tree column would
     // list only the deck's own name. The column and the phone's menu button
     // go, and the deck page takes the room; its section row still opens that
-    // one part. A deck with several parts, or a note, and every course keep it.
-    const tree = useStore(s => s.tree);
-    const nothingToNavigate = cardsOnly && treeIsOneRow(tree, project?.node_count);
+    // one part (on the Deck tab). A deck with several parts, or a note, and
+    // every course keep it. A boolean selector, so a tree write that keeps the
+    // answer does not re-render the workspace.
+    const oneRowTree = useStore(s => treeIsOneRow(s.tree, project?.node_count));
+    const nothingToNavigate = cardsOnly && oneRowTree;
 
     // The columns are drawn in the room the row HAS, which is the window less a
     // docked assistant (and nothing at all of the window's own width): see
@@ -380,8 +382,8 @@ export default function Workspace() {
             {/* Main content area */}
             <div ref={rowRef} className="flex-1 flex overflow-hidden">
                 {/* Sidebar: inline on desktop, off-canvas drawer on mobile —
-                    and absent on Study, during an exam and on a one-part
-                    deck (`nothingToNavigate`) either way. On a
+                    and absent on Study, during an exam and on a one-part deck
+                    (`nothingToNavigate`) either way. On a
                     desktop too narrow for it beside a topic's panel it steps
                     aside until the panel closes. */}
                 {showSidebar && fit.sidebar > 0 && <Sidebar width={fit.sidebar} maxWidth={fit.sidebarMax} />}

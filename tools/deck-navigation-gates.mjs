@@ -107,9 +107,12 @@ async function show({ project, tree, phone }) {
     await act(async () => { await settle(); });
     const doc = w.document;
     return {
-        column: !!doc.querySelector('[data-course-sidebar]'),
-        menu: !!doc.querySelector('button[aria-label="Open navigation"]'),
-        drawer: !!doc.querySelector('[data-sidebar-node-list]'),
+        // Read live, so a case can change the store and look again.
+        get page() { return !!doc.querySelector('[data-workspace-center]'); },
+        get column() { return !!doc.querySelector('[data-course-sidebar]'); },
+        get menu() { return !!doc.querySelector('button[aria-label="Open navigation"]'); },
+        get drawer() { return !!doc.querySelector('[data-sidebar-node-list]'); },
+        set: async (state) => { await act(async () => { useStore.setState(state); await settle(); }); },
         close: () => { act(() => root.unmount()); w.close(); },
     };
 }
@@ -129,6 +132,8 @@ const cases = [
 section(`desktop: the Navigation column${BASE ? ` (${BASE})` : ''}`);
 for (const c of cases) {
     const s = await show({ ...c, phone: false });
+    // An absent column only means something beside a page that did render.
+    check(`${c.name}: the page itself is drawn`, s.page);
     check(`${c.name}: column ${c.shown ? 'shown' : 'not drawn'}`, s.column === c.shown, `column=${s.column}`);
     s.close();
 }
@@ -139,6 +144,22 @@ for (const c of cases) {
     check(`${c.name}: menu button ${c.shown ? 'shown' : 'absent'}`, s.menu === c.shown, `menu=${s.menu}`);
     check(`${c.name}: drawer ${c.shown ? 'mounted' : 'absent'}`, s.drawer === c.shown, `drawer=${s.drawer}`);
     check(`${c.name}: no column beside the page on a phone`, !s.column);
+    s.close();
+}
+
+section(`the column follows the tree as it changes${BASE ? ` (${BASE})` : ''}`);
+{
+    // Opened before its tree arrives, then the tree lands, then a part is
+    // added under the deck, then taken away again.
+    const one = node('Dutch words');
+    const s = await show({ project: { ...deck, node_count: 1 }, tree: [], phone: false });
+    check('a one-part deck still loading: no column', !s.column);
+    await s.set({ tree: [one] });
+    check('…its one-node tree arrives: still no column', !s.column);
+    await s.set({ tree: [{ ...one, children: [node('Verbs', [], { parent_id: one.id })] }] });
+    check('…a section is added under it: the column appears', s.column);
+    await s.set({ tree: [one] });
+    check('…the section is removed again: the column goes', !s.column);
     s.close();
 }
 
