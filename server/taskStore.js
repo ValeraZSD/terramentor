@@ -27,26 +27,39 @@ const json = (v) => {
     try { return JSON.stringify(v); } catch { return null; }
 };
 
+/** How much of a question left out of a kept meta still names it (`messageHead`). */
+const HEAD_CHARS = 200;
+// Room held for that head and the length: 200 characters at up to six each as JSON.
+const HEAD_ROOM = 1_300;
+
 /**
  * The meta as kept: whole when it fits, else its smallest fields up to the
  * limit. A long question then costs the record its text, never the
  * conversation it belongs to; the text is never cut, because a retry is
- * matched to its stored question by the exact words (server/chatTurn.js), and
- * the assistant panel reads a missing one from that conversation.
+ * matched to its stored question by the exact words (server/chatTurn.js).
+ * What stays of it is its first characters and its length (`messageHead`,
+ * `messageLength`), which the assistant panel matches against the
+ * conversation's unanswered last row to find the words.
  */
 function keptMeta(meta) {
     const whole = json(meta);
     if (whole == null || whole.length <= META_MAX) return whole;
     if (typeof meta !== 'object' || Array.isArray(meta)) return null;
+    const question = typeof meta.message === 'string' ? meta.message : null;
+    const room = META_MAX - (question != null ? HEAD_ROOM : 0);
     const fields = Object.entries(meta)
         .map(([key, value]) => [key, value, json(key).length + 1 + (json(value) ?? 'null').length + 1])
         .sort((a, b) => a[2] - b[2]);
     const kept = {};
     let size = 2;
     for (const [key, value, n] of fields) {
-        if (size + n > META_MAX) break;
+        if (size + n > room) break;
         kept[key] = value;
         size += n;
+    }
+    if (question != null && !('message' in kept)) {
+        kept.messageHead = question.slice(0, HEAD_CHARS);
+        kept.messageLength = question.length;
     }
     return json(kept);
 }

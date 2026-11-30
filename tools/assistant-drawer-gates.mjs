@@ -313,8 +313,9 @@ section('a stopped question too long for its record is still offered again');
     // The record kept the conversation but not the question (server/taskStore.js keeps a
     // long meta's small fields): the question is the conversation's unanswered last row.
     const LONG = 'Why does a wave carry energy? '.repeat(600).trim();
-    // Started at 09:59:30.5, found stopped at 10:05; the stored row says 10:00:00.
-    const stopped = { id: 'ti', kind: 'today_chat', status: 'error', createdAt: '2026-11-20T09:59:30.500Z', failure: { interrupted: true, at: '2026-11-20T10:05:00.000Z' }, meta: { conversationId: 7 } };
+    // The record holds the question's first characters and length, as keptMeta writes them.
+    // It was retried once and stopped again, so the task started an hour AFTER its row.
+    const stopped = { id: 'ti', kind: 'today_chat', status: 'error', createdAt: '2026-11-20T11:00:00.000Z', failure: { interrupted: true, at: '2026-11-20T11:05:00.000Z' }, meta: { conversationId: 7, messageHead: LONG.slice(0, 200), messageLength: LONG.length } };
     const p = page({ tasks: [stopped] });
     await p.mount();
     await p.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
@@ -328,14 +329,69 @@ section('a stopped question too long for its record is still offered again');
         body?.message === LONG && body?.conversationId === 7, JSON.stringify({ length: body?.message?.length, conversationId: body?.conversationId }));
     p.close();
 
-    // A question asked AFTER the restart and left unanswered (stored as SQLite writes it)
-    // is not the stopped one: no card for it.
-    const later = page({ tasks: [{ ...stopped, id: 'tj' }] });
-    await later.mount();
-    await later.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
-    while (await later.answer(/\/ai\/conversations\/7\/messages$/, json([{ ...msg(52, 'user', 'and light?'), created_at: '2026-11-20 10:10:00' }]))) { /* every load */ }
-    check('a question asked after the restart is not offered as the stopped one', !later.button(/^Try again$/));
-    later.close();
+    // A different question asked since and left unanswered is not the stopped one, nor is
+    // one that only starts the same way: no card for either.
+    for (const [label, other] of [['another question', 'and light?'], ['a question that starts the same way', `${LONG} And sound?`]]) {
+        const later = page({ tasks: [{ ...stopped, id: 'tj' }] });
+        await later.mount();
+        await later.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+        while (await later.answer(/\/ai\/conversations\/7\/messages$/, json([msg(52, 'user', other)]))) { /* every load */ }
+        check(`${label} asked since is not offered as the stopped one`, !later.button(/^Try again$/));
+        later.close();
+    }
+}
+
+section('a stopped question answered elsewhere loses its card');
+{
+    // The card is raised while the log ends on the stopped question; the question is then
+    // asked again and answered on another device, and coming back here re-reads the log.
+    const Q = 'what is a standing wave?';
+    const stopped = { id: 'tk', kind: 'today_chat', status: 'error', createdAt: '2026-11-20T10:00:00.000Z', failure: { interrupted: true, at: '2026-11-20T10:05:00.000Z' }, meta: { conversationId: 7, message: Q } };
+    const p = page({ tasks: [stopped] });
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+    while (await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(61, 'user', Q)]))) { /* every load */ }
+    check('the stopped question has its card', !!p.button(/^Try again$/));
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    const answered = [msg(61, 'user', Q), msg(62, 'assistant', 'Two waves crossing that stay in place.')];
+    while (await p.answer(/\/ai\/conversations\/7\/messages$/, json(answered))) { /* every load */ }
+    check('…and once the log shows its answer, the card is gone', p.text().includes('stay in place') && !p.button(/^Try again$/));
+    p.close();
+
+    // Still unanswered after the same re-read: the card stays.
+    const q = page({ tasks: [{ ...stopped, id: 'tl' }] });
+    await q.mount();
+    await q.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+    while (await q.answer(/\/ai\/conversations\/7\/messages$/, json([msg(61, 'user', Q)]))) { /* every load */ }
+    await q.act(async () => { q.w.document.dispatchEvent(new q.w.Event('visibilitychange')); await settle(); });
+    while (await q.answer(/\/ai\/conversations\/7\/messages$/, json([msg(61, 'user', Q)]))) { /* every load */ }
+    check('a question still unanswered after a re-read keeps its card', !!q.button(/^Try again$/));
+    q.close();
+}
+
+section('a question asked again from a stale panel shows what the server stored');
+{
+    // The panel still shows the question unanswered; another device answered it meanwhile,
+    // so the server stores this send as a new question (runChatTurn). The log is read again
+    // once the turn ends, and the new question and both answers are on screen.
+    const Q = 'why is the sky blue?';
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Sky')]));
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(71, 'user', Q)]));
+    await p.type(Q);
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ taskId: 'tq-stale' });
+    await s.frame({ conversationId: 7 });
+    await s.frame({ chunk: 'Short waves scatter more.' });
+    await s.frame({ done: true, content: 'Short waves scatter more.', assistantMessageId: 74 });
+    const stored = [msg(71, 'user', Q), msg(72, 'assistant', 'Rayleigh scattering, from the other device.'), msg(73, 'user', Q), msg(74, 'assistant', 'Short waves scatter more.')];
+    const reread = await p.answer(/\/ai\/conversations\/7\/messages$/, json(stored));
+    check('the conversation is read again after the turn', reread);
+    const count = p.text().split(Q).length - 1;
+    check('…and shows the other device\'s answer and the question stored again', p.text().includes('from the other device') && count === 2, `${count} times`);
+    p.close();
 }
 
 section('a resize drag ends on pointercancel');

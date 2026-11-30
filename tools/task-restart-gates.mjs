@@ -378,6 +378,10 @@ console.log('\n=== a stopped question too long for the record ===');
     const meta = rows.find(r => r.id === 'long-q')?.meta;
     ok(`the record keeps its conversation (${LONG.length} characters of question)`, meta?.conversationId === 42 && meta?.picked === true, JSON.stringify(meta));
     ok('…and leaves the question out whole, never cut', meta != null && !('message' in meta), JSON.stringify(meta)?.slice(0, 200));
+    // What the assistant panel matches the conversation's last row against.
+    ok('…keeping its first 200 characters and its length to name it by',
+        meta?.messageHead === LONG.slice(0, 200) && meta?.messageLength === LONG.length,
+        JSON.stringify({ head: meta?.messageHead?.length, length: meta?.messageLength }));
 }
 
 // ---- the store fails to delete a record ------------------------------------------

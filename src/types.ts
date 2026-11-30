@@ -752,8 +752,12 @@ export interface AITaskSummary {
     failure?: AITaskFailure | null;
     /** Where it was started from; null from a server that predates the field. */
     origin?: AITaskOrigin | null;
-    /** An assistant turn's question, and the conversation it was asked in. */
-    meta: { message?: string; conversationId?: number; picked?: boolean } | null;
+    /**
+     * An assistant turn's question, and the conversation it was asked in. A stored
+     * record too long to keep the question has its first characters and length
+     * instead (server/taskStore.js keptMeta).
+     */
+    meta: { message?: string; messageHead?: string; messageLength?: number; conversationId?: number; picked?: boolean } | null;
     /** A visual build's key (`widget:<hash>` / `visual:<hash>`); null for any other task. */
     buildKey?: string | null;
 }

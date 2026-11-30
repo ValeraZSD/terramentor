@@ -154,12 +154,6 @@ function dayKey(iso: string): string {
     return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
-/** A stored timestamp in ms; a row's `YYYY-MM-DD HH:MM:SS` is UTC (server/chatConversations.js storedToIso). */
-function utcMs(value: string | undefined): number {
-    const s = String(value ?? '');
-    return Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(s) ? s : `${s.replace(' ', 'T')}Z`);
-}
-
 /**
  * The label on a date blob: "Today" / "Yesterday" for the two days a learner
  * thinks of by name, a weekday inside the last week, an explicit date beyond it.
@@ -565,7 +559,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // is connected (`noModelCard`); the flag alone says which failure it was.
     // `files`: the attachments of a question kept in the transcript, which
     // never went back to the composer, so Try again sends them again.
-    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean } | null>(null);
+    // `stopped`: the card of a turn the app stopped under (a kept record), raised
+    // only while its question is the conversation's unanswered last message.
+    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean } | null>(null);
     // For a history load, which replaces the log: the question kept beside
     // this card has no stored row, so the load puts it back under the rows.
     const turnErrorRef = useRef(turnError);
@@ -1376,18 +1372,17 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // dismissed (days, not minutes), so it outlives its retry: the
                 // card is raised only while the conversation still ends on
                 // that question with no answer after it. A question too long
-                // for the record (server/taskStore.js) is that last row, when
-                // it was written while the task ran: between the task's start
-                // (rows are stored to the second) and the start that found it
-                // stopped, so a later question is never taken for it.
+                // for the record (server/taskStore.js) is that last row when
+                // its first characters and length are the ones the record
+                // kept: a retry keeps the original row, however old, and a
+                // different question asked since is never taken for it.
                 if (failed.failure?.interrupted) {
                     const last = rows[rows.length - 1];
                     if (!last || last.role !== 'user') return;
                     if (failed.meta?.message == null) {
-                        const at = utcMs(last.created_at);
-                        const from = Math.floor(Date.parse(failed.createdAt) / 1000) * 1000;
-                        const to = Date.parse(failed.failure.at);
-                        if (!(at >= from && at <= to)) return;
+                        const head = failed.meta?.messageHead;
+                        const length = failed.meta?.messageLength;
+                        if (typeof head !== 'string' || last.content.length !== length || !last.content.startsWith(head)) return;
                         question = last.content;
                     } else if (last.content !== question) return;
                 }
@@ -1399,9 +1394,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         created_at: new Date().toISOString(),
                     } as ChatMessage]);
                 }
-                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), text: question, keptIn: 'chat', picked: !!failed.meta?.picked, noModel: failed.failure?.noModel === true });
+                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), text: question, keptIn: 'chat', picked: !!failed.meta?.picked, noModel: failed.failure?.noModel === true, stopped: failed.failure?.interrupted === true });
             });
     }, [open, streaming, aiTasks, loadHistory, conversationId, tr]);
+
+    // A stopped turn's card holds only while the log still ends on its question:
+    // history read since that shows an answer after it (the question asked again
+    // on another device) retires the card.
+    useEffect(() => {
+        if (!turnError?.stopped || streaming) return;
+        const last = messages[messages.length - 1];
+        if (!last || last.role !== 'user' || last.content !== turnError.text) setTurnError(null);
+    }, [messages, turnError, streaming]);
 
     // `keepComposer`: a tapped answer under the assistant's question. It is the
     // whole message, so a draft typed meanwhile and files waiting to go stay in
@@ -1668,6 +1672,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // What the outdated load came to read; a dropped turn reads it above.
             if (outdated && !dropped) loadHistory().catch(() => { });
             else if (unanswered) loadHistory().catch(() => { });
+            // A question asked again added no bubble, trusting the stored one;
+            // if that row was answered meanwhile (another device), the server
+            // stored a new question, so the log is read to show what it holds.
+            else if (asksAgain && !dropped) loadHistory().catch(() => { });
         }
     }, [streaming, view, currentProjectId, selectedNodeId, feedFocusItemId, loadHistory, trackActions, switchTo, refreshList, say, tr]);
 
