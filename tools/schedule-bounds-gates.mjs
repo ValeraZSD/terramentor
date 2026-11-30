@@ -206,6 +206,31 @@ const refused = async (label, body, id = reviewed) => {
     setRetention(pid, 0.9);
 }
 
+{
+    // Two tabs on one card. Tab 1 rates Good; tab 2 then rates Again, a lapse.
+    // A resend of tab 1's rating (a retry, a double press) carries the stamp
+    // already in the log, so it is answered as applied before any bound is
+    // read (cardWrite.js), though judged against the lapsed card it would be
+    // far above the scheduler.
+    const twoTabs = mkCard();
+    const first = srs.computeSrsUpdate(rowOf(twoTabs), 'good', new Date(NOW - 30 * DAY));
+    check('setup: a first rating is taken', (await put(twoTabs, first)).status === 200);
+    const afterFirst = rowOf(twoTabs);
+    const good = srs.computeSrsUpdate(afterFirst, 'good', new Date(NOW - 2 * 3600_000));
+    check('setup: tab 1 rates Good', (await put(twoTabs, good)).status === 200);
+    const lapse = srs.computeSrsUpdate(rowOf(twoTabs), 'again', new Date(NOW - 3600_000));
+    check('setup: tab 2 rates Again', (await put(twoTabs, lapse)).status === 200);
+    const settled = rowOf(twoTabs), settledLog = logCount(twoTabs);
+    const resent = await put(twoTabs, good);
+    check('a rating sent again after a newer review is answered as applied, not refused',
+        resent.status === 200 && scheduleOf(rowOf(twoTabs)) === scheduleOf(settled) && logCount(twoTabs) === settledLog, show(resent));
+    // Tab 1, still showing the card as its own Good left it, rates it again:
+    // its arithmetic starts from a memory the lapse took away, and writing it
+    // would undo tab 2's review. Refused, with the message to reload.
+    await refused('a tab one review behind a lapse is refused rather than overwrite it',
+        srs.computeSrsUpdate({ ...afterFirst, ...good }, 'easy', new Date(NOW - 60_000)), twoTabs);
+}
+
 // ---------------------------------------------------------------------------
 console.log('\n--- every write an honest client sends is still taken ---');
 // A fitted vector the server holds: the defaults nudged, clipped into ts-fsrs's bounds.
