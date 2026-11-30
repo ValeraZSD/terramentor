@@ -1,27 +1,20 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Info, RefreshCw, X } from 'lucide-react';
+import { Info, X } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { useStore } from '../../store';
 
 /**
  * The strip between the header and the page, in normal flow so it can never
- * cover the tab rail or a review session's buttons. It carries at most one of
- * three things, each shown until answered:
- *
- *   * after an update that did NOT go in: that the old version was put back
- *     (or nothing changed), and why. One that worked is a button in the header
- *     (`UpdatedNote` in UpdateControl.tsx), not a strip across the page;
- *   * once, the question whether to check for updates at all. Checking is off
- *     until someone says yes (SECURITY.md: an idle default install makes no
- *     connection), and the question waits until the library has a project, so
- *     it never stands on top of the first-run screens.
+ * cover the tab rail or a review session's buttons. It carries one thing, shown
+ * until dismissed: after an update that did NOT go in, that the old version was
+ * put back (or nothing changed), and why. One that worked is a button in the
+ * header (`UpdatedNote` in UpdateControl.tsx), not a strip across the page.
+ * The automatic check is switched on in Settings > About; the page never asks.
  */
 export default function UpdateNotice() {
     const { t } = useTranslation();
     const status = useStore(s => s.updateStatus);
-    const hasProjects = useStore(s => s.projects.length > 0);
-    const setAuto = useStore(s => s.setAutoUpdateCheck);
     const dismissResult = useStore(s => s.dismissUpdateResult);
     const [details, setDetails] = useState(false);
     if (!status) return null;
@@ -44,21 +37,6 @@ export default function UpdateNotice() {
         );
     }
 
-    if (!status.asked && !status.enabled && hasProjects && status.controls !== false) {
-        return (
-            <Strip>
-                <RefreshCw className="w-5 h-5 text-accent-fg shrink-0" aria-hidden="true" />
-                <div className="min-w-0 flex-1 basis-64">
-                    <p className="font-medium">{t("Check for new versions automatically?")}</p>
-                    <p className="text-slate-600 dark:text-slate-300">{t("Every few hours Terramentor can look up whether a newer version is out, and tell you. Nothing about you or your library is sent, and nothing is installed without you. You can change this in Settings.")}</p>
-                </div>
-                <div className="flex gap-2 shrink-0 ms-auto">
-                    <Button size="sm" variant="neutral" onClick={() => setAuto(false)}>{t("Not now")}</Button>
-                    <Button size="sm" variant="primary" onClick={() => setAuto(true)}>{t("Check automatically")}</Button>
-                </div>
-            </Strip>
-        );
-    }
     return null;
 }
 
