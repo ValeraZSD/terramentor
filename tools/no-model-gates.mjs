@@ -380,13 +380,11 @@ try {
         check('…and the short sentence is in every interface language',
             readdirSync(new URL('../src/locales/', import.meta.url)).filter(f => f.endsWith('.json'))
                 .every(f => typeof JSON.parse(readFileSync(new URL(`../src/locales/${f}`, import.meta.url), 'utf8'))[short] === 'string'));
-        // Over a greyed Send, the home page's "to start learning" read as
-        // unrelated to the question: the panel's notice names the assistant.
+        // The panel's own no-model title (drawn and read in assistant-drawer-gates).
         const panelTitle = 'Connect an AI model so the assistant can answer';
-        check('the composer\'s no-model notice says the assistant needs a model to answer, in every interface language',
-            drawer.includes(`connectHeadline={tr("${panelTitle}")}`)
-            && readdirSync(new URL('../src/locales/', import.meta.url)).filter(f => f.endsWith('.json'))
-                .every(f => typeof JSON.parse(readFileSync(new URL(`../src/locales/${f}`, import.meta.url), 'utf8'))[panelTitle] === 'string'));
+        check('the composer\'s no-model title is in every interface language',
+            readdirSync(new URL('../src/locales/', import.meta.url)).filter(f => f.endsWith('.json'))
+                .every(f => String(JSON.parse(readFileSync(new URL(`../src/locales/${f}`, import.meta.url), 'utf8'))[panelTitle] ?? '').trim() !== ''));
         // The card stands in the list-closed branch: with the conversation
         // list open it is not drawn, so the notice must not step aside then.
         const listAt = drawer.indexOf('{showList ? (');

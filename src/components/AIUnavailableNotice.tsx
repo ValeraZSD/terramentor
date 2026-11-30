@@ -18,8 +18,8 @@ interface Props {
     /** Runs before the connect buttons open Settings (`ConnectAIActions`). */
     onLeave?: () => void;
     /** The title when nothing is connected, for a surface whose own action
-     *  waits on the model: the assistant's greyed Send needs a title that
-     *  names the assistant, not the shared "to start learning". */
+     *  needs the model (the assistant names itself rather than the shared
+     *  "to start learning"). Other states keep their shared titles. */
     connectHeadline?: string;
 }
 
