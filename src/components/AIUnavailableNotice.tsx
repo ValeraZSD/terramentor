@@ -68,7 +68,7 @@ export default function AIUnavailableNotice({ status, onRetry, variant = 'inline
         <div className={`flex items-start gap-3 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl ${className}`}>
             <Icon className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-px" aria-hidden="true" />
             <div className="flex-1">
-                <p className="text-sm font-medium text-amber-900 dark:text-amber-200">{info.headline}</p>
+                <p className="text-pretty text-sm font-medium text-amber-900 dark:text-amber-200">{info.headline}</p>
                 {!info.connect && (
                     <p className="text-sm text-amber-800 dark:text-amber-300 mt-0.5">
                         {info.detail}
