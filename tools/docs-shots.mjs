@@ -121,8 +121,6 @@ async function serveChild({ mode, dir, port }) {
                     ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
         put.run('ai_enabled', 'false');
         put.run('update_check', 'off');
-        // Answered, or the app asks about it in a strip over every screen.
-        put.run('update_check_asked', '1');
         cast = JSON.parse(readFileSync(join(dir, 'docs-shots.json'), 'utf8'));
         cast.ids = resolveCast(db, cast);
         if (cast.prove?.seed !== undefined) {

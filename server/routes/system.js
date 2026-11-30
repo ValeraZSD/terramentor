@@ -69,8 +69,6 @@ app.post('/api/updates/check', wrap(async (req, res) => {
 app.put('/api/updates/auto', wrap(async (req, res) => {
     const enabled = req.body?.enabled === true;
     setSettingValue('update_check', enabled ? 'on' : 'off');
-    // Either answer settles the one-time "check for updates?" question.
-    setSettingValue('update_check_asked', '1');
     if (!enabled) {
         stopUpdatePoll();
         return res.json(withInstall(req, readUpdateState()));

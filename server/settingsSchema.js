@@ -290,6 +290,7 @@ export const SETTINGS = {
     update_answer_channel: server('desktop'),
     update_channel: server('desktop'),
     update_check: server('desktop'),
+    // Nothing reads or writes it now; older libraries still hold the row.
     update_check_asked: server('desktop'),
 
     // ---- Written by the app itself --------------------------------------------------

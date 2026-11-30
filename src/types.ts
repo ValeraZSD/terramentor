@@ -2534,8 +2534,6 @@ export interface UpdateStatus {
     deployment: 'docker' | 'git' | 'source' | 'desktop';
     updateCommand: string | null;
     throttled?: boolean;
-    /** The one-time "check for updates?" question has been answered. */
-    asked?: boolean;
     /** False for a device in without the password: it reads the panel and
      *  presses nothing on it. Absent means it may. */
     controls?: boolean;

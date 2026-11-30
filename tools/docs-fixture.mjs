@@ -178,8 +178,6 @@ export async function startFixture() {
                             ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
     // A library someone has used: past the welcome and the first-run notes.
     for (const key of ['welcome_done', 'ai_setup_dismissed', 'onboarding_dismissed']) set.run(key, 'true');
-    // Asked about update checks and said no: the strip stays away and nothing goes out.
-    set.run('update_check_asked', '1');
     set.run('ai_enabled', 'false');
     set.run('ai_ollama_url', `http://127.0.0.1:${stub.address().port}`);
     set.run('embedding_model', 'stub-embed');

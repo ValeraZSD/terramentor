@@ -55,8 +55,6 @@ function readUpdateState() {
         errorKey: failed.messageKey ?? null,
         errorParams: failed.params ?? null,
         repoUrl: REPO_URL,
-        // Whether the person has answered "check for updates?" once, either way.
-        asked: getSetting('update_check_asked', '') === '1',
         deployment: appVersion().deployment,
         updateCommand: appVersion().updateCommand,
     };
