@@ -60,6 +60,7 @@ import { serverText, storedError } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { speechAvailable } from '../utils/readAloud';
+import { questionHash } from '../utils/questionHash';
 import OwnLine from './ui/OwnLine';
 
 interface Props {
@@ -559,7 +560,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // is connected (`noModelCard`); the flag alone says which failure it was.
     // `files`: the attachments of a question kept in the transcript, which
     // never went back to the composer, so Try again sends them again.
-    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean } | null>(null);
+    // `stopped`: the card of a turn the app stopped under (a kept record), raised
+    // only while its question is the conversation's unanswered last message.
+    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean } | null>(null);
     // For a history load, which replaces the log: the question kept beside
     // this card has no stored row, so the load puts it back under the rows.
     const turnErrorRef = useRef(turnError);
@@ -1327,6 +1330,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // retry hands the text back.
     // The dock keeps finished tasks briefly; that is the window this reads, so
     // a panel opened later shows nothing, which is right — the turn is over.
+    // A record of a turn the app stopped under is kept until dismissed; it is
+    // raised only while its question is still the last, unanswered message.
     useEffect(() => {
         if (!open || streaming) return;
         // Only this conversation's: a card about a question asked in another
@@ -1359,11 +1364,31 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .catch(() => { })
             .then(rows => {
                 if (!openRef.current || abortRef.current || !rows) return;
-                const question = failed.meta?.message ?? '';
+                let question = failed.meta?.message ?? '';
                 // The last user row already saying it means the turn was
                 // partially answered and its row survived — splice nothing,
                 // the card sits under the existing question.
                 const lastUser = [...rows].reverse().find(m => m.role === 'user');
+                // A record of a turn the app stopped under stays until it is
+                // dismissed (days, not minutes), so it outlives its retry: the
+                // card is raised only while the conversation still ends on
+                // that question with no answer after it. A question too long
+                // for the record (server/taskStore.js) is that last row when
+                // its first characters, length and hash are the ones the
+                // record kept: a retry keeps the original row, however old, and a
+                // different question asked since is never taken for it.
+                if (failed.failure?.interrupted) {
+                    const last = rows[rows.length - 1];
+                    if (!last || last.role !== 'user') return;
+                    if (failed.meta?.message == null) {
+                        const head = failed.meta?.messageHead;
+                        const length = failed.meta?.messageLength;
+                        const hash = failed.meta?.messageHash;
+                        if (typeof head !== 'string' || typeof hash !== 'string' || last.content.length !== length
+                            || !last.content.startsWith(head) || questionHash(last.content) !== hash) return;
+                        question = last.content;
+                    } else if (last.content !== question) return;
+                }
                 if (question && (!lastUser || lastUser.content !== question)) {
                     const bubbleId = -Date.now() - 2;
                     splicedUserIdsRef.current.set(bubbleId, question);
@@ -1372,9 +1397,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         created_at: new Date().toISOString(),
                     } as ChatMessage]);
                 }
-                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), text: question, keptIn: 'chat', picked: !!failed.meta?.picked, noModel: failed.failure?.noModel === true });
+                setTurnError({ message: storedError(failed) || tr("The answer could not be written."), text: question, keptIn: 'chat', picked: !!failed.meta?.picked, stopped: failed.failure?.interrupted === true, noModel: failed.failure?.noModel === true });
             });
     }, [open, streaming, aiTasks, loadHistory, conversationId, tr]);
+
+    // A stopped turn's card holds only while the log still ends on its question:
+    // history read since that shows an answer after it (the question asked again
+    // on another device) retires the card.
+    useEffect(() => {
+        if (!turnError?.stopped || streaming) return;
+        const last = messages[messages.length - 1];
+        if (!last || last.role !== 'user' || last.content !== turnError.text) setTurnError(null);
+    }, [messages, turnError, streaming]);
 
     // `keepComposer`: a tapped answer under the assistant's question. It is the
     // whole message, so a draft typed meanwhile and files waiting to go stay in
@@ -1407,6 +1441,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // produces nothing puts them back (the server hands them back too).
         const sentFiles: ComposerFile[] = keepComposer ? [] : resend ?? files.take();
         const sentAttachments = sentFiles.map(f => f.server).filter((a): a is ChatAttachment => !!a);
+        // The same words, with no new files, under a STORED question that has
+        // no answer (a turn the app stopped under): the server answers that
+        // row rather than writing another (runChatTurn), so the screen shows
+        // the one it has, and a failure leaves it there.
+        const shown = messagesRef.current;
+        const lastShown = shown[shown.length - 1];
+        const asksAgain = !!message && sentAttachments.length === 0
+            && lastShown?.role === 'user' && lastShown.id > 0 && lastShown.content === message;
         // A resent question was not in the composer: a draft typed since stays.
         if (fromComposer) setInput('');
         setStreamed('');
@@ -1428,7 +1470,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // and the conversation is read again once the turn settles.
         const outdated = loadsInFlightRef.current > 0;
         shownLoadRef.current = ++loadSeqRef.current;
-        setMessages(prev => [...prev, {
+        if (!asksAgain) setMessages(prev => [...prev, {
             id: userId, role: 'user', content: message, created_at: new Date().toISOString(),
             ...(sentAttachments.length ? { attachments: sentAttachments.map(a => ({ ...a, sent: true })) } : {}),
         } as ChatMessage]);
@@ -1598,9 +1640,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // sent again from its card stays in the log either way, with
                 // its own files: the composer may hold a newer draft. A pressed
                 // answer always leaves the log, so its buttons are live again.
+                // A question asked again under its stored row added no bubble
+                // of its own: the stored one stays, whatever the failure.
                 const keptInLog = !keepComposer && (terminal || !fromComposer);
-                if (keptInLog) splicedUserIdsRef.current.set(userId, message);
-                else setMessages(prev => prev.filter(m => m.content !== message || m.role !== 'user' || m.id !== userId));
+                if (!asksAgain) {
+                    if (keptInLog) splicedUserIdsRef.current.set(userId, message);
+                    else setMessages(prev => prev.filter(m => m.content !== message || m.role !== 'user' || m.id !== userId));
+                }
                 // The trace goes with it. The server drops its own copy of an
                 // unanswered turn for the same reason (runChatTurn), so keeping
                 // ours would leave a reasoning panel hanging under no question.
@@ -1629,6 +1675,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // What the outdated load came to read; a dropped turn reads it above.
             if (outdated && !dropped) loadHistory().catch(() => { });
             else if (unanswered) loadHistory().catch(() => { });
+            // A question asked again added no bubble, trusting the stored one;
+            // if that row was answered meanwhile (another device), the server
+            // stored a new question, so the log is read to show what it holds.
+            else if (asksAgain && !dropped) loadHistory().catch(() => { });
         }
     }, [streaming, view, currentProjectId, selectedNodeId, feedFocusItemId, loadHistory, trackActions, switchTo, refreshList, say, tr]);
 
@@ -2427,7 +2477,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     back while the list is open. Nor does it ask for a model
                     the chat job already has on its own list. */}
                 {status && !streaming && !isAIUsable(status) && !(noModelCard && !showList) && !(isAINotConnected(status) && status.chatReady === true) && (
-                    <AIUnavailableNotice status={status} onLeave={() => { if (!docked) onClose(); }} />
+                    <AIUnavailableNotice
+                        status={status}
+                        connectHeadline={tr("Connect an AI model so the assistant can answer")}
+                        onLeave={() => { if (!docked) onClose(); }}
+                    />
                 )}
                 {stoppedPartial && !streaming && !showList && (
                     <Button

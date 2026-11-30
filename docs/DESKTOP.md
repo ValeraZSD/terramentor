@@ -12,7 +12,9 @@ is built. The first half is for the first reader.
 
 Get the zip for your system from the
 [releases page](https://github.com/ValeraZSD/terramentor/releases) and unpack it
-anywhere you like: your Downloads folder, `C:\Apps`, a USB stick.
+into a folder where it can stay: `C:\Apps`, `~/Applications`, a USB stick. Updates
+replace the app inside that folder, so keep it out of folders you clear out from
+time to time, such as Downloads.
 
 | System  | Start it with                                                                      |
 |---------|------------------------------------------------------------------------------------|
