@@ -420,7 +420,39 @@ export async function swapIn({ appRoot, nextDir, previousDir, names, journalFile
         await undoSwap({ journal, journalFile, rename });
         throw e;
     }
+    // From here every file is the new version's: a start after this moment
+    // reads one version whole (startsMidSwap).
+    journal.swappedAt = Date.now();
+    save();
     return journal;
+}
+
+/**
+ * Did this process start while an update was still moving the app's files?
+ * Such a start may have read some of its modules from the old version and some
+ * from the new, and a server run that way answers the new window with the old
+ * rules (the window was refused and the page reloaded without end). It steps
+ * aside instead: the updater starts the new version and opens its window when
+ * the files are in place.
+ *
+ * Only while an updater is at work (`updaterAlive`): a journal with none left
+ * is a swap cut short, which the launcher undoes before anything else. A start
+ * after the swap, while the updater waits for the new version to answer, is
+ * the new version whole and goes ahead; the updater's own start is one of
+ * those. A journal from an updater that does not mark the end of its swap is
+ * judged from the files: over once every recorded move is made and nothing is
+ * left in `next` to move.
+ */
+export function startsMidSwap({ updateDir, startedAt, updaterAlive }) {
+    let journal;
+    try { journal = JSON.parse(readFileSync(join(updateDir, 'swap.json'), 'utf8')); } catch { return false; }
+    if (!updaterAlive()) return false;
+    if (Number.isFinite(journal?.swappedAt)) return startedAt < journal.swappedAt;
+    const moves = Array.isArray(journal?.moves) ? journal.moves : [];
+    if (!moves.every((m) => m && typeof m.to === 'string' && existsSync(m.to))) return true;
+    let left = [];
+    try { left = readdirSync(join(updateDir, 'next')).filter((n) => !NEVER_MOVED.has(n)); } catch { /* none left */ }
+    return left.length > 0;
 }
 
 /** Undo a swap from its journal, last move first. A move that never happened

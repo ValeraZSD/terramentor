@@ -1005,6 +1005,56 @@ await killApp();
         && JSON.parse(readFileSync(join(app, 'package.json'), 'utf8')).version === '3.0.0' && readdirSync(join(scratch, 'busy-prev')).length === 0);
 }
 
+// 3e2. A start that came while the files were moving steps aside. Such a start
+// read some modules from the old version and some from the new: it served the
+// old server's rules to the new window, which was refused ("Cross-origin
+// request refused") and reloaded without end. The journal says when the swap
+// ended; a start before that moment leaves the start to the updater.
+{
+    const upd = join(scratch, 'midswap', '.update');
+    rmSync(join(scratch, 'midswap'), { recursive: true, force: true });
+    mkdirSync(join(upd, 'next'), { recursive: true });
+    const jf = join(upd, 'swap.json');
+    const alive = () => true;
+    const asks = (journal, startedAt, updaterAlive = alive) => {
+        if (journal === null) rmSync(jf, { force: true }); else writeFileSync(jf, JSON.stringify(journal));
+        return core.startsMidSwap({ updateDir: upd, startedAt, updaterAlive });
+    };
+    const ended = 1_000_000;
+    check('a start with no swap under way goes ahead', asks(null, 5) === false);
+    check('a start before the swap ended steps aside', asks({ moves: [], swappedAt: ended }, ended - 1) === true);
+    check('...and one from the moment it ended goes ahead (the updater\'s own start)', asks({ moves: [], swappedAt: ended }, ended) === false);
+    check('a journal with no updater left is a swap cut short, not one under way', asks({ moves: [], swappedAt: ended }, ended - 1, () => false) === false);
+    // A journal from an updater that does not mark the end: judged from the files.
+    const made = join(scratch, 'midswap', 'made');
+    writeFileSync(made, 'x');
+    const missing = join(scratch, 'midswap', 'not-yet');
+    check('an unmarked swap with a recorded move not yet made is under way', asks({ moves: [{ from: 'a', to: made }, { from: 'b', to: missing }] }, 5) === true);
+    writeFileSync(join(upd, 'next', 'server'), 'still to move');
+    check('an unmarked swap with files left to move is under way', asks({ moves: [{ from: 'a', to: made }] }, 5) === true);
+    rmSync(join(upd, 'next', 'server'));
+    check('an unmarked swap with every move made and nothing left is over', asks({ moves: [{ from: 'a', to: made }] }, 5) === false);
+    // The mark itself: swapIn writes it into the journal once the last rename is made.
+    const app = join(scratch, 'marked');
+    makeApp(app, '5.0.0');
+    const next = join(scratch, 'marked-next');
+    makeApp(next, '5.0.1');
+    const names = core.appTopLevel(core.parseFileList(readFileSync(join(app, 'files.json'), 'utf8')));
+    const markJf = join(scratch, 'marked.json');
+    let seen = null;
+    const before = Date.now();
+    await core.swapIn({ appRoot: app, nextDir: next, previousDir: join(scratch, 'marked-prev'), names, journalFile: markJf,
+        rename: (a, b) => { renameSync(a, b); seen ??= JSON.parse(readFileSync(markJf, 'utf8')); } });
+    const after = JSON.parse(readFileSync(markJf, 'utf8'));
+    check('the journal names no end while files are moving, and the end once the last one moved',
+        seen && seen.swappedAt === undefined && after.swappedAt >= before && after.swappedAt <= Date.now() && after.moves.length > 0, JSON.stringify({ seen, swappedAt: after.swappedAt }));
+    const launcher = readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8');
+    const main = launcher.slice(launcher.indexOf('// --- main'));
+    check('the launcher asks before it looks for a running copy, and leaves without starting one',
+        main.indexOf('startedMidSwap()') > 0 && main.indexOf('startedMidSwap()') < main.indexOf('settleStart(')
+        && /startedMidSwap\(\)\) \{[^}]*process\.exit\(0\)/.test(main));
+}
+
 // 3f. A staged version that is not newer than the installed one is refused
 // by the updater itself, whatever the server staged.
 {
