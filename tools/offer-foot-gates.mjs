@@ -254,11 +254,31 @@ console.log('--- a course change the assistant offers ---');
     // offers the change again and claims nothing about what came back.
     globalThis.__api = {
         getAssistantTarget: async () => ({ name: 'Dutch B1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }),
-        getAssistantEdit: async () => ({ edit: { id: 6, undone: true, before: { name: 'Dutch' } } }),
+        getAssistantEdit: async (source) => { reads.push(source); return { edit: { id: 6, undone: true, before: { name: 'Dutch' } } }; },
     };
+    const reads = [];
     const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { name: 'Dutch A1' }, refused: [] }], turnKey: '4101' }));
     await wait(20);
-    check('undone, read back after a reload: the change is offered again, with no "back as it was"',
+    check('undone, read back after a reload: the record is read, the change is offered again, with no "back as it was"',
+        reads.length === 1 && reads[0] === '4101:project:0'
+        && !!button(m.host, 'Rename the course') && !/Undone: it is back as it was\./.test(m.host.textContent), `${JSON.stringify(reads)} ${m.host.textContent}`);
+    m.done();
+}
+{
+    // An Undo the server finds already done (another tab undid it first,
+    // perhaps keeping a field): its answer names no fields, so the foot
+    // claims nothing about what came back.
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ name: 'Dutch', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }),
+        applyAssistantEdit: async () => ({ current: { name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }, id: 6 }),
+        undoAssistantEdit: async () => ({ alreadyUndone: true }),
+    };
+    const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { name: 'Dutch A1' }, refused: [] }], turnKey: `t${++turn}` }));
+    await act(async () => { button(m.host, 'Rename the course').click(); });
+    await wait(20);
+    await act(async () => { button(m.host, 'Undo').click(); });
+    await wait(20);
+    check('an Undo already done elsewhere: the change is offered again, with no "back as it was"',
         !!button(m.host, 'Rename the course') && !/Undone: it is back as it was\./.test(m.host.textContent), m.host.textContent);
     m.done();
 }

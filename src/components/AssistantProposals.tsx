@@ -363,7 +363,9 @@ type EditOutcome = {
     editId: number;
     /** What the preview showed before Apply: the "before" side of an applied change. */
     before: Record<string, string | number | null>;
-    /** Fields Undo left alone because the learner changed them since. */
+    /** Fields Undo left alone because the learner changed them since; absent when
+     *  that is not known (an Undo read back after a reload, one already done
+     *  elsewhere, a deleted target). */
     kept?: string[];
 };
 const editOutcomes = new Map<string, EditOutcome>();
@@ -442,7 +444,7 @@ function useAppliedChange({ kind, targetId, projectId, changes, outcomeKey, sour
         try {
             const r = await api.undoAssistantEdit(outcome.editId);
             if (r.current) setCurrent(r.current);
-            setOutcome({ ...outcome, state: 'undone', kept: r.kept ?? [] });
+            setOutcome({ ...outcome, state: 'undone', kept: r.kept });
             if (kind === 'project' || kind === 'topic') void loadProjects({ silent: true });
         } catch (e) {
             addToast('error', t("Could not undo the change"), e instanceof Error ? e.message : String(e));
