@@ -213,7 +213,10 @@ let pagePatternPref: { id: PagePatternId; strength: number } = (() => {
 const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) => {
     const root = document.documentElement;
     const { id, strength } = pagePatternPref;
-    const image = pagePatternImage(id, theme, tint, strength);
+    // Higher contrast draws no pattern, and caches none, so the boot script
+    // (which runs before the contrast is known) never paints one either.
+    const imageFor = (mode: Theme) => (contrastMore ? null : pagePatternImage(id, mode, tint, strength));
+    const image = imageFor(theme);
     if (image) {
         root.style.setProperty('--page-pattern', image);
         root.setAttribute('data-page-pattern', id);
@@ -224,7 +227,7 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
     const other: Theme = theme === 'dark' ? 'light' : 'dark';
     patchThemeCache({
         pagePattern: image,
-        otherPagePattern: choice === 'system' ? pagePatternImage(id, other, tint, strength) : undefined,
+        otherPagePattern: choice === 'system' ? imageFor(other) : undefined,
         pagePatternId: id,
         pagePatternStrength: strength,
     });

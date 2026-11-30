@@ -68,7 +68,9 @@
         // The page pattern (Settings → General → Appearance → Background) is
         // drawn in the page's colour, so it is cached computed, like the
         // surfaces, and lands with them; `src/utils/pagePattern.ts` makes it.
-        if (t.pagePattern && t.pagePatternId) {
+        // Only the shape the store writes: an inline SVG and a plain name.
+        if (typeof t.pagePattern === 'string' && /^url\("data:image\/svg\+xml,[^"]*"\)$/.test(t.pagePattern)
+            && /^[a-z]+$/.test(t.pagePatternId)) {
             root.style.setProperty('--page-pattern', t.pagePattern);
             root.setAttribute('data-page-pattern', t.pagePatternId);
         }

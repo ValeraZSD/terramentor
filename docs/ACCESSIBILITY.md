@@ -251,9 +251,11 @@ Latest result, 23 November 2026, NVDA 2026.3 with Microsoft Edge:
 - `theme-ramp-gates.mjs` and `color-gates.mjs`: every colour theme keeps body and muted text
   above their contrast floors in light and dark, and a project colour is darkened until white
   text on it meets AA.
-- `page-pattern-gates.mjs`: a background pattern (Settings → General → Background) keeps muted
-  text in the reading column at AA over its strongest line, in every colour theme, light and
-  dark, and is gone under Higher contrast, a forced colour palette and print.
+- `page-pattern-gates.mjs`: a background pattern (Settings → General → Appearance → Background)
+  keeps muted text in the reading column at AA over its strongest line, in every shipped colour
+  theme, light and dark (a theme whose muted text is under AA on the plain page loses at most 3%
+  more), and is gone under Higher contrast, a forced colour palette and print, from the first
+  frame of a load.
 - `control-gates.mjs`: buttons and fields take their size and shape from the shared controls,
   so the same action looks the same everywhere.
 

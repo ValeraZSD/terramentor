@@ -29,7 +29,7 @@ import { themeRamp, type ThemeMode } from './themeRamp';
  * page colour lies over the pattern inside it, so lines of text sit on a page
  * that is almost plain while the margins carry the drawing.
  *
- * WHAT IT COSTS. One SVG of a few kilobytes per pattern, made in the page as
+ * WHAT IT COSTS. One SVG of 4 to 8 KB per pattern, made in the page as
  * a data: URL (no file to fetch, nothing to cache wrongly); the browser draws
  * the tile once and repeats the bitmap. No animation, no blur.
  */
@@ -146,7 +146,8 @@ export function layoutPattern(id: Exclude<PagePatternId, 'none'>): PlacedShape[]
 
 const layouts = new Map<string, PlacedShape[]>();
 
-function computeLayout(id: Exclude<PagePatternId, 'none'>): PlacedShape[] {
+/** The layout worked out afresh; exported so the gate can show two runs agree. */
+export function computeLayout(id: Exclude<PagePatternId, 'none'>): PlacedShape[] {
     const spec = PAGE_PATTERNS[id];
     if (spec.kind !== 'icons') return [];
     const rand = seeded(id);
@@ -266,9 +267,21 @@ export function patternInk(mode: ThemeMode, tint: string, strength: number): { i
  *  mode's muted text has room to spare and lets more of the drawing through. */
 export const LANE_VEIL = { light: 0.95, dark: 0.8 } as const;
 
-/** The CSS background for a pattern, or null for none. */
+/** The CSS background for a pattern, or null for none. Every theme repaint
+ *  asks for it (and a slider drag asks once per step), so the last few are
+ *  kept: the same pattern, mode, tint and strength is the same string. */
 export function pagePatternImage(id: PagePatternId, mode: ThemeMode, tint: string, strength: number): string | null {
     if (id === 'none') return null;
-    const { ink, opacity } = patternInk(mode, tint, strength);
-    return svgDataUrl(patternSvg(id, ink, opacity));
+    const key = `${id}|${mode}|${tint}|${strength}`;
+    let image = images.get(key);
+    if (image === undefined) {
+        const { ink, opacity } = patternInk(mode, tint, strength);
+        image = svgDataUrl(patternSvg(id, ink, opacity));
+        if (images.size >= MAX_KEPT_IMAGES) images.delete(images.keys().next().value as string);
+        images.set(key, image);
+    }
+    return image;
 }
+
+const images = new Map<string, string>();
+const MAX_KEPT_IMAGES = 40;

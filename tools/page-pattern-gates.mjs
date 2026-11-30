@@ -35,6 +35,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import vm from 'node:vm';
 import { bundleTs } from './lib/bundleTs.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -59,7 +60,7 @@ let mod;
 try {
     mod = await bundleTs('src/utils/pagePattern.ts', scratch, {
         what: 'page patterns',
-        needs: ['PAGE_PATTERN_IDS', 'PAGE_PATTERNS', 'TILE', 'LANE_VEIL', 'layoutPattern', 'patternSvg', 'patternInk', 'svgDataUrl', 'pagePatternImage',
+        needs: ['PAGE_PATTERN_IDS', 'PAGE_PATTERNS', 'TILE', 'LANE_VEIL', 'layoutPattern', 'computeLayout', 'patternSvg', 'patternInk', 'svgDataUrl', 'pagePatternImage',
             'MIN_PATTERN_STRENGTH', 'MAX_PATTERN_STRENGTH', 'DEFAULT_PATTERN_STRENGTH', 'clampPatternStrength'],
         plugins: [stubPlugin],
     });
@@ -67,7 +68,7 @@ try {
     try { rmSync(scratch, { recursive: true, force: true }); } catch { }
 }
 if (!mod) process.exit(0);
-const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, patternSvg, patternInk, svgDataUrl, pagePatternImage,
+const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, computeLayout, patternSvg, patternInk, svgDataUrl, pagePatternImage,
     MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, DEFAULT_PATTERN_STRENGTH, clampPatternStrength } = mod;
 const { themeRamp } = await import(pathToFileURL(join(root, 'src/utils/themeRamp.ts')).href);
 
@@ -134,10 +135,6 @@ const INK = '#123456';
 // A hole wider than this (tile units, px at 100% interface size) shows as a
 // gap repeating down the page.
 const MAX_HOLE = 30;
-if (process.argv.includes('--holes')) {
-    for (const id of ICON_PATTERNS) console.log(id.padEnd(8), largestHole(layoutPattern(id)).toFixed(1));
-    process.exit(0);
-}
 
 for (const id of ICON_PATTERNS) {
     const spec = PAGE_PATTERNS[id];
@@ -166,8 +163,10 @@ for (const id of ICON_PATTERNS) {
     ok(`${id} · every shape it lists is in the tile`, absent.length === 0, `missing: ${absent.join(', ')}`);
     ok(`${id} · every shape lies on the square`, placed.every((p) => p.x >= 0 && p.x < TILE && p.y >= 0 && p.y < TILE),
         'a shape centred outside [0, TILE)');
-    ok(`${id} · the layout is the same every time`, JSON.stringify(placed) === JSON.stringify(layoutPattern(id)),
-        'two calls gave two layouts');
+    // Worked out twice from scratch, not read twice from the module's memo.
+    ok(`${id} · the layout is the same every time`, JSON.stringify(computeLayout(id)) === JSON.stringify(computeLayout(id))
+        && JSON.stringify(placed) === JSON.stringify(computeLayout(id)),
+        'two runs gave two layouts');
 }
 
 // Controls: the seam check must see a dropped copy, the spacing check must see
@@ -304,6 +303,14 @@ for (const media of ['(forced-colors: active)', 'print']) {
     ok(`css · no pattern under @media ${media}`, blocks.some((m) => /\.page-canvas/.test(m[1]) && clears(m[2])),
         'the rule that clears it is missing');
 }
+// The veil lies OVER the pattern (the first background layer is the top one)
+// and follows the canvas's own lane.
+const canvasBody = /html\[data-page-pattern\] \.page-canvas\s*\{([^}]*)\}/.exec(CSS)?.[1] ?? '';
+const veilAt = canvasBody.indexOf('var(--page-veil)'), patternAt = canvasBody.indexOf('var(--page-pattern)');
+ok('css · the veil is the top layer, over the pattern', veilAt >= 0 && patternAt > veilAt,
+    'var(--page-veil) does not come before var(--page-pattern) in background-image');
+const laneStops = (canvasBody.match(/var\(--lane,/g) ?? []).length;
+ok('css · the veil\'s four stops all follow --lane', laneStops === 4, `${laneStops} of the gradient's stops read var(--lane)`);
 ok('css · the pattern never repaints on scroll (no fixed attachment)', !/page-canvas[^}]*background-attachment:\s*fixed/.test(CSS),
     'background-attachment: fixed on .page-canvas');
 const defaultLane = Number(/var\(--lane,\s*([\d.]+)rem\)/.exec(CSS)?.[1]);
@@ -332,11 +339,41 @@ ok('lane · the scrolling canvases were found', scrollers >= 6, `${scrollers} fo
 // that follows the system.
 const BOOT = read('public/theme-boot.js');
 const STORE = read('src/store.ts');
-ok('boot · the pattern is painted before the first frame',
-    /\bt\.pagePattern = t\.otherPagePattern;/.test(BOOT)
-    && /setProperty\('--page-pattern', t\.pagePattern\)/.test(BOOT)
-    && /setAttribute\('data-page-pattern', t\.pagePatternId\)/.test(BOOT),
-    'theme-boot.js does not replay the cached pattern (and the other mode\'s, for "match your system")');
+// Run the boot script itself against a fake page: what it paints is what it does.
+const bootRun = (cache, systemDark = false) => {
+    const props = new Map(), attrs = new Map();
+    const style = { setProperty: (k, v) => props.set(k, v), fontSize: '' };
+    const root = { style, classList: { toggle() { } }, setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k) };
+    const store = { 'terramentor-theme': cache == null ? null : JSON.stringify(cache) };
+    vm.runInNewContext(BOOT, {
+        document: { documentElement: root, querySelector: () => null },
+        localStorage: { getItem: (k) => store[k] ?? null },
+        window: { matchMedia: (q) => ({ matches: systemDark && q === '(prefers-color-scheme: dark)' }) },
+        JSON,
+    });
+    return { image: props.get('--page-pattern'), id: attrs.get('data-page-pattern') };
+};
+{
+    const light = pagePatternImage('leaves', 'light', '#bbf7d0', 50), dark = pagePatternImage('leaves', 'dark', '#bbf7d0', 50);
+    const base = { theme: 'light', themeChoice: 'system', themeVars: {}, otherVars: {}, pagePatternId: 'leaves', pagePattern: light, otherPagePattern: dark };
+    const same = bootRun(base, false);
+    ok('boot · the cached pattern is painted before the first frame', same.image === light && same.id === 'leaves',
+        `painted ${same.id ?? 'nothing'}`);
+    const swapped = bootRun(base, true);
+    ok('boot · a system theme now dark paints the dark pattern', swapped.image === dark && swapped.id === 'leaves',
+        'theme-boot.js did not swap in otherPagePattern');
+    const fixed = bootRun({ ...base, themeChoice: 'light' }, true);
+    ok('boot · a fixed light theme keeps the light pattern on a dark system', fixed.image === light, 'swapped when it should not');
+    const none = bootRun({ ...base, pagePattern: null, otherPagePattern: null }, false);
+    ok('boot · no cached image paints nothing (Plain, Higher contrast)', none.image === undefined && none.id === undefined,
+        `painted ${none.id}`);
+    ok('boot · an empty cache paints nothing', bootRun(null).image === undefined, 'painted with no cache');
+    const foreign = bootRun({ ...base, pagePattern: 'url("https://example.com/x.svg")' }, false);
+    ok('boot · only an inline SVG is replayed from the cache', foreign.image === undefined, 'a remote URL was set as the page pattern');
+}
+ok('store · Higher contrast paints and caches no pattern',
+    /contrastMore \? null : pagePatternImage\(/.test(STORE) && /otherPagePattern: choice === 'system' \? imageFor\(other\)/.test(STORE),
+    'applyPagePatternToDom no longer drops the image under more contrast (the boot script would paint it)');
 ok('boot · the store caches the pattern under the names the boot script reads',
     /patchThemeCache\(\{\s*pagePattern: image,\s*otherPagePattern: [^\n]+\s*pagePatternId: id,/.test(STORE),
     'store.ts applyPagePatternToDom no longer writes pagePattern / otherPagePattern / pagePatternId');
