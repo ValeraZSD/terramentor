@@ -523,6 +523,13 @@ section('with no model to answer, every way to send waits instead of failing aft
     check('…and Send is greyed', !!send && send.disabled, send ? 'enabled' : 'no Send button');
     const chips = [...p.w.document.querySelectorAll('button')].filter(b => b.className.includes('rounded-full') && /\S/.test(b.textContent || ''));
     check('…and so is every starter question', chips.length > 0 && chips.every(b => b.disabled), chips.map(b => `${b.textContent}:${b.disabled}`).join(', '));
+    // Over a greyed Send, the home page's "to start learning" reads as
+    // unrelated to the question: the panel's title names the assistant.
+    const titled = p.text();
+    check('…and the notice over them says the assistant needs a model to answer, not the home page\'s "to start learning"',
+        titled.includes('Connect an AI model so the assistant can answer') && !titled.includes('to start learning'),
+        titled.slice(-400));
+    check('…with the connect buttons under it', !!p.button(/^Connect OpenRouter/), titled.slice(-400));
     // A model connected in another tab: coming back asks again, and Send
     // works without waiting for the minute's poll.
     await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
@@ -533,6 +540,18 @@ section('with no model to answer, every way to send waits instead of failing aft
     await p.fire(again, 'click');
     check('…and sends the question that waited', p.requests.some(q => /\/ai\/assistant\/stream$/.test(q.url) && JSON.parse(q.body).message === 'what is a vector?'),
         p.requests.map(q => q.url).join(' '));
+    p.close();
+}
+
+section('the assistant\'s own title is for nothing connected only: AI turned off keeps its own words');
+{
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/status/, json({ provider: 'ollama', ollamaUrl: '', baseUrl: '', hasApiKey: false, connected: false, chatReady: false, model: '', enabled: false, available: false }));
+    await p.answer(/\/ai\/conversations$/, json([]));
+    const off = p.text();
+    check('with AI turned off, the notice says so and does not ask to connect a model',
+        off.includes('AI features are turned off') && !off.includes('so the assistant can answer'), off.slice(-400));
     p.close();
 }
 

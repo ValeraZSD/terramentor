@@ -2477,7 +2477,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     back while the list is open. Nor does it ask for a model
                     the chat job already has on its own list. */}
                 {status && !streaming && !isAIUsable(status) && !(noModelCard && !showList) && !(isAINotConnected(status) && status.chatReady === true) && (
-                    <AIUnavailableNotice status={status} onLeave={() => { if (!docked) onClose(); }} />
+                    <AIUnavailableNotice
+                        status={status}
+                        connectHeadline={tr("Connect an AI model so the assistant can answer")}
+                        onLeave={() => { if (!docked) onClose(); }}
+                    />
                 )}
                 {stoppedPartial && !streaming && !showList && (
                     <Button

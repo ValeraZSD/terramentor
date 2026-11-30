@@ -176,7 +176,7 @@ export default function ConnectModel({ onStatus }: {
     }
 
     const WAYS: { value: Way; label: string; desc: string }[] = [
-        { value: 'openrouter', label: 'OpenRouter', desc: t("One account for models from every major lab, paid per use. You can set a spending limit on their site.") },
+        { value: 'openrouter', label: 'OpenRouter', desc: t("One account for models from every major lab, paid per use, with a spending limit you set on their site. Some models are free, up to a number of requests a day.") },
         { value: 'key', label: t("Another hosted provider"), desc: t("Anthropic, OpenAI, Google Gemini, or any service with an OpenAI-compatible API, with your own key.") },
         { value: 'local', label: t("A model on this computer"), desc: t("Ollama, LM Studio or llama.cpp. Teaches well with a model of the recommended size, which wants 24 GB of video memory or more.") },
     ];
