@@ -914,8 +914,12 @@ function dismissTask(id) {
     if (isActive(task)) return { ok: false, ...keyed('Task is still active — cancel it first') };
     // A stopped task's record lives on disk until this; one the store could
     // not delete stays listed, so the dismiss can be tried again rather than
-    // the record coming back after a restart.
-    if (!keeping(task, s => s.drop(id))) return { ok: false, storeFailed: true, ...keyed('Could not dismiss this task. Try again.') };
+    // the record coming back after a restart. Any other task's row went at
+    // its settle (or waits in `undropped`), so its dismiss is never refused.
+    if (!keeping(task, s => s.drop(id))) {
+        if (task.failure?.interrupted) return { ok: false, storeFailed: true, ...keyed('Could not dismiss this task. Try again.') };
+        undropped.add(id);
+    }
     if (task.cleanupTimer) clearTimeout(task.cleanupTimer);
     tasksById.delete(id);
     scheduleNotify();

@@ -74,7 +74,8 @@ if (argv[0] === '--store-child') {
     Object.assign(process.env, cfg.env);
     const { taskStore } = await import(`${cfg.serverDir}taskStore.js`);
     if (cfg.action === 'save') taskStore.save(cfg.task);
-    else if (cfg.action === 'peek') {
+    else if (cfg.action === 'peek' || cfg.action === 'peek-app') {
+        if (cfg.action === 'peek-app') await import(`${cfg.serverDir}app.js`);
         const { default: db } = await import(`${cfg.serverDir}database.js`);
         console.log(`STATUSES ${JSON.stringify(db.prepare('SELECT id, status FROM ai_tasks').all())}`);
     } else {
@@ -370,6 +371,8 @@ console.log('\n=== a stopped question too long for the record ===');
     // a task another process is running must stay running.
     const peeked = JSON.parse(/^STATUSES (.*)$/m.exec(await runStore('peek'))?.[1] ?? '[]');
     ok('importing the store marks nothing: the running task is still running', peeked.some(r => r.id === 'long-q' && r.status === 'running'), JSON.stringify(peeked));
+    const peekedApp = JSON.parse(/^STATUSES (.*)$/m.exec(await runStore('peek-app'))?.[1] ?? '[]');
+    ok('…nor does importing the app (a link test): only creating it does', peekedApp.some(r => r.id === 'long-q' && r.status === 'running'), JSON.stringify(peekedApp));
     const out = await runStore('read');
     const rows = JSON.parse(/^STORED (.*)$/m.exec(out)?.[1] ?? '[]');
     const meta = rows.find(r => r.id === 'long-q')?.meta;
@@ -400,6 +403,14 @@ console.log('\n=== a record the store could not delete ===');
     ok('…and the record stays listed, so it can be dismissed again', listed());
     failing = false;
     ok('dismissed again, it goes', tasks.dismissTask(stopped.id)?.ok === true && !listed() && !rows.has(stopped.id), JSON.stringify([...rows.keys()]));
+
+    // A task that finished in this process has no stopped record to lose: its
+    // dismiss goes through even while the store fails.
+    const done = tasks.createTask({ kind: 'today_chat', label: 'Done', origin: { surface: 'assistant' }, run: async () => ({ text: 'ok' }) }).task;
+    for (let i = 0; i < 100 && done.status !== 'done'; i++) await new Promise(r => setTimeout(r, 20));
+    failing = true;
+    ok('a finished task is dismissed even while the store fails', tasks.dismissTask(done.id)?.ok === true && !tasks.listTasks().some(t => t.id === done.id));
+    failing = false;
 
     const run = (label) => tasks.createTask({ kind: 'today_chat', label, origin: { surface: 'assistant' }, run: async () => ({ text: 'ok' }) }).task;
     const settled = async (t) => { for (let i = 0; i < 100 && t.status !== 'done'; i++) await new Promise(r => setTimeout(r, 20)); return t.status; };
