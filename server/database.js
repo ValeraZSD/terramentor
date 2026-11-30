@@ -2504,6 +2504,12 @@ addColumnIfMissing('projects', 'look_back_skipped_at', 'TEXT DEFAULT NULL');
 // later visit (routes/documents.js). NULL on older rows: they show the English.
 addColumnIfMissing('documents', 'error_key', 'TEXT DEFAULT NULL');
 addColumnIfMissing('documents', 'error_params', 'TEXT DEFAULT NULL');
+// A review's FSRS-7 fast trace beside its slow one. The fast trace can stand far
+// above any slow stability the card ever had, so an undo that restores it is
+// checked against the trace it held before that review (server/scheduleBounds.js).
+// NULL on rows from before, and on imported history.
+addColumnIfMissing('review_log', 'stability_fast_before', 'REAL DEFAULT NULL');
+addColumnIfMissing('review_log', 'stability_fast_after', 'REAL DEFAULT NULL');
 // A topic's misses and right answers in time order, read per topic by the slip
 // rule (fading.js SLIPPED_TOPIC) on every recall round and by recallOrder's
 // "right since"; surface last, since the "right since" reads name none.

@@ -403,11 +403,15 @@ ok('a report parking the learner\'s own card is an event', events(own).includes(
 await call('PUT', `/api/ai/flashcards/${own}`, { front: 'Own card, fixed' });
 ok('…the edit that unparks it is one', events(own).includes('unpark'), JSON.stringify(events(own)));
 const free = card(kTopic, 'Free card');
+// A card with a review behind it: a schedule the server takes has to fit the
+// card's memory (server/scheduleBounds.js), and a never-reviewed card has none.
+db.prepare(`UPDATE flashcards SET stability = 30, fsrs_difficulty = 5, state = 2, review_count = 3, last_interval = 30,
+    last_reviewed = '2026-05-01T10:00:00.000Z', next_review = '2026-05-31T10:00:00.000Z' WHERE id = ?`).run(free);
 await call('PUT', `/api/ai/flashcards/${free}`, { next_review: '2027-01-01T00:00:00.000Z', state: 2, stability: 30 });
 ok('a schedule written with no rating is an event, with what it set',
     events(free).includes('set') && JSON.parse(db.prepare("SELECT schedule FROM schedule_events WHERE card_id = ? AND kind = 'set'").pluck().get(free) || '{}').next_review === '2027-01-01T00:00:00.000Z');
 const stamp = '2026-06-01T10:00:00.000Z';
-await call('PUT', `/api/ai/flashcards/${free}`, { rating: 3, last_reviewed: stamp, next_review: '2027-02-01T00:00:00.000Z', state: 2, stability: 40 });
+await call('PUT', `/api/ai/flashcards/${free}`, { rating: 3, last_reviewed: stamp, next_review: '2026-08-01T00:00:00.000Z', state: 2, stability: 40 });
 ok('a rating is NOT an event (the review log holds it)', events(free).filter(k => k !== 'set').length === 0, JSON.stringify(events(free)));
 const reviewUuid = db.prepare('SELECT uuid FROM review_log WHERE card_id = ? ORDER BY id DESC').pluck().get(free);
 await call('PUT', `/api/ai/flashcards/${free}`, { undo_review: true, undo_of: stamp, last_reviewed: null, next_review: '2027-01-01T00:00:00.000Z', state: 2, stability: 30 });

@@ -1368,7 +1368,9 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     // instant after it is due, and the re-rating only needs a stamp the view's
     // own rating did not write.
     const TWIN_RATED_AT = new Date('2026-06-01T12:00:00.000Z');
-    const RERATED_AT = new Date('2099-01-01T12:00:00.000Z');
+    // After the sitting's own ratings, within the hour: the server refuses a
+    // review stamped more than a day past its clock (server/scheduleBounds.js).
+    const RERATED_AT = new Date(Date.now() + 3_600_000);
     const twin = addNode('Resonance, rated in the app', section, { position: 5 });
     for (let i = 1; i <= 4; i++) {
         const id = Number(db.prepare("INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, ?, ?, '2026-01-05T09:00:00.000Z')").run(twin, `Twin fact ${i}?`, `TWIN-${i}`).lastInsertRowid);
