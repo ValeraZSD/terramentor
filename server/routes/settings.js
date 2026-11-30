@@ -12,7 +12,7 @@ import { ICON_SETTING_KEYS } from '../iconArt.js';
 import { refreshDesktopIcon } from '../desktopIcon.js';
 import { currentAppIcon } from '../appIconSettings.js';
 import { scheduleSearchWords } from '../searchWords.js';
-import { PENDING_PREFIX as WORD_LIST_PENDING, scheduleWordListResume } from '../wordListDeck.js';
+import { scheduleWordListResume } from '../wordListDeck.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
@@ -24,7 +24,9 @@ const AI_MODEL_KEYS = ['ai_enabled', 'ai_provider', 'ai_model', 'ai_openai_model
 // Settings (wrapped)
 app.get('/api/settings', (req, res) => {
     try {
-        const settings = db.prepare('SELECT * FROM settings').all();
+        // A word list's work left (up to 5,000 words) is the server's own
+        // queue; no screen reads it, so it is not read or sent on every load.
+        const settings = db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'word_list_pending_*'").all();
         const result = {};
         // Never expose secrets through the generic settings dump — it is
         // readable by anything that can reach the app's origin, so it carries
@@ -32,9 +34,7 @@ app.get('/api/settings', (req, res) => {
         // via /api/auth/*, and the cloud provider key via /api/ai/key (the AI
         // panel learns whether a key is saved from /api/ai/status, never its
         // value).
-        // A word list's work left (up to 5,000 words) is the server's own
-        // queue; no screen reads it, so it is not sent on every load.
-        settings.forEach(s => { if (!isSecretSettingKey(s.key) && !s.key.startsWith(WORD_LIST_PENDING)) result[s.key] = s.value; });
+        settings.forEach(s => { if (!isSecretSettingKey(s.key)) result[s.key] = s.value; });
         res.json(result);
     } catch (err) {
         console.error('[Settings] DB error:', err.message);

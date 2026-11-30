@@ -19,7 +19,8 @@
 //      check disputes are left out; a check that cannot be had writes nothing
 //      (fails closed) and is counted; every written line names its model and
 //      which fields it wrote; the learner's own sentence is never replaced;
-//   4. the work left survives a restart (resumed at boot) and a cancel clears it;
+//   4. the work left survives a restart (resumed at boot); a cancel holds it,
+//      words kept, until the deck page's Continue;
 //   5. the routes: the starter list (380 words, CC0 1.0, its source page) and
 //      POST /api/decks/word-list; the starter's source and licence sit beside
 //      it in server/wordLists/README.md.
@@ -50,9 +51,13 @@ const done = () => {
 // writer gets some of them wrong on purpose.
 const TRUTH = {
     fiets: 'bicycle', bank: 'bench', huis: 'house', kat: 'cat', hond: 'dog', boom: 'tree',
-    zzz: 'sleep', vraag: 'question',
+    zzz: 'sleep', vraag: 'question', hotel: 'hotel', lang: 'long',
 };
-const WRITES_TRANSLATION = { zzz: 'banana', vraag: 'question' }; // zzz: a wrong one, disputed
+// zzz: a wrong one, disputed. hotel: a meaning spelled like its word. lang: too
+// long for the cold pass, so never written.
+const WRITES_TRANSLATION = { zzz: 'banana', vraag: 'question', hotel: 'hotel', lang: 'a word that is said about a long thing' };
+// The word a check prompt asks about, in each of the shapes the module sends.
+const askedWord = (text) => /form of "([^"]+)"/.exec(text)?.[1] ?? /^the word "([^"]+)"$/.exec(text)?.[1] ?? text.replace(/ \(.*\)$/, '').trim();
 let checkerDown = false;
 // Only the pass that shows no pool fails: the pool pass alone still answers.
 let freePassDown = false;
@@ -75,7 +80,7 @@ const stub = createServer((req, res) => {
                 const [, n, word] = m;
                 const item = { n: Number(n) };
                 if (!m[3]) item.translation = WRITES_TRANSLATION[word] ?? TRUTH[word] ?? 'thing';
-                item.example = word === 'boom' ? 'Er staat een boom in de tuin.' // no bold: unusable
+                if (/"example"/.test(system)) item.example = word === 'boom' ? 'Er staat een boom in de tuin.' // no bold: unusable
                     : word === 'bank' ? 'Ik zet geld op de **bank**.' // the other sense
                         : `Ik zie de **${word}** vandaag.`;
                 items.push(item);
@@ -87,7 +92,7 @@ const stub = createServer((req, res) => {
             const answers = [];
             for (const m of user.matchAll(/^(\d+)\. (.+)$/gm)) {
                 const text = m[2];
-                const word = /form of "([^"]+)"/.exec(text)?.[1] ?? text.replace(/ \(.*\)$/, '').trim();
+                const word = askedWord(text);
                 // A sentence about money uses "bank" as the institution.
                 const answer = /geld op de \*\*bank\*\*/.test(text) ? 'financial institution' : (TRUTH[word] ?? 'thing');
                 answers.push({ n: Number(m[1]), answer });
@@ -99,7 +104,7 @@ const stub = createServer((req, res) => {
             for (const m of user.matchAll(/^(\d+)\. (.+)\n\s+A: (.+)\n\s+B: (.+)$/gm)) {
                 const [, n, prompt, a, b] = m;
                 const right = /geld op de \*\*bank\*\*/.test(prompt) ? 'financial institution'
-                    : TRUTH[/form of "([^"]+)"/.exec(prompt)?.[1] ?? prompt.replace(/ \(.*\)$/, '').trim()];
+                    : TRUTH[askedWord(prompt)];
                 verdicts.push({ n: Number(n), correct: a === right ? 'A' : b === right ? 'B' : 'neither' });
             }
             content = JSON.stringify({ verdicts });
@@ -146,6 +151,8 @@ check("Anki's tags column is not read as an example sentence",
     same(rowsOf('#separator:tab\n#html:false\n#tags column:3\nhuis\thouse\tnoun A1'), [['huis', 'house', '']]));
 check("...nor its id column as the word",
     same(rowsOf('#separator:tab\n#guid column:1\nf8Kq2*x\thuis\thouse\tHet huis is groot.'), [['huis', 'house', 'Het huis is groot.']]));
+check('a # line below the first word is a word, not a skipped comment',
+    same(rowsOf('#separator:semicolon\nhuis;house\n#hashtag;hashtag'), [['huis', 'house', ''], ['#hashtag', 'hashtag', '']]));
 const header = parseWordList('Word;Translation\nhuis;house');
 check('a header row is reported, not made a card', same(header.rows.map(r => r.word), ['huis']) && header.problems[0]?.reason === 'header');
 const odd = parseWordList(`huis;house\n;house\n${'x'.repeat(201)};long\nhuis;house\nbank;bench\nbank;bank (money)`);
@@ -194,9 +201,9 @@ check('a translation the check disputes makes no card', !byFront.zzz && result.t
 const zzzLeft = () => JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'word_list_pending_' || (SELECT uuid FROM projects WHERE id = ?)").pluck().get(list.projectId) || '{"items":[]}').items;
 check("...but the learner's word is kept for the next run, not dropped",
     result.waiting === 1 && same(zzzLeft().map(i => [i.word, i.runs, !!i.parked]), [['zzz', 1, false]]), JSON.stringify(zzzLeft()));
-check('the generation call names its operation and the word list, not the learner',
+check('the writing call lists each word with its meaning, or asks for one',
     prompts.write.length > 0 && /1\. fiets = bicycle/.test(prompts.write[0].user) && /zzz \(translate\)/.test(prompts.write[0].user));
-check('the translation check never sees the pairing in the writing order (a pool pass ran)',
+check('the translation check ran its pool pass',
     prompts.check.some(p => /POOL/.test(p.user) && /words and their meaning/.test(p.user)));
 check('only that word waits once the work is done', deck.pendingCount(list.projectId) === 1);
 // The boom sentence came back unusable each round: retried, then counted.
@@ -206,6 +213,28 @@ await deck.runWordListWork(list.projectId);
 check(`after ${deck.MAX_RUNS} runs the word is parked: still kept, no longer asked for`,
     same(zzzLeft().map(i => [i.word, i.runs, !!i.parked]), [['zzz', deck.MAX_RUNS, true]]) && deck.startWordListWork(list.projectId) === null,
     JSON.stringify(zzzLeft()));
+check('...and the deck page is told it waits for the learner',
+    same(deck.wordListStatus(list.projectId), { words: 1, sentences: 0, running: false, held: true }), JSON.stringify(deck.wordListStatus(list.projectId)));
+deck.continueWordList(list.projectId);
+check('Continue asks for a parked word again, its runs counted from zero',
+    deck.wordListStatus(list.projectId)?.running === true && !zzzLeft().some(i => i.parked || i.runs), JSON.stringify(zzzLeft()));
+{
+    const { listTasks } = await import(new URL('server/tasks.js', root).href);
+    for (let i = 0; i < 200 && listTasks().some(t => ['queued', 'running'].includes(t.status)); i++) await new Promise(r => setTimeout(r, 50));
+}
+
+// No language named: the check still never reads a cognate as an echo.
+const auto = deck.createWordListDeck({ name: 'Automatic', text: 'hotel\nlang\nhuis\nhuis;house\nfiets;a bicycle, which has two wheels and pedals' });
+const writesBeforeAuto = prompts.write.length;
+const rAuto = await deck.runWordListWork(auto.projectId);
+const autoCards = db.prepare('SELECT f.front, f.back, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').all(auto.projectId);
+check('a meaning spelled like its word ("hotel") passes and makes a card',
+    autoCards.some(c => c.front === 'hotel' && c.back === 'hotel'), JSON.stringify(autoCards));
+check('a written meaning too long for the cold pass is never written', !autoCards.some(c => c.front === 'lang'), JSON.stringify(autoCards));
+check('the same word and meaning twice in a list makes one card', autoCards.filter(c => c.front === 'huis').length === 1, JSON.stringify(autoCards));
+check('a sentence for a meaning too long to check is left out, not retried',
+    autoCards.find(c => c.front === 'fiets')?.extra === null && rAuto.examplesLeftOut >= 1
+    && prompts.write.slice(writesBeforeAuto).filter(p => /fiets = a bicycle/.test(p.user)).length === 1, JSON.stringify(rAuto));
 
 checkerDown = true;
 const closed = deck.createWordListDeck({ name: 'Checker down', text: 'huis;house\nhond;dog\nvraag' });
@@ -236,6 +265,8 @@ let threw = false;
 try { await deck.runWordListWork(twice.projectId); } catch { threw = true; }
 db.exec('DROP TRIGGER wl_no_ins; DROP TRIGGER wl_no_upd; DROP TRIGGER wl_no_del;');
 const cardsOf = (id) => db.prepare('SELECT f.front FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.front').pluck().all(id);
+check('with sentences switched off, the writing call asks for none',
+    prompts.write.length > 0 && !/"example"/.test(prompts.write.at(-1).system) && /translation/.test(prompts.write.at(-1).system));
 check('a failed write of the work left writes no card either', threw && cardsOf(twice.projectId).length === 0, JSON.stringify(cardsOf(twice.projectId)));
 await deck.runWordListWork(twice.projectId);
 check('...and the next run writes each card once', same(cardsOf(twice.projectId), ['huis', 'kat']), JSON.stringify(cardsOf(twice.projectId)));
@@ -253,22 +284,44 @@ console.log('\n--- 4. restart and cancel ---');
 const later = deck.createWordListDeck({ name: 'Later', text: 'huis;house\nkat;cat' });
 check('the work left is kept on disk per deck', deck.pendingCount(later.projectId) === 2);
 const resumed = deck.resumeWordListWork();
-check('boot resumes it as a task', resumed >= 1);
+check('boot resumes it as a task', resumed >= 1 && deck.wordListStatus(later.projectId)?.running === true);
 const { listTasks, cancelTask } = await import(new URL('server/tasks.js', root).href);
 const waitIdle = async () => { for (let i = 0; i < 200 && listTasks().some(t => ['queued', 'running'].includes(t.status)); i++) await new Promise(r => setTimeout(r, 50)); };
 await waitIdle();
 check('...and finishes it', deck.pendingCount(later.projectId) === 0
     && db.prepare("SELECT COUNT(*) AS n FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.extra IS NOT NULL").get(later.projectId).n === 2);
-const cancelled = deck.createWordListDeck({ name: 'Cancelled', text: Array.from({ length: 60 }, (_, i) => `w${i};t${i}`).join('\n') });
+// Words with no meaning live only in the row: a cancel must not lose them.
+const cancelled = deck.createWordListDeck({ name: 'Cancelled', text: Array.from({ length: 60 }, (_, i) => `w${i}`).join('\n') });
 const writesBeforeCancel = prompts.write.length;
 const task = deck.startWordListWork(cancelled.projectId);
 cancelTask(task.id);
 await waitIdle();
-check('a cancel clears the work left', deck.pendingCount(cancelled.projectId) === 0);
-check('...and stops the work: at most the call in flight, no sentence written',
-    prompts.write.length - writesBeforeCancel <= 1
-    && db.prepare('SELECT COUNT(*) FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.extra IS NOT NULL').pluck().get(cancelled.projectId) === 0,
-    `${prompts.write.length - writesBeforeCancel} writing calls`);
+const cardsMade = (id) => db.prepare('SELECT COUNT(*) FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').pluck().get(id);
+check('a cancel keeps every word: the ones not yet cards wait in the deck',
+    deck.pendingCount(cancelled.projectId) + cardsMade(cancelled.projectId) === 60 && deck.pendingCount(cancelled.projectId) > 0,
+    `${deck.pendingCount(cancelled.projectId)} waiting, ${cardsMade(cancelled.projectId)} cards`);
+check('...stops the work: at most the call in flight', prompts.write.length - writesBeforeCancel <= 1, `${prompts.write.length - writesBeforeCancel} writing calls`);
+deck.resumeWordListWork();
+check('...and holds it: neither a start nor a boot resumes it',
+    deck.wordListStatus(cancelled.projectId)?.held === true && deck.startWordListWork(cancelled.projectId) === null
+    && deck.wordListStatus(cancelled.projectId)?.running === false);
+await waitIdle();
+
+// Cancelled while still queued behind another task: the same hold.
+const { createTask } = await import(new URL('server/tasks.js', root).href);
+let release;
+const blocker = createTask({ kind: 'flashcards', label: 'blocker', origin: { surface: 'app' }, run: () => new Promise(r => { release = r; }) }).task;
+const queuedDeck = deck.createWordListDeck({ name: 'Queued', text: 'huis\nkat', examples: false });
+const queuedTask = deck.startWordListWork(queuedDeck.projectId);
+const wasQueued = queuedTask?.status === 'queued';
+cancelTask(queuedTask.id);
+// The blocker's run starts on a later tick: wait for it before letting it go.
+for (let i = 0; i < 100 && !release; i++) await new Promise(r => setTimeout(r, 10));
+release({});
+await waitIdle();
+check('a cancel before the run started holds the words the same way',
+    wasQueued && blocker.status !== 'queued' && deck.pendingCount(queuedDeck.projectId) === 2 && deck.wordListStatus(queuedDeck.projectId)?.held === true,
+    JSON.stringify({ wasQueued, status: deck.wordListStatus(queuedDeck.projectId) }));
 
 // ---------------------------------------------------------------------------
 console.log('\n--- 5. the routes and the starter list ---');
@@ -311,6 +364,25 @@ check('turning the model on writes the words that waited, with no restart',
     turnedOn.status === 200 && deck.pendingCount(waiting.body.projectId) === 0
     && db.prepare('SELECT f.back FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.front = ?').pluck().get(waiting.body.projectId, 'kat') === 'cat',
     JSON.stringify(turnedOn));
+const held = await call('GET', `/api/projects/${cancelled.projectId}/deck`);
+check('the deck page reads what still waits, and that it is held',
+    held.status === 200 && held.body?.wordList?.held === true && held.body.wordList.words === deck.pendingCount(cancelled.projectId), JSON.stringify(held.body?.wordList));
+const plain = await call('GET', `/api/projects/${later.projectId}/deck`);
+check('...and a deck with nothing waiting carries no such line', plain.status === 200 && !('wordList' in plain.body));
+const rowKey = `${deck.PENDING_PREFIX}${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(cancelled.projectId)}`;
+const forged = await call('PUT', `/api/settings/${rowKey}`, { value: '{"v":1,"items":[]}' });
+check('a client cannot write the work-left row', forged.status === 403 && deck.pendingCount(cancelled.projectId) > 0, String(forged.status));
+setAi(false);
+const noModel = await call('POST', `/api/projects/${cancelled.projectId}/deck/word-list/continue`);
+check('Continue with no model is refused in words, the words kept', noModel.status === 409 && deck.wordListStatus(cancelled.projectId)?.held === true, JSON.stringify(noModel.body));
+setAi(true);
+const cont = await call('POST', `/api/projects/${cancelled.projectId}/deck/word-list/continue`);
+for (let i = 0; i < 200 && deck.pendingCount(cancelled.projectId) !== 0; i++) await new Promise(r => setTimeout(r, 50));
+await waitIdle();
+check('Continue writes every word that waited', cont.status === 200 && !!cont.body?.taskId && deck.pendingCount(cancelled.projectId) === 0 && cardsMade(cancelled.projectId) === 60,
+    `${cont.status} ${deck.pendingCount(cancelled.projectId)} waiting, ${cardsMade(cancelled.projectId)} cards`);
+const none = await call('POST', `/api/projects/${later.projectId}/deck/word-list/continue`);
+check('...and on a deck with nothing waiting it is a 404', none.status === 404);
 server.close();
 
 // ---------------------------------------------------------------------------

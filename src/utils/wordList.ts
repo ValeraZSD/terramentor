@@ -180,8 +180,10 @@ export function parseWordList(input: string): ParsedWordList {
     lines.forEach((raw, index) => {
         const line = index + 1;
         const trimmed = raw.trim();
-        // Blank lines and Anki's `#` settings lines are not words.
-        if (!trimmed || trimmed.startsWith('#')) return;
+        // Blank lines and Anki's `#` settings lines (only above the first
+        // word, where an export puts them) are not words; a later `#hashtag`
+        // line is read like any other.
+        if (!trimmed || (firstData && trimmed.startsWith('#'))) return;
         const isFirst = firstData;
         firstData = false;
 

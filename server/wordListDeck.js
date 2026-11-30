@@ -34,13 +34,16 @@
 // whose meaning got no verdict, or a disputed one, in MAX_TRIES rounds stays
 // in that row for the next run; after MAX_RUNS runs it is parked there, kept
 // but no longer asked for. Only an example sentence for a card that exists
-// is given up on. Cancelling the task clears the row.
+// is given up on. Cancelling the task pauses the row (running or queued):
+// nothing resumes it by itself. The deck page lists what waits
+// (`wordListStatus`) and its Continue button (`continueWordList`) unparks and
+// unpauses everything and starts again.
 
 import { readFileSync } from 'node:fs';
 import db from './database.js';
 import { aiProvenance, generateResponse } from './ai.js';
 import { parseObjectResponse } from './agentic.js';
-import { checkItemKeys } from './feedQuality.js';
+import { checkItemKeys, isShortKey } from './feedQuality.js';
 import { planStages } from './deckStructure.js';
 import { roleForStage, ROLE_TOPIC } from './nodeRole.js';
 import { getLanguage } from './language.js';
@@ -127,6 +130,30 @@ export function pendingCount(projectId) {
 }
 
 /**
+ * What the deck page says about a word list's work left, or null when none:
+ * `words` with no meaning yet (no card), `sentences` owed to existing cards,
+ * whether a run is on (`running`), and whether it waits for the learner
+ * (`held`: cancelled, or every item parked) rather than for a model.
+ */
+export function wordListStatus(projectId) {
+    const p = readPending(projectId);
+    if (!p?.items.length) return null;
+    const words = p.items.filter(it => !it.cardId).length;
+    return {
+        words,
+        sentences: p.items.length - words,
+        running: !!tasks.findByDedupeKey(`word-list:${projectId}`),
+        held: !!p.paused || p.items.every(it => it.parked),
+    };
+}
+
+/** A cancel: the row stays, and nothing starts it again but the learner. */
+function pauseWordList(projectId) {
+    const p = readPending(projectId);
+    if (p && !p.paused) writePending(projectId, { ...p, paused: true });
+}
+
+/**
  * Make a deck from a word list. Returns what was written and what waits.
  *
  * `translateTo`: the language a written translation is in (a catalog code;
@@ -153,16 +180,14 @@ export function createWordListDeck({
     // deck's new-card order is cut (server/deckStructure.js).
     const cards = parsed.rows.map((row, i) => ({ ...row, order: i }));
 
-    const insertProject = db.prepare(
-        'INSERT INTO projects (name, description, color, icon, position, kind, learning_language) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    );
-    const insertNode = db.prepare(
-        'INSERT INTO nodes (project_id, parent_id, title, description, position, role) VALUES (?, ?, ?, ?, ?, ?)'
-    );
-    const insertCard = db.prepare('INSERT INTO flashcards (node_id, front, back, extra) VALUES (?, ?, ?, ?)');
+    const insertProject = stmt('insertProject',
+        'INSERT INTO projects (name, description, color, icon, position, kind, learning_language) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const insertNode = stmt('insertNode',
+        'INSERT INTO nodes (project_id, parent_id, title, description, position, role) VALUES (?, ?, ?, ?, ?, ?)');
+    const insertCard = stmt('insertListCard', 'INSERT INTO flashcards (node_id, front, back, extra) VALUES (?, ?, ?, ?)');
 
     const run = db.transaction(() => {
-        const pos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM live_projects projects').get().p;
+        const pos = stmt('nextPos', 'SELECT COALESCE(MAX(position), -1) + 1 AS p FROM live_projects projects').get().p;
         const projectId = Number(insertProject.run(projectName, '', color, 'book', pos, 'deck', learning).lastInsertRowid);
         const root = Number(insertNode.run(projectId, null, projectName, '', 0, ROLE_TOPIC).lastInsertRowid);
         const nodeOf = new Map();
@@ -211,7 +236,7 @@ export function createWordListDeck({
  */
 export function startWordListWork(projectId, { origin = { surface: 'projects' } } = {}) {
     const pending = readPending(projectId);
-    if (!pending?.items.some(it => !it.parked) || !aiReady()) return null;
+    if (!pending || pending.paused || !pending.items.some(it => !it.parked) || !aiReady()) return null;
     const project = projectRow().get(projectId);
     if (!project) return null;
     const { task } = tasks.createTask({
@@ -223,8 +248,23 @@ export function startWordListWork(projectId, { origin = { surface: 'projects' } 
         origin: { ...origin, projectId },
         dedupeKey: `word-list:${projectId}`,
         run: ({ emit, signal }) => runWordListWork(projectId, { emit, signal }),
+        onQueuedCancel: () => pauseWordList(projectId),
     });
     return task;
+}
+
+/**
+ * The deck page's Continue: every word is asked for again (parked ones
+ * included, their run count reset) and a paused row resumes. Returns the
+ * task, or null (no model, or nothing waits).
+ */
+export function continueWordList(projectId, opts) {
+    const p = readPending(projectId);
+    if (!p?.items.length) return null;
+    const items = p.items.map(({ runs: _runs, parked: _parked, tries: _tries, ...it }) => it);
+    const { paused: _paused, ...rest } = p;
+    writePending(projectId, { ...rest, items });
+    return startWordListWork(projectId, opts);
 }
 
 /** At boot: every deck whose word-list work a restart interrupted. */
@@ -277,25 +317,35 @@ export function usableExample(raw) {
     return { marked: s, plain };
 }
 
-/** A model's translation, or null: one line, short, not the prompt's wrapper. */
+/**
+ * A model's translation, or null: one line, and short enough for the check to
+ * answer it from the word alone (a long key gets only the weaker pool pass).
+ */
 export function usableTranslation(raw) {
     const s = oneLine(raw);
-    if (!s || s.length > WORD_FIELD_MAX) return null;
+    if (!s || s.length > WORD_FIELD_MAX || !isShortKey(s)) return null;
     return s;
 }
 
-export function wordListPrompt(batch, { translateTo, wordLanguage }) {
+export function wordListPrompt(batch, { translateTo, wordLanguage, examples = true }) {
     const target = getLanguage(translateTo)?.name ?? 'English';
     const source = getLanguage(wordLanguage)?.name ?? null;
     const needT = batch.some(i => !i.translation);
-    const system = `You help a language learner study a vocabulary list. For each numbered word, write ONE example sentence${needT ? ', and for a word marked (translate) its translation' : ''}.
+    const needE = !!examples;
+    const asks = [needE && 'write ONE example sentence', needT && (needE ? 'for a word marked (translate) its translation' : 'write the translation of each word marked (translate)')]
+        .filter(Boolean).join(', and ');
+    const keys = [needT && '"translation": "..."', needE && '"example": "..."'].filter(Boolean).join(', ');
+    const rules = [
+        'One entry per word, with its number.',
+        needE && `"example": one short, natural, everyday sentence of 5 to 12 words${source ? ` in ${source}` : ', in the language the word itself is in'}, easy to read at level A2-B1. It uses the word in the meaning its translation gives. Put the form of the word used in the sentence between double asterisks, exactly once (for the word "lopen": "We **lopen** elke ochtend naar het station."). Use no other asterisks.`,
+        needT && `"translation": only for a word marked (translate): its most common meaning in ${target}, as a dictionary gives it, in at most a few words. Leave "translation" out for every other word.`,
+        'No notes, no explanations, no other keys.',
+    ].filter(Boolean);
+    const system = `You help a language learner study a vocabulary list. For each numbered word, ${asks}.
 CRITICAL: Output ONLY a JSON object:
-{"items": [{"n": 1, ${needT ? '"translation": "...", ' : ''}"example": "..."}, ...]}
+{"items": [{"n": 1, ${keys}}, ...]}
 Rules:
-1. One entry per word, with its number.
-2. "example": one short, natural, everyday sentence of 5 to 12 words${source ? ` in ${source}` : ', in the language the word itself is in'}, easy to read at level A2-B1. It uses the word in the meaning its translation gives. Put the form of the word used in the sentence between double asterisks, exactly once (for the word "lopen": "We **lopen** elke ochtend naar het station."). Use no other asterisks.
-${needT ? `3. "translation": only for a word marked (translate): its most common meaning in ${target}, as a dictionary gives it, in at most a few words. Leave "translation" out for every other word.
-4.` : '3.'} No notes, no explanations, no other keys.`;
+${rules.map((r, i) => `${i + 1}. ${r}`).join('\n')}`;
     const user = `${source ? `Words in ${source}` : 'Words'}, with their meaning in ${target}:
 ${batch.map((it, k) => `${k + 1}. ${it.word}${it.translation ? ` = ${it.translation}` : ' (translate)'}`).join('\n')}`;
     return { system, user };
@@ -327,7 +377,9 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
     }
     const target = getLanguage(pending.translateTo)?.name ?? 'English';
     const source = getLanguage(pending.wordLanguage)?.name ?? null;
-    const wordOf = (it) => (source ? `${it.word} (${source})` : it.word);
+    // Never the bare word: a meaning spelled like its word ("hotel") would read
+    // to the check as an answer that repeats its question.
+    const wordOf = (it) => (source ? `${it.word} (${source})` : `the word "${it.word}"`);
 
     // Draft per item: the translation to use and the example to check.
     const drafts = batch.map((it, k) => {
@@ -357,9 +409,11 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
     const hasTranslation = (d) => !!d.it.translation || tPassed.has(d);
 
     // 2. Example sentences: what the bold word means THERE.
-    const eCheck = drafts.filter(d => d.example && hasTranslation(d));
+    // A meaning too long for the cold pass cannot check its sentence either:
+    // that sentence is left out, not shown on the pool pass alone.
+    const eLeft = new Set(drafts.filter(d => d.example && hasTranslation(d) && !isShortKey(d.translation)));
+    const eCheck = drafts.filter(d => d.example && hasTranslation(d) && !eLeft.has(d));
     const ePassed = new Set();
-    const eLeft = new Set();
     if (eCheck.length) {
         const { gone, judged, failedPasses } = await checkItemKeys(deckName, {
             title: `${deckName}: example sentences`,
@@ -378,11 +432,15 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
     // 3. Write. Per item, what passed is written; what was disputed is left
     // out and counted; what came back unusable or got no verdict is retried
     // (`retry`), never shown unchecked.
-    const counts = { cards: 0, examples: 0, translationsLeftOut: 0, examplesLeftOut: eLeft.size, retry: [], disputed: [] };
+    const counts = { cards: 0, examples: 0, translationsLeftOut: 0, examplesLeftOut: eLeft.size, duplicates: 0, retry: [], disputed: [] };
     if (!liveProject().get(projectId)) return { projectGone: true };
     const insert = stmt('insert', 'INSERT INTO flashcards (node_id, front, back, extra, generated_by) VALUES (?, ?, ?, ?, ?)');
     const update = stmt('update', 'UPDATE flashcards SET extra = ?, generated_by = ? WHERE id = ? AND extra IS NULL');
     const liveNode = stmt('liveNode', 'SELECT 1 FROM live_nodes nodes WHERE id = ?');
+    // The same word and meaning already a card of this deck (the list held
+    // the word twice, once with a meaning): not written again.
+    const sameCard = stmt('sameCard', `SELECT 1 FROM flashcards f JOIN live_nodes nodes ON nodes.id = f.node_id
+        WHERE nodes.project_id = ? AND f.front = ? AND lower(f.back) = lower(?) LIMIT 1`);
     db.transaction(() => {
         for (const d of drafts) {
             const exampleOk = ePassed.has(d);
@@ -396,7 +454,9 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
             // The learner's word stays: a later run asks for its meaning again.
             if (tLeft.has(d)) { counts.translationsLeftOut++; counts.disputed.push(d.it); continue; }
             if (!tPassed.has(d)) { counts.retry.push(d.it); continue; }
+            // Its topic was deleted: the learner removed those words with it.
             if (!liveNode.get(d.it.nodeId)) continue;
+            if (sameCard.get(projectId, d.it.word, d.translation)) { counts.duplicates++; continue; }
             const extra = exampleOk ? d.example.plain : (d.it.example || null);
             const cardId = Number(insert.run(d.it.nodeId, d.it.word, d.translation, extra,
                 stampWith(exampleOk ? ['back', 'extra'] : ['back'])).lastInsertRowid);
@@ -477,7 +537,9 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
         result.waiting = kept.length + parked.length;
     } catch (err) {
         if (err?.name === 'AbortError' || signal?.aborted) {
-            clearProjectSetting(PENDING_PREFIX, projectId);
+            // A pause, not a delete: a word with no meaning yet lives only in
+            // this row, and the deck page offers to continue.
+            pauseWordList(projectId);
             return { cancelled: true, ...result };
         }
         // A model that failed for good leaves the rest pending for the next start.
