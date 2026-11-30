@@ -358,7 +358,9 @@ section('the OpenRouter sign-in says what it costs');
 {
     const dlg = read('src/components/settings/connections/AddConnectionDialog.tsx');
     check('one plain line on credit, per-model prices and free models', /OpenRouter has no subscription: you add credit on openrouter\.ai/.test(dlg) && /a few are free, with a daily limit/.test(dlg));
-    check('…and how to cap spending', /set a credit limit on its key there/.test(dlg));
+    // The link under the key field says it (tools/ai-key-limit-gates.mjs reads
+    // where it goes); the paragraph no longer repeats it.
+    check('…and how to cap spending', /limitLinkOf\(kind\)/.test(dlg) && /"Set a spending limit at \{\{site\}\}"/.test(dlg));
 }
 
 section('the widget row is a "ready before you get there" choice, named for what it does');

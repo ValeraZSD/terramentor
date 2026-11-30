@@ -209,7 +209,7 @@ export type ConnectionKind = 'openrouter' | 'anthropic' | 'openai' | 'gemini' | 
 
 /** Why a connection test failed — a code the screen words in the learner's language. */
 export type ConnectionFailure = 'key' | 'credit' | 'rate' | 'model' | 'unreachable' | 'timeout' | 'empty'
-    | 'needs_model' | 'plan_limit' | 'plan_not_eligible' | 'other';
+    | 'needs_model' | 'plan_limit' | 'plan_not_eligible' | 'spend_limit' | 'other';
 
 export interface ConnectionTest {
     ok: boolean;
@@ -270,7 +270,7 @@ export interface AIJobsResponse {
     fallbacks: Record<string, AIFallbackNote>;
 }
 
-/** `kind`: http (see `status`) | credit | unreachable | empty | error. `place` counts from 1;
+/** `kind`: http (see `status`) | credit | limit | unreachable | empty | error. `place` counts from 1;
  *  `model` is the one that failed, as named then ('' when it had no name). */
 export interface AIFallbackNote { at: string; place: number; model: string; kind: string; status: number | null; times: number }
 
