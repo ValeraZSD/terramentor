@@ -15,7 +15,7 @@ import MockExamView from './mockExam/MockExamView';
 import ScheduleModal from './ScheduleModal';
 import { LayoutGrid, CalendarClock, BarChart3, Library, Layers, Menu, BookOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { countsInCards } from '../utils/projectShape';
+import { countsInCards, treeIsOneRow } from '../utils/projectShape';
 import { isRtl, scrolledFromStart } from '../utils/direction';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
@@ -92,6 +92,14 @@ export default function Workspace() {
     const cardsOnly = !!project && countsInCards({
         teaches: project.teaches, topics: project.topic_count, cards: project.card_count,
     });
+    // A deck that is one part has nothing to navigate: its tree column would
+    // list only the deck's own name. The column and the phone's menu button
+    // go, and the deck page takes the room; its section row still opens that
+    // one part (on the Deck tab). A deck with several parts, or a note, and
+    // every course keep it. A boolean selector, so a tree write that keeps the
+    // answer does not re-render the workspace.
+    const oneRowTree = useStore(s => treeIsOneRow(s.tree, project?.node_count));
+    const nothingToNavigate = cardsOnly && oneRowTree;
 
     // The columns are drawn in the room the row HAS, which is the window less a
     // docked assistant (and nothing at all of the window's own width): see
@@ -105,7 +113,7 @@ export default function Workspace() {
     // `[data-course-sidebar]`): min(17.5rem, 30% of this row). Counted here
     // too, or the panel would be sized for a sidebar narrower than drawn.
     const largerUi = useStore(s => s.a11y.largerUi);
-    const showSidebar = !isMobile && !studyView && !examFocus;
+    const showSidebar = !isMobile && !studyView && !examFocus && !nothingToNavigate;
     const showPanel = !!selectedNodeId && !examFocus && !isMobile;
     const fit = fitColumns({
         room: isMobile ? 0 : room,
@@ -289,7 +297,7 @@ export default function Workspace() {
                     is `aria-current="page"`: a tab pattern would owe arrow-key
                     behaviour and panels this rail does not have. */}
                 <nav ref={tabRailRef} aria-label={tr("Project views")} data-fade={railFade} className="rail-scroll flex items-center gap-1 min-w-[9rem] flex-1 overflow-x-auto">
-                    {!studyView && (
+                    {!studyView && !nothingToNavigate && (
                         <IconButton
                             size="sm"
                             onClick={() => setNavDrawerOpen(true)}
@@ -374,12 +382,13 @@ export default function Workspace() {
             {/* Main content area */}
             <div ref={rowRef} className="flex-1 flex overflow-hidden">
                 {/* Sidebar: inline on desktop, off-canvas drawer on mobile —
-                    and absent on Study and during an exam either way. On a
+                    and absent on Study, during an exam and on a one-part deck
+                    (`nothingToNavigate`) either way. On a
                     desktop too narrow for it beside a topic's panel it steps
                     aside until the panel closes. */}
                 {showSidebar && fit.sidebar > 0 && <Sidebar width={fit.sidebar} maxWidth={fit.sidebarMax} />}
 
-                {isMobile && !studyView && !examFocus && (
+                {isMobile && !studyView && !examFocus && !nothingToNavigate && (
                     <>
                         <div
                             className={`fixed inset-0 bg-black/50 z-30 transition-opacity ${navDrawerOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
