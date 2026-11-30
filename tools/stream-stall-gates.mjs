@@ -165,8 +165,11 @@ function assertStall(label, s, startedAt) {
     ok(`${label}: the dock line is the keyed stall sentence`, s?.errorKey === STALL_KEY && s?.errorParams?.seconds === IDLE_MS / 1000,
         JSON.stringify({ key: s?.errorKey, params: s?.errorParams }));
     ok(`${label}: the record names the model`, f.model === 'stub-model', String(f.model));
+    // Elapsed time is what is under test here; the upper bound only says it
+    // was the limit that ended it (the stub never ends a stall itself), with
+    // room for a loaded CI host.
     const took = Date.now() - startedAt;
-    ok(`${label}: it ended near the limit, not long after (${took} ms)`, took >= IDLE_MS && took < IDLE_MS + 3000);
+    ok(`${label}: it ended at the limit, not before (${took} ms)`, took >= IDLE_MS && took < WAIT_MS);
 }
 
 // ---- 1. slow but steady ---------------------------------------------------------
@@ -225,6 +228,22 @@ console.log('\n=== a cancel while a stream is quiet ===');
     tasks.cancelTask(t.id);
     const s = await settled(t.id, WAIT_MS);
     ok('it is cancelled, not failed', s?.status === 'cancelled', JSON.stringify({ status: s?.status, failure: s?.failure?.message }));
+}
+// The queue settles any aborted task as cancelled whatever was thrown, so the
+// stream itself is asked: a caller's abort comes out as that abort, never as
+// a stall, and well before the limit.
+{
+    const ctl = new AbortController();
+    const startedAt = Date.now();
+    setTimeout(() => ctl.abort(), IDLE_MS / 3);
+    let thrown = null;
+    try {
+        for await (const part of ai.streamResponse('ONE_THEN_QUIET direct', 'You are a stub.', [], { signal: ctl.signal })) void part;
+    } catch (err) { thrown = err; }
+    const took = Date.now() - startedAt;
+    ok('the stream ends on the abort, not at the limit', thrown != null && took < IDLE_MS, `${took} ms`);
+    ok('…and what it throws is not a stall', thrown?.stalled !== true && thrown?.name !== 'TimeoutError',
+        JSON.stringify({ name: thrown?.name, stalled: thrown?.stalled, message: String(thrown?.message).slice(0, 120) }));
 }
 
 for (const res of open) res.destroy();

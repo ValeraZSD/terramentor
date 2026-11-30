@@ -1691,7 +1691,11 @@ export function isReasoningLoop(err) {
  * app gives one creation outline call (`STRUCTURE_ALLOWANCES_MS`, 240 s), and
  * it ends before the 300 s body timeout of Node's own fetch would. Bytes that
  * carry nothing (an aggregator's `: PROCESSING` comment lines) do not count:
- * they say the connection is up, not that the model is working.
+ * they say the connection is up, not that the model is working. A tool call
+ * counts once it is whole (the OpenAI path gathers its argument fragments and
+ * yields the call at the round's end), which is fine for the short lookups a
+ * turn makes; a model that streams one call's arguments for four minutes
+ * would be ended.
  *
  * An object so a gate can shrink it; nothing else writes it.
  */

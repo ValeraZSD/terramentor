@@ -389,14 +389,19 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         WHERE conversation_id = ?
         ORDER BY created_at DESC, id DESC LIMIT 1
     `).get(conversationId);
-    const askedAgain = lastRow && lastRow.role === 'user' && lastRow.content === message ? lastRow.id : null;
+    // Only words asked again with no new files: a question sent with other
+    // files (or files alone) is a new message, and merging it would answer
+    // about both sets.
+    const askedAgain = (message.trim() !== '' && pending.length === 0
+        && lastRow?.role === 'user' && lastRow.content === message) ? lastRow.id : null;
+    const keptFiles = askedAgain ? rowsByMessage([askedAgain]).get(askedAgain) || [] : [];
     const historyRows = db.prepare(`
         SELECT id, role, content, created_at FROM chat_messages
         WHERE conversation_id = ? AND id IS NOT ?
         ORDER BY created_at DESC, id DESC LIMIT 10
     `).all(conversationId, askedAgain).reverse();
     const filesOf = rowsByMessage(historyRows.map(r => r.id));
-    const ownPictures = pending.filter(r => pictureFor(r) !== null).length;
+    const ownPictures = [...pending, ...keptFiles].filter(r => pictureFor(r) !== null).length;
     const hot = sees ? hotPictureMessages(historyRows.map(r => r.id), filesOf, PICTURES_PER_REQUEST - ownPictures) : new Set();
     const buildHistory = (withPictures) => {
         const stamped = stampHistory(historyRows.map(r => (filesOf.has(r.id)
@@ -454,7 +459,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // The files sent with this question become ITS files (server/chatAttachments.js);
     // a question asked again keeps the ones it was first sent with.
     const attached = [
-        ...(askedAgain ? rowsByMessage([askedAgain]).get(askedAgain) || [] : []),
+        ...keptFiles,
         ...claimAttachments(attachments, { conversationId, messageId: userMessageId }),
     ];
     const question = message.trim() ? user : '(The learner sent the attached files without a message.)';

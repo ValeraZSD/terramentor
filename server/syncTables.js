@@ -120,6 +120,8 @@ const TABLE_LIST = [
     ['visual_build_failures', { class: 'device' }],
     ['region_name_failures', { class: 'device' }],
     ['ai_job_fallbacks', { class: 'device' }],
+    // The AI tasks this process was running, so the next one can say they stopped (taskStore.js).
+    ['ai_tasks', { class: 'device' }],
     // Which schema steps ran on THIS file (database.js): another copy has its own.
     ['schema_ledger', { class: 'device' }],
     // Which file each installed course came from, and the undo of its last

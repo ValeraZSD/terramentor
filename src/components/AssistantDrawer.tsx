@@ -1291,6 +1291,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // retry hands the text back.
     // The dock keeps finished tasks briefly; that is the window this reads, so
     // a panel opened later shows nothing, which is right — the turn is over.
+    // A record of a turn the app stopped under is kept until dismissed; it is
+    // raised only while its question is still the last, unanswered message.
     useEffect(() => {
         if (!open || streaming) return;
         // Only this conversation's: a card about a question asked in another
@@ -1328,6 +1330,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // partially answered and its row survived — splice nothing,
                 // the card sits under the existing question.
                 const lastUser = [...rows].reverse().find(m => m.role === 'user');
+                // A record of a turn the app stopped under stays until it is
+                // dismissed (days, not minutes), so it outlives its retry: the
+                // card is raised only while the conversation still ends on
+                // that question with no answer after it.
+                if (failed.failure?.interrupted) {
+                    const last = rows[rows.length - 1];
+                    if (!last || last.role !== 'user' || last.content !== question) return;
+                }
                 if (question && (!lastUser || lastUser.content !== question)) {
                     const bubbleId = -Date.now() - 2;
                     splicedUserIdsRef.current.set(bubbleId, question);
