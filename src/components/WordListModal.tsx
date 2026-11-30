@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ExternalLink, FileUp } from 'lucide-react';
+import { AlertTriangle, FileUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Modal from './Modal';
 import Switch from './ui/Switch';
@@ -17,18 +17,15 @@ import {
     parseWordList, WORD_FIELD_MAX, WORD_LIST_MAX_CHARS, WORD_LIST_MAX_ROWS,
     type WordProblem,
 } from '../utils/wordList';
-import type { WordListStarter } from '../types';
 
-/** The starter list the empty dialog offers (server/wordLists/). */
-const STARTER_ID = 'nl-cvte-supplement';
 /** Rows of the preview drawn; the count above says how many there are. */
 const PREVIEW_ROWS = 8;
 /** Lines left out that are listed one by one before "and N more". */
 const PROBLEM_ROWS = 5;
 
 /**
- * Make a deck from a word list: pasted, opened from a .csv/.tsv/.txt file, or
- * the starter list the app ships.
+ * Make a deck from a word list: typed, pasted, or opened from a .csv/.tsv/.txt
+ * file.
  *
  * The list is read as it is typed, by the same reader the server uses
  * (`utils/wordList.ts`), so the preview is the deck: every row a card, every
@@ -55,14 +52,12 @@ export default function WordListModal() {
     const [text, setText] = useState('');
     const [wordLanguage, setWordLanguage] = useState('');
     const [examples, setExamples] = useState(true);
-    const [starter, setStarter] = useState<WordListStarter | null>(null);
-    const [loadingStarter, setLoadingStarter] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     // undefined: still asking; null: no server answer (treated as no model).
     const [aiUsable, setAiUsable] = useState<boolean | undefined>(undefined);
     const fileRef = useRef<HTMLInputElement>(null);
-    // Bumped on every reset: a file or starter read that lands after the
+    // Bumped on every reset: a file read that lands after the
     // dialog closed must not fill the next one.
     const session = useRef(0);
     const languages = useLanguages(open);
@@ -70,7 +65,7 @@ export default function WordListModal() {
     const reset = () => {
         session.current++;
         setName(''); setText(''); setWordLanguage(''); setExamples(true);
-        setStarter(null); setError(null); setBusy(false);
+        setError(null); setBusy(false);
     };
 
     const readFile = async (file: File) => {
@@ -95,7 +90,6 @@ export default function WordListModal() {
                 return;
             }
             setText(body);
-            setStarter(null);
             if (!name.trim()) setName(file.name.replace(/\.(csv|tsv|txt)$/i, '').slice(0, 200));
         } catch (err) {
             if (mine === session.current) setError(failureText(err, t("This file could not be read.")));
@@ -129,26 +123,6 @@ export default function WordListModal() {
     const leftOut = parsed.problemCount + Math.max(parsed.overLimit - 1, 0);
     // The server refuses such a text; the preview reads only its start.
     const tooLong = text.length > WORD_LIST_MAX_CHARS;
-    const starterWords = useMemo(() => new Set(starter ? starter.text.split('\n') : []), [starter]);
-
-    const loadStarter = async () => {
-        const mine = session.current;
-        setLoadingStarter(true);
-        setError(null);
-        try {
-            const list = await api.getWordListStarter(STARTER_ID);
-            if (mine !== session.current) return;
-            setStarter(list);
-            setText(list.text);
-            setWordLanguage(list.language);
-            if (!name.trim()) setName(list.title);
-        } catch (err) {
-            if (mine === session.current) setError(failureText(err, t("The starter list could not be loaded.")));
-        } finally {
-            setLoadingStarter(false);
-        }
-    };
-
     // A choice for this deck only: nothing is saved, so nothing can fail to save.
     const chooseExamples = (on: boolean) => { setExamples(on); };
 
@@ -264,40 +238,15 @@ export default function WordListModal() {
                         <TextArea id={id} rows={8} value={text} spellCheck={false} disabled={busy}
                             className="font-mono"
                             placeholder={`${t("word")}\t${t("meaning")}\n${t("word")}; ${t("meaning")}\n${t("word")}`}
-                            onChange={e => {
-                                const value = e.target.value;
-                                setText(value);
-                                // The source line stays while the list is still the starter's
-                                // (edited or cut down), and goes once none of its words is left.
-                                if (starter && !value.split(/\r\n|\n|\r/).some(l => starterWords.has(l.trim()))) setStarter(null);
-                            }} />
+                            onChange={e => setText(e.target.value)} />
                     )}
                 </Field>
                 <input ref={fileRef} type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" className="hidden"
                     onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void readFile(f); }} />
 
-                {starter && (
-                    <p className="text-sm text-slate-600 dark:text-slate-300">
-                        {t("{{title}}, {{publisher}}. Free to reuse under {{licence}}. The publisher did not make or check these cards.", {
-                            title: starter.title, publisher: starter.publisher, licence: starter.licence,
-                        })}{' '}
-                        <a href={starter.source} target="_blank" rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-medium text-accent-fg underline-offset-2 hover:underline">
-                            {t("Source")}<ExternalLink size={14} aria-hidden="true" />
-                        </a>
-                    </p>
-                )}
-
-                {!text.trim() ? (
-                    // The empty list: the one place the starter is offered, so it
-                    // is gone the moment the learner has a list of their own.
-                    <div className="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600 dark:border-slate-600 dark:text-slate-300">
-                        <p>{t("No words yet. Paste a list, open a .csv or .txt file, or start from the word list for the Dutch state exam (Nt2).")}</p>
-                        <Button size="sm" className="mt-3" busy={loadingStarter} disabled={busy} onClick={loadStarter}>
-                            {t("Use the Nt2 word list")}
-                        </Button>
-                    </div>
-                ) : (
+                {/* Nothing to preview until there is a list: the field's help
+                    and its placeholder already say what goes in. */}
+                {text.trim() !== '' && (
                     <section aria-labelledby="word-list-preview" className="space-y-3">
                         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                             <h3 id="word-list-preview" className="text-sm font-semibold text-slate-900 dark:text-white">{t("Preview")}</h3>

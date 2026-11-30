@@ -2430,10 +2430,6 @@ export const api = {
         timeout: 120000,
     }),
 
-    /** A word list shipped with the app, its words and where they came from. */
-    getWordListStarter: (id: string) =>
-        request<import('./types').WordListStarter>(`/decks/word-list/starter/${encodeURIComponent(id)}`),
-
     /** A deck from a pasted word list; a model's meanings and sentences follow as a task. */
     createWordListDeck: (body: {
         name: string; text: string; wordLanguage?: string | null; translateTo?: string; examples: boolean;

@@ -39,7 +39,6 @@
 // (`wordListStatus`) and its Continue button (`continueWordList`) unparks and
 // unpauses everything and starts again.
 
-import { readFileSync } from 'node:fs';
 import db from './database.js';
 import { aiProvenance, generateResponse } from './ai.js';
 import { parseObjectResponse } from './agentic.js';
@@ -69,35 +68,6 @@ export class WordListError extends KeyedError {
         super(key, params);
         this.status = status;
     }
-}
-
-/** The starter lists shipped in server/wordLists (their README names each
- *  source and licence), read once, on first ask. */
-const STARTER_FILES = ['nl-cvte-supplement.json'];
-let starters = null;
-export function starterLists() {
-    if (starters) return starters;
-    starters = new Map();
-    for (const file of STARTER_FILES) {
-        try {
-            const raw = JSON.parse(readFileSync(new URL(`./wordLists/${file}`, import.meta.url), 'utf8'));
-            starters.set(raw.id, raw);
-        } catch (err) {
-            console.warn(`[WordList] starter list ${file} could not be read:`, err.message);
-        }
-    }
-    return starters;
-}
-
-/** A starter list as the dialog shows it: its words as text, and where it came from. */
-export function starterList(id) {
-    const s = starterLists().get(id);
-    if (!s) return null;
-    return {
-        id: s.id, title: s.title, language: s.language, publisher: s.publisher,
-        published: s.published, source: s.source, licence: s.licence, licenceUrl: s.licenceUrl,
-        words: s.words.length, text: s.words.join('\n'),
-    };
 }
 
 // Statements prepared once, on first use (the module loads before the schema
@@ -158,7 +128,7 @@ function pauseWordList(projectId) {
  *
  * `translateTo`: the language a written translation is in (a catalog code;
  * the learner's interface language). `wordLanguage`: the list's own language,
- * when known (a starter list says it; the dialog may ask). `examples`: write
+ * when known (the dialog asks). `examples`: write
  * an example sentence for each card.
  */
 export function createWordListDeck({

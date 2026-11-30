@@ -21,11 +21,9 @@
 //      which fields it wrote; the learner's own sentence is never replaced;
 //   4. the work left survives a restart (resumed at boot); a cancel holds it,
 //      words kept, until the deck page's Continue;
-//   5. the routes: the starter list (380 words, CC0 1.0, its source page) and
-//      POST /api/decks/word-list; the starter's source and licence sit beside
-//      it in server/wordLists/README.md.
+//   5. the route: POST /api/decks/word-list.
 
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -324,7 +322,7 @@ check('a cancel before the run started holds the words the same way',
     JSON.stringify({ wasQueued, status: deck.wordListStatus(queuedDeck.projectId) }));
 
 // ---------------------------------------------------------------------------
-console.log('\n--- 5. the routes and the starter list ---');
+console.log('\n--- 5. the route ---');
 const { createApp } = await import(new URL('server/app.js', root).href);
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -333,15 +331,6 @@ const call = async (method, path, body) => {
     const res = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, body: await res.json().catch(() => null) };
 };
-const starter = await call('GET', '/api/decks/word-list/starter/nl-cvte-supplement');
-check('the starter list serves 380 words as text', starter.status === 200 && starter.body.words === 380 && starter.body.text.split('\n').length === 380);
-check('...with its licence and source page', starter.body?.licence === 'CC0 1.0'
-    && starter.body?.source === 'https://www.staatsexamensnt2.nl/documenten/2023/01/16/aanvullende-woordenlijst-cvte'
-    && /creativecommons\.org\/publicdomain\/zero\/1\.0/.test(starter.body?.licenceUrl || ''));
-const readme = readFileSync(fileURLToPath(new URL('server/wordLists/README.md', root)), 'utf8');
-check('the source, file hash and licence statement sit beside the data', readme.includes(starter.body?.source) && /SHA-256/.test(readme) && /service\/copyright/.test(readme));
-check('the starter folder holds word lists and their README only',
-    readdirSync(fileURLToPath(new URL('server/wordLists/', root))).every(f => f === 'README.md' || f.endsWith('.json')));
 setAi(false);
 const posted = await call('POST', '/api/decks/word-list', { name: 'Posted', text: fifty, translateTo: 'nl' });
 check('POST makes the deck and says no model work started', posted.status === 200 && posted.body.cards === 50 && posted.body.modelWork === false, JSON.stringify(posted.body).slice(0, 200));

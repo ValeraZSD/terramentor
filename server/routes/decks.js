@@ -4,7 +4,7 @@ import {
 } from '../decks.js';
 import { projectTeaches, setProjectTeaches } from '../nodeRole.js';
 import {
-    continueWordList, createWordListDeck, startWordListWork, starterList, WordListError, wordListStatus,
+    continueWordList, createWordListDeck, startWordListWork, WordListError, wordListStatus,
 } from '../wordListDeck.js';
 import { aiReady } from '../shortCourses.js';
 import { isSupportedLanguage } from '../language.js';
@@ -132,12 +132,6 @@ app.get('/api/projects/:projectId/deck/retention-forecast', (req, res) => {
 // the same reader the dialog's preview uses, so the cards are the rows the
 // learner saw. Rows with a translation are cards at once; a model's
 // translations and example sentences follow as a task, once checked.
-app.get('/api/decks/word-list/starter/:id', (req, res) => {
-    const list = starterList(req.params.id);
-    if (!list) return res.status(404).json(keyed('There is no such starter list.'));
-    res.json(list);
-});
-
 app.post('/api/decks/word-list', (req, res) => {
     const { name, text, color, wordLanguage, translateTo, examples } = req.body || {};
     if (typeof text !== 'string') return res.status(400).json(apiError('text must be a string'));

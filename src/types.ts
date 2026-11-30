@@ -1245,22 +1245,6 @@ export interface AnkiImportResult {
     media?: number;
 }
 
-/** A word list shipped with the app (server/wordLists/), with where it came from. */
-export interface WordListStarter {
-    id: string;
-    title: string;
-    language: string;
-    publisher: string;
-    published: string;
-    source: string;
-    licence: string;
-    licenceUrl: string;
-    /** How many words. */
-    words: number;
-    /** The words, one per line, ready for the paste box. */
-    text: string;
-}
-
 /** What `POST /api/decks/word-list` made (server/wordListDeck.js). */
 export interface WordListDeckResult {
     projectId: number;
