@@ -493,8 +493,9 @@ function ApplyFoot({ outcome, busy, inPlace, canApply, onApply, onUndo, applyLab
             {/* The heading and the button say nothing is done yet; after an
                 Undo the same button is back, so say why. An Undo that kept
                 fields changed since says so above, and "back as it was"
-                would contradict it. */}
-            {outcome?.state === 'undone' && !outcome.kept?.length && (
+                would contradict it. An Undo read back after a reload has
+                no `kept` on record, so it claims nothing. */}
+            {outcome?.state === 'undone' && outcome.kept?.length === 0 && (
                 <span className="text-sm text-slate-500 dark:text-slate-400">{t("Undone: it is back as it was.")}</span>
             )}
         </div>

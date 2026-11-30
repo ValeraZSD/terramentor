@@ -249,6 +249,20 @@ console.log('--- a course change the assistant offers ---');
     m.done();
 }
 {
+    // A stored message drawn again after a reload, its Apply undone earlier:
+    // the record does not say whether that Undo kept a field, so the foot
+    // offers the change again and claims nothing about what came back.
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ name: 'Dutch B1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }),
+        getAssistantEdit: async () => ({ edit: { id: 6, undone: true, before: { name: 'Dutch' } } }),
+    };
+    const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { name: 'Dutch A1' }, refused: [] }], turnKey: '4101' }));
+    await wait(20);
+    check('undone, read back after a reload: the change is offered again, with no "back as it was"',
+        !!button(m.host, 'Rename the course') && !/Undone: it is back as it was\./.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+{
     // A description change: under its name, removed words struck, added ones marked.
     globalThis.__api = {
         getAssistantTarget: async () => ({ name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Dutch for a café.' }),
