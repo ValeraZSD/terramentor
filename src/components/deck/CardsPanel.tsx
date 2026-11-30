@@ -123,6 +123,19 @@ export default function CardsPanel({
         seenReloadKey.current = reloadKey;
         void load({ silent: true });
     }, [reloadKey, load]);
+    // This deck's card tasks starting or ending (a word-list run, one a model
+    // connection started): read the deck again, so its waiting line and Continue
+    // show once the run stops, and the line hides while one runs.
+    const deckTasks = useStore(s => s.aiTasks
+        .filter(task => task.kind === 'flashcards' && task.projectId === projectId)
+        .map(task => `${task.id}:${task.status === 'queued' || task.status === 'running' ? 'on' : 'off'}`)
+        .join(','));
+    const seenDeckTasks = useRef(deckTasks);
+    useEffect(() => {
+        if (seenDeckTasks.current === deckTasks) return;
+        seenDeckTasks.current = deckTasks;
+        void load({ silent: true });
+    }, [deckTasks, load]);
 
     // Study pressed: start on arrival, the way "Study N cards" does — the whole
     // rationed queue, or one section's own queue when a section was chosen.

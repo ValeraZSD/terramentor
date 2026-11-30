@@ -27,7 +27,10 @@ export default function WordListWaiting({ projectId, status, onStarted }: {
     const press = async () => {
         setBusy(true);
         try {
-            await api.continueWordList(projectId);
+            const { taskId } = await api.continueWordList(projectId);
+            // Nothing started (a run still stopping, or no model by now): said,
+            // and the line is read again to show where things stand.
+            if (!taskId) addToast('error', t("Could not start"));
             onStarted();
         } catch (e: any) {
             addToast('error', t("Could not start"), e.message);
