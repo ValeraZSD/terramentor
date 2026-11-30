@@ -806,7 +806,8 @@ console.log('\n--- the pure parts ---');
     ok('…and https+insecure when the app does its own TLS', devices.serveArgs(443, 3001, true).at(-1) === 'https+insecure://localhost:3001');
 
     const status = (extra = {}) => ({ BackendState: 'Running', Self: { UserID: 7, DNSName: 'PC.tail.ts.net.', ...extra }, User: { 7: { LoginName: 'me@x.org' } } });
-    ok('this computer is its own user\'s login and its own tailnet name', JSON.stringify(devices.ownerFromStatus(status())) === JSON.stringify({ login: 'me@x.org', host: 'pc.tail.ts.net' }));
+    ok('this computer is its own user\'s login and its own tailnet name', JSON.stringify(devices.ownerFromStatus(status())) === JSON.stringify({ login: 'me@x.org', host: 'pc.tail.ts.net', ips: [] }));
+    ok('…and its own tailnet addresses, lower case', JSON.stringify(devices.ownerFromStatus(status({ TailscaleIPs: ['100.97.28.23', 'FD7A:115C:A1E0::DD3B:1C18'] }))?.ips) === JSON.stringify(['100.97.28.23', 'fd7a:115c:a1e0::dd3b:1c18']));
     ok('a TAGGED computer has no owner', devices.ownerFromStatus(status({ Tags: ['tag:server'] })) === null);
     ok('a stopped Tailscale has no owner', devices.ownerFromStatus({ ...status(), BackendState: 'Stopped' }) === null);
     ok('no status has no owner', devices.ownerFromStatus(null) === null);

@@ -101,7 +101,7 @@ export const CONTROL_BASE =
  * off, whatever colour the page is. Per variant, because a `quiet` control has
  * no fill to replace.
  */
-const DISABLED_FILL =
+export const DISABLED_FILL =
     'disabled:bg-slate-200 disabled:text-slate-600 disabled:border-slate-200 ' +
     'dark:disabled:bg-slate-700 dark:disabled:text-slate-400 dark:disabled:border-slate-700';
 

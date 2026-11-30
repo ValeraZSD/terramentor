@@ -216,7 +216,8 @@ function isActive(task) {
  */
 const CAP = { message: 500, stack: 4000, body: 2000, causes: 5 };
 
-/** `{ final, messageKey, params }` of a final refusal; nothing for any other error. */
+/** `{ final, messageKey, params }` of a final refusal (and `noModel` when it
+ *  is "no model connected", ai.js noModelError); nothing for any other error. */
 export function finalSentence(err) {
     if (err?.final !== true) return {};
     // As a route sends it (clientError.js ownWords): a key that quotes a path
@@ -225,6 +226,7 @@ export function finalSentence(err) {
     if (!key) return { final: true };
     return {
         final: true,
+        ...(err.noModel === true ? { noModel: true } : {}),
         messageKey: key,
         ...(err.params && typeof err.params === 'object'
             ? { params: Object.fromEntries(Object.entries(err.params).map(([name, v]) => [name, typeof v === 'string' ? redactPaths(v) : v])) }
