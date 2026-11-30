@@ -63,6 +63,8 @@ let checkerDown = false;
 let freePassDown = false;
 // When set: the words the pass with no pool answers; it says nothing about the rest.
 let freePassOnly = null;
+// When set: every sentence the writer sends has no bolded word (unusable).
+let unusableExamples = false;
 // Called on every writing call (a test deletes a deck mid-run with it).
 let onWrite = null;
 const prompts = { write: [], check: [], arbiter: [] };
@@ -82,7 +84,8 @@ const stub = createServer((req, res) => {
                 const [, n, word] = m;
                 const item = { n: Number(n) };
                 if (!m[3]) item.translation = WRITES_TRANSLATION[word] ?? TRUTH[word] ?? 'thing';
-                if (/"example"/.test(system)) item.example = word === 'boom' ? 'Er staat een boom in de tuin.' // no bold: unusable
+                if (/"example"/.test(system)) item.example = unusableExamples ? `Ik zie de ${word} vandaag.` // no bold: unusable
+                    : word === 'boom' ? 'Er staat een boom in de tuin.' // no bold: unusable
                     : word === 'bank' ? 'Ik zet geld op de **bank**.' // the other sense
                         : `Ik zie de **${word}** vandaag.`;
                 items.push(item);
@@ -189,6 +192,21 @@ check("...the list's own example under the answer, and no model stamp on the lea
     cards[0].extra === 'Dit is woord een.' && cards.every(c => c.generated_by === null));
 check('a row with no translation makes no card and is counted as waiting', made.waitingTranslation === 1 && !cards.some(c => c.front === 'zonder'));
 check('no task starts without a model', deck.startWordListWork(made.projectId) === null);
+{
+    // The "lines left out" count, from what this list holds and nothing else:
+    // 1 column-titles line, 250 lines with no word (more than the 200 the
+    // problem list shows), 1 repeated row, and 5 rows past the 5,000-row limit.
+    const noWord = Array.from({ length: 250 }, (_, i) => `;meaning ${i}`);
+    const words = Array.from({ length: 5005 }, (_, i) => `w${i};t${i}`);
+    // w0;t0 comes first on its own, so the w0;t0 that opens `words` is the repeat,
+    // and w0..w5004 are 5,005 different rows: 5 past the limit.
+    const text = ['Word;Translation', ...noWord, 'w0;t0', ...words].join('\n');
+    const capped = deck.createWordListDeck({ name: 'Past the limit', text, examples: false });
+    check('lines left out = 1 title line + 250 with no word + 1 repeat + 5 past the limit = 257',
+        capped.skipped === 257 && capped.cards === 5000, JSON.stringify({ skipped: capped.skipped, cards: capped.cards }));
+    const few = deck.createWordListDeck({ name: 'Two left out', text: 'huis;house\n;house\nkat;cat\nhuis;house', examples: false });
+    check('...and with no limit reached, only the problem lines (2)', few.skipped === 2 && few.cards === 2, JSON.stringify(few.skipped));
+}
 
 // ---------------------------------------------------------------------------
 console.log('\n--- 3. with a model ---');
@@ -256,6 +274,22 @@ check('...and no unchecked translation makes a card', !closedCards.some(c => c.f
 check("...the two sentences are counted and wait with the learner's word for the next run or a Continue",
     r2.unchecked === 2 && r2.waiting === 3 && deck.pendingCount(closed.projectId) === 3, JSON.stringify(r2));
 checkerDown = false;
+
+// Mixed rounds: the first sentence finds the checker down, the later ones come
+// back unusable. The check never judged it, so the sentence still waits.
+{
+    let writes = 0;
+    checkerDown = true;
+    onWrite = () => { if (++writes === 2) { checkerDown = false; unusableExamples = true; } };
+    const mixed = deck.createWordListDeck({ name: 'Down, then unusable', text: 'huis;house' });
+    const rMixed = await deck.runWordListWork(mixed.projectId);
+    onWrite = null;
+    checkerDown = false;
+    unusableExamples = false;
+    check('a sentence the check could not judge once still waits, though later rounds came back unusable',
+        writes >= 2 && rMixed.unchecked === 1 && rMixed.waiting === 1 && deck.pendingCount(mixed.projectId) === 1,
+        JSON.stringify({ writes, rMixed }));
+}
 
 // One pass of the two failing is not a check: nothing it alone passed is written.
 freePassDown = true;

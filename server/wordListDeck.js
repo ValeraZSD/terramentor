@@ -295,7 +295,8 @@ export function usableExample(raw) {
 
 // Words by the language's own rules: Japanese, Chinese or Thai write a
 // sentence with no spaces, and a split on spaces would count it as one word.
-const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
+// `und`, not the machine's own locale: the count is the same on every server.
+const WORDS = new Intl.Segmenter('und', { granularity: 'word' });
 const wordCount = (s) => [...WORDS.segment(s)].filter(seg => seg.isWordLike).length;
 
 /**
@@ -348,6 +349,8 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
     if (!liveProject().get(projectId)) return { projectGone: true };
     const { system, user } = wordListPrompt(batch, pending);
     const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', job: 'questions' });
+    // Deleted while the model wrote: no check is asked for it.
+    if (!liveProject().get(projectId)) return { projectGone: true };
     const reply = parseObjectResponse(resp, { key: 'items' })?.items;
     const byN = new Map();
     if (Array.isArray(reply)) {
@@ -423,11 +426,10 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
             });
         }
     }
-    // A card's sentence still owed, marked when the check (not the sentence) failed.
-    const owed = (d, it) => {
-        const { checkDown: _down, ...rest } = it;
-        return eUnjudged.has(d) ? { ...rest, checkDown: true } : rest;
-    };
+    // A card's sentence still owed, marked once the check (not the sentence)
+    // failed in any round of this run: an unusable sentence after it does not
+    // clear the mark.
+    const owed = (d, it) => (eUnjudged.has(d) ? { ...it, checkDown: true } : it);
 
     // 3. Write. Per item, what passed is written; what was disputed is left
     // out and counted; what came back unusable or got no verdict is retried
