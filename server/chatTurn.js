@@ -506,6 +506,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     let finalActions = null;
     const saveAssistant = () => {
         if (!fullResponse.trim() && !thinkingText.trim()) {
+            // A question asked again is left as it was found, its files with
+            // it: this retry did not write it, and the next one reuses it.
+            if (askedAgain) return null;
             // Its files go back to the composer unsent, so a retry sends them.
             releaseAttachments(userMessageId);
             db.prepare('DELETE FROM chat_messages WHERE id = ?').run(userMessageId);

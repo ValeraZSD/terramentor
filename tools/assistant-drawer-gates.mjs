@@ -277,6 +277,55 @@ section('a conversation that fails to open is not where the next message goes');
     p.close();
 }
 
+section('a stored question with no answer, asked again, is shown once');
+{
+    // A turn the app stopped under left its question stored and unanswered; the server
+    // answers that row when it is asked again (runChatTurn), so the panel adds no copy.
+    const Q = 'what makes a wave a wave?';
+    const count = (p) => p.text().split(Q).length - 1;
+    for (const outcome of ['answered', 'refused']) {
+        const p = page();
+        await p.mount();
+        await p.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+        await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(51, 'user', Q)]));
+        check(`${outcome}: the stored question is on screen`, count(p) === 1, `${count(p)} times`);
+        await p.type(Q);
+        const s = p.stream();
+        await p.answer(/\/ai\/assistant\/stream$/, s.response);
+        await s.frame({ taskId: `tq-${outcome}` });
+        await s.frame({ conversationId: 7 });
+        if (outcome === 'answered') {
+            await s.frame({ chunk: 'It carries energy, not matter.' });
+            check('answered: while the answer streams, the question is shown once', count(p) === 1, `${count(p)} times`);
+        } else {
+            // The panel stops reading on an error frame and closes the stream itself.
+            await s.frame({ error: 'The endpoint rejected the API key.' });
+            check('refused: after the failure the question is still shown, once', count(p) === 1, `${count(p)} times`);
+        }
+        p.close();
+    }
+}
+
+section('a stopped question too long for its record is still offered again');
+{
+    // The record kept the conversation but not the question (server/taskStore.js keeps a
+    // long meta's small fields): the question is the conversation's unanswered last row.
+    const LONG = 'Why does a wave carry energy? '.repeat(600).trim();
+    const stopped = { id: 'ti', kind: 'today_chat', status: 'error', createdAt: '2026-11-30T10:00:00.000Z', failure: { interrupted: true }, meta: { conversationId: 7 } };
+    const p = page({ tasks: [stopped] });
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+    while (await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(51, 'user', LONG)]))) { /* every load */ }
+    const retry = p.button(/^Try again$/);
+    check('the stopped turn\'s card offers Try again', !!retry);
+    if (retry) await p.fire(retry, 'click');
+    const sent = p.requests.find(q => /\/ai\/assistant\/stream$/.test(q.url));
+    const body = sent ? JSON.parse(sent.body) : null;
+    check('…which asks the stored question again, word for word, in its conversation',
+        body?.message === LONG && body?.conversationId === 7, JSON.stringify({ length: body?.message?.length, conversationId: body?.conversationId }));
+    p.close();
+}
+
 section('a resize drag ends on pointercancel');
 {
     const p = page();

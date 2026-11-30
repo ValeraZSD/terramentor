@@ -1325,7 +1325,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .catch(() => { })
             .then(rows => {
                 if (!openRef.current || abortRef.current || !rows) return;
-                const question = failed.meta?.message ?? '';
+                let question = failed.meta?.message ?? '';
                 // The last user row already saying it means the turn was
                 // partially answered and its row survived — splice nothing,
                 // the card sits under the existing question.
@@ -1333,10 +1333,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // A record of a turn the app stopped under stays until it is
                 // dismissed (days, not minutes), so it outlives its retry: the
                 // card is raised only while the conversation still ends on
-                // that question with no answer after it.
+                // that question with no answer after it. A question too long
+                // for the record (server/taskStore.js) is that last row.
                 if (failed.failure?.interrupted) {
                     const last = rows[rows.length - 1];
-                    if (!last || last.role !== 'user' || last.content !== question) return;
+                    if (!last || last.role !== 'user') return;
+                    if (failed.meta?.message == null) question = last.content;
+                    else if (last.content !== question) return;
                 }
                 if (question && (!lastUser || lastUser.content !== question)) {
                     const bubbleId = -Date.now() - 2;
@@ -1377,6 +1380,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // produces nothing puts them back (the server hands them back too).
         const sentFiles: ComposerFile[] = keepComposer ? [] : files.take();
         const sentAttachments = sentFiles.map(f => f.server).filter((a): a is ChatAttachment => !!a);
+        // The same words, with no new files, under a STORED question that has
+        // no answer (a turn the app stopped under): the server answers that
+        // row rather than writing another (runChatTurn), so the screen shows
+        // the one it has, and a failure leaves it there.
+        const shown = messagesRef.current;
+        const lastShown = shown[shown.length - 1];
+        const asksAgain = !!message && sentAttachments.length === 0
+            && lastShown?.role === 'user' && lastShown.id > 0 && lastShown.content === message;
         if (!keepComposer) setInput('');
         setStreamed('');
         setStreamingId(assistantId);
@@ -1394,7 +1405,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // and the conversation is read again once the turn settles.
         const outdated = loadsInFlightRef.current > 0;
         shownLoadRef.current = ++loadSeqRef.current;
-        setMessages(prev => [...prev, {
+        if (!asksAgain) setMessages(prev => [...prev, {
             id: userId, role: 'user', content: message, created_at: new Date().toISOString(),
             ...(sentAttachments.length ? { attachments: sentAttachments.map(a => ({ ...a, sent: true })) } : {}),
         } as ChatMessage]);
@@ -1546,7 +1557,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // look asked), hand the text back, and say why IN THE PANEL:
                 // on a phone the drawer covers the whole screen, so a toast
                 // would leave the send looking as if it did nothing.
-                setMessages(prev => prev.filter(m => m.content !== message || m.role !== 'user' || m.id !== userId));
+                if (!asksAgain) setMessages(prev => prev.filter(m => m.content !== message || m.role !== 'user' || m.id !== userId));
                 // The trace goes with it. The server drops its own copy of an
                 // unanswered turn for the same reason (runChatTurn), so keeping
                 // ours would leave a reasoning panel hanging under no question.
