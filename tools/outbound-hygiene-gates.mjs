@@ -405,6 +405,12 @@ try {
         const Ollama = ollamaClient.Ollama;
         const ol = Ollama ? await settle(new Ollama({ host: 'http://100.100.100.200:11434' }).list()) : { ok: true };
         check('the Ollama client refuses a metadata address', !ol.ok && (ol.e?.code === 'METADATA_ADDRESS' || /metadata/.test(ol.e?.message || '')), ol.ok ? (Ollama ? 'answered' : '(no ollamaClient.js)') : ol.e?.message);
+        // By name too, and with a stream's signal riding on its requests (the chat
+        // stream's client): the signal must not turn the name lookup off.
+        for (const [label, extra] of [['', {}], [' with a signal', { signal: new AbortController().signal }]]) {
+            const named = Ollama ? await settle(new Ollama({ host: 'http://meta.gate.test:11434', ...extra }).list()) : { ok: true };
+            check(`the Ollama client${label} refuses a name that resolves to a metadata address`, !named.ok && named.e?.code === 'METADATA_ADDRESS', named.ok ? 'answered' : `${named.e?.code || ''} ${named.e?.message}`);
+        }
         check('the address check is not a blanket private-address ban', netSafety.isMetadataAddress?.('127.0.0.1') === false && netSafety.isMetadataAddress?.('192.168.1.10') === false && netSafety.isMetadataAddress?.('169.254.169.254') === true);
 
         // A machine on the LAN typed by name: Windows answers with its fe80::

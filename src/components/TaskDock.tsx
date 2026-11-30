@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import i18n, { k } from '../i18n';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { motionReduced } from '../utils/accessibility';
+import { storedError } from '../utils/serverText';
 import { announce } from '../utils/a11y';
 
 /**
@@ -315,7 +316,7 @@ const TaskChip = memo(function TaskChip({ task, onHold, onDismiss }: TaskChipPro
     const tooltip = `${kindLabel}: ${title}` +
         (task.projectName ? ` · ${task.projectName}` : '') +
         (active && task.progress.message ? `\n${task.progress.message}` : '') +
-        (task.error ? ` — ${task.error}` : '') +
+        (task.error ? ` — ${storedError(task)}` : '') +
         `\n${tr("Tap for details")}`;
 
     return (
@@ -532,6 +533,10 @@ export default function TaskDock() {
             for (const task of useStore.getState().aiTasks) {
                 if (task.status === 'running' || task.status === 'queued') continue;
                 if (!task.finishedAt) continue;
+                // One the last run of the app left unfinished waits for its ✕:
+                // its `finishedAt` is when the app stopped, so the countdown
+                // would take it away the second the dock is first seen.
+                if (task.failure?.interrupted) continue;
                 if (holdsRef.current.has(task.id) || askedRef.current.has(task.id)) continue;
                 const since = Date.parse(task.finishedAt);
                 if (Number.isFinite(since) && now - since >= autoDismissMs(task.status)) beginExit(task.id);

@@ -30,8 +30,9 @@
  */
 import { createHmac } from 'node:crypto';
 import db from './database.js';
+import { logKeyChange } from './activityLog.js';
 import {
-    DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_BASE_URL, NO_BALANCE_RE, activeKey, apiKeyOriginOf, getAISettings,
+    DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_BASE_URL, NO_BALANCE_RE, SPEND_LIMIT_RE, activeKey, apiKeyOriginOf, getAISettings,
     listModelsFor, normalizeOpenAIBaseUrl, saveActiveKey, tinyReplyFor, visionAvailability, withoutKey,
 } from './ai.js';
 import { assertCredentialsWritable, connectionSecret, deleteSecrets, getSecret, newSecretRef, setSecret, setSecrets } from './secrets.js';
@@ -45,7 +46,7 @@ import { statusError } from './clientError.js';
  *  hosted service and only a default for one the learner addresses. */
 export const CONNECTION_KINDS = {
     openrouter: { baseUrl: 'https://openrouter.ai/api/v1', key: 'required', keyUrl: 'https://openrouter.ai/settings/keys' },
-    anthropic: { baseUrl: 'https://api.anthropic.com/v1', key: 'required', format: 'anthropic', keyUrl: 'https://console.anthropic.com/settings/keys' },
+    anthropic: { baseUrl: 'https://api.anthropic.com/v1', key: 'required', format: 'anthropic', keyUrl: 'https://platform.claude.com/settings/keys' },
     openai: { baseUrl: 'https://api.openai.com/v1', key: 'required', keyUrl: 'https://platform.openai.com/api-keys' },
     gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', key: 'required', keyUrl: 'https://aistudio.google.com/apikey' },
     chatgpt: { baseUrl: 'https://api.openai.com/v1', key: 'none', format: 'chatgpt' },
@@ -137,6 +138,13 @@ export function identityOf(rows) {
     return { kind, base, configured: true };
 }
 
+/** The origin the active rows send a key to, or '' when they describe no
+ *  hosted model. A key bound anywhere else is not this connection's yet. */
+export function activeKeyOrigin() {
+    const rows = activeRows();
+    return rows.ai_provider === 'openai' ? apiKeyOriginOf(identityOf(rows).base) : '';
+}
+
 /**
  * Has this library connected a model at all? Read off what `getAISettings()`
  * returns, env overrides included. A new install's rows say `ollama` with no
@@ -203,6 +211,7 @@ function refOf(row) {
  *  is written first when saving and last when clearing, so the row never
  *  names an origin for a key the file is still about to receive. */
 function storeKey(row, key, origin) {
+    const before = row.secret_ref ? getSecret(connectionSecret(row.secret_ref, 'api_key')) : '';
     const ref = refOf(row);
     const names = [connectionSecret(ref, 'api_key'), connectionSecret(ref, 'key_origin')];
     if (key) {
@@ -212,7 +221,14 @@ function storeKey(row, key, origin) {
         db.prepare("UPDATE ai_connections SET key_origin = '' WHERE id = ?").run(row.id);
         deleteSecrets(...names);
     }
+    // Every key a connection holds is written here, the one in use included
+    // (`reconcile` copies a key saved through /api/ai/key into its row), so
+    // this is the one place a change is logged.
+    logKeyChange({ before, after: key, detail: keyDetail(row) });
 }
+
+/** Which connection, for the activity log: its id and kind, both closed. */
+const keyDetail = (row) => `connection=${row.id} kind=${row.kind}`;
 
 /** A ChatGPT connection's sign-in (tokens and the issued client id), or null. */
 export function credentialsOf(row) {
@@ -229,7 +245,9 @@ export function saveCredentials(id, creds) {
 /** Everything the file holds for a row, gone with it. */
 function forgetSecrets(row) {
     if (!row?.secret_ref) return;
+    const before = getSecret(connectionSecret(row.secret_ref, 'api_key'));
     deleteSecrets(...['api_key', 'key_origin', 'credentials'].map(f => connectionSecret(row.secret_ref, f)));
+    logKeyChange({ before, after: '', detail: keyDetail(row) });
 }
 
 /**
@@ -472,6 +490,12 @@ export function describeConnectionFailure({ status, body = '', message = '', cau
     }
     if (/subscription_sharing_usage_limit_exceeded|limit for this app is used up/i.test(text)) return { reason: 'plan_limit' };
     if (/subscription_sharing_user_not_eligible|cannot use its plan/i.test(text)) return { reason: 'plan_not_eligible' };
+    // A limit the learner set at the provider is spent: OpenRouter's key,
+    // guardrail or workspace limit (a 403 naming its `limit_source`), OpenAI's project or
+    // organization limit (a 429, typed insufficient_quota), Anthropic's
+    // workspace limit (a 400). Read before "credit" and "key", which would
+    // send the learner to top up or re-paste a key that is fine.
+    if (SPEND_LIMIT_RE.test(text)) return { reason: 'spend_limit' };
     // The labs' shapes: Z.ai says "no
     // balance" and "your plan lacks that model" with a 429, Qwen says arrears
     // with a 400, DeepSeek a missing model with a 400 "Model Not Exist".

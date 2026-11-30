@@ -152,16 +152,17 @@ function ReplyBox({
             .replace(/^```(?:json)?\s*/i, '')
             .replace(/```\s*$/, '')
             .trim();
-        if (!trimmed) { setParseError('Paste the reply first.'); return; }
+        if (!trimmed) { setParseError(tr("Paste the reply first.")); return; }
         let parsed: unknown;
         try {
             parsed = JSON.parse(trimmed);
         } catch (e) {
             // The most common cause by far is a reply that ran out of budget
             // mid-object, and saying so is more use than the parser's offset.
-            setParseError(
-                `That is not valid JSON (${(e as Error).message}). If the reply was cut off, ask the chat to continue and paste the whole thing.`,
-            );
+            setParseError(tr(
+                "That is not valid JSON ({{detail}}). If the reply was cut off, ask the chat to continue and paste the whole thing.",
+                { detail: (e as Error).message },
+            ));
             return;
         }
         onSubmit(parsed);

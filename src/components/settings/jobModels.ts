@@ -140,10 +140,12 @@ export function notesAfter<N>(
 }
 
 /** Why a job moved on, in the words the note on its row uses. */
-export type FallbackCause = 'busy' | 'down' | 'key' | 'credit' | 'notFound' | 'refused' | 'unreachable' | 'empty' | 'other';
+export type FallbackCause = 'busy' | 'down' | 'key' | 'credit' | 'limit' | 'notFound' | 'refused' | 'unreachable' | 'empty' | 'other';
 export function fallbackCause(note: Pick<AIFallbackNote, 'kind' | 'status'>): FallbackCause {
     if (note.kind === 'unreachable') return 'unreachable';
     if (note.kind === 'empty') return 'empty';
+    // The server read the body: a spending limit set at the provider is spent.
+    if (note.kind === 'limit') return 'limit';
     // The server read the body: a 429 or 402 saying the balance is gone.
     if (note.kind === 'credit') return 'credit';
     if (note.kind !== 'http' || note.status == null) return 'other';

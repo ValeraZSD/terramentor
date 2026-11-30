@@ -9,6 +9,14 @@ export type FailureFacts = Pick<AITaskFailure, 'message'> & Partial<AITaskFailur
  *  status: providers send it as a 400, a 413 or a 500, each in its own words. */
 const TOO_LONG = /context[_ -]?(length|size|window)|maximum context|prompt (is )?too long|too many tokens|input token count/i;
 
+/** A spending limit the learner set at the provider is used up. Each provider
+ *  sends it with another status (OpenRouter 403 or 402, OpenAI 429, Anthropic
+ *  400), so it is read from the words. Mirrors SPEND_LIMIT_RE in
+ *  server/spendLimit.js. Read from the record's body too: the message keeps
+ *  only the body's first 300 characters, and OpenRouter's `source` comes last. */
+const SPEND_LIMIT = /openrouter_(key_limit|guardrail_budget|workspace_budget)|(project|organization)_spend_limit_exceeded|specified workspace api usage limits/i;
+const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message || ''} ${f.responseBody || ''}`);
+
 /** Would the same request, sent again unchanged, likely get through? Yes for a
  *  passing fault (a rate limit, a server error, a timeout, a model that looped
  *  or answered empty or out of shape); no for one that only a settings change
@@ -21,8 +29,9 @@ export function retryMayHelp(f: FailureFacts | null): boolean {
     // A refusal that says it is final: sending it again changes nothing.
     if (f.final) return false;
     const msg = (f.message || '').toLowerCase();
-    if (f.looped || f.emptyReply) return true;
+    if (f.looped || f.emptyReply || f.stalled || f.interrupted) return true;
     if (TOO_LONG.test(msg)) return false;
+    if (spentLimit(f)) return false;
     if (f.httpStatus != null) return f.httpStatus === 408 || f.httpStatus === 425 || f.httpStatus === 429 || f.httpStatus >= 500;
     if (/econnrefused|failed to fetch|fetch failed|networkerror|no model selected/i.test(msg)) return false;
     return /abort|timeout|timed out|did not answer in time|json|parse|unexpected token/i.test(msg);
@@ -47,6 +56,17 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     // A final refusal names its own cause (server/tasks.js finalSentence).
     if (f.final && f.messageKey) {
         return { messageKey: f.messageKey, ...(f.params ? { params: f.params } : {}) };
+    }
+    if (f.interrupted) {
+        return { messageKey: k('The app was closed or restarted while this was running. Anything it saved before then is kept. To finish, start it again.') };
+    }
+    if (f.stalled) {
+        return { messageKey: k("The model sent nothing for too long, so the app stopped waiting. Try again; if it keeps happening, the model's server may be busy, so pick another model in Settings → AI & Models.") };
+    }
+    // Before the status rules: a spent limit comes as a 403, a 429 or a 400,
+    // and each of those would otherwise be named as something else.
+    if (spentLimit(f)) {
+        return { messageKey: k("The provider refused the request because a spending limit set there is used up. Raise the limit on the provider's site to go on.") };
     }
     if (f.looped) {
         return { messageKey: k('The model went round in circles in its reasoning — the same few lines over and over — and was stopped. Local models do this most on long lists of instructions; a shorter question, or a different model in Settings → AI & Models, usually avoids it.') };

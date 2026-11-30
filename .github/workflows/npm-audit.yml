@@ -1,0 +1,55 @@
+name: Dependency audit
+
+# Audits the runtime dependencies in package-lock.json against npm's advisory
+# database and goes red on a high or critical one. Weekly, by hand, and on a
+# pull request that changes the lockfile or this check. It is not a required
+# check: an advisory published today must not block an unrelated merge, and the
+# red weekly run (plus the repository's Dependabot alerts) is how it is seen.
+#
+# The canary runs first: the same command on a fixture lockfile pinning a
+# version with known high advisories (tools/npm-audit-canary.mjs). It must come
+# back red with that package in the report, so an audit that silently checked
+# nothing cannot leave this run green. tools/npm-audit-gates.mjs holds this file
+# to the canary's flags without the network.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - package-lock.json
+      - .github/workflows/npm-audit.yml
+      - tools/npm-audit-canary.mjs
+      - tools/lib/npmAudit.mjs
+      - tools/fixtures/npm-audit/**
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      # The audit reads the lockfile; nothing is installed and no package
+      # script runs.
+      - name: Canary (must find the fixture's advisory)
+        run: node tools/npm-audit-canary.mjs
+
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high

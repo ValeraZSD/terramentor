@@ -17,6 +17,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
+import { questionHash } from '../src/utils/questionHash.ts';
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -277,6 +278,125 @@ section('a conversation that fails to open is not where the next message goes');
     p.close();
 }
 
+section('a stored question with no answer, asked again, is shown once');
+{
+    // A turn the app stopped under left its question stored and unanswered; the server
+    // answers that row when it is asked again (runChatTurn), so the panel adds no copy.
+    const Q = 'what makes a wave a wave?';
+    const count = (p) => p.text().split(Q).length - 1;
+    for (const outcome of ['answered', 'refused']) {
+        const p = page();
+        await p.mount();
+        await p.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+        await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(51, 'user', Q)]));
+        check(`${outcome}: the stored question is on screen`, count(p) === 1, `${count(p)} times`);
+        await p.type(Q);
+        const s = p.stream();
+        await p.answer(/\/ai\/assistant\/stream$/, s.response);
+        await s.frame({ taskId: `tq-${outcome}` });
+        await s.frame({ conversationId: 7 });
+        if (outcome === 'answered') {
+            await s.frame({ chunk: 'It carries energy, not matter.' });
+            check('answered: while the answer streams, the question is shown once', count(p) === 1, `${count(p)} times`);
+        } else {
+            // Before the failure: a removed copy afterwards would hide a copy shown meanwhile.
+            check('refused: while the turn runs, the question is shown once', count(p) === 1, `${count(p)} times`);
+            // The panel stops reading on an error frame and closes the stream itself.
+            await s.frame({ error: 'The endpoint rejected the API key.' });
+            check('refused: after the failure the question is still shown, once', count(p) === 1, `${count(p)} times`);
+        }
+        p.close();
+    }
+}
+
+section('a stopped question too long for its record is still offered again');
+{
+    // The record kept the conversation but not the question (server/taskStore.js keeps a
+    // long meta's small fields): the question is the conversation's unanswered last row.
+    const LONG = 'Why does a wave carry energy? '.repeat(600).trim();
+    // The record holds the question's first characters and length, as keptMeta writes them.
+    // It was retried once and stopped again, so the task started an hour AFTER its row.
+    const stopped = { id: 'ti', kind: 'today_chat', status: 'error', createdAt: '2026-11-20T11:00:00.000Z', failure: { interrupted: true, at: '2026-11-20T11:05:00.000Z' }, meta: { conversationId: 7, messageHead: LONG.slice(0, 200), messageLength: LONG.length, messageHash: questionHash(LONG) } };
+    const p = page({ tasks: [stopped] });
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+    while (await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(51, 'user', LONG)]))) { /* every load */ }
+    const retry = p.button(/^Try again$/);
+    check('the stopped turn\'s card offers Try again', !!retry);
+    if (retry) await p.fire(retry, 'click');
+    const sent = p.requests.find(q => /\/ai\/assistant\/stream$/.test(q.url));
+    const body = sent ? JSON.parse(sent.body) : null;
+    check('…which asks the stored question again, word for word, in its conversation',
+        body?.message === LONG && body?.conversationId === 7, JSON.stringify({ length: body?.message?.length, conversationId: body?.conversationId }));
+    p.close();
+
+    // A different question asked since and left unanswered is not the stopped one, nor is
+    // one that only starts the same way, nor one as long with the same start and another
+    // ending: no card for any of them.
+    const sameLength = `${LONG.slice(0, -1)}!`;
+    for (const [label, other] of [['another question', 'and light?'], ['a question that starts the same way', `${LONG} And sound?`], ['a question as long, with the same start and another ending,', sameLength]]) {
+        const later = page({ tasks: [{ ...stopped, id: 'tj' }] });
+        await later.mount();
+        await later.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+        while (await later.answer(/\/ai\/conversations\/7\/messages$/, json([msg(52, 'user', other)]))) { /* every load */ }
+        check(`${label} asked since is not offered as the stopped one`, !later.button(/^Try again$/));
+        later.close();
+    }
+}
+
+section('a stopped question answered elsewhere loses its card');
+{
+    // The card is raised while the log ends on the stopped question; the question is then
+    // asked again and answered on another device, and coming back here re-reads the log.
+    const Q = 'what is a standing wave?';
+    const stopped = { id: 'tk', kind: 'today_chat', status: 'error', createdAt: '2026-11-20T10:00:00.000Z', failure: { interrupted: true, at: '2026-11-20T10:05:00.000Z' }, meta: { conversationId: 7, message: Q } };
+    const p = page({ tasks: [stopped] });
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+    while (await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(61, 'user', Q)]))) { /* every load */ }
+    check('the stopped question has its card', !!p.button(/^Try again$/));
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    const answered = [msg(61, 'user', Q), msg(62, 'assistant', 'Two waves crossing that stay in place.')];
+    while (await p.answer(/\/ai\/conversations\/7\/messages$/, json(answered))) { /* every load */ }
+    check('…and once the log shows its answer, the card is gone', p.text().includes('stay in place') && !p.button(/^Try again$/));
+    p.close();
+
+    // Still unanswered after the same re-read: the card stays.
+    const q = page({ tasks: [{ ...stopped, id: 'tl' }] });
+    await q.mount();
+    await q.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+    while (await q.answer(/\/ai\/conversations\/7\/messages$/, json([msg(61, 'user', Q)]))) { /* every load */ }
+    await q.act(async () => { q.w.document.dispatchEvent(new q.w.Event('visibilitychange')); await settle(); });
+    while (await q.answer(/\/ai\/conversations\/7\/messages$/, json([msg(61, 'user', Q)]))) { /* every load */ }
+    check('a question still unanswered after a re-read keeps its card', !!q.button(/^Try again$/));
+    q.close();
+}
+
+section('a question asked again from a stale panel shows what the server stored');
+{
+    // The panel still shows the question unanswered; another device answered it meanwhile,
+    // so the server stores this send as a new question (runChatTurn). The log is read again
+    // once the turn ends, and the new question and both answers are on screen.
+    const Q = 'why is the sky blue?';
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Sky')]));
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(71, 'user', Q)]));
+    await p.type(Q);
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ taskId: 'tq-stale' });
+    await s.frame({ conversationId: 7 });
+    await s.frame({ chunk: 'Short waves scatter more.' });
+    await s.frame({ done: true, content: 'Short waves scatter more.', assistantMessageId: 74 });
+    const stored = [msg(71, 'user', Q), msg(72, 'assistant', 'Rayleigh scattering, from the other device.'), msg(73, 'user', Q), msg(74, 'assistant', 'Short waves scatter more.')];
+    const reread = await p.answer(/\/ai\/conversations\/7\/messages$/, json(stored));
+    check('the conversation is read again after the turn', reread);
+    const count = p.text().split(Q).length - 1;
+    check('…and shows the other device\'s answer and the question stored again', p.text().includes('from the other device') && count === 2, `${count} times`);
+    p.close();
+}
+
 section('a resize drag ends on pointercancel');
 {
     const p = page();
@@ -306,6 +426,152 @@ section('a file dropped during a turn is attached');
     check('the panel says a drop attaches', p.text().includes('Drop to attach'));
     await p.fire(aside, 'drop', { dataTransfer });
     check('the dropped file is in the composer', p.text().includes('lecture-notes.txt'));
+    p.close();
+}
+
+section('a refused question stays in the log, and Try again sends it again without touching the composer');
+{
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+    const before = [msg(41, 'user', 'hello'), msg(42, 'assistant', 'Hi there, colours it is.')];
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json(before));
+    await p.type('what is a vector?');
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    // The server refuses the turn before a word: its error frame ends it.
+    await s.frame({ error: 'The key was refused.' });
+    check('the refused question stays in the log beside its card',
+        p.text().includes('You said: what is a vector?') && !!p.button(/^Try again/), p.text().slice(-300));
+    // Coming back to the app reads the history again: it has no row for the
+    // refused turn, and another tab's turn has landed meanwhile.
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    const reread = await p.answer(/\/ai\/conversations\/7\/messages$/, json([...before, msg(43, 'user', 'and blue?'), msg(44, 'assistant', 'Blue works too.')]), { last: true });
+    check('…and a history read after it keeps it there', reread && p.text().includes('Blue works too.') && p.text().includes('You said: what is a vector?'), `history read: ${reread}; ${p.text().slice(-300)}`);
+    // A draft typed since, not sent.
+    const ta = p.w.document.querySelector('textarea');
+    await p.act(async () => {
+        Object.getOwnPropertyDescriptor(p.w.HTMLTextAreaElement.prototype, 'value').set.call(ta, 'my next question');
+        ta.dispatchEvent(new p.w.Event('input', { bubbles: true }));
+        await settle();
+    });
+    await p.fire(p.button(/^Try again/), 'click');
+    const resent = p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).at(-1);
+    const body = resent ? JSON.parse(resent.body) : {};
+    check('Try again (a question sent with no files) sends that question again, with no files',
+        p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).length === 2
+        && body.message === 'what is a vector?' && !(body.attachments?.length), JSON.stringify(body));
+    check('…and the draft typed since stays in the composer', ta.value === 'my next question', `composer holds "${ta.value}"`);
+    // The retry itself fails before the server takes it on (a 409): the
+    // question came from its card, not the composer, so it stays in the log
+    // with its own (empty) file list, and the draft is not touched.
+    await p.answer(/\/ai\/assistant\/stream$/, json({ error: 'A turn is still running.' }, 409));
+    check('a retry that fails on the way keeps its question in the log and its card',
+        p.text().includes('You said: what is a vector?') && !!p.button(/^Try again/), p.text().slice(-300));
+    check('…and leaves the draft in the composer', ta.value === 'my next question', `composer holds "${ta.value}"`);
+    await p.fire(p.button(/^Try again/), 'click');
+    const third = p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url));
+    const body3 = third.length === 3 ? JSON.parse(third[2].body) : {};
+    check('…so Try again sends the question again, not the draft or its files',
+        third.length === 3 && body3.message === 'what is a vector?' && !(body3.attachments?.length), `${third.length} sends; ${JSON.stringify(body3)}`);
+    check('…and the draft is still there', ta.value === 'my next question', `composer holds "${ta.value}"`);
+    p.close();
+}
+
+section('a pressed answer the server refuses leaves the log, so its buttons and Try again work');
+{
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(8, 'Dutch')]));
+    const offer = 'How much Dutch do you know?\n\n```choices\n- I am new to it\n- I know the basics\n```';
+    await p.answer(/\/ai\/conversations\/8\/messages$/, json([msg(51, 'user', 'teach me Dutch'), msg(52, 'assistant', offer)]));
+    const pick = () => p.button(/^I know the basics$/);
+    check('the offer draws its buttons', !!pick() && !pick().disabled, p.text().slice(-300));
+    await p.fire(pick(), 'click');
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ error: 'The key was refused.' });
+    check('the refused answer is not left in the log as if asked',
+        !p.text().includes('You said: I know the basics') && !!p.button(/^Try again/), p.text().slice(-300));
+    check('…and its button can be pressed again', !!pick() && !pick().disabled, pick() ? 'disabled' : 'no button');
+    const ta = p.w.document.querySelector('textarea');
+    await p.act(async () => {
+        Object.getOwnPropertyDescriptor(p.w.HTMLTextAreaElement.prototype, 'value').set.call(ta, 'a draft of my own');
+        ta.dispatchEvent(new p.w.Event('input', { bubbles: true }));
+        await settle();
+    });
+    await p.fire(p.button(/^Try again/), 'click');
+    const sends = p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url));
+    const body = sends.length === 2 ? JSON.parse(sends[1].body) : {};
+    check('Try again sends the pressed answer again', sends.length === 2 && body.message === 'I know the basics', `${sends.length} sends; ${JSON.stringify(body)}`);
+    check('…and the draft stays in the composer', ta.value === 'a draft of my own', `composer holds "${ta.value}"`);
+    p.close();
+}
+
+section('with no model to answer, every way to send waits instead of failing after the press');
+{
+    const p = page();
+    await p.mount();
+    const answered = await p.answer(/\/ai\/status/, json({ provider: 'ollama', ollamaUrl: '', baseUrl: '', hasApiKey: false, connected: false, chatReady: false, model: '', enabled: true, available: false }));
+    await p.answer(/\/ai\/conversations$/, json([]));
+    check('the panel asks the status when it opens', answered, p.requests.map(q => q.url).join(' '));
+    await p.type('what is a vector?');
+    const ta = p.w.document.querySelector('textarea');
+    const sends = () => p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).length;
+    check('Enter sends nothing and the question stays in the composer', sends() === 0 && ta.value === 'what is a vector?', `${sends()} sends; composer holds "${ta.value}"`);
+    const send = p.button(/^Send$/);
+    check('…and Send is greyed', !!send && send.disabled, send ? 'enabled' : 'no Send button');
+    const chips = [...p.w.document.querySelectorAll('button')].filter(b => b.className.includes('rounded-full') && /\S/.test(b.textContent || ''));
+    check('…and so is every starter question', chips.length > 0 && chips.every(b => b.disabled), chips.map(b => `${b.textContent}:${b.disabled}`).join(', '));
+    // Over a greyed Send, the home page's "to start learning" reads as
+    // unrelated to the question: the panel's title names the assistant.
+    const titled = p.text();
+    check('…and the notice over them says the assistant needs a model to answer, not the home page\'s "to start learning"',
+        titled.includes('Connect an AI model so the assistant can answer') && !titled.includes('to start learning'),
+        titled.slice(-400));
+    check('…with the connect buttons under it', !!p.button(/^Connect OpenRouter/), titled.slice(-400));
+    // A model connected in another tab: coming back asks again, and Send
+    // works without waiting for the minute's poll.
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    const reasked = await p.answer(/\/ai\/status/, json({ provider: 'openai', ollamaUrl: '', baseUrl: 'http://127.0.0.1:9/v1', hasApiKey: false, connected: true, chatReady: true, model: 'm', enabled: true, available: true }));
+    check('coming back to the page asks the status again', reasked, p.requests.map(q => q.url).join(' '));
+    const again = p.button(/^Send$/);
+    check('…and with a model now, Send is live again', !!again && !again.disabled, again ? 'disabled' : 'no Send button');
+    await p.fire(again, 'click');
+    check('…and sends the question that waited', p.requests.some(q => /\/ai\/assistant\/stream$/.test(q.url) && JSON.parse(q.body).message === 'what is a vector?'),
+        p.requests.map(q => q.url).join(' '));
+    p.close();
+}
+
+section('the assistant\'s own title is for nothing connected only: AI turned off keeps its own words');
+{
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/status/, json({ provider: 'ollama', ollamaUrl: '', baseUrl: '', hasApiKey: false, connected: false, chatReady: false, model: '', enabled: false, available: false }));
+    await p.answer(/\/ai\/conversations$/, json([]));
+    const off = p.text();
+    check('with AI turned off, the notice says so and does not ask to connect a model',
+        off.includes('AI features are turned off') && !off.includes('so the assistant can answer'), off.slice(-400));
+    p.close();
+}
+
+section('a no-model refusal offers Try again while the chat job has a model of its own, the connect buttons while it has none');
+{
+    const p = page();
+    await p.mount();
+    const base = { provider: 'ollama', ollamaUrl: '', baseUrl: '', hasApiKey: false, connected: false, model: '', enabled: true, available: false };
+    await p.answer(/\/ai\/status/, json({ ...base, chatReady: true }));
+    await p.answer(/\/ai\/conversations$/, json([]));
+    await p.type('what is a vector?');
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ error: 'No AI model is connected. Connect one in Settings → AI & Models.', failure: { noModel: true } });
+    check('with the chat job ready, the card offers Try again and no connect buttons',
+        !!p.button(/^Try again/) && !p.button(/^Connect /), p.text().slice(-300));
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    await p.answer(/\/ai\/status/, json({ ...base, chatReady: false }), { last: true });
+    check('…and with no model on its list either, the connect buttons take Try again\'s place',
+        !p.button(/^Try again/) && !!p.button(/^Connect /), p.text().slice(-300));
     p.close();
 }
 

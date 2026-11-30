@@ -7,11 +7,12 @@ import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
 import { clientExtension } from './clientExtension';
+import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortCourseRow, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { LessonWrite, LookBackOffer, ProjectUpdate, RetentionForecast } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, LearningInsights, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, LearningInsights, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary } from './types';
 
 const BASE = '/api';
 
@@ -22,6 +23,18 @@ const BASE = '/api';
 let onAuthRequired: (() => void) | null = null;
 export function setAuthRequiredHandler(fn: (() => void) | null) {
     onAuthRequired = fn;
+}
+
+// With a password set, a change to an AI key or to where the app sends its
+// requests is refused until the password is typed again (server/reauth.js,
+// `reauthRequired`). The dialog that asks registers here
+// (components/PasswordAgainDialog.tsx); a right answer sends the write again,
+// once. Without a handler, or after "Cancel", the refusal is the error.
+/** How the question ended: the right password, the person's Cancel, or the dialog went away (unmount). */
+export type ReauthAnswer = 'confirmed' | 'cancelled' | 'gone';
+let onReauthRequired: (() => Promise<ReauthAnswer>) | null = null;
+export function setReauthHandler(fn: (() => Promise<ReauthAnswer>) | null) {
+    onReauthRequired = fn;
 }
 
 function authRequired(body: Record<string, unknown> | null | undefined) {
@@ -68,7 +81,7 @@ function request<T>(url: string, options?: RequestInit & { timeout?: number }): 
     return trackRead(sendRequest<T>(url, options), options?.method, `${BASE}${url}`);
 }
 
-async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }, reauthAsked = false): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -97,6 +110,13 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             }
 
             if (res.status === 401 && errorData.authRequired) authRequired(errorData);
+            if (res.status === 403 && errorData.reauthRequired && !reauthAsked && onReauthRequired) {
+                clearTimeout(timeoutId);
+                const answer = await onReauthRequired();
+                // A caller that gave up while the dialog was open does not get its write sent.
+                if (answer === 'confirmed' && !options?.signal?.aborted) return sendRequest<T>(url, options, true);
+                if (answer === 'cancelled') noteCancelledRefusal(errorMessage);
+            }
 
             const err = new Error(errorMessage) as any;
             err.status = res.status;
@@ -189,7 +209,7 @@ export type ConnectionKind = 'openrouter' | 'anthropic' | 'openai' | 'gemini' | 
 
 /** Why a connection test failed — a code the screen words in the learner's language. */
 export type ConnectionFailure = 'key' | 'credit' | 'rate' | 'model' | 'unreachable' | 'timeout' | 'empty'
-    | 'needs_model' | 'plan_limit' | 'plan_not_eligible' | 'other';
+    | 'needs_model' | 'plan_limit' | 'plan_not_eligible' | 'spend_limit' | 'other';
 
 export interface ConnectionTest {
     ok: boolean;
@@ -250,7 +270,7 @@ export interface AIJobsResponse {
     fallbacks: Record<string, AIFallbackNote>;
 }
 
-/** `kind`: http (see `status`) | credit | unreachable | empty | error. `place` counts from 1;
+/** `kind`: http (see `status`) | credit | limit | unreachable | empty | error. `place` counts from 1;
  *  `model` is the one that failed, as named then ('' when it had no name). */
 export interface AIFallbackNote { at: string; place: number; model: string; kind: string; status: number | null; times: number }
 
@@ -354,6 +374,10 @@ export interface AnswerCheckResult {
     unsure?: boolean;
     correct: boolean;
     explanation: string;
+    /** Wrong on form alone, on a task sent with `testsForm`; never on a content task. */
+    formMiss?: boolean;
+    /** With `formMiss`: where to look, without the answer ('' when the model's hint gave it away). */
+    hint?: string;
 }
 
 export type AIPlanNodeStatus = 'pending' | 'creating' | 'created' | 'cancelled' | 'error';
@@ -445,6 +469,10 @@ export interface AIProjectProgress {
     done?: boolean;
     cancelled?: boolean;
     error?: string;
+    /** The key `error` was filled from, and its values (`messageKey` is the
+     *  progress line's): shown with storedError() (src/utils/serverText.ts). */
+    errorKey?: string | null;
+    errorParams?: Record<string, unknown> | null;
     /** On the `error` frame: the part of the task's failure record the screen
      *  reads (screenFailure in server/routes/createProject.js). */
     failure?: FailureFacts | null;
@@ -688,7 +716,12 @@ async function* streamChatSse(
         // frame, whose list is the STORED one (below) — measured in
         // the stored text, not in the streamed text still on screen.
         if (Array.isArray(json.actions) && !json.done && !json.cancelled) onActions?.(json.actions as AiAction[]);
-        if (json.error) throw new Error(serverText(json) ?? String(json.error));
+        // An error frame is the turn's last frame: the server ended
+        // it. `turnEnded` tells the caller this is not a socket that
+        // died under a running turn, which it would follow again.
+        // `noModel`: the refusal is "no AI model is connected"
+        // (the failure record's own flag, server/tasks.js).
+        if (json.error) throw Object.assign(new Error(serverText(json) ?? String(json.error)), { turnEnded: true, noModel: json.failure?.noModel === true });
         if (json.done || json.cancelled) {
             // On cancel the server already persisted the partial
             // turn (with reasoning) — same finalize path as done.
@@ -845,6 +878,8 @@ export const api = {
             currentElementIndex: number | null;
             currentSubElementIndex: number | null;
             error: string | null;
+            errorKey?: string | null;
+            errorParams?: Record<string, unknown> | null;
             failure?: FailureFacts | null;
             runId: string;
             taskId: string | null;
@@ -958,7 +993,7 @@ export const api = {
     // shows a banner until a password is set. `elsewhere`: no password, and
     // this is a device let in without one; setting the first one here takes
     // the setup code, like the lock screen.
-    getAuthStatus: () => request<{ enabled: boolean; authenticated: boolean; setupRequired?: boolean; tailscale?: AuthTailscaleHint; exposed?: boolean; elsewhere?: boolean; [field: string]: unknown }>('/auth/status', { timeout: 4000 }),
+    getAuthStatus: () => request<{ enabled: boolean; authenticated: boolean; setupRequired?: boolean; launchRequired?: boolean; tailscale?: AuthTailscaleHint; exposed?: boolean; elsewhere?: boolean; [field: string]: unknown }>('/auth/status', { timeout: 4000 }),
     // Spend the one-time code from a QR shown in Settings (server/devices.js).
     claimPairing: (code: string) => request<{ ok: boolean }>('/auth/pair', { method: 'POST', body: JSON.stringify({ code }) }),
     getDevices: () => request<{ devices: ConnectedDevice[]; tailscale: { login: string | null; on: boolean; served: boolean } }>('/devices'),
@@ -977,6 +1012,9 @@ export const api = {
     changePassword: (currentPassword: string, newPassword: string) =>
         request<{ ok: boolean }>('/auth/change', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }),
     disableAuth: (password: string) => request<{ ok: boolean }>('/auth/disable', { method: 'POST', body: JSON.stringify({ password }) }),
+    /** The password again, before a change server/reauth.js keeps behind it (PasswordAgainDialog). */
+    confirmPassword: (password: string) =>
+        request<{ ok: boolean }>('/auth/confirm', { method: 'POST', body: JSON.stringify({ password }) }),
     // Ends every other password session and every connected device, password
     // unchanged; this browser gets a fresh session.
     signOutEverywhere: (password: string) => request<{ ok: boolean }>('/auth/sign-out-everywhere', { method: 'POST', body: JSON.stringify({ password }) }),
@@ -1386,6 +1424,9 @@ export const api = {
 
     /** The assistant's conversations, newest first. */
     getConversations: () => request<ChatConversation[]>('/ai/conversations'),
+    /** The conversations whose title or messages hold every word of `q`, best first. */
+    searchConversations: (q: string, signal?: AbortSignal) =>
+        request<ChatConversationHit[]>(`/ai/conversations?${new URLSearchParams({ q })}`, { signal }),
     getConversationMessages: (id: number) => request<ChatMessage[]>(`/ai/conversations/${id}/messages`),
     deleteConversation: (id: number) => request<{ success: boolean }>(`/ai/conversations/${id}`, { method: 'DELETE' }),
 
@@ -1500,10 +1541,17 @@ export const api = {
      * code is judged on behaviour, prose on meaning — and `language` names the
      * code's language for the grader.
      */
-    checkAnswer: (question: string, correctAnswer: string, userAnswer: string, opts: { format?: string; language?: string } = {}) =>
+    checkAnswer: (
+        question: string, correctAnswer: string, userAnswer: string,
+        opts: { format?: string; language?: string; testsForm?: boolean; nodeId?: number } = {},
+    ) =>
         request<AnswerCheckResult>('/ai/check-answer', {
             method: 'POST',
-            body: JSON.stringify({ question, correctAnswer, userAnswer, format: opts.format, language: opts.language })
+            body: JSON.stringify({
+                question, correctAnswer, userAnswer, format: opts.format, language: opts.language,
+                // A task that tests form, and the topic whose course language it is judged in.
+                ...(opts.testsForm ? { testsForm: true, nodeId: opts.nodeId } : {}),
+            }),
         }),
 
     /**

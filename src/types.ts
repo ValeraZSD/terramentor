@@ -468,7 +468,12 @@ export interface PaceData {
     verdict?: PaceVerdict | null;
     /** The weeks that verdict was judged from. */
     learnerPace?: LearnerPace | null;
+    /** This course's work closed since Monday (`since`), in the verdict's unit. */
+    weekSoFar?: WeekSoFar | null;
 }
+/** This week's work on one course, and the week's target fixed from Monday
+ *  (null under one a week): server/pace.js `weekSoFar`. */
+export interface WeekSoFar { since: string; count: number; target: number | null }
 
 /** A check run on something the assistant prepared (server/assistantChecks.js).
  *  `unchecked` is no verdict — the checker could not be asked, or the web is off. */
@@ -600,6 +605,19 @@ export interface ChatConversation {
     messageCount: number;
 }
 
+/** A conversation found by a search (server/chatSearch.js). */
+export interface ChatConversationHit extends ChatConversation {
+    /** The message that matched best, or null when only the title did. */
+    match: {
+        messageId: number;
+        role: 'user' | 'assistant' | 'system';
+        /** A few of its words around the match, as the learner reads them. */
+        snippet: string;
+        /** `[start, end)` of each matched word in `snippet`. */
+        ranges: [number, number][];
+    } | null;
+}
+
 // BACKGROUND AI TASKS (server/tasks.js registry)
 
 // Every kind the server can put on the dock. `KIND_LABEL` in TaskDock.tsx is
@@ -655,6 +673,9 @@ export interface AITaskProgress {
  */
 export interface AITaskFailure {
     message: string;
+    /** The key `message` was filled from, and its values: shown with failureMessage() (src/utils/serverText.ts). */
+    messageKey?: string | null;
+    params?: Record<string, unknown> | null;
     name: string;
     at: string;
     kind: string;
@@ -683,14 +704,19 @@ export interface AITaskFailure {
     looped?: boolean | null;
     /** The endpoint answered with no answer in it. */
     emptyReply?: boolean | null;
+    /** The stream went quiet for `idleMs` and was ended (server/ai.js STREAM_IDLE). */
+    stalled?: boolean | null;
+    idleMs?: number | null;
+    /** The app stopped while the task ran or waited (server/taskStore.js). */
+    interrupted?: boolean | null;
     /** What the model spent before it stopped, when the endpoint reported it. */
     reasoningTokens?: number | null;
     /** Who ended the reply: 'stop', 'length', 'content_filter', … */
     finishReason?: string | null;
-    /** A refusal that says it is final (server/tasks.js finalSentence), with its own keyed sentence. */
+    /** A refusal that says it is final (server/tasks.js finalSentence); its keyed sentence is messageKey/params above. */
     final?: boolean | null;
-    messageKey?: string | null;
-    params?: Record<string, unknown> | null;
+    /** The final refusal is "no AI model is connected" (server/ai.js noModelError). */
+    noModel?: boolean | null;
     responseBody: string | null;
     rawResponse: string | null;
     causes: string[];
@@ -719,12 +745,19 @@ export interface AITaskSummary {
     /** 1-based position while queued, null once running/finished. */
     queuePosition: number | null;
     error: string | null;
+    /** The key `error` was filled from, and its values: shown with storedError() (src/utils/serverText.ts). */
+    errorKey?: string | null;
+    errorParams?: Record<string, unknown> | null;
     /** The full record behind `error` — present only when status is 'error'. */
     failure?: AITaskFailure | null;
     /** Where it was started from; null from a server that predates the field. */
     origin?: AITaskOrigin | null;
-    /** An assistant turn's question, and the conversation it was asked in. */
-    meta: { message?: string; conversationId?: number; picked?: boolean } | null;
+    /**
+     * An assistant turn's question, and the conversation it was asked in. A stored
+     * record too long to keep the question has its first characters, length and
+     * hash instead (server/taskStore.js keptMeta).
+     */
+    meta: { message?: string; messageHead?: string; messageLength?: number; messageHash?: string; conversationId?: number; picked?: boolean } | null;
     /** A visual build's key (`widget:<hash>` / `visual:<hash>`); null for any other task. */
     buildKey?: string | null;
 }
@@ -770,7 +803,7 @@ export interface BulkJobStatus {
     /** Milliseconds left, from this run's own measurements. Null until it has any. */
     etaMs: number | null;
     status: 'running' | 'done' | 'failed' | 'cancelled';
-    failures: Array<{ nodeId: number; title: string; kind: BulkKind; error: string }>;
+    failures: Array<{ nodeId: number; title: string; kind: BulkKind; error: string; messageKey?: string; params?: Record<string, unknown> }>;
     startedAt: string;
     finishedAt: string | null;
 }
@@ -837,6 +870,13 @@ export interface QuizQuestion {
     distractors?: string[];
     /** `assemble`: one piece may fill several gaps (coefficients), so placing it does not take it out of the bank. */
     reuse?: boolean;
+    /**
+     * `short_answer`, `fill_in`: the task tests FORM (a verb form, an ending,
+     * an article, agreement, word order, spelling), so a right meaning in the
+     * wrong form is wrong. Its writer sets it and the verifier must agree;
+     * read through `formTested`, which ignores it on an unchecked question.
+     */
+    tests_form?: boolean;
     /**
      * Pictures (or clips) the question is ASKED ABOUT — a road situation, a
      * radiograph, a specimen. Structured for the same three reasons card media
@@ -1537,6 +1577,8 @@ export interface AtlasData {
     /** false when the topic space can't be read — `reason` says why. */
     available: boolean;
     reason: string | null;
+    /** The library has no topics at all: nothing to map, whatever the model. */
+    empty?: boolean;
     stats: {
         topics: number;
         mapped: number;
@@ -1677,6 +1719,7 @@ export interface LessonWrite {
     reasoningTokens?: number | null;
     thinkingChars?: number | null;
     final?: boolean | null;
+    noModel?: boolean | null;
     messageKey?: string | null;
     params?: Record<string, unknown> | null;
 }
@@ -1846,6 +1889,11 @@ export interface Flashcard {
      *  `parseCardMedia` in `CardMedia.tsx` — every endpoint `SELECT *`s this
      *  column, so parsing at the render site keeps the query sites untouched. */
     media?: string | null;
+    /** What the card says aloud in a language course, line by line, as the
+     *  model that wrote it marked it: the JSON the column holds
+     *  (server/speechMarks.js). NULL = not marked, and the rules
+     *  (`spokenLine`) decide its speakers. */
+    say?: string | null;
     created_at: string;
 }
 
@@ -1931,7 +1979,10 @@ export interface Document {
     file_hash?: string | null;
     file_size?: number | null;
     status?: 'ready' | 'failed' | string;
+    /** Why a failed file could not be read, with the key and values it was filled from (serverText()). */
     error?: string | null;
+    messageKey?: string;
+    params?: Record<string, unknown>;
     page_count?: number | null;
     // Semantic-search indexing state: null/'pending' = queued/in-flight,
     // 'indexed' = vectors written, 'unavailable' = no embedding model reachable,
@@ -1989,7 +2040,7 @@ export interface EmbeddingStatus {
         total: number;
         vectors: number;
     };
-    probe: { ok: boolean; dim?: number | null; model?: string; reason?: string } | null;
+    probe: { ok: boolean; dim?: number | null; model?: string | null; reason?: string; error?: string; messageKey?: string; noModel?: boolean } | null;
 }
 
 // Per-file result returned by POST /api/documents/upload.
@@ -2004,6 +2055,8 @@ export interface UploadedDocument {
     status: 'ready' | 'failed' | string;
     chunks?: number;
     error?: string;
+    messageKey?: string;
+    params?: Record<string, unknown>;
 }
 
 /**
@@ -2055,6 +2108,10 @@ export interface AIStatus {
     apiKeyWithheld?: boolean;
     /** False when this library has never connected a model (`aiConnected`, server/aiConnections.js). */
     connected?: boolean;
+    /** False when the assistant could not answer: AI off, or no model on the list its turn reads. */
+    chatReady?: boolean;
+    /** The same for writing a course (the `courses` job). */
+    coursesReady?: boolean;
     model: string;
     enabled: boolean;
     available: boolean;
@@ -2479,6 +2536,9 @@ export interface UpdateStatus {
     ahead: boolean;
     checkedAt: string | null;
     error: string | null;
+    /** The key `error` was filled from, and its values: shown with storedError() (src/utils/serverText.ts). */
+    errorKey?: string | null;
+    errorParams?: Record<string, unknown> | null;
     repoUrl: string;
     deployment: 'docker' | 'git' | 'source' | 'desktop';
     updateCommand: string | null;

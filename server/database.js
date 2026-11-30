@@ -1723,6 +1723,13 @@ addColumnIfMissing('flashcards', 'learning_steps', 'INTEGER DEFAULT 0');
 // trace.
 addColumnIfMissing('flashcards', 'stability_fast', 'REAL DEFAULT NULL');
 
+// **What a card in a language course says aloud, line by line** (server/speechMarks.js):
+// a JSON list of `{at, text, lang?, voices}` the model that wrote the card chose,
+// checked against the card's own lines. NULL = not marked (an Anki import, an
+// older course, a hand-written or learner-edited card): the client's rules
+// (`spokenLine`) decide its speakers. `[]` = marked, nothing to say.
+addColumnIfMissing('flashcards', 'say', 'TEXT DEFAULT NULL');
+
 // **What this node IS**: `topic` (something that can be taught, proven, embedded
 // and drawn on the map) or `pagination` (a slice the importer cut out of a
 // deck's card order, named "Stage 7", which is a place in a sequence and not a
@@ -2087,6 +2094,40 @@ try {
   if (made) console.log(`[db] filed earlier chat messages into ${made} conversation(s)`);
 } catch (e) {
   console.error('[db] could not file chat messages into conversations:', e.message);
+}
+
+// Searching the conversations (server/chatSearch.js). `chat_messages_fts`
+// holds each message's words as the learner reads them, which only JavaScript
+// can work out, so these triggers are plain SQL that keep the index honest: a
+// written or edited message is queued in `chat_search_stale` and indexed by
+// the next search, and an edit or a delete takes the old words out AT ONCE, so
+// a deleted message's text never waits in the index. Plain SQL, not a function
+// the app registers: a connection without it (a tool, an older build opening
+// this library) would fail every chat write. Each start queues any message the
+// index lacks (every one, the first time) and drops rows whose message is gone.
+// The tokenizer folds case and Latin accents ("creme" finds "crème"); it
+// leaves Russian ё alone, so chatSearch.js stores and asks ё as е.
+try {
+  db.exec(`
+    CREATE VIRTUAL TABLE IF NOT EXISTS chat_messages_fts USING fts5(body, tokenize = 'unicode61 remove_diacritics 2');
+    CREATE TABLE IF NOT EXISTS chat_search_stale (message_id INTEGER PRIMARY KEY);
+    CREATE TRIGGER IF NOT EXISTS chat_messages_search_ai AFTER INSERT ON chat_messages BEGIN
+      INSERT OR IGNORE INTO chat_search_stale (message_id) VALUES (new.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS chat_messages_search_au AFTER UPDATE OF content ON chat_messages BEGIN
+      DELETE FROM chat_messages_fts WHERE rowid = old.id;
+      INSERT OR IGNORE INTO chat_search_stale (message_id) VALUES (new.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS chat_messages_search_ad AFTER DELETE ON chat_messages BEGIN
+      DELETE FROM chat_messages_fts WHERE rowid = old.id;
+      DELETE FROM chat_search_stale WHERE message_id = old.id;
+    END;
+    INSERT OR IGNORE INTO chat_search_stale (message_id)
+      SELECT id FROM chat_messages WHERE id NOT IN (SELECT rowid FROM chat_messages_fts);
+    DELETE FROM chat_messages_fts WHERE rowid NOT IN (SELECT id FROM chat_messages);
+  `);
+} catch (e) {
+  console.error('[db] chat search index unavailable:', e.message);
 }
 
 // Time actually spent studying (server/studyTime.js): milliseconds per topic,
@@ -2458,6 +2499,17 @@ addColumnIfMissing('answer_attempts', 'subject', 'TEXT');
 // course's last "Not now" on its offer (ISO), which starts the clock again.
 addColumnIfMissing('exam_papers', 'look_back', 'INTEGER NOT NULL DEFAULT 0');
 addColumnIfMissing('projects', 'look_back_skipped_at', 'TEXT DEFAULT NULL');
+// A file the vault could not read keeps the key its reason was filled from and
+// the values (JSON), so the reason reads in the learner's language on every
+// later visit (routes/documents.js). NULL on older rows: they show the English.
+addColumnIfMissing('documents', 'error_key', 'TEXT DEFAULT NULL');
+addColumnIfMissing('documents', 'error_params', 'TEXT DEFAULT NULL');
+// A review's FSRS-7 fast trace beside its slow one. The fast trace can stand far
+// above any slow stability the card ever had, so an undo that restores it is
+// checked against the trace it held before that review (server/scheduleBounds.js).
+// NULL on rows from before, and on imported history.
+addColumnIfMissing('review_log', 'stability_fast_before', 'REAL DEFAULT NULL');
+addColumnIfMissing('review_log', 'stability_fast_after', 'REAL DEFAULT NULL');
 // A topic's misses and right answers in time order, read per topic by the slip
 // rule (fading.js SLIPPED_TOPIC) on every recall round and by recallOrder's
 // "right since"; surface last, since the "right since" reads name none.
@@ -2516,6 +2568,35 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (${NOW_ISO})
   );
   CREATE INDEX IF NOT EXISTS idx_schedule_events_card ON schedule_events(card_id, id);
+`);
+
+// The AI tasks a person started, kept while they are queued or running
+// (server/taskStore.js; the queue itself lives in memory, server/tasks.js). A
+// row still `queued` or `running` when the app starts belongs to a process
+// that ended under it, and becomes `interrupted` until the learner dismisses
+// it. Local bookkeeping: server/syncTables.js lists it under `device`, a class
+// isSyncedTable() refuses, so no sync sends its rows, and no export reads it
+// (only taskStore.js does); a copy of the whole file holds it like any table.
+// `meta` is the task's public meta (what a screen reads to try it again),
+// `origin` its closed-vocabulary origin, both JSON.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_tasks (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    label TEXT,
+    label_key TEXT,
+    label_params TEXT,
+    project_id INTEGER,
+    node_id INTEGER,
+    project_name TEXT,
+    project_color TEXT,
+    origin TEXT,
+    meta TEXT,
+    status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'interrupted')),
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    interrupted_at TEXT
+  );
 `);
 
 // A portable uuid on every synced table (server/syncTables.js), after the

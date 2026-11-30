@@ -6,7 +6,7 @@ it uses are defined in the [glossary](#glossary) at the end.
 ## Before you start
 
 **Install.** Download the zip for Windows, macOS (Apple Silicon) or Linux from the
-[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it anywhere and start
+[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it into a folder where it can stay (not Downloads) and start
 it; it carries its own runtime, so nothing else is installed. Its window is drawn by a
 Chromium-family browser already on the computer (Edge, Chrome and the like); with none, it opens
 in your default browser as a tab and works the same. The steps for each system, and
@@ -19,11 +19,10 @@ already have. What you spend depends on the model, the subject and how much you 
 is written once and kept, so reading it again costs nothing, and the provider's dashboard shows
 what you have spent.
 
-**What a local model needs.** A model on your own computer costs nothing per lesson but needs
-the hardware. A typical 8 GB graphics card runs only smaller models, which write weaker lessons
-and write them slowly; the open models that teach well want 24 GB or more of video memory, or a
-large amount of system memory, and then they run slowly. For most people a hosted model is the
-better start.
+**What a local model needs.** A model on your own computer costs nothing per lesson. The open
+models that teach well want 24 GB or more of video memory, or a large amount of system memory,
+where they run more slowly. A typical 8 GB graphics card runs smaller models, which write weaker
+lessons, more slowly. For most people a hosted model is the quicker start.
 
 ## The welcome screen
 
@@ -38,7 +37,7 @@ A new library opens on four short steps before anything else:
    matters. **Connect OpenRouter** signs you in at openrouter.ai and brings back a key you own
    (you can cap or revoke it there); or paste a key for OpenAI or another OpenAI-compatible
    service; or point it at a server on your own computer (Ollama, LM Studio, llama.cpp), which
-   only teaches well on a large graphics card. Then pick a model from the list: a recent one from
+   teaches well with 24 GB of video memory or more. Then pick a model from the list: a recent one from
    a major lab, and a fast, low-cost one is enough for most subjects.
 4. **You're set up**, and on to your first project. In the desktop app this step also offers **Start when I
    sign in**, off unless you tick it. On Windows the app then runs in the background from sign-in,
@@ -113,7 +112,7 @@ The app then judges the date against **your own pace**: the topics (in a card de
 you closed each week across all your courses, your recent weeks and your best month. One word
 says how it looks: *on pace*, *under pace*, *tight*, *out of reach*, or *learning* while it has
 under two weeks of your record. Once it has four weeks of your record it can name a range of
-likely finish dates, never a single one, because a pace that comes in bursts cannot honestly give
+likely finish dates, never a single one, because a pace that comes in bursts cannot give
 one. From two weeks on, courses with dates share your weekly pace (topics and cards counted
 apart), the nearest date first; a course that cannot make its date takes the rest of the week,
 and later or undated courses counted the same way (topics, or cards) wait. A paused course
@@ -193,8 +192,13 @@ Three ways to bring things in and out:
   in your library page by page. It can prepare a mastery check, a flashcard, a short course
   from a link, a change to a course (its name, colour, description, a topic's title) or a problem report,
   but nothing is added, changed or sent until you press the button under its answer, and a change
-  can be undone. The **+** beside the box attaches a file, a photo or a screenshot (or drop or
-  paste one onto the panel), and the model looks at it itself. **New chat** starts a fresh
+  can be undone. Two texts that read best next to each other (a sentence and its translation, a
+  sentence before and after a fix, the same code in two languages) it shows in one card, side by
+  side (one above the other on a phone), each with its own Copy. The words a fix changed are
+  marked, and an arrow shows which text was made from which: a fix or a translation you asked
+  for gets one, two versions that are both right do not. When it names a topic, the pair can be
+  kept as a flashcard. The **+** beside the box attaches a file, a photo or a screenshot (or drop
+  or paste one onto the panel), and the model looks at it itself. **New chat** starts a fresh
   conversation; the clock icon lists the earlier ones.
 
 All of it is written by the model you connected on the welcome screen; change it in Settings → AI

@@ -20,3 +20,23 @@ export function countsInCards({ teaches, topics, cards }: {
 }): boolean {
     return (teaches === false || !((topics ?? 0) > 0)) && (cards ?? 0) > 0;
 }
+
+/**
+ * Whether a project's whole tree is ONE row: a single node with nothing under
+ * it, no sections and no notes. A deck made from one word list or one small
+ * Anki deck is that shape, and its tree column would list only the deck's own
+ * name, which the deck page already shows as its one section.
+ *
+ * The store clears the tree while a project opens, so until it arrives the
+ * project's leaf count stands in for it (`node_count`, leaves only): a
+ * one-part deck then never draws the column for a frame and takes it away.
+ * One leaf can still sit under a container or beside a note; the loaded tree
+ * decides that.
+ */
+export function treeIsOneRow(
+    tree: readonly { children: readonly unknown[] }[],
+    leafCount?: number | null,
+): boolean {
+    if (tree.length === 0) return leafCount === 1;
+    return tree.length === 1 && tree[0].children.length === 0;
+}

@@ -205,7 +205,7 @@ try {
     const M = await load('CardFace', `export { default as CardFace } from './src/components/CardFace'; export { ContentLang } from './src/utils/contentLang';`);
     if (M?.CardFace && M?.ContentLang) {
         const course = (id, content, learning) => ({ id, name: 'Course', description: '', content_language: content, learning_language: learning });
-        globalThis.__st.state = { ...globalThis.__st.state, projects: [course(1, 'ru', 'nl'), course(2, 'nl', ''), course(3, 'nl', 'nl')] };
+        globalThis.__st.state = { ...globalThis.__st.state, projects: [course(1, 'ru', 'nl'), course(2, 'nl', ''), course(3, 'nl', 'nl'), course(4, 'en', 'nl')] };
         const hash = 'a'.repeat(64);
         // The review surfaces flip on a click anywhere on the card: a parent's React onClick.
         let flips = 0;
@@ -299,6 +299,147 @@ try {
             JSON.stringify(speakers(v.host)) === JSON.stringify(['Play: de liquiditeit', 'Play: Of je op tijd genoeg geld hebt.', 'Play: Voorbeeld: Ik controleer mijn liquiditeit.']),
             JSON.stringify(speakers(v.host)));
         await v.unmount();
+
+        // -------------------------------------------------------------------
+        section('a card the model marked: its marks decide, not the rules');
+        // English and Dutch share their letters: the rules cannot tell "het huis"
+        // from "the house", so an unmarked card here has no speaker at all.
+        const enCard = { front: 'the house', back: 'het huis', extra: 'Example: Het huis is groot.' };
+        const enMarks = JSON.stringify([
+            { at: 'het huis', text: 'het huis', voices: 2 },
+            { at: 'Example: Het huis is groot.', text: 'Het huis is groot.', voices: 1 },
+        ]);
+        v = await mount(card(4, enCard));
+        ok('control: unmarked, a Dutch card for English speakers has no speaker', speakers(v.host).length === 0, JSON.stringify(speakers(v.host)));
+        await v.unmount();
+        v = await mount(card(4, { ...enCard, say: enMarks }));
+        ok('marked: the Dutch word and the Dutch sentence speak, the English line does not',
+            JSON.stringify(speakers(v.host)) === JSON.stringify(['Play: het huis', 'Play: Het huis is groot.']), JSON.stringify(speakers(v.host)));
+        await act(() => { v.host.querySelector('button[aria-label="Play: Het huis is groot."]').click(); });
+        ok('a press says the marked words, not the label before them', engine.spoken.at(-1)?.text === 'Het huis is groot.', engine.spoken.at(-1)?.text);
+        await act(() => { v.host.querySelector('button[aria-label^="Stop:"]').click(); });
+        await v.unmount();
+
+        // Marked with nothing to say: silent, though the rules would voice every line.
+        v = await mount(card(3, { front: 'de liquiditeit', back: 'Of je op tijd genoeg geld hebt.', say: '[]' }));
+        ok('marked "nothing to say": no speaker where the rules would put two', speakers(v.host).length === 0, JSON.stringify(speakers(v.host)));
+        await v.unmount();
+
+        // A back written on two lines is drawn as one block with one speaker:
+        // its mark names the whole back (what the check stores, speech-mark-gates).
+        v = await mount(card(4, { front: 'yes, please', back: 'Ja, graag.\n(Yes, please.)',
+            say: JSON.stringify([{ at: 'Ja, graag.\n(Yes, please.)', text: 'Ja, graag.', voices: 1 }]) }));
+        ok('a mark on a back of two lines speaks beside that back', JSON.stringify(speakers(v.host)) === JSON.stringify(['Play: Ja, graag.']), JSON.stringify(speakers(v.host)));
+        await v.unmount();
+
+        // The question-side example printed again, richer, among the answer's
+        // lines: the answer side draws that copy, and the mark on the plain one
+        // still speaks there; the reverse holds on the question side.
+        const twinCard = { front: 'the homework', back: 'het huiswerk', extraFront: 'Ik maak mijn huiswerk.', extra: '**Ik maak mijn huiswerk.**' };
+        v = await mount(card(4, { ...twinCard, say: JSON.stringify([{ at: 'Ik maak mijn huiswerk.', text: 'Ik maak mijn huiswerk.', voices: 1 }]) }));
+        ok('a mark on the question-side example speaks beside its answer-side copy', JSON.stringify(speakers(v.host)) === JSON.stringify(['Play: Ik maak mijn huiswerk.']), JSON.stringify(speakers(v.host)));
+        await v.unmount();
+        v = await mount(card(4, { ...twinCard, flipped: false, say: JSON.stringify([{ at: '**Ik maak mijn huiswerk.**', text: 'Ik maak mijn huiswerk.', voices: 1 }]) }));
+        ok('...and a mark on the answer-side copy speaks beside the question-side example', JSON.stringify(speakers(v.host)) === JSON.stringify(['Play: Ik maak mijn huiswerk.']), JSON.stringify(speakers(v.host)));
+        await v.unmount();
+
+        // Only the word marked: the example the rules would voice stays silent.
+        v = await mount(card(1, { ...ruCard, say: JSON.stringify([{ at: 'het huiswerk', text: 'het huiswerk', voices: 2 }]) }));
+        ok('marked: only the marked line speaks', JSON.stringify(speakers(v.host)) === JSON.stringify(['Play: het huiswerk']), JSON.stringify(speakers(v.host)));
+        await v.unmount();
+
+        // A mark names its line by text; the line is matched with spacing and case set aside.
+        v = await mount(card(4, { ...enCard, extra: 'Example: Het huis is groot.  ', say: enMarks }));
+        ok('a line with Markdown\'s trailing spaces still finds its mark', speakers(v.host).includes('Play: Het huis is groot.'), JSON.stringify(speakers(v.host)));
+        await v.unmount();
+
+        // The language of a mark picks the voice: a Belgian mark takes the Belgian voice.
+        engine.voices = [voice('en-US', 'English'), voice('nl-NL', 'Dutch'), voice('nl-BE', 'Flemish')];
+        v = await mount(card(4, { ...enCard, say: JSON.stringify([{ at: 'het huis', text: 'het huis', lang: 'nl-BE', voices: 1 }]) }));
+        await act(() => { v.host.querySelector('button[aria-label="Play: het huis"]').click(); });
+        ok('a mark in nl-BE is said by the nl-BE voice', engine.spoken.at(-1)?.voice?.lang === 'nl-BE', engine.spoken.at(-1)?.voice?.lang);
+        await act(() => { v.host.querySelector('button[aria-label^="Stop:"]').click(); });
+        await v.unmount();
+        engine.voices = [voice('en-US', 'English'), voice('nl-NL', 'Dutch')];
+
+        // A recording that names its words is named by them, whatever the rules would say.
+        v = await mount(card(3, { front: 'de liquiditeit', back: 'Of je op tijd genoeg geld hebt.', extra: 'Voorbeeld: Ik controleer mijn liquiditeit.',
+            media: { front: [], back: [{ kind: 'audio', hash, at: 'Voorbeeld: Ik controleer mijn liquiditeit.', say: 'Ik controleer mijn liquiditeit.' }] } }));
+        ok('a recording is named by the words it says', speakers(v.host).includes('Play: Ik controleer mijn liquiditeit.'), JSON.stringify(speakers(v.host)));
+        await v.unmount();
+
+        // -------------------------------------------------------------------
+        section('a speaker never takes a row of its own');
+        // On a phone a line that just fills the width wrapped, and its speaker
+        // dropped onto a row alone, where it reads as the next line's. Browsers
+        // keep a break opportunity before every inline box, a button too, even
+        // after a no-break character; they take none inside a `white-space:
+        // nowrap` element, and a word joiner (U+2060) allows none between itself
+        // and the letter before it. So a speaker holds to its line when the run
+        // from the line's last letter to the button is [letter][nowrap: joiner,
+        // button], with no space before the joiner and the letter on the same
+        // drawn line (a multi-line text draws each line as a block).
+        const WJ = String.fromCharCode(0x2060);
+        const gluedToLine = (btn) => {
+            const line = btn.closest('p, div');
+            const nowrap = btn.parentElement?.closest('.whitespace-nowrap');
+            if (!nowrap || !line.contains(nowrap)) return 'no nowrap span holds it';
+            const walker = doc.createTreeWalker(line, window.NodeFilter.SHOW_TEXT);
+            const before = [];
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                if (btn.contains(n) || !(n.compareDocumentPosition(btn) & window.Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+                before.push(n);
+            }
+            const inside = before.filter(n => nowrap.contains(n)).map(n => n.data).join('');
+            if (inside !== WJ) return `nowrap span holds ${JSON.stringify(inside)} before it, not one word joiner`;
+            const words = before.filter(n => !nowrap.contains(n) && n.data.length);
+            const last = words.at(-1);
+            if (!last) return 'no text before it';
+            if (/\s$/.test(last.data)) return 'a space before the joiner';
+            if (last.parentElement.closest('.block') !== btn.closest('.block')) return 'the last word is on another drawn line';
+            return null;
+        };
+        const glueCase = async (name, projectId, props) => {
+            const view = await mount(card(projectId, props));
+            const buttons = [...view.host.querySelectorAll('button[data-media-control]')];
+            const loose = buttons.map(b => [b.getAttribute('aria-label'), gluedToLine(b)]).filter(([, why]) => why);
+            ok(`${name}: ${buttons.length} speaker(s), each on its line's last row`, buttons.length > 0 && !loose.length,
+                buttons.length ? JSON.stringify(loose) : 'no speaker drawn');
+            await view.unmount();
+        };
+        await glueCase('question side, the word', 3, { flipped: false, front: 'de kwaliteit', back: 'Een goede eigenschap.' });
+        await glueCase('answer side: word, answer and each supporting line', 3, { front: 'de kwaliteit', back: 'Een goede eigenschap.',
+            extra: 'Voorbeeld: Mijn kwaliteit is geduld.\nde kwaliteit, meervoud: de kwaliteiten' });
+        await glueCase('the example line under the question', 4, { ...twinCard, flipped: false,
+            say: JSON.stringify([{ at: '**Ik maak mijn huiswerk.**', text: 'Ik maak mijn huiswerk.', voices: 1 }]) });
+        await glueCase('the example line kept on the answer side', 4, { ...twinCard,
+            say: JSON.stringify([{ at: 'Ik maak mijn huiswerk.', text: 'Ik maak mijn huiswerk.', voices: 1 }]) });
+        await glueCase('an answer written on two lines', 4, { front: 'yes, please', back: 'Ja, graag.\n(Yes, please.)',
+            say: JSON.stringify([{ at: 'Ja, graag.\n(Yes, please.)', text: 'Ja, graag.', voices: 1 }]) });
+        await glueCase('a line ending in bold and trailing spaces', 4, { ...enCard, extra: 'Example: Het huis is **groot**.  \nEnglish: the house is big',
+            say: JSON.stringify([{ at: 'Example: Het huis is **groot**.', text: 'Het huis is groot.', voices: 1 }]) });
+        await glueCase('a recorded line', 1, { ...ruCard, media: { front: [], back: [{ kind: 'audio', hash, at: 'het huiswerk' }] } });
+        globalThis.__st.state = { ...globalThis.__st.state, projects: [...globalThis.__st.state.projects, course(5, 'en', 'ja')] };
+        engine.voices = [voice('en-US', 'English'), voice('ja-JP', 'Japanese')];
+        await glueCase('a word with its reading above it', 5, { front: '先生', back: 'teacher', extra: 'せんせい' });
+        // A line drawn plain on the question side and richer on the answer side
+        // (a reading on the word, the example's bold copy) is the same line: its
+        // speaker is the same button after the flip. A new one would cut the line
+        // mid-speech and restart a two-voice line at its first voice.
+        const keptOnFlip = async (name, projectId, props, label) => {
+            const view = await mount(card(projectId, { ...props, flipped: false }));
+            const asked = view.host.querySelector(`button[aria-label="${label}"]`);
+            await view.render(card(projectId, { ...props, flipped: true }));
+            const shown = view.host.querySelector(`button[aria-label="${label}"]`);
+            ok(`${name}: the speaker is the same button after the flip`, !!asked && asked === shown,
+                !asked ? 'no speaker on the question side' : !shown ? 'no speaker on the answer side' : 'a new button');
+            await view.unmount();
+        };
+        engine.voices = [voice('en-US', 'English'), voice('nl-NL', 'Dutch'), voice('ja-JP', 'Japanese')];
+        await keptOnFlip('a word that gains its reading', 5, { front: '先生', back: 'teacher', extra: 'せんせい' }, 'Play: 先生');
+        await keptOnFlip('an example that gains its bold copy', 4, { ...twinCard,
+            say: JSON.stringify([{ at: 'Ik maak mijn huiswerk.', text: 'Ik maak mijn huiswerk.', voices: 1 }]) }, 'Play: Ik maak mijn huiswerk.');
+        engine.voices = [voice('en-US', 'English'), voice('nl-NL', 'Dutch')];
 
         // -------------------------------------------------------------------
         section('a line recorded in two voices: one button, the voices take turns');

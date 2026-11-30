@@ -10,7 +10,8 @@
 //
 //   1. With no password, a device the app does not know is refused and offered
 //      setup — the behaviour before this change, which must survive it.
-//   2. The computer's own Tailscale account is let in, and only when the
+//   2. The computer's own Tailscale account is let in once the switch is
+//      turned on (a new library has it off), and only when the
 //      request looks like `tailscale serve` and nothing else: THIS computer's
 //      tailnet name as Host, one relayed tailnet address, no other proxy's
 //      headers. Another account, another machine's name, a tunnel's headers,
@@ -190,6 +191,16 @@ console.log('\n--- Tailscale: the computer\'s own account, through serve, and no
     devices.setTailscaleOwnerForTest(OWNER, PC);
     // Who Tailscale itself says owns each tailnet address (`tailscale whois`).
     devices.setTailscalePeersForTest({ [TAILNET_PHONE]: OWNER, '100.70.1.2': OWNER, '100.80.0.9': 'stranger@example.com' });
+    // A new library has no row for the switch, and then Tailscale sign-in is
+    // OFF: the headers `tailscale serve` adds are ones any program on this
+    // computer could send, another account's included. The owner turns it on.
+    const switchRow = () => db.prepare("SELECT value FROM settings WHERE key = 'auth_tailscale_trust'").get()?.value;
+    ok('a new library has no stored Tailscale switch', switchRow() === undefined, switchRow());
+    const fresh = await call('/api/projects', { serve: true, login: OWNER });
+    ok('a new library lets no Tailscale login in, even the owner\'s through serve', fresh.status === 401, fresh.status);
+    ok('…its devices list shows the switch off', (await call('/api/devices')).body?.tailscale?.on === false);
+    ok('…and the lock screen does not offer Tailscale', (await call('/api/auth/status', { from: PHONE })).body?.tailscale === undefined);
+    ok('turning it on stores "on"…', (await call('/api/devices/tailscale', { method: 'PUT', body: { on: true } })).body?.on === true && switchRow() === 'on', switchRow());
     const mine = await call('/api/projects', { serve: true, login: OWNER });
     ok('the owner\'s account through serve is let in', mine.status === 200, mine.status);
     ok('…whatever the case of the login', (await call('/api/projects', { serve: true, login: 'Owner@Example.com' })).status === 200);
@@ -606,6 +617,9 @@ console.log('\n--- with a password set ---');
     ok('a password session reads the API key', (await call('/api/auth/apikey', { cookie: session })).status === 200);
     // The other half of ownerPresent: the password, typed on the phone, moves
     // the addresses; the phone's device key alone, with a password set, does not.
+    // Moving an address takes the password again (server/reauth.js).
+    const confirmed = await call('/api/auth/confirm', { method: 'POST', from: PHONE, cookie: session, body: { password: 'correct horse' } });
+    ok('a password session on a phone confirms the password', confirmed.status === 200, confirmed.status);
     const typed = await call('/api/settings/searxng_url', { method: 'PUT', from: PHONE, cookie: session, body: { value: 'https://searx.phone.example' } });
     ok('a password session on a phone moves an address', typed.status === 200, typed.status);
     const keyOnly = await call('/api/settings/searxng_url', { method: 'PUT', from: PHONE, cookie: phoneCookie, body: { value: 'https://searx.device.example' } });
@@ -795,7 +809,8 @@ console.log('\n--- the pure parts ---');
     ok('…and https+insecure when the app does its own TLS', devices.serveArgs(443, 3001, true).at(-1) === 'https+insecure://localhost:3001');
 
     const status = (extra = {}) => ({ BackendState: 'Running', Self: { UserID: 7, DNSName: 'PC.tail.ts.net.', ...extra }, User: { 7: { LoginName: 'me@x.org' } } });
-    ok('this computer is its own user\'s login and its own tailnet name', JSON.stringify(devices.ownerFromStatus(status())) === JSON.stringify({ login: 'me@x.org', host: 'pc.tail.ts.net' }));
+    ok('this computer is its own user\'s login and its own tailnet name', JSON.stringify(devices.ownerFromStatus(status())) === JSON.stringify({ login: 'me@x.org', host: 'pc.tail.ts.net', ips: [] }));
+    ok('…and its own tailnet addresses, lower case', JSON.stringify(devices.ownerFromStatus(status({ TailscaleIPs: ['100.97.28.23', 'FD7A:115C:A1E0::DD3B:1C18'] }))?.ips) === JSON.stringify(['100.97.28.23', 'fd7a:115c:a1e0::dd3b:1c18']));
     ok('a TAGGED computer has no owner', devices.ownerFromStatus(status({ Tags: ['tag:server'] })) === null);
     ok('a stopped Tailscale has no owner', devices.ownerFromStatus({ ...status(), BackendState: 'Stopped' }) === null);
     ok('no status has no owner', devices.ownerFromStatus(null) === null);

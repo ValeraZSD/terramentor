@@ -18,9 +18,11 @@ import { Button } from './ui/Button';
  * answer. Every label is the
  * model's, in the conversation's language, and reads in its own direction.
  */
-export function ChoiceButtons({ choices, live, onPick }: {
+export function ChoiceButtons({ choices, live, disabled = false, onPick }: {
     choices: string[];
     live: boolean;
+    /** Drawn but not pressable: the model cannot answer yet (no model connected). */
+    disabled?: boolean;
     /** `byKeyboard`: pressed with Enter or Space, so focus has somewhere to go once the buttons are gone. */
     onPick: (answer: string, byKeyboard: boolean) => void;
 }) {
@@ -37,6 +39,7 @@ export function ChoiceButtons({ choices, live, onPick }: {
                     key={answer}
                     block
                     wrap
+                    disabled={disabled}
                     onKeyDown={e => { byKey.current = e.key === 'Enter' || e.key === ' '; }}
                     onPointerDown={() => { byKey.current = false; }}
                     onBlur={() => { byKey.current = false; }}

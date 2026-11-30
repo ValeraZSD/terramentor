@@ -80,7 +80,8 @@ export function namingModel() {
         // Every connection in the small tasks' list was removed: each call
         // would be refused, so nothing names regions until the list is fixed
         // (and no failure is counted against a model that was never asked).
-        if (err?.jobRouteGone) return null;
+        // No model connected at all: the same, until one is.
+        if (err?.jobRouteGone || err?.noModel) return null;
     }
     return configured || getAISettings().model;
 }
@@ -573,7 +574,7 @@ async function runNamingSweep(pending, model, onNamed) {
         }
         handle.finish();
     } catch (err) {
-        handle.fail(err?.message);
+        handle.fail(err?.message, err);
     }
     // The atlas cache key reads what the topics and courses draw, not the
     // region names, so the caller must invalidate it or the new names never

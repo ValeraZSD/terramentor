@@ -3,6 +3,7 @@ import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
 import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api } from './api';
+import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
@@ -11,6 +12,7 @@ import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFro
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
+import { failureText } from './utils/failureText';
 import { heldKeys, lessonPending, placeCheckpoints, pulledLessonWrite, pullGate, replacedKeys } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
 import { accentSolidTriplet, accentFgTriplet, parseCssColor } from './utils/color';
@@ -601,6 +603,9 @@ interface AppState {
      *  lock screen says how to connect it (a QR code from the computer, Tailscale,
      *  or the log's setup code). */
     authSetupRequired: boolean;
+    /** A browser on the server's own computer that the desktop app did not open, while no
+     *  password exists: the lock screen says to open the app from its icon (server/auth.js `launchRequired`). */
+    authLaunchRequired: boolean;
     /** What the lock screen may say about Tailscale (`/api/auth/status`). */
     authTailscale: AuthTailscaleHint | null;
     /** No password, and the server is set up to be reachable from other machines (`/api/auth/status` `exposed`). */
@@ -1064,6 +1069,7 @@ export const useStore = create<AppState>((set, get) => ({
     authenticated: true,
     authChecked: false,
     authSetupRequired: false,
+    authLaunchRequired: false,
     authTailscale: null,
     authExposed: false,
     authElsewhere: false,
@@ -1316,10 +1322,10 @@ export const useStore = create<AppState>((set, get) => ({
     loadAuth: async () => {
         try {
             const status = await api.getAuthStatus();
-            const { enabled, authenticated, setupRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
             // A client extension may take a signed-out page elsewhere (src/clientExtension.ts).
             if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
-            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
+            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
             // A QR code's `#pair=` on a page that opens anyway (its Tailscale
             // account let it in) is never spent by the lock screen; it leaves the
             // address bar and the history all the same.
@@ -1350,16 +1356,17 @@ export const useStore = create<AppState>((set, get) => ({
     recheckAuth: async () => {
         try {
             const status = await api.getAuthStatus();
-            const { enabled, authenticated, setupRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
             // As in loadAuth: a client extension may take a signed-out page elsewhere.
             if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
             const before = get();
             const wasLocked = before.authEnabled && !before.authenticated;
             if (before.authEnabled === enabled && before.authenticated === authenticated
-                && before.authSetupRequired === !!setupRequired && before.authTailscale === (tailscale ?? null)
+                && before.authSetupRequired === !!setupRequired && before.authLaunchRequired === !!launchRequired
+                && before.authTailscale === (tailscale ?? null)
                 && before.authExposed === !!exposed && before.authElsewhere === !!elsewhere
                 && JSON.stringify(before.authExtra) === JSON.stringify(extra)) return;
-            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
+            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
             if (wasLocked && (!enabled || authenticated)) {
                 await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
                 get().loadVersion();
@@ -2441,7 +2448,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (updates.status && projectId) get().checkProjectCompletion(projectId);
             return true;
         } catch (e: any) {
-            const msg = e.message || 'Failed to save changes';
+            const msg = e.message || '';
             if (e.data?.mastery_gate || msg.includes('mastery_gate')) {
                 // Completion was intercepted by the mastery gate. Open the mastery
                 // check modal; in advisory mode it also offers "mark done anyway".
@@ -2449,7 +2456,9 @@ export const useStore = create<AppState>((set, get) => ({
                 if (node) get().openMasteryGate(id, node.title, e.data?.advisory ?? true);
                 return false;
             } else {
-                get().addToast('error', i18n.t('Failed to save changes'), msg);
+                // The title already says it failed; the line under it is the
+                // server's reason, or nothing.
+                get().addToast('error', i18n.t('Failed to save changes'), failureText(e, '') || undefined);
                 return false;
             }
         }
@@ -2601,6 +2610,8 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     addToast: (type, message, details) => {
+        // A write the person cancelled at the password question is no failure to report.
+        if (type === 'error' && (isCancelledRefusal(details) || isCancelledRefusal(message))) return;
         // Collapse into an existing floating toast with the identical type + message:
         // bump its counter, keep the first one's details, and restart its countdown so it
         // lingers while duplicates keep arriving (the component re-blips on the count change).

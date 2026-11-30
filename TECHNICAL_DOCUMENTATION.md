@@ -82,13 +82,14 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 | `settings` | Global key/value. Every tunable lives here. |
 | `chat_conversations` | The assistant's conversations: a title (the first question's first line), the topic it began on (`ON DELETE SET NULL`, a label only), `updated_at` for the list's order. |
 | `chat_messages` | The assistant's messages, by `conversation_id`. Persists reasoning traces, the turn's lookups (`actions`) and what its setting changes replaced (`settings_before`). `node_id`/`project_id` are only set on rows from before conversations, until the migration files them. |
+| `chat_messages_fts`, `chat_search_stale` | Searching the conversations (`server/chatSearch.js`): an FTS5 index of each message's words as the learner reads them (no app markers, no chart specs, a card's two sides), and the queue of messages written or edited since it was last brought up to date. Triggers queue a write and take an edited or deleted message's old words out at once; a search indexes what is queued, at most 2,000 messages, and a background pass after start-up indexes an older library in batches. |
 | `documents`, `document_chunks`, `documents_fts` | The Vault. FTS5 external-content index with sync triggers. |
 | `vec_chunks` | sqlite-vec KNN over chunks. Lazily created; rowid = chunk id; **not a real FK**. |
 | `node_embeddings`, `vec_nodes` | Topic vectors + their freshness sidecar. See §7. |
 | `quizzes`, `quiz_attempts` | Saved assessments and results. |
 | `question_log` | One row per question asked, behind the feed and the mastery check: never-asked first, then least recently asked. |
 | `answer_attempts` | One row per submitted answer set, keyed `(surface, attempt_id)`: the client makes one id per presentation and resends it on a retry, so a replay gets the stored outcome and writes nothing (`recordOnce`, `server/mastery.js`). |
-| `flashcards` | FSRS-7 state (`stability`, `stability_fast`, `fsrs_difficulty`, `state`, `lapses`, `learning_steps`; a NULL `stability_fast` beside a `stability` marks a card last scheduled by FSRS-6, seeded on read), kept in step with the live `next_review` (the due date), `last_interval` and `difficulty` (the 0–5 "higher = harder" value the UI shows); `ease_factor` is the SM-2 history a pre-FSRS card is migrated from. Card content beyond front/back: `extra`, `extra_front`, `media` (files in `media_files`), `generated_by`. |
+| `flashcards` | FSRS-7 state (`stability`, `stability_fast`, `fsrs_difficulty`, `state`, `lapses`, `learning_steps`; a NULL `stability_fast` beside a `stability` marks a card last scheduled by FSRS-6, seeded on read), kept in step with the live `next_review` (the due date), `last_interval` and `difficulty` (the 0–5 "higher = harder" value the UI shows); `ease_factor` is the SM-2 history a pre-FSRS card is migrated from. Card content beyond front/back: `extra`, `extra_front`, `media` (files in `media_files`), `generated_by`, `say` (speech marks: per line, the words a voice reads aloud, their language and how many voices; JSON, NULL = the rules decide, `server/speechMarks.js`). |
 | `review_log` | One row per review: rating, elapsed/scheduled days, state before, stability and difficulty before and after, `source` (`app` or `anki`), Anki's revlog id. Written by the flashcard update endpoint, removed on undo, imported with a deck. Input to `server/fsrsOptimizer.js`. |
 | `node_mastery`, `mastery_evidence` | BKT state and the evidence behind it, plus transfer provenance. |
 | `mastery_claims` | An outside agent's claim that the learner answered its question on a topic right or wrong (`source` `mcp`, `server/claims.js`). Kept apart from `mastery_evidence`, so nothing that reads evidence counts a claim: a right claim moves nothing, a wrong one may lower `mastery_score` once per `evidence_mark` (the newest `mastery_evidence` id on the topic when it arrived, so it lowers again only after the app records an answer of its own there, or after a rebuild from the app's own evidence has undone the lowering) and never below a seed that still stands; the gate keeps each lowering in its own estimate (§4.2) even after a rebuild. While nothing of the app's own has moved a lowered estimate, fading recall judges the topic on its score from before the claims (`server/fading.js`, §4.3). `mastery_before`/`mastery_after` say what it did. |
@@ -727,6 +728,18 @@ locale settings at once, each with an Undo (`server/assistantSettings.js`,
 `SETTABLE_KEYS`), and nothing that changes what the engine measures. Undo on an
 added card removes it only while it has no review history.
 
+It may draw **two related texts as one card** (a ```compare block,
+`src/utils/compareBlocks.ts`, drawn by `src/components/CompareCard.tsx`): a
+sentence and its translation, a sentence before and after a fix, the same code in
+two languages. The parser is lenient about how the sides are named and turns
+anything that is not two sides back into prose. Each side has its own Copy; the
+words a fix changed are marked by which side is the wrong one, not by position.
+An arrow between the sides (`flowOf`) appears only when one was made from the
+other: a fix, or a translation the model marks with `original:`/`translation:`.
+A pair that names a topic may become a flashcard through the same
+`POST /api/assistant/cards`; a translation is checked both ways first, and Add is
+offered only when both agree. The guide is in the assistant's prompt only.
+
 It may also prepare **changes to the library**, each drawn as before → after with
 an Apply button and an Undo: a course's name, icon, colour, description, status
 (active, finished, archived) or daily new cards (a ```project block), a topic's
@@ -1041,7 +1054,7 @@ and a route an earlier one answers first.
 | Placement | `/placement/:projectId` (GET/DELETE), `/placement/:projectId/start`, `/placement/probe/:probeId/answer`, `/placement/probe/:probeId/finish` |
 | Cards and decks | `/projects/:projectId/flashcards` (+ `/due`), `/flashcards/due`, `/ai/flashcards*`, `/projects/:projectId/deck` (+ `/queue`, `/settings`), `/srs/status`, `/srs/optimize`, `/srs/params` |
 | Quizzes | `/ai/quiz*`, `/ai/quizzes/:nodeId`, `/ai/quizzes/:quizId` (DELETE), `/ai/quizzes/:quizId/attempt`, `/ai/quizzes/:quizId/draw`, `/projects/:projectId/quizzes` |
-| Assistant | `/ai/assistant/stream` (one turn; `conversationId` null starts a conversation), `/ai/conversations` (GET the list), `/ai/conversations/:id/messages`, `/ai/conversations/:id` (DELETE), `/ai/chat/message/:id` (PUT a repaired visual back), `/ai/attachments` (POST a file for the chat), `/ai/attachments/:id` (GET/DELETE, + `/file`), `/ai/today-briefing/stream`, `/assistant/cards` (POST adds a proposed card, `DELETE /assistant/cards/:id` undoes it only while it has never been reviewed) |
+| Assistant | `/ai/assistant/stream` (one turn; `conversationId` null starts a conversation), `/ai/conversations` (GET the list; `?q=` the conversations with a message or title holding every word, best first, each with its best message, a snippet and the matched ranges), `/ai/conversations/:id/messages`, `/ai/conversations/:id` (DELETE), `/ai/chat/message/:id` (PUT a repaired visual back), `/ai/attachments` (POST a file for the chat), `/ai/attachments/:id` (GET/DELETE, + `/file`), `/ai/today-briefing/stream`, `/assistant/cards` (POST adds a proposed card, `DELETE /assistant/cards/:id` undoes it only while it has never been reviewed) |
 | Paper | `/paper/capability`, `/paper/:feedItemId/grade`, `/self-grade`, `/solution`, `/paper/attempts/:id/image` |
 | AI | `/ai/insights*`, `/ai/create-project`, `/ai/cancel-creation`, `/ai/creation-status`, `/ai/generation-status`, `/ai/check-answer`, `/ai/explain-question`, `/ai/nodes/:id/find-resources`, `/ai/bulk` (+ `/projects/:id/bulk-candidates`), `/ai/models*`, `/ai/status`, `/ai/endpoints`, `/ai/key` (write-only), `/ai/openrouter/start\|finish`, `/ai/chatgpt/start`, `/ai/efforts`, `/ai/connections` (GET/POST), `/ai/connections/:id` (PATCH/DELETE), `/ai/connections/:id/test\|use\|models\|plan-notice` |
 | Visuals | `/ai/repair-visual`, `/ai/widget/compile`, `/ai/visual/author`, `/ai/visual/caption`, `/ai/visual/build-failed`, `/visual-feedback` (+ `/export`) |
@@ -1053,7 +1066,7 @@ and a route an earlier one answers first.
 | Tasks | `/tasks`, `/tasks/stream`, `/tasks/:id/stream`, `/tasks/:id/cancel`, `/tasks/:id` |
 | Import/export | `/export/:projectId`, `/export/:projectId/bundle`, `/export/:projectId/anki`, `/import`, `/import/bundle`, `/import/anki/inspect`, `/import/anki/commit`, `/import/anki/:stagingId` |
 | Search | `/search`, `/search/suggest`, `/search-providers` (GET/POST/PUT/DELETE), `/search/keys` (write-only keys for the hosted engines, + `/test`), `/searxng/test` |
-| Auth | `/auth/status\|setup\|login\|logout\|change\|disable\|apikey\|pair` |
+| Auth | `/auth/status\|setup\|login\|logout\|change\|confirm\|disable\|apikey\|pair` |
 | Devices | `/devices`, `/devices/pair`, `/devices/:id` (DELETE), `/devices/tailscale` (PUT), `/devices/tailscale/serve` |
 | Updates | `/version`, `/build`, `/updates`, `/updates/check`, `/updates/auto`, `/updates/channel` (stable or nightly) |
 | Desktop | `/desktop/status` and `/desktop/ping` (public), `/desktop/info`, `/desktop/quit`, `/desktop/keep-running`, `/desktop/start-at-login`, `/desktop/autostart-window`, `/desktop/window-mode`, `/desktop/open-data-dir`, `/desktop/restore-library` |
@@ -1146,11 +1159,16 @@ See [SECURITY.md](SECURITY.md) for the full threat model.
   keeps its words, anything internal becomes one sentence with a log reference.
 - Other devices get in without the password two ways (`server/devices.js`): a
   device connected by a one-time QR code (its key's SHA-256 in `auth_devices`),
-  or, only while no password is set, the computer's own Tailscale account as
-  vouched for by `tailscale serve`.
+  or, only once its switch is turned on (`auth_tailscale_trust` = `on`; a new
+  library has no row, which is off) and while no password is set, the
+  computer's own Tailscale account as vouched for by `tailscale serve`.
+  Under the desktop owner proof the Tailscale path also needs the daemon at
+  the other end of the connection and a relayed address that is not this
+  computer's own (`openedByTailscale`, `remoteAccessOf`).
   `identifyRemoteAccess` (in `auth.js`) decides once per request, before the
   public auth routes, and leaves it on `req.remoteAccess`.
-- The database is **not encrypted at rest**, and there is no multi-user model.
+- The database is **not encrypted at rest**, and one library is one person; several people each
+  get their own library.
 - **Search providers run no code.** Manifests are declarative; `validateUrlTemplate`
   is the entire attack surface, because its output lands in an `href`:
   https-only (which is what blocks `javascript:`), no embedded credentials, only
@@ -1161,13 +1179,13 @@ See [SECURITY.md](SECURITY.md) for the full threat model.
 
 ## 11. Verification
 
-No test runner; deterministic guard scripts against scratch databases, no model
+Verification is deterministic guard scripts against scratch databases, with no model
 calls. `npm test` discovers them by filename, so this list cannot go stale.
 
 ```bash
 npm test                       # every guard suite
 npm run test:quick             # the same, without the jsdom harnesses and the browser suites
-npm run check                  # frontend types
+npm run check                  # types: the frontend, then tsconfig.server.json's modules
 node --check server/app.js     # and each server file you touched
 npm run i18n:audit             # translation coverage, report only
 
@@ -1202,6 +1220,14 @@ Settings → Library & about, downloaded one event per line (`GET /api/activity`
 `/api/activity/export`, `DELETE /api/activity`). Guard:
 `tools/activity-log-gates.mjs`, which also scans every `logActivity(` call site for
 learner content.
+
+A saved key that is added, replaced or removed writes one row through
+`logKeyChange()`: `key.added`, `key.replaced` or `key.removed`, detail
+`connection=<id> kind=<kind>` or `search=<engine>`. A connection's key is logged in
+`storeKey`/`forgetSecrets` (`server/aiConnections.js`), which every AI key reaches,
+the one saved through `/api/ai/key` by `reconcile()`; a search key in
+`setSearchBackendKey`. The app's own access key and a ChatGPT sign-in are not
+keys of this kind and write no row. Guard: `tools/key-activity-gates.mjs`.
 
 The download opens with a **study summary** (`server/studySummary.js`,
 `activityExport()`): counts computed from `study_time`, `review_log` (source `app`),
@@ -1241,14 +1267,15 @@ The modules the sections above do not cover, one line each.
 | `agentSittings.js` | The mastery checks and card reviews an MCP host draws (`mcp/views/`): the app draws, grades and schedules; a sitting is a random token held in memory (two hours idle, 64 at a time) and keys leave only after the check is submitted |
 | `agentReads.js`, `claims.js`; `mcp/` | What an outside agent reads, built on the assistant's own readers (never a topic's private notes, which `searchAll(…, { notes: false })` does not search either, and a read never writes), and its claims. `mcp/` is the MCP server itself, a separate process that reaches the library only through `/api/agent/*` and `PUT /api/nodes/:id` (the app's own completion gate, which `check_complete` sends after a passed check) (`docs/MCP.md`) |
 
-## 13. Known gaps
+## 13. Limits and edge cases
 
 - BKT's first-`score`-of-N ordering approximation on the per-question path (§4.1).
 - A document the embedding model keeps refusing is retried three times per run of
   the server, then waits for Settings → "Re-index all" or a restart; one whose
   index ended in `error` (the model answered with a fault) is never retried on its own.
-- `GET /api/embeddings/status` fires a live probe by default, which with a
-  model-swapping proxy can cost a swap just from opening Settings.
+- `GET /api/embeddings/status` probes the model live by default; `?probe=false` skips
+  the probe. Settings paints from a `?probe=false` call and then probes behind it, so
+  behind a model-swapping proxy opening Settings can still swap a model in.
 - Recall difficulty comes from the question log alone, which began in September 2026:
   a library answered before then has no per-question record, so its recalls start
   from the format prior until new answers arrive.
