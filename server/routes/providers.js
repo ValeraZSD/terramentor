@@ -15,6 +15,7 @@ import { readCappedJson } from '../httpBody.js';
 import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
 import { aiConnected, reconcile } from '../aiConnections.js';
+import { firstChoice } from '../aiJobs.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { apiError, endpointBody, errorFields, keyed, publicBody, publicMessage } from '../clientError.js';
@@ -80,8 +81,22 @@ app.get('/api/ai/status', wrap(async (req, res) => {
     // A ChatGPT plan has a sign-in, not a key; to everything that asks "can
     // this app reach a hosted model", the two are the same answer.
     const hasApiKey = !!apiKey || (settings.apiFormat === 'chatgpt' && hasPlanSignIn(settings.connectionId));
-    res.json({ ...settings, hasApiKey, connected: aiConnected(settings), ...health });
+    res.json({ ...settings, hasApiKey, connected: aiConnected(settings), chatReady: chatReady(settings), ...health });
 }));
+
+// Whether the assistant's turn would find a model to ask: the panel greys its
+// Send on a false, so it must be the call's own answer (`firstChoice` reads the
+// same list the chat call does: its own route, the backups, an extension), never
+// the main model alone. An error other than "no model" is the call's to raise;
+// it does not hold Send.
+function chatReady(settings) {
+    if (!settings.enabled) return false;
+    try {
+        return !firstChoice('conversation').noModel;
+    } catch {
+        return true;
+    }
+}
 
 // The provider key's own write route, beside the status endpoint that reports
 // whether one exists. Write-only from the client's side: the panel types a

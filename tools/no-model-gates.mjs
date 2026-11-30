@@ -67,8 +67,9 @@ async function renderTurnError() {
         const r = createRoot(el);
         act(() => r.render(h(ChatTurnError, { message: NO_MODEL, onRetry: () => { }, onDismiss: () => { }, action })));
         const words = [...el.querySelectorAll('button')].map(b => b.textContent.trim());
+        const text = el.textContent.trim();
         act(() => r.unmount());
-        return { retry: words.includes('Try again'), hasAction: words.includes('Connect here'), words };
+        return { retry: words.includes('Try again'), hasAction: words.includes('Connect here'), words, text };
     };
     const withAction = shot(h('button', { type: 'button' }, 'Connect here'));
     const plain = shot(undefined);
@@ -265,6 +266,7 @@ try {
     check('the status is "not available"', status.available === false, JSON.stringify({ available: status.available }));
     check('…with the no-model sentence', saysNoModel(status), words(status));
     check('…which names no provider', !namesOllama(status), words(status));
+    check('…and says the assistant cannot answer, so the panel holds its Send', status.chatReady === false, JSON.stringify({ chatReady: status.chatReady }));
 
     console.log('\n--- the model list (Settings, the welcome) ---');
     const models = await (await api('/api/ai/models')).json();
@@ -355,12 +357,12 @@ try {
             && /keptIn: keepComposer \? 'choices' : keptInLog \? 'chat' : undefined, files: keptFiles,/.test(drawer)
             && /send\(t, \{ keepComposer: tapped, resend: retryFiles \}\)/.test(drawer)
             && /const retryFiles = turnError \? turnError\.files \?\? \(turnError\.keptIn === 'chat' \? \[\] : undefined\) : undefined;/.test(drawer)
-            && /retryDisabled=\{streaming \|\| \(!turnError\.text && \(retryFiles \? !retryFiles\.length : !composer\.ready\.length\)\)\}/.test(drawer)
+            && /retryDisabled=\{streaming \|\| cannotAnswer \|\| \(!turnError\.text && \(retryFiles \? !retryFiles\.length : !composer\.ready\.length\)\)\}/.test(drawer)
             && /const sentFiles: ComposerFile\[\] = keepComposer \? \[\] : resend \?\? files\.take\(\);/.test(drawer)
             && /const fromComposer = !keepComposer && resend === undefined;/.test(drawer)
             && /setTurnError\(turnErrorRef\.current = \{ message: failed, text: message,/.test(drawer));
         // Coming back to the app reloads the history, which has no row for
-        // the refused turn; the card still said "kept above" over nothing.
+        // the refused turn; the card stood under no question at all.
         // Only a stored copy at the END of the log is that question: the same
         // words asked and answered earlier are another turn.
         check('…and a history load puts that question back under the stored rows, unless the log ends with its stored copy',
@@ -388,7 +390,15 @@ try {
             listAt > 0 && closedAt > listAt && cardAt > closedAt && cardAt < branchEnd
             && /!isAIUsable\(status\) && !\(noModelCard && !showList\) && \(\s*<AIUnavailableNotice/.test(drawer),
             JSON.stringify({ listAt, closedAt, cardAt, branchEnd }));
+        check('the panel holds every way to send on the server\'s answer, not on the main model',
+            /const cannotAnswer = status\?\.chatReady === false;/.test(drawer)
+            && /if \(!cannotAnswer\) send\(input\);/.test(drawer)
+            && /<Chip key=\{p\} disabled=\{cannotAnswer\}/.test(drawer)
+            && /disabled=\{cannotAnswer \|\| composer\.busy/.test(drawer)
+            && (drawer.match(/disabled=\{cannotAnswer\}/g) || []).length === 3);
         const shown = await renderTurnError();
+        check('the card\'s heading is the reason, with no line about where the question went',
+            shown.plain.text.startsWith(NO_MODEL) && !/send|kept|back in/i.test(shown.plain.text.replace(NO_MODEL, '')), shown.plain.text);
         check('a card given an action shows it and no "Try again"', shown.withAction.hasAction && !shown.withAction.retry, JSON.stringify(shown));
         check('…and without one it keeps "Try again"', shown.plain.retry, JSON.stringify(shown));
         // The connect group, with the chatbot as its third way (the New course
@@ -470,6 +480,28 @@ try {
     let after = null;
     try { after = chainFor('courses'); } catch (err) { after = err; }
     check('…and with every choice taken back, the chain refuses as "no model" again', after?.messageKey === NO_MODEL, String(after?.message ?? JSON.stringify(after)));
+
+    console.log('\n--- a model for the assistant alone ---');
+    // The main model unset and the chat job on a connection of its own: the
+    // chat call finds a model, so the status must not tell the panel to hold
+    // its Send. No call is made here.
+    {
+        const { addConnection } = await import('../server/aiConnections.js');
+        const { setJobRoute, clearJobRoutes } = await import('../server/aiJobs.js');
+        const own = addConnection({ kind: 'custom', baseUrl: 'http://127.0.0.1:9/v1', model: 'm' });
+        dropRow.run('ai_active_connection');
+        setJobRoute('conversation', [{ connectionId: own, model: 'm', effort: '' }]);
+        const routed = await (await api('/api/ai/status')).json();
+        setRow.run('ai_enabled', 'false');
+        const off = await (await api('/api/ai/status')).json();
+        dropRow.run('ai_enabled');
+        clearJobRoutes();
+        db.prepare('DELETE FROM ai_connections').run();
+        dropRow.run('ai_active_connection');
+        check('a chat job with a model of its own is ready while the main model is unset',
+            routed.chatReady === true && routed.connected === false, JSON.stringify({ chatReady: routed.chatReady, connected: routed.connected }));
+        check('…and not while AI is turned off', off.chatReady === false, JSON.stringify({ chatReady: off.chatReady }));
+    }
 
     console.log('\n--- a learner who chose Ollama, with it down ---');
     // A port that was open a moment ago and is closed now: nothing listens.

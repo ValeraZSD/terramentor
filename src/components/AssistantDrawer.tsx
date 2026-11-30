@@ -1904,6 +1904,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // its card says that alone and carries the connect buttons. Any other
     // failure (a job's own route that broke) keeps its own words and "Try again".
     const noModelCard = !!turnError?.noModel && isAINotConnected(status);
+    // The model cannot answer, and the panel knows it before anything is
+    // typed: AI turned off, or no model on the list a chat turn reads (the
+    // server's `chatReady`, so a job with its own model is not held by an empty
+    // main model). Every way to send waits, greyed, under the notice that says
+    // why, instead of failing after the press. A server that is only
+    // unreachable may be back by the next press, so it does not hold Send.
+    const cannotAnswer = status?.chatReady === false;
 
     const panel = (
         <aside
@@ -2202,6 +2209,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                             <ChoiceButtons
                                                 choices={choices}
                                                 live={!streaming && choicesLive(displayMessages, index, streaming)}
+                                                disabled={cannotAnswer}
                                                 onPick={(answer, byKeyboard) => {
                                                     send(answer, { keepComposer: true });
                                                     // The buttons go with the press: from the keyboard the
@@ -2338,8 +2346,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         /* A followed turn whose question text did not survive in the
                             task's meta has nothing to retry — an empty send would
                             silently do nothing. */
-                        retryDisabled={streaming || (!turnError.text && (retryFiles ? !retryFiles.length : !composer.ready.length))}
-                        keptIn={turnError.keptIn}
+                        retryDisabled={streaming || cannotAnswer || (!turnError.text && (retryFiles ? !retryFiles.length : !composer.ready.length))}
                         onRetry={() => {
                             const t = turnError.text;
                             const tapped = turnError.keptIn === 'choices' || !!turnError.picked;
@@ -2417,6 +2424,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 {stoppedPartial && !streaming && !showList && (
                     <Button
                         size="sm"
+                        disabled={cannotAnswer}
                         onClick={() => send(tr("Please continue your previous answer from exactly where you stopped."))}
                         title={tr("Ask the AI to continue where it stopped")}
                         icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
@@ -2429,7 +2437,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 {messages.length === 0 && !streaming && !showList && composer.files.length === 0 && (
                     <div className="flex flex-wrap gap-1.5">
                         {(behind ? [...QUICK_PROMPTS, BEHIND_PROMPT] : QUICK_PROMPTS).map(p => (
-                            <Chip key={p} onClick={() => send(tr(p))}>
+                            <Chip key={p} disabled={cannotAnswer} onClick={() => send(tr(p))}>
                                 {tr(p)}
                             </Chip>
                         ))}
@@ -2468,7 +2476,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         onChange={e => setInput(e.target.value)}
                         onKeyDown={e => {
                             // An IME's Enter confirms a conversion; it is not a send.
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(input); }
+                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!cannotAnswer) send(input); }
                         }}
                         // A picture or file on the clipboard (a screenshot, a
                         // file copied in Explorer) is an attachment, not text:
@@ -2493,7 +2501,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             onClick={() => send(input)}
                             // Files alone are a message; an upload still running is waited for.
                             // and one that failed holds Send until it is retried or removed.
-                            disabled={composer.busy || composer.failed.length > 0 || (!input.trim() && !composer.ready.length)}
+                            disabled={cannotAnswer || composer.busy || composer.failed.length > 0 || (!input.trim() && !composer.ready.length)}
                             label={composer.busy ? tr("Waiting for the upload to finish")
                                 : composer.failed.length ? tr("Try the failed file again, or remove it") : tr("Send")}
                             tooltip={composer.busy || composer.failed.length > 0}

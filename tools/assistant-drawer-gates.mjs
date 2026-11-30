@@ -388,5 +388,23 @@ section('a pressed answer the server refuses leaves the log, so its buttons and 
     p.close();
 }
 
+section('with no model to answer, every way to send waits instead of failing after the press');
+{
+    const p = page();
+    await p.mount();
+    const answered = await p.answer(/\/ai\/status/, json({ provider: 'ollama', ollamaUrl: '', baseUrl: '', hasApiKey: false, connected: false, chatReady: false, model: '', enabled: true, available: false }));
+    await p.answer(/\/ai\/conversations$/, json([]));
+    check('the panel asks the status when it opens', answered, p.requests.map(q => q.url).join(' '));
+    await p.type('what is a vector?');
+    const ta = p.w.document.querySelector('textarea');
+    const sends = () => p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).length;
+    check('Enter sends nothing and the question stays in the composer', sends() === 0 && ta.value === 'what is a vector?', `${sends()} sends; composer holds "${ta.value}"`);
+    const send = p.button(/^Send$/);
+    check('…and Send is greyed', !!send && send.disabled, send ? 'enabled' : 'no Send button');
+    const chips = [...p.w.document.querySelectorAll('button')].filter(b => b.className.includes('rounded-full') && /\S/.test(b.textContent || ''));
+    check('…and so is every starter question', chips.length > 0 && chips.every(b => b.disabled), chips.map(b => `${b.textContent}:${b.disabled}`).join(', '));
+    p.close();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
