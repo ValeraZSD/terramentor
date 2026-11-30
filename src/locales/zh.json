@@ -2230,7 +2230,7 @@
   "on your paper": "在你的纸上",
   "On YouTube, open the description and press Show transcript, then copy it here.": "在 YouTube 上，打开视频说明，点击“显示转写稿”，然后复制到这里。",
   "Once you have a course, its topics appear here, grouped by meaning.": "有了课程后，它的主题会按含义分组显示在这里。",
-  "One account for models from every major lab, paid per use. You can set a spending limit on their site.": "一个账户即可使用各大实验室的模型，按用量付费。可以在其网站上设置消费上限。",
+  "One account for models from every major lab, paid per use, with a spending limit you set on their site. Some models are free, up to a number of requests a day.": "一个账户即可使用各大实验室的模型，按用量付费。可以在其网站上设置消费上限。部分模型免费，每天可发送的请求数有上限。",
   "one answer moves a topic about {{pct}} of the way, and {{pct2}} of answers go wrong on a topic you do know": "一次作答让一个主题推进约 {{pct}}，而在你已经掌握的主题上仍有 {{pct2}} 的作答会出错",
   "One connection is used at a time, for everything: lessons, questions, checks and the assistant. The others stay saved.": "每次只使用一个连接，用于所有任务：课程、题目、检查和助手。其他连接保持保存。",
   "One exercise to work by hand and photograph for marking. Many topics get none.": "一道需要手写并拍照批改的练习。很多主题没有。",

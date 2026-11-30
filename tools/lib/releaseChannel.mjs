@@ -595,6 +595,9 @@ export function releaseBody({ channel, version, repo, changelog, nightlyText }) 
             'docker compose up -d                          # then open http://127.0.0.1:3001',
             'docker compose pull && docker compose up -d   # to update',
             '```',
+            '',
+            'The first visit shows *Connect this device*: press *Running it on a server with no screen?',
+            'Use its setup code*, enter the code `docker compose logs app` prints, and choose a password.',
         ];
     return [
         notes,
