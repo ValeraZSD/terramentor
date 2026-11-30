@@ -162,7 +162,10 @@ const refused = async (label, body, id = reviewed) => {
 
     // Each history ceiling on its own: only the one field is above what the card has had.
     const snap = srs.srsSnapshot(row, row.last_reviewed);
-    const highestFast = db.prepare('SELECT MAX(stability_fast_after) AS f FROM review_log WHERE card_id = ?').get(reviewed).f;
+    let highestFast = 0;
+    try {
+        highestFast = db.prepare('SELECT MAX(stability_fast_after) AS f FROM review_log WHERE card_id = ?').get(reviewed).f ?? 0;
+    } catch { /* a library from before the log kept the fast trace: the row's own value is the ceiling */ }
     const fastOnly = await refused('a restore whose fast trace alone is above anything the card had is refused',
         { ...snap, stability_fast: Math.max(highestFast, row.stability_fast) * 3 });
     check('  ...naming the fast trace', fastOnly.body?.field === 'stability_fast', JSON.stringify(fastOnly.body));
