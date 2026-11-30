@@ -21,7 +21,7 @@ export function retryMayHelp(f: FailureFacts | null): boolean {
     // A refusal that says it is final: sending it again changes nothing.
     if (f.final) return false;
     const msg = (f.message || '').toLowerCase();
-    if (f.looped || f.emptyReply) return true;
+    if (f.looped || f.emptyReply || f.stalled || f.interrupted) return true;
     if (TOO_LONG.test(msg)) return false;
     if (f.httpStatus != null) return f.httpStatus === 408 || f.httpStatus === 425 || f.httpStatus === 429 || f.httpStatus >= 500;
     if (/econnrefused|failed to fetch|fetch failed|networkerror|no model selected/i.test(msg)) return false;
@@ -47,6 +47,12 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     // A final refusal names its own cause (server/tasks.js finalSentence).
     if (f.final && f.messageKey) {
         return { messageKey: f.messageKey, ...(f.params ? { params: f.params } : {}) };
+    }
+    if (f.interrupted) {
+        return { messageKey: k('The app was closed or restarted while this was running. What it had already saved is kept; start it again from where you began it.') };
+    }
+    if (f.stalled) {
+        return { messageKey: k('The model went quiet in the middle of its reply and sent nothing more, so the app stopped waiting. Trying again usually works; if it keeps happening, the server behind the model is overloaded or another model may answer.') };
     }
     if (f.looped) {
         return { messageKey: k('The model went round in circles in its reasoning — the same few lines over and over — and was stopped. Local models do this most on long lists of instructions; a shorter question, or a different model in Settings → AI & Models, usually avoids it.') };

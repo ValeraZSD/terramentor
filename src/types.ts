@@ -704,6 +704,11 @@ export interface AITaskFailure {
     looped?: boolean | null;
     /** The endpoint answered with no answer in it. */
     emptyReply?: boolean | null;
+    /** The stream went quiet for `idleMs` and was ended (server/ai.js STREAM_IDLE). */
+    stalled?: boolean | null;
+    idleMs?: number | null;
+    /** The app stopped while the task ran or waited (server/taskStore.js). */
+    interrupted?: boolean | null;
     /** What the model spent before it stopped, when the endpoint reported it. */
     reasoningTokens?: number | null;
     /** Who ended the reply: 'stop', 'length', 'content_filter', … */
