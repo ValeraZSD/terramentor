@@ -59,6 +59,17 @@ export default function ConnectionsPanel({ onChanged, onActive }: {
         } catch { return null; }
     };
 
+    // A model picked below (or any other write to what answers) lands as a
+    // bump of `aiConfigRev`; the server copies it into the in-use row, so the
+    // row's line is read again or it names the model picked before.
+    const aiConfigRev = useStore(s => s.aiConfigRev);
+    const seenRev = useRef(aiConfigRev);
+    useEffect(() => {
+        if (aiConfigRev === seenRev.current) return;
+        seenRev.current = aiConfigRev;
+        void load();
+    }, [aiConfigRev]);
+
     const runTest = async (id: number) => {
         setTesting(s => new Set(s).add(id));
         const setup = data?.connections.find(c => c.id === id)?.setup;
