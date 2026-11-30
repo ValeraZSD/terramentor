@@ -33,7 +33,9 @@ described in full further down, with the file that does it.
 - **What a caller may change.** A page may write only the settings `server/settingsSchema.js`
   lists, each in the shape its reader expects. Where the app sends requests (model addresses,
   keys, the search address) and the desktop's own controls (quit, restoring a library) change
-  only from this computer or with the password; a connected device cannot change them. It may
+  only from this computer or with the password; a connected device cannot change them. With a
+  password set, adding, changing or removing an address or key also takes the password typed
+  again within the last five minutes. It may
   install an update only while no password is set, and only the newest signed release.
 - **What leaves the computer.** A short, closed list of connections, each named below, and no
   telemetry. A request whose address came from content (a link in a course, a page the model
@@ -258,8 +260,8 @@ different cases, covered with the other limits under "What is NOT protected".
   - **Changing an AI key, or where requests go, takes the password again** (`server/reauth.js`).
     With a password set, saving or clearing the model key or a search key, adding a model
     connection, giving one a new key, address or region, removing one, starting the OpenRouter
-    or ChatGPT sign-in, changing the model provider (`ai_provider`) or the model, Ollama or
-    SearXNG address in the settings, and choosing the embeddings provider are refused until
+    or ChatGPT sign-in, changing the model provider (`ai_provider`) or the model's, Ollama's or
+    SearXNG's address in the settings, and choosing the embeddings provider are refused until
     that sign-in (or that API key) has typed the password within the last five minutes. The
     window belongs to the one sign-in that typed it and is not extended by use; a password
     change, **Sign out everywhere** or removing the password closes every window. Wrong
@@ -444,7 +446,10 @@ different cases, covered with the other limits under "What is NOT protected".
   password, through this writer and through every other door to them: adding, editing,
   choosing or removing a model connection, choosing which connections a job and its backups
   run on, saving the provider key or a hosted search key, the OpenRouter and ChatGPT
-  sign-ins, the embeddings provider, and pulling or deleting a local model. A
+  sign-ins, the embeddings provider, and pulling or deleting a local model. With a password
+  set, the doors that add, change or remove an address or key also take it typed again
+  within five minutes (see "Changing an AI key" above); choosing among saved connections
+  does not. A
   device connected without the password changes everything else, and still reads and tests
   the saved connections and reads each job's models. `settings-registry-gates.mjs`
   fails when the server reads a row that is not in that list.
