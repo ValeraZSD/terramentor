@@ -47,7 +47,7 @@ export default function ReleaseNotesList({ notes, repoUrl, limit }: { notes: Not
 }
 
 interface Labelled { release: ReleaseNote; under: string }
-interface Group { heading: string; releases: Labelled[] }
+interface Group { heading: string; byDay: boolean; releases: Labelled[] }
 
 /** A nightly's number is a date stamp; the date it was published reads better
  *  as the heading, with the number under it for a bug report. Nightlies
@@ -58,11 +58,13 @@ function byHeading(releases: ReleaseNote[]): Group[] {
     for (const release of releases) {
         const date = release.publishedAt ? formatDay(release.publishedAt) : null;
         const version = unbroken(release.version);
-        const heading = release.title || (release.version.includes('-') && date ? date : version);
+        // Only a day merges: two stable releases may share a headline.
+        const byDay = !release.title && release.version.includes('-') && !!date;
+        const heading = release.title || (byDay && date ? date : version);
         const under = [version, date].filter((s) => s && s !== heading).join(' · ');
         const last = groups[groups.length - 1];
-        if (last && last.heading === heading) last.releases.push({ release, under });
-        else groups.push({ heading, releases: [{ release, under }] });
+        if (byDay && last?.byDay && last.heading === heading) last.releases.push({ release, under });
+        else groups.push({ heading, byDay, releases: [{ release, under }] });
     }
     return groups;
 }

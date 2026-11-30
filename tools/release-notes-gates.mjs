@@ -84,6 +84,16 @@ const count = (html, s) => html.split(s).length - 1;
         h.length === 3 && h[1] === 'Release 1.7.0 headline', JSON.stringify(h));
 }
 
+// From the stable-release block above on, the checks pass on the code before
+// the fix too: they guard what the merge must not swallow, not the date.
+{
+    const html = render({ omitted: 0, releases: [
+        release('1.7.1', '2026-12-07', ['Fix line'], { title: 'Same headline' }),
+        release('1.7.0', '2026-11-29', ['Stable line'], { title: 'Same headline' }),
+    ] });
+    check('two stable releases with the same headline keep a heading each', headings(html).length === 2, JSON.stringify(headings(html)));
+}
+
 {
     const html = render({ omitted: 0, releases: [release('1.7.0-nightly.20261129.1', '2026-11-29', ['Only line'])] });
     check('one nightly: one heading, its number under it', headings(html).length === 1 && html.includes('nightly.20261129.1'));
