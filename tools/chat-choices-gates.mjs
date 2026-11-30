@@ -322,7 +322,7 @@ section('5. the drawer: from the stored message, through the one send path');
     // From the callback's head to its stream call: the whole path a message takes.
     const sendAt = drawer.indexOf('const send = useCallback');
     const sendFn = sendAt < 0 ? '' : drawer.slice(sendAt, drawer.indexOf('api.streamAssistant(', sendAt) + 40);
-    ok('…which leaves a typed draft and attached files where they are', /keepComposer\s*\?\s*\[\]\s*:\s*files\.take\(\)/.test(sendFn) && /if \(!keepComposer\) setInput\(''\)/.test(sendFn), sendFn.slice(0, 200));
+    ok('…which leaves a typed draft and attached files where they are', /keepComposer\s*\?\s*\[\]\s*:\s*resend\?\.length \? resend : files\.take\(\)/.test(sendFn) && /if \(!keepComposer\) setInput\(''\)/.test(sendFn), sendFn.slice(0, 200));
     ok('…and sends the answer as the message itself', /const message = text\.trim\(\);/.test(sendFn) && /api\.streamAssistant\(message,/.test(sendFn));
     ok('a message drawn in pieces gives buttons once: later pieces get buttons=false', /renderBody\(seg\.text, arriving && j === pieces\.length - 1, !choicesDrawn\)/.test(drawer) && /if \(!choicesDrawn && splitChoices\(seg\.text, arriving && j === pieces\.length - 1\)\.choices\.length > 0\) choicesDrawn = true/.test(drawer));
     // A piece could take its block as buttons while the whole message gave
@@ -333,7 +333,7 @@ section('5. the drawer: from the stored message, through the one send path');
     ok('a pressed answer that fails leaves the composer alone and says so to the retry', /if \(!keepComposer(?: && !terminal)?\) \{\s*setInput\(/.test(failBlock) && /keptIn: keepComposer \? 'choices'/.test(failBlock), failBlock.slice(0, 200));
     const retryAt = drawer.indexOf('onRetry={() => {');
     const retry = retryAt < 0 ? '' : drawer.slice(retryAt, drawer.indexOf('onDismiss=', retryAt));
-    ok('…and Try again sends it as a pressed answer again', /const tapped = turnError\.keptIn === 'choices' \|\| !!turnError\.picked;/.test(retry) && /send\(t, \{ keepComposer: tapped \}\);/.test(retry), retry.slice(0, 200));
+    ok('…and Try again sends it as a pressed answer again', /const tapped = turnError\.keptIn === 'choices' \|\| !!turnError\.picked;/.test(retry) && /send\(t, \{ keepComposer: tapped, resend: turnError\.files \}\);/.test(retry), retry.slice(0, 200));
     // A newer message (another tab's turn) asks something else: the old
     // answer went into a question it was never offered under.
     const staleAt = retry.indexOf("if (turnError.keptIn === 'choices' && !(offering && newestOffer?.choices.includes(t))) {");

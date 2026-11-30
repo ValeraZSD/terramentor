@@ -346,6 +346,18 @@ try {
             && /failedNoModel = evt\.failure\?\.noModel === true;/.test(drawer)
             && /failedNoModel = e\?\.noModel === true;/.test(drawer),
             setters.join('\n'));
+        // A refused question stays in the log, so its files never went back
+        // to the composer: Try again read only the composer and sent the
+        // question without them.
+        check('a refused question kept in the log keeps its files on the card, and Try again sends those',
+            /const keptFiles = terminal && !keepComposer \? sentFiles\.filter\(f => f\.server && !missing\.includes\(f\.server\.id\)\) : undefined;/.test(drawer)
+            && /keptIn: keepComposer \? 'choices' : terminal \? 'chat' : undefined, files: keptFiles,/.test(drawer)
+            && /send\(t, \{ keepComposer: tapped, resend: turnError\.files \}\)/.test(drawer)
+            && /const sentFiles: ComposerFile\[\] = keepComposer \? \[\] : resend\?\.length \? resend : files\.take\(\);/.test(drawer));
+        // Coming back to the app reloads the history, which has no row for
+        // the refused turn; the card still said "kept above" over nothing.
+        check('…and a history load puts that question back under the stored rows, unless a stored row says it',
+            /const kept = shown\?\.keptIn === 'chat'[^]{0,250}splicedUserIdsRef\.current\.has\(m\.id\)\)[^]{0,120}if \(kept && \[\.\.\.rows\]\.reverse\(\)\.find\(m => m\.role === 'user'\)\?\.content !== kept\.content\) rows = \[\.\.\.rows, kept\];\s*\/\/[^\n]*\n\s*messagesRef\.current = rows;/.test(drawer));
         check('the failure card offers the connect buttons in place of a retry for that refusal, and only then',
             /<ChatTurnError\b[^]{0,3000}?action=\{noModelCard\s*\?\s*<ConnectAIActions returnTo=\{window\.location\.pathname\} onLeave=\{\(\) => \{ if \(!docked\) onClose\(\); \}\} \/>\s*:\s*undefined\}/.test(drawer));
         // The connect buttons go to Settings themselves, so that card says the

@@ -373,7 +373,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // `noModel`: the turn was refused because no model is connected (the
     // server's own flag on the failure, server/tasks.js finalSentence), not
     // read from the status, which describes the main model only.
-    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; noModel?: boolean } | null>(null);
+    // `files`: the attachments of a question kept in the transcript, which
+    // never went back to the composer, so Try again sends them again.
+    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean } | null>(null);
+    // For a history load, which replaces the log: the question kept beside
+    // this card has no stored row, so the load puts it back under the rows.
+    const turnErrorRef = useRef(turnError);
+    turnErrorRef.current = turnError;
     const [streaming, setStreaming] = useState(false);
     const [streamed, setStreamedNow] = useState('');
     // The arriving answer is drawn as one markdown document, parsed whole on
@@ -559,6 +565,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             if (m.role === 'assistant' && m.reasoning) traces[m.id] = m.reasoning;
         }
         markPendingFresh(rows);
+        // A refused turn's question stays beside its card ("kept above"): the
+        // server dropped the unanswered turn, so no stored row brings it back,
+        // and a reload (coming back to the app) would take it off the log.
+        const shown = turnErrorRef.current;
+        const kept = shown?.keptIn === 'chat'
+            ? messagesRef.current.find(m => m.id < 0 && m.role === 'user' && m.content === shown.text && splicedUserIdsRef.current.has(m.id))
+            : undefined;
+        if (kept && [...rows].reverse().find(m => m.role === 'user')?.content !== kept.content) rows = [...rows, kept];
         // Ahead of the render, for an older load that answers before it.
         messagesRef.current = rows;
         setMessages(rows);
@@ -1119,11 +1133,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // `keepComposer`: a tapped answer under the assistant's question. It is the
     // whole message, so a draft typed meanwhile and files waiting to go stay in
     // the composer for the next send, and an upload still running holds nothing.
-    const send = useCallback(async (text: string, { keepComposer = false }: { keepComposer?: boolean } = {}) => {
+    // `resend`: a refused question's own attachments, sent again by Try again in
+    // place of the composer's, which belong to the next draft.
+    const send = useCallback(async (text: string, { keepComposer = false, resend }: { keepComposer?: boolean; resend?: ComposerFile[] } = {}) => {
         const message = text.trim();
         // A message may be files alone; it waits for an upload still running.
         const files = composerRef.current;
-        if (streaming || (!keepComposer && (files.busy || files.failed.length > 0)) || (!message && (keepComposer || !files.ready.length))) return;
+        const fromComposer = !keepComposer && !resend?.length;
+        if (streaming || (fromComposer && (files.busy || files.failed.length > 0)) || (!message && !resend?.length && (keepComposer || !files.ready.length))) return;
 
         // A spliced bubble saying exactly what is being sent now IS that send's
         // text — retire it so the real send replaces it instead of stacking a
@@ -1141,7 +1158,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const assistantId = userId - 1;
         // The chips leave the composer and ride on the question; a turn that
         // produces nothing puts them back (the server hands them back too).
-        const sentFiles: ComposerFile[] = keepComposer ? [] : files.take();
+        const sentFiles: ComposerFile[] = keepComposer ? [] : resend?.length ? resend : files.take();
         const sentAttachments = sentFiles.map(f => f.server).filter((a): a is ChatAttachment => !!a);
         if (!keepComposer) setInput('');
         setStreamed('');
@@ -1343,7 +1360,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     setInput(cur => (cur.trim() ? cur : message));
                     composerRef.current.restore(sentFiles, missing);
                 }
-                setTurnError({ message: failed, text: message, keptIn: keepComposer ? 'choices' : terminal ? 'chat' : undefined, noModel: failedNoModel });
+                // A question kept in the log keeps its files for Try again; one
+                // the server no longer holds is not sent again.
+                const keptFiles = terminal && !keepComposer ? sentFiles.filter(f => f.server && !missing.includes(f.server.id)) : undefined;
+                setTurnError({ message: failed, text: message, keptIn: keepComposer ? 'choices' : terminal ? 'chat' : undefined, files: keptFiles, noModel: failedNoModel });
                 if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question
@@ -2032,7 +2052,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         /* A followed turn whose question text did not survive in the
                             task's meta has nothing to retry — an empty send would
                             silently do nothing. */
-                        retryDisabled={streaming || (!turnError.text && !composer.ready.length)}
+                        retryDisabled={streaming || (!turnError.text && !composer.ready.length && !turnError.files?.length)}
                         keptIn={turnError.keptIn}
                         onRetry={() => {
                             const t = turnError.text;
@@ -2046,7 +2066,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                 setInput(cur => (cur.trim() ? cur : t));
                                 return;
                             }
-                            send(t, { keepComposer: tapped });
+                            send(t, { keepComposer: tapped, resend: turnError.files });
                         }}
                         onDismiss={() => setTurnError(null)}
                         /* With no model connected a retry meets the same
