@@ -467,8 +467,18 @@ export function aiProvenanceFields(overrides = {}) {
     return raw ? JSON.parse(raw) : {};
 }
 
-function createOllamaClient(settings = getAISettings()) {
-    return new Ollama({ host: settings.ollamaUrl });
+/**
+ * `signal`, when given, rides on every request the client sends. The client's
+ * own `abort()` reaches a streamed request only once its response has arrived
+ * (ollama-js registers it then), so a stall or a cancel before the headers
+ * would otherwise leave the model generating on the host.
+ */
+function createOllamaClient(settings = getAISettings(), signal = null) {
+    if (!signal) return new Ollama({ host: settings.ollamaUrl });
+    return new Ollama({
+        host: settings.ollamaUrl,
+        fetch: (url, init = {}) => fetch(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal }),
+    });
 }
 
 // OpenAI-compatible client (plain fetch — no SDK dependency)
@@ -1754,8 +1764,8 @@ export const STREAM_IDLE = { ms: 240_000 };
 /** The error a stalled stream ends with: keyed, flagged, never retried. */
 function streamStalledError(settings, idleMs) {
     const err = learnerError(
-        'The model stopped sending for {{seconds}} seconds, so the request was ended. Try again; if it keeps happening, the provider is overloaded or another model in Settings → AI & Models may answer.',
-        { seconds: Math.round(idleMs / 1000) },
+        'The model stopped sending for {{count}} seconds, so the request was ended. Try again; if it keeps happening, the provider is overloaded or another model in Settings → AI & Models may answer.',
+        { count: Math.round(idleMs / 1000) },
     );
     err.name = 'TimeoutError';
     return tagAIError(err, { stalled: true, idleMs, provider: settings.provider, model: settings.model });
@@ -1839,9 +1849,10 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
     // the reader abandoned and one the model cut short look identical in the
     // console; here they are `content` characters against a duration.
     const startedAt = Date.now();
-    // When the last part arrived: a transport stall reports the silence since
-    // then, not the age of the whole request.
-    let lastPartAt = startedAt;
+    // When the wait for the next part began: a transport stall reports how long
+    // the app waited, counted as the idle watch counts it, not the request's
+    // age nor the time the caller took between parts.
+    let waitingSince = startedAt;
     let produced = 0;
     let failure = null;
     // The idle watch (STREAM_IDLE). Armed only while the NEXT part is awaited,
@@ -1866,6 +1877,7 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
     try {
         for (;;) {
             let step;
+            waitingSince = Date.now();
             const next = parts.next();
             // A part that loses the race settles later, aborted; nobody reads it.
             next.catch(() => { });
@@ -1873,13 +1885,12 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
                 step = await Promise.race([next, idle()]);
             } catch (err) {
                 if (stalled) throw stalled;
-                if (isTransportStall(err) && !signal?.aborted) throw streamStalledError(settings, Date.now() - lastPartAt);
+                if (isTransportStall(err) && !signal?.aborted) throw streamStalledError(settings, Date.now() - waitingSince);
                 throw err;
             } finally {
                 clearTimeout(idleTimer);
             }
             if (step.done) { finished = true; break; }
-            lastPartAt = Date.now();
             const part = step.value;
             if (part && part.type === 'content' && part.content) produced += part.content.length;
             if (part && part.type === 'thinking' && part.content) {
@@ -1988,7 +1999,7 @@ async function* streamResponseRaw(
     // The Ollama provider keeps the text protocol — its OpenAI-compatible
     // tool surface differs enough that the native loop does not attempt it.
 
-    const ollama = createOllamaClient(settings);
+    const ollama = createOllamaClient(settings, signal);
 
     // Honor the caller's abort signal: ollama.abort() cancels the client's
     // in-flight streamed requests, so cancellation actually stops generation

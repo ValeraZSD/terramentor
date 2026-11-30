@@ -23,7 +23,9 @@
 //   6. a cancel before the limit is still a cancel, not a stall;
 //   7. the activity log records the stall as a fact (`stalled`), not text;
 //   8. the transport's own body timeout, after output, is a stall that reports
-//      the silence since the last part, not the request's age.
+//      the silence since the last part, not the request's age;
+//   9. …and a caller that pauses after a part has its pause left out of it;
+//  10. an Ollama host that never answers has its request closed by the stall.
 //
 // `--server <dir>` runs the same cases against another copy of server/ (the
 // pre-change code, e.g. `git archive origin/main server | tar -x -C temp/head`).
@@ -169,14 +171,14 @@ async function settled(id, ms) {
 }
 // Long enough for the limit and a busy CI host; a pre-change stall never ends.
 const WAIT_MS = IDLE_MS + 5000;
-const STALL_KEY = 'The model stopped sending for {{seconds}} seconds, so the request was ended. Try again; if it keeps happening, the provider is overloaded or another model in Settings → AI & Models may answer.';
+const STALL_KEY = 'The model stopped sending for {{count}} seconds, so the request was ended. Try again; if it keeps happening, the provider is overloaded or another model in Settings → AI & Models may answer.';
 
 function assertStall(label, s, startedAt) {
     ok(`${label}: the task ends in an error`, s?.status === 'error', JSON.stringify(s?.status));
     const f = s?.failure || {};
     ok(`${label}: the failure record carries the stall flag`, f.stalled === true, JSON.stringify(f).slice(0, 300));
     ok(`${label}: …and the limit it waited (${IDLE_MS} ms)`, f.idleMs === IDLE_MS, String(f.idleMs));
-    ok(`${label}: the dock line is the keyed stall sentence`, s?.errorKey === STALL_KEY && s?.errorParams?.seconds === IDLE_MS / 1000,
+    ok(`${label}: the dock line is the keyed stall sentence`, s?.errorKey === STALL_KEY && s?.errorParams?.count === IDLE_MS / 1000,
         JSON.stringify({ key: s?.errorKey, params: s?.errorParams }));
     ok(`${label}: the record names the model`, f.model === 'stub-model', String(f.model));
     // Elapsed time is what is under test here; the upper bound only says it
@@ -285,6 +287,57 @@ console.log('\n=== the transport ends a body that went silent after output ===')
     const outputMs = QUIET_AFTER * STEP_MS;
     ok(`…and reports the silence since the last part, not the request's age (${thrown?.idleMs} ms, output took ${outputMs} ms)`,
         typeof thrown?.idleMs === 'number' && thrown.idleMs >= BODY_TIMEOUT_MS / 2 && thrown.idleMs < outputMs, String(thrown?.idleMs));
+}
+
+// ---- 9. the same, with a caller that pauses after the last part -----------------
+// The caller holds the last part for longer than the transport's limit before it
+// asks for the next one. That pause is the caller's, not the provider's: the
+// reported silence is the app's own wait for the part, so it stays under the
+// pause (counted from the last part it would be the pause and more).
+console.log('\n=== a caller that pauses after the last part is not counted ===');
+{
+    const PAUSE_MS = 4000;
+    const require = createRequire(import.meta.url);
+    const { Agent, getGlobalDispatcher, setGlobalDispatcher } = require('undici');
+    const was = getGlobalDispatcher();
+    setGlobalDispatcher(new Agent({ bodyTimeout: BODY_TIMEOUT_MS }));
+    if (ai.STREAM_IDLE) ai.STREAM_IDLE.ms = 60_000;
+    let thrown = null;
+    let seen = 0;
+    try {
+        for await (const part of ai.streamResponse('PARTS_THEN_QUIET slowly', 'You are a stub.', [], {})) {
+            if (part?.type === 'content' && ++seen === QUIET_AFTER) await new Promise(r => setTimeout(r, PAUSE_MS));
+        }
+    } catch (err) { thrown = err; }
+    setGlobalDispatcher(was);
+    if (ai.STREAM_IDLE) ai.STREAM_IDLE.ms = IDLE_MS;
+    ok('it ends as a stall after every part was read', thrown?.stalled === true && seen === QUIET_AFTER,
+        JSON.stringify({ seen, name: thrown?.name, code: thrown?.cause?.code, message: String(thrown?.message).slice(0, 160) }));
+    ok(`…and the caller's ${PAUSE_MS} ms pause is not reported as silence (${thrown?.idleMs} ms)`,
+        typeof thrown?.idleMs === 'number' && thrown.idleMs < PAUSE_MS - 500, String(thrown?.idleMs));
+}
+
+// ---- 10. an Ollama host that never answers ----------------------------------------
+// The Ollama client's own abort() reaches a streamed request only after its
+// response arrived, so a stall before the headers left the request open on the
+// host while the slot moved on. The stall must close it, as case 2 asks of the
+// OpenAI-compatible path.
+console.log('\n=== an Ollama host that never answers: the request is closed ===');
+{
+    const env = { provider: process.env.AI_PROVIDER, url: process.env.AI_OLLAMA_URL };
+    process.env.AI_PROVIDER = 'ollama';
+    process.env.AI_OLLAMA_URL = `http://127.0.0.1:${stub.address().port}`;
+    const before = closedEarly;
+    let thrown = null;
+    try {
+        for await (const part of ai.streamResponse('NEVER on ollama', 'You are a stub.', [], {})) void part;
+    } catch (err) { thrown = err; }
+    process.env.AI_PROVIDER = env.provider;
+    if (env.url === undefined) delete process.env.AI_OLLAMA_URL; else process.env.AI_OLLAMA_URL = env.url;
+    ok('it ends as a stall', thrown?.stalled === true, JSON.stringify({ name: thrown?.name, message: String(thrown?.message).slice(0, 160) }));
+    // The close travels over loopback; give it a moment, not a limit's worth.
+    for (let i = 0; i < 20 && closedEarly === before; i++) await new Promise(r => setTimeout(r, 50));
+    ok('…and the request to the Ollama host was closed by the app', closedEarly === before + 1, `${closedEarly - before} closed`);
 }
 
 for (const res of open) res.destroy();
