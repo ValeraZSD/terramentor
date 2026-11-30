@@ -298,6 +298,8 @@ section('a stored question with no answer, asked again, is shown once');
             await s.frame({ chunk: 'It carries energy, not matter.' });
             check('answered: while the answer streams, the question is shown once', count(p) === 1, `${count(p)} times`);
         } else {
+            // Before the failure: a removed copy afterwards would hide a copy shown meanwhile.
+            check('refused: while the turn runs, the question is shown once', count(p) === 1, `${count(p)} times`);
             // The panel stops reading on an error frame and closes the stream itself.
             await s.frame({ error: 'The endpoint rejected the API key.' });
             check('refused: after the failure the question is still shown, once', count(p) === 1, `${count(p)} times`);
@@ -311,7 +313,8 @@ section('a stopped question too long for its record is still offered again');
     // The record kept the conversation but not the question (server/taskStore.js keeps a
     // long meta's small fields): the question is the conversation's unanswered last row.
     const LONG = 'Why does a wave carry energy? '.repeat(600).trim();
-    const stopped = { id: 'ti', kind: 'today_chat', status: 'error', createdAt: '2026-11-30T10:00:00.000Z', failure: { interrupted: true }, meta: { conversationId: 7 } };
+    // Started at 09:59:30.5, found stopped at 10:05; the stored row says 10:00:00.
+    const stopped = { id: 'ti', kind: 'today_chat', status: 'error', createdAt: '2026-11-20T09:59:30.500Z', failure: { interrupted: true, at: '2026-11-20T10:05:00.000Z' }, meta: { conversationId: 7 } };
     const p = page({ tasks: [stopped] });
     await p.mount();
     await p.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
@@ -324,6 +327,15 @@ section('a stopped question too long for its record is still offered again');
     check('…which asks the stored question again, word for word, in its conversation',
         body?.message === LONG && body?.conversationId === 7, JSON.stringify({ length: body?.message?.length, conversationId: body?.conversationId }));
     p.close();
+
+    // A question asked AFTER the restart and left unanswered (stored as SQLite writes it)
+    // is not the stopped one: no card for it.
+    const later = page({ tasks: [{ ...stopped, id: 'tj' }] });
+    await later.mount();
+    await later.answer(/\/ai\/conversations$/, json([conv(7, 'Waves')]));
+    while (await later.answer(/\/ai\/conversations\/7\/messages$/, json([{ ...msg(52, 'user', 'and light?'), created_at: '2026-11-20 10:10:00' }]))) { /* every load */ }
+    check('a question asked after the restart is not offered as the stopped one', !later.button(/^Try again$/));
+    later.close();
 }
 
 section('a resize drag ends on pointercancel');

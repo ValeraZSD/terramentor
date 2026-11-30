@@ -153,6 +153,12 @@ function dayKey(iso: string): string {
     return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
+/** A stored timestamp in ms; a row's `YYYY-MM-DD HH:MM:SS` is UTC (server/chatConversations.js storedToIso). */
+function utcMs(value: string | undefined): number {
+    const s = String(value ?? '');
+    return Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(s) ? s : `${s.replace(' ', 'T')}Z`);
+}
+
 /**
  * The label on a date blob: "Today" / "Yesterday" for the two days a learner
  * thinks of by name, a weekday inside the last week, an explicit date beyond it.
@@ -1334,12 +1340,20 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // dismissed (days, not minutes), so it outlives its retry: the
                 // card is raised only while the conversation still ends on
                 // that question with no answer after it. A question too long
-                // for the record (server/taskStore.js) is that last row.
+                // for the record (server/taskStore.js) is that last row, when
+                // it was written while the task ran: between the task's start
+                // (rows are stored to the second) and the start that found it
+                // stopped, so a later question is never taken for it.
                 if (failed.failure?.interrupted) {
                     const last = rows[rows.length - 1];
                     if (!last || last.role !== 'user') return;
-                    if (failed.meta?.message == null) question = last.content;
-                    else if (last.content !== question) return;
+                    if (failed.meta?.message == null) {
+                        const at = utcMs(last.created_at);
+                        const from = Math.floor(Date.parse(failed.createdAt) / 1000) * 1000;
+                        const to = Date.parse(failed.failure.at);
+                        if (!(at >= from && at <= to)) return;
+                        question = last.content;
+                    } else if (last.content !== question) return;
                 }
                 if (question && (!lastUser || lastUser.content !== question)) {
                     const bubbleId = -Date.now() - 2;
