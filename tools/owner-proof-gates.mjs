@@ -83,8 +83,10 @@ devices.setTailscaleRunnerForTest(async () => null);
 const daemonEnds = new Set();
 let ownerLookups = 0;
 let ownerLookupFails = false;
+const lookedUpPorts = [];
 devices.setConnectionOwnerForTest(async ({ remoteAddress, remotePort }) => {
     ownerLookups++;
+    lookedUpPorts.push(remotePort);
     return ownerLookupFails ? null : daemonEnds.has(`${remoteAddress}|${remotePort}`);
 });
 
@@ -319,6 +321,20 @@ console.log('\n--- 6b. Tailscale serve: the real relay, and another account typi
     kept.destroy();
     ok('two requests on one kept-alive connection look its opener up once', one.status === 200 && two.status === 200 && ownerLookups === 1,
         `status ${one.status}/${two.status}, lookups ${ownerLookups}`);
+
+    // A lookup that could not be read is not remembered: the same connection
+    // is asked again on its next request.
+    const retry = new Agent({ keepAlive: true, maxSockets: 1 });
+    ownerLookups = 0;
+    lookedUpPorts.length = 0;
+    ownerLookupFails = true;
+    const failed = await viaServe(PHONE_IP, { daemon: true, agent: retry });
+    ownerLookupFails = false;
+    const again = await viaServe(PHONE_IP, { daemon: true, agent: retry });
+    retry.destroy();
+    ok('a kept-alive connection whose first lookup failed is looked up again on its next request',
+        failed.status === 401 && again.status === 200 && ownerLookups === 2 && lookedUpPorts[0] === lookedUpPorts[1],
+        `status ${failed.status}/${again.status}, lookups ${ownerLookups}, ports ${lookedUpPorts.join('/')}`);
 
     devices.setTailscaleTrust(false);
     devices.setTailscalePeersForTest(null);
