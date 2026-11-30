@@ -7,6 +7,7 @@ import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
 import { clientExtension } from './clientExtension';
+import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortCourseRow, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { LessonWrite, LookBackOffer, ProjectUpdate, RetentionForecast } from './types';
@@ -34,16 +35,6 @@ export type ReauthAnswer = 'confirmed' | 'cancelled' | 'gone';
 let onReauthRequired: (() => Promise<ReauthAnswer>) | null = null;
 export function setReauthHandler(fn: (() => Promise<ReauthAnswer>) | null) {
     onReauthRequired = fn;
-}
-
-// After "Cancel" the write's caller still gets its error (its busy state has to
-// end), but the person chose this: the error toast it would raise says nothing
-// they do not know, so the store drops it (`addToast`). Only a toast whose
-// message or details IS the refusal text, within a few seconds of the cancel,
-// is dropped; a caller that wraps the text in a sentence of its own still shows it.
-let cancelledRefusal: { text: string; until: number } | null = null;
-export function isCancelledRefusal(text: string | undefined): boolean {
-    return !!text && !!cancelledRefusal && cancelledRefusal.until > Date.now() && cancelledRefusal.text === text;
 }
 
 function authRequired(body: Record<string, unknown> | null | undefined) {
@@ -124,7 +115,7 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
                 const answer = await onReauthRequired();
                 // A caller that gave up while the dialog was open does not get its write sent.
                 if (answer === 'confirmed' && !options?.signal?.aborted) return sendRequest<T>(url, options, true);
-                if (answer === 'cancelled') cancelledRefusal = { text: errorMessage, until: Date.now() + 5000 };
+                if (answer === 'cancelled') noteCancelledRefusal(errorMessage);
             }
 
             const err = new Error(errorMessage) as any;
