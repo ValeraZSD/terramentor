@@ -18,7 +18,7 @@ on:
     # Every 12 minutes, off the hour: scheduled runs at :00 are the ones GitHub delays most.
     - cron: '7-59/12 * * * *'
   workflow_run:
-    workflows: [Gates, AI review]
+    workflows: [Gates, AI review, AI review second look]
     types: [completed]
   workflow_dispatch:
 

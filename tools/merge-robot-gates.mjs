@@ -688,7 +688,23 @@ console.log('the workflows keep their trust claims');
         && /node "\$RUNNER_TEMP\/ai-review\.mjs"/.test(review) && !/node tools\/ai-review\.mjs/.test(review));
     check('ai-review installs nothing from the head', !/npm (ci|install)|npx /.test(review));
     check('merge-robot checks out main', /^\s*ref: main\s*$/m.test(robot));
-    for (const [name, text, raw] of [['ai-review', review, rawReview], ['merge-robot', robot, rawRobot]]) {
+    const rawSecond = wf('ai-review-second-look.yml');
+    const second = code(rawSecond);
+    const triggers = (text) => (text.match(/^on:\n((?:[ \t]+.*\n|\n)*)/m) || [, ''])[1].match(/^ {2}(\w+):/gm)?.map((t) => t.trim().slice(0, -1)) || [];
+    check('the second look runs on issue comments only, never on the pull request\'s own copy',
+        JSON.stringify(triggers(second)) === JSON.stringify(['issue_comment']) && !/pull_request_target/.test(second), JSON.stringify(triggers(second)));
+    check('the second look checks out main and runs main\'s script in second-look mode', /^\s*ref: main\s*$/m.test(second)
+        && /^\s*node tools\/ai-review\.mjs\s*$/m.test(second) && /AI_REVIEW_ROUND: second-look/.test(second));
+    check('the second look starts only for a comment by the owner, a member or a collaborator, not a bot',
+        /contains\(fromJSON\('\["OWNER","MEMBER","COLLABORATOR"\]'\), github\.event\.comment\.author_association\)/.test(second)
+        && /github\.event\.comment\.user\.type != 'Bot'/.test(second));
+    check('the second look reads the head only as fetched git objects', /git fetch --no-tags --quiet origin "\+refs\/pull\/\$PR_NUMBER\/head:/.test(second)
+        && !/npm (ci|install)|npx /.test(second));
+    const wakes = (robot.match(/workflows: \[([^\]]*)\]/) || [, ''])[1].split(',').map((s) => s.trim());
+    check('the robot wakes after the review and after a second look, by their workflow names',
+        ['AI review', 'AI review second look'].every((n) => wakes.includes(n))
+        && /^name: AI review$/m.test(review) && /^name: AI review second look$/m.test(second), wakes.join(' | '));
+    for (const [name, text, raw] of [['ai-review', review, rawReview], ['ai-review-second-look', second, rawSecond], ['merge-robot', robot, rawRobot]]) {
         check(`${name} keeps no git credentials in the checkout`, /persist-credentials: false/.test(text));
         const blocks = runBlocks(raw);
         check(`${name} has run steps to check`, blocks.length > 0);
