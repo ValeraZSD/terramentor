@@ -47,15 +47,18 @@ const CHAPTERS = [
 
 /**
  * Finished topics and how many days before this week's Monday. Counted from
- * Monday, not today, and all before it, so every weekday shows the same
- * screens: the past weeks hold the same work, nothing is finished today, so
- * pace and today's plan read the same, and the plan's week line counts none.
+ * Monday, not today, so the plan's week line counts none on any weekday and
+ * nothing is finished today, which keeps pace and today's plan the same.
+ * The first is exactly a week before Monday: the learner's record starts
+ * there, so only one study week (the seven days to yesterday) ever counts and
+ * the verdict stays "too early to judge"; one on Sunday keeps that week
+ * holding work on every weekday.
  */
 const DONE = {
-    'Constellations and star maps': 9,
+    'Constellations and star maps': 7,
     'Eclipses of the Sun and Moon': 6,
-    'Seasons and the tilt of the Earth': 5,
-    'The electromagnetic spectrum': 3,
+    'Seasons and the tilt of the Earth': 4,
+    'The electromagnetic spectrum': 2,
     'Refracting and reflecting telescopes': 1,
 };
 
@@ -239,6 +242,7 @@ export async function prepare({ api, dbPath }) {
     if (replanned.status !== 200) throw new Error(`fixture: recalibrate ${replanned.status} ${JSON.stringify(replanned.json)}`);
     const pace = (await api.get(`/api/projects/${project}/pace`)).json;
     if (pace?.paceStatus !== 'on_track') throw new Error(`fixture: the course reads ${JSON.stringify(pace)}, not on track`);
+    if (pace.verdict?.band !== 'learning') throw new Error(`fixture: the date's verdict reads ${JSON.stringify(pace.verdict)}, not too early to judge`);
     if (pace.weekSoFar?.count !== 0) throw new Error(`fixture: this week reads ${JSON.stringify(pace.weekSoFar)}, not empty`);
 
     // The atlas draws only topics with a vector: wait for the import's sweep.
