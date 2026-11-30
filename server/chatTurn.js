@@ -378,11 +378,23 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const pending = attachments.map(id => getAttachment(id)).filter(Boolean);
     const convHasFiles = pending.length > 0 || conversationHasAttachments(conversationId);
     let sees = convHasFiles ? await chatModelSees() : true;
+    // The same question, last in the conversation and never answered, is
+    // this turn asked AGAIN: a turn the app stopped under (closed, restarted)
+    // wrote its question and nothing after it, and the panel's Try again sends
+    // that text once more. It is answered in place, its files with it, rather
+    // than written a second time. One turn runs at a time (routes/chat.js), so
+    // a question with no answer after it is never one still being answered.
+    const lastRow = db.prepare(`
+        SELECT id, role, content FROM chat_messages
+        WHERE conversation_id = ?
+        ORDER BY created_at DESC, id DESC LIMIT 1
+    `).get(conversationId);
+    const askedAgain = lastRow && lastRow.role === 'user' && lastRow.content === message ? lastRow.id : null;
     const historyRows = db.prepare(`
         SELECT id, role, content, created_at FROM chat_messages
-        WHERE conversation_id = ?
+        WHERE conversation_id = ? AND id IS NOT ?
         ORDER BY created_at DESC, id DESC LIMIT 10
-    `).all(conversationId).reverse();
+    `).all(conversationId, askedAgain).reverse();
     const filesOf = rowsByMessage(historyRows.map(r => r.id));
     const ownPictures = pending.filter(r => pictureFor(r) !== null).length;
     const hot = sees ? hotPictureMessages(historyRows.map(r => r.id), filesOf, PICTURES_PER_REQUEST - ownPictures) : new Set();
@@ -434,14 +446,17 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
 
     const touch = () => db.prepare('UPDATE chat_conversations SET updated_at = ? WHERE id = ?')
         .run(new Date().toISOString(), conversationId);
-    const userInfo = db.prepare('INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, ?, ?)')
-        .run(conversationId, 'user', message);
-    const userMessageId = Number(userInfo.lastInsertRowid);
+    const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, ?, ?)')
+        .run(conversationId, 'user', message).lastInsertRowid);
     touch();
     emit({ userMessageId });
 
-    // The files sent with this question become ITS files (server/chatAttachments.js).
-    const attached = claimAttachments(attachments, { conversationId, messageId: userMessageId });
+    // The files sent with this question become ITS files (server/chatAttachments.js);
+    // a question asked again keeps the ones it was first sent with.
+    const attached = [
+        ...(askedAgain ? rowsByMessage([askedAgain]).get(askedAgain) || [] : []),
+        ...claimAttachments(attachments, { conversationId, messageId: userMessageId }),
+    ];
     const question = message.trim() ? user : '(The learner sent the attached files without a message.)';
     user = `${question}${turnAttachmentsBlock(attached, { sees })}`;
     // This message's pictures, then any a lookup before the answer reopened.
