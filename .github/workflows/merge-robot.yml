@@ -7,8 +7,9 @@
 # Dry run until the repository variable MERGE_ROBOT is `on`: the job summary
 # then lists what it would merge and why the rest wait, and nothing is written.
 #
-# It runs from main's copy of this file and of the script whatever the event
-# (`workflow_run` and `schedule` always do), and a pull request that changes
+# `schedule` and `workflow_run` always run main's copy of this file; a
+# `workflow_dispatch` runs the copy on the ref it names, but the checkout below
+# is main either way, so the script is main's. A pull request that changes
 # either is never merged by it.
 name: Merge robot
 
