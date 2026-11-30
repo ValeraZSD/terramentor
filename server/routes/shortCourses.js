@@ -2,19 +2,20 @@
 // make a course of it, list them for the strip on Projects, write one again.
 import multer from 'multer';
 import { createShortCourse, discardSource, listShortCourses, readSource, readSourceFor, retryShortCourse, ShortCourseError } from '../shortCourses.js';
-import { MAX_FILE_BYTES } from '../extract.js';
+import { LINK_MAX_BYTES } from '../linkReader.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
 const app = routeTable('shortCourses');
 
-// One file, held in memory as the vault's own upload holds it. Browsers send a
+// One file, held in memory, so under the same 25 MB a file at a link is read
+// up to (its refusal names that number). Browsers send a
 // file's name as UTF-8 and multer reads it as latin1 unless told otherwise, so
 // "Hoofdstuk één.pdf" would become the course's name as mojibake.
-const oneFile = multer({ storage: multer.memoryStorage(), defParamCharset: 'utf8', limits: { fileSize: MAX_FILE_BYTES, files: 1 } });
+const oneFile = multer({ storage: multer.memoryStorage(), defParamCharset: 'utf8', limits: { fileSize: LINK_MAX_BYTES, files: 1 } });
 const handleOneFile = (req, res, next) =>
-    rejectOversizedBody(MAX_FILE_BYTES + 1024 * 1024)(req, res, () =>
+    rejectOversizedBody(LINK_MAX_BYTES + 1024 * 1024)(req, res, () =>
         oneFile.single('file')(req, res, (err) => {
             if (err) {
                 if (err.code === 'LIMIT_FILE_SIZE') return res.json({ ok: false, reason: 'too_large', fix: null });

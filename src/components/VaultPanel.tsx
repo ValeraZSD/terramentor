@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { api } from '../api';
-import { Document } from '../types';
+import { Document, UploadedDocument } from '../types';
 import {
     Download, FileText, FileSpreadsheet, FileCode, Presentation, File as FileIcon,
     Trash2, ExternalLink, Loader2, AlertCircle, X, Eye, Sigma,
@@ -14,6 +14,7 @@ import { num } from '../utils/numberFormat';
 import { serverText } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import OwnLine from './ui/OwnLine';
+import { KEEP_ORIGINAL_BYTES, MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
 
 // Anything binary that the server can't read as text is rejected on upload and
 // surfaced as a "failed" doc, so we intentionally don't restrict selection here
@@ -249,19 +250,42 @@ export default function VaultPanel({
             return;
         }
 
+        // Too big to read at all: said here, never sent.
+        const mb = (bytes: number) => Math.round(bytes / 1024 / 1024);
+        files.filter(f => f.size > MAX_FILE_BYTES).forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.name }),
+            tr("Over the {{mb}} MB limit for one file.", { mb: mb(MAX_FILE_BYTES) })));
+        const sendable = files.filter(f => f.size <= MAX_FILE_BYTES);
+        if (!sendable.length) return;
+
         setUploading(true);
         try {
-            const { documents } = await api.uploadDocumentFiles(files, { projectId, nodeId });
-            const ok = documents.filter(d => d.ok).length;
-            const failed = documents.filter(d => !d.ok);
-            if (ok) addToast('success', tr("Added {{count}} files to the vault", { count: ok }));
-            failed.forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
+            // In batches, one after another: one request carries at most one
+            // largest file (server/routes/documents.js).
+            // Each batch says what it did as it lands, so a later one failing
+            // does not hide what the earlier ones added.
+            for (const batch of uploadBatches(sendable, f => f.size)) {
+                const { documents } = await api.uploadDocumentFiles(batch, { projectId, nodeId });
+                reportBatch(documents);
+            }
             await refresh();
         } catch (e: any) {
             addToast('error', tr("Upload failed"), e.message);
+            // The batches before the failed one were added.
+            await refresh(true);
         } finally {
             setUploading(false);
         }
+    };
+
+    const reportBatch = (documents: UploadedDocument[]) => {
+        const ok = documents.filter(d => d.ok).length;
+        const failed = documents.filter(d => !d.ok);
+        if (ok) addToast('success', tr("Added {{count}} files to the vault", { count: ok }));
+        documents.filter(d => d.ok && d.text_only).forEach(d => addToast('info', tr("Only the text of \"{{title}}\" is kept", { title: d.title }),
+            tr("The file is over {{mb}} MB, so the file itself is not stored.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) })));
+        documents.filter(d => d.ok && d.truncated).forEach(d => addToast('info', tr("Only part of \"{{title}}\" is used", { title: d.title }),
+            tr("Only the first part of its text is used: it is longer than one file may be.")));
+        failed.forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
     };
 
     const handleDeleteDoc = async (doc: Document) => {
@@ -309,7 +333,7 @@ export default function VaultPanel({
                     {uploading ? tr("Processing…") : tr("Drop files or click to upload")}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                    {tr("PDF, Office & any text-based file (code, configs…) · used as AI context · max 25 MB each")}
+                    {tr("PDF, Office & any text-based file (code, configs…) · used as AI context · up to {{mb}} MB each", { mb: Math.round(MAX_FILE_BYTES / 1024 / 1024) })}
                 </span>
             </button>
             <input

@@ -33,7 +33,8 @@ import { freeColour } from '../utils/freeColour';
 import { OutlineBriefPanel } from './ExternalAuthoring';
 import type { BriefKept } from './ExternalAuthoring';
 import ProjectImportZone from './ProjectImportZone';
-import SourceFiles, { MAX_FILE_BYTES, MAX_SOURCE_FILES, hostOf, linksIn, onlyLinks, usableSource, type SourceFile } from './creation/SourceFiles';
+import SourceFiles, { MAX_SOURCE_FILES, hostOf, linksIn, onlyLinks, usableSource, type SourceFile } from './creation/SourceFiles';
+import { MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
 import { Button } from './ui/Button';
 import { Field, TextArea, TextInput } from './ui/Field';
 import ScrollShade from './ui/ScrollShade';
@@ -51,10 +52,6 @@ import { findLearningLanguage } from '../../server/learningLanguage.js';
 import { catalogLanguage, languagesFromAcceptHeader, resolveCreationLanguage, typedName } from '../../server/creationLanguage.js';
 import type { StagedDocument } from '../types';
 
-/** One upload request's share of a batch of files: under the server's 100
- *  files and 256 MB per request, with room to spare. */
-const STAGE_BATCH_FILES = 20;
-const STAGE_BATCH_BYTES = 200 * 1024 * 1024;
 /** Links read at once in one window; the rest wait their turn (see `pumpReads`). */
 const LINK_READS_AT_ONCE = 4;
 /** What one link read sends: the link, or a transcript pasted for it. */
@@ -222,6 +219,8 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
     };
     // A read that finishes after the dialog closed lets its file go too.
     const mounted = useRef(false);
+    /** The file batches still to send, one request at a time (addFiles). */
+    const stageQueue = useRef<Promise<void>>(Promise.resolve());
     useEffect(() => {
         mounted.current = true;
         // Create swaps this form for the run's screen in the same box: have
@@ -238,12 +237,17 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
 
     // Read one batch of files on the server and fill in their rows (`keys`,
     // in the same order).
-    const stageBatch = useCallback((send: File[], keys: string[]) => {
-        api.stageDocumentFiles(send).then(({ documents }) => {
+    const stageBatch = useCallback((send: File[], keys: string[]): Promise<void> => {
+        return api.stageDocumentFiles(send).then(({ documents }) => {
             if (!mounted.current) {
                 for (const d of documents) if (d.ok) void api.discardStagedDocument(d.id).catch(() => { });
                 return;
             }
+            // A row removed while its batch was read: nothing will claim it.
+            keys.forEach((key, i) => {
+                const d = documents[i];
+                if (d?.ok && !filesRef.current.some(f => f.key === key)) void api.discardStagedDocument(d.id).catch(() => { });
+            });
             setFiles(prev => prev.map(f => {
                 const i = keys.indexOf(f.key);
                 return i < 0 ? f : { ...f, status: 'done', doc: documents[i] };
@@ -271,27 +275,23 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
         const entries: SourceFile[] = picked.map((f) => ({
             key: `src-${++rowCount.current}`, name: f.name, size: f.size,
             status: f.size > MAX_FILE_BYTES ? 'done' : 'reading',
-            error: f.size > MAX_FILE_BYTES ? t("Over the 25 MB limit for one file.") : undefined,
+            error: f.size > MAX_FILE_BYTES ? t("Over the {{mb}} MB limit for one file.", { mb: Math.round(MAX_FILE_BYTES / 1024 / 1024) }) : undefined,
         }));
         filesRef.current = [...filesRef.current, ...entries];
         setFiles(prev => [...prev, ...entries]);
         const sendable = entries.flatMap((e, i) => (e.status === 'reading' ? [{ file: picked[i], key: e.key }] : []));
-        // In batches: a folder can be a hundred files, and one request is
-        // capped at 256 MB (server/routes/documents.js), so ten 25 MB PDFs
-        // would fail together. Each batch fills its own rows.
-        const batches: { file: File; key: string }[][] = [];
-        let bytes = 0;
-        for (const item of sendable) {
-            const last = batches[batches.length - 1];
-            if (!last || last.length >= STAGE_BATCH_FILES || bytes + item.file.size > STAGE_BATCH_BYTES) {
-                batches.push([item]);
-                bytes = item.file.size;
-            } else {
-                last.push(item);
-                bytes += item.file.size;
-            }
+        // In batches: a folder can be a hundred files, and one request carries
+        // at most one largest file (server/routes/documents.js), so ten large
+        // PDFs would fail together. Each batch fills its own rows. One after
+        // another: the server reads one file at a time, and batches sent
+        // together would pile up on the learner's disk waiting for it.
+        for (const batch of uploadBatches(sendable, b => b.file.size)) {
+            stageQueue.current = stageQueue.current.then(() => {
+                // A row removed while its batch waited is not sent.
+                const kept = batch.filter(b => filesRef.current.some(f => f.key === b.key));
+                return mounted.current && kept.length ? stageBatch(kept.map(b => b.file), kept.map(b => b.key)) : undefined;
+            });
         }
-        for (const batch of batches) stageBatch(batch.map(b => b.file), batch.map(b => b.key));
     }, [stageBatch, addToast, t]);
 
     // Read one link (or a transcript pasted for it) into its row, by its own
