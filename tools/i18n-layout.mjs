@@ -70,7 +70,8 @@ const EDGE = process.env.EDGE_PATH || 'C:/Program Files (x86)/Microsoft/Edge/App
 const profile = join(tmpdir(), `terramentor-i18n-edge-${process.pid}`);
 try { rmSync(profile, { recursive: true, force: true }); } catch { /* held by a dead run */ }
 const edge = spawn(EDGE, [
-    '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
+    // --enable-automation sets navigator.webdriver: no update-check question over the layouts.
+    '--headless=new', '--enable-automation', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
     '--no-default-browser-check', '--disable-extensions', '--mute-audio',
     `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profile}`, 'about:blank',
 ], { stdio: 'ignore' });

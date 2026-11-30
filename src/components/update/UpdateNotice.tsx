@@ -15,7 +15,9 @@ import { useStore } from '../../store';
  *   * once, the question whether to check for updates at all. Checking is off
  *     until someone says yes (SECURITY.md: an idle default install makes no
  *     connection), and the question waits until the library has a project, so
- *     it never stands on top of the first-run screens.
+ *     it never stands on top of the first-run screens. A browser under
+ *     automation (`navigator.webdriver`: screenshots, recorded walks, review
+ *     harnesses) is not a person who can answer it, so it is not asked there.
  */
 export default function UpdateNotice() {
     const { t } = useTranslation();
@@ -44,7 +46,7 @@ export default function UpdateNotice() {
         );
     }
 
-    if (!status.asked && !status.enabled && hasProjects && status.controls !== false) {
+    if (!status.asked && !status.enabled && hasProjects && status.controls !== false && !navigator.webdriver) {
         return (
             <Strip>
                 <RefreshCw className="w-5 h-5 text-accent-fg shrink-0" aria-hidden="true" />
