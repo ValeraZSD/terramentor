@@ -3,9 +3,8 @@
 // Run:  node tools/release-notes-gates.mjs
 //
 // A nightly's heading is the day it was published. Two nightlies cut on the
-// same day used to draw that day twice in a row, one heading each; they now
-// share one heading, each release keeping its own number, its own lines and
-// its own link to the rest of its changes. Pinned here on the real component
+// same day share one heading, each release keeping its own number, its own
+// lines and its own link to the rest of its changes. Pinned here on the real component
 // (src/components/update/ReleaseNotes.tsx), rendered to markup:
 //   - same day, two nightlies: the date once, both numbers, both lists;
 //   - different days: a heading each;
