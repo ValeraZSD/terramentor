@@ -193,12 +193,19 @@ try {
 
         const providers = await loadTs('src/components/settings/connections/providers.ts');
         const text = providers.FAILURE_TEXT?.spend_limit ?? '';
-        check('a test that hit the limit has its own sentence', /limit/i.test(text) && !/copied/i.test(text), text);
+        check('a test that hit the limit has its own sentence', /spending limit/i.test(text) && !/copied/i.test(text), text);
 
         const { plainCause, retryMayHelp } = await loadTs('src/utils/failureCause.ts');
-        // The record's message carries the reduced body, as the chat client words it.
-        const inUse = (status, body) => ({ message: `Chat request to https://example.test/v1 failed (${status}): ${errorSummary(body)}`, httpStatus: status });
-        for (const [name, status, body] of [['OpenRouter', 403, OR_KEY_LIMIT], ['OpenAI', 429, OAI_PROJECT], ['Anthropic', 400, ANTH_WORKSPACE]]) {
+        // The record as the chat client fills it (server/ai.js): the message
+        // keeps the reduced body's first 300 characters, the body is kept whole.
+        const inUse = (status, body) => {
+            const reduced = errorSummary(body);
+            return { message: `Chat request to https://example.test/v1 failed (${status}): ${reduced.slice(0, 300)}`, responseBody: reduced, httpStatus: status };
+        };
+        // A long message pushes OpenRouter's source past the message's cut.
+        const OR_LONG = JSON.stringify({ error: { code: 403, message: `Request refused. ${'This key has spent what it may spend in this period. '.repeat(5)}`, metadata: { limit_source: 'openrouter_key_limit' } } });
+        check('the long OpenRouter case does push the source past the message', !inUse(403, OR_LONG).message.includes('openrouter_key_limit'));
+        for (const [name, status, body] of [['OpenRouter', 403, OR_KEY_LIMIT], ['OpenRouter, long message', 403, OR_LONG], ['OpenAI', 429, OAI_PROJECT], ['Anthropic', 400, ANTH_WORKSPACE]]) {
             const cause = plainCause(inUse(status, body))?.messageKey ?? '';
             check(`${name}: a job stopped by the limit says so`, /spending limit/i.test(cause), cause);
             check(`${name}: …and does not lead with Try again`, !retryMayHelp(inUse(status, body)));

@@ -11,8 +11,11 @@ const TOO_LONG = /context[_ -]?(length|size|window)|maximum context|prompt (is )
 
 /** A spending limit the learner set at the provider is used up. Each provider
  *  sends it with another status (OpenRouter 403 or 402, OpenAI 429, Anthropic
- *  400), so it is read from the words. Mirrors SPEND_LIMIT_RE in server/ai.js. */
+ *  400), so it is read from the words. Mirrors SPEND_LIMIT_RE in
+ *  server/spendLimit.js. Read from the record's body too: the message keeps
+ *  only the body's first 300 characters, and OpenRouter's `source` comes last. */
 const SPEND_LIMIT = /openrouter_(key_limit|guardrail_budget|workspace_budget)|(project|organization)_spend_limit_exceeded|specified workspace api usage limits/i;
+const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message || ''} ${f.responseBody || ''}`);
 
 /** Would the same request, sent again unchanged, likely get through? Yes for a
  *  passing fault (a rate limit, a server error, a timeout, a model that looped
@@ -28,7 +31,7 @@ export function retryMayHelp(f: FailureFacts | null): boolean {
     const msg = (f.message || '').toLowerCase();
     if (f.looped || f.emptyReply) return true;
     if (TOO_LONG.test(msg)) return false;
-    if (SPEND_LIMIT.test(msg)) return false;
+    if (spentLimit(f)) return false;
     if (f.httpStatus != null) return f.httpStatus === 408 || f.httpStatus === 425 || f.httpStatus === 429 || f.httpStatus >= 500;
     if (/econnrefused|failed to fetch|fetch failed|networkerror|no model selected/i.test(msg)) return false;
     return /abort|timeout|timed out|did not answer in time|json|parse|unexpected token/i.test(msg);
@@ -56,7 +59,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     }
     // Before the status rules: a spent limit comes as a 403, a 429 or a 400,
     // and each of those would otherwise be named as something else.
-    if (SPEND_LIMIT.test(msg)) {
+    if (spentLimit(f)) {
         return { messageKey: k("The provider refused the request because a spending limit set there is used up. Raise the limit on the provider's site to go on.") };
     }
     if (f.looped) {
