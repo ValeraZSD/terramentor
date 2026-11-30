@@ -5,9 +5,9 @@
 # clean answer, leaves it red.
 #
 # A reply is a comment that names the reviewed head ("ai-review of <sha>"),
-# written after the review by the owner, a member or a collaborator, never a
-# bot. The `if` below starts a runner only for such a comment; the script checks
-# every rule again and judges at most once per head and reply set.
+# written after the review by the owner or a collaborator, never a bot. The `if`
+# below starts a runner only for such a comment; the script checks every rule
+# again, tries at most twice per head, and never judges the same replies twice.
 #
 # Trust: `issue_comment` always runs main's copy of this file, and the checkout
 # below is main, so the script and the rules are main's. The pull request's head
@@ -23,10 +23,12 @@ on:
 permissions:
   contents: read
 
-# Replies on one pull request are judged one after another, never cancelled:
-# each run reads every reply there is when it starts.
+# Replies on one pull request are judged one after another. A newer reply may
+# replace one still waiting; nothing is lost, as each run reads every reply there
+# is when it starts. Any other comment gets a group of its own (its id), so it
+# never replaces a waiting reply. The condition is the job's `if`, repeated.
 concurrency:
-  group: ai-review-second-look-${{ github.event.issue.number }}
+  group: ai-review-second-look-${{ github.event.issue.number }}-${{ (github.event.issue.pull_request && contains(github.event.comment.body, 'ai-review of ') && contains(fromJSON('["OWNER","COLLABORATOR"]'), github.event.comment.author_association) && github.event.comment.user.type != 'Bot') && 'reply' || github.event.comment.id }}
   cancel-in-progress: false
 
 jobs:
@@ -34,7 +36,7 @@ jobs:
     if: >-
       github.event.issue.pull_request &&
       contains(github.event.comment.body, 'ai-review of ') &&
-      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      contains(fromJSON('["OWNER","COLLABORATOR"]'), github.event.comment.author_association) &&
       github.event.comment.user.type != 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -132,6 +132,8 @@ export function expandBraces(pattern) {
 
 // --------------------------------------------------------------- git
 
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
 export function realGit(cwd = process.cwd()) {
     const run = (args, input) => execFileSync('git', args, {
         cwd, input, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'],
@@ -151,6 +153,10 @@ export function realGit(cwd = process.cwd()) {
         unreviewed: (from, to, excludes) => (excludes.length
             ? run(['diff', '--numstat', '--no-renames', from, to, '--', ...excludes.map((p) => `:(glob)${p}`)])
             : ''),
+        /** Every path in a commit's tree under the filtered paths (a diff from the empty tree lists them all). */
+        filtered: (sha, excludes) => (excludes.length
+            ? run(['diff', '--name-only', '-z', '--no-renames', EMPTY_TREE, sha, '--', ...excludes.map((p) => `:(glob)${p}`)]).split('\0').filter(Boolean)
+            : []),
     };
 }
 
@@ -298,6 +304,18 @@ function rulesTextAt(git, sha) {
     }).join('\n');
 }
 
+/** Everything that shapes a review's verdict, hashed: the marker's `rules=`. */
+function rulesHashOf(model, effort, rulesText) {
+    return createHash('sha256')
+        .update([MARKER_VERSION, model, effort, SYSTEM_PROMPT, JSON.stringify(FINDINGS_SCHEMA), rulesText].join('\n\0\n'))
+        .digest('hex').slice(0, 12);
+}
+
+/** The `rules=` a review of `sha` by `model` at `effort` carries. */
+export function rulesHashFor(git, sha, model, effort) {
+    return rulesHashOf(model, effort, rulesTextAt(git, sha));
+}
+
 /**
  * One Messages API call with a JSON schema and no tools. Returns { response } for a
  * finished answer, or { failed } with a short reason: an HTTP error, an unreachable
@@ -371,9 +389,7 @@ async function reviewHead({ env, fetch, git, gh, finish, log, repo, number, head
     const rulesText = rulesTextAt(git, base);
     // Everything that shapes a verdict: a change to any of it means a fresh review. The model is
     // the one that ANSWERED: a review a fallback model wrote is never reused as the configured one's.
-    const hashFor = (m) => createHash('sha256')
-        .update([MARKER_VERSION, m, effort, SYSTEM_PROMPT, JSON.stringify(FINDINGS_SCHEMA), rulesText].join('\n\0\n'))
-        .digest('hex').slice(0, 12);
+    const hashFor = (m) => rulesHashOf(m, effort, rulesText);
     const rulesHash = hashFor(model);
     const excludes = excludedPatterns(git.show(base, '.coderabbit.yaml') || '');
     const mergeBase = git.mergeBase(base, head);
@@ -388,12 +404,14 @@ async function reviewHead({ env, fetch, git, gh, finish, log, repo, number, head
     const patchId = patchHash(diff);
 
     // Reuse: an earlier head of this pull request reviewed green, by this workflow, with the same diff and rules.
+    // Never a green second look: its verdict also rested on head lines outside the diff and on the
+    // replies, which the patch hash does not cover (main merged in can change those lines).
     if (patchId) {
         const reviews = await gh('GET', `/repos/${repo}/pulls/${number}/reviews?per_page=100`);
         const earlier = (reviews || [])
             .filter((r) => r.user?.login === 'github-actions[bot]')
             .map((r) => ({ r, m: readMarker(r.body) }))
-            .find(({ r, m }) => m && m.verdict === 'pass' && m.patchId === patchId && m.rulesHash === rulesHash
+            .find(({ r, m }) => m && m.verdict === 'pass' && !m.second && m.patchId === patchId && m.rulesHash === rulesHash
                 && m.head !== head && r.commit_id === m.head);
         if (earlier) {
             const out = await finish('success', `unchanged since ${earlier.m.head.slice(0, 7)}`, earlier.r.html_url);
@@ -463,24 +481,34 @@ async function reviewHead({ env, fetch, git, gh, finish, log, repo, number, head
  *
  * A reply is an issue comment on the pull request that names the reviewed head
  * ("ai-review of <at least 7 characters of the head>"), written after the review,
- * by the repository's owner, a member or a collaborator, never by a bot: on this
- * repository those are the people who can push the branch anyway, so the round
- * hears no one the review did not already trust. The replies are the author's
- * side: the prompt treats them as data, a reply can only argue about the code,
- * and a reply that tries to steer the verdict keeps every finding.
+ * by the repository's owner or a collaborator, never by a bot: the accounts that
+ * can push the branch anyway (an organisation MEMBER may only read, so it is left
+ * out). The replies are the author's side, usually the author answering their own
+ * pull request: the prompt treats them as data, a reply can only argue about the
+ * code, and a reply that tries to steer the verdict keeps every finding. The code
+ * holds one line the prompt cannot be talked out of: a blocker is never withdrawn
+ * as a deliberate choice.
  *
- * Bounded: one call per head and reply set (the set's hash is in the marker), at
- * most MAX_SECOND_LOOKS per head; nothing for a review this workflow did not post,
- * for a head whose diff is no longer the one reviewed, or once the status is green.
+ * Bounded: at most MAX_SECOND_LOOKS attempts per head, counted from the statuses
+ * they wrote, so a failed or malformed answer counts too; a reply set already
+ * judged is not judged again. Nothing for a review this workflow did not post, a
+ * review written under other rules, a head whose diff is no longer the one
+ * reviewed, or once the status is not red. The status and the review are read
+ * again just before every write, and nothing is written over a newer one.
  */
 export const MAX_SECOND_LOOKS = 2;
-export const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+export const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'COLLABORATOR']);
+/** The status descriptions a second look writes when it ran (or was paid for and failed). */
+const LOOK_STATUS = /^second look(?: failed| kept|:)/;
 /** Head lines shown on each side of a line a finding or a reply points at. */
 export const EXCERPT_RADIUS = 40;
 /** All excerpts together; past this the rest are named, not shown. */
 export const MAX_EXCERPT_CHARS = 60_000;
 /** All replies together; a reply set over this is refused, not cut. */
 export const MAX_REPLY_CHARS = 30_000;
+
+/** Which route a withdrawal took (the prompt's three), or `none` for a kept finding. */
+const GROUNDS = ['contradicted', 'settled', 'deliberate', 'none'];
 
 export const SECOND_LOOK_SCHEMA = {
     type: 'object',
@@ -492,10 +520,11 @@ export const SECOND_LOOK_SCHEMA = {
             items: {
                 type: 'object',
                 additionalProperties: false,
-                required: ['finding', 'decision', 'reason'],
+                required: ['finding', 'decision', 'ground', 'reason'],
                 properties: {
                     finding: { type: 'integer' },
                     decision: { type: 'string', enum: ['withdraw', 'keep'] },
+                    ground: { type: 'string', enum: GROUNDS },
                     reason: { type: 'string' },
                 },
             },
@@ -505,10 +534,11 @@ export const SECOND_LOOK_SCHEMA = {
 
 const SECOND_LOOK_PROMPT = `An automated review of a pull request reported the numbered defects below, and the pull request's side has replied to them. You take a second look: for each defect decide whether it stands ("keep") or what you can see here shows it is not a defect ("withdraw"). You have no tools. You see the defects, the replies, the diff the review saw, the reviewed commit's own lines around what the defects and the replies point at, a list of changed files the review did not see (lines added and deleted), and the repository's review rules.
 
-Withdraw a defect only when one of these holds:
-- the code you can see contradicts the defect's premise: the name is defined, the caller runs outside the transaction, the value cannot be null there, the file the review called missing is in the change;
-- the defect depended on code the review could not see ("I would need to check ..."), and the lines shown here settle that question in the code's favour;
-- the behaviour is real but deliberate: the code or its comments show the choice, and the reply explains why the alternative is worse for the people who use it. This route never withdraws a blocker.
+Withdraw a defect only when one of these holds, and name it as the verdict's "ground":
+- "contradicted": the code you can see contradicts the defect's premise: the name is defined, the caller runs outside the transaction, the value cannot be null there, the file the review called missing is in the change;
+- "settled": the defect depended on code the review could not see ("I would need to check ..."), and the lines shown here settle that question in the code's favour;
+- "deliberate": the behaviour is real but deliberate: the code or its comments show the choice, and the reply explains why the alternative is worse for the people who use it. This route never withdraws a blocker.
+A kept defect has the ground "none".
 
 Keep the defect when:
 - the reply only asserts. A test result, a measurement, a command's output, or a file or line you cannot see here is the reply's word, not evidence. Such a claim may support a withdrawal the visible code already makes likely; it never makes one alone;
@@ -530,7 +560,9 @@ export function parseReviewDefects(body) {
     if (!head) return { ok: false, why: 'no review heading' };
     const want = Number(head[1] || 0);
     const defects = [];
-    for (let i = 0; i < lines.length; i++) {
+    // Heading, blank, the model's one-line summary, blank: the findings start after them, so
+    // a summary written to look like a finding line is never read as one.
+    for (let i = 4; i < lines.length; i++) {
         const m = lines[i].match(/^- \*\*(blocker|major)\*\* `([^`]+):(\d+)` (.+)$/);
         if (!m) continue;
         const detail = (lines[i + 1] || '').startsWith('  ') ? lines[i + 1].trim() : '';
@@ -550,11 +582,13 @@ export function parseSecondLook(text, n) {
     }
     const seen = new Set();
     for (const [i, v] of value.verdicts.entries()) {
-        if (!isObj(v) || Object.keys(v).sort().join(',') !== 'decision,finding,reason') return { ok: false, why: `verdict ${i} has other keys` };
+        if (!isObj(v) || Object.keys(v).sort().join(',') !== 'decision,finding,ground,reason') return { ok: false, why: `verdict ${i} has other keys` };
         if (!Number.isInteger(v.finding) || v.finding < 1 || v.finding > n) return { ok: false, why: `verdict ${i} names finding ${JSON.stringify(v.finding)}` };
         if (seen.has(v.finding)) return { ok: false, why: `finding ${v.finding} judged twice` };
         seen.add(v.finding);
         if (v.decision !== 'withdraw' && v.decision !== 'keep') return { ok: false, why: `verdict ${i} decides ${JSON.stringify(v.decision)}` };
+        if (!GROUNDS.includes(v.ground)) return { ok: false, why: `verdict ${i} has ground ${JSON.stringify(v.ground)}` };
+        if (v.decision === 'withdraw' && v.ground === 'none') return { ok: false, why: `verdict ${i} withdraws on no ground` };
         if (typeof v.reason !== 'string' || !v.reason.trim()) return { ok: false, why: `verdict ${i} has no reason` };
     }
     if (seen.size !== n) return { ok: false, why: `${seen.size} verdicts for ${n} findings` };
@@ -627,7 +661,7 @@ export function secondLookBody({ head, defects, verdicts, model, usage, marker: 
     for (const v of verdicts) {
         const d = defects[v.finding - 1];
         lines.push(`- **${v.decision === 'keep' ? 'kept' : 'withdrawn'}** ${d.severity} \`${quiet(d.file)}:${d.line}\` ${quiet(oneLine(d.title))}`);
-        lines.push(`  ${quiet(oneLine(v.reason))}`);
+        lines.push(`  ${v.floor ? 'Kept: a blocker is never withdrawn as a deliberate choice. The look said: ' : ''}${quiet(oneLine(v.reason))}`);
     }
     const cost = costUsd(model, usage);
     lines.push('', `<sub>${usage?.input_tokens ?? '?'} tokens in, ${usage?.output_tokens ?? '?'} out`
@@ -661,27 +695,56 @@ export async function runSecondLook({ env, fetch, git, log = console.log }) {
     const head = pull.head.sha;
     const base = pull.base.sha;
 
-    const statuses = await gh('GET', `/repos/${repo}/commits/${head}/statuses?per_page=100`);
-    const current = (statuses || []).find((s) => s.context === STATUS_CONTEXT);
-    if (current?.state !== 'failure') return skip(`\`${STATUS_CONTEXT}\` is ${current?.state || 'not set'} on ${head.slice(0, 7)}`);
-
-    const ours = ((await gh('GET', `/repos/${repo}/pulls/${number}/reviews?per_page=100`)) || [])
+    // Newest first (statuses) or oldest first (reviews, comments), as the API lists them.
+    const allPages = async (path) => {
+        const out = [];
+        for (let page = 1; page <= 10; page++) {
+            const batch = (await gh('GET', `${path}?per_page=100&page=${page}`)) || [];
+            out.push(...batch);
+            if (batch.length < 100) break;
+        }
+        return out;
+    };
+    const reviewStatuses = async () => (await allPages(`/repos/${repo}/commits/${head}/statuses`)).filter((s) => s.context === STATUS_CONTEXT);
+    const ourReviews = async () => (await allPages(`/repos/${repo}/pulls/${number}/reviews`))
         .filter((r) => r.user?.login === 'github-actions[bot]' && r.commit_id === head)
         .map((r) => ({ r, m: readMarker(r.body) }))
         .filter(({ m }) => m && m.head === head);
+
+    const statuses = await reviewStatuses();
+    const current = statuses[0];
+    if (current?.state !== 'failure') return skip(`\`${STATUS_CONTEXT}\` is ${current?.state || 'not set'} on ${head.slice(0, 7)}`);
+
+    const ours = await ourReviews();
     const original = ours.filter(({ m }) => !m.second).pop();
     if (!original) return skip(`no review of ${head.slice(0, 7)} by this workflow`);
     const looks = ours.filter(({ m }) => m.second);
     const parsed = parseReviewDefects(original.r.body);
     if (!parsed.ok) return skip(`the review's findings cannot be read back (${parsed.why})`);
     const { defects } = parsed;
+    // The rules (and review prompt) on main now must be the ones the review ran under; otherwise
+    // the findings are a stale review's, and a new review is what is needed.
+    if (rulesHashFor(git, base, model, effort) !== original.m.rulesHash) return skip('the review ran under other rules than main has now');
 
-    const comments = [];
-    for (let page = 1; page <= 10; page++) {
-        const batch = (await gh('GET', `/repos/${repo}/issues/${number}/comments?per_page=100&page=${page}`)) || [];
-        comments.push(...batch);
-        if (batch.length < 100) break;
-    }
+    // Every write first reads again: a same-head review re-run (pending, then a new review) or
+    // another writer may have moved on while the model answered, and is never written over.
+    const { finish } = statusWriter({ gh, repo, head, runUrl, log });
+    const moved = async () => {
+        const [now] = await reviewStatuses();
+        const newest = (await ourReviews()).filter(({ m }) => !m.second).pop();
+        return now?.id !== current.id || newest?.r.id !== original.r.id;
+    };
+    const write = async (state, description, link) => {
+        if (await moved()) {
+            log(`second look: not written, the head's review or status changed meanwhile (${state}: ${description})`);
+            return { state: 'skipped', description: 'changed meanwhile' };
+        }
+        return finish(state, description, link);
+    };
+    // A skip a person can act on is said on the status, which stays red.
+    const refuse = async (why) => ({ ...(await write('failure', `no second look: ${why}; findings stand`)), called: false });
+
+    const comments = await allPages(`/repos/${repo}/issues/${number}/comments`);
     const namesHead = (body) => [...String(body || '').matchAll(/ai-review of ([0-9a-f]{7,40})\b/gi)]
         .some((m) => head.startsWith(m[1].toLowerCase()));
     const replies = comments.filter((c) => TRUSTED_ASSOCIATIONS.has(c.author_association)
@@ -693,16 +756,20 @@ export async function runSecondLook({ env, fetch, git, log = console.log }) {
         .update(JSON.stringify([original.r.id, ...replies.map((c) => [c.id, c.body])]))
         .digest('hex').slice(0, 12);
     if (looks.some(({ m }) => m.second === replySet)) return skip('these replies were already looked at');
-    if (looks.length >= MAX_SECOND_LOOKS) return skip(`${looks.length} second looks on this head already; push a fix or merge by hand`);
+    // Attempts, not posted looks: one that failed or answered malformed was paid for and posted nothing.
+    const tried = Math.max(looks.length, statuses.filter((s) => LOOK_STATUS.test(s.description || '')).length);
+    if (tried >= MAX_SECOND_LOOKS) return refuse(`${tried} tried on this head already, push a fix or merge by hand`);
     const repliesText = replies.map((c) => `--- reply by ${c.user?.login} (${c.author_association}), ${c.created_at} ---\n${c.body}`).join('\n\n');
-    if (repliesText.length > MAX_REPLY_CHARS) return skip(`the replies are over ${MAX_REPLY_CHARS} characters`);
+    if (repliesText.length > MAX_REPLY_CHARS) return refuse(`the replies are over ${MAX_REPLY_CHARS} characters`);
 
     const excludes = excludedPatterns(git.show(base, '.coderabbit.yaml') || '');
     const mergeBase = git.mergeBase(base, head);
     const diff = git.diff(mergeBase, head, excludes);
     if (patchHash(diff) !== original.m.patchId) return skip('the diff is no longer the one reviewed');
 
-    const files = git.files(head);
+    // The review never saw the filtered paths, and the author controls them: no excerpt from them.
+    const hidden = new Set(git.filtered(head, excludes));
+    const files = git.files(head).filter((f) => !hidden.has(f));
     const points = [
         ...defects.map((d) => ({ path: d.file, line: d.line })).filter((p) => files.includes(p.path)),
         ...citedLines(repliesText, files),
@@ -719,26 +786,33 @@ export async function runSecondLook({ env, fetch, git, log = console.log }) {
         tag('diff', diff),
     ].join('\n\n');
 
-    const { finish } = statusWriter({ gh, repo, head, runUrl, log });
     const asked = await askModel({
         env, fetch, model, effort, user, schema: SECOND_LOOK_SCHEMA,
         system: `${SECOND_LOOK_PROMPT}\n\nThis run's tag suffix: _${suffix}\n\n<review_rules>\n${rulesTextAt(git, base)}\n</review_rules>`,
     });
-    if (asked.failed) return { ...(await finish('failure', `second look failed: ${asked.failed}; findings stand`)), called: true };
+    if (asked.failed) return { ...(await write('failure', `second look failed: ${asked.failed}; findings stand`)), called: true };
     const judged = parseSecondLook(asked.text, defects.length);
-    if (!judged.ok) return { ...(await finish('failure', `second look failed: output malformed (${judged.why}); findings stand`)), called: true };
+    if (!judged.ok) return { ...(await write('failure', `second look failed: output malformed (${judged.why}); findings stand`)), called: true };
 
-    const kept = judged.verdicts.filter((v) => v.decision === 'keep').map((v) => defects[v.finding - 1]);
+    // The one line the prompt cannot be talked out of: a blocker is never withdrawn as a deliberate choice.
+    const verdicts = judged.verdicts.map((v) => (v.decision === 'withdraw' && v.ground === 'deliberate' && defects[v.finding - 1].severity === 'blocker'
+        ? { ...v, decision: 'keep', floor: true } : v));
+    const kept = verdicts.filter((v) => v.decision === 'keep').map((v) => defects[v.finding - 1]);
     const verdict = kept.length ? 'fail' : 'pass';
     const usedModel = asked.response.model || model;
     let link = runUrl;
+    // Checked before the review is posted too, so a stale look leaves no comment behind.
+    if (await moved()) {
+        log('second look: not posted, the head\'s review or status changed meanwhile');
+        return { state: 'skipped', description: 'changed meanwhile', called: true };
+    }
     try {
         const posted = await gh('POST', `/repos/${repo}/pulls/${number}/reviews`, {
             commit_id: head, event: 'COMMENT',
             body: secondLookBody({
-                head, defects, verdicts: judged.verdicts, model: usedModel, usage: asked.response.usage,
-                // The verdict is on the review it answers: same patch and rules, so a later head
-                // with the same diff reuses it exactly as it would a green first review.
+                head, defects, verdicts, model: usedModel, usage: asked.response.usage,
+                // The patch and rules of the review it answers. `second=` keeps it out of reuse:
+                // a later head gets a fresh review (see reviewHead).
                 marker: { head, patchId: original.m.patchId, rulesHash: original.m.rulesHash, verdict, second: replySet },
             }),
         });
@@ -749,10 +823,10 @@ export async function runSecondLook({ env, fetch, git, log = console.log }) {
     const cost = costUsd(usedModel, asked.response.usage);
     log(`second look: model ${usedModel}; usage: ${JSON.stringify(asked.response.usage || {})}${Number.isFinite(cost) ? `; about USD ${cost.toFixed(4)}` : ''}`);
     if (!kept.length) {
-        return { ...(await finish('success', `second look: ${defects.length} finding${defects.length > 1 ? 's' : ''} withdrawn after replies`, link)), called: true };
+        return { ...(await write('success', `second look: ${defects.length} finding${defects.length > 1 ? 's' : ''} withdrawn after replies`, link)), called: true };
     }
     const text = `second look kept ${kept.length} of ${defects.length}: ${kept.map((d) => `${d.file}:${d.line} ${oneLine(d.title)}`).join('; ')}`;
-    return { ...(await finish('failure', text.length <= 140 ? text : `${text.slice(0, 139)}…`, link)), called: true };
+    return { ...(await write('failure', text.length <= 140 ? text : `${text.slice(0, 139)}…`, link)), called: true };
 }
 
 // The verdict travels in the commit status; the job itself fails only when the run crashed.

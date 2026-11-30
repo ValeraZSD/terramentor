@@ -695,9 +695,26 @@ console.log('the workflows keep their trust claims');
         JSON.stringify(triggers(second)) === JSON.stringify(['issue_comment']) && !/pull_request_target/.test(second), JSON.stringify(triggers(second)));
     check('the second look checks out main and runs main\'s script in second-look mode', /^\s*ref: main\s*$/m.test(second)
         && /^\s*node tools\/ai-review\.mjs\s*$/m.test(second) && /AI_REVIEW_ROUND: second-look/.test(second));
-    check('the second look starts only for a comment by the owner, a member or a collaborator, not a bot',
-        /contains\(fromJSON\('\["OWNER","MEMBER","COLLABORATOR"\]'\), github\.event\.comment\.author_association\)/.test(second)
-        && /github\.event\.comment\.user\.type != 'Bot'/.test(second));
+    // The job's `if`, read as whole clauses: every one required (joined by && only), at the job's
+    // own level, never a step's.
+    const REPLY_CLAUSES = [
+        'github.event.issue.pull_request',
+        "contains(github.event.comment.body, 'ai-review of ')",
+        'contains(fromJSON(\'["OWNER","COLLABORATOR"]\'), github.event.comment.author_association)',
+        "github.event.comment.user.type != 'Bot'",
+    ];
+    const clauses = (expr) => (/\|\|/.test(expr) ? ['(has ||)'] : expr.split('&&').map((c) => c.trim()));
+    const jobIf = (rawSecond.match(/^ {2}second-look:\n {4}if: >-\n((?: {6}.*\n)+)/m) || [, ''])[1].split('\n').map((l) => l.trim()).filter(Boolean).join(' ');
+    check('the second look starts only for a reply-shaped comment by the owner or a collaborator, not a bot: every clause, all required',
+        JSON.stringify(clauses(jobIf)) === JSON.stringify(REPLY_CLAUSES), jobIf);
+    check('the second look runs on new comments only, never an edited one', /^ {2}issue_comment:\n {4}types: \[created\]\n/m.test(second));
+    const checkouts = second.match(/uses: actions\/checkout@/g) || [];
+    check('the second look checks out once, and that is main', checkouts.length === 1 && /uses: actions\/checkout@\S+.*\n\s+with:\n\s+ref: main\n/.test(second), `${checkouts.length} checkouts`);
+    // A comment that is no reply gets a group of its own, so it can never push a waiting reply's run out.
+    const group = second.match(/group: ai-review-second-look-\$\{\{ github\.event\.issue\.number \}\}-\$\{\{ \((.*)\) && 'reply' \|\| github\.event\.comment\.id \}\}/);
+    check('only replies share a concurrency group; any other comment has its own', group && JSON.stringify(clauses(group[1])) === JSON.stringify(REPLY_CLAUSES), group?.[1]);
+    check('the robot ignores a wake from a run whose job was skipped (a comment that was no reply)',
+        /^ {4}if: github\.event_name != 'workflow_run' \|\| github\.event\.workflow_run\.conclusion != 'skipped'$/m.test(robot));
     check('the second look reads the head only as fetched git objects', /git fetch --no-tags --quiet origin "\+refs\/pull\/\$PR_NUMBER\/head:/.test(second)
         && !/npm (ci|install)|npx /.test(second));
     const wakes = (robot.match(/workflows: \[([^\]]*)\]/) || [, ''])[1].split(',').map((s) => s.trim());

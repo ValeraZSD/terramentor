@@ -32,6 +32,8 @@ concurrency:
 
 jobs:
   merge:
+    # A comment that is no reply ends its second-look run with the job skipped; nothing to judge.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
