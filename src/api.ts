@@ -189,7 +189,7 @@ export type ConnectionKind = 'openrouter' | 'anthropic' | 'openai' | 'gemini' | 
 
 /** Why a connection test failed — a code the screen words in the learner's language. */
 export type ConnectionFailure = 'key' | 'credit' | 'rate' | 'model' | 'unreachable' | 'timeout' | 'empty'
-    | 'needs_model' | 'plan_limit' | 'plan_not_eligible' | 'other';
+    | 'needs_model' | 'plan_limit' | 'plan_not_eligible' | 'spend_limit' | 'other';
 
 export interface ConnectionTest {
     ok: boolean;

@@ -433,7 +433,10 @@ different cases, covered with the other limits under "What is NOT protected".
   `AI_API_KEY_ORIGIN`, else `https://api.openai.com`. It never follows the stored base URL.
 - **Connect OpenRouter makes one request, and only when pressed.** The button (the welcome screen,
   Settings → AI & Models, the feed's setup card) sends your browser to `openrouter.ai/auth` with a
-  PKCE challenge, a random state and this app's own address to come back to. You sign in and
+  PKCE challenge, a random state and this app's own address to come back to. It also asks
+  openrouter.ai to fill in a credit limit of USD 10 and the label `Terramentor` on the key it
+  makes, so a key that leaks can spend at most that; you see both on the approval page and can
+  change or clear the limit there. The app sets no limit of its own. You sign in and
   approve there; openrouter.ai sends the browser back with a one-time code and the same state,
   and the server makes one POST to `https://openrouter.ai/api/v1/auth/keys` with that code and
   the verifier it kept in memory. A return whose state is not the one this attempt sent is

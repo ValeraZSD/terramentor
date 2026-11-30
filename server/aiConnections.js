@@ -31,7 +31,7 @@
 import { createHmac } from 'node:crypto';
 import db from './database.js';
 import {
-    DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_BASE_URL, NO_BALANCE_RE, activeKey, apiKeyOriginOf, getAISettings,
+    DEFAULT_OLLAMA_URL, DEFAULT_OPENAI_BASE_URL, NO_BALANCE_RE, SPEND_LIMIT_RE, activeKey, apiKeyOriginOf, getAISettings,
     listModelsFor, normalizeOpenAIBaseUrl, saveActiveKey, tinyReplyFor, visionAvailability, withoutKey,
 } from './ai.js';
 import { assertCredentialsWritable, connectionSecret, deleteSecrets, getSecret, newSecretRef, setSecret, setSecrets } from './secrets.js';
@@ -472,6 +472,12 @@ export function describeConnectionFailure({ status, body = '', message = '', cau
     }
     if (/subscription_sharing_usage_limit_exceeded|limit for this app is used up/i.test(text)) return { reason: 'plan_limit' };
     if (/subscription_sharing_user_not_eligible|cannot use its plan/i.test(text)) return { reason: 'plan_not_eligible' };
+    // A limit the learner set at the provider is spent: OpenRouter's per-key
+    // limit (a 403 or 402 naming `openrouter_key_limit`), OpenAI's project or
+    // organization limit (a 429, typed insufficient_quota), Anthropic's
+    // workspace limit (a 400). Read before "credit" and "key", which would
+    // send the learner to top up or re-paste a key that is fine.
+    if (SPEND_LIMIT_RE.test(text)) return { reason: 'spend_limit' };
     // The labs' shapes: Z.ai says "no
     // balance" and "your plan lacks that model" with a 429, Qwen says arrears
     // with a 400, DeepSeek a missing model with a 400 "Model Not Exist".

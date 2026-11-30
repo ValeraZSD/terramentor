@@ -583,8 +583,17 @@ function retryAfterMs(res) {
  *  will not change in seconds, so it is an answer, not a reason to wait. Read
  *  from a clone, so the caller still gets the body. */
 export const NO_BALANCE_RE = /insufficient_quota|insufficient (account )?balance|no resource package|exceeded_current_quota|package has expired|arrearage/i;
+/** A spending limit the learner set at the provider is used up: OpenRouter's
+ *  per-key limit (`limit_source: openrouter_key_limit`), OpenAI's project or
+ *  organization limit (a 429), Anthropic's workspace limit. Also an answer,
+ *  not a wait: it lifts when the learner raises it or the month turns.
+ *  Mirrored in src/utils/failureCause.ts. */
+export const SPEND_LIMIT_RE = /openrouter_key_limit|key limit exceeded|(project|organization)_spend_limit_exceeded|specified workspace API usage limits/i;
 async function saysNoBalance(res) {
-    try { return NO_BALANCE_RE.test((await res.clone().text()).slice(0, 4000)); } catch { return false; }
+    try {
+        const text = (await res.clone().text()).slice(0, 4000);
+        return NO_BALANCE_RE.test(text) || SPEND_LIMIT_RE.test(text);
+    } catch { return false; }
 }
 
 /** Exponential backoff with jitter, so several queued tasks do not retry in lockstep. */

@@ -1,0 +1,175 @@
+// tools/ai-key-limit-gates.mjs — a key the learner connects can carry its own
+// spending limit, and a limit that is used up is called by its name.
+//
+// Run:  node tools/ai-key-limit-gates.mjs
+//
+// A leaked or runaway key costs at most the limit set on it at the provider.
+// The app sets no limit of its own; it only makes the provider's easy to find:
+//   1  "Sign in with OpenRouter" asks openrouter.ai to prefill a credit limit
+//      (and a label) on the key it makes; the learner sees it there and may
+//      change or clear it before approving
+//   2  the key field names where the limit is set for the three providers that
+//      offer one (OpenRouter per key, OpenAI per project, Anthropic per
+//      workspace), and says nothing for a model on the learner's own machine
+//   3  a request refused because such a limit is spent reads as the limit, not
+//      as a wrong key or a busy server, in a connection test and in a failure
+//      record
+//
+// No model, no internet: `fetch` is replaced before any module loads by a spy
+// that passes loopback through and refuses everything else, on a scratch
+// library set in-process.
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+
+const scratch = mkdtempSync(join(tmpdir(), 'ai-key-limit-gates-'));
+process.env.DB_PATH = join(scratch, 'scratch.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+// The provider stub below is loopback, which netSafety.js refuses unless told
+// otherwise. Read at module load, so set first.
+process.env.ALLOW_PRIVATE_FETCH = '1';
+for (const k of ['AI_EXTRA_BODY', 'AI_PROVIDER', 'AI_BASE_URL', 'AI_MODEL', 'AI_API_KEY', 'OPENAI_API_KEY']) delete process.env[k];
+
+const realFetch = globalThis.fetch;
+const offHost = [];
+globalThis.fetch = async (input, init) => {
+    const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url;
+    const host = new URL(href).hostname;
+    if (host !== '127.0.0.1' && host !== 'localhost') { offHost.push(href); throw new Error('gate: no network'); }
+    return realFetch(input, init);
+};
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const listen = (srv) => new Promise(ok => srv.listen(0, '127.0.0.1', () => ok(srv.address().port)));
+
+// The client modules, bundled from their .ts sources. k() marks a key for
+// extraction and returns it unchanged; the real module would start i18next.
+const esbuild = createRequire(import.meta.url)('esbuild');
+async function loadTs(path) {
+    const src = (await esbuild.build({
+        entryPoints: [join(process.cwd(), path)],
+        bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent',
+        plugins: [{ name: 'k-only', setup(b) {
+            b.onResolve({ filter: /[\\/]i18n$/ }, a => ({ path: a.path, namespace: 'k' }));
+            b.onLoad({ filter: /.*/, namespace: 'k' }, () => ({ contents: 'export const k = (s) => s;', loader: 'js' }));
+        } }],
+    })).outputFiles[0].text;
+    return import(`data:text/javascript;base64,${Buffer.from(src).toString('base64')}`);
+}
+
+const conns = await import('../server/aiConnections.js');
+const { createApp } = await import('../server/app.js');
+const appServer = createServer(createApp());
+const APP = await listen(appServer);
+const post = (path, body) => realFetch(`http://127.0.0.1:${APP}${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+}).then(async r => ({ status: r.status, json: await r.json().catch(() => ({})) }));
+
+try {
+    // ── 1 ───────────────────────────────────────────────────────────────────
+    console.log('\n1. "Sign in with OpenRouter" asks for a key with a credit limit');
+    {
+        const before = offHost.length;
+        const start = await post('/api/ai/openrouter/start', { callbackUrl: `http://127.0.0.1:${APP}/connect/openrouter` });
+        const url = start.json.url ? new URL(start.json.url) : null;
+        check('the start answers with an openrouter.ai/auth address', start.status === 200 && url?.origin === 'https://openrouter.ai' && url?.pathname === '/auth', JSON.stringify(start.json));
+        // OpenRouter's documented form for `limit`: a positive amount in US
+        // dollars below 1,000,000 with at most two decimals. Anything else is
+        // dropped there silently and the key gets no limit at all.
+        const limit = url?.searchParams.get('limit');
+        check('it asks for a credit limit, in the shape openrouter.ai accepts', /^\d{1,6}(\.\d{1,2})?$/.test(limit ?? '') && Number(limit) > 0, String(limit));
+        check('the limit is USD 10', Number(limit) === 10, String(limit));
+        check('it names the key, so it can be found on the keys page', (url?.searchParams.get('key_label') ?? '').length > 0, url?.search);
+        check('…and keeps what the exchange needs', ['callback_url', 'code_challenge', 'state'].every(p => url?.searchParams.get(p)) && url?.searchParams.get('code_challenge_method') === 'S256', url?.search);
+        check('starting fetched nothing (the browser goes there, not the server)', offHost.length === before, offHost.slice(before).join(', '));
+        // The server is held open for the return; let it go for the next suite.
+        (await import('../server/signInHold.js')).releaseHold?.('openrouter');
+    }
+
+    // ── 2 ───────────────────────────────────────────────────────────────────
+    console.log('\n2. the key field names where a limit is set, for the providers that have one');
+    {
+        const providers = await loadTs('src/components/settings/connections/providers.ts');
+        const link = (kind) => providers.limitLinkOf?.(kind) ?? null;
+        // The expected pages, named here from the providers' own documentation,
+        // not read back from the table under test.
+        const EXPECTED = {
+            openrouter: 'https://openrouter.ai/settings/keys',
+            openai: 'https://platform.openai.com/settings/organization/limits',
+            anthropic: 'https://platform.claude.com/settings/spend-limits',
+        };
+        for (const [kind, href] of Object.entries(EXPECTED)) {
+            const l = link(kind);
+            check(`${kind}: links its own limits page`, l?.url === href, JSON.stringify(l));
+            check(`${kind}: names the site in words`, l?.site === new URL(href).hostname, JSON.stringify(l));
+        }
+        for (const kind of ['ollama', 'custom', 'chatgpt']) {
+            check(`${kind}: no limit line (a local model costs nothing; a plan has its own line)`, link(kind) === null, JSON.stringify(link(kind)));
+        }
+        // That the dialog draws these links (and none for ollama or custom) is
+        // checked on the mounted dialog in tools/dialog-gates.mjs.
+    }
+
+    // ── 3 ───────────────────────────────────────────────────────────────────
+    console.log('\n3. a spent limit reads as the limit');
+    {
+        const why = (o) => conns.describeConnectionFailure(o).reason;
+        // The bodies the providers document for a spent limit.
+        const OR_KEY_LIMIT = '{"error":{"code":403,"message":"Key limit exceeded","metadata":{"limit_source":"openrouter_key_limit"}}}';
+        const OAI_PROJECT = '{"error":{"message":"You exceeded your project spend limit.","type":"insufficient_quota","code":"project_spend_limit_exceeded"}}';
+        const OAI_ORG = '{"error":{"message":"Organization spend limit reached.","code":"organization_spend_limit_exceeded"}}';
+        const ANTH_WORKSPACE = '{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC."}}';
+        check('OpenRouter\'s 403 for the key\'s own limit is the limit, not a wrong key', why({ status: 403, body: OR_KEY_LIMIT }) === 'spend_limit', why({ status: 403, body: OR_KEY_LIMIT }));
+        check('…and the same limit as a 402', why({ status: 402, body: OR_KEY_LIMIT }) === 'spend_limit');
+        check('OpenAI\'s project limit (a 429) is the limit, not a busy server', why({ status: 429, body: OAI_PROJECT }) === 'spend_limit', why({ status: 429, body: OAI_PROJECT }));
+        check('OpenAI\'s organization limit too', why({ status: 429, body: OAI_ORG }) === 'spend_limit');
+        check('Anthropic\'s workspace limit (a 400) is the limit', why({ status: 400, body: ANTH_WORKSPACE }) === 'spend_limit', why({ status: 400, body: ANTH_WORKSPACE }));
+        check('a plain 403 is still a refused key', why({ status: 403, body: '{"error":{"message":"Forbidden"}}' }) === 'key');
+        check('a plain insufficient_quota is still no credit', why({ status: 429, body: '{"error":{"code":"insufficient_quota"}}' }) === 'credit');
+
+        // A spent limit sent as a 429 is an answer: waiting a few seconds and
+        // asking twice more changes nothing. A stub OpenAI-compatible server
+        // lists one model and refuses every reply with OpenAI's organization limit.
+        const stub = { replies: 0 };
+        const stubSrv = createServer((req, res) => {
+            if (req.url.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"data":[{"id":"stub-model"}]}'); return; }
+            stub.replies++;
+            res.writeHead(429, { 'content-type': 'application/json' });
+            res.end(OAI_ORG);
+        });
+        const STUB = await listen(stubSrv);
+        const ai = await import('../server/ai.js');
+        const tested = await conns.testSettings({ ...ai.getAISettings(), provider: 'openai', baseUrl: `http://127.0.0.1:${STUB}/v1`, apiKey: 'sk-gate-1234', model: 'stub-model' });
+        stubSrv.close();
+        check('a connection test that meets the limit says so', !tested.ok && tested.step === 'reply' && tested.reason === 'spend_limit', JSON.stringify(tested));
+        check('…after one request, not three', stub.replies === 1, `${stub.replies} replies asked for`);
+
+        const providers = await loadTs('src/components/settings/connections/providers.ts');
+        const text = providers.FAILURE_TEXT?.spend_limit ?? '';
+        check('a test that hit the limit has its own sentence', /limit/i.test(text) && !/copied/i.test(text), text);
+
+        const { plainCause, retryMayHelp } = await loadTs('src/utils/failureCause.ts');
+        const inUse = (status, body) => ({ message: `Chat request to https://example.test/v1 failed (${status}): ${body}`, httpStatus: status });
+        for (const [name, status, body] of [['OpenRouter', 403, OR_KEY_LIMIT], ['OpenAI', 429, OAI_PROJECT], ['Anthropic', 400, ANTH_WORKSPACE]]) {
+            const cause = plainCause(inUse(status, body))?.messageKey ?? '';
+            check(`${name}: a job stopped by the limit says so`, /spending limit/i.test(cause), cause);
+            check(`${name}: …and does not lead with Try again`, !retryMayHelp(inUse(status, body)));
+        }
+        check('a plain 403 in use is still the key', /rejected the API key/.test(plainCause({ message: 'failed (403): Forbidden', httpStatus: 403 })?.messageKey ?? ''));
+    }
+} finally {
+    appServer.close();
+    esbuild.stop?.();
+    try { (await import('../server/database.js')).default.close(); } catch { /* already closed */ }
+    try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the WAL a moment */ }
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
