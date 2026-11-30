@@ -298,9 +298,10 @@ different cases, covered with the other limits under "What is NOT protected".
     - **A program on this computer** (the launcher's own checks, the MCP server on stdio) sends
       a fresh proof in an `X-Terramentor-Proof` header with each request.
 
-    Any other loopback request reads nothing from the library, except one that passes for the
-    computer's own Tailscale account while that switch is on (see "Two ways in without the
-    password" below; the other limits are under "What is NOT protected"). The page it opens says
+    Any other loopback request reads nothing from the library, except one that the Tailscale
+    daemon itself relays from another of the owner's devices while that switch is on (see "Two
+    ways in without the password" below; the other limits are under "What is NOT protected").
+    The page it opens says
     to start Terramentor from its icon or to set a password, and setting the first password from
     there takes the one-time setup code, like any other device. Once a password is set, the password
     decides, as it does everywhere. `npm run dev`, `npm run standalone` and the Docker image do
@@ -380,10 +381,20 @@ different cases, covered with the other limits under "What is NOT protected".
     Tailscale itself says the relayed address belongs to that login (`tailscale whois`, so a
     header a proxy passed along cannot make an address the owner's). Any program on this
     computer could send the same headers, which is why it counts only when there is no
-    password. That includes programs of other accounts on the same computer, which the
-    desktop app's owner proof (above) cannot ask for here, because `tailscale serve` relays the
-    request and adds no proof. On a computer you share with other accounts, leave this switch
-    off or set a password.
+    password. In the desktop app, where a request from this computer also needs the owner
+    proof (above) and `tailscale serve` adds none, two more things must hold. The program
+    holding the other end of the connection, found by both of its addresses and both ports, is
+    the Tailscale daemon: on Windows the process of the service named `Tailscale`, or a process
+    whose parent is that service and that started after it (`netstat -ano` and the service's
+    processes, read after the request arrived); on Linux the owner of the established
+    connection is root (`/proc/net/tcp`, `/proc/net/tcp6`). An ordinary account can make
+    neither. And the relayed address is not this computer's own tailnet address, because the
+    daemon relays a browser on this computer, whichever account runs it, with the owner's login
+    too. Where the program cannot be read (macOS; a `tailscaled` that runs without root on
+    Linux, or a service under another name on Windows; a lookup that fails), the desktop app
+    lets no Tailscale request in without the owner proof: use a connected device or a password
+    there. A connection's answer is kept while it stays open; one that could not be read is
+    asked again on its next request.
     100.64.0.0/10 is also carrier-NAT space, which is why both the Host and whois are checked.
     Off until you turn it on in Settings → Devices & security → *Other devices*. A switch
     turned on before this default changed stays on; one never touched is now off, so its
@@ -622,14 +633,12 @@ These are the edges of what the app can promise, and what to do at each one.
   protections (its updates, its malware scanner, full-disk encryption) on.
 - **On a computer shared with other accounts, set a password.** Without one, the desktop app
   answers only the account that owns the library (see "In the desktop app, 'this computer'
-  means the account that owns the library"), with two exceptions:
-  - the computer's own Tailscale account, only if you turn that switch on (it starts off),
-    because any program on the computer can send the headers `tailscale serve` adds;
-  - a page another account serves on another port of `127.0.0.1`, if you open it in the app's
-    window: a browser sends a site's cookies to every port of that site, so the page receives
-    the window's owner cookie, and the server accepts a copy of it for up to 30 days.
+  means the account that owns the library"), with one exception: a page another account serves
+  on another port of `127.0.0.1`, if you open it in the app's window. A browser sends a site's
+  cookies to every port of that site, so the page receives the window's owner cookie, and the
+  server accepts a copy of it for up to 30 days.
 
-  With a password set, neither counts: every request needs the password, the API key or a
+  With a password set, that does not count either: every request needs the password, the API key or a
   connected device, whichever account sends it. One thing a password does not change is who
   can read the files. A library in a folder other accounts can read (on Windows, a portable
   copy's `data` folder or one on another drive takes that folder's permissions) is readable to
