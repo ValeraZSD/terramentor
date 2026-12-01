@@ -19,13 +19,11 @@ import { cx, FOCUS_RING } from '../ui/vocabulary';
 const CARD_MIN_REM = 6.5;
 const GAP_REM = 0.75;
 
-/** How strongly the cards draw their pattern, whatever the page uses: a card
- *  drawn at 10 would be a blank square, and the choice here is WHICH drawing.
- *  Dark mode draws at full strength: its ink is closer to the page, and at 70
- *  a dark card's drawing could hardly be made out.
- *  How strong it is shows on the page beside this card, live, where the
- *  window is wide enough to leave room beside it. */
-const PREVIEW_STRENGTH = { light: 70, dark: MAX_PATTERN_STRENGTH } as const;
+/** The cards draw their pattern at full strength, whatever the page uses: a
+ *  card drawn at 10 would be a blank square, and the choice here is WHICH
+ *  drawing. How strong it is shows on the page beside this card, live, where
+ *  the window is wide enough to leave room beside it. */
+const PREVIEW_STRENGTH = MAX_PATTERN_STRENGTH;
 
 /**
  * Settings → General → Appearance → Background: which drawing fills the page
@@ -53,7 +51,7 @@ export function PageBackground() {
     const contrastMore = useStore(s => resolveContrast(s.a11y.contrast) === 'more');
 
     const images = useMemo(
-        () => new Map(PAGE_PATTERN_IDS.map(id => [id, pagePatternImage(id, theme, tint, PREVIEW_STRENGTH[theme === 'dark' ? 'dark' : 'light'])])),
+        () => new Map(PAGE_PATTERN_IDS.map(id => [id, pagePatternImage(id, theme, tint, PREVIEW_STRENGTH)])),
         [theme, tint],
     );
 

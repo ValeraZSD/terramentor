@@ -22,15 +22,15 @@ const LUCIDE = join(ROOT, 'node_modules', 'lucide-react');
 /** Every icon a pattern uses. A name here that lucide does not have fails the run. */
 export const SHAPE_NAMES = [
     // leaves
-    'leaf', 'sprout', 'clover', 'leafy-green', 'shrub',
+    'leaf', 'sprout', 'leafy-green', 'shrub',
     // forest
-    'tree-pine', 'tree-deciduous', 'mountain', 'bird', 'squirrel',
+    'tree-pine', 'tree-deciduous', 'mountain', 'bird',
     // flowers
-    'flower', 'flower-2', 'rose', 'cherry', 'bug', 'snail',
+    'flower', 'flower-2', 'rose',
     // sea
-    'fish', 'shell', 'anchor', 'sailboat', 'waves', 'turtle',
+    'fish', 'shell', 'anchor', 'sailboat', 'waves',
     // night sky
-    'moon', 'star', 'orbit', 'rocket', 'telescope', 'satellite', 'cloud',
+    'moon', 'star', 'rocket', 'telescope', 'satellite', 'cloud',
     // school
     'book-open', 'pencil', 'lightbulb', 'graduation-cap', 'atom', 'globe', 'calculator',
     'ruler', 'flask-conical', 'music', 'palette', 'puzzle', 'sigma', 'microscope', 'compass',
