@@ -577,6 +577,16 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
                 hanging.add(res);
                 return;
             }
+            if (mode === 'toolsThenDrop') {
+                // A tool call in two pieces, its finish, then the connection
+                // drops while the reader waits for a usage block.
+                res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{"q":' } }] } }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"x"}' } }] } }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] })}\n\n`);
+                setTimeout(() => res.destroy(), 100);
+                return;
+            }
             if (mode === 'refuse402') {
                 res.writeHead(402, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ error: { message: `out of credit for ${body.slice(0, 200)}` } }));
@@ -672,6 +682,17 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
             }
         });
         check('a caller that aborts during the wait for usage gets the abort', aborted);
+
+        mode = 'toolsThenDrop';
+        const tools = [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: { q: { type: 'string' } } } } }];
+        const calls = [];
+        let dropThrew = false;
+        try {
+            for await (const part of ai.streamResponse(MARKS.prompt, system, [], { tools })) if (part.type === 'tool_calls') calls.push(...part.calls);
+        } catch { dropThrew = true; }
+        check('tool calls streamed before the finish survive a connection that drops in the wait',
+            !dropThrew && calls.length === 1 && calls[0].name === 'lookup' && calls[0].arguments === '{"q":"x"}',
+            JSON.stringify({ dropThrew, calls }));
     }
     {
         const { usageFacts } = await import('../server/usageFacts.js');
