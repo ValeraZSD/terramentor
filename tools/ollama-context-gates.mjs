@@ -90,7 +90,12 @@ section('every Ollama call sends it');
             let json = null;
             try { json = JSON.parse(body); } catch { /* not JSON */ }
             O.bodies.push({ url: req.url, json });
-            const done = { model: 'local-model', created_at: new Date().toISOString(), done: true, done_reason: 'stop' };
+            if (req.url === '/api/show') { // a model named thinking-* says it can think
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ capabilities: ['completion', 'vision', ...(/^thinking-/.test(json?.model) ? ['thinking'] : [])] }));
+                return;
+            }
+            const done ={ model: 'local-model', created_at: new Date().toISOString(), done: true, done_reason: 'stop' };
             if (json?.stream) {
                 res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
                 res.write(`${JSON.stringify({ ...done, done: false, message: { role: 'assistant', content: 'streamed' } })}\n`);
@@ -125,9 +130,24 @@ section('every Ollama call sends it');
     }
     check('a stream sends the size its own messages need', streamed === 'streamed' && sent() === 16384, String(sent()));
 
+    // The page reading may write up to 8,192 tokens (its num_predict), so the
+    // room after the prompt covers that, not the usual 4,096.
+    const chat = () => [...O.bodies].reverse().find(b => b.url === '/api/chat')?.json;
+    const png = Buffer.from([137, 80, 78, 71]);
     resetOllamaContext();
-    await ai.transcribeImageToText(Buffer.from([137, 80, 78, 71]), { job: 'vision', prompt: lesson });
-    check('the picture reading sends the size its own instruction needs', sent() === 16384, String(sent()));
+    await ai.transcribeImageToText(png, { job: 'vision' });
+    check('a page reading leaves room for the 8,192 tokens it may write: 16,384',
+        sent() === 16384 && chat()?.options?.num_predict === 8192, JSON.stringify(chat()?.options));
+    resetOllamaContext();
+    await ai.transcribeImageToText(png, { job: 'vision', prompt: lesson });
+    check('...and a long instruction moves it up to 32,768', sent() === 32768, String(sent()));
+    resetOllamaContext();
+    await ai.transcribeImageToText(png, { job: 'vision', model: 'thinking-vision' });
+    check('a model that thinks by default reads the page with thinking off',
+        chat()?.model === 'thinking-vision' && chat()?.think === false, JSON.stringify({ model: chat()?.model, think: chat()?.think }));
+    await ai.transcribeImageToText(png, { job: 'vision' });
+    check('...and a model that cannot think is sent no think field', chat()?.model === 'local-model' && !('think' in (chat() || {})),
+        JSON.stringify({ model: chat()?.model, think: chat()?.think }));
 
     resetOllamaContext();
     const tiny = { provider: 'ollama', ollamaUrl: url, model: 'local-model', enabled: true };

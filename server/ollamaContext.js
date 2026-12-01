@@ -69,11 +69,13 @@ const asked = new Map();
  * The num_ctx to send with `messages` to `model` on the Ollama at `host`:
  * the step that holds the prompt and the answer, or the biggest step this
  * model was already given, whichever is larger. `thinking`: the call lets
- * the model reason first, which needs more room after the prompt.
+ * the model reason first, which needs more room after the prompt. `answer`:
+ * a call whose answer is expected to fill its num_predict (a page reading)
+ * gets at least that much room.
  */
-export function ollamaContextFor(host, model, messages, { thinking = false } = {}) {
+export function ollamaContextFor(host, model, messages, { thinking = false, answer = 0 } = {}) {
     const key = `${String(host ?? '').replace(/\/+$/, '')}|${model}`;
-    const room = thinking ? THINKING_ANSWER_ROOM : ANSWER_ROOM;
+    const room = Math.max(thinking ? THINKING_ANSWER_ROOM : ANSWER_ROOM, answer);
     const need = stepFor(estimatePromptTokens(messages) + room);
     const size = Math.max(need, asked.get(key) ?? 0);
     asked.set(key, size);
