@@ -174,7 +174,8 @@ const SAME_SINCE_PLURAL_SWEEP = {
     it: ['{{width}} × {{height}} pixels', 'Add {{length}} files', 'One loop,',
         'A message may carry at most', 'Attach at most', 'Reading {{count}} files'],
     nl: ['{{resourceCount}} links', '{{times}} times', '{{totalResources}} links', 'It moved on {{count}} times'],
-    pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards'],
+    // Polish "z {{count}} części": "części" is the genitive singular and plural alike.
+    pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards', '{{read}} of {{count}} parts read'],
     ru: ['({{length}} chars)', '{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
         'A sitting of {{n}}', 'Building widget…', 'Busiest day', 'Designing the widget…', 'Drawing…', 'Generating…',
         'Planning the scene…', 'You reviewed all {{length}} flashcards'],
