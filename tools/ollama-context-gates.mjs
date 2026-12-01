@@ -27,7 +27,7 @@
 // request asks for more, and cuts a longer prompt, so on an 8 GB card every
 // lesson came back empty. Scratch DB and VAULT_ROOT, set in-process.
 
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { createServer } from 'node:http';
@@ -136,7 +136,10 @@ section('every Ollama call sends it');
     await ai.generateResponse('Write the lesson.', lesson, [], { operation: 'lessons', job: 'lessons' });
     await ai.tinyReplyFor(tiny);
     check('...and keeps the 16,384 a lesson gave the same model', sent() === 16384, String(sent()));
-    O.server.close();
+    // Closed and awaited, keep-alive sockets included: exiting while a socket
+    // is still closing aborts Node on Windows under load (libuv async.c assertion).
+    O.server.closeAllConnections();
+    await new Promise((r) => O.server.close(r));
 }
 
 section('no Ollama chat in server/ without it');
@@ -166,4 +169,9 @@ section('no Ollama chat in server/ without it');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+// Ended, not killed: process.exit() while better-sqlite3's or a socket's handle
+// is still closing aborts Node on Windows (`UV_HANDLE_CLOSING`, win/async.c) and
+// exits 127 after every check passed (as tools/ai-routing-gates.mjs does).
+process.exitCode = fail ? 1 : 0;
+try { (await import('../server/database.js')).default.close(); } catch { /* already closed */ }
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows file locks */ }
