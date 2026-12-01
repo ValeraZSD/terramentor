@@ -95,11 +95,11 @@ export function buildFlashcardPrompt(nodeId, count) {
  */
 export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14, questionType = null } = {}) {
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) throw new Error('No JSON array found in response');
+    if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
 
     // `lineBreaks`: a stem's paragraphs and its fenced picture are lines.
     let questions = parseJsonWithRepair(escapeLatexBackslashes(jsonMatch[0], { lineBreaks: true }));
-    if (!Array.isArray(questions)) throw new Error('Quiz response was not a JSON array');
+    if (!Array.isArray(questions)) throw turnedDown(new Error('Quiz response was not a JSON array'), 'unusableReply');
 
     // A saved quiz is reused by every mastery check on its topic, and the gate must
     // produce a verdict with no model in the room — so a format that needs the
@@ -115,6 +115,7 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
     // models put the key first far too often; every grader matches by string
     // VALUE, so reordering cannot desync the key); if no key can be identified
     // it returns null and the question is discarded.
+    let gateDropped = false;
     questions = questions.reduce((acc, raw) => {
         if (!raw || typeof raw !== 'object') return acc;
         const shaped = normalizeQuestionFormat(raw, { allow });
@@ -135,6 +136,7 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
         const defects = questionDefects(q, nodeId);
         if (defects.length) {
             console.warn(`[Quiz] Dropped a question for node ${nodeId}: ${defects.join('; ')}`);
+            gateDropped = true;
             return acc;
         }
         acc.push(q);
@@ -142,7 +144,7 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
     }, []);
 
     if (questions.length === 0) {
-        throw turnedDown(new KeyedError('The model did not return any gradeable questions. Try again or lower the question count.'), 'unusableReply');
+        throw turnedDown(new KeyedError('The model did not return any gradeable questions. Try again or lower the question count.'), gateDropped ? 'vetoed' : 'unusableReply');
     }
 
     // "Remember" loop: interleave a couple of ghost questions drawn from
@@ -356,10 +358,10 @@ function writeVetVerdicts(nodeId, quizId, own, verdicts) {
  */
 export async function finalizeFlashcards(nodeId, aiResponse, { signal } = {}) {
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) throw new Error('No JSON array found in response');
+    if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
 
     const parsed = parseJsonWithRepair(jsonMatch[0]);
-    if (!Array.isArray(parsed)) throw new Error('Flashcard response was not a JSON array');
+    if (!Array.isArray(parsed)) throw turnedDown(new Error('Flashcard response was not a JSON array'), 'unusableReply');
 
     const drafts = parsed
         .map(card => ({

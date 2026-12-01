@@ -29,6 +29,7 @@
 import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { k, keyOf, keyed, redactPaths } from './clientError.js';
+import { REJECTIONS } from './failureFacts.js';
 
 /**
  * How many tasks may run at once, asked on every pump.
@@ -402,7 +403,7 @@ function describeFailure(err, task) {
         interrupted: e.interrupted === true ? true : null,
         // The app turned the model's answer down (failureFacts.js REJECTIONS):
         // a word from a fixed list, so the activity log can say which.
-        rejection: typeof e.rejection === 'string' && e.rejection.length <= 32 ? e.rejection : null,
+        rejection: REJECTIONS.has(e.rejection) ? e.rejection : null,
         // The endpoint answered, and the answer was empty (emptyReplyError in
         // ai.js). What it spent getting there is the whole diagnosis, so the
         // two numbers travel with the flag.
