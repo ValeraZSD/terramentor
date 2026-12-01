@@ -683,6 +683,10 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
         }
     }
     clearActivityLog();
+    // Only OpenRouter's wire is read on after the finish for its usage. This
+    // stub's loopback wire is `generic`, so it is added for the cases below
+    // and taken out again before the case that pins the other wires.
+    ai.USAGE_AFTER_FINISH.add('generic');
     mode = 'answer';
     await ai.generateResponse(MARKS.prompt, system, [], { operation: 'summary' });
     for await (const _ of ai.streamResponse(MARKS.prompt, system, [])) { /* drain */ }
@@ -738,6 +742,20 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
         check('tool calls streamed before the finish survive a connection that drops in the wait',
             !dropThrew && calls.length === 1 && calls[0].name === 'lookup' && calls[0].arguments === '{"q":"x"}',
             JSON.stringify({ dropThrew, calls }));
+
+        // Any other wire ends at its finish: with the wait lengthened past the
+        // endpoint's hold, a stream that finishes and then holds the body
+        // open still ends first.
+        ai.USAGE_AFTER_FINISH.delete('generic');
+        mode = 'finishThenSilence';
+        endedByEndpoint = false;
+        ai.USAGE_WAIT.ms = HOLD_MS * 6;
+        let other = '';
+        try {
+            for await (const part of ai.streamResponse(MARKS.prompt, system, [])) if (part.type === 'content') other += part.content;
+        } finally { ai.USAGE_WAIT.ms = usualWait; }
+        check('a wire that does not send usage after the finish ends at the finish, whole',
+            other === 'MARKOUTPUT whole answer' && !endedByEndpoint, JSON.stringify({ other, endedByEndpoint }));
     }
     {
         const { usageFacts } = await import('../server/usageFacts.js');

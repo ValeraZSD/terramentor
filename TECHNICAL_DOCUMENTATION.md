@@ -1233,8 +1233,9 @@ flashcard writers' parse, answer-check and defect-gate refusals (`server/studyMa
 `ai.request` and `ai.stream` add `usageFacts()`
 (`server/usageFacts.js`): tokens in and out from any usage block, and `USD <cost>` only
 on the OpenRouter wire, whose `usage.cost` is sent by default on every response. A
-stream is read on for up to `USAGE_WAIT.ms` (1 s) after its finish chunk, because that usage
-block comes on a chunk of its own; nothing after the finish is yielded. An error chunk in that
+stream on a wire in `USAGE_AFTER_FINISH` (OpenRouter's) is read on for up to `USAGE_WAIT.ms`
+(1 s) after its finish chunk, because there the usage block comes on a chunk of its own; any
+other stream ends at its finish. Nothing after the finish is yielded. An error chunk in that
 wait ends it without throwing (the whole answer is already out); a caller's abort in it still
 throws.
 

@@ -829,6 +829,12 @@ async function* openAIChatStream(settings, messages, options = {}) {
  *  object so a gate can lengthen it; nothing else writes it. */
 export const USAGE_WAIT = { ms: 1000 };
 
+/** The wires whose usage block is documented to come AFTER the finish chunk
+ *  (OpenRouter's, which carries the cost), so only these are read on for it;
+ *  every other stream ends at its finish. A Set so a gate can add its
+ *  loopback wire; nothing else writes it. */
+export const USAGE_AFTER_FINISH = new Set(['openrouter']);
+
 async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
@@ -885,10 +891,11 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     const flushToolCalls = function* () {
         if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls() };
     };
-    // The usage block (tokens, and OpenRouter's cost) comes on a chunk of its
-    // own AFTER the one with the finish reason. So the stream is read on for
-    // it once the answer is complete, until [DONE], the end of the body or
-    // USAGE_WAIT.ms, whichever is first; nothing after the finish is yielded,
+    // On the wires in USAGE_AFTER_FINISH the usage block (tokens, and
+    // OpenRouter's cost) comes on a chunk of its own AFTER the one with the
+    // finish reason. There the stream is read on for it once the answer is
+    // complete, until [DONE], the end of the body or USAGE_WAIT.ms, whichever
+    // is first; elsewhere it ends at the finish. Nothing after the finish is yielded,
     // and a read that fails in that wait ends it quietly (the answer is
     // whole), unless the caller aborted: that still throws.
     let usageSeen = false;
@@ -958,7 +965,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 }
                 if (choice?.finish_reason) {
                     finishReason = choice.finish_reason;
-                    if (usageSeen) break reading;
+                    if (usageSeen || !USAGE_AFTER_FINISH.has(wireOf(settings))) break reading;
                     finishedAt = performance.now();
                 }
             }
