@@ -79,6 +79,10 @@ const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, compute
     PATTERN_SIZES, PATTERN_SPACINGS, PATTERN_SIZE_SCALE, PATTERN_SPACING_SIDE, DEFAULT_PATTERN_SIZE, DEFAULT_PATTERN_SPACING,
     patternTileRem, patternStroke, clampPatternSize, clampPatternSpacing } = mod;
 const { themeRamp } = await import(pathToFileURL(join(root, 'src/utils/themeRamp.ts')).href);
+// The icon outlines, read from their own file: each outline as it reads inside
+// the page's data URL (double quotes become single), back to its shape's name.
+const { PATTERN_SHAPES } = await import(pathToFileURL(join(root, 'src/utils/pagePatternShapes.ts')).href);
+const OUTLINE_SHAPE = new Map(Object.entries(PATTERN_SHAPES).map(([shape, outline]) => [outline.replace(/"/g, "'").replace(/\s+/g, ' '), shape]));
 
 const PATTERNS = PAGE_PATTERN_IDS.filter((id) => id !== 'none');
 const ICON_PATTERNS = PATTERNS.filter((id) => PAGE_PATTERNS[id].kind === 'icons');
@@ -265,13 +269,16 @@ for (const id of ICON_PATTERNS) {
                 if (!svg.includes(`viewBox='0 0 ${side} ${side}'`) || !svg.includes(`width='${side}' height='${side}'`)) { bad.push(`${at}: not the ${side}-unit square`); continue; }
                 if (PAGE_PATTERNS[id].kind !== 'icons') continue;
                 if (num(svg, /stroke-width='([\d.]+)'/) !== STROKES[PATTERN_SIZES.indexOf(size)]) { bad.push(`${at}: stroke is not the size's`); continue; }
-                const uses = [...svg.matchAll(/<use href='#s\d+' transform='translate\(([-\d.]+) ([-\d.]+)\) rotate\(([-\d.]+)\) scale\(([-\d.]+)\)/g)]
-                    .map((m) => m.slice(1).map(Number));
+                // Each reference is resolved to the outline its symbol holds, and
+                // that outline to the shape whose icon it is.
+                const shapeOf = new Map([...svg.matchAll(/<g id='(s\d+)'>(.*?)<\/g>/g)].map((m) => [m[1], OUTLINE_SHAPE.get(m[2])]));
+                const uses = [...svg.matchAll(/<use href='#(s\d+)' transform='translate\(([-\d.]+) ([-\d.]+)\) rotate\(([-\d.]+)\) scale\(([-\d.]+)\)/g)]
+                    .map((m) => [shapeOf.get(m[1]), ...m.slice(2).map(Number)]);
                 const circles = [...svg.matchAll(/<circle cx='([-\d.]+)' cy='([-\d.]+)' r='([-\d.]+)'/g)].map((m) => m.slice(1).map(Number));
                 const near = (a, b, tol = 0.006) => Math.abs(a - b) <= tol;
                 const lost = layoutPattern(id, spacing).find((p) => (p.shape === 'dot'
                     ? !circles.some(([x, y, r]) => near(x, p.x) && near(y, p.y) && near(r, p.size / 2))
-                    : !uses.some(([x, y, turn, scale]) => near(x, p.x) && near(y, p.y) && near(turn, p.rotate) && near(scale, p.size / 24))));
+                    : !uses.some(([shape, x, y, turn, scale]) => shape === p.shape && near(x, p.x) && near(y, p.y) && near(turn, p.rotate) && near(scale, p.size / 24))));
                 if (lost) bad.push(`${at}: no ${lost.shape} drawn at (${lost.x.toFixed(1)}, ${lost.y.toFixed(1)}) turned ${lost.rotate.toFixed(1)} at ${(lost.size / 24).toFixed(2)}`);
             }
         }
@@ -305,6 +312,16 @@ for (const spacing of PATTERN_SPACINGS) {
         `${marks.length} dots`);
     // The grid repeats with the tile: the row below the last one, moved half a
     // step, is the first row.
+    // Ten rows of ten, each row's dots a step apart, every other row moved half
+    // a step: the positions are listed here from that definition and must be
+    // the ones drawn, so ten dots on one spot or an unshifted row both fail.
+    const key = ([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`;
+    const want = new Set();
+    for (let r = 0; r < 10; r++) for (let c = 0; c < 10; c++) want.add(key([(c + (r % 2 ? 0.75 : 0.25)) * step, (r + 0.5) * step]));
+    const drawn = new Set(marks.map(key));
+    const stray = [...drawn].filter((k) => !want.has(k));
+    ok(`dots · ${spacing} · ten distinct dots a row, every other row half a step over`,
+        drawn.size === 100 && stray.length === 0, `${drawn.size} distinct spots, off the grid: ${stray.slice(0, 3).join('; ')}`);
     const rows = [...new Set(marks.map(([, y]) => y))].length;
     ok(`dots · ${spacing} · an even number of rows, so the half drop meets itself`, rows % 2 === 0, `${rows} rows`);
 }
@@ -445,7 +462,7 @@ ok('css · the veil is the page colour at LANE_VEIL, per mode',
     `${veils.map((m) => `slate-${m[1]} / ${m[2]}`).join(', ') || 'no --page-veil'} against light ${LANE_VEIL.light}, dark ${LANE_VEIL.dark}`);
 // Each place the pattern must be gone has its own rule whose OWN body clears
 // the image: the body is read up to its closing brace, never on into the next.
-const clears = (body) => /background-image:\s*none/.test(body ?? '');
+const clears = (body) => /(?:^|[;{\s])background-image:\s*none\s*(?:!important\s*)?(?:;|$)/.test((body ?? '').trim());
 const contrastBody = /html\[data-page-pattern\]\[data-contrast="more"\] \.page-canvas\s*\{([^}]*)\}/.exec(CSS)?.[1];
 ok('css · no pattern under "more contrast"', clears(contrastBody), 'the rule that clears it is missing');
 for (const media of ['(forced-colors: active)', 'print']) {
@@ -609,7 +626,8 @@ ok('store · Higher contrast paints and caches no pattern',
 }
 
 const shapes = spawnSync(process.execPath, [join(root, 'tools/pattern-shapes.mjs'), '--check'], { encoding: 'utf8' });
-ok('shapes · the copied icon outlines match the installed icon set', shapes.status === 0, (shapes.stdout + shapes.stderr).trim());
+ok('shapes · the copied icon outlines match the installed icon set', !shapes.error && shapes.status === 0,
+    shapes.error ? `could not run pattern-shapes.mjs: ${shapes.error.message}` : `${shapes.stdout ?? ''}${shapes.stderr ?? ''}`.trim());
 
 // ---------------------------------------------------------------------------
 const json = process.argv.includes('--json');
