@@ -71,7 +71,7 @@ function NotAddedList({ items, added }: { items: NotAdded[] | undefined; added: 
             {/* One warning mark, on the heading: a mark beside every item said
                 the same thing again and again. The items line up under the
                 heading's words. */}
-            <ul className="mt-2 space-y-2 pl-6">
+            <ul className="mt-2 space-y-2 ps-6">
                 {items.map(item => (
                     <li key={item.key} className="min-w-0 text-sm">
                         <span className="block break-words font-medium text-slate-800 dark:text-slate-100">{item.name}</span>
@@ -84,7 +84,7 @@ function NotAddedList({ items, added }: { items: NotAdded[] | undefined; added: 
             {/* No count of what went in: a file with no text goes in (kept in
                 the Vault) though nothing is built from it. The Vault takes
                 files, so a page saved as a file goes there too. */}
-            <p className="mt-3 pl-6 text-sm text-slate-700 dark:text-slate-200">
+            <p className="mt-3 ps-6 text-sm text-slate-700 dark:text-slate-200">
                 {[added > 0 ? t("Everything else is added to the course.") : '',
                     t("Files can be added later on the course's Vault tab.")].filter(Boolean).join(' ')}
             </p>

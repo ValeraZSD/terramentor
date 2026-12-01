@@ -195,8 +195,10 @@ check('ONE warning mark for the group, on its red heading, none on the rows',
 for (const li of rowsOf(groups[0])) {
     const g = got.find(x => x.key === nameOf(li));
     const reasonEl = [...li.querySelectorAll('p')].find(p => p.textContent === g?.reason);
-    check(`${g?.name}: a plain file or link mark, the reason in red, a tinted row`,
-        !!li.querySelector('svg') && !red(li.querySelector('svg')) && (!g?.reason || red(reasonEl)) && /\bbg-red-/.test(li.className), li.className);
+    // A link keeps the link mark, a file the file mark: the kind, not a warning.
+    const kind = ROWS.find(r => r.row.key === g?.key)?.row.url != null ? 'lucide-link-2' : 'lucide-file-text';
+    check(`${g?.name}: a plain ${kind === 'lucide-link-2' ? 'link' : 'file'} mark, the reason in red, a tinted row`,
+        (li.querySelector('svg')?.getAttribute('class') ?? '').split(' ').includes(kind) && !red(li.querySelector('svg')) && (!g?.reason || red(reasonEl)) && /\bbg-red-/.test(li.className), li.className);
 }
 check('no row in the rest is drawn as a problem', rowsOf(groups[1]).every(li => !/\bbg-red-/.test(li.className) && !red(li.querySelector('svg'))));
 await list.unmount();
