@@ -1305,6 +1305,11 @@ console.log('\n--- how the window opens, and starting at login ---');
     ok('the tray launcher quotes node\'s arguments by Windows\' backslash rule',
         /static string QuoteArg/.test(csText) && (csText.match(/Launcher\.QuoteArg\(/g) || []).length >= 4
         && !csText.includes('.Replace("\\"", "\\\\\\"")'));
+    // The updater reads a tray that ends with 0 as a start handed to a running
+    // copy and waits for it (updater.js waitHealthy): a server that failed must not end it with 0.
+    ok('the tray ends with the server\'s own code when the server failed, and never 0 after its error box',
+        /return app\.ExitCode;/.test(csText) && !/Application\.Run\(app\);[\s\S]{0,120}?return 0;/.test(csText)
+        && /code = server\.ExitCode/.test(csText) && /why != null && code == 0\) code = 1/.test(csText));
     ok('…and so does the hidden-start shim', /Function Quote\(arg\)/.test(readFileSync(join(repoRoot, 'desktop', 'wrappers', 'launch-hidden.vbs'), 'utf8')));
 }
 

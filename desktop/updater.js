@@ -300,8 +300,14 @@ function finish(result) {
     }
 
     log(`${ready.version} did not come up (${up.why}); putting ${installed} back`);
-    stop(run.child);
-    await waitForExit([run.child.pid].filter(Boolean), 15_000);
+    // A start that ended long ago (it handed itself on) keeps its pid only on
+    // paper: the system may have given it to another program since.
+    if (!run.exited()) {
+        stop(run.child);
+        await waitForExit([run.child.pid].filter(Boolean), 15_000);
+    }
+    // A copy it handed itself to, if one still holds the lock, is not this
+    // updater's to stop; the old version's start below hands itself to it in turn.
     try {
         await undoSwap({ journal, journalFile });
     } catch (e) {
