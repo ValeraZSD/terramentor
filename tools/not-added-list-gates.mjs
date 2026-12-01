@@ -170,17 +170,43 @@ for (const g of got) {
         && names.every(n => n === g.name || !el.textContent.includes(n)));
     check(`the dialog's ${g.name} row says the same reason`, !!row);
 }
+// Refused rows are a group of their own, ABOVE the rest, each drawn as a
+// problem: interleaved and in grey, three refused among twenty were missed.
+const groups = [...list.host.querySelectorAll('section')];
+const rowsOf = (sec) => sec ? [...sec.querySelectorAll('li')] : [];
+const nameOf = (li) => ROWS.find(r => li.textContent.includes(r.listed?.[0] ?? r.row.fail?.title ?? r.row.name))?.row.key;
+check('the dialog draws two groups: the refused first, then the rest', groups.length === 2
+    && rowsOf(groups[0]).length === got.length && rowsOf(groups[1]).length === ROWS.length - got.length,
+    groups.map(s => rowsOf(s).length).join('+'));
+check('the first group holds exactly the refused rows, in their order',
+    JSON.stringify(rowsOf(groups[0]).map(nameOf)) === JSON.stringify(got.map(g => g.key)), JSON.stringify(rowsOf(groups[0]).map(nameOf)));
+check(`its heading counts them against all the material ("Can't be added: ${got.length} of ${ROWS.length}")`,
+    groups[0]?.querySelector('h3')?.textContent.trim() === `Can't be added: ${got.length} of ${ROWS.length}`, groups[0]?.querySelector('h3')?.textContent);
+check(`the rest has its own heading ("Will be added: ${ROWS.length - got.length}")`,
+    groups[1]?.querySelector('h3')?.textContent.trim() === `Will be added: ${ROWS.length - got.length}`, groups[1]?.querySelector('h3')?.textContent);
+const red = (el) => /\btext-red-\d/.test(el?.getAttribute('class') ?? '');
+for (const li of rowsOf(groups[0])) {
+    const g = got.find(x => x.key === nameOf(li));
+    const reasonEl = [...li.querySelectorAll('p')].find(p => p.textContent === g?.reason);
+    check(`${g?.name}: a red mark, the reason in red, a tinted row`,
+        red(li.querySelector('svg')) && (!g?.reason || red(reasonEl)) && /\bbg-red-/.test(li.className), li.className);
+}
+check('no row in the rest is drawn as a problem', rowsOf(groups[1]).every(li => !/\bbg-red-/.test(li.className) && !red(li.querySelector('svg'))));
 await list.unmount();
+// Nothing refused: one plain list, no headings.
+const clean = await mount(h(SourceFiles, { files: ROWS.filter(r => !r.listed).map(r => r.row), onAdd: noop, onRemove: noop, onLinks: noop, fixes: { onRetry: noop, onTranscript: noop, onUseTitle: noop } }));
+check('nothing refused: no group heading', clean.host.querySelectorAll('h3').length === 0 && clean.host.querySelectorAll('li').length === ROWS.length - got.length);
+await clean.unmount();
 
 // ---- the build screen -------------------------------------------------------
 globalThis.__setState({ openProject() { }, studyProject() { }, showConfirm: async () => false, aiTasks: [] });
 const STARTED = 1_764_576_000_000; // a fixed moment: nothing here reads the clock's answer
 
-function runWith(notAdded, tree = []) {
+function runWith(notAdded, tree = [], added = 0) {
     const key = 'run-1';
     const run = {
         key, runId: 'r1', taskId: null, name: 'Physics', color: '#3b82f6', projectId: null, status: 'live',
-        input: { name: 'Physics', description: '', color: '#3b82f6', icon: 'brain', language: 'en', documents: [], ...(notAdded ? { notAdded } : {}) },
+        input: { name: 'Physics', description: '', color: '#3b82f6', icon: 'brain', language: 'en', documents: Array.from({ length: added }, (_, i) => ({ ...OK_DOC, id: `in-${i}` })), ...(notAdded ? { notAdded } : {}) },
         phase: 'planning', messageKey: null, params: null, currentCategory: null, currentElement: null, currentSubElement: null,
         queuePosition: null, track: null, trackAt: 0, tree, shape: null, shapeBy: null, topicsWritten: null, log: [],
         model: '', summary: '', thinking: '', totalResources: 0, error: null, errorKey: null, errorParams: null, failure: null,
@@ -189,21 +215,29 @@ function runWith(notAdded, tree = []) {
     useCreationRuns.setState({ runs: { [key]: run }, order: [key], viewing: key, draft: null });
 }
 const mountRun = () => mount(h(MemoryRouter, null, h(CreationRunView)));
-const box = () => [...document.querySelectorAll('details')].find(d => d.querySelector('summary')?.textContent.includes('Not added to the course'));
+const box = () => [...document.querySelectorAll('section')].find(s => s.querySelector('h3')?.textContent.includes('Not added to the course'));
 const body = () => document.querySelector('[data-run-body]');
 
-runWith(got);
+// Twenty pieces of material: the refused ones, and the rest that went in.
+const ADDED = 20 - got.length;
+runWith(got, [], ADDED);
 let view = await mountRun();
 let details = box();
-check('the build screen has a "Not added to the course" box with the count', !!details && details.querySelector('summary').textContent.includes(`: ${got.length}`), details?.textContent.slice(0, 60));
-check('it comes open: the names are the news', details?.open === true);
+check(`the build screen has a box headed "Not added to the course: ${got.length} of 20"`, details?.querySelector('h3')?.textContent.trim() === `Not added to the course: ${got.length} of 20`, details?.textContent.slice(0, 60));
+check('it cannot be folded away: no disclosure around it', !!details && !details.closest('details'));
 check('it sits in the scrolling body, not the fixed head', !!details && !!body()?.contains(details));
+check('the box is drawn as a problem: red tint and border, red heading', !!details && /\bbg-red-/.test(details.className) && /\bborder-red-/.test(details.className) && red(details.querySelector('h3')));
 if (details) {
-    details.open = true;
     const text = details.textContent;
-    for (const g of got) check(`opened, it names ${g.name} with its reason`, text.includes(g.name) && text.includes(g.reason));
+    const items = [...details.querySelectorAll('li')];
+    check('one item per refused row', items.length === got.length, items.length);
+    for (const g of got) {
+        const li = items.find(x => x.textContent.includes(g.name) && x.textContent.includes(g.reason));
+        const reasonEl = li && [...li.querySelectorAll('span')].find(s => s.textContent === g.reason);
+        check(`${g.name}: named, a red mark, the reason in red`, !!li && red(li.querySelector('svg')) && red(reasonEl), li?.innerHTML.slice(0, 120));
+    }
     check('it says where a fixed file can go', text.includes("Once a file is fixed, it can be added in the course's Vault."));
-    check('no box of its own scrolls inside the body', ![...details.querySelectorAll('*')].some(el => /overflow-(y-)?(auto|scroll)/.test(el.className)));
+    check('no box of its own scrolls inside the body', ![...details.querySelectorAll('*')].some(el => /overflow-(y-)?(auto|scroll)/.test(el.getAttribute('class') ?? '')));
 }
 // The other view: the Activity log.
 const logTab = [...document.querySelectorAll('button, [role=radio], [role=tab]')].find(b => b.textContent.trim() === 'Activity log');
@@ -213,13 +247,13 @@ await view.unmount();
 
 runWith(got.filter(g => g.link));
 view = await mountRun();
-check('links alone: the box, with no Vault line', !!box() && box().querySelector('summary').textContent.includes(`: ${got.filter(g => g.link).length}`) && !box().textContent.includes('Vault'));
+check("links alone, nothing else: the box, \"N of N\", with no Vault line", box()?.querySelector("h3")?.textContent.trim() === `Not added to the course: ${got.filter(g => g.link).length} of ${got.filter(g => g.link).length}` && !box().textContent.includes("Vault"), box()?.textContent.slice(0, 80));
 await view.unmount();
 
 for (const [label, items] of [['nothing left out', []], ['no list kept (a run picked up after a reload)', undefined]]) {
     runWith(items);
     view = await mountRun();
-    check(`${label}: no box`, !document.body.textContent.includes('Not added'));
+    check(`${label}: no box`, !box() && !document.body.textContent.includes('Not added'));
     await view.unmount();
 }
 

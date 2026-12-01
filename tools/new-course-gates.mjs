@@ -643,7 +643,7 @@ try {
     ok('links in brackets are read without them; a link\'s own brackets stay', bracketed.defaultPrevented && reads.map(x => x.body.url).join(' ') === 'https://example.org/bracketed https://en.wikipedia.org/wiki/Mercury_(planet)', reads.map(x => x.body.url));
     for (const x of reads.splice(0)) await act(async () => { x.answer({ ok: false, reason: 'not_found', fix: null, url: x.body.url, host: 'example.org' }); });
     await settle();
-    ok('a link that cannot be read says it will be left out', /It will be left out\./.test(all().textContent), all().textContent.slice(0, 600));
+    ok('links that cannot be read are listed as not added', /Can't be added: 2 of 2/.test(all().textContent) && all().querySelectorAll('li[data-refused]').length === 2, all().textContent.slice(0, 600));
     for (const b of buttons().filter(b => /^Remove .*(example\.org|wikipedia)/.test(b.getAttribute('aria-label') || ''))) await click(b);
     const quoted = await paste(linkField(), '«https://example.org/guillemets» “https://example.org/curly”');
     ok('links in « » or curly quotes are read without them', quoted.defaultPrevented && reads.map(x => x.body.url).join(' ') === 'https://example.org/guillemets https://example.org/curly', reads.map(x => x.body.url));
@@ -673,7 +673,8 @@ try {
     await act(async () => { deadRead?.answer({ ok: false, reason: 'token_wall', fix: 'transcript', title: 'A video with no captions', url: DEAD, host: 'youtube.com' }); });
     await settle();
     ok('a link that could not be read offers to paste its transcript', !!buttonNamed('Paste the transcript'), all().textContent.slice(0, 600));
-    ok('a link with a fix says it is left out unless it is fixed', /Left out unless it is fixed\./.test(all().textContent), all().textContent.slice(0, 600));
+    ok('a link with a fix is listed apart, above the material that will be added', /Can't be added: 1 of 3/.test(all().textContent) && /Will be added: 2/.test(all().textContent)
+        && all().textContent.indexOf('A video with no captions') < all().textContent.indexOf('Index funds in 12 minutes'), all().textContent.slice(0, 600));
     if (buttonNamed('Paste the transcript')) await press('Paste the transcript');
     const box = all().querySelector('textarea[aria-label="The video\'s transcript"]');
     ok('the transcript box opens in the row', !!box);

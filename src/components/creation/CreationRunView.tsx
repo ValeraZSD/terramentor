@@ -24,7 +24,7 @@
  */
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Modal from '../Modal';
 import { Button } from '../ui/Button';
@@ -34,6 +34,8 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useStore } from '../../store';
 import { Explain } from '../ui/Disclosure';
+import { cx } from '../ui/vocabulary';
+import { PROBLEM_BOX, PROBLEM_ICON, PROBLEM_TONE } from './problemStyle';
 import { RunStatus, RunSteps } from './CreationProgress';
 import { ACTIVE_ROW_ATTR, ActivityLog, LiveStructureTree, RUN_BODY_ATTR, stripMarkdown } from './CreationRunParts';
 import { openingLeaf } from './liveTree';
@@ -49,26 +51,36 @@ type View = 'outline' | 'log';
 /**
  * The files and links the New course window refused, each with the reason its
  * row gave. That window is gone once Create is pressed, and with it the only
- * place that named them. Open when it appears: folded, a grey line beside the
- * run's steps was read past. It opens the scrolling body, in both views, so the
- * head keeps its height on a phone and the screen keeps one scroller.
+ * place that named them. Drawn as a problem (red box, a mark per item, the
+ * reason in red), never as grey text that reads like the files that went in,
+ * and always open: folded, it was read past. The heading counts it against all
+ * the material (`documents` went in), so three refused of twenty reads as such.
+ * It opens the scrolling body, in both views, so the head keeps its height on a
+ * phone and the screen keeps one scroller.
  */
-function NotAddedList({ items }: { items: NotAdded[] | undefined }) {
+function NotAddedList({ items, added }: { items: NotAdded[] | undefined; added: number }) {
     const { t } = useTranslation();
     const fmt = useNumberFormat();
     if (!items?.length) return null;
     return (
-        <Explain defaultOpen className="mb-4" summary={t("Not added to the course: {{n}}", { n: fmt(items.length) })}>
-            <ul className="space-y-1.5">
+        <section aria-labelledby="run-not-added" data-not-added className={cx('mb-4 rounded-xl border px-4 py-3', PROBLEM_BOX)}>
+            <h3 id="run-not-added" className={cx('flex items-center gap-2 text-sm font-semibold', PROBLEM_TONE)}>
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {t("Not added to the course: {{n}} of {{total}}", { n: fmt(items.length), total: fmt(items.length + added) })}
+            </h3>
+            <ul className="mt-2 space-y-2">
                 {items.map(item => (
-                    <li key={item.key} className="min-w-0">
-                        <span className="break-words font-medium text-slate-700 dark:text-slate-200">{item.name}</span>
-                        <span className="block break-words">{item.reason}</span>
+                    <li key={item.key} className="flex min-w-0 gap-2 text-sm">
+                        <AlertCircle className={cx(PROBLEM_ICON, 'mt-0.5')} aria-hidden="true" />
+                        <div className="min-w-0">
+                            <span className="block break-words font-medium text-slate-800 dark:text-slate-100">{item.name}</span>
+                            <span className={cx('block break-words', PROBLEM_TONE)}>{item.reason}</span>
+                        </div>
                     </li>
                 ))}
             </ul>
-            {items.some(item => !item.link) && <p className="mt-2">{t("Once a file is fixed, it can be added in the course's Vault.")}</p>}
-        </Explain>
+            {items.some(item => !item.link) && <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">{t("Once a file is fixed, it can be added in the course's Vault.")}</p>}
+        </section>
     );
 }
 
@@ -247,7 +259,7 @@ export default function CreationRunView() {
                 role="region"
                 aria-label={views.find(v => v.value === view)?.label}
             >
-                <NotAddedList items={run.input.notAdded} />
+                <NotAddedList items={run.input.notAdded} added={run.input.documents.length} />
                 {view === 'outline' && (
                     <div className="space-y-4">
                         {summary && <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">{summary}</p>}
