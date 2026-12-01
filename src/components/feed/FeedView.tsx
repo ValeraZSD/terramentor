@@ -4,7 +4,7 @@ import type { FeedCard } from '../../types';
 import { courseBlocks, groupCards, groupLead, type ChapterCard, type FeedGroup, type StandaloneCard } from './courseBlocks';
 import CourseBlock from './CourseBlock';
 import FeedHeader from './FeedHeader';
-import ChapterGroup, { ChapterSection } from './ChapterGroup';
+import ChapterGroup, { ChapterSection, lessonParts } from './ChapterGroup';
 import LessonCard from './LessonCard';
 import QuestionCard from './QuestionCard';
 import FlashcardFeedCard from './FlashcardFeedCard';
@@ -484,6 +484,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             // mode; a chapter still mid-teaching has no checkpoint
             // yet, and advisory is the app default.
             gateMode={group.cards.find(c => c.kind === 'checkpoint')?.gateMode}
+            parts={lessonParts(feedCards, group.head.nodeId, feedDone)}
         >
             {group.cards.map((card, i) => (
                 <ChapterSection key={card.key} innerRef={setCardRef(card.key)}>
