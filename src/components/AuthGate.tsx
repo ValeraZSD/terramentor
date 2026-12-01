@@ -222,8 +222,8 @@ function RemoteSetup() {
                         tab's sign-in, so a tab connected first could have to
                         connect again from the icon: put it there first. */}
                     {homeScreenFirst && (
-                        <Way icon={<Share className="w-5 h-5" aria-hidden="true" />} title={t("Home Screen first")}>
-                            {t("Press Share, then Add to Home Screen. Open Terramentor from its icon and do the next step there.")}
+                        <Way icon={<Share className="w-5 h-5" aria-hidden="true" />} title={t("First, add it to the Home Screen")}>
+                            {t("Tap Share (the square with an arrow), then Add to Home Screen. Open the new Terramentor icon and connect it from there with the step below.")}
                         </Way>
                     )}
                     <Way icon={<QrCode className="w-5 h-5" aria-hidden="true" />} title={t("At the computer")}>

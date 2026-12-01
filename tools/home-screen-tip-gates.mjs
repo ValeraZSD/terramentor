@@ -128,8 +128,8 @@ async function mount(el) {
     return { host, unmount: async () => { await act(async () => root.unmount()); host.remove(); } };
 }
 
-const TIP = 'press Share, then Add to Home Screen.';
-const STEP = 'Home Screen first';
+const TIP = 'tap Share (the square with an arrow), then Add to Home Screen.';
+const STEP = 'First, add it to the Home Screen';
 
 window.__setState?.({});
 globalThis.__setState({ authSetupRequired: true, authLaunchRequired: false, authTailscale: null, recheckAuth: async () => { }, addToast: () => { } });

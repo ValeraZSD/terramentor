@@ -28,7 +28,7 @@ export default function HomeScreenTip() {
         <Strip onClose={close} closeLabel={t("Dismiss")}>
             <Share className="w-5 h-5 text-accent-fg shrink-0 self-start" aria-hidden="true" />
             <p className="min-w-0 flex-1 basis-56">
-                {t("To open Terramentor like an app, press Share, then Add to Home Screen. If the icon asks you to connect, show a new code on the computer.")}
+                {t("To open Terramentor like an app, tap Share (the square with an arrow), then Add to Home Screen.")}
             </p>
         </Strip>
     );
