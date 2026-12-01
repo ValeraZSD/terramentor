@@ -24,12 +24,21 @@
 //      signal sent from Node is TerminateProcess, the runner killed outright.
 //      It exits non-zero and nothing it started is left.
 //   4. Bad settings (--jobs 0, GATES_JOBS=abc, an unknown flag) are refused.
+//   5. scratch/: each suite gets a temp folder of its own, gone when the suite
+//      ends (passed, failed, crashed, stopped at its limit) while the run goes
+//      on, and the run's own folder gone at its end. The fixtures put links to
+//      a sentinel folder outside the run in theirs, and the sentinel survives.
+//      tools/lib/scratchTree.mjs refuses a path outside its root, or reached
+//      through a link. Every run above leaves its temp folder empty too (the
+//      run stopped on Linux and macOS as well; on Windows it was killed
+//      outright, and nothing can remove anything after that).
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { constants as osConstants, getPriority, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { removeInside, removeRoot } from './lib/scratchTree.mjs';
 
 const toolsDir = fileURLToPath(new URL('.', import.meta.url));
 const runner = join(toolsDir, 'run-gates.mjs');
@@ -37,7 +46,14 @@ const fixtures = join(toolsDir, 'fixtures', 'run-gates');
 const WINDOWS = process.platform === 'win32';
 // Long enough for a cold Node start on a loaded CI runner: this gate runs inside a full pool.
 const TIMEOUT_MS = 6000;
-const scratchRoot = mkdtempSync(join(tmpdir(), 'gate-runner-gates-'));
+const scratchRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'gate-runner-gates-')));
+// The fixtures link to this folder from their temp folders; no removal may reach it.
+const sentinel = join(scratchRoot, 'sentinel');
+mkdirSync(sentinel);
+writeFileSync(join(sentinel, 'keep.txt'), 'keep');
+const sentinelIntact = () => {
+    try { return readdirSync(sentinel).join() === 'keep.txt' && readFileSync(join(sentinel, 'keep.txt'), 'utf8') === 'keep'; } catch { return false; }
+};
 
 let pass = 0, fail = 0;
 const details = [];
@@ -46,6 +62,8 @@ const check = (label, cond, extra = '') => {
     else { fail++; console.log(`  FAIL  ${label}`); if (extra) details.push(`--- ${label}\n${extra}`); }
 };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+/** Whether a path exists as itself, a link with a missing target included. */
+const lexists = (p) => { try { lstatSync(p); return true; } catch { return false; } };
 
 function alive(pid) {
     try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
@@ -73,10 +91,15 @@ async function survivors(scratch, ms = 8000) {
     return left;
 }
 
-/** Run the runner over one fixture folder. `env` values of undefined are removed. */
+/**
+ * Run the runner over one fixture folder, with a system temp folder of its own
+ * (`temp`) that it must leave empty. `env` values of undefined are removed.
+ */
 function runRunner(dir, args, { env: extra = {}, whileRunning } = {}) {
     const scratch = mkdtempSync(join(scratchRoot, `${dir}-`));
-    const env = { ...process.env, RUN_GATES_FIXTURE_DIR: scratch, ...extra };
+    const temp = mkdtempSync(join(scratchRoot, `${dir}-temp-`));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !['TMP', 'TEMP', 'TMPDIR'].includes(k.toUpperCase())));
+    Object.assign(env, { TMP: temp, TEMP: temp, TMPDIR: temp, RUN_GATES_FIXTURE_DIR: scratch, RUN_GATES_SENTINEL: sentinel, ...extra });
     for (const [k, v] of Object.entries(extra)) if (v === undefined) delete env[k];
     return new Promise((done) => {
         const t0 = Date.now();
@@ -87,9 +110,12 @@ function runRunner(dir, args, { env: extra = {}, whileRunning } = {}) {
         // This gate must not hang either, whatever the runner does.
         const guard = setTimeout(() => killTree(child.pid), 90_000);
         whileRunning?.(child, scratch);
-        child.on('close', (code, signal) => { clearTimeout(guard); done({ code, signal, out, ms: Date.now() - t0, scratch }); });
+        child.on('close', (code, signal) => { clearTimeout(guard); done({ code, signal, out, ms: Date.now() - t0, scratch, temp }); });
     });
 }
+
+/** What a run left in its system temp folder. */
+const tempLeft = (run) => { try { return readdirSync(run.temp); } catch { return ['(unreadable)']; } };
 
 /** The runner's per-suite lines: verdict, file name, time, count. */
 const rowsOf = (out) => [...out.matchAll(/^(PASS|FAIL) {2}(\S+) +(\d+)ms {2}(\S+)\r?$/gm)]
@@ -163,6 +189,7 @@ async function basicRun(jobs) {
     const left = await survivors(run.scratch);
     check(`${how}: nothing a fixture started is still running`, left.length === 0, JSON.stringify(left));
     check(`${how}: every fixture that starts a process noted it`, notedPids(run.scratch).length === 6, JSON.stringify(notedPids(run.scratch)));
+    check(`${how}: the run left nothing in the temp folder`, tempLeft(run).length === 0, tempLeft(run).join(' '));
     return { run, rows };
 }
 
@@ -240,6 +267,14 @@ async function stopRun(signal) {
     }
     const left = await survivors(run.scratch);
     check(`${how}: no fixture and no process a fixture started is left`, left.length === 0 && notedPids(run.scratch).length === 4, JSON.stringify(left));
+    check(`${how}: the links in the fixtures' temp folders did not lead a removal outside them`, sentinelIntact());
+    if (WINDOWS || signal === 'SIGKILL') {
+        // A runner killed outright removes nothing; this gate removes what it left, by the same rules.
+        console.log(`  note  ${how}: the temp folder is not checked, a runner killed outright cannot remove it`);
+        for (const name of tempLeft(run)) removeInside(run.temp, join(run.temp, name));
+    } else {
+        check(`${how}: the run left nothing in the temp folder`, tempLeft(run).length === 0, tempLeft(run).join(' '));
+    }
 }
 
 await stopRun('SIGINT');
@@ -258,11 +293,65 @@ for (const [label, args, env] of [
     check(`${label} is refused with exit 2 before anything runs`, r.status === 2 && !/^(PASS|FAIL)/m.test(r.stdout), `${r.status}\n${r.stdout}${r.stderr}`);
 }
 
+// =============================================================================================
+console.log('\n5. scratch/: each suite\'s temp folder, and the links in it');
+
+{
+    const run = await runRunner('scratch', ['--jobs', '1', '--timeout-ms', String(TIMEOUT_MS)]);
+    const rows = rowsOf(run.out);
+    const ENDS = { 'a-pass': ['PASS', 'passed'], 'b-fail': ['FAIL', 'failed'], 'c-crash': ['FAIL', 'crashed'], 'd-hang': ['FAIL', 'was stopped at its limit'] };
+    check('the scratch fixtures end as they are made to', run.code === 1
+        && JSON.stringify(rows.map((r) => `${r.name} ${r.verdict}`)) === JSON.stringify([...Object.keys(ENDS).map((n) => `${n}-gates.mjs ${ENDS[n][0]}`), 'e-after-gates.mjs PASS']), run.out);
+    const temps = [...Object.keys(ENDS), 'e-after'].map((n) => {
+        try { return readFileSync(join(run.scratch, `${n}.tmp`), 'utf8'); } catch { return null; }
+    });
+    const runTemp = temps[0] && dirname(temps[0]);
+    check('each suite got a temp folder of its own, all in one folder for the run inside the system temp folder',
+        temps.every(Boolean) && new Set(temps).size === temps.length && temps.every((t) => dirname(t) === runTemp)
+            && dirname(runTemp) === run.temp && basename(runTemp).startsWith('run-gates-'), JSON.stringify(temps));
+    let after = {};
+    try { after = JSON.parse(readFileSync(join(run.scratch, 'e-after.json'), 'utf8')); } catch { /* checked below */ }
+    for (const [name, [, how]] of Object.entries(ENDS)) {
+        check(`a suite that ${how} has its temp folder removed when it ends, while the run goes on`, after[name] === false, JSON.stringify(after));
+    }
+    check('the run\'s temp folder is gone when the run ends', runTemp && !existsSync(runTemp) && tempLeft(run).length === 0, tempLeft(run).join(' '));
+    check('the junctions and links in the suites\' temp folders were removed as links: the folder they point at is intact', sentinelIntact(),
+        existsSync(sentinel) ? readdirSync(sentinel).join(' ') : 'sentinel folder gone');
+}
+
+{
+    // The remover itself, on a root of its own with a folder outside it.
+    const root = realpathSync.native(mkdtempSync(join(scratchRoot, 'remover-')));
+    const outside = mkdtempSync(join(scratchRoot, 'outside-'));
+    writeFileSync(join(outside, 'keep.txt'), 'keep');
+    symlinkSync(outside, join(root, 'link'), 'junction');
+    mkdirSync(join(root, 'inner'));
+    const refused = (target) => { try { removeInside(root, target); return false; } catch (err) { return /refused/.test(err.message); } };
+    check('a path outside the root is refused', refused(outside) && existsSync(join(outside, 'keep.txt')));
+    check('the root itself is refused', refused(root) && existsSync(join(root, 'inner')));
+    check('a path that climbs out of the root by ".." is refused', refused(join(root, 'inner', '..', '..', basename(outside))) && existsSync(join(outside, 'keep.txt')));
+    check('a path reached through a link in the root is refused', refused(join(root, 'link', 'keep.txt')) && existsSync(join(outside, 'keep.txt')));
+    const left = removeInside(root, join(root, 'link'));
+    check('a link is removed as a link: gone, and what it pointed at intact',
+        left.length === 0 && !existsSync(join(root, 'link')) && readFileSync(join(outside, 'keep.txt'), 'utf8') === 'keep', left.join(' '));
+    // A link whose target is gone has no real path: only reading it with lstat tells it is a link.
+    const doomed = mkdtempSync(join(scratchRoot, 'doomed-'));
+    symlinkSync(doomed, join(root, 'dangling'), 'junction');
+    rmdirSync(doomed);
+    const leftDangling = removeInside(root, join(root, 'dangling'));
+    check('a link whose target is gone is removed as a link', leftDangling.length === 0 && !lexists(join(root, 'dangling')), leftDangling.join(' '));
+    symlinkSync(outside, join(root, 'as-root'), 'junction');
+    let rootRefused = false;
+    try { removeRoot(join(root, 'as-root')); } catch (err) { rootRefused = /refused/.test(err.message); }
+    check('a link given as the root to empty is refused', rootRefused && existsSync(join(outside, 'keep.txt')));
+}
+
 // Whatever a failed check left behind goes too.
 for (const dir of readdirSync(scratchRoot)) {
     for (const p of notedPids(join(scratchRoot, dir))) if (alive(p.pid)) killTree(p.pid);
 }
-try { rmSync(scratchRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+// By the same rules as the runner: a failed check may have left links to the sentinel here.
+try { removeRoot(scratchRoot); } catch { /* best effort */ }
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (details.length) console.log(`\n${details.join('\n\n')}`);
