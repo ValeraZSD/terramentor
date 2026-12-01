@@ -528,7 +528,7 @@ export async function extractText(buffer, filename) {
         }
         const utf16 = decodeUtf16Bom(buffer);
         if (utf16 === null ? looksBinary(buffer) : garbledUtf16(utf16)) {
-            throw new KeyedError('The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file, or for a video, paste its YouTube link.');
+            throw new KeyedError('The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.');
         }
         kind = 'text';
         text = utf16 ?? buffer.toString('utf8');

@@ -63,10 +63,12 @@ export const usableSource = (f: SourceFile) => f.status === 'done' && !!f.doc?.o
  *  includes a file with no text: the course keeps that one in its Vault. */
 export function whyRefused(f: SourceFile, t: TFunction): string | null {
     if (f.fail) return t(READ_REASON[f.fail.reason] ?? READ_REASON_OTHER, { size: Math.round(LINK_MAX_BYTES / 1024 / 1024) });
-    if (f.error) return f.error;
-    if (f.doc && !f.doc.ok) return serverText(f.doc) ?? t("It could not be read.");
-    return null;
+    const why = f.error ?? (f.doc && !f.doc.ok ? serverText(f.doc) ?? t("It could not be read.") : null);
+    // A video file is never read here, whatever stopped it; its link is.
+    // Said here, not by the server: the Vault and the chat take no links.
+    return why && VIDEO_FILE.test(f.name) ? `${why} ${t("For a video, paste its YouTube link.")}` : why;
 }
+const VIDEO_FILE = /\.(mp4|m4v|mov|webm|mkv|avi|wmv)$/i;
 
 /** A row's name as it is drawn: a link the reader could name, by its title. */
 export const rowName = (f: SourceFile) => f.fail?.title || f.name;
@@ -75,7 +77,7 @@ export const rowName = (f: SourceFile) => f.fail?.title || f.name;
 export const refusedRows = (files: SourceFile[], t: TFunction) =>
     files.flatMap(f => {
         const reason = whyRefused(f, t);
-        return reason == null ? [] : [{ key: f.key, name: rowName(f), reason, link: f.url != null }];
+        return reason == null ? [] : [{ key: f.key, name: rowName(f), reason }];
     });
 
 /** The site of a link, for "Reading youtube.com"; the text itself when it is not one. */
@@ -205,6 +207,8 @@ export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes, dr
     // A failed link whose "Choose a file" opened the picker: the files picked
     // take its place in the list.
     const replacing = useRef<string | null>(null);
+    // The group each row was last drawn in, by its key (refused or not).
+    const groupOf = useRef(new Map<string, boolean>());
     // The latest list, read when a pick is accepted rather than when it began.
     const filesNow = useRef(files);
     filesNow.current = files;
@@ -268,9 +272,18 @@ export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes, dr
     // goes straight to the files.
     const canFolder = !touch;
     const addFiles = () => (canFolder ? setMenuOpen(o => !o) : chooseFiles());
-    // Each group keeps the order the rows were added in.
-    const refused = files.filter(f => whyRefused(f, t) != null);
-    const rest = files.filter(f => whyRefused(f, t) == null);
+    // Each group keeps the order the rows were added in. A refused row read
+    // again ("Try again", a pasted transcript) stays in its group until the
+    // read ends: moved mid-read, it would mount anew and drop the focus.
+    const group = groupOf.current;
+    const isRefused = new Map(files.map(f => {
+        const now = whyRefused(f, t) != null;
+        const was = f.status === 'reading' ? group.get(f.key) : undefined;
+        group.set(f.key, was ?? now);
+        return [f.key, was ?? now] as const;
+    }));
+    const refused = files.filter(f => isRefused.get(f.key));
+    const rest = files.filter(f => !isRefused.get(f.key));
     const row = (f: SourceFile) => <SourceRow
         key={f.key}
         file={f}
@@ -518,7 +531,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
                 <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
                         <span className={cx('min-w-0 truncate text-sm font-medium', leftOut ? 'text-slate-500 dark:text-slate-400' : 'text-slate-800 dark:text-slate-100')} title={file.url || undefined}><OwnLine>{name}</OwnLine></span>
-                        {failed && <span className="shrink-0 text-sm text-slate-500 dark:text-slate-400">{humanSize(file.size, fmt)}</span>}
+                        {failed && <span className="shrink-0 text-sm text-slate-600 dark:text-slate-400">{humanSize(file.size, fmt)}</span>}
                     </div>
                     {line && <p className={cx('text-sm', tone)} title={title}>{line}</p>}
                     {kept && <p className="text-sm text-slate-500 dark:text-slate-400">{kept}</p>}

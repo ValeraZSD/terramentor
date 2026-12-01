@@ -22,8 +22,10 @@
  *     those reasons on that row: one text in both places;
  *   - the real CreationRunView with a run that carries the list: a "Not added"
  *     box, open, inside the scrolling body (not the fixed head), in both
- *     views; opened, each name and reason, and where a fixed file can go; a
- *     list of links alone has no Vault line; no list, or an empty one, no box;
+ *     views; each name and reason, that the rest went in (not said when
+ *     nothing did), and where files can go later; no list, or an empty one, no box;
+ *   - a refused row read again stays where it is until the read ends;
+ *   - only a refused video FILE is told to paste its YouTube link;
  *   - Create passes the list (the one line in NewProjectModal that wires it).
  *
  * Mounts the real components in jsdom; the store, `../api` and i18n are stubbed.
@@ -130,7 +132,7 @@ const ROWS = [
     // Kept by the course, in its Vault, though nothing is built from it.
     { row: { key: 'c', name: 'scan.pdf', size: 10, status: 'done', doc: { ...OK_DOC, id: '2', noText: true } }, listed: null },
     { row: { key: 'd', name: 'lecture-video.mp4', size: 30e6, status: 'done', error: 'Over the 25 MB limit for one file.' },
-        listed: ['lecture-video.mp4', 'Over the 25 MB limit for one file.'] },
+        listed: ['lecture-video.mp4', 'Over the 25 MB limit for one file. For a video, paste its YouTube link.'] },
     { row: { key: 'e', name: 'old.pdf', size: 10, status: 'done', doc: { ok: false, name: 'old.pdf', error: 'This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.' } },
         listed: ['old.pdf', 'This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.'] },
     { row: { key: 'f', name: 'odd.bin', size: 10, status: 'done', doc: { ok: false, name: 'odd.bin' } },
@@ -156,8 +158,9 @@ for (const w of want) {
     check(`${w.row.key}: named "${name}"${reason ? `, because "${reason.slice(0, 36)}…"` : ''}`,
         g?.name === name && (reason == null || g?.reason === reason), JSON.stringify(g));
 }
-check('the links are marked links and the files files',
-    got.every(g => g.link === ROWS.find(r => r.row.key === g.key).row.url != null));
+// Only a video FILE gets the YouTube line: the old PDF and the binary file not.
+check('the YouTube line is on the video file alone',
+    got.filter(g => g.reason?.includes('YouTube')).map(g => g.key).join() === 'd', got.filter(g => g.reason?.includes('YouTube')).map(g => g.key).join());
 
 // The dialog's own rows draw the same reasons: one text, said twice.
 globalThis.__setState({ addToast() { } });
@@ -193,6 +196,34 @@ for (const li of rowsOf(groups[0])) {
 }
 check('no row in the rest is drawn as a problem', rowsOf(groups[1]).every(li => !/\bbg-red-/.test(li.className) && !red(li.querySelector('svg'))));
 await list.unmount();
+
+// "Try again" reads a refused link again: it stays in its group, the same
+// element, until the read ends. Moved mid-read, it mounted anew and the
+// focus fell out of the window.
+{
+    const props = { onAdd: noop, onRemove: noop, onLinks: noop, fixes: { onRetry: noop, onTranscript: noop, onUseTitle: noop } };
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const draw = (files) => React.act(async () => { root.render(h(SourceFiles, { ...props, files })); });
+    const base = ROWS.map(r => r.row);
+    const at = (key, name = ROWS.find(r => r.row.key === key)?.row.name) => [...host.querySelectorAll('section')].findIndex(s => s.textContent.includes(name));
+    await draw(base);
+    const before = [...host.querySelectorAll('li')].find(li => li.textContent.includes('example.net'));
+    // Read again: the reason is cleared while it reads, as queueRead does.
+    await draw(base.map(f => f.key === 'i' ? { ...f, fail: undefined, status: 'reading' } : f));
+    const during = [...host.querySelectorAll('li')].find(li => li.textContent.includes('example.net'));
+    check('a refused row read again stays in the refused group while it reads', at('i') === 0, at('i'));
+    check('…as the same element (nothing remounts, so the focus stays)', !!before && before === during);
+    // The read ends well: now it moves to the rest.
+    await draw(base.map(f => f.key === 'i' ? { ...f, fail: undefined, status: 'done', doc: { ...OK_DOC, id: '9', noText: false } } : f));
+    check('once read, it moves to the rest', at('i') === 1, at('i'));
+    // A row first read never sat in the refused group.
+    await draw([...base, { key: 'z', name: 'fresh.pdf', size: 10, status: 'reading' }]);
+    check('a new row, still reading, is in the rest', at('z', 'fresh.pdf') === 1, at('z', 'fresh.pdf'));
+    await React.act(async () => root.unmount());
+    host.remove();
+}
 // Nothing refused: one plain list, no headings.
 const clean = await mount(h(SourceFiles, { files: ROWS.filter(r => !r.listed).map(r => r.row), onAdd: noop, onRemove: noop, onLinks: noop, fixes: { onRetry: noop, onTranscript: noop, onUseTitle: noop } }));
 check('nothing refused: no group heading', clean.host.querySelectorAll('h3').length === 0 && clean.host.querySelectorAll('li').length === ROWS.length - got.length);
@@ -236,8 +267,8 @@ if (details) {
         const reasonEl = li && [...li.querySelectorAll('span')].find(s => s.textContent === g.reason);
         check(`${g.name}: named, a red mark, the reason in red`, !!li && red(li.querySelector('svg')) && red(reasonEl), li?.innerHTML.slice(0, 120));
     }
-    check('it says where a fixed file can go', text.includes("Once a file is fixed, it can be added in the course's Vault."));
-    check(`it says what the course is made from ("the other ${ADDED}")`, text.includes(`The course is made from the other ${ADDED}.`));
+    check('it says the rest went in, then where files can go later',
+        text.includes("Everything else is added to the course. Files can be added later in the course's Vault."));
     check('no box of its own scrolls inside the body', ![...details.querySelectorAll('*')].some(el => /overflow-(y-)?(auto|scroll)/.test(el.getAttribute('class') ?? '')));
 }
 // The other view: the Activity log.
@@ -246,9 +277,11 @@ if (logTab) await React.act(async () => { logTab.dispatchEvent(new window.MouseE
 check('on the Activity log too', !!logTab && !!box() && !!body()?.contains(box()));
 await view.unmount();
 
-runWith(got.filter(g => g.link));
+runWith(got);
 view = await mountRun();
-check("links alone, nothing else: the box, \"N of N\", with no Vault line", box()?.querySelector("h3")?.textContent.trim() === `Not added to the course: ${got.filter(g => g.link).length} of ${got.filter(g => g.link).length}` && !box().textContent.includes("Vault") && !box().textContent.includes("made from the other"), box()?.textContent.slice(0, 80));
+check(`all of it refused: "${got.length} of ${got.length}", no "Everything else", the Vault line kept`,
+    box()?.querySelector('h3')?.textContent.trim() === `Not added to the course: ${got.length} of ${got.length}`
+    && !box().textContent.includes('Everything else') && box().textContent.includes("Files can be added later in the course's Vault."), box()?.textContent.slice(0, 80));
 await view.unmount();
 
 for (const [label, items] of [['nothing left out', []], ['no list kept (a run picked up after a reload)', undefined]]) {

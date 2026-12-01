@@ -60,7 +60,7 @@ export interface CreationInput {
     notAdded?: NotAdded[];
 }
 
-export interface NotAdded { key: string; name: string; reason: string; link: boolean }
+export interface NotAdded { key: string; name: string; reason: string }
 
 export interface CreationRun {
     key: string;

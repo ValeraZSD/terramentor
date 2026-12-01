@@ -368,7 +368,7 @@ const readBe = await extractText(utf16be, 'notes.log').then(r => r.text, e => `e
 ok('a UTF-16LE text file is read, not refused as binary', readLe === 'Hoofdstuk één\r\nSecond line', JSON.stringify(readLe));
 ok('a UTF-16BE text file is read too', readBe === 'Hoofdstuk één\r\nSecond line', JSON.stringify(readBe));
 ok('NUL bytes with no byte-order mark are still refused as binary',
-    await extractText(Buffer.alloc(64), 'blob.dat').then(() => false, e => /looks binary/.test(e.message)));
+    await extractText(Buffer.alloc(64), 'blob.dat').then(() => false, e => /has none it can read/.test(e.message)));
 
 // A PowerPoint's notes belong to the slide whose .rels names them, and the
 // slides run in the deck's own order — not in the order the parts were made.
@@ -452,7 +452,7 @@ ok('NUL bytes with no byte-order mark are still refused as binary',
 // A byte-order mark is two bytes of evidence: a binary that starts with one is not text.
 const bomBinary = Buffer.concat([Buffer.from([0xFF, 0xFE, 0x00, 0xD8, 0x41, 0x00, 0x42, 0x00]), Buffer.from('a longer line of ordinary letters after it', 'utf16le')]);
 ok('a file that starts with a UTF-16 mark but decodes to a lone surrogate is refused as binary',
-    await extractText(bomBinary, 'blob.dat').then(() => false, e => /looks binary/.test(e.message)));
+    await extractText(bomBinary, 'blob.dat').then(() => false, e => /has none it can read/.test(e.message)));
 ok('an emoji (a surrogate PAIR) in UTF-16 text is kept',
     await extractText(Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from('Done \u{1F600} ok', 'utf16le')]), 'smile.txt').then(r => r.text, e => e.message) === 'Done \u{1F600} ok');
 

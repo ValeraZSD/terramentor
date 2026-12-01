@@ -81,13 +81,13 @@ function NotAddedList({ items, added }: { items: NotAdded[] | undefined; added: 
             </ul>
             {/* What happens now, before what to do later: a stranger read the red
                 box as "something broke" until it said the rest went in. */}
-            {(added > 0 || items.some(item => !item.link)) && (
-                <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">
-                    {[added > 0 ? t("The course is made from the other {{n}}.", { n: fmt(added) }) : '',
-                        items.some(item => !item.link) ? t("Once a file is fixed, it can be added in the course's Vault.") : '']
-                        .filter(Boolean).join(' ')}
-                </p>
-            )}
+            {/* No count of what went in: a file with no text goes in (kept in
+                the Vault) though nothing is built from it. The Vault takes
+                files, so a page saved as a file goes there too. */}
+            <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">
+                {[added > 0 ? t("Everything else is added to the course.") : '',
+                    t("Files can be added later in the course's Vault.")].filter(Boolean).join(' ')}
+            </p>
         </section>
     );
 }
