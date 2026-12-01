@@ -274,8 +274,11 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             {(label || heading) && (
                 <div className="mb-3 flex items-start gap-2">
                     <div className="min-w-0 flex-1">
+                        {/* Body-adjacent size, not small print: at text-2xs a
+                            learner read "Part 1 of 2" past and took the end of
+                            part 1 for the end of the lesson. */}
                         {label && (
-                            <p className="text-2xs font-semibold text-accent-fg">{label}</p>
+                            <p className="text-sm font-semibold text-accent-fg">{label}</p>
                         )}
                         {heading && (
                             <Heading className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-white leading-snug">
@@ -341,8 +344,13 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
             ) : read ? (
                 <p className="mt-4 flex items-center gap-1.5 text-sm font-medium text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    {t("Read")}
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    {/* A part that is not the last says a part is still to
+                        come: the same bare "Read" under part 1 of 2 read as
+                        the whole lesson done. */}
+                    {card.partIndex < card.partCount
+                        ? t("Part {{n}} of {{total}} read. Part {{next}} is next.", { n: card.partIndex, total: card.partCount, next: card.partIndex + 1 })
+                        : t("Read")}
                 </p>
             ) : (
                 <div className="mt-5 flex justify-end">
