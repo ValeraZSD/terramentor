@@ -324,7 +324,9 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
         && /retryFirst \? <>\{setUpAI\}\{tryAgain\}<\/> : <>\{tryAgain\}\{setUpAI\}<\/>/.test(pageSrc));
     const storeSrc = readFileSync(fileURLToPath(new URL('../src/store.ts', import.meta.url)), 'utf8');
     check('the pull replaces the stand-in only when the page was showing "Writing the lesson"',
-        /placeCheckpoints\(state\.feedCards, fresh, state\.feedLessonWrite\?\.nodeId \?\? null,\s*lessonPending\(state\.feedCards, state\.feedLessonWrite\)\)/.test(storeSrc));
+        /pullSlots\(state\.feedCards, state\.feedLessonWrite, state\.feedLessonWrites, state\.feedReplacedKeys\);\s*const placed = placeCheckpoints\(state\.feedCards, fresh, slots, replace\)/.test(storeSrc)
+        && /if \(write\) return \{ slots: \[write\.nodeId\], replace: lessonPending\(cards, write\) \? \[write\.nodeId\] : \[\] \};/
+            .test(readFileSync(fileURLToPath(new URL('../src/utils/feedPlacement.ts', import.meta.url)), 'utf8')));
     const retrySrc = storeSrc.slice(storeSrc.indexOf('retryLessonWrite: async'), storeSrc.indexOf('repairFeedVisual:', storeSrc.indexOf('retryLessonWrite: async')));
     check('Try again shows "Writing the lesson" from the answer, on the same topic only',
         /lessonRetrySeq\+\+;[\s\S]{0,80}api\.retryLessonWrite\(write\.nodeId\)/.test(retrySrc)
@@ -338,7 +340,7 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     const loadSrc = storeSrc.slice(storeSrc.indexOf('loadFeed: async'), storeSrc.indexOf('extendFeed: async'));
     check('a load for another topic clears the lesson state at once; a reload of the same one drops a stale failure',
         /const sameScope = scopeKey\(get\(\)\.feedScope\) === scopeKey\(scope\);/.test(loadSrc)
-        && /: \{ feedLoading: true, feedScope: scope, feedLessonWrite: null, feedReplacedKeys: \[\] \}\);/.test(loadSrc)
+        && /: \{ feedLoading: true, feedScope: scope, feedLessonWrite: null, feedLessonWrites: \{\}, feedReplacedKeys: \[\] \}\);/.test(loadSrc)
         && /feedLessonWrite: sameScope\s*\?\s*pulledLessonWrite\(res\.lessonWrite, get\(\)\.feedLessonWrite, retrySeq !== lessonRetrySeq\)\s*:\s*res\.lessonWrite \?\? null/.test(loadSrc));
     // The store's two pulls are the ones the replay below stands in for.
     check('both pulls send the replaced stand-in as held, and the merge records it',
