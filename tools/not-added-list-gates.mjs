@@ -136,7 +136,7 @@ const ROWS = [
     { row: { key: 'f', name: 'odd.bin', size: 10, status: 'done', doc: { ok: false, name: 'odd.bin' } },
         listed: ['odd.bin', 'It could not be read.'] },
     { row: { key: 'g', name: 'example.com', size: 0, status: 'done', url: 'https://example.com/page', fail: { reason: 'blocked', fix: 'file' } },
-        listed: ['example.com', 'The site did not let the app read this page. Save the page as a file and choose it here.'] },
+        listed: ['example.com', 'The site did not let the app read this page. Save the page as a file and add that instead.'] },
     { row: { key: 'h', name: 'example.org', size: 0, status: 'done', url: 'https://example.org/big.pdf', fail: { reason: 'too_large' } },
         listed: ['example.org', 'This file is bigger than the 25 MB the app reads.'] },
     { row: { key: 'i', name: 'example.net', size: 0, status: 'done', url: 'https://example.net/x', fail: { reason: 'something_new' } },
