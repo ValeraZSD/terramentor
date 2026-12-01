@@ -1105,14 +1105,19 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
  * more call that sees both side by side, unlabelled (`feed_drill_arbiter`),
  * and an item is removed only when that look rejects its key.
  *
- * A set with a QUESTION (`promptLabel`) is printed above every prompt, and a
- * right key under the wrong question still reads as a bad drill ("Which roof
- * ranks higher?" over "Roof form of the Hall of Supreme Harmony"). So both
- * passes may answer MISFIT, and an item both call so is returned in `misfit`
- * rather than judged on its key: which half is wrong, the question or the
- * item, is the caller's call (`vetLessonDrills`).
+ * `exact`: only the same answer agrees, so a cold answer that merely contains
+ * the key ("not expensive" for "expensive") goes to the second look too. A
+ * word's meaning needs it; a drill's numbers and names do not.
  *
- * Returns `{ gone: Map<index, reason>, misfit: Set<index>, unchecked: string | null }`:
+ * `fit`: the set's QUESTION (`promptLabel`) was written by the model and is
+ * printed above every prompt, and a right key under the wrong question still
+ * reads as a bad drill ("Which roof ranks higher?" over "Roof form of the Hall
+ * of Supreme Harmony"). So both passes may answer MISFIT, and an item both
+ * call so is returned in `misfit` rather than judged on its key: which half is
+ * wrong, the question or the item, is the caller's call (`vetLessonDrills`).
+ * A question the app wrote itself (a word list's) is not asked about.
+ *
+ * Returns `{ gone: Map<index, reason>, misfit: Set<index>, unchecked: string | null, judged: Set<index>, judgedEveryPass: Set<index>, failedPasses: number }`:
  * `unchecked` says why some items got no verdict from either pass, and an item
  * with no verdict is never in `gone` — a checker that could not answer is not
  * evidence against the item (verifyQuestion's rule).
@@ -1132,10 +1137,12 @@ export function isShortKey(key) {
     return s.length > 0 && s.length <= 32 && s.split(/\s+/).length <= 4;
 }
 
-export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
+export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit = false } = {}) {
     const items = set.items;
+    const askFit = fit && Boolean(set.promptLabel);
     const gone = new Map(drillDefects(items).map(d => [d.i, d.reason]));
     const judged = new Set();
+    const judgedIn = []; // per pass: the items that pass gave a verdict on
     const echoed = new Set();
     const contested = new Map(); // index → { theirs, free }: a cold answer that is not the key
     const misfitVotes = new Map(); // index → passes that called the prompt a MISFIT for the set's question
@@ -1147,7 +1154,7 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
         const free = pass > 0;
         let verdicts = null;
         try {
-            const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items));
+            const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items), { fit: askFit });
             const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
             const answers = parseObject(resp, 'answers')?.answers;
             if (Array.isArray(answers)) {
@@ -1164,17 +1171,20 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
             continue;
         }
         if (!verdicts || verdicts.size === 0) { failures.push('checker returned nothing usable'); continue; }
+        const passJudged = new Set();
+        judgedIn.push(passJudged);
         items.forEach((it, i) => {
             if (!verdicts.has(i)) return;
             const theirs = verdicts.get(i);
-            if (set.promptLabel && /^["'«\s]*misfit["'».!\s]*$/i.test(theirs)) { misfitVotes.set(i, (misfitVotes.get(i) || 0) + 1); return; }
-            const agrees = sameOption(theirs, it.answer) || sameAnswer(theirs, it.answer);
+            if (askFit && /^["'«\s]*misfit["'».!\s]*$/i.test(theirs)) { misfitVotes.set(i, (misfitVotes.get(i) || 0) + 1); return; }
+            const agrees = sameOption(theirs, it.answer) || (!exact && sameAnswer(theirs, it.answer));
             const echo = !agrees && (sameOption(theirs, it.prompt) || partners(it.answer).some(p => sameOption(p, theirs)));
             if (echo) { echoed.add(i); return; }
             // A free answer says nothing about a long key, nor about whether
             // the drill's own values are ambiguous: only the pool pass shows them.
             if (free && (!isShortKey(it.answer) || /^ambiguous$/i.test(theirs))) return;
             judged.add(i);
+            passJudged.add(i);
             if (gone.has(i) || agrees || contested.has(i)) return;
             if (/^ambiguous$/i.test(theirs)) gone.set(i, 'more than one value in the set answers it');
             else contested.set(i, { theirs, free });
@@ -1219,7 +1229,13 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
     const unchecked = failures.length ? failures[0]
         : arbiterFailed ? arbiterFailed
             : unjudged ? `${unjudged} of ${items.length} items got no verdict` : null;
-    return { gone, misfit, unchecked };
+    // `judged`: the items a pass gave a verdict on. A caller that must fail
+    // closed per item (a word list) keeps only items in `judgedEveryPass` and
+    // not gone: one pass's verdict alone is not the two-pass check, even when
+    // both passes ran and each answered a different part of the set.
+    const judgedEveryPass = new Set(judgedIn.length < ITEM_CHECK_PASSES ? []
+        : [...judged].filter(i => judgedIn.every(s => s.has(i))));
+    return { gone, misfit, unchecked, judged, judgedEveryPass, failedPasses: failures.length };
 }
 
 /**
@@ -1249,7 +1265,7 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal } = {}) {
         const parsed = parseDrillBody(drill.body);
         // The player cannot read it either and serves nothing: no key to check.
         if (!parsed || parsed.items.length < 2) continue;
-        let { gone, misfit, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal });
+        let { gone, misfit, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal, fit: true });
         let target = parsed;
         let source = drill;
         if (misfit.size > parsed.items.length / 2 && parsed.items.every((_, i) => misfit.has(i) || gone.has(i))) {

@@ -4858,7 +4858,9 @@ ${segment}`
     // subject alone. Shown a pool without Q, a model can pick R for "the letter
     // after P", while asked with no pool it names Q. A pool pulls toward its own
     // values.
-    feed_drill_check: (nodeTitle, drill, pool) => ({
+    // `fit`: the drill's question was model-written, so the checker may also
+    // say a prompt does not ask it (MISFIT; `checkItemKeys`).
+    feed_drill_check: (nodeTitle, drill, pool, { fit = false } = {}) => ({
         system: `You are a subject expert checking a practice drill before a learner plays it. Each numbered PROMPT has exactly one correct answer. You are NOT told which answer goes with which prompt — work every one out yourself, from the subject, as an expert would.
 CRITICAL: Output ONLY a JSON object:
 {"answers": [{"n": 1, "answer": "..."}, ...]}
@@ -4870,7 +4872,7 @@ ${pool ? `2. Decide the answer from the subject FIRST, then look at the POOL. If
 3. If the prompt has no single correct answer, write exactly AMBIGUOUS.
 4. Never repeat the prompt back as its own answer.`}
 5. Judge by the subject itself, not by what the drill's title or a lesson might have implied. Do not be agreeable: an answer is correct only if an expert would accept it as THE answer to that prompt.
-6. No explanations, no other keys.${drill.promptLabel ? `
+6. No explanations, no other keys.${fit && drill.promptLabel ? `
 7. The learner sees the drill's QUESTION printed above every prompt. If the question and the prompt, read together, ask for two different things (the question asks which roof ranks higher, the prompt asks for one building's roof form), write exactly MISFIT instead of an answer. An instruction such as "Translate" or "Give the reading" fits every prompt it can be applied to.` : ''}`,
         user: `Subject/topic: ${nodeTitle}
 Drill: ${drill.title || '(untitled)'}${drill.promptLabel ? `\nThe drill's question, printed above every prompt: ${drill.promptLabel}` : ''}${drill.answerLabel ? `\nAnswers are: ${drill.answerLabel}` : ''}

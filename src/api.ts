@@ -2463,6 +2463,19 @@ export const api = {
         timeout: 120000,
     }),
 
+    /** A deck from a pasted word list; a model's meanings and sentences follow as a task. */
+    createWordListDeck: (body: {
+        name: string; text: string; wordLanguage?: string | null; translateTo?: string; examples: boolean;
+    }) => request<import('./types').WordListDeckResult>('/decks/word-list', {
+        method: 'POST',
+        body: JSON.stringify(body),
+        timeout: 120000,
+    }),
+
+    /** Ask again for every meaning and sentence a word-list deck still waits for. */
+    continueWordList: (projectId: number) =>
+        request<{ taskId: string | null }>(`/projects/${projectId}/deck/word-list/continue`, { method: 'POST' }),
+
     // Card media. Descriptions serve the tutor and a screen reader from one
     // string; the sweep is a background chain, so progress is polled.
     getMediaDescriptionStatus: (projectId?: number) =>

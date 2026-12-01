@@ -216,7 +216,7 @@ process.env.AI_API_KEY = 'stub-key';
 const { default: db } = await import(B + 'database.js');
 if (!String(db.name).startsWith(scratch)) { console.error(`refusing to run: the database is ${db.name}, not the scratch library`); process.exit(2); }
 db.prepare(`INSERT INTO settings (key, value) VALUES ('ai_enabled', 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run();
-const { vetLessonVisuals, vetLessonDrills, ITEM_CHECK_PASSES, DRILL_CHECK_GENERATION } = await import(B + 'feedQuality.js');
+const { vetLessonVisuals, vetLessonDrills, checkItemKeys, ITEM_CHECK_PASSES, DRILL_CHECK_GENERATION } = await import(B + 'feedQuality.js');
 const { generateForNode, pendingLessonCheck, recheckStoredLessons } = await import(B + 'feedGen.js');
 const { finalizeFlashcards } = await import(B + 'studyMaterial.js');
 const { generatePaperExercise } = await import(B + 'paper.js');
@@ -359,6 +359,13 @@ section('3c. a drill whose question does not fit its items');
     scripted = [ROOFS, ROOFS];
     await vetLessonDrills(fence(ROOF_ITEMS, { title: 'Chinese roof hierarchy', prompt_label: undefined }), 'Imperial roofs');
     check('a drill with no question is not asked about one', seen.filter(s => s.system.includes('checking a practice drill')).every(a => !/MISFIT/.test(a.system)));
+    // A question the app wrote itself (a word list's) fits by construction.
+    seen.length = 0;
+    drillCalls = 0;
+    scripted = [ROOFS, ROOFS];
+    await checkItemKeys('Imperial roofs', { title: 'Words', promptLabel: 'What does this word mean in English?', items: ROOF_ITEMS });
+    scripted = null;
+    check('a set checked without `fit` is never asked about its question', seen.filter(s => s.system.includes('checking a practice drill')).every(a => !/MISFIT/.test(a.system)));
 
     // Every item misfits: the QUESTION is the wrong half. It comes off, the
     // items stay, and their keys are checked again without it.

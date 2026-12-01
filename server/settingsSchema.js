@@ -329,6 +329,9 @@ export const SETTING_FAMILIES = [
     { prefix: 'teach_topics_', writable: 'server', sensitivity: 'learning', perProject: true },
     // The course's recall target (server/decks.js `getRetention`), 0.70-0.97.
     { prefix: 'desired_retention_', writable: 'server', sensitivity: 'learning', perProject: true },
+    // A word-list deck's model work still to do (server/wordListDeck.js): the
+    // words waiting for a translation or an example sentence. Cleared when done.
+    { prefix: 'word_list_pending_', writable: 'server', sensitivity: 'learning', perProject: true },
     // Per kind of run: how long this computer's model took.
     { prefix: 'creation_avg_ms_', writable: 'server', sensitivity: 'internal' },
     { prefix: 'bulk_avg_ms_', writable: 'server', sensitivity: 'internal' },
@@ -385,6 +388,8 @@ export const SETTING_SCOPES = Object.freeze({
         'study_time_since',
         'openai_address_migration_done',
         'creation_avg_ms_', 'bulk_avg_ms_',
+        // Work THIS computer's model will do: a second copy must not do it too.
+        'word_list_pending_',
     ],
 });
 

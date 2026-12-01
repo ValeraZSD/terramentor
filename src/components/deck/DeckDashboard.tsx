@@ -130,7 +130,7 @@ export default function DeckDashboard() {
 
                 {/* The panel keeps its own counts, so Refresh has to reach it, and a
                     session ending in it has to refresh the header's "met so far". */}
-                <CardsPanel projectId={currentProjectId} showStages reloadKey={reloadKey} onSessionEnd={() => setReloadKey(k => k + 1)} />
+                <CardsPanel key={currentProjectId} projectId={currentProjectId} showStages reloadKey={reloadKey} onSessionEnd={() => setReloadKey(k => k + 1)} />
 
                 <ProjectStudyTimeSection projectId={currentProjectId} reloadKey={reloadKey} />
 

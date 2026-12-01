@@ -12,6 +12,7 @@ import { ICON_SETTING_KEYS } from '../iconArt.js';
 import { refreshDesktopIcon } from '../desktopIcon.js';
 import { currentAppIcon } from '../appIconSettings.js';
 import { scheduleSearchWords } from '../searchWords.js';
+import { scheduleWordListResume } from '../wordListDeck.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
@@ -23,7 +24,9 @@ const AI_MODEL_KEYS = ['ai_enabled', 'ai_provider', 'ai_model', 'ai_openai_model
 // Settings (wrapped)
 app.get('/api/settings', (req, res) => {
     try {
-        const settings = db.prepare('SELECT * FROM settings').all();
+        // A word list's work left (up to 5,000 words) is the server's own
+        // queue; no screen reads it, so it is not read or sent on every load.
+        const settings = db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'word_list_pending_*'").all();
         const result = {};
         // Never expose secrets through the generic settings dump — it is
         // readable by anything that can reach the app's origin, so it carries
@@ -85,7 +88,8 @@ app.put('/api/settings/:key', (req, res) => {
     if (req.params.key === 'activity_log_enabled') invalidateActivityLogSetting();
     // A model connected or changed: courses still without search words (or
     // that the last model gave up on) are asked now, not at the next start.
-    if (AI_MODEL_KEYS.includes(req.params.key)) scheduleSearchWords();
+    // Word lists that waited for a model get their meanings and sentences.
+    if (AI_MODEL_KEYS.includes(req.params.key)) { scheduleSearchWords(); scheduleWordListResume(); }
     // The three icon rows also own a FILE: on a packaged Windows install the
     // tray and every shortcut draw `<install>/Terramentor.ico`, so changing the
     // icon here has to rewrite it or the app looks like one thing in its tab and

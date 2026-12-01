@@ -659,8 +659,11 @@ function pump() {
  * `labelKey` + `labelParams`: when the label is the APP's sentence rather than
  * the learner's own words (a topic or document title), the i18next key the
  * dock renders it through. `label` stays English for logs and failure reports.
+ * `onQueuedCancel`: called when the task is cancelled before `run` started, so
+ * an owner that keeps state for the run sees a cancel either way (a running
+ * task sees it through `signal`).
  */
-function createTask({ kind, label, labelKey = null, labelParams = null, projectId = null, nodeId = null, projectName = null, projectColor = null, meta = null, dedupeKey = null, origin = null, run }) {
+function createTask({ kind, label, labelKey = null, labelParams = null, projectId = null, nodeId = null, projectName = null, projectColor = null, meta = null, dedupeKey = null, origin = null, run, onQueuedCancel = null }) {
     if (dedupeKey) {
         for (const t of tasksById.values()) {
             if (t.dedupeKey === dedupeKey && isActive(t)) {
@@ -695,6 +698,7 @@ function createTask({ kind, label, labelKey = null, labelParams = null, projectI
         run: AsyncResource.bind((ctx) => runScope(() => run(ctx))),
         external: false,
         cancelHook: null,
+        onQueuedCancel,
     };
     tasksById.set(task.id, task);
     task.kept = worthKeeping(task);
@@ -876,6 +880,7 @@ function cancelTask(id) {
     if (task.status === 'queued') {
         const qi = queue.indexOf(task.id);
         if (qi >= 0) queue.splice(qi, 1);
+        try { task.onQueuedCancel?.(); } catch (err) { console.warn('[Tasks] queued-cancel hook failed:', err?.message); }
         settle(task, 'cancelled', { cancelled: true });
         return { ok: true };
     }
