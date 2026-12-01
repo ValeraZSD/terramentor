@@ -24,6 +24,7 @@ import i18n from './i18n';
 import { openCreationRunForTask } from './components/creation/creationRuns';
 import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
+import { gotNoAnswer } from './utils/serverReach';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import { taskPlace, placeRoute } from './utils/taskPlace';
@@ -2140,6 +2141,9 @@ export const useStore = create<AppState>((set, get) => ({
                 delete feedDone[key];
                 return { feedDone };
             });
+            // No answer from the computer: the line under the header says why,
+            // once, rather than a toast for every card answered meanwhile.
+            if (await gotNoAnswer(e)) return false;
             get().addToast('error', i18n.t('Failed to save your progress'), messageOf(e));
             return false;
         }

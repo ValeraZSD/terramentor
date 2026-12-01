@@ -37,6 +37,7 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useTranslation } from 'react-i18next';
 import { ContentLang } from '../utils/contentLang';
 import OwnLine from './ui/OwnLine';
+import { ConnectionLine } from './ConnectionLine';
 
 const ASSISTANT_WIDTH_KEY = 'assistant.width';
 
@@ -625,7 +626,10 @@ export default function Layout({ children }: { children: ReactNode }) {
                 Above it, for as long as it is true, that the app can be
                 reached from other devices and has no password. Below it, once,
                 that macOS is running a temporary copy of the app, and, in an
-                iPhone's browser tab, how to put it on the Home Screen. */}
+                iPhone's browser tab, how to put it on the Home Screen. First of
+                all, while it lasts, that the computer cannot be reached: an
+                exam in focus mode included, since nothing saves then either. */}
+            <ConnectionLine />
             <ExposedBanner />
             {!examFocus && <UpdateNotice />}
             {!examFocus && <AppPlacementNotice />}
