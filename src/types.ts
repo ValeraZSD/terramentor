@@ -1723,6 +1723,8 @@ export interface FeedResponse {
     placements?: Record<number, PlacementHeadStart>;
     /** On a topic's own page: its first lesson is being written, or failed to be. */
     lessonWrite?: LessonWrite | null;
+    /** On the home and course streams: the same, by topic, for each topic whose Overview stands in for its lesson. */
+    lessonWrites?: Record<number, LessonWrite>;
 }
 
 /** The background writer on a topic's first lesson (`lessonWriteState`, server/feedGen.js). */

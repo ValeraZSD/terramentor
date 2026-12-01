@@ -48,14 +48,17 @@ app.get('/api/feed', (req, res) => {
         // next opens, so a list past the cap keeps its end.
         const courses = String(req.query.courses || '').split(',').filter(s => /^\d{1,9}$/.test(s))
             .map(Number).filter(n => n > 0).slice(-200);
-        const { items, exhausted, transfers, placements, lessonWrite, capacity } = composeFeed({
+        // On the home and course streams a topic standing in through its
+        // Overview is asked for and reported the same way (`lessonWrites`).
+        const { items, exhausted, transfers, placements, lessonWrite, lessonWrites, capacity } = composeFeed({
             limit, excludeKeys, gate, nodeId: scopedNode, projectId: scopedProject,
             lessonWrite: scopedNode ? feedGen.lessonWriteState(scopedNode) : null,
+            lessonWriteOf: scopedNode ? null : feedGen.streamLessonWriter(),
             courses,
         });
         const header = buildFeedHeader({ capacity });
         res.json({
-            date: header.date, header, items, exhausted, transfers, placements, lessonWrite,
+            date: header.date, header, items, exhausted, transfers, placements, lessonWrite, lessonWrites,
             nodeId: scopedNode, projectId: scopedProject,
         });
         // Top up the teaching buffer in the background (never blocks the
