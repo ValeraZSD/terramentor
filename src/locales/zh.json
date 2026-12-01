@@ -3870,6 +3870,7 @@
   "Understanding the request": "正在理解需求",
   "undo": "撤销",
   "Undo": "撤销",
+  "Undo removing “{{term}}”": "撤销删除“{{term}}”",
   "Undo report": "撤销报告",
   "Undo the last rating": "撤销上次评分",
   "Undo update": "撤销更新",

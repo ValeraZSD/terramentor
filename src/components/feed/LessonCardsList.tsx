@@ -29,10 +29,21 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
     const [cards, setCards] = useState<LessonCard[]>([]);
     const [words, setWords] = useState(false);
     const [removed, setRemoved] = useState<Set<number>>(() => new Set());
-    const [busy, setBusy] = useState<number | null>(null);
+    // Several rows may be in flight at once: one row's answer must not free another's button.
+    const [busy, setBusy] = useState<Set<number>>(() => new Set());
+    // The row whose button was just pressed (Remove, Undo): focus goes back to
+    // it, now reading Undo or Remove, since disabling it while busy dropped it.
+    const [focusRow, setFocusRow] = useState<number | null>(null);
+    const buttons = useRef(new Map<number, HTMLButtonElement>());
 
     const removedRef = useRef(removed);
     removedRef.current = removed;
+
+    useEffect(() => {
+        if (focusRow == null) return;
+        buttons.current.get(focusRow)?.focus();
+        setFocusRow(null);
+    }, [focusRow, removed]);
 
     useEffect(() => {
         let stale = false;
@@ -51,27 +62,40 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
     if (!cards.length) return null;
     const kept = cards.length - removed.size;
 
+    const working = (id: number, on: boolean) => setBusy(prev => {
+        const next = new Set(prev);
+        if (on) next.add(id); else next.delete(id);
+        return next;
+    });
     const remove = async (id: number) => {
-        setBusy(id);
+        working(id, true);
         try {
             await api.deleteFlashcard(id);
             setRemoved(prev => new Set(prev).add(id));
         } catch (e: any) {
-            addToast('error', t("Couldn't remove the card"), e?.message);
+            // Gone already (removed in another window): what was asked for is done.
+            if (e?.status === 404) setRemoved(prev => new Set(prev).add(id));
+            else addToast('error', t("Couldn't remove the card"), e?.message);
         } finally {
-            setBusy(null);
+            working(id, false);
+            // The button was disabled while busy, which drops focus: give it back.
+            setFocusRow(id);
         }
     };
     const undo = async (id: number) => {
-        setBusy(id);
+        working(id, true);
         try {
             await api.restoreDeleted('flashcards', id);
             setRemoved(prev => { const next = new Set(prev); next.delete(id); return next; });
         } catch (e: any) {
             addToast('error', t("Couldn't bring the card back"), e?.message);
         } finally {
-            setBusy(null);
+            working(id, false);
+            setFocusRow(id);
         }
+    };
+    const keep = (id: number) => (el: HTMLButtonElement | null) => {
+        if (el) buttons.current.set(id, el); else buttons.current.delete(id);
     };
 
     return (
@@ -92,12 +116,13 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
                                 <p>{c.back}</p>
                             </div>
                             {gone ? (
-                                <Button size="sm" variant="quiet" className="shrink-0" busy={busy === c.id}
-                                    icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => undo(c.id)}>
+                                <Button ref={keep(c.id)} size="sm" variant="quiet" className="shrink-0" busy={busy.has(c.id)}
+                                    icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => undo(c.id)}
+                                    aria-label={t("Undo removing “{{term}}”", { term: c.term || c.front })}>
                                     {t("Undo")}
                                 </Button>
                             ) : (
-                                <Button size="sm" className="shrink-0" busy={busy === c.id} onClick={() => remove(c.id)}
+                                <Button ref={keep(c.id)} size="sm" className="shrink-0" busy={busy.has(c.id)} onClick={() => remove(c.id)}
                                     aria-label={t("Remove “{{term}}”", { term: c.term || c.front })}>
                                     {t("Remove")}
                                 </Button>

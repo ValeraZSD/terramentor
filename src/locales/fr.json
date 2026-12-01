@@ -4352,6 +4352,7 @@
   "Understanding the request": "Analyse de la demande",
   "undo": "annuler",
   "Undo": "Annuler",
+  "Undo removing “{{term}}”": "Annuler la suppression de « {{term}} »",
   "Undo report": "Annuler le signalement",
   "Undo the last rating": "Annuler le dernier classement",
   "Undo update": "Annuler la mise à jour",

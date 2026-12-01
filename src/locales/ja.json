@@ -3870,6 +3870,7 @@
   "Understanding the request": "リクエストを分析しています",
   "undo": "元に戻す",
   "Undo": "元に戻す",
+  "Undo removing “{{term}}”": "「{{term}}」の削除を元に戻す",
   "Undo report": "報告を取り消す",
   "Undo the last rating": "最後の評価を元に戻す",
   "Undo update": "アップデートを取り消す",

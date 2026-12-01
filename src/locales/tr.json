@@ -4111,6 +4111,7 @@
   "Understanding the request": "İstek anlaşılıyor",
   "undo": "geri al",
   "Undo": "Geri al",
+  "Undo removing “{{term}}”": "“{{term}}” kaldırmayı geri al",
   "Undo report": "Raporu geri al",
   "Undo the last rating": "Son puanı geri al",
   "Undo update": "Güncellemeyi geri al",

@@ -4111,6 +4111,7 @@
   "Understanding the request": "Anfrage wird ausgewertet",
   "undo": "Rückgängig",
   "Undo": "Rückgängig",
+  "Undo removing “{{term}}”": "Entfernen von „{{term}}“ rückgängig machen",
   "Undo report": "Meldung zurücknehmen",
   "Undo the last rating": "Die letzte Bewertung rückgängig machen",
   "Undo update": "Update rückgängig machen",
