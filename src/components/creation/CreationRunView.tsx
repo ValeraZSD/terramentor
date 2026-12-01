@@ -35,7 +35,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useStore } from '../../store';
 import { Explain } from '../ui/Disclosure';
 import { cx } from '../ui/vocabulary';
-import { PROBLEM_BOX, PROBLEM_ICON, PROBLEM_TONE } from './problemStyle';
+import { PROBLEM_BOX, PROBLEM_TONE } from './problemStyle';
 import { RunStatus, RunSteps } from './CreationProgress';
 import { ACTIVE_ROW_ATTR, ActivityLog, LiveStructureTree, RUN_BODY_ATTR, stripMarkdown } from './CreationRunParts';
 import { openingLeaf } from './liveTree';
@@ -51,7 +51,7 @@ type View = 'outline' | 'log';
 /**
  * The files and links the New course window refused, each with the reason its
  * row gave. That window is gone once Create is pressed, and with it the only
- * place that named them. Drawn as a problem (red box, a mark per item, the
+ * place that named them. Drawn as a problem (red box, one mark on the heading, the
  * reason in red), never as grey text that reads like the files that went in,
  * and always open: folded, it was read past. The heading counts it against all
  * the material (`documents` went in), so three refused of twenty reads as such.
@@ -68,14 +68,14 @@ function NotAddedList({ items, added }: { items: NotAdded[] | undefined; added: 
                 <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                 {t("Not added to the course: {{n}} of {{total}}", { n: fmt(items.length), total: fmt(items.length + added) })}
             </h3>
-            <ul className="mt-2 space-y-2">
+            {/* One warning mark, on the heading: a mark beside every item said
+                the same thing again and again. The items line up under the
+                heading's words. */}
+            <ul className="mt-2 space-y-2 pl-6">
                 {items.map(item => (
-                    <li key={item.key} className="flex min-w-0 gap-2 text-sm">
-                        <AlertCircle className={cx(PROBLEM_ICON, 'mt-0.5')} aria-hidden="true" />
-                        <div className="min-w-0">
-                            <span className="block break-words font-medium text-slate-800 dark:text-slate-100">{item.name}</span>
-                            <span className={cx('block break-words', PROBLEM_TONE)}>{item.reason}</span>
-                        </div>
+                    <li key={item.key} className="min-w-0 text-sm">
+                        <span className="block break-words font-medium text-slate-800 dark:text-slate-100">{item.name}</span>
+                        <span className={cx('block break-words', PROBLEM_TONE)}>{item.reason}</span>
                     </li>
                 ))}
             </ul>
@@ -84,7 +84,7 @@ function NotAddedList({ items, added }: { items: NotAdded[] | undefined; added: 
             {/* No count of what went in: a file with no text goes in (kept in
                 the Vault) though nothing is built from it. The Vault takes
                 files, so a page saved as a file goes there too. */}
-            <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">
+            <p className="mt-3 pl-6 text-sm text-slate-700 dark:text-slate-200">
                 {[added > 0 ? t("Everything else is added to the course.") : '',
                     t("Files can be added later on the course's Vault tab.")].filter(Boolean).join(' ')}
             </p>

@@ -188,11 +188,15 @@ check(`its heading counts them against all the material ("Can't be added: ${got.
 check(`the rest has its own heading ("Will be added: ${ROWS.length - got.length}")`,
     groups[1]?.querySelector('h3')?.textContent.trim() === `Will be added: ${ROWS.length - got.length}`, groups[1]?.querySelector('h3')?.textContent);
 const red = (el) => /\btext-red-\d/.test(el?.getAttribute('class') ?? '');
+// The warning mark: lucide names it in the svg's class.
+const warnings = (el) => [...(el?.querySelectorAll('svg') ?? [])].filter(s => /circle-alert|alert-circle/.test(s.getAttribute('class') ?? '')).length;
+check('ONE warning mark for the group, on its red heading, none on the rows',
+    warnings(groups[0]?.querySelector('h3')) === 1 && red(groups[0]?.querySelector('h3')) && warnings(groups[0]) === 1, warnings(groups[0]));
 for (const li of rowsOf(groups[0])) {
     const g = got.find(x => x.key === nameOf(li));
     const reasonEl = [...li.querySelectorAll('p')].find(p => p.textContent === g?.reason);
-    check(`${g?.name}: a red mark, the reason in red, a tinted row`,
-        red(li.querySelector('svg')) && (!g?.reason || red(reasonEl)) && /\bbg-red-/.test(li.className), li.className);
+    check(`${g?.name}: a plain file or link mark, the reason in red, a tinted row`,
+        !!li.querySelector('svg') && !red(li.querySelector('svg')) && (!g?.reason || red(reasonEl)) && /\bbg-red-/.test(li.className), li.className);
 }
 check('no row in the rest is drawn as a problem', rowsOf(groups[1]).every(li => !/\bbg-red-/.test(li.className) && !red(li.querySelector('svg'))));
 await list.unmount();
@@ -265,8 +269,10 @@ if (details) {
     for (const g of got) {
         const li = items.find(x => x.textContent.includes(g.name) && x.textContent.includes(g.reason));
         const reasonEl = li && [...li.querySelectorAll('span')].find(s => s.textContent === g.reason);
-        check(`${g.name}: named, a red mark, the reason in red`, !!li && red(li.querySelector('svg')) && red(reasonEl), li?.innerHTML.slice(0, 120));
+        check(`${g.name}: named, the reason in red`, !!li && red(reasonEl), li?.innerHTML.slice(0, 120));
     }
+    check('ONE warning mark in the box, on its heading; no mark per item',
+        warnings(details) === 1 && warnings(details.querySelector('h3')) === 1 && items.every(li => !li.querySelector('svg')), warnings(details));
     check('it says the rest went in, then where files can go later',
         text.includes("Everything else is added to the course. Files can be added later on the course's Vault tab."));
     check('no box of its own scrolls inside the body', ![...details.querySelectorAll('*')].some(el => /overflow-(y-)?(auto|scroll)/.test(el.getAttribute('class') ?? '')));

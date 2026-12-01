@@ -30,7 +30,7 @@ import { READ_REASON, READ_REASON_OTHER } from '../shortCourses/readReasons';
 import type { ShortReadFail } from '../shortCourses/shortCourseTypes';
 import OwnLine from '../ui/OwnLine';
 import { KEEP_ORIGINAL_BYTES, LINK_MAX_BYTES } from '../../utils/uploadLimits';
-import { PROBLEM_BOX, PROBLEM_ICON, PROBLEM_TONE } from './problemStyle';
+import { PROBLEM_BOX, PROBLEM_TONE } from './problemStyle';
 
 /** One piece of material: a file or a link, being read, read, or refused. */
 export interface SourceFile {
@@ -432,7 +432,12 @@ export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes, dr
 }
 
 const quietIcon = 'h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400';
-const problemIcon = <AlertCircle className={PROBLEM_ICON} aria-hidden="true" />;
+// A refused row keeps the plain mark of what it is (a file, a link): the
+// group's heading carries the one warning mark, and the tinted row and red
+// reason say the rest. A warning mark on every row repeated it four times over.
+const refusedIcon = (isLink: boolean) => isLink
+    ? <Link2 className={quietIcon} aria-hidden="true" />
+    : <FileText className={quietIcon} aria-hidden="true" />;
 
 function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     file: SourceFile;
@@ -460,9 +465,9 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         // As it was pasted until the reader names it.
     } else if (file.fail) {
         // A link that could not be read: drawn as every row that is not added
-        // (red mark, red reason, a tinted row), and the way on beside it.
+        // (a tinted row, the reason in red), and the way on beside it.
         const fail = file.fail;
-        icon = problemIcon;
+        icon = refusedIcon(isLink);
         line = whyRefused(file, t);
         tone = PROBLEM_TONE;
         fix = fail.fix === 'file' ? <Button size="sm" variant="neutral" onClick={onChooseFile}>{t("Choose a file")}</Button>
@@ -472,7 +477,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
                         : null;
         // The group's heading says it is not added; the row needs no line for it.
     } else if (file.error || (doc && !doc.ok)) {
-        icon = problemIcon;
+        icon = refusedIcon(isLink);
         line = whyRefused(file, t);
         tone = PROBLEM_TONE;
     } else if (doc?.ok && doc.noText) {
