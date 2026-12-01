@@ -21,6 +21,7 @@ import { feedAnswerIsProof, feedBankQuestion, bankRefOfFeedKey } from './questio
 import { getGateConfig } from './settingsStore.js';
 import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
+import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
 
 /**
  * Learning-feed composition — the home page's algorithm.
@@ -1098,27 +1099,45 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // collection, the feed's own dial (`feed_new_per_project`) for cards written
     // here.
     const newBudgetFor = new Map();
-    for (const f of focus) {
-        if (newBudgetFor.has(f.projectId)) continue;
-        newBudgetFor.set(f.projectId, getNewPerDay(f.projectId));
-    }
-    const newRows = [];
-    if (focusIds.length) {
-        const candidates = db.prepare(`
+    const newBudget = (pid) => {
+        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, getNewPerDay(pid));
+        return newBudgetFor.get(pid);
+    };
+    const candidates = focusIds.length ? db.prepare(`
+        SELECT f.*, n.title AS node_title, n.project_id,
+               p.name AS project_name, p.color AS project_color
+        FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+        ${ACTIVE_PROJECT_JOIN}
+        WHERE f.next_review IS NULL AND f.node_id IN (${focusIds.map(() => '?').join(',')})
+        ORDER BY n.project_id ASC, f.id ASC
+    `).all(...focusIds) : [];
+    // After the focus topics' own: the unseen cards of a topic finished
+    // RECENTLY (RECENTLY_FINISHED_DAYS), or given its cards recently (a
+    // lesson's cards written after it closed). A finished topic leaves the
+    // focus window, and its cards would otherwise never start. Same course
+    // budget, so they only take what the focus topics leave of the day. Not
+    // on a topic's own page, which serves that topic's cards alone.
+    if (!scoped) {
+        const since = new Date(now.getTime() - RECENTLY_FINISHED_DAYS * 86400000).toISOString();
+        const inFocusSet = new Set(focusIds);
+        candidates.push(...db.prepare(`
             SELECT f.*, n.title AS node_title, n.project_id,
                    p.name AS project_name, p.color AS project_color
             FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
             ${ACTIVE_PROJECT_JOIN}
-            WHERE f.next_review IS NULL AND f.node_id IN (${focusIds.map(() => '?').join(',')})
-            ORDER BY n.project_id ASC, f.id ASC
-        `).all(...focusIds);
-        const used = new Map();
-        for (const row of candidates) {
-            const count = used.get(row.project_id) ?? (introducedByProject.get(row.project_id) || 0);
-            if (count >= (newBudgetFor.get(row.project_id) ?? fs.newCardsPerProjectPerDay)) continue;
-            used.set(row.project_id, count + 1);
-            newRows.push(row);
-        }
+            WHERE f.next_review IS NULL AND n.status = 'completed'
+              AND (julianday(n.completed_at) >= julianday(?) OR julianday(f.created_at) >= julianday(?))
+              ${projectScope ? 'AND n.project_id = ?' : ''}
+            ORDER BY n.project_id ASC, n.completed_at DESC, f.id ASC
+        `).all(since, since, ...(projectScope ? [projectScope] : [])).filter(r => !inFocusSet.has(r.node_id)));
+    }
+    const newRows = [];
+    const used = new Map();
+    for (const row of candidates) {
+        const count = used.get(row.project_id) ?? (introducedByProject.get(row.project_id) || 0);
+        if (count >= newBudget(row.project_id)) continue;
+        used.set(row.project_id, count + 1);
+        newRows.push(row);
     }
 
     const due = dueRows
