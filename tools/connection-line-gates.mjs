@@ -86,6 +86,13 @@ globalThis.fetch = window.fetch = async (input, init = {}) => {
     return silence(net.mode) ?? json({});
 };
 const reset = (mode = 'up', routes = {}) => { net.mode = mode; net.routes = routes; net.log = []; };
+/** A request nobody answers: it ends only when its own signal aborts it. */
+const hang = (init) => new Promise((_, rej) => init.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError')), { once: true }));
+// The API's own request timeout is 30 s; the gate runs it in 40 ms.
+const realSetTimeout = globalThis.setTimeout;
+const quick = (fn, ms, ...rest) => realSetTimeout(fn, ms === 30000 ? 40 : ms, ...rest);
+globalThis.setTimeout = quick;
+window.setTimeout = quick;
 
 // ---------------------------------------------------------------------------
 // The bundle: the real modules, from ROOT. Only the translator, the store,
@@ -218,6 +225,19 @@ for (const [label, mode] of NO_ANSWER) {
     const r = await M.gradeAnswer(OPEN_Q, RIGHT).then(v => ({ verdict: v }), e => ({ error: e }));
     check('control: an AI provider failure (the server answering 502 JSON) still grades as before', !!r.verdict, String(r.error ?? ''));
 }
+{
+    // Our own timeout: the probe decides between a slow server and a lost one.
+    fresh();
+    reset('chrome', { '/api/ai/check-answer': hang });
+    const lost = await act(() => M.gradeAnswer(OPEN_Q, RIGHT).then(v => ({ verdict: v }), e => ({ error: e })));
+    check('the check timed out and the probe gets no answer either: no verdict', !lost.verdict,
+        lost.verdict ? `returned ${JSON.stringify({ correct: lost.verdict.correct, gradedBy: lost.verdict.gradedBy })}` : '');
+    fresh();
+    reset('up', { '/api/ai/check-answer': hang });
+    await act(() => M.gradeAnswer(OPEN_Q, RIGHT).catch(() => { }));
+    check('control: the check timed out but the server answers the probe: the computer is not called gone',
+        !M.reach?.serverDown?.() && net.log.includes('/api/build'), net.log.join(' '));
+}
 
 // ---------------------------------------------------------------------------
 console.log('--- the line: one sentence on every screen while the computer is gone ---');
@@ -261,9 +281,42 @@ if (!M.ConnectionLine || !M.reach) {
     await call(); await settle();
     const up = lineCount(page.host) === 1;
     reset('up');
-    await wait(2600);
+    await wait(3500);
     check('the computer comes back with nothing else asked: the line goes by itself within seconds', up && lineCount(page.host) === 0,
         `up before: ${up}; after: ${page.host.textContent}`);
+
+    // A request the app itself cancels (the learner closed what asked) is no sign of anything.
+    fresh();
+    reset('chrome', { '/api/ai/conversations': hang });
+    {
+        const ac = new AbortController();
+        await act(async () => {
+            const p = M.api.searchConversations('x', ac.signal).catch(() => { });
+            await new Promise(r => setTimeout(r, 10));
+            ac.abort();
+            await p;
+            await new Promise(r => setTimeout(r, 30));
+        });
+        await settle();
+        check('a request cancelled by the app: no probe, no line', lineCount(page.host) === 0 && !net.log.includes('/api/build'),
+            `${page.host.textContent} | ${net.log.join(' ')}`);
+    }
+
+    // A probe sent before another request was answered says nothing about now.
+    fresh();
+    {
+        let release = () => { };
+        reset('up', {
+            '/api/projects': () => { throw new TypeError('Failed to fetch'); },
+            '/api/build': () => new Promise((_, rej) => { release = () => rej(new TypeError('Failed to fetch')); }),
+        });
+        await call();
+        net.routes = { '/api/build': net.routes['/api/build'] };
+        await call();
+        await act(async () => { release(); await new Promise(r => setTimeout(r, 30)); });
+        await settle();
+        check('a probe that fails after a newer request was answered raises no line', lineCount(page.host) === 0, page.host.textContent);
+    }
     page.done();
 
     const layout = readFileSync(join(ROOT, 'src/components/Layout.tsx'), 'utf8');
@@ -303,8 +356,9 @@ for (const [label, mode] of NO_ANSWER) {
 {
     // A lost request while the server answers the probe: Try again, and it is checked.
     const c = await feedCard({ mode: 'up', routes: { '/api/ai/check-answer': () => { throw new TypeError('Failed to fetch'); } } });
-    const again = anyButton(c.host, 'Try again', 'Check answer');
-    check('a lost check offers to try again, enabled', !!again && !again.disabled, again ? `disabled=${again.disabled}` : 'no button');
+    const again = buttons(c.host, 'Try again')[0];
+    check('a lost check offers to try again, enabled', !!again && !again.disabled,
+        again ? `disabled=${again.disabled}` : `no Try again: ${[...c.host.querySelectorAll('button')].map(b => b.textContent.trim()).join(' | ')}`);
     reset('up', { '/api/ai/check-answer': () => json({ correct: true, explanation: 'Fine.' }) });
     await act(async () => { again?.click(); });
     await settle();
@@ -324,6 +378,24 @@ if (M.reach) {
     const btn = anyButton(card.host, 'Check answer', 'Try again');
     check('computer known gone: Check is greyed out, the reason beside it', !!btn?.disabled && UNCHECKED.test(card.host.textContent),
         `disabled=${btn?.disabled}; ${card.host.textContent.slice(0, 200)}`);
+    // A code question the runner grades here, in the browser, needs no computer.
+    // Its editor is not a plain box here, so the sign read is the reason line,
+    // shown only when the check is greyed out.
+    {
+        const code = { type: 'code', language: 'javascript', question: 'Write add(a, b).', correct_answer: 'function add(a, b) { return a + b; }',
+            tests: [{ call: 'add(1, 2)' }, { call: 'add(2, 3)' }, { call: 'add(0, 0)' }] };
+        const reasonShown = async (runner) => {
+            globalThis.__st.state = { ...globalThis.__st.state, codeRunner: runner };
+            const cc = mount(h(M.InlineQuestion, { question: code, nodeId: 5, graded: null, onGraded() { } }));
+            await settle();
+            const shown = UNCHECKED.test(cc.host.textContent) && /Write add/.test(cc.host.textContent);
+            cc.done();
+            return shown;
+        };
+        check('control: with the code runner off, a code question is greyed out like any checked answer', await reasonShown(false));
+        check('computer known gone: a code question the browser runs is NOT greyed out', !(await reasonShown(true)));
+        globalThis.__st.state = { ...globalThis.__st.state, codeRunner: false };
+    }
     reset('up');
     await act(() => M.api.getProjects().catch(() => { }));
     await settle();
@@ -365,6 +437,31 @@ console.log('--- the mastery check ---');
     check('...and the typed answer is still there', m.host.querySelector('textarea')?.value === RIGHT);
     m.done();
 }
+if (M.reach) {
+    // Every answer given, then the computer goes: Submit is greyed out under the reason.
+    fresh();
+    const mcq = (i) => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `d000000${i}-0000-4000-8000-000000000000` });
+    const submitted = [];
+    reset('up', {
+        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions: [0, 1, 2, 3].map(mcq) }),
+        '/api/projects/1/mastery/mastery-check': (init) => { submitted.push(init.body); return json({ passed: true, pass_threshold: 0.8, completed: true }); },
+    });
+    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    await settle();
+    for (let i = 0; i < 4; i++) {
+        act(() => { buttons(m.host, '4')[0]?.click(); });
+        if (i < 3) act(() => { buttons(m.host, 'Next')[0]?.click(); });
+    }
+    reset('chrome');
+    await act(async () => { await M.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+    await settle();
+    const submit = buttons(m.host, 'Submit mastery check')[0];
+    check('computer known gone: Submit is greyed out, the reason beside it', !!submit?.disabled && UNCHECKED.test(m.host.textContent),
+        `disabled=${submit?.disabled}; ${m.host.textContent.slice(0, 300)}`);
+    await act(async () => { submit?.click(); });
+    check('...and nothing is sent', submitted.length === 0);
+    m.done();
+}
 
 // ---------------------------------------------------------------------------
 console.log('--- the drill ---');
@@ -385,6 +482,8 @@ console.log('--- the drill ---');
     check('fixture: the drill shows a typed item', !!input);
     check('a typed answer with no answer from the computer is not marked wrong', !/Not quite/.test(text), text.slice(0, 200));
     check('...it says it was not checked, and keeps the answer', UNCHECKED.test(text) && d.host.querySelector('input')?.value === 'it moves away', text.slice(0, 200));
+    check('...and offers to try again', buttons(d.host, 'Try again').length === 1,
+        [...d.host.querySelectorAll('button')].map(b => b.textContent.trim()).join(' | '));
     d.done();
 }
 
