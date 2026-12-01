@@ -8,6 +8,7 @@ import {
 } from '../../utils/pagePattern';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import Slider from '../ui/Slider';
 import { IconButton } from '../ui/Button';
 import { useRovingGrid } from '../ui/useRovingGrid';
@@ -47,8 +48,11 @@ export function PageBackground() {
     const setPagePattern = useStore(s => s.setPagePattern);
     const setPatternStrength = useStore(s => s.setPatternStrength);
     // Higher contrast draws no pattern (store.ts), so the choice is kept but
-    // the strength has nothing to act on: say why instead.
-    const contrastMore = useStore(s => resolveContrast(s.a11y.contrast) === 'more');
+    // the strength has nothing to act on: say why instead. A contrast that
+    // follows the system re-renders this when the system changes its answer.
+    const contrastPref = useStore(s => s.a11y.contrast);
+    const systemMore = useMediaQuery('(prefers-contrast: more)');
+    const contrastMore = contrastPref === 'system' ? systemMore : resolveContrast(contrastPref) === 'more';
 
     const images = useMemo(
         () => new Map(PAGE_PATTERN_IDS.map(id => [id, pagePatternImage(id, theme, tint, PREVIEW_STRENGTH)])),

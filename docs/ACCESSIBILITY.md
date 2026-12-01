@@ -254,8 +254,9 @@ Latest result, 23 November 2026, NVDA 2026.3 with Microsoft Edge:
 - `page-pattern-gates.mjs`: a background pattern (Settings → General → Appearance → Background)
   keeps muted text in the reading column at AA over its strongest line, in every shipped colour
   theme, light and dark (a theme whose muted text is under AA on the plain page loses at most 3%
-  more), and is gone under Higher contrast, a forced colour palette and print, from the first
-  frame of a load.
+  more), and is gone under Higher contrast, a forced colour palette and print. A Higher contrast
+  chosen in Settings holds from the first frame of a load; one that follows the system holds once
+  the settings have loaded, as the page colours do.
 - `control-gates.mjs`: buttons and fields take their size and shape from the shared controls,
   so the same action looks the same everywhere.
 
