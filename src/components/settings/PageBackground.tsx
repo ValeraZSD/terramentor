@@ -22,8 +22,7 @@ const GAP_REM = 0.75;
 
 /** The cards draw their pattern at full strength, whatever the page uses: a
  *  card drawn at 10 would be a blank square, and the choice here is WHICH
- *  drawing. How strong it is shows on the page beside this card, live, where
- *  the window is wide enough to leave room beside it. */
+ *  drawing. How strong it is shows on the page behind this card, live. */
 const PREVIEW_STRENGTH = MAX_PATTERN_STRENGTH;
 
 /**
@@ -99,25 +98,28 @@ export function PageBackground() {
                             onClick={() => void setPagePattern(id)}
                             {...itemProps(i)}
                             className={cx(
-                                'flex flex-col text-start rounded-xl border-2 overflow-hidden transition bg-slate-100 dark:bg-slate-900',
+                                'relative flex min-h-[5.5rem] items-end p-1.5 text-start rounded-xl border-2 overflow-hidden transition bg-slate-100 dark:bg-slate-900',
                                 FOCUS_RING,
                                 selected
                                     ? 'border-accent-fg ring-2 ring-accent-fg/30'
                                     : 'border-slate-200 dark:border-slate-700 can-hover:hover:border-slate-300 dark:can-hover:hover:border-slate-600',
                             )}
+                            // The drawing fills the card to its edges, at three fifths
+                            // of its page size, so a card this small still holds
+                            // several shapes.
+                            style={image ? { backgroundImage: image, backgroundSize: '12rem 12rem', backgroundPosition: 'center' } : undefined}
                         >
-                            {/* The drawing at three fifths of its page size, so a
-                                card this small still holds several shapes. */}
-                            <span
-                                aria-hidden="true"
-                                className="block h-16 w-full"
-                                style={image ? { backgroundImage: image, backgroundSize: '12rem 12rem', backgroundPosition: 'center' } : undefined}
-                            />
-                            <span className="flex flex-1 items-start justify-between gap-1 px-2.5 py-1.5">
-                                <span className="min-w-0 text-sm font-semibold leading-snug break-words hyphens-auto text-slate-900 dark:text-slate-50">
+                            {/* The name and the tick sit on solid labels, so they
+                                read on any drawing at any strength. */}
+                            <span className="flex w-full items-end justify-between gap-1">
+                                <span className="min-w-0 rounded-md bg-white dark:bg-slate-800 px-1.5 py-0.5 text-sm font-semibold leading-snug break-words hyphens-auto text-slate-900 dark:text-slate-50 shadow-sm">
                                     {id === 'none' ? tr("Plain") : tr(PAGE_PATTERNS[id].label)}
                                 </span>
-                                {selected && <Check className="mt-0.5 w-4 h-4 shrink-0 text-accent-fg" aria-hidden="true" />}
+                                {selected && (
+                                    <span aria-hidden="true" className="shrink-0 rounded-md bg-white dark:bg-slate-800 p-1 shadow-sm">
+                                        <Check className="w-3.5 h-3.5 text-accent-fg" />
+                                    </span>
+                                )}
                             </span>
                         </button>
                     );
@@ -149,9 +151,6 @@ export function PageBackground() {
                         icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
                     />
                 </div>
-            )}
-            {chosen !== 'none' && !contrastMore && (
-                <SettingNote className="px-0.5">{tr("Shows in the space beside the page on wider screens.")}</SettingNote>
             )}
         </div>
     );
