@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { KeyRound, Lock, LockOpen, Loader2, Smartphone, QrCode, Globe, Camera, RefreshCw, AppWindow, MonitorSmartphone } from 'lucide-react';
+import { KeyRound, Lock, LockOpen, Loader2, Smartphone, QrCode, Globe, Camera, RefreshCw, AppWindow, MonitorSmartphone, Share } from 'lucide-react';
 import QrScanner, { canScanLive, usePhotoScan } from './QrScanner';
 import { useStore } from '../store';
 import { api } from '../api';
 import { useTranslation } from 'react-i18next';
 import { failureText } from '../utils/failureText';
+import { iosBrowserTab } from '../utils/homeScreen';
 import { Button } from './ui/Button';
 import { PasswordInput, TextInput } from './ui/Field';
 
@@ -177,6 +178,7 @@ function RemoteSetup() {
     const recheckRef = useRecheck();
     const pairing = usePairing(recheckRef);
     const scan = useScan(pairing);
+    const [homeScreenFirst] = useState(iosBrowserTab);
     const [withCode, setWithCode] = useState(false);
     const [checking, setChecking] = useState(false);
     const tryAgain = async () => {
@@ -216,6 +218,14 @@ function RemoteSetup() {
                 )}
 
                 <ol className="space-y-4">
+                    {/* An iPhone's Home Screen app may not share the browser
+                        tab's sign-in, so a tab connected first could have to
+                        connect again from the icon: put it there first. */}
+                    {homeScreenFirst && (
+                        <Way icon={<Share className="w-5 h-5" aria-hidden="true" />} title={t("Home Screen first")}>
+                            {t("Press Share, then Add to Home Screen. Open Terramentor from its icon and do the next step there.")}
+                        </Way>
+                    )}
                     <Way icon={<QrCode className="w-5 h-5" aria-hidden="true" />} title={t("At the computer")}>
                         {t("On the computer, open Terramentor: Settings → Devices & security → Other devices → Show code. Then press Scan code.")}
                     </Way>
