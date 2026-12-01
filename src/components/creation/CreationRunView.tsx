@@ -49,16 +49,16 @@ type View = 'outline' | 'log';
 /**
  * The files and links the New course window refused, each with the reason its
  * row gave. That window is gone once Create is pressed, and with it the only
- * place that named them. Folded: the count is the news, the names a press
- * away. It opens the scrolling body, in both views, so the head keeps its
- * height on a phone and the screen keeps one scroller.
+ * place that named them. Open when it appears: folded, a grey line beside the
+ * run's steps was read past. It opens the scrolling body, in both views, so the
+ * head keeps its height on a phone and the screen keeps one scroller.
  */
 function NotAddedList({ items }: { items: NotAdded[] | undefined }) {
     const { t } = useTranslation();
     const fmt = useNumberFormat();
     if (!items?.length) return null;
     return (
-        <Explain className="mb-4" summary={t("Not added to the course: {{n}}", { n: fmt(items.length) })}>
+        <Explain defaultOpen className="mb-4" summary={t("Not added to the course: {{n}}", { n: fmt(items.length) })}>
             <ul className="space-y-1.5">
                 {items.map(item => (
                     <li key={item.key} className="min-w-0">

@@ -10,7 +10,7 @@
  * refused. Pressing Create closes that window, and the run's screen that
  * replaces it said nothing about them, so which files had to be added again
  * was gone. Now Create hands the run `refusedRows(files)` (SourceFiles.tsx)
- * and the run's screen lists it, folded, at the top of its scrolling body.
+ * and the run's screen lists it, open, at the top of its scrolling body.
  * A file with no text is not in the list: Create sends it, and the course
  * keeps it in its Vault (server/stagedDocuments.js `claimStaged`).
  *
@@ -21,7 +21,7 @@
  *   - the real SourceFiles list, mounted with the same rows, draws each of
  *     those reasons on that row: one text in both places;
  *   - the real CreationRunView with a run that carries the list: a "Not added"
- *     box, folded, inside the scrolling body (not the fixed head), in both
+ *     box, open, inside the scrolling body (not the fixed head), in both
  *     views; opened, each name and reason, and where a fixed file can go; a
  *     list of links alone has no Vault line; no list, or an empty one, no box;
  *   - Create passes the list (the one line in NewProjectModal that wires it).
@@ -196,7 +196,7 @@ runWith(got);
 let view = await mountRun();
 let details = box();
 check('the build screen has a "Not added to the course" box with the count', !!details && details.querySelector('summary').textContent.includes(`: ${got.length}`), details?.textContent.slice(0, 60));
-check('it comes folded', details?.open === false);
+check('it comes open: the names are the news', details?.open === true);
 check('it sits in the scrolling body, not the fixed head', !!details && !!body()?.contains(details));
 if (details) {
     details.open = true;
