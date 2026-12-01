@@ -71,6 +71,15 @@ try {
         check('a part read on an earlier visit counts: 1 of 2', lessonParts(back, 9, {})?.read === 1);
         check('…and 2 of 2 once part 2 is read', lessonParts(back, 9, { b2: true })?.read === 2);
 
+        // Part 1 read here, then a later page brings part 2, which quotes
+        // part 1 in `readBefore`: one part read, not two.
+        const paged = [lesson('e1', 6, 1, 2), lesson('e2', 6, 2, 2, { readBefore: [{ partIndex: 1, partCount: 2, partTitle: 'Stress', readAt: '2026-12-01T09:00:00Z' }] })];
+        check('a part read here and quoted by a later page counts once: 1 of 2', lessonParts(paged, 6, { e1: true })?.read === 1,
+            JSON.stringify(lessonParts(paged, 6, { e1: true })));
+
+        // Reported before it was read: done so the stream moves on, not read.
+        check('a reported part is not a part read', lessonParts(fresh, 7, { a1: true }, c => c.key === 'a1')?.read === 0);
+
         // A review round splits the topic into two chapters; still one lesson.
         const split = [lesson('c1', 4, 1, 3), question('r1', 99), lesson('c2', 4, 2, 3), lesson('c3', 4, 3, 3)];
         check('parts in a later chapter of the same topic count too', lessonParts(split, 4, { c1: true, c2: true })?.read === 2);
@@ -89,7 +98,7 @@ console.log('\nWhat the screen says');
     check('the header draws one segment per part', /Array\.from\(\{ length: total \}/.test(group) && /<ProgressBar[^>]*value=\{i < read \? 1 : 0\}/.test(group));
     check('…beside the count in words', /t\("Lesson in \{\{count\}\} parts"/.test(group) && /t\("\{\{read\}\} of \{\{count\}\} parts read"/.test(group));
     const view = readFileSync(join(root, 'src', 'components', 'feed', 'FeedView.tsx'), 'utf8');
-    check('the stream hands every chapter its parts', /parts=\{lessonParts\(feedCards, group\.head\.nodeId, feedDone\)\}/.test(view));
+    check('the stream hands every chapter its parts', /parts=\{lessonParts\(feedCards, group\.head\.nodeId, feedDone, isReported\)\}/.test(view));
 
     const card = readFileSync(join(root, 'src', 'components', 'feed', 'LessonCard.tsx'), 'utf8');
     check('a part that is not the last ends on the part to come, not a bare "Read"',

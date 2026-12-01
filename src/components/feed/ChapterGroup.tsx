@@ -48,19 +48,26 @@ export interface LessonParts {
  * How far the learner is through a topic's lesson parts, for its chapter
  * header. Counts parts read on an earlier visit (`readBefore` on the topic's
  * first unread part) and parts read in this stream, across every chapter of
- * the topic: a topic split by a review round is still one lesson.
+ * the topic: a topic split by a review round is still one lesson. Counted by
+ * part number, so a part read here and then quoted in `readBefore` by a later
+ * page counts once. A part reported before it was read is done but not read,
+ * as on its own card.
  */
-export function lessonParts(cards: readonly FeedCard[], nodeId: number, done: Record<string, boolean>): LessonParts | null {
+export function lessonParts(
+    cards: readonly FeedCard[],
+    nodeId: number,
+    done: Record<string, boolean>,
+    reported: (card: FeedCard) => boolean = () => false,
+): LessonParts | null {
     let total = 0;
-    let before = 0;
-    let readNow = 0;
+    const read = new Set<number>();
     for (const c of cards) {
         if (c.kind !== 'lesson' || c.nodeId !== nodeId) continue;
         total = Math.max(total, c.partCount);
-        before = Math.max(before, c.readBefore?.length ?? 0);
-        if (done[c.key]) readNow++;
+        for (const p of c.readBefore ?? []) read.add(p.partIndex);
+        if (done[c.key] && !reported(c)) read.add(c.partIndex);
     }
-    return total > 1 ? { read: Math.min(total, before + readNow), total } : null;
+    return total > 1 ? { read: Math.min(total, read.size), total } : null;
 }
 
 /** One segment per part, read ones filled, and the count in words. */
