@@ -7,7 +7,7 @@ import { compileWidget, getCachedBuild, specHashOf, extractWidgetSpecs } from '.
 import { generatePaperExercise, paperAuditQuestion } from './paper.js';
 import {
     lessonDefects, questionDefects, citationFaults, questionWeaknesses, stripSelfCertifyingCloser,
-    vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS,
+    vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
 import { generateMaterial } from './studyMaterial.js';
@@ -19,10 +19,11 @@ import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
-import { findDrills } from './drillCheck.js';
+import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot } from './itemReports.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
+import { rejected } from './failureFacts.js';
 
 /**
  * Background generator for the learning feed's teaching cache (feed_items).
@@ -301,13 +302,7 @@ function kickWhenBackoffEnds() {
  * topic was not asked for.
  */
 export function lessonWriteState(nodeId) {
-    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiEnabled()) return null;
-    if (!(requested.get(nodeId) >= Date.now())) return null;
-    if (db.prepare(`SELECT 1 FROM feed_items WHERE node_id = ? AND kind = 'lesson' LIMIT 1`).get(nodeId)) return null;
-    const row = db.prepare('SELECT is_note FROM live_nodes nodes WHERE id = ?').get(nodeId);
-    if (!row || row.is_note || !nodeIsTeachable(nodeId)) return null;
-    const missing = nextMissing(nodeId);
-    if (missing?.type !== 'plan' && missing?.type !== 'lesson') return null;
+    if (!(requested.get(nodeId) >= Date.now()) || !firstLessonMissing(nodeId)) return null;
     // The write on this topic failed and is backing off: say so rather than
     // promise a lesson that is not coming yet.
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
@@ -315,6 +310,47 @@ export function lessonWriteState(nodeId) {
         return { nodeId, state: 'failed', reason: message, ...facts };
     }
     return { nodeId, state: 'writing' };
+}
+
+/**
+ * Would the writer's next step on this topic be its first lesson (its outline
+ * or a part), with AI on? Not for a note, a topic not taught, or one with a
+ * lesson already written.
+ */
+let firstLessonStmts = null;
+function firstLessonMissing(nodeId) {
+    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiEnabled()) return false;
+    firstLessonStmts ??= {
+        lesson: db.prepare(`SELECT 1 FROM feed_items WHERE node_id = ? AND kind = 'lesson' LIMIT 1`),
+        node: db.prepare('SELECT is_note FROM live_nodes nodes WHERE id = ?'),
+    };
+    if (firstLessonStmts.lesson.get(nodeId)) return false;
+    const row = firstLessonStmts.node.get(nodeId);
+    if (!row || row.is_note || !nodeIsTeachable(nodeId)) return false;
+    const missing = nextMissing(nodeId);
+    return missing?.type === 'plan' || missing?.type === 'lesson';
+}
+
+// How many topics one page of the home or course stream asks the writer for:
+// the course stream asked for its first three topics already.
+const STREAM_LESSON_ASKS = 3;
+
+/**
+ * `composeFeed`'s `lessonWriteOf` for one page of the home or course stream.
+ * Each topic it is called on stands in on that page through its Overview; the
+ * first `asks` of them still waiting for a first lesson are asked for (the
+ * learner is looking at them), and every one answers `lessonWriteState`: a
+ * topic nobody asked for stays an Overview, as before.
+ */
+export function streamLessonWriter(asks = STREAM_LESSON_ASKS) {
+    let left = asks;
+    return (nodeId) => {
+        if (left > 0 && firstLessonMissing(nodeId)) {
+            left--;
+            requestNode(nodeId);
+        }
+        return lessonWriteState(nodeId);
+    };
 }
 
 /**
@@ -459,7 +495,11 @@ export function pendingLessonCheck(nodeId, { now = Date.now() } = {}) {
         const meta = safeParse(row.meta) || {};
         const due = Date.parse(meta.recheckNext || '');
         if (Number.isFinite(due) && due > now) continue;
-        const drills = !meta.drillsChecked && findDrills(row.content).length > 0;
+        // A row the key check alone cleared (`true`) is read again only if a
+        // drill has a question that check never held its prompts against.
+        const fenced = findDrills(row.content);
+        const drills = fenced.length > 0 && (!meta.drillsChecked
+            || (meta.drillsChecked !== DRILL_CHECK_GENERATION && fenced.some(d => parseDrillBody(d.body)?.promptLabel)));
         const facts = row.status === 'ready' && !meta.factChecked;
         if (drills || facts) return { type: 'recheck', row, meta, drills, facts };
     }
@@ -489,11 +529,11 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
         const v = await vetLessonDrills(content, f.title, { signal });
         content = v.markdown;
         for (const r of v.removed) {
-            console.warn(`[FeedGen] Re-check of "${f.title}": removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : 'a drill'} (${r.reason})`);
+            console.warn(`[FeedGen] Re-check of "${f.title}": removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : r.label ? `the question "${r.label}"` : 'a drill'} (${r.reason})`);
         }
         if (v.removed.length) patch.drillItemsRemoved = [...(meta.drillItemsRemoved || []), ...v.removed];
         if (v.unchecked.length) noVerdict = true;
-        else patch.drillsChecked = true;
+        else patch.drillsChecked = DRILL_CHECK_GENERATION;
     }
     if (facts) {
         const partIndex = Number.isInteger(meta.partIndex) ? meta.partIndex : Math.ceil(row.seq / 2);
@@ -1140,7 +1180,7 @@ async function generateOne(f, missing, signal) {
         // No title in the message: it becomes the task's error, which the
         // activity log records verbatim, and that log promises no topic titles.
         // The failure record names the topic from its origin instead.
-        if (!parts) throw new Error('Outline generation failed: two attempts returned no usable lesson plan');
+        if (!parts) throw rejected(new Error('Outline generation failed: two attempts returned no usable lesson plan'), 'unusableReply');
         // A task node is one part, enforced rather than requested: the model is
         // asked for one and, left to itself, still returns four segments of
         // invented interface documentation. Truncating is safe — part 1 of such
@@ -1407,7 +1447,7 @@ async function generateOne(f, missing, signal) {
         // come out; the lesson is not rewritten for them (feedQuality.js).
         const drills = await vetLessonDrills(vetted ? vetted.markdown : md, f.title, { signal });
         for (const r of drills.removed) {
-            console.warn(`[FeedGen] Drill on "${f.title}" part ${missing.i}: removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : 'the drill'} (${r.reason})`);
+            console.warn(`[FeedGen] Drill on "${f.title}" part ${missing.i}: removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : r.label ? `the question "${r.label}"` : 'the drill'} (${r.reason})`);
         }
         if (vetted) vetted = { ...vetted, markdown: drills.markdown };
         else md = drills.markdown;
@@ -1458,7 +1498,7 @@ async function generateOne(f, missing, signal) {
             // and nothing else, and the background tier re-reads those.
             ...(unresolved || unaudited || vetted?.unchecked?.length || drills.unchecked.length ? {} : { audited: true }),
             ...(auditRead ? { factChecked: true } : {}),
-            ...(drills.unchecked.length ? {} : { drillsChecked: true }),
+            ...(drills.unchecked.length ? {} : { drillsChecked: DRILL_CHECK_GENERATION }),
         }));
         return;
     }

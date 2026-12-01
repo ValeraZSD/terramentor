@@ -1221,6 +1221,24 @@ Settings → Library & about, downloaded one event per line (`GET /api/activity`
 `tools/activity-log-gates.mjs`, which also scans every `logActivity(` call site for
 learner content.
 
+`server.started` opens each run with `version <package.json> · <deployment> · channel
+<stable|nightly> · commit <short>` (commit when known), then the server mode, Node.js
+and platform (`appVersion()`, `server/version.js`). A failure's detail is
+`failureFacts()` (`server/failureFacts.js`): a word from a fixed list or an HTTP
+status, never the error's text. Code that turns a model's answer down marks the error
+with `rejected(err, word)`, a word from `REJECTIONS` (`unusableReply`, `vetoed`), which
+the task's failure record keeps as `rejection`, so a failed task whose throw is marked
+reads that word instead of `error`. Marked today: the feed's lesson plan, and the quiz and
+flashcard writers' parse, answer-check and defect-gate refusals (`server/studyMaterial.js`).
+`ai.request` and `ai.stream` add `usageFacts()`
+(`server/usageFacts.js`): tokens in and out from any usage block, and `USD <cost>` only
+on the OpenRouter wire, whose `usage.cost` is sent by default on every response. A
+stream on a wire in `USAGE_AFTER_FINISH` (OpenRouter's) is read on for up to `USAGE_WAIT.ms`
+(1 s) after its finish chunk, because there the usage block comes on a chunk of its own; any
+other stream ends at its finish. Nothing after the finish is yielded. An error chunk in that
+wait ends it without throwing (the whole answer is already out); a caller's abort in it still
+throws.
+
 A saved key that is added, replaced or removed writes one row through
 `logKeyChange()`: `key.added`, `key.replaced` or `key.removed`, detail
 `connection=<id> kind=<kind>` or `search=<engine>`. A connection's key is logged in
@@ -1232,7 +1250,10 @@ keys of this kind and write no row. Guard: `tools/key-activity-gates.mjs`.
 The download opens with a **study summary** (`server/studySummary.js`,
 `activityExport()`): counts computed from `study_time`, `review_log` (source `app`),
 `mastery_evidence`, `nodes` (topics marked done, by `completed_at`), `node_mastery` (proven = `estimateProven` over work leaves, the
-finished-project screen's rule) and `mock_sittings` when the file is made, never from
+finished-project screen's rule), `mock_sittings` and `placement_probes` when the file is
+made: besides the totals, minutes per study-clock activity, the app's card reviews by
+rating (Again, Hard, Good, Easy), and mock exams not `done` plus placement checks still
+`ready` as unfinished. Never from
 the log, so an empty, cleared, switched-off or capped log does not change it. Days are
 the learner's days (`studyDay.js`) in the zone the page puts in the link (`?tz=`, since
 a plain link sends no `X-Time-Zone`; an unknown name falls back to the stored zone).

@@ -591,7 +591,8 @@ different cases, covered with the other limits under "What is NOT protected".
 - **An upload is bounded in the aggregate, not only per file** (`server/uploadGuard.js`). A
   multipart body is judged on its `Content-Length` before any of it is read: over the route's
   cap it is refused, and a body that declares no length at all (a chunked upload) is refused
-  outright, because the per-file caps alone would let a hundred files sit in memory at once.
+  outright, because the per-file caps alone would let a hundred files sit in memory (or, for
+  course and library files, on the learner's disk) at once.
   Browsers always declare the length of a file upload, so no supported client meets that refusal.
 - **Course and deck archives are bounded where they are decompressed.** Every ZIP-based input
   is first checked for its entry count (`assertZipSafe`), which an archive cannot understate: it
@@ -1152,8 +1153,14 @@ Submit on GitHub.
 ## The activity log
 
 Settings → Library & about → **Activity log** keeps a local record of what the app did: model calls (which
-provider, which model id, which operation, how long, how much came back), background jobs and
-their failures, projects created, imported and deleted, each server start, and each press of
+provider, which model id, which operation, how long, how much came back, the tokens in and out
+when the endpoint reports them, and the cost in US dollars when the endpoint is OpenRouter, which
+sends it with every answer; the app keeps no price list of its own), background jobs and
+their failures (why one failed, as a word from a fixed list or an HTTP status: `http 402`,
+`timeout`, `unusableReply` for an answer the app could not use, `vetoed` for one a check
+refused; never the error's text), projects created, imported and deleted, each server
+start (the app version, how it is installed, the update channel, the commit when known, the
+Node.js version and the operating system), and each press of
 "Share it on Tailscale" with whether it took and, if not, which kind of refusal (a word from a
 fixed list, never what Tailscale printed, which names your computer on your tailnet), and each
 time a saved AI or search key is added, replaced or removed (which connection, by its number and
@@ -1169,9 +1176,12 @@ by line first. The study summary at the top of the file is different: it says ho
 you studied, so look at it before you decide who gets the file.
 
 The downloaded file starts with a study summary, worked out from your study record at the
-moment you press Download: study days, study minutes, proven topics, checks taken, questions
-answered, card reviews done in the app, mock exams finished, the number of courses, the first
-study day, and one line per week (days, minutes, checks, answers, reviews) for up to a year.
+moment you press Download: study days, study minutes and the minutes per activity (reading,
+questions, cards, checks, paper exercises), proven topics, checks taken, questions answered,
+card reviews done in the app and how many of them were Again, Hard, Good and Easy, mock exams
+finished, mock exams not yet handed in or not yet marked, placement checks written and not yet
+answered (courses in the trash left out of both), the number of courses,
+the first study day, and one line per week (days, minutes, checks, answers, reviews) for up to a year.
 It is numbers and dates only: it selects no title, note, card, question, answer or course name,
 so none can be in the file. It is not stored anywhere and the app does not send it either; it is
 in the file because the log alone, which keeps only its newest events, cannot show whether
@@ -1226,7 +1236,8 @@ prebuilt `dist/`, but a **contributor** running `npm run dev` was exposed),
 `react-router-dom` 6 → 7 (an open redirect via a backslash in
 `<Link>`/`useNavigate`, and constructor injection during SSR hydration; neither was reachable,
 since the app does no SSR and renders no `<Link>`), `multer` 2.3 → 2.4 (orphaned disk writes on
-an aborted upload; every upload here uses memory storage) and `undici` 8.10 → 8.11 (a WebSocket
+an aborted upload; the course and library uploads now wait on disk, on the fixed version, and
+the rest use memory storage) and `undici` 8.10 → 8.11 (a WebSocket
 decompression crash; undici is also the app's own outbound HTTP client now, and it opens no
 WebSocket).
 

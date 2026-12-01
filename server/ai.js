@@ -24,6 +24,7 @@ import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, rangeText } from './courseSize.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
+import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
@@ -824,7 +825,17 @@ async function* openAIChatStream(settings, messages, options = {}) {
     }
 }
 
-async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools } = {}, priorAttempts = 0) {
+/** How long a finished stream is read on for its usage block (below). An
+ *  object so a gate can lengthen it; nothing else writes it. */
+export const USAGE_WAIT = { ms: 1000 };
+
+/** The wires whose usage block is documented to come AFTER the finish chunk
+ *  (OpenRouter's, which carries the cost), so only these are read on for it;
+ *  every other stream ends at its finish. A Set so a gate can add its
+ *  loopback wire; nothing else writes it. */
+export const USAGE_AFTER_FINISH = new Set(['openrouter']);
+
+async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     // `fields` are spread LAST by openAIBody, so passing the tool schemas
@@ -880,9 +891,32 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     const flushToolCalls = function* () {
         if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls() };
     };
+    // On the wires in USAGE_AFTER_FINISH the usage block (tokens, and
+    // OpenRouter's cost) comes on a chunk of its own AFTER the one with the
+    // finish reason. There the stream is read on for it once the answer is
+    // complete, until [DONE], the end of the body or USAGE_WAIT.ms, whichever
+    // is first; elsewhere it ends at the finish. Nothing after the finish is yielded,
+    // and a read that fails in that wait ends it quietly (the answer is
+    // whole), unless the caller aborted: that still throws.
+    let usageSeen = false;
+    let finishedAt = 0;
+    const noteUsage = (json) => {
+        if (!json?.usage || typeof json.usage !== 'object') return;
+        usageSeen = true;
+        onUsage?.(json.usage);
+    };
+    const nextRead = () => {
+        const read = reader.read();
+        if (!finishedAt) return read;
+        let timer;
+        return Promise.race([
+            read.catch((e) => { if (signal?.aborted) throw e; return { done: true }; }),
+            new Promise(r => { timer = setTimeout(() => r({ done: true }), Math.max(0, finishedAt + USAGE_WAIT.ms - performance.now())); }),
+        ]).finally(() => clearTimeout(timer));
+    };
     try {
-        while (true) {
-            const { done, value } = await reader.read();
+        reading: while (true) {
+            const { done, value } = await nextRead();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split('\n');
@@ -891,9 +925,18 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 if (!line.startsWith('data:')) continue;
                 const data = line.slice(5).trim();
                 if (!data) continue;
-                if (data === '[DONE]') { yield* flushToolCalls(); yield endOfStream(); return; }
+                if (data === '[DONE]') break reading;
                 let json;
                 try { json = JSON.parse(data); } catch { continue; }
+                if (finishedAt) {
+                    // An error after the finish ends the wait at once, and is
+                    // not thrown: every token is already on the learner's
+                    // screen, and failing now would mark a whole answer failed.
+                    if (json.error) break reading;
+                    noteUsage(json);
+                    if (usageSeen) break reading;
+                    continue;
+                }
                 if (json.error) {
                     const code = Number(json.error?.code);
                     const httpStatus = Number.isInteger(code) && code >= 100 && code <= 599 ? code : undefined;
@@ -903,6 +946,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                           retryBeforeOutput: !produced && !thinkingChars && !callFragments.size
                               && AI_RETRY_STATUSES.has(httpStatus) && attempts < AI_RETRY_ATTEMPTS });
                 }
+                noteUsage(json);
                 const choice = json.choices?.[0];
                 const delta = choice?.delta || {};
                 const reasoning = delta.reasoning_content ?? delta.reasoning;
@@ -921,12 +965,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 }
                 if (choice?.finish_reason) {
                     finishReason = choice.finish_reason;
-                    yield* flushToolCalls();
-                    yield endOfStream();
-                    return;
+                    if (usageSeen || !USAGE_AFTER_FINISH.has(wireOf(settings))) break reading;
+                    finishedAt = performance.now();
                 }
             }
         }
+        signal?.throwIfAborted();
         yield* flushToolCalls();
         yield endOfStream();
     } finally {
@@ -1513,7 +1557,8 @@ export async function deleteModel(modelName) {
 
 // Synchronous Generation
 
-const OPERATION_TIMEOUTS = {
+/** An object so a gate can shrink it; nothing else writes it. */
+export const OPERATION_TIMEOUTS = {
     summary: 60000,
     structure: 120000,
     resources: 90000,
@@ -1679,13 +1724,13 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
         // the local one, which knows only what Ollama returned.
         if (!content) throw emptyReplyError(settings, localShape || {});
         console.log(`[AI:${settings.provider}] Success, content length: ${content.length}`);
+        const used = usageFacts(usage, wireOf(settings));
         logActivity({
             area: 'ai',
             event: 'ai.request',
             ms: Date.now() - startedAt,
             detail: `${settings.provider} · ${settings.model} · ${operation} · ${content.length} chars`
-                + (Number.isFinite(usage?.prompt_tokens) && Number.isFinite(usage?.completion_tokens)
-                    ? ` · ${usage.prompt_tokens} in · ${usage.completion_tokens} out` : ''),
+                + (used ? ` · ${used}` : ''),
         });
         return content;
     } catch (err) {
@@ -1873,7 +1918,11 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
             reject(stalled);
         }, idleMs);
     });
-    const parts = streamResponseRaw(prompt, systemPrompt, context, { ...options, settings, signal: inner.signal })[Symbol.asyncIterator]();
+    // The provider's usage block, when its stream sends one (tokens, a cost).
+    let usage = null;
+    const parts = streamResponseRaw(prompt, systemPrompt, context, {
+        ...options, settings, signal: inner.signal, onUsage: (u) => { usage = u; },
+    })[Symbol.asyncIterator]();
     let finished = false;
     try {
         for (;;) {
@@ -1919,6 +1968,7 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
         if (!finished) parts.return?.().catch(() => { });
         signal?.removeEventListener('abort', onAbort);
         const why = failure ? failureFacts(failure) : null;
+        const used = usageFacts(usage, wireOf(settings));
         logActivity({
             area: 'ai',
             event: why ? 'ai.stream_failed' : 'ai.stream',
@@ -1926,6 +1976,7 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
             ms: Date.now() - startedAt,
             detail: `${settings.provider} · ${settings.model} · ${produced} chars`
                 + (thinking ? ` · thinking ${thinking.length}` : '')
+                + (used ? ` · ${used}` : '')
                 + (why ? ` · ${why}` : ''),
         });
     }
@@ -1994,7 +2045,7 @@ async function* streamResponseRaw(
     messages = toProviderMessages(messages, settings.provider);
 
     if (settings.provider === 'openai') {
-        yield* openAIChatStream(settings, messages, { temperature, top_p: 0.9, signal, tools: options.tools });
+        yield* openAIChatStream(settings, messages, { temperature, top_p: 0.9, signal, tools: options.tools, onUsage: options.onUsage });
         return;
     }
     // The Ollama provider keeps the text protocol — its OpenAI-compatible
@@ -2778,7 +2829,7 @@ STRICT RULES (a block that breaks these renders as an error, not a visual):
 - mermaid DIRECTION: go TOP-DOWN (flowchart TD, and stateDiagram-v2 with no "direction" line) unless the diagram is three or four nodes with one-word labels. Left-to-right puts every node on ONE row, so the diagram grows wider than the card and the app can only scroll it: measured, a six-box "flowchart LR" of two-line labels came out 1648 units wide and 391px of it sat off the right edge — and the part off the edge is the END of the chain, which is exactly the outcome the diagram exists to compare. Keep each label to a handful of words for the same reason. ONE direction per diagram: never write a "direction" line inside a subgraph. A subgraph laid out across the diagram's own direction becomes a tall column standing beside a flat row, and most of the card is left empty (measured: a five-box LR chain with a six-box TB subgraph was 1318 by 894 units with the bottom-left half blank). A pipeline AND the inside of one of its stages are two diagrams, or one top-down diagram whose subgraph holds the stage's steps — and then the arrow from the pipeline must point at the FIRST STEP INSIDE the subgraph (D -.-> M), never at the subgraph's own id: an edge into the subgraph box makes mermaid lay the steps out sideways (measured: 1497 units wide with "D --> L", 575 wide with "D -.-> M").
 - Pick the right tool by what the idea IS, across every subject — not just STEM: a function or measured data (any axes: a v–t graph, a demand curve, results over time) → \`\`\`plot or \`\`\`vega-lite; a process, algorithm or life-cycle with stages → \`\`\`mermaid flowchart or stateDiagram; a sequence of events in time (history, a project, a biography) → \`\`\`mermaid timeline; how the pieces of a topic relate → \`\`\`mermaid mindmap (concept map) or ER (entities); a chemical structure → \`\`\`smiles; something that genuinely moves or changes over time → \`\`\`animation. Use \`\`\`mermaid ONLY for boxes-and-arrows/structure — never fake a graph-with-axes using flowchart boxes.
 - animation / p5 BRIEFS: write the scene in plain sentences, not markup. Say WHAT is drawn (the objects and how they are arranged), WHAT MOVES and in which direction, and WHAT THE LEARNER SHOULD NOTICE. Name any quantity or formula that governs the motion. Do not write SVG, SMIL, JavaScript, colours, pixel coordinates or a viewBox: a specialist pass with the full rendering rules turns your brief into the finished visual after your reply, and it needs the physics of the scene from you, not the syntax. Keep it to 3-6 lines and ONE idea. The visual appears in place when it is drawn - refer to it naturally, never apologise for the wait.
-- drill: STRICT JSON with an "items" array of {"prompt","answer"} objects (aim for 8–20 real pairs, never placeholders) — "prompt" is what the learner is shown, "answer" the response they must produce. Every "prompt" and "answer" MUST be SHORT and ATOMIC — a single term, symbol, name, date, word or short phrase (a few words, never a full sentence), because the player shows the prompt as a large flash-card headline and the answers as tap targets. A drill is for facts drilled by REPETITION (capital→country, kanji→reading, term→definition, year→event), NOT for conceptual "how do you…/why does…" questions with paragraph answers — that is a quiz, so ask it as ordinary prose or a normal question, never a drill. Also give "prompt_label" (the question stem, e.g. "What is the capital?"), "modes" (["choice"], ["type"], or both), and optionally "target":{"seconds_per_item":N} for time pressure. Optional per-item "distractors":[…] supply sharper wrong choices (keep them equally short); omit them and the app samples wrong options from the other answers. Put the ACTUAL material you are teaching. A drill is PRACTICE, not a visual — it does not count as your one visual, and a lesson can have both.
+- drill: STRICT JSON with an "items" array of {"prompt","answer"} objects (aim for 8–20 real pairs, never placeholders) — "prompt" is what the learner is shown, "answer" the response they must produce. Every "prompt" and "answer" MUST be SHORT and ATOMIC — a single term, symbol, name, date, word or short phrase (a few words, never a full sentence), because the player shows the prompt as a large flash-card headline and the answers as tap targets. A drill is for facts drilled by REPETITION (capital→country, kanji→reading, term→definition, year→event), NOT for conceptual "how do you…/why does…" questions with paragraph answers — that is a quiz, so ask it as ordinary prose or a normal question, never a drill. Also give "prompt_label" (the question stem, e.g. "What is the capital?"): the player prints it above EVERY prompt, so it must be one question that every prompt answers as written; when the prompts ask different things, leave "prompt_label" out and let each prompt say what it asks. Give "modes" (["choice"], ["type"], or both), and optionally "target":{"seconds_per_item":N} for time pressure. Optional per-item "distractors":[…] supply sharper wrong choices (keep them equally short); omit them and the app samples wrong options from the other answers. Put the ACTUAL material you are teaching. A drill is PRACTICE, not a visual — it does not count as your one visual, and a lesson can have both.
 - widget: the block contains a SPEC, never code. Write it as labeled lines — Title: a few words · Objective: ONE sentence, what it teaches · Data: the starting values from this conversation (name = value with units) · Inputs: each control with its range (a slider, a button …) · Behavior: the mechanics chronologically, with the governing FORMULAS, and what changes when each input changes. State WHAT MUST VISIBLY CHANGE when each input moves, and if the widget draws anything scaled — a curve, a bar, a gauge — say that its axes stay FIXED across the whole range the inputs can reach. A plot that re-fits itself to the current values looks identical at every setting (only the tick numbers move), so the learner moves the slider and sees nothing happen; naming the fixed range in the spec is what prevents it. THEN CHOOSE THE INPUT RANGES so the drawn quantity spans at most about ten to one across them: on ONE fixed scale a quantity that runs 25:1 is a full-height picture at one end and a few pixels at the other, so most of the slider's travel shows the learner nothing. Work out the ratio from your own formula before you write the ranges (r = mv/qB with v and B each spanning 5:1 gives 25:1 — halve both spans, or ask for a logarithmic axis and say so). Describe FUNCTION only: no code, no colors, no fonts, no pixel positions or layout — the builder decides those. Give formulas, never numbers you computed from them. The widget is built and appears in place after your reply completes — refer to it naturally ("try the slider below"), never apologize for the wait. Prefer \`\`\`animation for anything that just plays on its own; a widget must EARN its controls.
 - Emit ONE visual per fenced block, and only when it genuinely aids understanding — never decoratively. Never mention the rendering system or apologize about visuals.
 - OUTPUT DISCIPLINE (a block that violates this is unusable): a visual block contains ONLY the spec — never design notes, planning prose, "let's try…", or comments reasoning about how SMIL/p5 works. Do your thinking silently; emit one finished block on the first try. NEVER restart, second-guess, or open a second block of the same kind. The examples below are TECHNIQUE references, not templates to reproduce: they are drawn from many different subjects on purpose — build the scene YOUR topic needs (a process unfolding, a structure forming, a pattern spreading, a mechanism working, a text being parsed …) using the same structural rules and the same SMIL/p5 tags shown — do not force an unrelated concept into an example's shape, and do not invent markup or attributes that aren't in the examples.
@@ -4858,7 +4909,9 @@ ${segment}`
     // subject alone. Shown a pool without Q, a model can pick R for "the letter
     // after P", while asked with no pool it names Q. A pool pulls toward its own
     // values.
-    feed_drill_check: (nodeTitle, drill, pool) => ({
+    // `fit`: the drill's question was model-written, so the checker may also
+    // say a prompt does not ask it (MISFIT; `checkItemKeys`).
+    feed_drill_check: (nodeTitle, drill, pool, { fit = false } = {}) => ({
         system: `You are a subject expert checking a practice drill before a learner plays it. Each numbered PROMPT has exactly one correct answer. You are NOT told which answer goes with which prompt — work every one out yourself, from the subject, as an expert would.
 CRITICAL: Output ONLY a JSON object:
 {"answers": [{"n": 1, "answer": "..."}, ...]}
@@ -4870,9 +4923,10 @@ ${pool ? `2. Decide the answer from the subject FIRST, then look at the POOL. If
 3. If the prompt has no single correct answer, write exactly AMBIGUOUS.
 4. Never repeat the prompt back as its own answer.`}
 5. Judge by the subject itself, not by what the drill's title or a lesson might have implied. Do not be agreeable: an answer is correct only if an expert would accept it as THE answer to that prompt.
-6. No explanations, no other keys.`,
+6. No explanations, no other keys.${fit && drill.promptLabel ? `
+7. The learner sees the drill's QUESTION printed above every prompt. If the question and the prompt, read together, ask for two different things (the question asks which roof ranks higher, the prompt asks for one building's roof form), write exactly MISFIT instead of an answer. An instruction such as "Translate" or "Give the reading" fits every prompt it can be applied to.` : ''}`,
         user: `Subject/topic: ${nodeTitle}
-Drill: ${drill.title || '(untitled)'}${drill.promptLabel ? `\nEach prompt answers the question: ${drill.promptLabel}` : ''}${drill.answerLabel ? `\nAnswers are: ${drill.answerLabel}` : ''}
+Drill: ${drill.title || '(untitled)'}${drill.promptLabel ? `\nThe drill's question, printed above every prompt: ${drill.promptLabel}` : ''}${drill.answerLabel ? `\nAnswers are: ${drill.answerLabel}` : ''}
 
 PROMPTS:
 ${drill.items.map((it, i) => `${i + 1}. ${it.prompt}`).join('\n')}${pool ? `
