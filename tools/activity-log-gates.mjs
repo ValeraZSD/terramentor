@@ -90,6 +90,8 @@ console.log('\nActivity log\n');
     for (const label of ['study days', 'study minutes', 'proven topics', 'checks', 'questions answered', 'card reviews', 'mock exams finished']) {
         eq(`a new library counts 0 ${label}`, (f.get(label) || '').split(' ')[0], '0');
     }
+    eq('a new library has no card grades', f.get('card grades'), 'Again 0, Hard 0, Good 0, Easy 0');
+    eq('a new library has nothing unfinished', f.get('unfinished'), 'mock exams 0, placement checks 0');
     eq('a new library has no study week yet', weekRows(text).length, 0);
 }
 
@@ -228,12 +230,14 @@ check('the log is a ring buffer, not an archive',
     time.run(proven, '2026-11-15T20', 'checks', 20 * 60000);
     time.run(cardsOnly, '2026-11-15T20', 'cards', 10 * 60000);
     time.run(quizzed, '2026-11-17T21', 'questions', 15 * 60000);
+    time.run(quizzed, '2026-11-17T21', 'paper', 5 * 60000);
 
-    const review = db.prepare('INSERT INTO review_log (card_id, reviewed_at, rating, source, external_id) VALUES (?, ?, 3, ?, ?)');
-    for (let i = 0; i < 3; i++) review.run(card, MON_9, 'app', null);
-    for (let i = 0; i < 2; i++) review.run(card, MON_16, 'app', null);
+    // Ratings are the button pressed: 1 Again, 2 Hard, 3 Good, 4 Easy.
+    const review = db.prepare('INSERT INTO review_log (card_id, reviewed_at, rating, source, external_id) VALUES (?, ?, ?, ?, ?)');
+    for (const rating of [1, 3, 3]) review.run(card, MON_9, rating, 'app', null);
+    for (const rating of [2, 4]) review.run(card, MON_16, rating, 'app', null);
     // History brought in from another app is not studying done here.
-    review.run(card, MON_9, 'anki', 'imported-1');
+    review.run(card, MON_9, 1, 'anki', 'imported-1');
 
     // Evidence through the real writer, then dated: the writer stamps "now".
     const evidence = [];
@@ -254,23 +258,48 @@ check('the log is a ring buffer, not an archive',
         VALUES (?, 'CANARYPROMPT question four', 5400, 5400, ?, ?, ?)`);
     sitting.run(paper, 'done', WED_18, WED_18);
     sitting.run(paper, 'writing', WED_18, null);
+    sitting.run(paper, 'marking', WED_18, null);
+    // Placement checks: one whose questions wait for answers, one answered,
+    // one that failed to be written (never started by the learner).
+    const probe = db.prepare('INSERT INTO placement_probes (project_id, state, targets, questions, answers) VALUES (?, ?, ?, ?, ?)');
+    probe.run(course, 'ready', '[]', '[{"q":"CANARYPROBE what is entropy"}]', '[]');
+    probe.run(course, 'done', '[]', '[{"q":"CANARYPROBE what is heat"}]', '["CANARYPROBEANSWER energy"]');
+    probe.run(course, 'failed', '[]', '[]', '[]');
+    // One still being written: no question has reached the learner yet.
+    probe.run(course, 'generating', '[]', '[]', '[]');
+    // A course in the trash: its open mock exam and placement check are no
+    // longer the learner's to finish, so they are not counted as unfinished.
+    const trashed = Number(db.prepare("INSERT INTO projects (name, position, deleted_at) VALUES ('CANARYTRASHED course', 1, '2026-11-20T00:00:00.000Z')")
+        .run().lastInsertRowid);
+    const trashedPaper = Number(db.prepare('INSERT INTO exam_papers (project_id, title, minutes) VALUES (?, ?, 90)')
+        .run(trashed, 'CANARYPAPER trashed exam').lastInsertRowid);
+    sitting.run(trashedPaper, 'writing', WED_18, null);
+    probe.run(trashed, 'ready', '[]', '[{"q":"CANARYPROBE trashed"}]', '[]');
 
     const text = exportText();
     const f = summaryFields(text);
     const count = (label) => (f.get(label) || '').split(' ')[0];
     eq('study days are counted on the learner\'s days', count('study days'), '3');
-    eq('study minutes are the study clock\'s total', count('study minutes'), '75');
+    eq('study minutes are the study clock\'s total', count('study minutes'), '80');
     eq('a topic proven by checks counts, one with only cards does not', count('proven topics'), '1');
     eq('checks are the attempts that can prove a topic', f.get('checks'), '5 (mastery checks 3, quizzes 1, paper exercises 1)');
     eq('questions answered leave card ratings out', count('questions answered'), '21');
     eq('card reviews are the ones done in this app', count('card reviews'), '5');
     eq('a mock exam counts once it is finished', count('mock exams finished'), '1');
+    // The buttons pressed on this app's reviews, the imported one left out.
+    eq('card grades split the app\'s reviews by the button pressed', f.get('card grades'), 'Again 1, Hard 1, Good 2, Easy 1');
+    // The study clock's rows by what was on screen, in the order the clock names them.
+    eq('study minutes split by activity', f.get('minutes by activity'), 'reading 30, questions 15, cards 10, checks 20, paper exercises 5');
+    // Not handed in (writing) or handed in and not yet marked (marking); a
+    // placement check whose questions wait for answers. Not one still being
+    // written, and nothing from the course in the trash.
+    eq('open work in live courses is counted', f.get('unfinished'), 'mock exams 2, placement checks 1');
     eq('courses are a number', count('courses'), '1');
     eq('the first study day is the learner\'s date', f.get('first study day'), '2026-11-09');
     // week of, days, minutes, checks, answers, reviews
     eq('one line per week, a Monday in the learner\'s calendar',
         JSON.stringify(weekRows(text)),
-        JSON.stringify([['2026-11-09', 1, 30, 0, 0, 3], ['2026-11-16', 2, 45, 5, 21, 2]]));
+        JSON.stringify([['2026-11-09', 1, 30, 0, 0, 3], ['2026-11-16', 2, 50, 5, 21, 2]]));
     check('a table that is not cut says nothing about a cut', !/latest \d+ only/.test(text));
 
     // The finished-project screen (server/completion.js) counts the same
@@ -323,14 +352,15 @@ check('the log is a ring buffer, not an archive',
     const e = summaryFields(edges);
     eq('a stored timestamp without T or Z lands on its learner\'s day, and a finished topic is a study day',
         (e.get('study days') || '').split(' ')[0], '7');
-    eq('study minutes include the early and the late row', (e.get('study minutes') || '').split(' ')[0], '90');
+    eq('study minutes include the early and the late row', (e.get('study minutes') || '').split(' ')[0], '95');
+    eq('and so do the minutes by activity', e.get('minutes by activity'), 'reading 45, questions 15, cards 10, checks 20, paper exercises 5');
     eq('the CURRENT_TIMESTAMP-shaped check counts', e.get('checks'), '6 (mastery checks 3, quizzes 2, paper exercises 1)');
     eq('the first study day is the oldest one', e.get('first study day'), '2025-06-02');
     const rows = weekRows(edges);
     eq('at most 52 week lines, a row after now included', rows.length, 52);
     eq('they start 51 weeks before this one', rows[0]?.[0], '2025-11-24');
     eq('and end on this week, holding the late row and the new days',
-        JSON.stringify(rows.slice(-2)), JSON.stringify([['2026-11-09', 1, 30, 0, 0, 3], ['2026-11-16', 5, 55, 6, 22, 2]]));
+        JSON.stringify(rows.slice(-2)), JSON.stringify([['2026-11-09', 1, 30, 0, 0, 3], ['2026-11-16', 5, 60, 6, 22, 2]]));
     // The totals cover all of it and the rows a year: the file says so, or
     // the rows look like they fail to add up.
     check('a cut week table says it holds the latest 52 weeks only', /^# {2}weeks: the latest 52 only/m.test(edges),
@@ -452,10 +482,31 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
     // so the real server boots — on a scratch library and a free port.
     process.env.PORT = String(await freePort());
     process.env.HOST = '127.0.0.1';
+    // The container case: the commit comes from the build argument.
+    const savedSha = process.env.GIT_SHA;
+    process.env.GIT_SHA = '0123abcd4567ef890123abcd4567ef890123abcd';
     const { serverReady } = await import('../server/index.js');
     await serverReady;
+    if (savedSha === undefined) delete process.env.GIT_SHA; else process.env.GIT_SHA = savedSha;
     const ai = await import('../server/ai.js');
     const tasks = await import('../server/tasks.js');
+
+    // A start line names the code that started: the version from package.json
+    // (read here, not through the server's own reader), how it is installed
+    // and which update channel it follows.
+    {
+        const pkgVersion = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+        const started = readActivity({ limit: 500 }).find(r => r.event === 'server.started' && /\bnode\b/.test(r.detail || ''));
+        console.log(`        server.started: ${started?.detail}`);
+        check('a start line carries the app version', (started?.detail || '').startsWith(`version ${pkgVersion} · `), started?.detail);
+        // A new library has no channel chosen, so it follows stable.
+        check('and how it is installed and which channel it follows',
+            /^version \S+ · (?:desktop|docker|git|source) · channel stable · /.test(started?.detail || ''), started?.detail);
+        check('and the commit it was built from', / · commit 0123abc · /.test(started?.detail || ''), started?.detail);
+        check('and still the server mode, node and platform',
+            new RegExp(` · (?:standalone|api-only) · node ${process.versions.node.replace(/\./g, '\\.')} · ${process.platform}$`).test(started?.detail || ''),
+            started?.detail);
+    }
     clearActivityLog();
 
     const system = `Reference material:\n${MARKS.document}`;
@@ -486,10 +537,11 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
     // The whole grammar of a failure: a word from a fixed list and/or a
     // status, then numbers and fixed words. Nothing here can hold a sentence.
     const NET = '(?:E[A-Z]{2,20}|UND_ERR_[A-Z_]+)';
-    const WHY = `(?:(?:timeout|aborted|looped|emptyReply|error|${NET})(?: · http \\d{3})?|http \\d{3})`
+    const WHY = `(?:(?:timeout|aborted|looped|emptyReply|unusableReply|vetoed|error|${NET})(?: · http \\d{3})?|http \\d{3})`
         + `(?: · ${NET})?(?: · \\d+ attempts?)?(?: · finish [a-z_]+)?$`;
     const FACTS = new RegExp(`^(?:openai|ollama) · gate/model-1(?: · [a-z]+)? · (?:\\d+ chars(?: · thinking \\d+)? · )?${WHY}`);
     const TASK_FACTS = new RegExp(`^summary · ${WHY}`);
+    const TASK_FACTS_FEED = new RegExp(`^feed · from feed · ${WHY}`);
     eq('every failure path wrote its event (3 calls, 1 stream, 1 task)',
         failed.map(r => r.event).sort().join(','), 'ai.failed,ai.failed,ai.failed,ai.failed,ai.stream_failed,task.error');
     for (const r of failed) {
@@ -502,8 +554,233 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
     check('a refused connection carries its network code', failed.some(r => /ECONNREFUSED/.test(r.detail || '')),
         failed.map(r => r.detail).join(' | '));
 
+    // ---- a failed feed task says why, from a fixed list -------------------
+    //
+    // The feed writes ahead of the learner as a background task. When it
+    // fails, `task.error` is the line a reader finds first, so it names the
+    // cause: the status a provider refused with, a timeout, or a reply the
+    // writer could not use. Driven through the real writer against a second
+    // loopback stub, one failure at a time on one requested topic; the app's
+    // own Try again (`retryLessonWrite`) ends the backoff between them.
+    let mode = 'refuse402';
+    // A body held open, which the endpoint itself ends after HOLD_MS only so a
+    // reader that never lets go cannot hang the gate. The checks assert the
+    // ORDER: the stream ended while the body was still open (`endedByEndpoint`
+    // false), never a duration, so a slow machine cannot fail a right reader.
+    const HOLD_MS = 10_000;
+    let endedByEndpoint = false;
+    const holdOpen = (res) => {
+        hanging.add(res);
+        let closed = false;
+        res.on('close', () => { closed = true; });
+        setTimeout(() => {
+            if (!closed && !res.writableEnded) { endedByEndpoint = true; res.end(); }
+        }, HOLD_MS).unref();
+    };
+    const feedStub = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', c => { body += c; });
+        req.on('end', () => {
+            if (mode === 'hang') { hanging.add(res); return; }
+            if (mode === 'finishThenSilence') {
+                // The answer and its finish, then a body that never ends and
+                // never sends a usage block or [DONE].
+                res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'MARKOUTPUT whole answer' } }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+                holdOpen(res);
+                return;
+            }
+            if (mode === 'finishThenError') {
+                // A whole answer, then an error chunk, then a body held open.
+                res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'MARKOUTPUT whole answer' } }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ error: { message: 'MARKOUTPUT late failure', code: 502 } })}\n\n`);
+                holdOpen(res);
+                return;
+            }
+            if (mode === 'toolsThenDrop') {
+                // A tool call in two pieces, its finish, then the connection
+                // drops while the reader waits for a usage block.
+                res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{"q":' } }] } }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"x"}' } }] } }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] })}\n\n`);
+                setTimeout(() => res.destroy(), 100);
+                return;
+            }
+            if (mode === 'refuse402') {
+                res.writeHead(402, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: { message: `out of credit for ${body.slice(0, 200)}` } }));
+                return;
+            }
+            const usage = { prompt_tokens: 120, completion_tokens: 7, total_tokens: 127, cost: 0.00042 };
+            if (/"stream":true/.test(body)) {
+                // OpenRouter's order: content, a chunk with the finish reason,
+                // then the usage on a chunk of its own, then [DONE].
+                res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'MARKOUTPUT streamed answer' } }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ choices: [], usage })}\n\n`);
+                res.end('data: [DONE]\n\n');
+                return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            // mode 'unusable': an answer, but not the JSON plan the writer asked for.
+            res.end(JSON.stringify({ choices: [{ message: { content: 'MARKOUTPUT not a plan at all' }, finish_reason: 'stop' }], usage }));
+        });
+    });
+    await new Promise(r => feedStub.listen(0, '127.0.0.1', r));
+    setSetting.run('ai_openai_base_url', `http://127.0.0.1:${feedStub.address().port}/v1`);
+    const feed = await import('../server/feedGen.js');
+    const feedCourse = Number(db.prepare("INSERT INTO projects (name, position) VALUES ('CANARYFEEDCOURSE', 9)").run().lastInsertRowid);
+    const feedTopic = Number(db.prepare('INSERT INTO nodes (project_id, title, is_note, position) VALUES (?, ?, 0, 0)')
+        .run(feedCourse, 'CANARYFEEDTOPIC osmosis').lastInsertRowid);
+    const feedErrors = () => readActivity({ limit: 500 }).filter(r => r.event === 'task.error' && r.projectId === feedCourse);
+    const failFeed = async (next, ms = 15000) => {
+        const before = feedErrors().length;
+        mode = next;
+        if (before === 0) feed.requestNode(feedTopic); else feed.retryLessonWrite(feedTopic);
+        for (let waited = 0; waited < ms && feedErrors().length === before; waited += 50) await new Promise(r => setTimeout(r, 50));
+        return feedErrors()[0]?.detail || null;
+    };
+    const shortTimeouts = { ...ai.OPERATION_TIMEOUTS };
+    for (const k of Object.keys(ai.OPERATION_TIMEOUTS)) ai.OPERATION_TIMEOUTS[k] = 300;
+    let refusedWhy, timeoutWhy;
+    try {
+        refusedWhy = await failFeed('refuse402');
+        timeoutWhy = await failFeed('hang');
+    } finally {
+        Object.assign(ai.OPERATION_TIMEOUTS, shortTimeouts);
+    }
+    const unusableWhy = await failFeed('unusable');
+    for (const [what, why] of [['refused with 402', refusedWhy], ['timed out', timeoutWhy], ['given an unusable reply', unusableWhy]]) {
+        console.log(`        task.error (${what}): ${why}`);
+        check(`a feed task ${what} is logged as facts only`, TASK_FACTS_FEED.test(why || ''), why);
+    }
+    check('a refused feed task carries the status', /^feed · from feed · http 402\b/.test(refusedWhy || ''), refusedWhy);
+    check('a feed task that timed out says timeout', /^feed · from feed · timeout\b/.test(timeoutWhy || ''), timeoutWhy);
+    check('a feed task given a reply it could not use says so', /^feed · from feed · unusableReply$/.test(unusableWhy || ''), unusableWhy);
+    eq('the three failures read three different ways', new Set([refusedWhy, timeoutWhy, unusableWhy]).size, 3);
+    check('none of them is a bare "error"', ![refusedWhy, timeoutWhy, unusableWhy].some(w => / · error$/.test(w || '')),
+        [refusedWhy, timeoutWhy, unusableWhy].join(' | '));
+
+    // ---- a call's tokens and cost, as the provider reports them -----------
+    //
+    // Tokens from any endpoint that sends a usage block; a cost only from the
+    // one that documents it (OpenRouter's `usage.cost`, in US dollars), never
+    // from a price table of ours. This stub is loopback, so it is not
+    // OpenRouter: the lines carry tokens and no cost. The cost on the
+    // OpenRouter wire is pinned through `usageFacts` below.
+    {
+        // The feed failures above are in the log now; the reset below would
+        // take them out of the closing scan, so they are scanned here first.
+        const feedLog = [...streamActivityLog()].join('');
+        for (const mark of ['MARKPROMPT', 'MARKOUTPUT', 'CANARYFEED']) {
+            check(`the log after the feed failures carries no ${mark}`, !feedLog.includes(mark),
+                feedLog.split('\n').find(l => l.includes(mark))?.slice(0, 160));
+        }
+    }
+    clearActivityLog();
+    // Only OpenRouter's wire is read on after the finish for its usage. This
+    // stub's loopback wire is `generic`, so it is added for the cases below
+    // and taken out again before the case that pins the other wires.
+    ai.USAGE_AFTER_FINISH.add('generic');
+    mode = 'answer';
+    await ai.generateResponse(MARKS.prompt, system, [], { operation: 'summary' });
+    for await (const _ of ai.streamResponse(MARKS.prompt, system, [])) { /* drain */ }
+    const requestLine = readActivity({ limit: 20 }).find(r => r.event === 'ai.request');
+    const streamLine = readActivity({ limit: 20 }).find(r => r.event === 'ai.stream');
+    console.log(`        ai.request: ${requestLine?.detail}`);
+    console.log(`        ai.stream:  ${streamLine?.detail}`);
+    check('a call carries the tokens the endpoint reported', / · 120 in · 7 out$/.test(requestLine?.detail || ''), requestLine?.detail);
+    check('a stream carries them too, from the usage chunk after its finish', / · 120 in · 7 out$/.test(streamLine?.detail || ''), streamLine?.detail);
+    check('an endpoint that does not document a cost gets none on the line',
+        !/USD/.test(`${requestLine?.detail} ${streamLine?.detail}`));
+    // The wait for a usage block after the finish is bounded: an endpoint that
+    // finishes and then holds the body open still gets the whole answer out,
+    // with nothing after it, before the endpoint lets go; and a caller that
+    // aborts in that wait still gets the abort.
+    {
+        mode = 'finishThenSilence';
+        endedByEndpoint = false;
+        let text = '';
+        for await (const part of ai.streamResponse(MARKS.prompt, system, [])) if (part.type === 'content') text += part.content;
+        eq('a finished stream with no usage and no end gives the whole answer', text, 'MARKOUTPUT whole answer');
+        check('and ends on its own while the endpoint still holds the body open', !endedByEndpoint);
+
+        const controller = new AbortController();
+        const aborted = await threw(async () => {
+            for await (const part of ai.streamResponse(MARKS.prompt, system, [], { signal: controller.signal })) {
+                if (part.type === 'content') setTimeout(() => controller.abort(), 100);
+            }
+        });
+        check('a caller that aborts during the wait for usage gets the abort', aborted);
+
+        // The wait is lengthened past the endpoint's hold, so only the error
+        // chunk itself can end the stream before the endpoint lets go.
+        mode = 'finishThenError';
+        endedByEndpoint = false;
+        const usualWait = ai.USAGE_WAIT.ms;
+        ai.USAGE_WAIT.ms = HOLD_MS * 6;
+        let answer = '', lateThrew = false;
+        try {
+            for await (const part of ai.streamResponse(MARKS.prompt, system, [])) if (part.type === 'content') answer += part.content;
+        } catch { lateThrew = true; } finally { ai.USAGE_WAIT.ms = usualWait; }
+        check('an error after the finish leaves the whole answer standing', !lateThrew && answer === 'MARKOUTPUT whole answer',
+            JSON.stringify({ lateThrew, answer }));
+        check('and ends the wait for usage itself, before the endpoint lets go', !endedByEndpoint);
+
+        mode = 'toolsThenDrop';
+        const tools = [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: { q: { type: 'string' } } } } }];
+        const calls = [];
+        let dropThrew = false;
+        try {
+            for await (const part of ai.streamResponse(MARKS.prompt, system, [], { tools })) if (part.type === 'tool_calls') calls.push(...part.calls);
+        } catch { dropThrew = true; }
+        check('tool calls streamed before the finish survive a connection that drops in the wait',
+            !dropThrew && calls.length === 1 && calls[0].name === 'lookup' && calls[0].arguments === '{"q":"x"}',
+            JSON.stringify({ dropThrew, calls }));
+
+        // Any other wire ends at its finish: with the wait lengthened past the
+        // endpoint's hold, a stream that finishes and then holds the body
+        // open still ends first.
+        ai.USAGE_AFTER_FINISH.delete('generic');
+        mode = 'finishThenSilence';
+        endedByEndpoint = false;
+        ai.USAGE_WAIT.ms = HOLD_MS * 6;
+        let other = '';
+        try {
+            for await (const part of ai.streamResponse(MARKS.prompt, system, [])) if (part.type === 'content') other += part.content;
+        } finally { ai.USAGE_WAIT.ms = usualWait; }
+        check('a wire that does not send usage after the finish ends at the finish, whole',
+            other === 'MARKOUTPUT whole answer' && !endedByEndpoint, JSON.stringify({ other, endedByEndpoint }));
+    }
+    {
+        const { usageFacts } = await import('../server/usageFacts.js');
+        const u = { prompt_tokens: 1500, completion_tokens: 230, cost: 0.0123 };
+        eq('OpenRouter: tokens and the cost it reports', usageFacts(u, 'openrouter'), '1500 in · 230 out · USD 0.0123');
+        eq('another endpoint sending a cost field: tokens only', usageFacts(u, 'generic'), '1500 in · 230 out');
+        eq('a free model costs USD 0', usageFacts({ ...u, cost: 0 }, 'openrouter'), '1500 in · 230 out · USD 0');
+        eq('a tiny cost keeps its digits', usageFacts({ ...u, cost: 0.00000042 }, 'openrouter'), '1500 in · 230 out · USD 0.00000042');
+        eq('no cost reported: no cost written', usageFacts({ prompt_tokens: 1, completion_tokens: 2 }, 'openrouter'), '1 in · 2 out');
+        eq('a cost that is not a number is not written', usageFacts({ ...u, cost: '0.5' }, 'openrouter'), '1500 in · 230 out');
+        eq('a negative cost is not written', usageFacts({ ...u, cost: -1 }, 'openrouter'), '1500 in · 230 out');
+        eq('a cost with no tokens still reads', usageFacts({ cost: 0.5 }, 'openrouter'), 'USD 0.5');
+        eq('no usage block: nothing', usageFacts(null, 'openrouter'), '');
+    }
+    {
+        const after = [...streamActivityLog()].join('');
+        for (const mark of ['MARKPROMPT', 'MARKDOC', 'MARKOUTPUT', 'CANARYFEED']) {
+            check(`the log after the feed and usage cases carries no ${mark}`, !after.includes(mark),
+                after.split('\n').find(l => l.includes(mark))?.slice(0, 160));
+        }
+    }
+
     for (const res of hanging) { try { res.destroy(); } catch { /* gone */ } }
     stub.close();
+    feedStub.close();
 
     // The button's own URL: the summary has to reach the file a person saves,
     // not only the function this suite calls.

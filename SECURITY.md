@@ -1152,8 +1152,14 @@ Submit on GitHub.
 ## The activity log
 
 Settings → Library & about → **Activity log** keeps a local record of what the app did: model calls (which
-provider, which model id, which operation, how long, how much came back), background jobs and
-their failures, projects created, imported and deleted, each server start, and each press of
+provider, which model id, which operation, how long, how much came back, the tokens in and out
+when the endpoint reports them, and the cost in US dollars when the endpoint is OpenRouter, which
+sends it with every answer; the app keeps no price list of its own), background jobs and
+their failures (why one failed, as a word from a fixed list or an HTTP status: `http 402`,
+`timeout`, `unusableReply` for an answer the app could not use, `vetoed` for one a check
+refused; never the error's text), projects created, imported and deleted, each server
+start (the app version, how it is installed, the update channel, the commit when known, the
+Node.js version and the operating system), and each press of
 "Share it on Tailscale" with whether it took and, if not, which kind of refusal (a word from a
 fixed list, never what Tailscale printed, which names your computer on your tailnet), and each
 time a saved AI or search key is added, replaced or removed (which connection, by its number and
@@ -1169,9 +1175,12 @@ by line first. The study summary at the top of the file is different: it says ho
 you studied, so look at it before you decide who gets the file.
 
 The downloaded file starts with a study summary, worked out from your study record at the
-moment you press Download: study days, study minutes, proven topics, checks taken, questions
-answered, card reviews done in the app, mock exams finished, the number of courses, the first
-study day, and one line per week (days, minutes, checks, answers, reviews) for up to a year.
+moment you press Download: study days, study minutes and the minutes per activity (reading,
+questions, cards, checks, paper exercises), proven topics, checks taken, questions answered,
+card reviews done in the app and how many of them were Again, Hard, Good and Easy, mock exams
+finished, mock exams not yet handed in or not yet marked, placement checks written and not yet
+answered (courses in the trash left out of both), the number of courses,
+the first study day, and one line per week (days, minutes, checks, answers, reviews) for up to a year.
 It is numbers and dates only: it selects no title, note, card, question, answer or course name,
 so none can be in the file. It is not stored anywhere and the app does not send it either; it is
 in the file because the log alone, which keeps only its newest events, cannot show whether
