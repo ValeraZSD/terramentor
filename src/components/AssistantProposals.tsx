@@ -955,9 +955,10 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
 
     const applied = outcome?.state === 'applied';
     const current = plan && plan !== 'missing' ? plan : null;
-    // The course gone, or a plan that cannot be read: nothing to offer.
-    if (!applied && !current) return null;
-    const steps = applied ? outcome!.steps : current!.steps;
+    // The course gone, or a plan that cannot be read: nothing to offer, unless
+    // an Apply or Undo is on record (its steps and what Undo kept still show).
+    if (!outcome && !current) return null;
+    const steps = applied || !current ? outcome!.steps : current.steps;
     const course = courseName ?? current?.course ?? '';
 
     const reload = () => { void loadProjects({ silent: true }); void refreshNodes(); };
@@ -968,6 +969,7 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
         try {
             const r = await api.applyAssistantOutline({ projectId: proposal.projectId, ops: proposal.ops, stamp: current.stamp, source });
             setOutcome({ state: 'applied', editId: r.id, steps: r.steps });
+            setNote(null);
             reload();
         } catch (e) {
             const err = e as { status?: number; data?: { preview?: OutlinePlan } };
@@ -984,6 +986,7 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
     const undo = async () => {
         if (!outcome) return;
         setBusy(true);
+        setNote(null);
         try {
             const r = await api.undoAssistantEdit(outcome.editId);
             setOutcome({ ...outcome, state: 'undone', kept: r.gone ? undefined : r.kept });
@@ -1030,7 +1033,7 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
             <div className="pt-3 empty:hidden">
                 <ApplyFoot
                     outcome={outcome ? { state: outcome.state, editId: outcome.editId, before: {}, kept: outcome.kept } : undefined}
-                    busy={busy} inPlace={false} canApply={applied || steps.some(s => s.ok)}
+                    busy={busy} inPlace={false} canApply={applied || !!current?.steps.some(s => s.ok)}
                     onApply={apply} onUndo={undo}
                     applyLabel={t("Apply")} appliedLabel={t("Applied")}
                 />
