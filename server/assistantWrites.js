@@ -26,8 +26,11 @@ export const CARD_SIDE_MAX = 2000;
  * must not make two cards.
  *
  * Throws on anything that is not a real topic or not a real card.
+ *
+ * `byLearner`: the learner typed the back themselves (a card made from a
+ * selected term with no model in the app), so it carries no model's name.
  */
-export function addAssistantCard({ nodeId, front, back, extra = null }) {
+export function addAssistantCard({ nodeId, front, back, extra = null, byLearner = false }) {
     const f = String(front ?? '').trim();
     const b = String(back ?? '').trim();
     const x = extra == null ? null : String(extra).trim() || null;
@@ -49,7 +52,7 @@ export function addAssistantCard({ nodeId, front, back, extra = null }) {
     // Every card starts NEW (next_review NULL): the scheduler decides when it
     // is first shown, like any other card the learner did not write.
     const info = db.prepare('INSERT INTO flashcards (node_id, front, back, extra, generated_by) VALUES (?, ?, ?, ?, ?)')
-        .run(node.id, f, b, x, aiProvenance({ job: 'conversation' }));
+        .run(node.id, f, b, x, byLearner ? null : aiProvenance({ job: 'conversation' }));
     return { id: Number(info.lastInsertRowid), existed: false };
 }
 
