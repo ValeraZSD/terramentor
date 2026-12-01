@@ -216,7 +216,7 @@ process.env.AI_API_KEY = 'stub-key';
 const { default: db } = await import(B + 'database.js');
 if (!String(db.name).startsWith(scratch)) { console.error(`refusing to run: the database is ${db.name}, not the scratch library`); process.exit(2); }
 db.prepare(`INSERT INTO settings (key, value) VALUES ('ai_enabled', 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run();
-const { vetLessonVisuals, vetLessonDrills, ITEM_CHECK_PASSES } = await import(B + 'feedQuality.js');
+const { vetLessonVisuals, vetLessonDrills, ITEM_CHECK_PASSES, DRILL_CHECK_GENERATION } = await import(B + 'feedQuality.js');
 const { generateForNode, pendingLessonCheck, recheckStoredLessons } = await import(B + 'feedGen.js');
 const { finalizeFlashcards } = await import(B + 'studyMaterial.js');
 const { generatePaperExercise } = await import(B + 'paper.js');
@@ -257,7 +257,7 @@ section('3. a NEW lesson goes through the fact audit and the drill check');
     check('the drill is served without "after P → R" and keeps the other eleven', served?.items.length === 11 && !served.items.some(i => i.answer === 'R' && i.prompt.endsWith('P')),
         JSON.stringify(served?.items.map(i => `${i.prompt}=${i.answer}`)));
     check('the drill check never saw which answer belongs to which prompt', seen.filter(s => s.system.includes('checking a practice drill')).every(s => !/Буква после P.*R/.test(s.user)));
-    check('the row records what was removed and that both checks ran', meta.drillItemsRemoved?.length === 1 && meta.drillItemsRemoved[0].key === 'R' && meta.factChecked === true && meta.drillsChecked === true && meta.audited === true,
+    check('the row records what was removed and that both checks ran', meta.drillItemsRemoved?.length === 1 && meta.drillItemsRemoved[0].key === 'R' && meta.factChecked === true && meta.drillsChecked === DRILL_CHECK_GENERATION && meta.audited === true,
         JSON.stringify(meta));
 }
 
@@ -336,6 +336,110 @@ section('3b. a lesson the auditor could not read is not stamped as read');
     check('…so the background re-check reaches it', pendingLessonCheck(node)?.facts === true);
 }
 
+section('3c. a drill whose question does not fit its items');
+{
+    // The real case: "Which roof ranks higher?" printed over "Roof form of the
+    // Hall of Supreme Harmony". Every key is right, so the key check passed it.
+    const BUILDINGS = ['the Hall of Supreme Harmony', 'the Hall of Central Harmony', 'the Hall of Preserving Harmony', 'the Meridian Gate', 'the Hall of Mental Cultivation', 'a side gate'];
+    const ROOFS = ['Double-eaved hip roof', 'Single-eaved pyramidal roof', 'Double-eaved gable-and-hip roof', 'Double-eaved hip roof', 'Single-eaved gable-and-hip roof', 'Plain gable'];
+    const LABEL = 'Which roof ranks higher?';
+    const ROOF_ITEMS = BUILDINGS.map((b, i) => ({ prompt: `Roof form of ${b}`, answer: ROOFS[i] }));
+    const ROOF_DRILL = fence(ROOF_ITEMS, { title: 'Chinese roof hierarchy', prompt_label: LABEL });
+    const misfits = ROOF_ITEMS.map(() => 'MISFIT');
+
+    // Before the fix the checker was never told it may say so.
+    seen.length = 0;
+    drillCalls = 0;
+    scripted = [ROOFS, ROOFS];
+    await vetLessonDrills(ROOF_DRILL, 'Imperial roofs');
+    const asks = seen.filter(s => s.system.includes('checking a practice drill'));
+    check('a drill with a question: both passes may answer MISFIT', asks.length === 2 && asks.every(a => /MISFIT/.test(a.system)), `${asks.length} asks`);
+    seen.length = 0;
+    drillCalls = 0;
+    scripted = [ROOFS, ROOFS];
+    await vetLessonDrills(fence(ROOF_ITEMS, { title: 'Chinese roof hierarchy', prompt_label: undefined }), 'Imperial roofs');
+    check('a drill with no question is not asked about one', seen.filter(s => s.system.includes('checking a practice drill')).every(a => !/MISFIT/.test(a.system)));
+
+    // Every item misfits: the QUESTION is the wrong half. It comes off, the
+    // items stay, and their keys are checked again without it.
+    seen.length = 0;
+    drillCalls = 0;
+    scripted = [misfits, misfits, ROOFS, ROOFS];
+    const all = await vetLessonDrills(`${PROSE}\n\n${ROOF_DRILL}`, 'Imperial roofs');
+    scripted = null;
+    const served = (await parseDrillSpec(findDrills(all.markdown)[0]?.body || '')).spec;
+    check('no item fits the question: the question comes off and all six items stay',
+        served?.promptLabel === undefined && served?.items.length === 6 && served.title === 'Chinese roof hierarchy', JSON.stringify(served && { l: served.promptLabel, n: served.items.length }));
+    const recheck = seen.filter(s => s.system.includes('checking a practice drill')).slice(2);
+    check('…and the keys are checked again, without the question', drillCalls === 4 && recheck.length === 2 && recheck.every(a => !a.user.includes(LABEL) && !/MISFIT/.test(a.system)), `${drillCalls} calls`);
+    check('…and the change is recorded with the question it took off', all.changed && all.removed.some(r => r.label === LABEL && !r.prompt), JSON.stringify(all.removed));
+
+    // A wrong key is still caught on the re-check.
+    drillCalls = 0;
+    scripted = [misfits, misfits, ROOFS.map((r, i) => i === 5 ? 'Single-eaved hip roof' : r), ROOFS.map((r, i) => i === 5 ? 'Single-eaved hip roof' : r)];
+    arbiterCalls.length = 0;
+    await vetLessonDrills(ROOF_DRILL, 'Imperial roofs');
+    scripted = null;
+    check('…a key the re-check disputes still goes to the second look', arbiterCalls.length === 1 && arbiterCalls[0].includes('a side gate'), arbiterCalls[0]);
+
+    // One item misfits a question the rest answer: the ITEM is the wrong half.
+    const PAIRS = [
+        ['Double-eaved hip roof or single-eaved hip roof', 'Double-eaved hip roof'],
+        ['Gable-and-hip roof or plain gable', 'Gable-and-hip roof'],
+        ['Pyramidal roof or plain gable', 'Pyramidal roof'],
+        ['Double-eaved gable-and-hip roof or single-eaved hip roof', 'Double-eaved gable-and-hip roof'],
+        ['Single-eaved hip roof or rolled-ridge roof', 'Single-eaved hip roof'],
+        ['Hip roof or gable-and-hip roof', 'Hip roof'],
+        ['Gable-and-hip roof or rolled-ridge roof', 'Gable-and-hip roof'],
+    ];
+    const MIXED = fence([...PAIRS.map(([prompt, answer]) => ({ prompt, answer })), { prompt: 'Roof form of the Hall of Supreme Harmony', answer: 'Double-eaved hip roof' }],
+        { title: 'Chinese roof hierarchy', prompt_label: LABEL });
+    const keys = [...PAIRS.map(p => p[1]), 'MISFIT'];
+    drillCalls = 0;
+    scripted = [keys, keys];
+    const one = await vetLessonDrills(MIXED, 'Imperial roofs');
+    scripted = null;
+    const kept = (await parseDrillSpec(findDrills(one.markdown)[0]?.body || '')).spec;
+    check('one item of eight misfits: that item goes, the question and the other seven stay',
+        kept?.promptLabel === LABEL && kept.items.length === 7 && !kept.items.some(i => i.prompt.startsWith('Roof form')), JSON.stringify(kept?.items.map(i => i.prompt)));
+    check('…and the reason names the question', one.removed.length === 1 && one.removed[0].prompt.startsWith('Roof form') && one.removed[0].reason.includes(LABEL), JSON.stringify(one.removed));
+
+    // A checker that dresses the word up still means it.
+    drillCalls = 0;
+    scripted = [[...PAIRS.map(p => p[1]), 'MISFIT.'], [...PAIRS.map(p => p[1]), '"Misfit"']];
+    const dressed = await vetLessonDrills(MIXED, 'Imperial roofs');
+    scripted = null;
+    check('"MISFIT." and "Misfit" in quotes count as MISFIT, never as a disputed key', dressed.removed.length === 1 && dressed.removed[0].reason.includes(LABEL), JSON.stringify(dressed.removed));
+
+    // One pass alone is not enough: a checker that says MISFIT once is noise.
+    drillCalls = 0;
+    scripted = [keys, [...PAIRS.map(p => p[1]), 'Double-eaved hip roof']];
+    const noisy = await vetLessonDrills(MIXED, 'Imperial roofs');
+    scripted = null;
+    check('MISFIT from one pass of two removes nothing', noisy.removed.length === 0 && noisy.markdown === MIXED, JSON.stringify(noisy.removed));
+
+    // Half or more misfit, but not all: neither half can be trusted, the drill goes.
+    const half = [...PAIRS.slice(0, 4).map(p => p[1]), 'MISFIT', 'MISFIT', 'MISFIT', 'MISFIT'];
+    drillCalls = 0;
+    scripted = [half, half];
+    const split = await vetLessonDrills(MIXED, 'Imperial roofs');
+    scripted = null;
+    check('four of eight misfit: the whole drill goes', findDrills(split.markdown).length === 0 && split.removed.some(r => !r.prompt && /whole drill/.test(r.reason)), JSON.stringify(split.removed));
+}
+
+section('3d. a stored drill checked before the question check is read again');
+{
+    const node = mkNode('Imperial roofs');
+    const add = (content, meta) => Number(db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'lesson', ?, ?, ?, 'consumed')`)
+        .run(node, db.prepare(`SELECT COALESCE(MAX(seq), 0) + 2 AS s FROM feed_items WHERE node_id = ?`).get(node).s, content, JSON.stringify(meta)).lastInsertRowid);
+    const labelled = add(`${PROSE}\n\n${fence(FRISIAN_ITEMS.slice(0, 6))}`, { partIndex: 1, audited: true, factChecked: true, drillsChecked: true });
+    check('a labelled drill stamped by the older check is due again', pendingLessonCheck(node)?.row.id === labelled && pendingLessonCheck(node).drills === true);
+    db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify({ partIndex: 1, audited: true, factChecked: true, drillsChecked: DRILL_CHECK_GENERATION }), labelled);
+    check('…and not once the current check has read it', pendingLessonCheck(node) === null);
+    add(`${PROSE}\n\n${fence(FRISIAN_ITEMS.slice(0, 6), { prompt_label: undefined })}`, { partIndex: 2, audited: true, factChecked: true, drillsChecked: true });
+    check('a drill with no question, stamped by the older check, is not read again', pendingLessonCheck(node) === null);
+}
+
 section('4. a STORED lesson, written before these checks, is re-checked');
 {
     const node = mkNode('Буквы фризского алфавита');
@@ -366,7 +470,7 @@ section('4. a STORED lesson, written before these checks, is re-checked');
     const after = lessons(node);
     const read = after.find(r => r.id === readId);
     check('the READ lesson keeps its text (a part already read is not rewritten)…', read?.content.includes('нет — точнее'));
-    check('…but loses the wrong drill item, in place', read && !read.content.includes('"answer":"R"') && (JSON.parse(read.meta).drillsChecked === true));
+    check('…but loses the wrong drill item, in place', read && !read.content.includes('"answer":"R"') && (JSON.parse(read.meta).drillsChecked === DRILL_CHECK_GENERATION));
     check('the UNREAD lesson with a false statement is gone, with its unread question, to be written again',
         !after.some(r => r.seq === 3) && !db.prepare(`SELECT 1 FROM feed_items WHERE node_id = ? AND kind = 'question' AND seq = 4`).get(node));
     check('nothing is left due on the topic', pendingLessonCheck(node) === null);

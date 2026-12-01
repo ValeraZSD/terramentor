@@ -1105,12 +1105,26 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
  * more call that sees both side by side, unlabelled (`feed_drill_arbiter`),
  * and an item is removed only when that look rejects its key.
  *
- * Returns `{ gone: Map<index, reason>, unchecked: string | null }`: `unchecked`
- * says why some items got no verdict from either pass, and an item with no
- * verdict is never in `gone` — a checker that could not answer is not
+ * A set with a QUESTION (`promptLabel`) is printed above every prompt, and a
+ * right key under the wrong question still reads as a bad drill ("Which roof
+ * ranks higher?" over "Roof form of the Hall of Supreme Harmony"). So both
+ * passes may answer MISFIT, and an item both call so is returned in `misfit`
+ * rather than judged on its key: which half is wrong, the question or the
+ * item, is the caller's call (`vetLessonDrills`).
+ *
+ * Returns `{ gone: Map<index, reason>, misfit: Set<index>, unchecked: string | null }`:
+ * `unchecked` says why some items got no verdict from either pass, and an item
+ * with no verdict is never in `gone` — a checker that could not answer is not
  * evidence against the item (verifyQuestion's rule).
  */
 export const ITEM_CHECK_PASSES = 2;
+
+/**
+ * Which drill check a lesson row cleared, stamped as `meta.drillsChecked`.
+ * 2 added the MISFIT question check; a row stamped `true` (the key check
+ * alone) whose drill has a question is read again (`pendingLessonCheck`).
+ */
+export const DRILL_CHECK_GENERATION = 2;
 
 /** A key a free answer can be compared with: at most 4 words and 32 characters. */
 export function isShortKey(key) {
@@ -1124,6 +1138,7 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
     const judged = new Set();
     const echoed = new Set();
     const contested = new Map(); // index → { theirs, free }: a cold answer that is not the key
+    const misfitVotes = new Map(); // index → passes that called the prompt a MISFIT for the set's question
     const failures = [];
     // The value each prompt is paired with elsewhere in the set, both ways:
     // answering a key's partner is a direction mix-up, not a different answer.
@@ -1152,6 +1167,7 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
         items.forEach((it, i) => {
             if (!verdicts.has(i)) return;
             const theirs = verdicts.get(i);
+            if (set.promptLabel && /^["'«\s]*misfit["'».!\s]*$/i.test(theirs)) { misfitVotes.set(i, (misfitVotes.get(i) || 0) + 1); return; }
             const agrees = sameOption(theirs, it.answer) || sameAnswer(theirs, it.answer);
             const echo = !agrees && (sameOption(theirs, it.prompt) || partners(it.answer).some(p => sameOption(p, theirs)));
             if (echo) { echoed.add(i); return; }
@@ -1195,18 +1211,27 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
     // reported and checked again later. An item the checker only ever echoed
     // is not: asking again gets the same echo, and a retry a day for ever
     // would be the cost of one mislabelled drill.
-    const unjudged = items.filter((_, i) => !judged.has(i) && !gone.has(i) && !echoed.has(i)).length;
+    // A prompt that does not ask the set's question counts only when EVERY
+    // pass says so: one MISFIT beside a real answer is a checker's slip, and
+    // the other pass has judged the key.
+    const misfit = new Set([...misfitVotes].filter(([i, v]) => v === ITEM_CHECK_PASSES && !gone.has(i)).map(([i]) => i));
+    const unjudged = items.filter((_, i) => !judged.has(i) && !gone.has(i) && !echoed.has(i) && !misfit.has(i)).length;
     const unchecked = failures.length ? failures[0]
         : arbiterFailed ? arbiterFailed
             : unjudged ? `${unjudged} of ${items.length} items got no verdict` : null;
-    return { gone, unchecked };
+    return { gone, misfit, unchecked };
 }
 
 /**
  * Check the answer key of every ```drill in a lesson, and take out what fails.
  * Returns { markdown, removed, unchecked, changed } — `removed` lists
- * `{ drill, prompt, key, reason }` per item taken out (and `{ drill, reason }`
- * for a whole drill), `unchecked` the drills no full verdict was had on.
+ * `{ drill, prompt, key, reason }` per item taken out (`{ drill, label, reason }`
+ * for a question taken off, `{ drill, reason }` for a whole drill), `unchecked`
+ * the drills no full verdict was had on.
+ *
+ * A drill whose question NO item asks loses the question and keeps its items,
+ * re-checked without it; a few items that do not ask a question the rest
+ * answer go like wrong keys.
  *
  * Items are removed rather than the lesson rewritten, for the reason
  * `vetLessonVisuals` removes a lying visual: asking the same model to fix its
@@ -1224,13 +1249,34 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal } = {}) {
         const parsed = parseDrillBody(drill.body);
         // The player cannot read it either and serves nothing: no key to check.
         if (!parsed || parsed.items.length < 2) continue;
-        const { gone, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal });
+        let { gone, misfit, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal });
+        let target = parsed;
+        let source = drill;
+        if (misfit.size > parsed.items.length / 2 && parsed.items.every((_, i) => misfit.has(i) || gone.has(i))) {
+            // No item asks the drill's question: the QUESTION is the wrong
+            // half. It comes off, and the items' keys are checked again
+            // without it, since every answer so far was a MISFIT, not a key.
+            const obj = { ...parsed.obj };
+            delete obj.prompt_label;
+            delete obj.promptLabel;
+            target = { ...parsed, obj, promptLabel: '' };
+            source = { ...drill, block: `\`\`\`${drill.lang}\n${JSON.stringify(obj)}\n\`\`\`` };
+            removed.push({ drill: parsed.title, label: parsed.promptLabel.slice(0, 120), reason: 'no item asks the drill\'s question, so the question was taken off and the items checked again without it' });
+            ({ gone, unchecked: why } = await checkItemKeys(nodeTitle, target, { signal }));
+        } else {
+            // A few items do not ask a question the rest answer: those ITEMS
+            // are the wrong half, and go like a wrong key.
+            for (const i of misfit) gone.set(i, `the prompt does not ask the drill's question "${parsed.promptLabel.slice(0, 80)}"`);
+        }
         if (why) unchecked.push({ drill: parsed.title, reason: why });
-        if (!gone.size) continue;
+        if (!gone.size) {
+            if (source !== drill) text = replaceDrill(text, drill.block, source.block);
+            continue;
+        }
         for (const [i, reason] of gone) {
             removed.push({ drill: parsed.title, prompt: parsed.items[i].prompt.slice(0, 120), key: parsed.items[i].answer.slice(0, 120), reason });
         }
-        const replacement = rewriteDrill(drill, parsed, [...gone.keys()]);
+        const replacement = rewriteDrill(source, target, [...gone.keys()]);
         if (replacement == null) removed.push({ drill: parsed.title, reason: `${gone.size} of ${parsed.items.length} items failed — the whole drill was removed` });
         text = replaceDrill(text, drill.block, replacement);
     }

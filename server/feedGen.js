@@ -7,7 +7,7 @@ import { compileWidget, getCachedBuild, specHashOf, extractWidgetSpecs } from '.
 import { generatePaperExercise, paperAuditQuestion } from './paper.js';
 import {
     lessonDefects, questionDefects, citationFaults, questionWeaknesses, stripSelfCertifyingCloser,
-    vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS,
+    vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
 import { generateMaterial } from './studyMaterial.js';
@@ -19,7 +19,7 @@ import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
-import { findDrills } from './drillCheck.js';
+import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot } from './itemReports.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
@@ -459,7 +459,11 @@ export function pendingLessonCheck(nodeId, { now = Date.now() } = {}) {
         const meta = safeParse(row.meta) || {};
         const due = Date.parse(meta.recheckNext || '');
         if (Number.isFinite(due) && due > now) continue;
-        const drills = !meta.drillsChecked && findDrills(row.content).length > 0;
+        // A row the key check alone cleared (`true`) is read again only if a
+        // drill has a question that check never held its prompts against.
+        const fenced = findDrills(row.content);
+        const drills = fenced.length > 0 && (!meta.drillsChecked
+            || (meta.drillsChecked !== DRILL_CHECK_GENERATION && fenced.some(d => parseDrillBody(d.body)?.promptLabel)));
         const facts = row.status === 'ready' && !meta.factChecked;
         if (drills || facts) return { type: 'recheck', row, meta, drills, facts };
     }
@@ -489,11 +493,11 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
         const v = await vetLessonDrills(content, f.title, { signal });
         content = v.markdown;
         for (const r of v.removed) {
-            console.warn(`[FeedGen] Re-check of "${f.title}": removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : 'a drill'} (${r.reason})`);
+            console.warn(`[FeedGen] Re-check of "${f.title}": removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : r.label ? `the question "${r.label}"` : 'a drill'} (${r.reason})`);
         }
         if (v.removed.length) patch.drillItemsRemoved = [...(meta.drillItemsRemoved || []), ...v.removed];
         if (v.unchecked.length) noVerdict = true;
-        else patch.drillsChecked = true;
+        else patch.drillsChecked = DRILL_CHECK_GENERATION;
     }
     if (facts) {
         const partIndex = Number.isInteger(meta.partIndex) ? meta.partIndex : Math.ceil(row.seq / 2);
@@ -1407,7 +1411,7 @@ async function generateOne(f, missing, signal) {
         // come out; the lesson is not rewritten for them (feedQuality.js).
         const drills = await vetLessonDrills(vetted ? vetted.markdown : md, f.title, { signal });
         for (const r of drills.removed) {
-            console.warn(`[FeedGen] Drill on "${f.title}" part ${missing.i}: removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : 'the drill'} (${r.reason})`);
+            console.warn(`[FeedGen] Drill on "${f.title}" part ${missing.i}: removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : r.label ? `the question "${r.label}"` : 'the drill'} (${r.reason})`);
         }
         if (vetted) vetted = { ...vetted, markdown: drills.markdown };
         else md = drills.markdown;
@@ -1458,7 +1462,7 @@ async function generateOne(f, missing, signal) {
             // and nothing else, and the background tier re-reads those.
             ...(unresolved || unaudited || vetted?.unchecked?.length || drills.unchecked.length ? {} : { audited: true }),
             ...(auditRead ? { factChecked: true } : {}),
-            ...(drills.unchecked.length ? {} : { drillsChecked: true }),
+            ...(drills.unchecked.length ? {} : { drillsChecked: DRILL_CHECK_GENERATION }),
         }));
         return;
     }
