@@ -57,7 +57,8 @@ const stubs = {
     'react-i18next': `export const useTranslation = () => ({ t: (k, o) => { let s = k; for (const [a, b] of Object.entries(o ?? {})) s = s.replace('{{' + a + '}}', b); return s; }, i18n: { language: 'en' } });`,
     'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
     'store': `const s = { addToast: () => {}, showConfirm: async () => true, aiConfigRev: 0 };
-        export const useStore = (sel) => sel(s); useStore.getState = () => s; useStore.setState = () => {};`,
+        export const useStore = (sel) => sel(s); useStore.getState = () => s;
+        useStore.setState = (f) => { const p = typeof f === 'function' ? f(s) : f; if (p.aiConfigRev !== undefined) globalThis.__announced = (globalThis.__announced ?? 0) + 1; };`,
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => globalThis.__api(name, args) });`,
     'nothing': `export default function Stub() { return null; }`,
     // The connection in use, reported the way the real list reports it.
@@ -170,7 +171,11 @@ endpointsFor = (m) => rowsFor(m === 'model-a' ? 'a1' : 'b1');
 await setOpen(true);
 ok('opened, it is the saved model\'s list', slugs() === 'a1', slugs());
 ok('and the request names that model', endpointCalls.at(-1) === 'model-a', String(endpointCalls.at(-1)));
+const announcedBefore = globalThis.__announced ?? 0;
 await click(doc.getElementById('pick-b'));
+// The connections list (and the open assistant) re-read on this bump: without
+// it the in-use connection's row kept naming the model before.
+ok('a pick announces the landed write to the page', (globalThis.__announced ?? 0) > announcedBefore, `${(globalThis.__announced ?? 0) - announcedBefore} bump(s)`);
 ok('after another model is chosen, the list is the new model\'s, not the old one\'s', slugs() === 'b1', slugs());
 ok('asked for the new model by name', endpointCalls.at(-1) === 'model-b', String(endpointCalls.at(-1)));
 

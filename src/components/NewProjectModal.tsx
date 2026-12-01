@@ -21,7 +21,7 @@
 // box of fixed size (`COURSE_DIALOG_SIZE`). Appearance is a single tile rather
 // than a set of open controls beside the form.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
-import { Bot, ChevronRight, FileInput, Link2, MessageSquare, PenLine } from 'lucide-react';
+import { Bot, ChevronRight, FileInput, Link2, ListPlus, MessageSquare, PenLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import ConnectAIActions from './ConnectAIActions';
 import { isAINotConnected } from '../utils/aiStatus';
@@ -156,6 +156,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
 }) {
     const { t } = useTranslation();
     const openProject = useStore(s => s.openProject);
+    const openWordList = useStore(s => s.openWordList);
     const projects = useStore(s => s.projects);
     const uiLanguage = useStore(s => s.uiLanguage);
     // No model connected: writing a course cannot start, and the form says so
@@ -556,7 +557,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
                     />
                 )}
             </Field>
-            <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} />
+            <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} fit={wide} />
             <SourceFiles files={files} onAdd={addFiles} onRemove={removeFile} onLinks={addLinks} fixes={linkFixes} draft={linkDraft} onDraft={setLinkDraft} />
         </>
     );
@@ -592,7 +593,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
                             <Choice
                                 icon={<FileInput className="h-5 w-5" />}
                                 title={t("Import a course")}
-                                line={t("A course file, an Anki deck, or a course another chatbot wrote.")}
+                                line={t("A course file, an Anki deck, a word list, or a course another chatbot wrote.")}
                                 onClick={() => go('import')}
                             />
                         </div>
@@ -646,6 +647,14 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
                                 </div>
                             )}
                             {form}
+                            {/* A word list is made here, not only imported: typed,
+                                pasted or opened, in its own dialog with a preview
+                                of every card. A list FILE dropped on the import
+                                zone opens the same dialog. Narrow, it runs to the
+                                fields' right edge, as they and Create do. */}
+                            <Button variant="subtle" wrap block={!wide} icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={async () => { if (!(await mayLeave())) return; onCancel(); openWordList(); }}>
+                                {t("Or make flashcards from a word list")}
+                            </Button>
                         </div>
                     )}
                 </div>

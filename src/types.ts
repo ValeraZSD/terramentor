@@ -45,6 +45,9 @@ export interface DeckData {
     currentStageId: number | null;
     /** The recall target its cards are scheduled for (`getRetention`), not observed recall. */
     desiredRetention: number;
+    /** A deck made from a word list, while words still wait for a meaning
+     *  (`words`, not cards yet) or cards for a sentence (`sentences`). */
+    wordList?: { words: number; sentences: number; running: boolean; held: boolean; modelReady: boolean };
 }
 
 /** GET /api/projects/:id/deck/retention-forecast: answers a day each target would ask for. */
@@ -1251,6 +1254,24 @@ export interface AnkiImportResult {
     stages?: number;
     /** Distinct media files registered to the new project. */
     media?: number;
+}
+
+/** What `POST /api/decks/word-list` made (server/wordListDeck.js). */
+export interface WordListDeckResult {
+    projectId: number;
+    name: string;
+    /** Cards made now: the rows that had a meaning. */
+    cards: number;
+    stages: number;
+    /** Lines left out (no word, too long, a repeat, the header). */
+    skipped: number;
+    /** Words with no meaning yet: cards once a model has written and checked one. */
+    waitingTranslation: number;
+    /** Cards waiting for an example sentence. */
+    waitingExample: number;
+    /** A task writing them started now. */
+    modelWork: boolean;
+    taskId: string | null;
 }
 
 export interface FeedNoticeCard {

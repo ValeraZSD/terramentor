@@ -13,6 +13,7 @@ export function useCourseFileImport() {
     const { t } = useTranslation();
     const openProject = useStore(s => s.openProject);
     const openAnkiImport = useStore(s => s.openAnkiImport);
+    const openWordList = useStore(s => s.openWordList);
     const openCourseUpdate = useStore(s => s.openCourseUpdate);
     const loadProjects = useStore(s => s.loadProjects);
     const addToast = useStore(s => s.addToast);
@@ -26,6 +27,12 @@ export function useCourseFileImport() {
         if (/\.(apkg|colpkg)$/i.test(file.name)) {
             onDone();
             openAnkiImport(file);
+            return;
+        }
+        // A spreadsheet or text file is a word list: its own dialog previews the cards.
+        if (/\.(csv|tsv|txt)$/i.test(file.name)) {
+            onDone();
+            openWordList(file);
             return;
         }
         setImporting(true);
