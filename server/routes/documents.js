@@ -52,7 +52,7 @@ function sweepIncoming() {
     for (const name of names) {
         const p = path.join(INCOMING, name);
         if (held.has(p)) continue;
-        try { if (now -fs.statSync(p).mtimeMs > INCOMING_STALE_MS) fs.unlinkSync(p); } catch { /* gone already */ }
+        try { if (now - fs.statSync(p).mtimeMs > INCOMING_STALE_MS) fs.unlinkSync(p); } catch { /* gone already */ }
     }
 }
 sweepIncoming();
