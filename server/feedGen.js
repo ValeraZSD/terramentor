@@ -10,7 +10,7 @@ import {
     vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
-import { generateMaterial } from './studyMaterial.js';
+import { generateMaterial, checkWantsLessons, bankLessons } from './studyMaterial.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
@@ -463,7 +463,9 @@ async function reverifyOne(f, entry, signal) {
     // What the first check read: a paper exercise was written from the
     // topic's material alone, a feed question from its lesson part as well.
     const source = entry.where === 'feed' && !practice ? feedQuestionSource(entry.feedItemId) : questionSource(entry.nodeId ?? f.nodeId);
-    const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source });
+    // A bank written from the lessons is re-checked against them as well.
+    const taught = entry.where === 'bank' ? bankLessons(entry.quizId) : '';
+    const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source, taught });
     const outcome = applyVerdict(entry, verdict);
     console.log(`[FeedGen] Re-verified a ${practice ? 'paper exercise' : `${entry.where} question`} on "${f.title}": ${outcome}${verdict.available ? '' : ` (${verdict.reason})`}`);
     return outcome;
@@ -1046,7 +1048,9 @@ export function pendingMaterial(nodeId) {
     const meta = safeParse(plan.meta) || {};
 
     if (fs.prepareCheck && !meta.skippedCheck) {
-        if (ownedQuestions(nodeId) < MIN_GATE_QUESTIONS) return { type: 'material', kind: 'mastery_check', plan };
+        // A taught topic holding only the app's older, outline-written bank
+        // gets one from its lessons too (studyMaterial.js `checkWantsLessons`).
+        if (ownedQuestions(nodeId) < MIN_GATE_QUESTIONS || checkWantsLessons(nodeId)) return { type: 'material', kind: 'mastery_check', plan };
     }
 
     if (fs.prepareCards && !meta.skippedCards) {

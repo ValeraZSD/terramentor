@@ -27,6 +27,7 @@ import { NOW_ISO } from './database.js';
 import { hasUsableKey, GUESS_BY_FORMAT } from './answerFormats.js';
 import { isUnverified, locateAsked } from './questionTrust.js';
 import { slipParams } from './fading.js';
+import { MIN_GATE_QUESTIONS } from './mastery.js';
 
 /** How many questions one practice sitting or one mastery check draws by default. */
 export const DEFAULT_CHECK_SIZE = 10;
@@ -61,7 +62,7 @@ const servable = (q) => !!q && typeof q === 'object' && !q.isGhost && hasUsableK
  * the storage order; the draw reorders.
  */
 export function bankOf(nodeId) {
-    const rows = db.prepare('SELECT id, questions FROM live_quizzes quizzes WHERE node_id = ? ORDER BY id').all(nodeId);
+    const rows = db.prepare('SELECT id, questions, origin, generated_by FROM live_quizzes quizzes WHERE node_id = ? ORDER BY id').all(nodeId);
     const out = [];
     for (const row of rows) {
         const qs = safeParse(row.questions);
@@ -70,7 +71,25 @@ export function bankOf(nodeId) {
             if (servable(q)) out.push({ quizId: row.id, index, question: q });
         });
     }
-    return out;
+    return preferTaught(out, rows);
+}
+
+/**
+ * Once a topic holds a bank written from its lessons (`quizzes.origin =
+ * 'lesson'`, studyMaterial.js `checkLessons`) with at least
+ * MIN_GATE_QUESTIONS questions a draw may hand out, the app's other banks of
+ * that topic are left out of what is asked: they were written from the
+ * outline alone and can ask what no lesson taught. They stay stored, with
+ * every answer given to them. A person's bank (no `generated_by`) is always
+ * asked.
+ */
+function preferTaught(bank, rows) {
+    const taught = new Set(rows.filter(r => r.origin === 'lesson').map(r => r.id));
+    if (!taught.size) return bank;
+    const provable = bank.filter(b => taught.has(b.quizId) && !isUnverified(b.question)).length;
+    if (provable < MIN_GATE_QUESTIONS) return bank;
+    const outline = new Set(rows.filter(r => r.origin !== 'lesson' && r.generated_by != null).map(r => r.id));
+    return bank.filter(b => !outline.has(b.quizId));
 }
 
 let projectBanks = null;
@@ -81,10 +100,11 @@ let projectBanks = null;
  */
 export function banksOfProject(projectId) {
     projectBanks ??= db.prepare(`
-        SELECT q.id, q.node_id, q.questions FROM live_quizzes q JOIN live_nodes n ON n.id = q.node_id
+        SELECT q.id, q.node_id, q.questions, q.origin, q.generated_by FROM live_quizzes q JOIN live_nodes n ON n.id = q.node_id
         WHERE n.project_id = ? ORDER BY q.node_id, q.id
     `);
     const out = new Map();
+    const rowsOf = new Map();
     for (const row of projectBanks.all(projectId)) {
         const qs = safeParse(row.questions);
         if (!Array.isArray(qs)) continue;
@@ -93,7 +113,9 @@ export function banksOfProject(projectId) {
             if (servable(q)) bank.push({ quizId: row.id, index, question: q });
         });
         out.set(row.node_id, bank);
+        rowsOf.set(row.node_id, [...(rowsOf.get(row.node_id) ?? []), row]);
     }
+    for (const [nodeId, bank] of out) out.set(nodeId, preferTaught(bank, rowsOf.get(nodeId)));
     return out;
 }
 

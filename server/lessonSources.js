@@ -32,7 +32,7 @@
 // chat's raw MATCH would throw on it and fall back to a substring search that
 // finds nothing.
 
-import db from './database.js';
+import db, { NOT_REPORTED } from './database.js';
 import { chunkSpans, fetchPageContent } from './ai.js';
 import { getSetting } from './settingsStore.js';
 import { resolveCitations, promptTitle, SOURCES_TAIL, hasRuledSources } from './citations.js';
@@ -604,6 +604,44 @@ export function resolveLessonCitations(markdown, sources = []) {
  * tests the filing, not the subject (feedQuality.js `citationFaults`), and a
  * later part shown a finished source list would write one of its own.
  */
+// Fence languages that are a SPEC for the renderer rather than taught content.
+// Only these are stripped when a model reads a written part (the next part's
+// writer, the card writer); a code block in a real language IS the material
+// and must survive, or the next part cannot see the class it is supposed to
+// keep building on and simply declares its own.
+export const SPEC_FENCES = /^```(mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?^```/gm;
+
 export function teachingText(markdown) {
     return String(markdown ?? '').replace(SOURCES_TAIL, '');
+}
+
+/**
+ * A topic's written lesson as a model reads it when it writes or checks
+ * something FROM that lesson (the mastery check and its answer check,
+ * studyMaterial.js `checkLessons`): every part in order under its plan title,
+ * a part the learner reported left out (it is hidden from them, so nothing in
+ * it was taught), built visuals as `[visual]`, the sources line stripped
+ * (`teachingText`). `maxChars` is shared out evenly over the parts, so a long
+ * first part cannot crowd out the last. Empty when no part is written.
+ */
+export function taughtLesson(nodeId, maxChars) {
+    const plan = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
+    let titles = [];
+    try { titles = JSON.parse(plan?.content || '{}')?.parts || []; } catch { /* a plan that does not parse names no part */ }
+    const parts = db.prepare(`
+        SELECT seq, content FROM feed_items
+        WHERE node_id = ? AND kind = 'lesson' AND ${NOT_REPORTED()}
+        ORDER BY seq
+    `).all(nodeId)
+        .map((r) => {
+            const i = (r.seq + 1) / 2;
+            const t = Array.isArray(titles) ? titles[i - 1] : null;
+            return { title: (typeof t === 'string' ? t : t?.title) || `Part ${i}`, text: teachingText(r.content).replace(SPEC_FENCES, '[visual]').trim() };
+        })
+        .filter(p => p.text);
+    if (!parts.length) return '';
+    const share = Math.floor(maxChars / parts.length);
+    return parts
+        .map((p, k) => `PART ${k + 1}: ${p.title}\n${p.text.length > share ? `${p.text.slice(0, share).trim()} …` : p.text}`)
+        .join('\n\n');
 }
