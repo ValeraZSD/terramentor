@@ -288,6 +288,7 @@ const OLD = Array.from({ length: 6 }, (_, i) => ({
 // it may teach.
 const activePid = db.prepare("INSERT INTO projects (name, status) VALUES ('Circuits, taught', 'active')").run().lastInsertRowid;
 const APP = JSON.stringify({ provider: 'openai', model: 'an-older-model' });
+const hasOrigin = db.prepare('PRAGMA table_info(quizzes)').all().some(c => c.name === 'origin'); // absent before this change
 const fullyPlanned = (title, generatedBy, meta = {}) => {
     const id = db.prepare('INSERT INTO nodes (project_id, title, description, position) VALUES (?, ?, ?, 0)')
         .run(activePid, title, 'Current and resistance in a series circuit.').lastInsertRowid;
@@ -358,6 +359,25 @@ check('a lesson bank under the check\'s minimum leaves the older bank in place',
     ranSmall && questionsOf(small.id).length === 2 && !quizRow(small.quizId)?.deleted_at, String(questionsOf(small.id).length));
 check('...and the topic is not due a third bank', feed.pendingMaterial(small.id)?.kind !== 'mastery_check');
 
+// Once tried, a topic is not asked again even after its bank from the lessons
+// is gone (every question vetoed later, and the bank withdrawn with them).
+const smallLesson = questionsOf(small.id).find(r => r.id !== small.quizId);
+if (smallLesson) db.prepare("UPDATE quizzes SET deleted_at = '2026-01-01T00:00:00.000Z', deleted_by = 'app' WHERE id = ?").run(smallLesson.id);
+check('...not even after that bank is withdrawn', !!smallLesson && feed.pendingMaterial(small.id)?.kind !== 'mastery_check');
+
+// A one-question bank from the lessons (the rewrite of a reported question) is
+// not the check from the lessons: the topic is still due one.
+const rewrite = fullyPlanned('Series circuits (a rewritten question)', APP);
+db.prepare(`INSERT INTO quizzes (node_id, title, questions, generated_by${hasOrigin ? ', origin' : ''}) VALUES (?, 'rewrite', ?, ?${hasOrigin ? ", 'lesson'" : ''})`)
+    .run(rewrite.id, JSON.stringify([{ question: QUESTIONS[0][0], type: 'multiple_choice', options: QUESTIONS[0][1], correct_answer: QUESTIONS[0][2], explanation: 'x' }]), APP);
+check('a one-question rewrite from the lessons does not stand in for the check from them',
+    feed.pendingMaterial(rewrite.id)?.kind === 'mastery_check');
+// A topic whose bank from the outline came out short before it had lessons
+// (`skippedCheck`) still gets its check from the lessons once taught.
+const skipped = fullyPlanned('Series circuits (outline bank came out short)', APP, { skippedCheck: true });
+check('a topic whose outline bank came out short is still due a bank from its lessons',
+    feed.pendingMaterial(skipped.id)?.kind === 'mastery_check');
+
 // The verifier is away when the bank from the lessons is written: its
 // questions wait for a verdict, so it cannot hold a check yet and replaces nothing.
 const down = fullyPlanned('Series circuits (verifier away while writing)', APP);
@@ -369,13 +389,12 @@ check('a bank from the lessons whose questions all wait for a verdict leaves the
 // A bank from the lessons written while the verifier was away (every question
 // still waiting for a verdict), or left behind by a stopped run: it is not
 // written again, and it takes over once the background re-check confirms it.
-const away = fullyPlanned('Series circuits (verifier was away)', APP, { bankParts: { map: {}, job: 'courses' } });
+const away = fullyPlanned('Series circuits (verifier was away)', APP, { bankParts: { map: {}, job: 'courses' }, lessonCheck: true });
 const past = new Date(Date.now() - 3600_000).toISOString();
 const waiting = QUESTIONS.slice(0, 5).map(([question, options, correct]) => ({
     question, type: 'multiple_choice', options, correct_answer: correct, explanation: 'x',
     unverified: { reason: 'verifier returned nothing usable', tries: 1, at: past, next: past },
 }));
-const hasOrigin = db.prepare('PRAGMA table_info(quizzes)').all().some(c => c.name === 'origin'); // absent before this change
 const awayBank = db.prepare(`INSERT INTO quizzes (node_id, title, questions, generated_by${hasOrigin ? ', origin' : ''}) VALUES (?, 'waiting', ?, ?${hasOrigin ? ", 'lesson'" : ''})`)
     .run(away.id, JSON.stringify(waiting), JSON.stringify({ provider: 'openai', model: 'stub-model' })).lastInsertRowid;
 check('a bank from the lessons still waiting for its verdicts is not written again',

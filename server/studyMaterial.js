@@ -108,13 +108,15 @@ const lessonBanks = (nodeId) => db.prepare("SELECT questions FROM live_quizzes q
 
 /**
  * Is a taught topic owed a check written from its lessons? Yes when
- * `checkLessons` has them, the topic holds a bank that
- * `unansweredOutlineBanks` names, and no bank from the lessons is written yet:
- * one written and still small (its questions waiting on a verifier, or too
- * few kept) is waited for, never written again (`retireOutlineBanks`).
+ * `checkLessons` has them and the topic holds a bank that
+ * `unansweredOutlineBanks` names. The feed asks for it once per topic (plan
+ * meta `lessonCheck`, feedGen.js `pendingMaterial`); a bank from that try that
+ * is still too small (its questions waiting on a verifier, or too few kept)
+ * takes over later or not at all (`retireOutlineBanks`), and is never written
+ * again.
  */
 export function checkWantsLessons(nodeId) {
-    return unansweredOutlineBanks(nodeId).length > 0 && !lessonBanks(nodeId).length && !!checkLessons(nodeId);
+    return unansweredOutlineBanks(nodeId).length > 0 && !!checkLessons(nodeId);
 }
 
 /**

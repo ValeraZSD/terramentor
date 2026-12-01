@@ -10,7 +10,7 @@ import {
     vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
-import { generateMaterial, checkWantsLessons, bankLessons, retireOutlineBanks } from './studyMaterial.js';
+import { generateMaterial, checkLessons, checkWantsLessons, bankLessons, retireOutlineBanks } from './studyMaterial.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
@@ -1050,12 +1050,13 @@ export function pendingMaterial(nodeId) {
     if (!plan) return null;
     const meta = safeParse(plan.meta) || {};
 
-    if (fs.prepareCheck && !meta.skippedCheck) {
-        // A taught topic holding an unanswered bank the app wrote before its
-        // lessons gets one written from them, once (studyMaterial.js
-        // `checkWantsLessons`).
-        if (ownedQuestions(nodeId) < MIN_GATE_QUESTIONS || checkWantsLessons(nodeId)) return { type: 'material', kind: 'mastery_check', plan };
-    }
+    if (fs.prepareCheck && !meta.skippedCheck && ownedQuestions(nodeId) < MIN_GATE_QUESTIONS) return { type: 'material', kind: 'mastery_check', plan };
+    // A taught topic holding an unanswered bank the app wrote before its
+    // lessons gets one written from them (studyMaterial.js
+    // `checkWantsLessons`), once: `lessonCheck` records the try. A different
+    // ask from the one `skippedCheck` closed (that was a bank from the outline),
+    // so it does not stop this one.
+    if (fs.prepareCheck && !meta.lessonCheck && checkWantsLessons(nodeId)) return { type: 'material', kind: 'mastery_check', plan };
 
     if (fs.prepareCards && !meta.skippedCards) {
         const has = db.prepare(`SELECT 1 FROM live_flashcards flashcards WHERE node_id = ? LIMIT 1`).get(nodeId);
@@ -1249,6 +1250,12 @@ async function generateOne(f, missing, signal) {
         // whole bank then waits for the last part, which is safe.
         const plan = db.prepare(`SELECT id, meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
         if (!plan) return;
+        // A bank withdrawn while the map was being made (a check from the
+        // lessons took over, studyMaterial.js `retireOutlineBanks`): this map
+        // places questions no longer asked, and the next burst maps the bank
+        // that is.
+        const live = db.prepare('SELECT 1 FROM live_quizzes quizzes WHERE id = ?');
+        if ([...new Set(bank.map(b => b.quizId))].some(id => !live.get(id))) return;
         const meta = safeParse(plan.meta) || {};
         meta.bankParts = assigned
             ? { map: Object.fromEntries(bank.map((b, k) => [b.question.uuid, assigned[k]])), ...aiProvenanceFields({ job: 'courses' }) }
@@ -1264,6 +1271,9 @@ async function generateOne(f, missing, signal) {
     }
 
     if (missing.type === 'material') {
+        // A check written from the lessons is tried once per topic
+        // (`pendingMaterial`): recorded however it ends, unless the burst ends first.
+        const fromLessons = missing.kind === 'mastery_check' && !!checkLessons(f.nodeId);
         try {
             const { count } = await generateMaterial(f.nodeId, missing.kind, {
                 questionCount: MATERIAL_QUESTIONS, cardCount: MATERIAL_CARDS, signal,
@@ -1274,12 +1284,13 @@ async function generateOne(f, missing, signal) {
             const short = missing.kind === 'flashcards'
                 ? !count
                 : ownedQuestions(f.nodeId) < MIN_GATE_QUESTIONS;
-            if (short) {
+            if (short || fromLessons) {
                 const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
                 const meta = safeParse(row?.meta) || {};
-                meta[missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck'] = true;
+                if (short) meta[missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck'] = true;
+                if (fromLessons) meta.lessonCheck = true;
                 db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
-                console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
+                if (short) console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
             }
         } catch (err) {
             // A final refusal is no verdict on the topic either: it ends the burst, unrecorded.
@@ -1291,6 +1302,7 @@ async function generateOne(f, missing, signal) {
             // otherwise spend the whole background budget on itself.
             const meta = safeParse(missing.plan.meta) || {};
             meta[missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck'] = true;
+            if (fromLessons) meta.lessonCheck = true;
             db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
             console.warn(`[FeedGen] Skipped ${missing.kind} for "${f.title}": ${err.message}`);
         }
