@@ -888,21 +888,22 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // own AFTER the one with the finish reason. So the stream is read on for
     // it once the answer is complete, until [DONE], the end of the body or
     // USAGE_WAIT_MS, whichever is first; nothing after the finish is yielded,
-    // and a read that fails in that wait ends it quietly: the answer is whole.
+    // and a read that fails in that wait ends it quietly (the answer is
+    // whole), unless the caller aborted: that still throws.
     let usageSeen = false;
     let finishedAt = 0;
     const noteUsage = (json) => {
         if (!json?.usage || typeof json.usage !== 'object') return;
         usageSeen = true;
-        try { onUsage?.(json.usage); } catch { /* a record, never the call */ }
+        onUsage?.(json.usage);
     };
     const nextRead = () => {
         const read = reader.read();
         if (!finishedAt) return read;
         let timer;
         return Promise.race([
-            read.catch(() => ({ done: true })),
-            new Promise(r => { timer = setTimeout(() => r({ done: true }), Math.max(0, finishedAt + USAGE_WAIT_MS - Date.now())); }),
+            read.catch((e) => { if (signal?.aborted) throw e; return { done: true }; }),
+            new Promise(r => { timer = setTimeout(() => r({ done: true }), Math.max(0, finishedAt + USAGE_WAIT_MS - performance.now())); }),
         ]).finally(() => clearTimeout(timer));
     };
     try {
@@ -953,10 +954,11 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 if (choice?.finish_reason) {
                     finishReason = choice.finish_reason;
                     if (usageSeen) break reading;
-                    finishedAt = Date.now();
+                    finishedAt = performance.now();
                 }
             }
         }
+        signal?.throwIfAborted();
         yield* flushToolCalls();
         yield endOfStream();
     } finally {
