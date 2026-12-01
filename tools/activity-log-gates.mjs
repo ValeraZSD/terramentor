@@ -577,6 +577,15 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
                 hanging.add(res);
                 return;
             }
+            if (mode === 'finishThenError') {
+                // A whole answer, then an error chunk, then a body held open.
+                res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'MARKOUTPUT whole answer' } }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+                res.write(`data: ${JSON.stringify({ error: { message: 'MARKOUTPUT late failure', code: 502 } })}\n\n`);
+                hanging.add(res);
+                return;
+            }
             if (mode === 'toolsThenDrop') {
                 // A tool call in two pieces, its finish, then the connection
                 // drops while the reader waits for a usage block.
@@ -682,6 +691,19 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
             }
         });
         check('a caller that aborts during the wait for usage gets the abort', aborted);
+
+        mode = 'finishThenError';
+        {
+            const t1 = performance.now();
+            let answer = '', lateThrew = false;
+            try {
+                for await (const part of ai.streamResponse(MARKS.prompt, system, [])) if (part.type === 'content') answer += part.content;
+            } catch { lateThrew = true; }
+            const ms = performance.now() - t1;
+            check('an error after the finish leaves the whole answer standing', !lateThrew && answer === 'MARKOUTPUT whole answer',
+                JSON.stringify({ lateThrew, answer }));
+            check('and ends the wait for usage at once', ms < 700, `${Math.round(ms)} ms`);
+        }
 
         mode = 'toolsThenDrop';
         const tools = [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: { q: { type: 'string' } } } } }];

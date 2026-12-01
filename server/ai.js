@@ -921,6 +921,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 let json;
                 try { json = JSON.parse(data); } catch { continue; }
                 if (finishedAt) {
+                    // An error after the finish ends the wait at once, and is
+                    // not thrown: every token is already on the learner's
+                    // screen, and failing now would mark a whole answer failed.
+                    if (json.error) break reading;
                     noteUsage(json);
                     if (usageSeen) break reading;
                     continue;
