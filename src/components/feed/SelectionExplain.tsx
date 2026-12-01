@@ -274,14 +274,20 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         ? (card.existed ? t("This topic already has that card.") : t("Card added to {{topic}}.", { topic: nodeTitle }))
         : card.kind === 'refused' ? card.text : null;
 
+    // A lone button floats on its own shadow: a bordered button inside a
+    // bordered surface is a box in a box. A line of text beside it keeps the surface.
+    const lone = phase === 'offer' && !refused && !chosen?.tooLong;
+    const chip = lone ? 'shadow-lg' : undefined;
+
     const body = phase === 'offer' ? (
-        <div className="flex flex-wrap items-center gap-2 p-1.5">
+        <div className={`flex flex-wrap items-center gap-2 ${lone ? '' : 'p-1.5'}`}>
             {refused ? (
                 <p className="px-2 py-1 text-sm text-slate-600 dark:text-slate-300">{t("Explain works on the text, not on a drawing.")}</p>
             ) : canExplain ? (<>
                 <Button
                     size={touch ? 'lg' : 'sm'}
                     variant="neutral"
+                    className={chip}
                     disabled={chosen!.tooLong}
                     onClick={() => void explain()}
                     icon={<MessageCircleQuestion className="w-4 h-4" aria-hidden="true" />}
@@ -295,6 +301,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
                 <Button
                     size={touch ? 'lg' : 'sm'}
                     variant="neutral"
+                    className={chip}
                     onClick={() => setPhase('write')}
                     icon={<Layers className="w-4 h-4" aria-hidden="true" />}
                 >
@@ -368,7 +375,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
             aria-label={t("Selected text")}
             tabIndex={-1}
             data-selection-explain=""
-            className={`${frame} ${FLOAT_LAYER} ${MENU_SURFACE} outline-none ${phase === 'offer' ? (touch ? 'w-fit' : 'w-max') : touch ? '' : 'w-[24rem]'}`}
+            className={`${frame} ${FLOAT_LAYER} ${lone ? 'rounded-lg' : MENU_SURFACE} outline-none ${phase === 'offer' ? (touch ? 'w-fit' : 'w-max') : touch ? '' : 'w-[24rem]'}`}
             style={style}
             {...hold}
         >
