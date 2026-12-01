@@ -1230,11 +1230,13 @@ with `rejected(err, word)`, a word from `REJECTIONS` (`unusableReply`, `vetoed`)
 the task's failure record keeps as `rejection`, so a failed task whose throw is marked
 reads that word instead of `error`. Marked today: the feed's lesson plan, and the quiz and
 flashcard writers' parse, answer-check and defect-gate refusals (`server/studyMaterial.js`).
-A stream that is aborted during the `USAGE_WAIT_MS` wait still throws the abort. `ai.request` and `ai.stream` add `usageFacts()`
+`ai.request` and `ai.stream` add `usageFacts()`
 (`server/usageFacts.js`): tokens in and out from any usage block, and `USD <cost>` only
 on the OpenRouter wire, whose `usage.cost` is sent by default on every response. A
-stream is read on for up to `USAGE_WAIT_MS` after its finish chunk, because that usage
-block comes on a chunk of its own; nothing after the finish is yielded.
+stream is read on for up to `USAGE_WAIT.ms` (1 s) after its finish chunk, because that usage
+block comes on a chunk of its own; nothing after the finish is yielded. An error chunk in that
+wait ends it without throwing (the whole answer is already out); a caller's abort in it still
+throws.
 
 A saved key that is added, replaced or removed writes one row through
 `logKeyChange()`: `key.added`, `key.replaced` or `key.removed`, detail

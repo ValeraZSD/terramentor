@@ -825,8 +825,9 @@ async function* openAIChatStream(settings, messages, options = {}) {
     }
 }
 
-/** How long a finished stream is read on for its usage block (below). */
-const USAGE_WAIT_MS = 1000;
+/** How long a finished stream is read on for its usage block (below). An
+ *  object so a gate can lengthen it; nothing else writes it. */
+export const USAGE_WAIT = { ms: 1000 };
 
 async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
@@ -887,7 +888,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // The usage block (tokens, and OpenRouter's cost) comes on a chunk of its
     // own AFTER the one with the finish reason. So the stream is read on for
     // it once the answer is complete, until [DONE], the end of the body or
-    // USAGE_WAIT_MS, whichever is first; nothing after the finish is yielded,
+    // USAGE_WAIT.ms, whichever is first; nothing after the finish is yielded,
     // and a read that fails in that wait ends it quietly (the answer is
     // whole), unless the caller aborted: that still throws.
     let usageSeen = false;
@@ -903,7 +904,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         let timer;
         return Promise.race([
             read.catch((e) => { if (signal?.aborted) throw e; return { done: true }; }),
-            new Promise(r => { timer = setTimeout(() => r({ done: true }), Math.max(0, finishedAt + USAGE_WAIT_MS - performance.now())); }),
+            new Promise(r => { timer = setTimeout(() => r({ done: true }), Math.max(0, finishedAt + USAGE_WAIT.ms - performance.now())); }),
         ]).finally(() => clearTimeout(timer));
     };
     try {

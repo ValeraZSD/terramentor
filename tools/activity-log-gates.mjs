@@ -563,6 +563,20 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
     // loopback stub, one failure at a time on one requested topic; the app's
     // own Try again (`retryLessonWrite`) ends the backoff between them.
     let mode = 'refuse402';
+    // A body held open, which the endpoint itself ends after HOLD_MS only so a
+    // reader that never lets go cannot hang the gate. The checks assert the
+    // ORDER: the stream ended while the body was still open (`endedByEndpoint`
+    // false), never a duration, so a slow machine cannot fail a right reader.
+    const HOLD_MS = 10_000;
+    let endedByEndpoint = false;
+    const holdOpen = (res) => {
+        hanging.add(res);
+        let closed = false;
+        res.on('close', () => { closed = true; });
+        setTimeout(() => {
+            if (!closed && !res.writableEnded) { endedByEndpoint = true; res.end(); }
+        }, HOLD_MS).unref();
+    };
     const feedStub = http.createServer((req, res) => {
         let body = '';
         req.on('data', c => { body += c; });
@@ -574,7 +588,7 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
                 res.writeHead(200, { 'Content-Type': 'text/event-stream' });
                 res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'MARKOUTPUT whole answer' } }] })}\n\n`);
                 res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
-                hanging.add(res);
+                holdOpen(res);
                 return;
             }
             if (mode === 'finishThenError') {
@@ -583,7 +597,7 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
                 res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'MARKOUTPUT whole answer' } }] })}\n\n`);
                 res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
                 res.write(`data: ${JSON.stringify({ error: { message: 'MARKOUTPUT late failure', code: 502 } })}\n\n`);
-                hanging.add(res);
+                holdOpen(res);
                 return;
             }
             if (mode === 'toolsThenDrop') {
@@ -659,6 +673,15 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
     // from a price table of ours. This stub is loopback, so it is not
     // OpenRouter: the lines carry tokens and no cost. The cost on the
     // OpenRouter wire is pinned through `usageFacts` below.
+    {
+        // The feed failures above are in the log now; the reset below would
+        // take them out of the closing scan, so they are scanned here first.
+        const feedLog = [...streamActivityLog()].join('');
+        for (const mark of ['MARKPROMPT', 'MARKOUTPUT', 'CANARYFEED']) {
+            check(`the log after the feed failures carries no ${mark}`, !feedLog.includes(mark),
+                feedLog.split('\n').find(l => l.includes(mark))?.slice(0, 160));
+        }
+    }
     clearActivityLog();
     mode = 'answer';
     await ai.generateResponse(MARKS.prompt, system, [], { operation: 'summary' });
@@ -672,17 +695,16 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
     check('an endpoint that does not document a cost gets none on the line',
         !/USD/.test(`${requestLine?.detail} ${streamLine?.detail}`));
     // The wait for a usage block after the finish is bounded: an endpoint that
-    // finishes and then holds the body open still ends the answer in about a
-    // second, whole and with nothing after it; and a caller that aborts in
-    // that wait still gets the abort.
+    // finishes and then holds the body open still gets the whole answer out,
+    // with nothing after it, before the endpoint lets go; and a caller that
+    // aborts in that wait still gets the abort.
     {
         mode = 'finishThenSilence';
-        const t0 = performance.now();
+        endedByEndpoint = false;
         let text = '';
         for await (const part of ai.streamResponse(MARKS.prompt, system, [])) if (part.type === 'content') text += part.content;
-        const took = performance.now() - t0;
         eq('a finished stream with no usage and no end gives the whole answer', text, 'MARKOUTPUT whole answer');
-        check('and ends after the short wait, not the stream timeout', took < 3000, `${Math.round(took)} ms`);
+        check('and ends on its own while the endpoint still holds the body open', !endedByEndpoint);
 
         const controller = new AbortController();
         const aborted = await threw(async () => {
@@ -692,18 +714,19 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
         });
         check('a caller that aborts during the wait for usage gets the abort', aborted);
 
+        // The wait is lengthened past the endpoint's hold, so only the error
+        // chunk itself can end the stream before the endpoint lets go.
         mode = 'finishThenError';
-        {
-            const t1 = performance.now();
-            let answer = '', lateThrew = false;
-            try {
-                for await (const part of ai.streamResponse(MARKS.prompt, system, [])) if (part.type === 'content') answer += part.content;
-            } catch { lateThrew = true; }
-            const ms = performance.now() - t1;
-            check('an error after the finish leaves the whole answer standing', !lateThrew && answer === 'MARKOUTPUT whole answer',
-                JSON.stringify({ lateThrew, answer }));
-            check('and ends the wait for usage at once', ms < 700, `${Math.round(ms)} ms`);
-        }
+        endedByEndpoint = false;
+        const usualWait = ai.USAGE_WAIT.ms;
+        ai.USAGE_WAIT.ms = HOLD_MS * 6;
+        let answer = '', lateThrew = false;
+        try {
+            for await (const part of ai.streamResponse(MARKS.prompt, system, [])) if (part.type === 'content') answer += part.content;
+        } catch { lateThrew = true; } finally { ai.USAGE_WAIT.ms = usualWait; }
+        check('an error after the finish leaves the whole answer standing', !lateThrew && answer === 'MARKOUTPUT whole answer',
+            JSON.stringify({ lateThrew, answer }));
+        check('and ends the wait for usage itself, before the endpoint lets go', !endedByEndpoint);
 
         mode = 'toolsThenDrop';
         const tools = [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: { q: { type: 'string' } } } } }];
