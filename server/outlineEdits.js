@@ -260,7 +260,8 @@ function simulate(projectId, rawOps) {
             if (empties != null) { refuse(base, k('It is the last topic in “{{title}}”, which would be left with none.'), { title: nodes.get(empties).title }); continue; }
             const becomesSection = key !== null && !nodes.get(key).fresh && !isSection(key) ? label(key) : null;
             attach(n.id, key, at);
-            placed.add(n.id);
+            // A reorder among its own siblings puts nothing anywhere new.
+            if (from !== key) placed.add(n.id);
             steps.push({
                 op: 'move', ok: true, node: n.id, title: n.title, parent: label(key), from: label(from),
                 ...(anchor ? { anchor } : {}), ...(becomesSection ? { becomesSection } : {}), facts: factsOf(n),
@@ -311,7 +312,9 @@ function simulate(projectId, rawOps) {
     }
 
     // A new section with nothing put in it would be an empty topic of its own.
-    for (const s of steps) {
+    // Newest first: a new section whose only content was an empty new section
+    // is empty once that one is refused.
+    for (const s of [...steps].reverse()) {
         if (s.ok && s.op === 'section' && topicKids(s.temp).length === 0) {
             s.ok = false;
             s.reason = k('A new section needs at least one topic in it.');
@@ -446,13 +449,18 @@ export function undoOutline(rec) {
     db.transaction(() => {
         const { nodes } = readCourse(pid);
         const keep = (id, title) => { if (title) kept.set(id, title); };
+        const isLive = prep('SELECT 1 FROM live_nodes nodes WHERE id = ?');
+        // A row's title even when it is deleted, or emptied from Recently deleted (the step's).
+        const stepTitle = new Map((after.steps ?? []).filter(s => s.node != null).map(s => [s.node, s.title]));
+        const titleOf = (id) => prep('SELECT title FROM nodes /* with deleted */ WHERE id = ?').pluck().get(id) ?? stepTitle.get(id);
         // Deleted rows first, newest first: a section deleted after a topic in
         // it comes back before the topic, which needs it live.
         for (const id of [...after.removed].reverse()) {
             const r = restore('nodes', id);
             if (r.restored) restored++;
-            else if (r.refused === 'parent_deleted') keep(id, prep('SELECT title FROM nodes WHERE id = ?').pluck().get(id));
-            // 'not_deleted': the learner brought it back already, or emptied it from Recently deleted.
+            // Its section deleted since, or the row emptied from Recently
+            // deleted: not back, so named. Live already: the learner brought it back.
+            else if (r.refused === 'parent_deleted' || !isLive.get(id)) keep(id, titleOf(id));
         }
         for (const id of after.skipped) {
             const row = prep('SELECT status, title FROM live_nodes nodes WHERE id = ?').get(id);
@@ -471,7 +479,8 @@ export function undoOutline(rec) {
             prep(`UPDATE nodes SET description = ?, generated_by = ?, updated_at = ${NOW_ISO} WHERE id = ?`).run(was.description, was.generated_by, id);
             // What was written from the new scope goes; what was waiting before
             // comes back under its own id (feed_items is AUTOINCREMENT, so a
-            // deleted id is never handed out again).
+            // deleted id is never handed out again). One whose slot (node, kind,
+            // seq) a lesson read since has taken stays out: that one is read.
             prep('DELETE FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').run(id);
             for (const f of was.feed) {
                 const cols = Object.keys(f);
@@ -483,16 +492,19 @@ export function undoOutline(rec) {
         // that place is still there. Before the new rows go, so a new section
         // is empty again once the topics moved into it are back where they were.
         const setPlace = prep(`UPDATE nodes SET parent_id = ?, position = ?, updated_at = ${NOW_ISO} WHERE id = ?`);
-        const parentLive = prep('SELECT 1 FROM live_nodes nodes WHERE id = ?');
+        // Whether `id` is `parent` or above it now: putting it under `parent`
+        // would make a loop (the learner moved its old section into it since).
+        const above = prep(`WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT n.parent_id FROM nodes /* with deleted */ n JOIN up ON n.id = up.id WHERE n.parent_id IS NOT NULL)
+            SELECT 1 FROM up WHERE id = ?`).pluck();
         const moved = new Set(after.moved);
         for (const [key, place] of Object.entries(after.shape)) {
             const id = Number(key);
             const was = before.shape[key];
             if (!was || (was[0] === place[0] && was[1] === place[1])) continue;
             const now = prep('SELECT parent_id, position, title FROM live_nodes nodes WHERE id = ?').get(id);
-            if (!now) continue;
+            if (!now) { if (moved.has(id)) keep(id, titleOf(id)); continue; }
             const stayed = (now.parent_id ?? null) === (place[0] ?? null) && now.position === place[1];
-            if (!stayed || (was[0] != null && !parentLive.get(was[0]))) {
+            if (!stayed || (was[0] != null && (!isLive.get(was[0]) || above.get(was[0], id)))) {
                 if (moved.has(id)) keep(id, now.title);
                 continue;
             }

@@ -1024,6 +1024,10 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
             </ol>
             <div className="px-3 pt-3 space-y-2 empty:hidden">
                 {note && <StaleNote text={note} />}
+                {/* With no plan to apply again the foot is empty: say it here. */}
+                {outcome?.state === 'undone' && !current && outcome.kept?.length === 0 && (
+                    <p className="text-sm text-slate-500 dark:text-slate-400">{t("Undone: it is back as it was.")}</p>
+                )}
                 {outcome?.state === 'undone' && !!outcome.kept?.length && (
                     <p className="text-sm text-slate-600 dark:text-slate-300">
                         {t("Kept as they are now: {{titles}}. The rest is back as it was.", { titles: outcome.kept.join(", ") })}

@@ -423,6 +423,31 @@ const uVerbs = await undo(aVerbs.json.id);
 ok('a new topic the learner added a card to is kept on Undo, with its card', !!live(verbs) && uVerbs.json?.kept?.includes('Verbs')
     && db.prepare('SELECT COUNT(*) AS n FROM flashcards WHERE node_id = ? AND deleted_at IS NULL').get(verbs).n === 1, JSON.stringify(uVerbs.json));
 
+// The learner moves a topic's old section INTO that topic's new section after
+// Apply: putting the topic back under it would make a loop.
+const loopA = node(course, null, 'Loop part', 5);
+const loopB = node(course, loopA, 'Loop topic', 0);
+node(course, loopA, 'Loop stays', 1);
+const loopHome = node(course, null, 'Loop home', 6);
+node(course, loopHome, 'Home topic', 0);
+const loopOps = [{ op: 'move', node: loopB, under: loopHome }];
+const aLoop = await apply(loopOps, (await preview(loopOps)).json.stamp);
+db.prepare('UPDATE nodes SET parent_id = ? WHERE id = ?').run(loopB, loopA);
+const uLoop = await undo(aLoop.json.id);
+const reachesRoot = (id) => { const seen = new Set(); let p = id; while (p != null) { if (seen.has(p)) return false; seen.add(p); p = parentOf(p); } return true; };
+ok('Undo never puts a topic under a section the learner moved into it since; it names it', reachesRoot(loopA) && reachesRoot(loopB) && uLoop.json?.kept?.includes('Loop topic'), JSON.stringify(uLoop.json));
+
+const nested = (await preview([{ op: 'section', parent: null, title: 'Outer' }, { op: 'section', parent: 'new', title: 'Inner' }])).json?.steps ?? [];
+ok('a new section holding only an empty new section is refused too', nested.length === 2 && nested.every(s => !s.ok && /at least one topic/.test(s.reason ?? '')), JSON.stringify(nested));
+
+const reorderThenRemove = await reasonsOf([{ op: 'move', node: spareB, before: spareA }, { op: 'remove', node: spare }]);
+ok('a reorder inside a section does not stop that section being deleted', reorderThenRemove.join('|') === 'ok|ok', reorderThenRemove.join(' / '));
+
+const aGone = await apply([{ op: 'remove', node: spareB }], (await preview([{ op: 'remove', node: spareB }])).json.stamp);
+db.prepare('DELETE FROM nodes WHERE id = ?').run(spareB);
+const uGone = await undo(aGone.json.id);
+ok('a deleted topic emptied from Recently deleted before the Undo is named, not called back', uGone.json?.kept?.includes('Spare B'), JSON.stringify(uGone.json));
+
 const pHolder = (await preview([{ op: 'remove', node: holder }])).json?.steps?.[0];
 ok('a topic with a note under it is skipped, not deleted with the note', pHolder?.ok && pHolder.op === 'skip' && pHolder.asked === 'remove', JSON.stringify(pHolder));
 
