@@ -4239,7 +4239,7 @@ Marking:
 - Ignore spelling and grammar; never mark down for them.
 - true: they answered every part the question asks for, and everything they asserted is right. An answer that is right but thin (the core idea of each part is there, a detail is left implicit) is true.
 - false: they asserted something false (even if the rest is right), or no part the question asks for is answered right.
-- "partial": true ONLY together with "correct": false, and ONLY when all three hold: the question asks for more than one thing (two parts, a list, a value AND its reason); they answered at least one of those parts right; at least one of them is missing; and nothing they asserted is false. In every other case "partial" is false.
+- "partial": true ONLY together with "correct": false, and ONLY when all three hold: the question asks for more than one thing (two parts, a list, a value AND its reason); they answered at least one of those parts right; at least one of them is missing; and nothing they asserted is false. In every other case "partial" is false. Count the parts the QUESTION asks for, never the parts the expected answer happens to list.
 - "unsure" ONLY when their answer is too ambiguous or incomplete to judge either way — a bare gesture at the topic, or two readings that conflict. A clearly wrong answer is false, never "unsure"; a clearly right one is true.
 
 Writing the explanation (2-4 sentences, plain prose, no bullet points, no heading):
@@ -5370,7 +5370,7 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     const trivial = normalizedUser.length < 4 || QUICK_ACCEPT_STOPWORDS.has(normalizedUser);
     // A key that lists things ("red, blue", "Na + Cl") is answered by all of
     // them: one item of it is half an answer, which only the checker can call.
-    const listKey = /[,;&+]|\s(?:and|en|und|et|y|e|и|i)\s/u.test(normalizedCorrect);
+    const listKey = /[,;&+،、，；]|\s(?:and|en|und|et|y|e|i|ve|och|oraz|и|і|й|та|و)\s/u.test(normalizedCorrect);
     if (
         !exact &&
         normalizedCorrect.length < 10 &&

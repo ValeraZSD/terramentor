@@ -149,7 +149,7 @@ check('...and an empty options object changes nothing', plain.system === plainEm
 // (sha256 of system + "\n\0\n" + user, taken from main c82ef280). A change to
 // it is a change to how every open answer is marked: update this on purpose.
 // Updated for the "partial" verdict (tools/partly-right-gates.mjs pins what it says).
-const CONTENT_PROMPT_SHA = 'cd075a6e7c30466a21b367ebf292c5bec0c0a58bedcc42b87bc0c1b07df6e8b1';
+const CONTENT_PROMPT_SHA = '9136fc24d2cee62f668a1c0245babec0710a7957fb5994b76b41537756da410b';
 check('a content task\'s prompt is byte for byte the one before form tasks',
     createHash('sha256').update(`${plain.system}\n\u0000\n${plain.user}`).digest('hex') === CONTENT_PROMPT_SHA);
 const contentOnCourse = checker({ lang: ruNl });

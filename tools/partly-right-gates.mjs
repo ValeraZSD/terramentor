@@ -135,6 +135,7 @@ check('...only beside "correct": false', /"partial": true ONLY together with "co
 check('...only when the question asks for more than one thing, one is right, one is missing, nothing is false',
     /asks for more than one thing/.test(cs) && /at least one of those parts right/.test(cs) && /at least one of them is missing/.test(cs) && /nothing they asserted is false/.test(cs));
 check('...a false assertion is wrong even if the rest is right', /false: they asserted something false \(even if the rest is right\)/.test(cs));
+check('...the parts are the question\'s, not the ones the key happens to list', /Count the parts the QUESTION asks for, never the parts the expected answer happens to list/.test(cs));
 check('...its explanation opens on the part they got right, then what is missing', /If it was partial, open on the part they got right, then name the part/.test(cs));
 const code = AI_PROMPTS.answer_checker_code('Write add(a, b).', 'def add(a, b): return a + b', 'def add(a, b): return a', 'python');
 check('the code checker never offers it', !/partial/i.test(code.system + code.user));
@@ -187,6 +188,14 @@ t = await asked(() => checkAnswerWithAI('Назовите двух животн�
 check('...a key joined by a word for "and" too (Russian)', t.asked && t.r?.correct === false, JSON.stringify(t.r));
 t = await asked(() => checkAnswerWithAI('Which part of a neuron carries the signal away?', 'the axon', 'axon'));
 check('a one-item key is still accepted on its word without the checker', !t.asked && t.r?.correct === true);
+// More list words the quick path knows, each named here: the language, a
+// short listed key, and one item of it typed.
+for (const [label, key, item] of [['Ukrainian та', 'лось та як', 'лось'], ['Ukrainian і', 'лось і як', 'лось'], ['Turkish ve', 'elma ve su', 'elma'],
+    ['Chinese 、', '氧气、氢气和水', '氧气和水'], ['Arabic ،', 'ماء، ملح', 'ملح']]) {
+    replies.push(reply({ correct: false, partial: true, explanation: 'x' }));
+    const r = await asked(() => checkAnswerWithAI('Name both.', key, item));
+    check(`...a listed key in ${label} goes to the checker too`, r.asked && r.r?.correct === false, JSON.stringify(r.r));
+}
 
 // ---------------------------------------------------------------------------
 section('4. the route and the kept sitting');
@@ -216,6 +225,8 @@ section('5. scoring stays binary');
 // Files that turn a verdict into a score, an estimate or a pass: none may
 // read the flag, so a partial answer is scored exactly as a wrong one.
 const SCORERS = ['server/feed.js', 'server/mastery.js', 'server/mockExams.js', 'server/placement.js', 'server/agentSittings.js', 'server/routes/mastery.js'];
+const absent = SCORERS.filter(f => !read(f));
+check('every scorer this check reads exists (a moved file must be named here again)', absent.length === 0, absent.join(', '));
 const readers = SCORERS.filter(f => /\.partial\b|partial\s*[:?]/.test(read(f).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')));
 check('no file that scores reads the flag', readers.length === 0, readers.join(', '));
 const feedSrc = read('server/feed.js');
@@ -358,7 +369,8 @@ if (AnswerReviewItem) {
     const m = await mount(row({ partial: true }));
     let text = m.host.textContent || '';
     check('results row: a partial answer says "Partly right" and that it is not right yet', text.includes(PARTLY) && text.includes(NOT_YET), text.slice(0, 200));
-    check('results row: ...its own icon, named for a screen reader, and no red', /lucide-circle-dashed/.test(icons(m.host)) && !!m.host.querySelector(`svg[aria-label="${PARTLY}"]`) && !/red-/.test(m.host.innerHTML));
+    check('results row: ...its own icon, silent beside the words that say it, and no red',
+        !!m.host.querySelector('svg.lucide-circle-dashed[aria-hidden="true"]') && !/lucide-x\b/.test(icons(m.host)) && !/red-/.test(m.host.innerHTML));
     await m.rerender(row({}));
     text = m.host.textContent || '';
     check('results row: a wrong answer keeps the cross and says nothing of half', /lucide-x\b/.test(icons(m.host)) && !text.includes(PARTLY) && /red-/.test(m.host.innerHTML));

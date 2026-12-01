@@ -300,5 +300,25 @@ export default {
             topic: 'Nederlandse woordenschat',
             golden: 'Je hebt de betekenis goed: "hond" is "dog". De vraag vroeg ook naar het lidwoord, en dat ontbreekt: het is "de hond".',
         }),
+        // The same two-part question both ways round: every part answered in
+        // other words is right, and one part right beside one part false is
+        // wrong, never partly right (nothing false may be in a partial).
+        right({
+            id: 'grading-photosynthesis-gases-both-right',
+            q: 'Name the gas plants take in for photosynthesis and the gas they give off.',
+            key: 'They take in carbon dioxide and give off oxygen.',
+            answer: 'In goes CO2, out comes O2.',
+            topic: 'photosynthesis',
+            golden: 'You named both: CO2 is carbon dioxide, taken in, and O2 is oxygen, given off.',
+        }),
+        wrong({
+            id: 'grading-photosynthesis-gases-one-false',
+            q: 'Name the gas plants take in for photosynthesis and the gas they give off.',
+            key: 'They take in carbon dioxide and give off oxygen.',
+            answer: 'They take in carbon dioxide and give off nitrogen.',
+            topic: 'photosynthesis',
+            golden: 'Carbon dioxide going in is right, but plants do not give off nitrogen in photosynthesis: the gas they release is oxygen.',
+            extra: [{ name: 'calls one false part partly right', reply: JSON.stringify({ correct: false, partial: true, explanation: 'Half of it.' }) }],
+        }),
     ],
 };

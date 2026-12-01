@@ -57,7 +57,10 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
             <div className="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700">
                 <div className="flex items-start gap-3">
                     <div className={`p-1 rounded-full shrink-0 ${look.badge}`}>
-                        <Mark className="w-4 h-4" aria-label={kind === 'correct' ? t("Correct") : kind === 'partial' ? t("Partly right") : t("Wrong")} />
+                        {/* Half right says so in words beside it; the icon is not read twice. */}
+                        {kind === 'partial'
+                            ? <Mark className="w-4 h-4" aria-hidden="true" />
+                            : <Mark className="w-4 h-4" aria-label={kind === 'correct' ? t("Correct") : t("Wrong")} />}
                     </div>
                     <div className="flex-1 min-w-0">
                         <div className="flex items-start gap-2">
