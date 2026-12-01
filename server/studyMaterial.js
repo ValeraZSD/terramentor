@@ -104,13 +104,50 @@ export function unansweredOutlineBanks(nodeId) {
     `).pluck().all(nodeId);
 }
 
+const lessonBanks = (nodeId) => db.prepare("SELECT questions FROM live_quizzes quizzes WHERE node_id = ? AND origin = 'lesson'").all(nodeId);
+
 /**
  * Is a taught topic owed a check written from its lessons? Yes when
- * `checkLessons` has them and the topic holds a bank that
- * `unansweredOutlineBanks` names.
+ * `checkLessons` has them, the topic holds a bank that
+ * `unansweredOutlineBanks` names, and no bank from the lessons is written yet:
+ * one written and still small (its questions waiting on a verifier, or too
+ * few kept) is waited for, never written again (`retireOutlineBanks`).
  */
 export function checkWantsLessons(nodeId) {
-    return unansweredOutlineBanks(nodeId).length > 0 && !!checkLessons(nodeId);
+    return unansweredOutlineBanks(nodeId).length > 0 && !lessonBanks(nodeId).length && !!checkLessons(nodeId);
+}
+
+/**
+ * Withdraw a taught topic's `unansweredOutlineBanks` once its banks from the
+ * lessons can hold a check by themselves: at least MIN_GATE_QUESTIONS
+ * questions a verifier confirmed. Run when such a bank is written and when one
+ * of its questions is confirmed later (feedGen.js `reverifyOne`), so a bank
+ * written while the verifier was away still takes over. Withdrawn the app's
+ * way (soft delete, BY_APP, never offered for Restore), with the feed plan's
+ * placement of their questions by part (`bankParts`), so the stream places the
+ * bank it asks now. A bank answered meanwhile is no longer named and stays.
+ * No model call. Returns how many banks went.
+ */
+export function retireOutlineBanks(nodeId) {
+    const proven = lessonBanks(nodeId).reduce((n, r) => {
+        const qs = safeParse(r.questions);
+        return n + (Array.isArray(qs) ? qs.filter(q => q && !q.isGhost && !isUnverified(q)).length : 0);
+    }, 0);
+    if (proven < MIN_GATE_QUESTIONS || !checkLessons(nodeId)) return 0;
+    const old = unansweredOutlineBanks(nodeId);
+    if (!old.length) return 0;
+    let retired = 0;
+    db.transaction(() => {
+        for (const id of old) if (softDelete('quizzes', id, { by: BY_APP })) retired++;
+        const plan = db.prepare("SELECT id, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1").get(nodeId);
+        const meta = safeParse(plan?.meta);
+        if (meta && 'bankParts' in meta) {
+            delete meta.bankParts;
+            db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?').run(JSON.stringify(meta), plan.id);
+        }
+    })();
+    console.log(`[StudyMaterial] The check from the lessons replaced ${retired} unanswered older bank(s)`);
+    return retired;
 }
 
 /**
@@ -518,7 +555,9 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal } = {}) {
  *
  * @param {number} nodeId
  * @param {'mastery_check'|'flashcards'} kind
- * @returns {Promise<{kind: string, count: number}>} what was written
+ * @returns {Promise<{kind: string, count: number, replaced?: number}>} what was
+ *   written, and for a check from the lessons how many older banks it replaced
+ *   (`retireOutlineBanks`)
  */
 export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null } = {}) {
     const withFault = (user) => priorFault
@@ -529,21 +568,7 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
         const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions' });
         const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays, fromLessons: !!taught }), { signal });
         const count = vetted.questions.filter(q => !q.isGhost).length;
-        // A bank written from the lessons replaces the app's unanswered banks
-        // written before them, once it can hold a check by itself: at least
-        // MIN_GATE_QUESTIONS questions a verifier confirmed. They are withdrawn
-        // the app's way (soft delete, BY_APP), never offered for Restore. A
-        // bank answered meanwhile is no longer named and stays.
-        let replaced = 0;
-        if (taught) {
-            const proven = vetted.questions.filter(q => !q.isGhost && !isUnverified(q)).length;
-            const old = proven >= MIN_GATE_QUESTIONS ? unansweredOutlineBanks(nodeId) : [];
-            if (old.length) {
-                db.transaction(() => { for (const id of old) if (softDelete('quizzes', id, { by: BY_APP })) replaced++; })();
-                console.log(`[StudyMaterial] Check written from the lessons replaced ${replaced} unanswered older bank(s)`);
-            }
-        }
-        return { kind, count, fromLessons: !!taught, replaced };
+        return { kind, count, replaced: taught ? retireOutlineBanks(nodeId) : 0 };
     }
     if (kind === 'flashcards') {
         const { system, user } = buildFlashcardPrompt(nodeId, cardCount);

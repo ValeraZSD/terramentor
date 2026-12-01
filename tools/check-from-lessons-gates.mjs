@@ -94,7 +94,10 @@ const stub = createServer((req, res) => {
             // question untaught only when it was handed lessons and a rule
             // that says to.
             const hasLessons = /<taught_lessons>/.test(user) && /Not taught:/.test(system);
-            content = /UNTAUGHT/.test(stem) && hasLessons
+            // A question written under the 'DOWN' tag meets a verifier that
+            // answers nothing usable: it stays stamped, waiting for a verdict.
+            content = /-DOWN:/.test(user) ? 'the verifier is not answering'
+                : /UNTAUGHT/.test(stem) && hasLessons
                 ? JSON.stringify({ verdict: 'broken', answer: '', reason: UNTAUGHT_REASON, eliminable: 0 })
                 : JSON.stringify({ verdict: 'ok', answer: KEY.get(stem.replace(/^RECHECK/, 'TAUGHT-1')) ?? KEY.get(stem) ?? '', reason: 'sound', eliminable: 0 });
         } else {
@@ -301,9 +304,14 @@ const fullyPlanned = (title, generatedBy, meta = {}) => {
 };
 const planMeta = (nodeId) => JSON.parse(db.prepare("SELECT meta FROM feed_items WHERE node_id = ? AND kind = 'plan'").get(nodeId)?.meta || '{}');
 const quizRow = (quizId) => db.prepare('SELECT deleted_at, deleted_by FROM quizzes WHERE id = ?').get(quizId);
+// The feed's own burst, run until it reports the topic's material written.
+const logs = [];
+const realLog = console.log;
+console.log = (...a) => { logs.push(a.join(' ')); realLog(...a); };
 const runFeedFor = async (nodeId) => {
+    const title = db.prepare('SELECT title FROM nodes WHERE id = ?').get(nodeId).title;
     feed.requestNode(nodeId);
-    return waitFor(() => planMeta(nodeId).lessonCheck === true || !!planMeta(nodeId).skippedCheck, 20000);
+    return waitFor(() => logs.some(l => l.includes(`questions ahead of "${title}"`)) || !!planMeta(nodeId).skippedCheck, 20000);
 };
 
 const unanswered = fullyPlanned('Series circuits (unanswered older bank)', APP, { bankParts: { map: {}, job: 'courses' } });
@@ -313,10 +321,14 @@ const oldUuid = JSON.parse(db.prepare('SELECT questions FROM quizzes WHERE id = 
 db.prepare("INSERT INTO question_log (quiz_id, question_index, question_uuid, node_id, surface, correct, asked_at) VALUES (?, 0, ?, ?, 'feed', 1, ?)")
     .run(answered.quizId, oldUuid, answered.id, new Date().toISOString());
 const person = fullyPlanned('Series circuits (a person\'s bank)', null);
+// A bank whose only trace of a learner is a finished sitting.
+const sat = fullyPlanned('Series circuits (older bank with a sitting)', APP);
+db.prepare('INSERT INTO quiz_attempts (quiz_id, score, total, answers) VALUES (?, 4, 6, ?)').run(sat.quizId, '{}');
 
 check('a taught topic holding an unanswered older bank is due a bank from its lessons',
     feed.pendingMaterial(unanswered.id)?.kind === 'mastery_check', JSON.stringify(feed.pendingMaterial(unanswered.id)));
 check('an older bank a learner has answered stays: no new bank is due', feed.pendingMaterial(answered.id)?.kind !== 'mastery_check');
+check('...nor for one a learner has sat', feed.pendingMaterial(sat.id)?.kind !== 'mastery_check');
 check('a person\'s bank is never replaced', feed.pendingMaterial(person.id)?.kind !== 'mastery_check');
 
 writerTag = 'T2';
@@ -346,7 +358,38 @@ check('a lesson bank under the check\'s minimum leaves the older bank in place',
     ranSmall && questionsOf(small.id).length === 2 && !quizRow(small.quizId)?.deleted_at, String(questionsOf(small.id).length));
 check('...and the topic is not due a third bank', feed.pendingMaterial(small.id)?.kind !== 'mastery_check');
 
+// The verifier is away when the bank from the lessons is written: its
+// questions wait for a verdict, so it cannot hold a check yet and replaces nothing.
+const down = fullyPlanned('Series circuits (verifier away while writing)', APP);
+writerTag = 'DOWN';
+const ranDown = await runFeedFor(down.id);
+check('a bank from the lessons whose questions all wait for a verdict leaves the older bank in place',
+    ranDown && questionsOf(down.id).length === 2 && !quizRow(down.quizId)?.deleted_at, String(questionsOf(down.id).length));
+
+// A bank from the lessons written while the verifier was away (every question
+// still waiting for a verdict), or left behind by a stopped run: it is not
+// written again, and it takes over once the background re-check confirms it.
+const away = fullyPlanned('Series circuits (verifier was away)', APP, { bankParts: { map: {}, job: 'courses' } });
+const past = new Date(Date.now() - 3600_000).toISOString();
+const waiting = QUESTIONS.slice(0, 5).map(([question, options, correct]) => ({
+    question, type: 'multiple_choice', options, correct_answer: correct, explanation: 'x',
+    unverified: { reason: 'verifier returned nothing usable', tries: 1, at: past, next: past },
+}));
+const hasOrigin = db.prepare('PRAGMA table_info(quizzes)').all().some(c => c.name === 'origin'); // absent before this change
+const awayBank = db.prepare(`INSERT INTO quizzes (node_id, title, questions, generated_by${hasOrigin ? ', origin' : ''}) VALUES (?, 'waiting', ?, ?${hasOrigin ? ", 'lesson'" : ''})`)
+    .run(away.id, JSON.stringify(waiting), JSON.stringify({ provider: 'openai', model: 'stub-model' })).lastInsertRowid;
+check('a bank from the lessons still waiting for its verdicts is not written again',
+    feed.pendingMaterial(away.id)?.kind !== 'mastery_check');
+check('...and while it waits the older bank stays', !quizRow(away.quizId)?.deleted_at);
+drawFromNode(away.id, 10); // wakes the background re-check
+const retired = await waitFor(() => !!quizRow(away.quizId)?.deleted_at, 20000);
+check('once the re-check confirms it, the older unanswered bank is withdrawn',
+    retired && quizRow(away.quizId)?.deleted_by === 'app' && questionsOf(away.id).every(r => r.id === awayBank),
+    JSON.stringify(quizRow(away.quizId)));
+check('...with the older bank\'s placement by part', !('bankParts' in planMeta(away.id)));
+
 console.warn = realWarn;
+console.log = realLog;
 stub.close();
 db.close?.();
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows holds the WAL a moment */ }

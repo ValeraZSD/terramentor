@@ -1693,8 +1693,9 @@ addColumnIfMissing('media_files', 'generated_by', 'TEXT DEFAULT NULL');
 
 // **What a model-written check bank was written from** (server/studyMaterial.js
 // `checkLessons`): `lesson` = from the topic's written lessons, so it asks only
-// what they taught, and the draws prefer it over the app's older banks of the
-// topic (questionLog.js). NULL = from the topic's outline alone (a head start, a
+// what they taught, and once it can hold a check it replaces the app's unanswered
+// older banks of the topic (`retireOutlineBanks`). NULL = from the topic's
+// outline alone (a head start, a
 // check taken before the last part, a bank from before this column, an import).
 addColumnIfMissing('quizzes', 'origin', 'TEXT DEFAULT NULL');
 

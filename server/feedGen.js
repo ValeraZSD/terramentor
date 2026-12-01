@@ -10,7 +10,7 @@ import {
     vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
-import { generateMaterial, checkWantsLessons, bankLessons } from './studyMaterial.js';
+import { generateMaterial, checkWantsLessons, bankLessons, retireOutlineBanks } from './studyMaterial.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
@@ -468,6 +468,9 @@ async function reverifyOne(f, entry, signal) {
     const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source, taught });
     const outcome = applyVerdict(entry, verdict);
     console.log(`[FeedGen] Re-verified a ${practice ? 'paper exercise' : `${entry.where} question`} on "${f.title}": ${outcome}${verdict.available ? '' : ` (${verdict.reason})`}`);
+    // A bank from the lessons written while the verifier was away takes over
+    // from the older banks once enough of it is confirmed.
+    if (taught && outcome === 'confirmed') retireOutlineBanks(entry.nodeId ?? f.nodeId);
     return outcome;
 }
 
@@ -1049,9 +1052,9 @@ export function pendingMaterial(nodeId) {
 
     if (fs.prepareCheck && !meta.skippedCheck) {
         // A taught topic holding an unanswered bank the app wrote before its
-        // lessons gets one written from them (studyMaterial.js
-        // `checkWantsLessons`), once: `lessonCheck` records the try.
-        if (ownedQuestions(nodeId) < MIN_GATE_QUESTIONS || (!meta.lessonCheck && checkWantsLessons(nodeId))) return { type: 'material', kind: 'mastery_check', plan };
+        // lessons gets one written from them, once (studyMaterial.js
+        // `checkWantsLessons`).
+        if (ownedQuestions(nodeId) < MIN_GATE_QUESTIONS || checkWantsLessons(nodeId)) return { type: 'material', kind: 'mastery_check', plan };
     }
 
     if (fs.prepareCards && !meta.skippedCards) {
@@ -1262,7 +1265,7 @@ async function generateOne(f, missing, signal) {
 
     if (missing.type === 'material') {
         try {
-            const { count, fromLessons, replaced } = await generateMaterial(f.nodeId, missing.kind, {
+            const { count } = await generateMaterial(f.nodeId, missing.kind, {
                 questionCount: MATERIAL_QUESTIONS, cardCount: MATERIAL_CARDS, signal,
             });
             console.log(`[FeedGen] Prepared ${count} ${missing.kind === 'flashcards' ? 'cards' : 'questions'} ahead of "${f.title}"`);
@@ -1271,18 +1274,12 @@ async function generateOne(f, missing, signal) {
             const short = missing.kind === 'flashcards'
                 ? !count
                 : ownedQuestions(f.nodeId) < MIN_GATE_QUESTIONS;
-            if (short || fromLessons) {
+            if (short) {
                 const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
                 const meta = safeParse(row?.meta) || {};
-                if (short) meta[missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck'] = true;
-                // A check written from the lessons is written once, whether or
-                // not it could replace the older bank (pendingMaterial). The
-                // older bank's questions were placed by part; the new one's are
-                // placed afresh when an unread part needs it (nextMissing).
-                if (fromLessons) meta.lessonCheck = true;
-                if (replaced) delete meta.bankParts;
+                meta[missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck'] = true;
                 db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
-                if (short) console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
+                console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
             }
         } catch (err) {
             // A final refusal is no verdict on the topic either: it ends the burst, unrecorded.
