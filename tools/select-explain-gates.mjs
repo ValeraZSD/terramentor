@@ -160,6 +160,10 @@ if (S) {
     const svgText = host.querySelector('svg text').firstChild;
     ok('a label inside a drawing is refused, not explained without its picture',
         S.readLessonSelection(select(svgText, 0, svgText, 5), host) === 'visual');
+    const fig = host.querySelector('figure');
+    r = S.readLessonSelection(select(pMath.lastChild, 1, pLong.firstChild, 10), host);
+    ok('a selection running across a drawing leaves its labels out of the text',
+        !!r && r !== 'visual' && !/label in a drawing/.test(r.text) && /for a circle\./.test(r.text) && /Long words/.test(r.text) && !!fig, JSON.stringify(r));
     ok('text outside the lesson\'s own text is not offered',
         S.readLessonSelection(selectText(host.querySelector('.outside'), 'not the lesson'), host) === null);
     ok('nothing selected is nothing', (() => { window.getSelection().removeAllRanges(); return S.readLessonSelection(window.getSelection(), host) === null; })());
@@ -359,6 +363,7 @@ if (C) {
     ok('the press asks once, with the topic, the text and its sentence',
         asked.length === 1 && asked[0][1] === 7 && asked[0][2] === 'verbs' && asked[0][3] === 'The modal verbs kunnen and moeten take an infinitive.', JSON.stringify(asked));
     ok('the answer shows with the AI line', bar()?.textContent.includes(ANSWER) && /This is an AI\. It can make mistakes\./.test(bar()?.textContent ?? ''));
+    ok('the pressed button went away, so the focus moved to the answer, not to the page', !!bar() && bar().contains(doc.activeElement), doc.activeElement?.outerHTML.slice(0, 80));
     window.getSelection().removeAllRanges();
     await fire();
     ok('the answer stays when the phone clears its selection on the tap', bar()?.textContent.includes(ANSWER));
@@ -369,8 +374,68 @@ if (C) {
         added.length === 1 && added[0][1].nodeId === 7 && added[0][1].front === 'verbs' && added[0][1].back === ANSWER
         && added[0][1].extra === 'The modal verbs kunnen and moeten take an infinitive.' && added[0][1].byLearner === false, JSON.stringify(added));
     ok('…and says which topic it went to', /Card added to Modal verbs\./.test(bar()?.textContent ?? ''));
-    await act(async () => { doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
-    ok('Escape closes it', !bar());
+    let below = 0;
+    const under = () => { below++; };
+    window.addEventListener('keydown', under);
+    await act(async () => { m.article.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    window.removeEventListener('keydown', under);
+    ok('Escape closes it, and only it (a dialog under it keeps its Escape)', !bar() && below === 0, `bar ${!!bar()}, reached below ${below}`);
+    ok('…and the focus goes back to the lesson', doc.activeElement === m.article, doc.activeElement?.outerHTML.slice(0, 80));
+    await m.unmount();
+
+    // A card write that comes back after the panel closed belongs to nothing.
+    globalThis.__calls = [];
+    let release;
+    globalThis.__api.addAssistantCard = () => new Promise(r => { release = r; });
+    m = await mountLesson('<p>The modal verbs kunnen and moeten take an infinitive.</p>');
+    selectText(m.article, 'kunnen');
+    await fire();
+    await act(async () => { button('Explain').click(); });
+    await settle();
+    await act(async () => { button('Add as card').click(); });
+    await settle();
+    await act(async () => { button('Close').click(); });
+    await act(async () => { release({ id: 2, existed: false }); });
+    await settle();
+    selectText(m.article, 'moeten');
+    await fire();
+    await act(async () => { button('Explain').click(); });
+    await settle();
+    ok('a card that lands after Close does not mark the next term as added',
+        !!button('Add as card') && !/Card added/.test(bar()?.textContent ?? ''), bar()?.textContent);
+    globalThis.__api.addAssistantCard = async () => ({ id: 1, existed: false });
+    await act(async () => { button('Close').click(); });
+    await m.unmount();
+
+    // A press on a button here, let go off it: the next selection is still followed.
+    globalThis.__calls = [];
+    m = await mountLesson('<p>The modal verbs kunnen and moeten take an infinitive.</p>');
+    const pointer = (type, target, extra = {}) => {
+        const e = new window.Event(type, { bubbles: true, cancelable: true });
+        Object.assign(e, { pointerType: 'mouse', button: 0, ...extra });
+        target.dispatchEvent(e);
+    };
+    selectText(m.article, 'kunnen');
+    await fire();
+    await act(async () => { pointer('pointerdown', button('Explain')); });
+    await act(async () => { pointer('pointerup', doc.body); });
+    await settle();
+    selectText(m.article, 'moeten');
+    await fire();
+    await act(async () => { button('Explain').click(); });
+    await settle();
+    const after = calls('explainSelection');
+    ok('a press released off the box leaves the offer following the selection',
+        after.length === 1 && after[0][2] === 'moeten', JSON.stringify(after));
+    await act(async () => { button('Close').click(); });
+    // A mouse still dragging out the selection gets no popover until it lets go.
+    await act(async () => { pointer('pointerdown', m.article.querySelector('p')); });
+    selectText(m.article, 'modal verbs');
+    await fire();
+    ok('mid-drag nothing is offered yet', !bar(), bar()?.outerHTML);
+    await act(async () => { pointer('pointerup', doc); });
+    await settle();
+    ok('…and the release offers Explain', !!button('Explain'), bar()?.outerHTML ?? 'no bar');
     await m.unmount();
 
     // A passage: Explain yes, a card no.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import type { MouseEvent as ReactMouseEvent, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Layers, Loader2, MessageCircleQuestion } from 'lucide-react';
@@ -37,15 +37,19 @@ import { readLessonSelection, SELECTION_MAX, type LessonSelection, type Selectio
  * can still become a card whose meaning the learner writes.
  */
 
-/** Whether the conversation job has a model: asked once per minute at most, on the first selection. */
+/**
+ * Whether the conversation job has a model: asked at most every 15 seconds, on
+ * a selection. A status request that failed is not remembered, so one network
+ * blip does not swap Explain for "Make a card".
+ */
 let readyAt = 0;
-let readyAsk: Promise<boolean> | null = null;
-function aiReady(): Promise<boolean> {
-    if (readyAsk && Date.now() - readyAt < 60_000) return readyAsk;
+let readyAsk: Promise<boolean | null> | null = null;
+function aiReady(): Promise<boolean | null> {
+    if (readyAsk && Date.now() - readyAt < 15_000) return readyAsk;
     readyAt = Date.now();
     readyAsk = api.getAIStatus()
         .then((s: AIStatus) => !!s && s.enabled && s.available !== false && (s.chatReady ?? isAIUsable(s)) === true)
-        .catch(() => false);
+        .catch(() => { readyAsk = null; return null; });
     return readyAsk;
 }
 
@@ -73,6 +77,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
     const boxRef = useRef<HTMLDivElement>(null);
     const rangeRef = useRef<Range | null>(null);
     const pressing = useRef(false);
+    const dragging = useRef(false);
     const asked = useRef(0);
 
     const open = sel !== null && (phase !== 'offer' || ready !== null);
@@ -88,24 +93,53 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         rangeRef.current = null;
     }, []);
 
+    // Closed from the keyboard or its own Close button: focus goes back to the
+    // lesson, not to the top of the page.
+    const dismiss = useCallback(() => {
+        const at = document.activeElement;
+        if (!at || at === document.body || boxRef.current?.contains(at)) rootRef.current?.focus({ preventScroll: true });
+        close();
+    }, [close, rootRef]);
+
     // Follow the selection while only the offer is showing. Once a press has
     // started something, the panel holds what was selected then, and a phone
     // clearing its selection on the tap does not take the answer away.
     useEffect(() => {
         const onChange = () => {
             // A press, or focus moved into the offer (Tab), may clear the
-            // page's selection: the offer keeps what was selected.
-            if (pressing.current || phase !== 'offer' || boxRef.current?.contains(document.activeElement)) return;
+            // page's selection: the offer keeps what was selected. While a
+            // mouse is still dragging out the selection nothing is offered
+            // yet, so the popover never lands under the pointer mid-drag.
+            if (pressing.current || dragging.current || phase !== 'offer' || boxRef.current?.contains(document.activeElement)) return;
             const s = window.getSelection();
             const read = readLessonSelection(s, rootRef.current);
             if (!read) { setSel(null); rangeRef.current = null; return; }
             rangeRef.current = s && s.rangeCount ? s.getRangeAt(0).cloneRange() : null;
             setSel(read);
-            if (ready === null) void aiReady().then(setReady);
+            void aiReady().then(r => { if (r !== null) setReady(r); });
+        };
+        const onDown = (e: PointerEvent) => {
+            if (e.pointerType === 'mouse' && e.button === 0 && !boxRef.current?.contains(e.target as Node)) dragging.current = true;
+        };
+        // Released anywhere, a drag is over; so is a press that started on a
+        // button here and was let go off it.
+        const onUp = () => {
+            const was = dragging.current;
+            dragging.current = false;
+            window.setTimeout(() => { pressing.current = false; }, 0);
+            if (was) onChange();
         };
         document.addEventListener('selectionchange', onChange);
-        return () => document.removeEventListener('selectionchange', onChange);
-    }, [phase, ready, rootRef]);
+        document.addEventListener('pointerdown', onDown, true);
+        document.addEventListener('pointerup', onUp, true);
+        document.addEventListener('pointercancel', onUp, true);
+        return () => {
+            document.removeEventListener('selectionchange', onChange);
+            document.removeEventListener('pointerdown', onDown, true);
+            document.removeEventListener('pointerup', onUp, true);
+            document.removeEventListener('pointercancel', onUp, true);
+        };
+    }, [phase, rootRef]);
 
     // Desktop: under the selection, kept on the screen, following a scroll.
     const reposition = useCallback(() => {
@@ -114,7 +148,8 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         const rects = range.getClientRects();
         const r = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
         const anchor = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-        const p = placePopover(anchor, { width: box.offsetWidth, height: box.offsetHeight }, popoverBounds(), { gap: 8 });
+        const rtl = getComputedStyle(box).direction === 'rtl';
+        const p = placePopover(anchor, { width: box.offsetWidth, height: box.offsetHeight }, popoverBounds(), { gap: 8, rtl });
         setPlace({ left: p.left, top: p.top });
     }, [touch]);
     useLayoutEffect(() => { if (open) reposition(); }, [open, phase, answer, card, sel, reposition]);
@@ -122,8 +157,23 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         if (!open || touch) return;
         window.addEventListener('scroll', reposition, true);
         window.addEventListener('resize', reposition);
-        return () => { window.removeEventListener('scroll', reposition, true); window.removeEventListener('resize', reposition); };
+        // The answer can grow after it first draws (a formula typesets late).
+        const grows = typeof ResizeObserver === 'undefined' || !boxRef.current ? null : new ResizeObserver(() => reposition());
+        if (grows && boxRef.current) grows.observe(boxRef.current);
+        return () => {
+            window.removeEventListener('scroll', reposition, true);
+            window.removeEventListener('resize', reposition);
+            grows?.disconnect();
+        };
     }, [open, touch, reposition]);
+
+    // After a press the panel takes the focus, so a keyboard or screen reader
+    // follows the answer instead of being left on a button that is gone.
+    useEffect(() => {
+        if (phase === 'offer') return;
+        const box = boxRef.current;
+        if (box && !box.contains(document.activeElement)) box.focus({ preventScroll: true });
+    }, [phase]);
 
     // Escape closes; Tab with the text still selected goes to the offer, so a
     // keyboard reaches it from the selection; a press outside a panel closes it.
@@ -132,9 +182,9 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         const onKey = (e: KeyboardEvent) => {
             const inside = !!boxRef.current?.contains(document.activeElement);
             if (e.key === 'Escape') {
-                // Back to the lesson, not to the top of the page.
-                if (inside) rootRef.current?.focus({ preventScroll: true });
-                close();
+                // One Escape closes the topmost thing only: this, not a dialog under it.
+                e.stopPropagation();
+                dismiss();
             } else if (e.key === 'Tab' && !e.shiftKey && !inside) {
                 const first = boxRef.current?.querySelector<HTMLElement>('button:not([disabled]), textarea');
                 if (first) { e.preventDefault(); first.focus(); }
@@ -144,10 +194,10 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
             if (phase === 'offer' || boxRef.current?.contains(e.target as Node)) return;
             close();
         };
-        document.addEventListener('keydown', onKey);
+        document.addEventListener('keydown', onKey, true);
         document.addEventListener('pointerdown', onDown, true);
-        return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown, true); };
-    }, [open, phase, close]);
+        return () => { document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', onDown, true); };
+    }, [open, phase, close, dismiss]);
 
     if (!open || !sel) return null;
     const refused = sel === 'visual';
@@ -176,6 +226,8 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
 
     const addCard = async (back: string, byLearner: boolean) => {
         if (!chosen || !back.trim()) return;
+        // Closed before the write came back: its result belongs to nothing on screen.
+        const mine = asked.current;
         setCard({ kind: 'busy' });
         try {
             const res = await api.addAssistantCard({
@@ -183,20 +235,22 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
                 extra: chosen.sentence !== chosen.text ? chosen.sentence : null,
                 byLearner,
             });
+            if (mine !== asked.current) return;
             setCard({ kind: 'added', existed: res.existed });
         } catch (e) {
+            if (mine !== asked.current) return;
             setCard({ kind: 'refused', text: failureText(e, t("The card could not be added.")) });
         }
     };
 
-    // Keep the page's selection while a mouse presses a button here.
+    // Keep the page's selection while a mouse presses a button here: the
+    // selection clears on mousedown's default, not pointerdown's. The release
+    // is caught on the document, wherever the pointer is let go.
     const hold = {
-        onPointerDown: (e: ReactPointerEvent) => {
-            pressing.current = true;
-            if (e.pointerType === 'mouse' && !(e.target as HTMLElement).closest('textarea')) e.preventDefault();
+        onPointerDown: () => { pressing.current = true; },
+        onMouseDown: (e: ReactMouseEvent) => {
+            if (!(e.target as HTMLElement).closest('textarea')) e.preventDefault();
         },
-        onPointerUp: () => { window.setTimeout(() => { pressing.current = false; }, 0); },
-        onPointerCancel: () => { pressing.current = false; },
     };
 
     const frame = touch
@@ -292,7 +346,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
                         {t("Add card")}
                     </Button>
                 )}
-                <Button size="sm" variant="quiet" onClick={close}>{t("Close")}</Button>
+                <Button size="sm" variant="quiet" onClick={dismiss}>{t("Close")}</Button>
             </div>
         </div>
     );
@@ -301,9 +355,10 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         <div
             ref={boxRef}
             role={phase === 'offer' ? 'toolbar' : 'dialog'}
-            aria-label={phase === 'offer' ? t("Selected text") : t("What it means")}
+            aria-label={t("Selected text")}
+            tabIndex={-1}
             data-selection-explain=""
-            className={`${frame} ${FLOAT_LAYER} ${MENU_SURFACE} ${phase === 'offer' ? (touch ? 'w-fit' : 'w-max') : touch ? '' : 'w-[24rem]'}`}
+            className={`${frame} ${FLOAT_LAYER} ${MENU_SURFACE} outline-none ${phase === 'offer' ? (touch ? 'w-fit' : 'w-max') : touch ? '' : 'w-[24rem]'}`}
             style={style}
             {...hold}
         >

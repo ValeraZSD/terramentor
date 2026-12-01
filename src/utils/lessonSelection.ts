@@ -54,6 +54,8 @@ function readable(frag: DocumentFragment | Element): string {
     }
     // A stray half of a formula that was not inside a whole .katex.
     for (const m of Array.from(box.querySelectorAll('.katex-mathml, .katex-html'))) m.remove();
+    // A drawing the selection runs across: its labels are not the lesson's sentence.
+    for (const v of Array.from(box.querySelectorAll(VISUAL))) v.replaceWith(' ');
     for (const br of Array.from(box.querySelectorAll('br'))) br.replaceWith(' ');
     return box.textContent ?? '';
 }
