@@ -132,7 +132,8 @@ function probe(port, nonce, ms = 1500) {
  *  lock. That copy may be starting the version itself (a person's start after
  *  the swap), so the wait goes on to its limit; or it may be going away (the
  *  tray of a start that stepped aside mid-swap, launcher.js, lets go within a
- *  second), so the version is started again, twice, after 1 and 4 seconds.
+ *  second), so the version is started again, twice: 1 second after the first
+ *  start ended, then 4 seconds after the second one ended.
  *  Each start that meets a live copy asks it for a window, hence so few. */
 const HAND_OFF_DELAYS_MS = [1000, 4000];
 async function waitHealthy({ version, run, restart = null }) {

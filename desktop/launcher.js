@@ -529,8 +529,11 @@ async function startedMidSwap() {
 
 // --- main --------------------------------------------------------------------------
 (async () => {
-    if (packaged) await finishInterruptedSwap();
-    if (packaged && await startedMidSwap()) {
+    // Not behind `packaged`: a swap moves build.json, which `packaged` reads,
+    // early on (names go in sorted order). Both look for the swap's journal,
+    // which no checkout has and the swap never moves.
+    await finishInterruptedSwap();
+    if (await startedMidSwap()) {
         console.log('An update is replacing the app\'s files; it starts the new version and opens its window once they are in place');
         process.exit(0);
     }

@@ -1309,7 +1309,12 @@ console.log('\n--- how the window opens, and starting at login ---');
     // copy and waits for it (updater.js waitHealthy): a server that failed must not end it with 0.
     ok('the tray ends with the server\'s own code when the server failed, and never 0 after its error box',
         /return app\.ExitCode;/.test(csText) && !/Application\.Run\(app\);[\s\S]{0,120}?return 0;/.test(csText)
-        && /code = server\.ExitCode/.test(csText) && /why != null && code == 0\) code = 1/.test(csText));
+        && /code = server\.ExitCode/.test(csText) && /why != null && code == 0\) code = 1/.test(csText)
+        && /\bExitCode = code;/.test(csText));
+    // The tray inherits the updater's mark on its own start; a person's Open must not pass it on.
+    const openWindowSrc = csText.slice(csText.indexOf('void OpenWindow()'), csText.indexOf('Process.Start(psi)', csText.indexOf('void OpenWindow()')));
+    ok('the tray\'s Open starts the launcher without the updater\'s start mark',
+        openWindowSrc.length > 0 && /psi\.EnvironmentVariables\.Remove\("TERRAMENTOR_UPDATER_START"\)/.test(openWindowSrc));
     ok('…and so does the hidden-start shim', /Function Quote\(arg\)/.test(readFileSync(join(repoRoot, 'desktop', 'wrappers', 'launch-hidden.vbs'), 'utf8')));
 }
 

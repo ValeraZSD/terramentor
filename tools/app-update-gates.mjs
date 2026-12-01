@@ -154,13 +154,13 @@ const FAILS = `writeFileSync(new URL('./.update/start-failed.txt', import.meta.u
 setInterval(() => {}, 1000);`;
 // A start that finds the app's single-instance lock still held (the tray of a
 // start that stepped aside mid-swap) hands itself on and ends with 0, serving
-// nothing. This one does that the first time; each start notes whether the
-// updater marked it as its own.
+// nothing. This one does that the first time; each start notes, one line
+// each, whether the updater marked it as its own, and when it began.
 // 'always' never serves: the lock's holder never lets go. 'crash' ends with 1
 // at once and writes no reason, as a server that dies hard does.
 const HANDS_OFF = (mode) => `const handed = new URL('./handed-off.txt', import.meta.url);
-writeFileSync(new URL('./start-env.txt', import.meta.url), String(process.env.TERRAMENTOR_UPDATER_START));
-appendFileSync(new URL('./starts-${mode}.txt', import.meta.url), 'x');
+appendFileSync(new URL('./start-env.txt', import.meta.url), String(process.env.TERRAMENTOR_UPDATER_START) + '\\n');
+appendFileSync(new URL('./starts-${mode}.txt', import.meta.url), Date.now() + '\\n');
 if (${mode === 'crash'}) process.exit(1);
 if (${mode === 'always'} || !existsSync(handed)) { writeFileSync(handed, 'once'); process.exit(0); }`;
 const APP_JS = (dies, handsOff = false) => `import http from 'node:http';
@@ -1054,20 +1054,43 @@ await killApp();
     const names = core.appTopLevel(core.parseFileList(readFileSync(join(app, 'files.json'), 'utf8')));
     const markJf = join(scratch, 'marked.json');
     const seen = [];
-    const before = Date.now();
-    const journal = await core.swapIn({ appRoot: app, nextDir: next, previousDir: join(scratch, 'marked-prev'), names, journalFile: markJf,
+    const SWAPPED = 1_700_000_000_000;
+    const journal = await core.swapIn({ appRoot: app, nextDir: next, previousDir: join(scratch, 'marked-prev'), names, journalFile: markJf, now: () => SWAPPED,
         rename: (a, b) => { seen.push(JSON.parse(readFileSync(markJf, 'utf8')).swappedAt); renameSync(a, b); } });
     const after = JSON.parse(readFileSync(markJf, 'utf8'));
     check('the journal names no end while files are moving, and the end once the last one moved',
-        seen.length === after.moves.length && seen.every((s) => s === undefined) && after.swappedAt >= before && after.swappedAt <= Date.now(), JSON.stringify({ seen, swappedAt: after.swappedAt }));
+        seen.length === after.moves.length && seen.every((s) => s === undefined) && after.swappedAt === SWAPPED, JSON.stringify({ seen, swappedAt: after.swappedAt }));
+    // A swap done but its journal's last write lost (a disk error, a lock): the
+    // files are the new version's and stay so; the journal is judged from them.
+    const app3 = join(scratch, 'marked3');
+    makeApp(app3, '5.0.0');
+    const next3 = join(scratch, 'marked3-next');
+    makeApp(next3, '5.0.1');
+    const jf3 = join(scratch, 'marked3.json');
+    let swapErr = null;
+    try {
+        await core.swapIn({ appRoot: app3, nextDir: next3, previousDir: join(scratch, 'marked3-prev'), names, journalFile: jf3,
+            rename: (a, b) => {
+                renameSync(a, b);
+                // After the last move, the journal's place turns into a folder: its next write fails.
+                if (readdirSync(next3).filter((n) => !core.NEVER_MOVED.has(n)).length === 0) { rmSync(jf3, { force: true }); mkdirSync(jf3); }
+            } });
+    } catch (e) { swapErr = e; }
+    check('a swap whose closing journal write fails still ends with the new version in place',
+        swapErr === null && installedVersion(app3) === '5.0.1', String(swapErr));
+    rmSync(jf3, { recursive: true, force: true });
     // A rollback moves files again: the mark goes before the first move back.
+    // Seeded with the mark, whatever swapIn wrote, so the check reads undoSwap alone.
+    writeFileSync(markJf, JSON.stringify({ ...journal, swappedAt: SWAPPED }));
     const during = [];
-    await core.undoSwap({ journal, journalFile: markJf, rename: (a, b) => {
+    await core.undoSwap({ journal: { ...journal, swappedAt: SWAPPED }, journalFile: markJf, rename: (a, b) => {
         during.push(JSON.parse(readFileSync(markJf, 'utf8')).swappedAt);
         renameSync(a, b);
     } });
     check('a rollback drops the end mark before it moves anything back', during.length > 0 && during.every((s) => s === undefined), JSON.stringify(during));
-    // The mark is only a hint: a journal that cannot be rewritten does not stop the undo.
+    // The mark is only a hint: a journal that cannot be rewritten does not stop
+    // the undo. Seeded with the mark, so the rewrite is tried and fails; it
+    // fails when undoSwap lets that write's error through.
     const app2 = join(scratch, 'marked2');
     makeApp(app2, '5.0.0');
     const next2 = join(scratch, 'marked2-next');
@@ -1075,10 +1098,21 @@ await killApp();
     const journal2 = await core.swapIn({ appRoot: app2, nextDir: next2, previousDir: join(scratch, 'marked2-prev'), names, journalFile: join(scratch, 'marked2.json') });
     let undoErr = null;
     try {
-        await core.undoSwap({ journal: journal2, journalFile: join(scratch, 'no-such-folder', 'marked2.json') });
+        await core.undoSwap({ journal: { ...journal2, swappedAt: SWAPPED }, journalFile: join(scratch, 'no-such-folder', 'marked2.json') });
     } catch (e) { undoErr = e; }
     check('a rollback whose journal cannot be rewritten still puts every file back',
-        journal2.swappedAt !== undefined && undoErr === null && installedVersion(app2) === '5.0.0', String(undoErr));
+        undoErr === null && installedVersion(app2) === '5.0.0', String(undoErr));
+    // ...and a start during that rollback, the mark still in the journal, sees the files moving.
+    const movedBack = join(scratch, 'midswap', 'moved-back');
+    check('a marked journal with a move undone is a swap under way, whatever the clocks say',
+        asks({ moves: [{ from: 'a', to: made }, { from: 'b', to: movedBack }], swappedAt: ended }, ended + 1) === true);
+    // A journal caught mid-rewrite (the updater writes it before each move) cannot be read.
+    writeFileSync(jf, '{"moves":[{"from":');
+    check('an unreadable journal while the updater is at work: the start steps aside',
+        core.startsMidSwap({ updateDir: upd, startedAt: ended + 1, updaterAlive: alive }) === true);
+    check('...and with no updater left, the start goes ahead (the launcher undoes what is left)',
+        core.startsMidSwap({ updateDir: upd, startedAt: ended + 1, updaterAlive: () => false }) === false);
+    rmSync(jf, { force: true });
     check('the updater\'s own start goes ahead whatever the clocks say',
         asks({ moves: [], swappedAt: ended }, 0) === true
         && core.startsMidSwap({ updateDir: upd, startedAt: 0, updaterAlive: alive, env: { TERRAMENTOR_UPDATER_START: '1' } }) === false);
@@ -1087,6 +1121,9 @@ await killApp();
     check('the launcher asks before it looks for a running copy, and leaves without starting one',
         main.indexOf('startedMidSwap()') > 0 && main.indexOf('startedMidSwap()') < main.indexOf('settleStart(')
         && /startedMidSwap\(\)\) \{[^}]*process\.exit\(0\)/.test(main));
+    // build.json, which `packaged` reads, is among the first names a swap moves.
+    check('...whether or not build.json is in place at that moment: neither swap check waits on `packaged`',
+        /\(async \(\) => \{(?:\s*\/\/[^\n]*)*\s*await finishInterruptedSwap\(\);\s*if \(await startedMidSwap\(\)\) \{/.test(main));
 }
 
 // 3f. A staged version that is not newer than the installed one is refused
@@ -1196,7 +1233,9 @@ await killApp();
     const r = runUpdater({ app: appH, timeoutMs: 15_000 });
     check('a start that handed itself on is made again, and the update stands',
         r.result.ok === true && installedVersion(appH) === '1.4.4' && existsSync(join(appH, 'handed-off.txt')) && /handed itself on/.test(r.stdout), JSON.stringify(r.result) + r.stdout);
-    check('the updater marks its start as its own', readFileSync(join(appH, 'start-env.txt'), 'utf8') === '1');
+    const lines = (f) => { try { return readFileSync(f, 'utf8').split('\n').filter(Boolean); } catch { return []; } };
+    check('the updater marks each start it makes as its own, the first and the one after the hand-off',
+        JSON.stringify(lines(join(appH, 'start-env.txt'))) === '["1","1"]', JSON.stringify(lines(join(appH, 'start-env.txt'))));
     await killApp();
     // A holder that never lets go (or a person's own start still coming up):
     // the version is started three times in all, and the wait runs to its
@@ -1206,33 +1245,42 @@ await killApp();
     const F = await publish('1.4.5', srcF);
     await appUpdate.stageUpdate({ appRoot: appH, current: '1.4.4', platform: PLATFORM, latest: F.latest, fetchImpl: loopback, releaseKeys: GATE_KEYS, now: STAGE_NOW });
     rmSync(join(appH, 'starts-always.txt'), { force: true });
-    const t0 = Date.now();
+    rmSync(join(appH, 'start-env.txt'), { force: true });
     // The third start comes about 5 s in; the limit leaves a busy machine room.
     const g = runUpdater({ app: appH, timeoutMs: 12_000 });
-    // Written beside the version's app.js, a file the rollback does not move.
-    let starts = 0;
-    try { starts = readFileSync(join(appH, 'starts-always.txt'), 'utf8').length; } catch { /* none */ }
+    // Written beside the version's app.js, a file the rollback does not move;
+    // one line a start, the time it began, read off the starts themselves.
+    const at = lines(join(appH, 'starts-always.txt')).map(Number);
     check('a start handed on every time: started three times in all, then the wait runs to its limit',
-        g.result.ok === false && /did not start within/.test(g.result.reason) && starts === 3 && Date.now() - t0 >= 12_000 && installedVersion(appH) === '1.4.4',
-        `${starts} starts, ${Date.now() - t0} ms, ${JSON.stringify(g.result)}`);
+        g.result.ok === false && /did not start within/.test(g.result.reason) && at.length === 3 && installedVersion(appH) === '1.4.4',
+        `${at.length} starts, ${JSON.stringify(g.result)}`);
+    // Lower bounds only: a busy machine makes the gaps longer, never shorter.
+    check('...each again only after its wait: 1 s after the first ended, then 4 s after the second',
+        at.length === 3 && at[1] - at[0] >= 1000 && at[2] - at[1] >= 4000, JSON.stringify(at.slice(1).map((t, i) => t - at[i])));
+    // Four lines: the three starts of 1.4.5, then 1.4.4's after the rollback (it notes its starts too).
+    check('...and every one of them marked as the updater\'s own, the restored version\'s start too',
+        JSON.stringify(lines(join(appH, 'start-env.txt'))) === '["1","1","1","1"]', JSON.stringify(lines(join(appH, 'start-env.txt'))));
     await killApp();
     // A start that fails with a code (a crash that wrote no reason) is no
-    // hand-off: it is not started again, and the rollback comes at once.
+    // hand-off: it is not started again, and the rollback comes at once (the
+    // reason is the exit, not the limit). A control: the updater before the
+    // retries ended its wait on any exit too. It fails when a non-zero exit
+    // is retried (`run().code() !== 0` dropped in waitHealthy: 3 starts).
     const srcG = join(scratch, 'src-1.4.6');
     makeApp(srcG, '1.4.6', { handsOff: 'crash' });
     const G = await publish('1.4.6', srcG);
     await appUpdate.stageUpdate({ appRoot: appH, current: '1.4.4', platform: PLATFORM, latest: G.latest, fetchImpl: loopback, releaseKeys: GATE_KEYS, now: STAGE_NOW });
     rmSync(join(appH, 'starts-crash.txt'), { force: true });
-    const t1 = Date.now();
     const c = runUpdater({ app: appH, timeoutMs: 30_000 });
-    let crashStarts = 0;
-    try { crashStarts = readFileSync(join(appH, 'starts-crash.txt'), 'utf8').length; } catch { /* none */ }
+    const crashStarts = lines(join(appH, 'starts-crash.txt')).length;
     check('a start that ends with an error code is rolled back at once, not started again',
-        c.result.ok === false && /stopped while starting/.test(c.result.reason) && crashStarts === 1 && Date.now() - t1 < 25_000 &&installedVersion(appH) === '1.4.4',
-        `${crashStarts} starts, ${Date.now() - t1} ms, ${JSON.stringify(c.result)}`);
+        c.result.ok === false && /stopped while starting/.test(c.result.reason) && crashStarts === 1 && installedVersion(appH) === '1.4.4',
+        `${crashStarts} starts, ${JSON.stringify(c.result)}`);
     await killApp();
     // After a rollback the old version is started once: its tray ends with 0
     // after showing why it could not start, and a second start shows that again.
+    // A control too: the updater before the retries started it once as well.
+    // It fails when the restored version gets retries (`restart` passed to its waitHealthy: 3 starts).
     const appR = join(scratch, 'rollback-once');
     makeApp(appR, '1.5.0', { handsOff: 'always' });
     const srcR = join(scratch, 'src-1.5.1');
@@ -1240,8 +1288,7 @@ await killApp();
     const R = await publish('1.5.1', srcR);
     await appUpdate.stageUpdate({ appRoot: appR, current: '1.5.0', platform: PLATFORM, latest: R.latest, fetchImpl: loopback, releaseKeys: GATE_KEYS, now: STAGE_NOW });
     const back = runUpdater({ app: appR, timeoutMs: 15_000 });
-    let oldStarts = 0;
-    try { oldStarts = readFileSync(join(appR, 'starts-always.txt'), 'utf8').length; } catch { /* none */ }
+    const oldStarts = lines(join(appR, 'starts-always.txt')).length;
     check('after a rollback the old version is started once, even when it ends with 0',
         back.result.ok === false && installedVersion(appR) === '1.5.0' && oldStarts === 1, `${oldStarts} starts, ${JSON.stringify(back.result)}`);
 }

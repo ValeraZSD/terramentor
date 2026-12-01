@@ -368,6 +368,9 @@ class TrayApp : ApplicationContext
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
         psi.WindowStyle = ProcessWindowStyle.Hidden;
+        // The updater marks the start it makes (updateCore.js UPDATER_START_ENV),
+        // and this tray inherited it: a person's Open is not that start.
+        psi.EnvironmentVariables.Remove("TERRAMENTOR_UPDATER_START");
         try { Process.Start(psi); }
         catch (Exception) { /* the tray icon is still there to try again */ }
     }
