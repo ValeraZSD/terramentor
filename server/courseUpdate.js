@@ -64,7 +64,7 @@ function mediaNames(media) {
 const STATE_TABLES = ['mastery_evidence', 'node_mastery', 'study_time', 'chat_conversations', 'chat_messages', 'paper_attempts',
     'mastery_claims', 'question_log', 'documents', 'node_sources', 'item_reports'];
 let stateQueries = null;
-const topicsWithState = (projectId) => {
+export const topicsWithState = (projectId) => {
     stateQueries ??= STATE_TABLES.filter(t => db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'node_id'`).get())
         .map(t => db.prepare(`SELECT DISTINCT node_id AS id FROM ${t} WHERE node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)`));
     const ids = new Set();
@@ -74,7 +74,7 @@ const topicsWithState = (projectId) => {
     return ids;
 };
 /** Whether a topic holds anything of the learner's; `withState` is `topicsWithState`. */
-const topicHasState = (n, withState) => (n.status && n.status !== 'not_started') || !!text(n.notes) || !!n.completed_at || withState.has(n.id);
+export const topicHasState = (n, withState) => (n.status && n.status !== 'not_started') || !!text(n.notes) || !!n.completed_at || withState.has(n.id);
 
 /** The course as it stands in the library: every item with its author-owned
  *  fields, its row id, and whether anything of the learner's hangs on it. */

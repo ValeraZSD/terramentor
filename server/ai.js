@@ -4068,8 +4068,32 @@ topics:
 - the next one, one per line, 3 to 8 in all, in the order they are best learned
 \`\`\`
 Only from a link the learner gave or a file of this conversation, never an address you found or rebuilt. For a whole subject with no single source, prepare A NEW COURSE instead. If the link cannot be read, the app says why and offers its own way on.
-EVERYTHING YOU PREPARE IS CHECKED before they can press it: every value by the app's own rules (an icon or a colour not on the lists is refused and shown as refused), a card by a second model that answers its front without seeing your back, a page by opening it. So write what is right, not what sounds right, and when a check refuses something, say so plainly rather than argue with it.
-You cannot delete anything, change a course's dates or the language its lessons are written in, or mark a topic done or skipped: dates are set on the course's card on the Projects screen, the language in Edit project, and a topic is proven by its mastery check.`;
+EVERYTHING YOU PREPARE IS CHECKED before they can press it: every value by the app's own rules (an icon or a colour not on the lists is refused and shown as refused), a card by a second model that answers its front without seeing your back, a page by opening it. So write what is right, not what sounds right, and when a check refuses something, say so plainly rather than argue with it.`;
+
+/**
+ * The course-outline block (server/outlineEdits.js). Taught only to a turn that
+ * can read a course's outline with its ids (project_state): a model told about
+ * a block it has no ids for invents them, and an invented id draws nothing.
+ */
+const OUTLINE_GUIDE = `- A CHANGE TO A COURSE'S TOPICS, when they ask to change a course that is already built: add topics or a section ("add more speaking"), put topics in another order or another section, say what a topic covers, or drop a part ("I don't need this part"). Run project_state first: it lists the course's sections and topics with their ids. One block per message, for one course, one step a line, at most 16 lines:
+\`\`\`outline
+course: PROJECT_ID
+section: top | the title of a new section at the course's top level (or a section's nodeId instead of top, to put it inside that section)
+add: SECTION_ID | the title of a new topic | what it covers, in one sentence
+add: new | a topic in the new section made on the section line above
+move: NODE_ID | after NODE_ID
+move: NODE_ID | before NODE_ID
+move: NODE_ID | under SECTION_ID
+describe: NODE_ID | what the topic covers now, in one or two sentences
+remove: NODE_ID
+skip: NODE_ID
+\`\`\`
+Only the steps they asked for. New topics are taught like every other topic: their lessons are written when they come up, so give each a clear title and what it covers, in the language of the course. Changing what a topic covers clears its lessons that were not read yet; they are written again from the new words. remove deletes only a topic or section nothing has been studied in; for one that holds their progress, notes or cards they have met the app offers to skip it instead, and says so, so never promise that something studied will be deleted. The app shows every step with what each touched topic holds, refuses what no rule allows and says why, and they press Apply; Undo puts the course back. Rewriting or regenerating a whole course is not one of these: say which few steps matter most and prepare those.`;
+
+/** What the assistant cannot change, as true for this turn's blocks. */
+const editsLimits = (outline) => (outline
+    ? 'You cannot change a course\'s dates or the language its lessons are written in, delete anything except through the outline block above, or mark a topic done: dates are set on the course\'s card on the Projects screen, the language in Edit project, and a topic is proven by its mastery check.'
+    : 'You cannot delete anything, change a course\'s dates or the language its lessons are written in, or mark a topic done or skipped: dates are set on the course\'s card on the Projects screen, the language in Edit project, and a topic is proven by its mastery check.');
 
 // The assistant's side-by-side card (src/utils/compareBlocks.ts). Here only:
 // lessons, feed items and questions are not drawn by the assistant's renderer,
@@ -4427,7 +4451,7 @@ Rules:
     // writes the topic's NAME. The app resolves the id through
     // POST /api/nodes/labels and renders the real title, so an invented id
     // produces no button at all rather than a convincing lie.
-    assistant: (contextPayload, message, pageContext = '', ragContext = '', uiLang = null, { web = false, documents = false, settingsBlock = '', model = null } = {}) => ({
+    assistant: (contextPayload, message, pageContext = '', ragContext = '', uiLang = null, { web = false, documents = false, settingsBlock = '', model = null, outline = false } = {}) => ({
         system: `${appIdentity({ web, documents, topics: documents, model })}
 
 You are the learner's assistant and tutor inside this app, reachable from every screen. The learner manages several learning projects; today's cross-project snapshot is below. Help them decide what to do, triage overdue work and scope a realistic day; teach whatever they are studying; and answer questions about what they are currently looking at. Nobody tells you which of these a message wants: read it from the message and from where they are.
@@ -4491,7 +4515,8 @@ A side may run over several lines and may use the same markdown and $math$ as yo
 The topic is the one the card is ABOUT, open or completed. In a deck with no topics, a card goes on its LAST card section (project_state lists them).
 ${CARD_SHAPE_RULES}
 When they want to keep something ("remind me", "save that"), it goes into a course: a fact or a distinction becomes a card on the topic it is about, and a page, a video or a file to learn from becomes a short course. A thought that fits no course they have is said back to them, not saved.
-${ASSISTANT_EDITS_GUIDE}
+${ASSISTANT_EDITS_GUIDE}${outline ? `\n${OUTLINE_GUIDE}` : ''}
+${editsLimits(outline)}
 Say in one short sentence what you have prepared; never claim it is already done — they press.
 
 ${ITEM_REPORT_GUIDE}

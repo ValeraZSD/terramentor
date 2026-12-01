@@ -1,0 +1,414 @@
+// tools/assistant-outline-gates.mjs — a course's outline changed by asking:
+// topics added, moved, re-described and dropped, PREVIEWED, APPLIED on the
+// learner's press and UNDONE from a record (server/outlineEdits.js).
+//
+// Run:  node tools/assistant-outline-gates.mjs
+//
+// Against the REAL routes on a scratch library with a stub model on loopback
+// (nothing billed, nothing leaves the machine), this asserts:
+//
+//   1. the client reads an ```outline block into the steps the server judges;
+//   2. ADD: new topics land under the named section, after what is there, as
+//      topics the app teaches (WORK_LEAF, OPEN_WORK_LEAF), stamped as written
+//      by a model; a new section is made for them when asked;
+//   3. MOVE: a topic put in another order or another section keeps its id, its
+//      siblings are numbered 0…n, and the move is marked as the learner's;
+//   4. DESCRIBE: a topic's scope changes, its unread lesson items are cleared
+//      (read ones stay), and the change is marked as the learner's;
+//   5. REMOVE: a topic nothing was studied in is deleted (listed in Recently
+//      deleted); one holding progress, cards met, answers or notes is offered
+//      as a Skip and is never deleted;
+//   6. a preview whose course changed since is refused at Apply (409, new
+//      plan attached) and nothing is written;
+//   7. UNDO puts back exactly what was there (every parent and place, every
+//      status and description, the cleared lesson items by id), and keeps a
+//      new topic the learner started in the meantime;
+//   8. what no rule allows is refused and named, never applied;
+//   9. the assistant is told the block only when its turn can read a course's
+//      outline (project_state), and project_state names the sections by id.
+//
+// Expected items are named by this file's own definition of a topic (a
+// non-note node with no non-note children, by title), never by the app's
+// leaf query alone.
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+const scratch = mkdtempSync(join(tmpdir(), 'assistant-outline-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+let pass = 0, fail = 0;
+const ok = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${String(extra).slice(0, 500)}` : ''}`); }
+};
+const section = (s) => console.log(`\n${s}`);
+
+// ---- 1. the client parser --------------------------------------------------------------
+section('1. an ```outline block is read into the steps the server judges');
+const outWrites = join(scratch, 'assistantWrites.mjs');
+await esbuild.build({
+    entryPoints: [join(ROOT, 'src/utils/assistantWrites.ts')],
+    bundle: true, format: 'esm', platform: 'node', outfile: outWrites, logLevel: 'silent',
+});
+const { splitWriteBlocks, writeBlocksAsText } = await import(pathToFileURL(outWrites).href);
+const BLOCK = [
+    'I would add a speaking part:', '', '```outline', 'course: 7',
+    'section: top | Speaking practice',
+    'add: new | Ordering in a café | Phrases for ordering food and drink',
+    'add: 12 | Numbers to a hundred',
+    'move: 41 | after 40', 'move: 42 | under 12', 'move: 43 | before 41',
+    'describe: 40 | Greetings, introductions and small talk',
+    'remove: 44', 'drop: 45', 'skip: 46',
+    'nonsense: 3', 'add: | no parent',
+    '```', '', 'Press Apply when it looks right.',
+].join('\n');
+const parsed = splitWriteBlocks(BLOCK);
+const o = parsed.outlines?.[0];
+ok('one proposal for course 7', parsed.outlines?.length === 1 && o.projectId === 7, JSON.stringify(parsed.outlines));
+ok('each line becomes its step, in order, unknown and empty ones dropped', JSON.stringify(o?.ops) === JSON.stringify([
+    { op: 'section', parent: null, title: 'Speaking practice' },
+    { op: 'add', parent: 'new', title: 'Ordering in a café', description: 'Phrases for ordering food and drink' },
+    { op: 'add', parent: 12, title: 'Numbers to a hundred', description: null },
+    { op: 'move', node: 41, after: 40 },
+    { op: 'move', node: 42, under: 12 },
+    { op: 'move', node: 43, before: 41 },
+    { op: 'describe', node: 40, description: 'Greetings, introductions and small talk' },
+    { op: 'remove', node: 44 },
+    { op: 'remove', node: 45 },
+    { op: 'skip', node: 46 },
+]), JSON.stringify(o?.ops));
+ok('the prose stays, the block does not', parsed.body === 'I would add a speaking part:\n\nPress Apply when it looks right.', JSON.stringify(parsed.body));
+ok('a half-streamed block is hidden and proposes nothing',
+    splitWriteBlocks('Here:\n\n```outline\ncourse: 7\nadd: 12 | Num', true).outlines?.length === 0
+    && splitWriteBlocks('Here:\n\n```outline\ncourse: 7\nadd: 12 | Num', true).body === 'Here:');
+ok('no course line, no proposal', splitWriteBlocks('```outline\nadd: 12 | X\n```').outlines?.length === 0);
+const copy = writeBlocksAsText(BLOCK);
+ok('a Copy carries the new titles and words, no ids', copy.includes('Ordering in a café') && copy.includes('Greetings, introductions and small talk')
+    && !/\b(41|44|46)\b/.test(copy) && !copy.includes('```'), copy);
+
+// ---- stub model ---------------------------------------------------------------------------
+const modelCalls = [];
+const stub = createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+        if (req.url.endsWith('/models')) {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            return res.end(JSON.stringify({ data: [{ id: 'stub-model' }] }));
+        }
+        const body = JSON.parse(raw || '{}');
+        modelCalls.push(body);
+        const content = 'A stub answer.';
+        if (body.stream) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+            res.write('data: [DONE]\n\n');
+            return res.end();
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 3 } }));
+    });
+});
+await new Promise(r => stub.listen(0, '127.0.0.1', r));
+process.env.AI_PROVIDER = 'openai';
+process.env.AI_BASE_URL = `http://127.0.0.1:${stub.address().port}/v1`;
+process.env.AI_MODEL = 'stub-model';
+process.env.AI_API_KEY = 'stub-key';
+
+// ---- the real app on a scratch library ----------------------------------------------------
+const { default: db } = await import('../server/database.js');
+if (!/assistant-outline-gates-/.test(process.env.DB_PATH)) throw new Error('refusing to run against a library that is not the scratch one');
+const setSetting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+setSetting.run('ai_enabled', 'true');
+setSetting.run('embedding_enabled', 'false');
+setSetting.run('ai_web_search', 'off');
+setSetting.run('ui_language', 'en');
+const { WORK_LEAF, OPEN_WORK_LEAF } = await import('../server/today.js');
+
+const course = Number(db.prepare("INSERT INTO projects (name) VALUES ('Dutch for travel')").run().lastInsertRowid);
+const other = Number(db.prepare("INSERT INTO projects (name) VALUES ('Another course')").run().lastInsertRowid);
+const node = (pid, parent, title, position, extra = {}) => Number(db.prepare(
+    `INSERT INTO nodes (project_id, parent_id, title, position, status, description, notes, is_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+).run(pid, parent, title, position, extra.status || 'not_started', extra.description || '', extra.notes || '', extra.is_note ? 1 : 0).lastInsertRowid);
+// Two sections; topics under each. `Studied` holds progress, `Noted` a note of
+// the learner's, `Carded` a card they met.
+const basics = node(course, null, 'Basics', 0);
+const travel = node(course, null, 'Travel', 1);
+const greet = node(course, basics, 'Greetings', 0, { description: 'Saying hello.' });
+const numbers = node(course, basics, 'Numbers', 1);
+const colours = node(course, basics, 'Colours', 2);
+const studied = node(course, basics, 'Studied', 3, { status: 'in_progress' });
+const noted = node(course, travel, 'Noted', 0, { notes: 'my own note' });
+const carded = node(course, travel, 'Carded', 1);
+const tickets = node(course, travel, 'Tickets', 2);
+const lone = node(course, null, 'Alone', 2);
+const loneKid = node(course, lone, 'Only child', 0);
+const elsewhere = node(other, null, 'Elsewhere', 0);
+db.prepare('INSERT INTO node_mastery (node_id, mastery_score, total_attempts, correct_attempts) VALUES (?, 0.6, 5, 3)').run(studied);
+db.prepare("INSERT INTO mastery_evidence (node_id, evidence_type, score, total) VALUES (?, 'quiz', 3, 5)").run(studied);
+const card = Number(db.prepare("INSERT INTO flashcards (node_id, front, back, review_count, last_reviewed) VALUES (?, 'hallo', 'hello', 2, '2026-11-30T10:00:00.000Z')").run(carded).lastInsertRowid);
+// Lesson items on Greetings: one read, two waiting.
+const feed = (nid, seq, consumed) => Number(db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, status, consumed_at) VALUES (?, 'lesson', ?, ?, ?, ?)`)
+    .run(nid, seq, `lesson ${seq}`, consumed ? 'consumed' : 'ready', consumed ? '2026-11-30T09:00:00.000Z' : null).lastInsertRowid);
+const readItem = feed(greet, 0, true);
+const waiting = [feed(greet, 1, false), feed(greet, 2, false)];
+// A course installed from a file has a base row per field; a learner's edit flags it.
+const uuidOf = (id) => db.prepare('SELECT uuid FROM nodes WHERE id = ?').get(id).uuid;
+for (const [id, field] of [[greet, 'description'], [numbers, 'parent'], [colours, 'parent']]) {
+    db.prepare("INSERT INTO course_base (project_id, kind, uuid, field, base_hash, edited) VALUES (?, 'node', ?, ?, 'x', 0)").run(course, uuidOf(id), field);
+}
+const edited = (id, field) => db.prepare("SELECT edited FROM course_base WHERE kind = 'node' AND uuid = ? AND field = ?").get(uuidOf(id), field)?.edited === 1;
+
+const { createApp } = await import('../server/app.js');
+const server = createServer(createApp());
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const call = async (method, path, body) => {
+    const res = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    let json = null;
+    try { json = await res.json(); } catch { /* empty */ }
+    return { status: res.status, json };
+};
+const preview = (ops, projectId = course) => call('POST', '/api/assistant/outline/preview', { projectId, ops });
+const apply = (ops, stamp, source = null, projectId = course) => call('POST', '/api/assistant/outline', { projectId, ops, stamp, source });
+const undo = (id) => call('POST', `/api/assistant/edits/${id}/undo`);
+
+// This file's own idea of the tree: live rows, children by position.
+const live = (id) => db.prepare('SELECT * FROM nodes WHERE id = ? AND deleted_at IS NULL').get(id);
+const titlesUnder = (parent) => db.prepare('SELECT title FROM nodes WHERE project_id = ? AND parent_id IS ? AND deleted_at IS NULL ORDER BY position, id')
+    .all(course, parent).map(r => r.title);
+const positionsUnder = (parent) => db.prepare('SELECT position FROM nodes WHERE project_id = ? AND parent_id IS ? AND deleted_at IS NULL ORDER BY position, id')
+    .all(course, parent).map(r => r.position);
+/** A topic: a non-note node with no non-note child. */
+const isTopic = (id) => { const n = live(id); return !!n && !n.is_note && !db.prepare('SELECT 1 FROM nodes WHERE parent_id = ? AND is_note = 0 AND deleted_at IS NULL').get(id); };
+const shape = () => db.prepare('SELECT id, parent_id, position, title, description, status, completed_at, deleted_at IS NOT NULL AS gone FROM nodes WHERE project_id = ? ORDER BY id').all(course);
+const feedRows = (nid) => db.prepare('SELECT id, seq, content, consumed_at FROM feed_items WHERE node_id = ? ORDER BY id').all(nid);
+
+// ---- 2. add ------------------------------------------------------------------------------
+section('2. ADD: three speaking topics into a section, previewed, applied');
+const addOps = [
+    { op: 'add', parent: travel, title: 'Asking the way', description: 'Questions and answers about directions.' },
+    { op: 'add', parent: travel, title: 'At the station' },
+    { op: 'add', parent: travel, title: 'Small talk on the train' },
+];
+const p1 = await preview(addOps);
+ok('the preview names each new topic and where it goes', p1.status === 200 && p1.json.steps.length === 3
+    && p1.json.steps.every(s => s.ok && s.op === 'add' && s.parent?.id === travel && s.parent?.title === 'Travel')
+    && p1.json.steps.map(s => s.title).join('|') === 'Asking the way|At the station|Small talk on the train', JSON.stringify(p1.json));
+ok('...and writes nothing', titlesUnder(travel).join('|') === 'Noted|Carded|Tickets');
+if (p1.status !== 200) {
+    // Without the preview route, nothing after this can be judged.
+    ok('the outline routes answer', false, `preview returned ${p1.status}`);
+    server.close(); stub.close();
+    try { db.close(); } catch { /* closing */ }
+    console.log(`\n${pass} passed, ${fail} failed`);
+    process.exit(1);
+}
+const a1 = await apply(addOps, p1.json.stamp, '900:outline:0');
+ok('Apply adds them after what was there', a1.status === 200 && titlesUnder(travel).join('|') === 'Noted|Carded|Tickets|Asking the way|At the station|Small talk on the train',
+    JSON.stringify(a1.json) + titlesUnder(travel).join('|'));
+const added = a1.json?.created ?? [];
+ok('each is a topic by this file\'s definition', added.length === 3 && added.every(isTopic));
+const work = new Set(db.prepare(`SELECT n.id FROM live_nodes n WHERE n.project_id = ? AND ${WORK_LEAF}`).all(course).map(r => r.id));
+const open = new Set(db.prepare(`SELECT n.id FROM live_nodes n WHERE n.project_id = ? AND ${OPEN_WORK_LEAF}`).all(course).map(r => r.id));
+ok('...and one the app counts and teaches (WORK_LEAF, OPEN_WORK_LEAF)', added.every(id => work.has(id) && open.has(id)), JSON.stringify([...open]));
+ok('a description given is kept; the rows say a model wrote them',
+    live(added[0])?.description === 'Questions and answers about directions.' && added.every(id => /stub-model/.test(live(id)?.generated_by || '')), live(added[0])?.generated_by);
+ok('siblings numbered 0…n', positionsUnder(travel).join() === '0,1,2,3,4,5');
+const recA = await call('GET', '/api/assistant/edits?source=900%3Aoutline%3A0');
+ok('the record is found again by source, as its steps', recA.json?.edit?.kind === 'outline' && recA.json.edit.after?.steps?.length === 3 && recA.json.edit.undone === false, JSON.stringify(recA.json));
+const u1 = await undo(a1.json.id);
+ok('Undo takes them out again', u1.status === 200 && titlesUnder(travel).join('|') === 'Noted|Carded|Tickets' && added.every(id => !live(id)), JSON.stringify(u1.json));
+ok('...hidden from Recently deleted (the app withdrew them)', added.every(id => db.prepare('SELECT deleted_by FROM nodes WHERE id = ?').get(id).deleted_by === 'app'));
+
+const secOps = [
+    { op: 'section', parent: null, title: 'Speaking' },
+    { op: 'add', parent: 'new', title: 'Ordering food' },
+    { op: 'add', parent: 'new', title: 'Booking a room' },
+];
+const p2 = await preview(secOps);
+ok('a new section with topics previews as one, its topics under it', p2.json?.steps?.every(s => s.ok) && p2.json.steps[1].parent?.new === true && p2.json.steps[1].parent?.title === 'Speaking', JSON.stringify(p2.json));
+const a2 = await apply(secOps, p2.json.stamp);
+const speaking = db.prepare("SELECT id FROM nodes WHERE project_id = ? AND title = 'Speaking' AND deleted_at IS NULL").get(course)?.id;
+ok('Apply makes the section at the top level and its topics in it', a2.status === 200 && !!speaking && titlesUnder(speaking).join('|') === 'Ordering food|Booking a room'
+    && titlesUnder(null).join('|') === 'Basics|Travel|Alone|Speaking' && !isTopic(speaking), JSON.stringify(a2.json));
+await undo(a2.json.id);
+ok('Undo takes the section and its topics', !live(speaking) && titlesUnder(null).join('|') === 'Basics|Travel|Alone');
+
+// ---- 3. move -----------------------------------------------------------------------------
+section('3. MOVE: another order, another section, ids kept');
+const moveOps = [{ op: 'move', node: colours, before: greet }, { op: 'move', node: numbers, under: travel }];
+const p3 = await preview(moveOps);
+ok('the preview names where each goes and where it was', p3.json?.steps?.[0]?.anchor?.where === 'before' && p3.json.steps[0].anchor.title === 'Greetings'
+    && p3.json.steps[1].parent?.title === 'Travel' && p3.json.steps[1].from?.title === 'Basics', JSON.stringify(p3.json));
+const before3 = shape();
+const a3 = await apply(moveOps, p3.json.stamp);
+ok('Apply reorders and re-parents', a3.status === 200 && titlesUnder(basics).join('|') === 'Colours|Greetings|Studied' && titlesUnder(travel).join('|') === 'Noted|Carded|Tickets|Numbers',
+    titlesUnder(basics).join('|') + ' / ' + titlesUnder(travel).join('|'));
+ok('ids are kept, places are 0…n', live(colours)?.parent_id === basics && live(numbers)?.parent_id === travel
+    && positionsUnder(basics).join() === '0,1,2' && positionsUnder(travel).join() === '0,1,2,3', positionsUnder(basics).join() + ' / ' + positionsUnder(travel).join());
+ok('a move to another section is the learner\'s (a later course update asks first)', edited(numbers, 'parent') && !edited(colours, 'parent'));
+await undo(a3.json.id);
+ok('Undo puts every row back in its place', JSON.stringify(shape()) === JSON.stringify(before3));
+
+// ---- 4. describe ---------------------------------------------------------------------------
+section('4. DESCRIBE: a new scope, its unread lessons cleared');
+const descOps = [{ op: 'describe', node: greet, description: 'Greetings, introductions and small talk.' }];
+const p4 = await preview(descOps);
+ok('the preview shows the old and new scope and how many waiting lessons go', p4.json?.steps?.[0]?.was === 'Saying hello.' && p4.json.steps[0].description === 'Greetings, introductions and small talk.'
+    && p4.json.steps[0].clears === 2, JSON.stringify(p4.json));
+const feedBefore = feedRows(greet);
+const a4 = await apply(descOps, p4.json.stamp);
+ok('Apply writes the scope and marks it the learner\'s', a4.status === 200 && live(greet)?.description === 'Greetings, introductions and small talk.' && edited(greet, 'description'));
+ok('the unread lesson items are gone, the read one stays', JSON.stringify(feedRows(greet).map(r => r.id)) === JSON.stringify([readItem]), JSON.stringify(feedRows(greet)));
+// A lesson written from the new scope before the Undo.
+db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, status) VALUES (?, 'lesson', 1, 'from the new scope', 'ready')").run(greet);
+await undo(a4.json.id);
+ok('Undo brings back the scope and the very lesson items it cleared, by id', live(greet)?.description === 'Saying hello.'
+    && JSON.stringify(feedRows(greet)) === JSON.stringify(feedBefore), JSON.stringify(feedRows(greet)));
+
+// ---- 5. remove ---------------------------------------------------------------------------
+section('5. REMOVE an untouched topic; a studied one is skipped, never deleted');
+const p5 = await preview([{ op: 'remove', node: tickets }]);
+ok('a topic nothing was studied in previews as removed', p5.json?.steps?.[0]?.op === 'remove' && p5.json.steps[0].ok, JSON.stringify(p5.json));
+const a5 = await apply([{ op: 'remove', node: tickets }], p5.json.stamp);
+const ticketRow = db.prepare('SELECT deleted_at, deleted_by FROM nodes WHERE id = ?').get(tickets);
+ok('Apply deletes it as the learner\'s own delete (Recently deleted lists it)', a5.status === 200 && !!ticketRow.deleted_at && ticketRow.deleted_by === null);
+await undo(a5.json.id);
+ok('Undo brings it back in its place', !!live(tickets) && titlesUnder(travel).join('|') === 'Noted|Carded|Tickets');
+
+for (const [id, what] of [[studied, 'progress'], [noted, 'a note'], [carded, 'a card met']]) {
+    const p = await preview([{ op: 'remove', node: id }]);
+    const s = p.json?.steps?.[0];
+    ok(`asked to drop a topic with ${what}, the preview offers Skip, says what it holds`, s?.ok && s.op === 'skip' && s.asked === 'remove' && s.topics?.[0]?.id === id && s.topics[0].facts?.hasState === true, JSON.stringify(p.json));
+}
+const ps = await preview([{ op: 'remove', node: studied }]);
+ok('the facts name the progress (status, answers)', ps.json.steps[0].topics[0].facts.status === 'in_progress', JSON.stringify(ps.json.steps[0].topics[0].facts));
+const cardFacts = (await preview([{ op: 'remove', node: carded }])).json.steps[0].topics[0].facts;
+ok('...and the cards met', cardFacts.cards === 1 && cardFacts.cardsSeen === 1, JSON.stringify(cardFacts));
+const a6 = await apply([{ op: 'remove', node: studied }], ps.json.stamp);
+ok('Apply skips it: still there, status skipped, its evidence kept', a6.status === 200 && live(studied)?.status === 'skipped'
+    && db.prepare('SELECT COUNT(*) AS n FROM mastery_evidence WHERE node_id = ?').get(studied).n === 1);
+await undo(a6.json.id);
+ok('Undo puts its status back', live(studied)?.status === 'in_progress');
+const pSec = await preview([{ op: 'remove', node: travel }]);
+ok('a section holding a studied topic skips its open topics, deletes nothing', pSec.json?.steps?.[0]?.op === 'skip'
+    && pSec.json.steps[0].topics.map(t => t.title).join('|') === 'Noted|Carded|Tickets', JSON.stringify(pSec.json));
+
+// ---- 6. stale preview ---------------------------------------------------------------------
+section('6. a preview the course moved past is refused at Apply');
+const staleOps = [{ op: 'move', node: colours, before: greet }, { op: 'remove', node: tickets }];
+const p6 = await preview(staleOps);
+// After the preview: the learner reviews a card of the topic about to go, and
+// renames another topic by hand.
+db.prepare("INSERT INTO flashcards (node_id, front, back, review_count) VALUES (?, 'kaartje', 'ticket', 1)").run(tickets);
+const before6 = shape();
+const a7 = await apply(staleOps, p6.json.stamp);
+ok('409, nothing written', a7.status === 409 && JSON.stringify(shape()) === JSON.stringify(before6), JSON.stringify(a7.json).slice(0, 300));
+ok('...and the answer carries the plan as it is now: the topic is skipped now, not removed',
+    a7.json?.preview?.steps?.[1]?.op === 'skip' && a7.json.preview.stamp !== p6.json.stamp, JSON.stringify(a7.json?.preview));
+const a7b = await apply(staleOps, 'not-a-stamp');
+ok('a made-up stamp is refused too', a7b.status === 409);
+db.prepare("UPDATE nodes SET title = 'Kleuren' WHERE id = ?").run(colours);
+ok('a topic renamed after the preview makes it stale', (await apply(staleOps, a7.json.preview.stamp)).status === 409);
+db.prepare("UPDATE nodes SET title = 'Colours' WHERE id = ?").run(colours);
+
+// ---- 7. undo is exact, and keeps what the learner did since -----------------------------
+section('7. Undo restores exactly; a new topic started since is kept');
+const mixOps = [
+    { op: 'section', parent: null, title: 'Speaking' },
+    { op: 'add', parent: 'new', title: 'Ordering food' },
+    { op: 'add', parent: basics, title: 'Days of the week' },
+    { op: 'move', node: numbers, under: travel },
+    { op: 'move', node: colours, after: studied },
+    { op: 'describe', node: greet, description: 'Hello and goodbye.' },
+    { op: 'remove', node: tickets },
+    { op: 'skip', node: carded },
+];
+const before7 = shape();
+const feed7 = feedRows(greet);
+const p7 = await preview(mixOps);
+ok('every step of a mixed block is allowed', p7.json?.steps?.every(s => s.ok), JSON.stringify(p7.json?.steps?.filter(s => !s.ok)));
+const a8 = await apply(mixOps, p7.json.stamp);
+ok('Apply takes every step', a8.status === 200 && live(carded)?.status === 'skipped' && live(tickets)?.status === 'skipped' && live(greet)?.description === 'Hello and goodbye.'
+    && titlesUnder(basics).join('|') === 'Greetings|Studied|Colours|Days of the week', JSON.stringify(a8.json).slice(0, 300) + titlesUnder(basics).join('|'));
+const u8 = await undo(a8.json.id);
+const old7 = new Set(before7.map(r => r.id));
+ok('Undo: every row, place, status and description as it was', JSON.stringify(shape().filter(r => old7.has(r.id))) === JSON.stringify(before7), JSON.stringify(u8.json));
+ok('...the rows it added are gone, the lesson items back', a8.json.created.every(id => !live(id)) && JSON.stringify(feedRows(greet)) === JSON.stringify(feed7));
+ok('...and undoing twice does nothing', (await undo(a8.json.id)).json?.alreadyUndone === true);
+
+const keepOps = [{ op: 'add', parent: basics, title: 'Weather' }, { op: 'add', parent: basics, title: 'Food' }];
+const p9 = await preview(keepOps);
+const a9 = await apply(keepOps, p9.json.stamp);
+const [weather, food] = a9.json.created;
+db.prepare("UPDATE nodes SET status = 'in_progress' WHERE id = ?").run(weather);
+const u9 = await undo(a9.json.id);
+ok('a new topic started before the Undo is kept and named; the other goes', !!live(weather) && !live(food) && u9.json?.kept?.includes('Weather'), JSON.stringify(u9.json));
+
+// ---- 8. refusals ----------------------------------------------------------------------------
+section('8. what no rule allows is refused and named, never applied');
+const pr = await preview([
+    { op: 'add', parent: studied, title: 'Under a started topic' },
+    { op: 'move', node: loneKid, under: basics },
+    { op: 'section', parent: null, title: 'Empty part' },
+    { op: 'remove', node: elsewhere },
+    { op: 'add', parent: travel, title: 'Noted' },
+    { op: 'move', node: basics, under: greet },
+    { op: 'describe', node: greet, description: '' },
+]);
+const reasons = pr.json?.steps?.map(s => (s.ok ? 'ok' : s.reason)) ?? [];
+ok('new topics never go under a topic the learner started', /you have started/.test(reasons[0] ?? ''), reasons[0]);
+ok('the last topic of a section is not moved out of it', /last topic/.test(reasons[1] ?? ''), reasons[1]);
+ok('a new section with nothing in it is refused', /at least one topic/.test(reasons[2] ?? ''), reasons[2]);
+ok('a topic of another course is not this course\'s', /not a topic or section of this course/.test(reasons[3] ?? ''), reasons[3]);
+ok('a title already in the section is refused', /already there/.test(reasons[4] ?? ''), reasons[4]);
+ok('a section never goes inside itself', /inside itself/.test(reasons[5] ?? ''), reasons[5]);
+ok('an empty description is refused', /one or two sentences/.test(reasons[6] ?? ''), reasons[6]);
+const before8 = shape();
+const a10 = await apply([{ op: 'add', parent: studied, title: 'X' }], (await preview([{ op: 'add', parent: studied, title: 'X' }])).json.stamp);
+ok('a block with nothing allowed applies nothing (400)', a10.status === 400 && JSON.stringify(shape()) === JSON.stringify(before8));
+ok('a course that does not exist is a 404', (await preview([{ op: 'remove', node: greet }], 99999)).status === 404);
+// Twelve new topics at most: the thirteenth is refused, the twelve before it are not.
+const many = Array.from({ length: 13 }, (_, i) => ({ op: 'add', parent: travel, title: `Phrase set ${i + 1}` }));
+const pm = (await preview(many)).json?.steps ?? [];
+ok('a thirteenth new topic is refused, the first twelve are not', pm.length === 13 && pm.slice(0, 12).every(s => s.ok)
+    && !pm[12].ok && /At most \{\{max\}\} new topics/.test(pm[12].reason ?? '') && pm[12].params?.max === 12, JSON.stringify(pm[12]));
+
+// ---- 9. what the assistant is told ---------------------------------------------------------
+section('9. the assistant is told the block only when its turn can read an outline');
+const { AI_PROMPTS } = await import('../server/ai.js');
+const withOutline = AI_PROMPTS.assistant({}, 'add speaking', '', '', 'en', { outline: true }).system;
+const without = AI_PROMPTS.assistant({}, 'add speaking', '', '', 'en', { outline: false }).system;
+ok('with project_state in the turn, the block is taught', withOutline.includes('```outline') && /skip/i.test(withOutline));
+ok('without it, the prompt does not mention the block, and says it cannot delete', !without.includes('```outline') && /cannot delete/.test(without));
+modelCalls.length = 0;
+const turn = await fetch(`${base}/api/ai/assistant/stream`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message: 'Add more speaking to my course', context: { view: 'workspace', projectId: course }, timeZone: 'UTC' }),
+});
+await turn.text();
+const answerCall = modelCalls.find(r => r.stream) || modelCalls[modelCalls.length - 1];
+const sys = (answerCall?.messages || []).find(m => m.role === 'system')?.content || '';
+ok('a real assistant turn (which holds project_state) is taught the block', sys.includes('```outline'), sys.slice(0, 200));
+const { projectStateText } = await import('../server/projectState.js');
+const state = projectStateText(course);
+ok('project_state names the sections with their ids', new RegExp(`- ${basics} · Basics`).test(state) && new RegExp(`- ${travel} · Travel`).test(state), state);
+
+server.close(); stub.close();
+try { db.close(); } catch { /* closing */ }
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the file a moment */ }
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

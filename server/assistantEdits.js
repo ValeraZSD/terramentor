@@ -3,7 +3,9 @@
  *
  * The assistant drafts a change as a fenced block (src/utils/assistantWrites.ts):
  * a course's name, icon, colour, description, status or daily new cards
- * (```project), a topic's title (```topic), a page saved on a topic (```link).
+ * (```project), a topic's title (```topic), a page saved on a topic (```link),
+ * and a course's outline (```outline, server/outlineEdits.js: its own plan,
+ * undone through `undoAssistantEdit` like the rest).
  * The drawer shows it as before → after with an Apply button, and Apply is the
  * only thing that reaches this module. Nothing here runs on the model's say-so.
  *
@@ -42,6 +44,7 @@ import { aiProvenance } from './ai.js';
 import { persistDocument } from './stagedDocuments.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
 import { KeyedError } from './clientError.js';
+import { undoOutline } from './outlineEdits.js';
 
 /** What a saved link's title is cut to. */
 export const LINK_TITLE_MAX = 200;
@@ -261,6 +264,7 @@ export function undoAssistantEdit(editId) {
     if (rec.undone_at) return { alreadyUndone: true };
     if (rec.kind === 'link') return undoLink(rec);
     if (rec.kind === 'attachment') return undoAttachment(rec);
+    if (rec.kind === 'outline') return undoOutline(rec);
     const k = KINDS[rec.kind];
     const row = k?.read(rec.target_id);
     if (!row) return { gone: true };
@@ -421,6 +425,11 @@ export function editBySource(source) {
     if (typeof source !== 'string' || !source) return null;
     const rec = db.prepare('SELECT * FROM assistant_edits WHERE source = ? ORDER BY id DESC LIMIT 1').get(source.slice(0, 80));
     if (!rec) return null;
+    // An outline change's record holds the course's whole shape and the lesson
+    // items it cleared; the preview needs only the steps it took.
+    if (rec.kind === 'outline') {
+        return { id: rec.id, kind: rec.kind, targetId: rec.target_id, before: {}, after: { steps: JSON.parse(rec.after).steps }, undone: !!rec.undone_at };
+    }
     const edit = {
         id: rec.id, kind: rec.kind, targetId: rec.target_id,
         before: publicSide(JSON.parse(rec.before)), after: publicSide(JSON.parse(rec.after)),

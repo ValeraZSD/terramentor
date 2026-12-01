@@ -437,6 +437,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         documents: hasDocumentTools(ragTools),
         settingsBlock: assistantSettingsBlock({ now: readSettable(getSetting), recent: recentSettingChanges() }),
         model: { id: aiSettings.model },
+        // The outline block needs a course's ids, which only project_state reads.
+        outline: ragTools.some(t => t.name === 'project_state'),
     });
     // How to look at, point into and save a file — only for a conversation that has one.
     if (convHasFiles) system = `${system}\n\n${ATTACHMENTS_GUIDE}`;

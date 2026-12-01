@@ -31,6 +31,8 @@ const OPEN_TOPICS_LISTED = 25;
 const RECENT_TESTS = 5;
 const CLOSED_TOPICS_LISTED = 10;
 const SECTIONS_LISTED = 5;
+/** A course's own sections: a long course has a few dozen. */
+const OUTLINE_SECTIONS_LISTED = 40;
 
 /** Candidates named when a query fits several projects equally. */
 const AMBIGUOUS_LISTED = 8;
@@ -227,6 +229,19 @@ export function projectStateText(projectId, { markers = true } = {}) {
         }
         if (closed.length > recent.length) lines.push(`(${closed.length - recent.length} more closed topics not listed)`);
     }
+    // The course's own sections, by id: an outline change ("add three topics to
+    // Travel") names the section it goes into, and the topic lines above name
+    // a section only by its title.
+    const parts = tree.filter(n => kids.has(n.id) && (kids.get(n.id) || []).length && !sections.some(s => s.id === n.id))
+        .sort((a, b) => (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9));
+    if (markers && parts.length) {
+        lines.push('', 'Sections of the course in order (nodeId · title · inside):');
+        for (const s of parts.slice(0, OUTLINE_SECTIONS_LISTED)) {
+            const up = byNode.get(s.parent_id);
+            lines.push(`- ${s.id} · ${s.title}${up ? ` · in ${up.title}` : ' · top level'}`);
+        }
+        if (parts.length > OUTLINE_SECTIONS_LISTED) lines.push(`(${parts.length - OUTLINE_SECTIONS_LISTED} more sections not listed)`);
+    }
     if (sections.length) {
         lines.push('', `Card sections — not topics: they take cards and nothing else; a new card goes on the LAST one (nodeId · title · cards):`);
         for (const s of sections.slice(-SECTIONS_LISTED)) lines.push(`- ${s.id} · ${s.title} · ${s.cards} cards`);
@@ -238,7 +253,7 @@ export function projectStateText(projectId, { markers = true } = {}) {
         lines.push('', 'Most recent tests:');
         for (const t of tests) lines.push(`- ${dateOf(t.created_at)} ${name[t.type] || t.type} on "${t.title}" (nodeId ${t.nodeId}): ${Math.round(t.score)}/${t.total}`);
     }
-    if (markers) lines.push('', 'Every id above is real. Use one only inside a marker ([[open:…]], [[check:…]], a card\'s topic line), never in a sentence the learner reads.');
+    if (markers) lines.push('', 'Every id above is real. Use one only inside a marker ([[open:…]], [[check:…]], a card\'s topic line, an outline step), never in a sentence the learner reads.');
     return lines.join('\n');
 }
 
