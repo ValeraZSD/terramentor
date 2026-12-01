@@ -510,9 +510,33 @@ async function finishInterruptedSwap() {
     }
 }
 
+/* Did this start come while an update was moving the app's files
+ * (updateCore.js `startsMidSwap`)? Then it may be half one version and half
+ * the other, and it leaves the start to the updater, which opens the window. */
+async function startedMidSwap() {
+    // The updater's mark is for this start alone, not for whatever it starts in turn.
+    const env = { ...process.env };
+    delete process.env.TERRAMENTOR_UPDATER_START;
+    if (!existsSync(join(updateDir, 'swap.json'))) return false;
+    try {
+        const core = await import('./updateCore.js');
+        return core.startsMidSwap({ updateDir, startedAt: performance.timeOrigin, updaterAlive: () => updaterRunning(), env });
+    } catch {
+        // Its own module could not be read: the files are moving under it.
+        return env.TERRAMENTOR_UPDATER_START !== '1' && updaterRunning();
+    }
+}
+
 // --- main --------------------------------------------------------------------------
 (async () => {
-    if (packaged) await finishInterruptedSwap();
+    // Not behind `packaged`: a swap moves build.json, which `packaged` reads,
+    // early on (names go in sorted order). Both look for the swap's journal,
+    // which no checkout has and the swap never moves.
+    await finishInterruptedSwap();
+    if (await startedMidSwap()) {
+        console.log('An update is replacing the app\'s files; it starts the new version and opens its window once they are in place');
+        process.exit(0);
+    }
     // 1. Someone already running on this library, or starting on it right now?
     if (!checkOnly) {
         if (!instanceKey) console.warn(`Could not read or create ${join(keyDir, INSTANCE_KEY_FILE)}; not looking for a running copy`);

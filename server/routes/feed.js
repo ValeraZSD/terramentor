@@ -48,14 +48,17 @@ app.get('/api/feed', (req, res) => {
         // next opens, so a list past the cap keeps its end.
         const courses = String(req.query.courses || '').split(',').filter(s => /^\d{1,9}$/.test(s))
             .map(Number).filter(n => n > 0).slice(-200);
-        const { items, exhausted, transfers, placements, lessonWrite, capacity } = composeFeed({
+        // On the home and course streams a topic standing in through its
+        // Overview is asked for and reported the same way (`lessonWrites`).
+        const { items, exhausted, transfers, placements, lessonWrite, lessonWrites, capacity } = composeFeed({
             limit, excludeKeys, gate, nodeId: scopedNode, projectId: scopedProject,
             lessonWrite: scopedNode ? feedGen.lessonWriteState(scopedNode) : null,
+            lessonWriteOf: scopedNode ? null : feedGen.streamLessonWriter(),
             courses,
         });
         const header = buildFeedHeader({ capacity });
         res.json({
-            date: header.date, header, items, exhausted, transfers, placements, lessonWrite,
+            date: header.date, header, items, exhausted, transfers, placements, lessonWrite, lessonWrites,
             nodeId: scopedNode, projectId: scopedProject,
         });
         // Top up the teaching buffer in the background (never blocks the
@@ -183,6 +186,22 @@ app.get('/api/feed/nodes/:nodeId/checkpoint', (req, res) => {
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('nodeId required'));
         if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
         res.json(checkpointFacts(nodeId, getGateConfig()));
+    } catch (err) {
+        res.status(500).json(errorBody(err));
+    }
+});
+
+// Which topic the course's Study opens on and whether its lesson is written
+// (`feedGen.firstLessonState`): the creation screen offers "Start Studying"
+// once it is, asking again as the lesson writer moves on. It writes nothing of
+// its own; picking the topic refreshes the derived topic dates, as GET
+// /api/feed does.
+app.get('/api/feed/projects/:id/first-lesson', (req, res) => {
+    try {
+        const projectId = Number(req.params.id);
+        if (!Number.isInteger(projectId) || projectId <= 0) return res.status(400).json(apiError('project id required'));
+        if (!db.prepare('SELECT 1 FROM live_projects WHERE id = ?').get(projectId)) return res.status(404).json(keyed('Project not found'));
+        res.json(feedGen.firstLessonState(projectId));
     } catch (err) {
         res.status(500).json(errorBody(err));
     }

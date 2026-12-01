@@ -45,6 +45,9 @@ export interface DeckData {
     currentStageId: number | null;
     /** The recall target its cards are scheduled for (`getRetention`), not observed recall. */
     desiredRetention: number;
+    /** A deck made from a word list, while words still wait for a meaning
+     *  (`words`, not cards yet) or cards for a sentence (`sentences`). */
+    wordList?: { words: number; sentences: number; running: boolean; held: boolean; modelReady: boolean };
 }
 
 /** GET /api/projects/:id/deck/retention-forecast: answers a day each target would ask for. */
@@ -1253,6 +1256,24 @@ export interface AnkiImportResult {
     media?: number;
 }
 
+/** What `POST /api/decks/word-list` made (server/wordListDeck.js). */
+export interface WordListDeckResult {
+    projectId: number;
+    name: string;
+    /** Cards made now: the rows that had a meaning. */
+    cards: number;
+    stages: number;
+    /** Lines left out (no word, too long, a repeat, the header). */
+    skipped: number;
+    /** Words with no meaning yet: cards once a model has written and checked one. */
+    waitingTranslation: number;
+    /** Cards waiting for an example sentence. */
+    waitingExample: number;
+    /** A task writing them started now. */
+    modelWork: boolean;
+    taskId: string | null;
+}
+
 export interface FeedNoticeCard {
     key: string;
     kind: 'notice';
@@ -1702,6 +1723,8 @@ export interface FeedResponse {
     placements?: Record<number, PlacementHeadStart>;
     /** On a topic's own page: its first lesson is being written, or failed to be. */
     lessonWrite?: LessonWrite | null;
+    /** On the home and course streams: the same, by topic, for each topic whose Overview stands in for its lesson. */
+    lessonWrites?: Record<number, LessonWrite>;
 }
 
 /** The background writer on a topic's first lesson (`lessonWriteState`, server/feedGen.js). */
@@ -2049,11 +2072,16 @@ export interface UploadedDocument {
     id: number;
     title: string;
     file_type?: string;
-    file_hash?: string;
+    /** Null for a text-only file (`text_only`). */
+    file_hash?: string | null;
     file_size?: number;
     page_count?: number | null;
     status: 'ready' | 'failed' | string;
     chunks?: number;
+    /** Over the 100 MB keep limit: read for its text, its original not stored. */
+    text_only?: boolean;
+    /** Its text ran past the characters that are read; the rest is not used. */
+    truncated?: boolean;
     error?: string;
     messageKey?: string;
     params?: Record<string, unknown>;
@@ -2076,6 +2104,10 @@ export type StagedDocument =
         char_count: number;
         /** A scan with no text layer: it goes into the project but cannot shape the outline. */
         noText: boolean;
+        /** Over the 100 MB keep limit: read for its text, its original not stored. */
+        textOnly: boolean;
+        /** Its text ran past the characters that are read; the rest is not used. */
+        truncated: boolean;
         suggestedTitle: string;
         /** `metadata`: the file's own title (offered as the name); `filename`: made from its name. */
         titleFrom: 'metadata' | 'filename';

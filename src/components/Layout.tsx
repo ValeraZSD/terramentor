@@ -15,9 +15,11 @@ import UpdateControl from './update/UpdateControl';
 import UpdateNotice from './update/UpdateNotice';
 import AppPlacementNotice from './update/AppPlacementNotice';
 import ExposedBanner from './ExposedBanner';
+import HomeScreenTip from './HomeScreenTip';
 import MasteryGateModal from './MasteryGateModal';
 import PlacementModal from './PlacementModal';
 import AnkiImportModal from './AnkiImportModal';
+import WordListModal from './WordListModal';
 import CourseUpdateModal from './CourseUpdateModal';
 import CompletionSummary from './completion/CompletionSummary';
 import AssistantDrawer, { DEFAULT_WIDTH, DOCK_QUERY, MIN_WIDTH } from './AssistantDrawer';
@@ -622,10 +624,12 @@ export default function Layout({ children }: { children: ReactNode }) {
                 question. The update itself lives in the header's button.
                 Above it, for as long as it is true, that the app can be
                 reached from other devices and has no password. Below it, once,
-                that macOS is running a temporary copy of the app. */}
+                that macOS is running a temporary copy of the app, and, in an
+                iPhone's browser tab, how to put it on the Home Screen. */}
             <ExposedBanner />
             {!examFocus && <UpdateNotice />}
             {!examFocus && <AppPlacementNotice />}
+            {!examFocus && <HomeScreenTip />}
 
             <main ref={mainRef} id="main-content" tabIndex={-1} className="flex-1 min-h-0 overflow-hidden safe-px-0 safe-pb-0 outline-none">
                 {/* Today and Projects have a tab strip where a title
@@ -683,6 +687,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             {/* Reachable from Settings and from the projects grid, so it is
                 mounted at the root rather than inside either. */}
             <AnkiImportModal open={ankiImportOpen} onClose={closeAnkiImport} />
+            <WordListModal />
             <CourseUpdateModal />
 
             {/* The finished-project screen, at the root for the same reason the

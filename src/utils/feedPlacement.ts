@@ -47,30 +47,45 @@ const chapterTopicOf = (c: FeedCard): number | null =>
  * - a pulled teaching card of a topic whose checkpoint is on screen goes in
  *   just before that checkpoint (a lesson written while the page held only the
  *   Overview standing in for it), never under it.
- * - a pulled teaching card of `slotTopic`, whose first lesson the page was
- *   waiting on (`lessonPending`), goes after the topic's own chapter cards,
- *   not under a flashcard served after them. With
- *   `replaceStandIn` (the page showed only "Writing the lesson", so the
- *   Overview standing in for it was never on screen) the written lesson takes
- *   that stand-in's place, as a reload would serve it.
+ * - a pulled teaching card of a slot topic (`slotTopic`, one or several),
+ *   whose first lesson the page was waiting on (`lessonPending`, or a
+ *   stream's `streamWait`), goes after the topic's own chapter cards, not
+ *   under a flashcard or another topic served after them. With
+ *   `replaceStandIn` (true for every slot topic, or a list of them: the page
+ *   showed "Writing the lesson", so the Overview standing in for it was never
+ *   on screen) the written lesson takes that stand-in's place, as a reload
+ *   would serve it.
  * Anything else is appended in the page's order.
  */
-export function placeCheckpoints(held: FeedCard[], fresh: FeedCard[], slotTopic: number | null = null, replaceStandIn = false): FeedCard[] {
+export function placeCheckpoints(
+    held: FeedCard[], fresh: FeedCard[],
+    slotTopic: number | readonly number[] | null = null,
+    replaceStandIn: boolean | readonly number[] = false,
+): FeedCard[] {
     const out = [...held];
     const pulledTopics = new Set<number>();
-    // Where the next card of the slot's topic goes; moves on as each lands.
-    let slotAt = -1;
-    const standIn = replaceStandIn && slotTopic != null && fresh.some(c => c.kind === 'lesson' && c.nodeId === slotTopic && !c.degraded)
-        ? out.findIndex(c => c.kind === 'lesson' && c.nodeId === slotTopic && c.degraded)
-        : -1;
-    if (standIn >= 0) {
-        out.splice(standIn, 1);
-        slotAt = standIn;
-    } else if (slotTopic != null) {
-        for (let i = out.length - 1; i >= 0; i--) {
-            if (chapterTopicOf(out[i]) === slotTopic) { slotAt = i + 1; break; }
-        }
+    const slots = new Set(slotTopic == null ? [] : typeof slotTopic === 'number' ? [slotTopic] : slotTopic);
+    const standInOf = (topic: number) => out.find(c => c.kind === 'lesson' && c.nodeId === topic && c.degraded);
+    // A slot topic's stand-in goes once a written lesson of it came, never for
+    // a lone question.
+    const replacing = new Map<number, FeedCard>();
+    for (const topic of replaceStandIn === true ? slots : replaceStandIn === false ? [] : replaceStandIn) {
+        const standIn = slots.has(topic) && fresh.some(c => c.kind === 'lesson' && c.nodeId === topic && !c.degraded)
+            ? standInOf(topic) : undefined;
+        if (standIn) replacing.set(topic, standIn);
     }
+    // The last card placed for each slot topic: the next one goes after it.
+    const lastPlaced = new Map<number, string>();
+    const slotIndex = (topic: number): number => {
+        const last = lastPlaced.get(topic);
+        if (last != null) return out.findIndex(o => o.key === last) + 1;
+        const standIn = replacing.get(topic);
+        if (standIn) return out.indexOf(standIn);
+        for (let i = out.length - 1; i >= 0; i--) {
+            if (chapterTopicOf(out[i]) === topic) return i + 1;
+        }
+        return -1;
+    };
     for (const c of fresh) {
         const topic = topicOf(c);
         if (c.kind === 'checkpoint') {
@@ -93,9 +108,84 @@ export function placeCheckpoints(held: FeedCard[], fresh: FeedCard[], slotTopic:
         if (c.kind === 'flashcard' || topic == null || chapterTopicOf(c) == null) { out.push(c); continue; }
         pulledTopics.add(topic);
         const end = out.findIndex(o => o.kind === 'checkpoint' && o.nodeId === topic);
+        const at = end < 0 && slots.has(topic) ? slotIndex(topic) : -1;
         if (end >= 0) out.splice(end, 0, c);
-        else if (topic === slotTopic && slotAt >= 0) out.splice(slotAt++, 0, c);
+        else if (at >= 0) { out.splice(at, 0, c); lastPlaced.set(topic, c.key); }
         else out.push(c);
+    }
+    const gone = new Set(replacing.values());
+    return gone.size ? out.filter(c => !gone.has(c)) : out;
+}
+
+/** The course a teaching card belongs to. */
+const courseOf = (c: FeedCard): number | null =>
+    c.kind !== 'flashcard' && 'projectId' in c && typeof c.projectId === 'number' ? c.projectId : null;
+
+/**
+ * What the home and course streams draw while a topic's first lesson is being
+ * written (`lessonWrites`, by topic, from the server's `streamLessonWriter`):
+ * - `slots`: the Overview standing in for that lesson, by card key, with its
+ *   state. The page draws "Writing the lesson" (or why it could not be, with
+ *   Try again) in its place, never the Overview with a "Got it, continue"
+ *   over a lesson that does not exist yet;
+ * - `hidden`: every teaching card of that course after the first such slot.
+ *   A course is read in order, so its next topics wait under the lesson being
+ *   written, as the topic's own page waits (`lessonPending`). Other courses
+ *   and the recall round are not held back.
+ * A written lesson on screen ends a topic's wait, whatever the state says.
+ */
+export function streamWait(cards: FeedCard[], writes: Readonly<Record<number, LessonWrite>> | null | undefined): {
+    slots: Map<string, LessonWrite>;
+    hidden: Set<string>;
+} {
+    const slots = new Map<string, LessonWrite>();
+    const hidden = new Set<string>();
+    if (!writes || !Object.keys(writes).length) return { slots, hidden };
+    const waitingCourses = new Set<number>();
+    for (const c of cards) {
+        if (chapterTopicOf(c) == null) continue;
+        const course = courseOf(c);
+        if (course != null && waitingCourses.has(course)) { hidden.add(c.key); continue; }
+        if (c.kind !== 'lesson' || !c.degraded) continue;
+        const write = writes[c.nodeId];
+        if (!write || hasLesson(cards, c.nodeId)) continue;
+        slots.set(c.key, write);
+        if (course != null) waitingCourses.add(course);
+    }
+    return { slots, hidden };
+}
+
+/**
+ * The slot topics a pulled page is placed with (`placeCheckpoints`): on a
+ * topic's own page its one topic, replaced while the page waits on it
+ * (`lessonPending`); on a stream every topic drawn as "Writing the lesson"
+ * (replaced), and every topic whose stand-in a lesson already replaced, so
+ * the parts written after its first go with its chapter, not to the end.
+ */
+export function pullSlots(cards: FeedCard[], write: LessonWrite | null, writes: Readonly<Record<number, LessonWrite>>, replaced: readonly string[]): {
+    slots: number[];
+    replace: number[];
+} {
+    if (write) return { slots: [write.nodeId], replace: lessonPending(cards, write) ? [write.nodeId] : [] };
+    const waiting = new Set([...streamWait(cards, writes).slots.values()].map(w => w.nodeId));
+    const landed = replaced.map(k => /^read-(\d+)$/.exec(k)).filter((m): m is RegExpExecArray => !!m).map(m => Number(m[1]));
+    return { slots: [...new Set([...waiting, ...landed])], replace: [...waiting] };
+}
+
+/**
+ * The stream's write states a pulled page brings, as `pulledLessonWrite` does
+ * for one topic: a page asked for before Try again (`retriedSince`) keeps the
+ * topic's current state over its stale `failed`.
+ */
+export function pulledLessonWrites(
+    pulled: Readonly<Record<number, LessonWrite>> | null | undefined,
+    current: Readonly<Record<number, LessonWrite>>,
+    retriedSince: boolean,
+): Record<number, LessonWrite> {
+    const out: Record<number, LessonWrite> = {};
+    for (const [id, w] of Object.entries(pulled ?? {})) {
+        const keep = retriedSince && w.state === 'failed' ? current[Number(id)] : w;
+        if (keep) out[Number(id)] = keep;
     }
     return out;
 }

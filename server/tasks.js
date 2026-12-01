@@ -29,6 +29,7 @@
 import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { k, keyOf, keyed, redactPaths } from './clientError.js';
+import { REJECTIONS } from './failureFacts.js';
 
 /**
  * How many tasks may run at once, asked on every pump.
@@ -400,6 +401,9 @@ function describeFailure(err, task) {
         // The app stopped (closed, restarted, updated) while the task ran
         // (interruptedRecord below).
         interrupted: e.interrupted === true ? true : null,
+        // The app turned the model's answer down (failureFacts.js REJECTIONS):
+        // a word from a fixed list, so the activity log can say which.
+        rejection: REJECTIONS.has(e.rejection) ? e.rejection : null,
         // The endpoint answered, and the answer was empty (emptyReplyError in
         // ai.js). What it spent getting there is the whole diagnosis, so the
         // two numbers travel with the flag.
@@ -659,8 +663,11 @@ function pump() {
  * `labelKey` + `labelParams`: when the label is the APP's sentence rather than
  * the learner's own words (a topic or document title), the i18next key the
  * dock renders it through. `label` stays English for logs and failure reports.
+ * `onQueuedCancel`: called when the task is cancelled before `run` started, so
+ * an owner that keeps state for the run sees a cancel either way (a running
+ * task sees it through `signal`).
  */
-function createTask({ kind, label, labelKey = null, labelParams = null, projectId = null, nodeId = null, projectName = null, projectColor = null, meta = null, dedupeKey = null, origin = null, run }) {
+function createTask({ kind, label, labelKey = null, labelParams = null, projectId = null, nodeId = null, projectName = null, projectColor = null, meta = null, dedupeKey = null, origin = null, run, onQueuedCancel = null }) {
     if (dedupeKey) {
         for (const t of tasksById.values()) {
             if (t.dedupeKey === dedupeKey && isActive(t)) {
@@ -695,6 +702,7 @@ function createTask({ kind, label, labelKey = null, labelParams = null, projectI
         run: AsyncResource.bind((ctx) => runScope(() => run(ctx))),
         external: false,
         cancelHook: null,
+        onQueuedCancel,
     };
     tasksById.set(task.id, task);
     task.kept = worthKeeping(task);
@@ -876,6 +884,7 @@ function cancelTask(id) {
     if (task.status === 'queued') {
         const qi = queue.indexOf(task.id);
         if (qi >= 0) queue.splice(qi, 1);
+        try { task.onQueuedCancel?.(); } catch (err) { console.warn('[Tasks] queued-cancel hook failed:', err?.message); }
         settle(task, 'cancelled', { cancelled: true });
         return { ok: true };
     }

@@ -22,11 +22,13 @@ import http from 'node:http';
 import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { resumePendingRecovery } from './pdfRecovery.js';
+import { resumeWordListWork } from './wordListDeck.js';
 import { startEventLoopMonitor } from './slowLog.js';
 import { isDesktop } from './desktop.js';
 import { refreshDesktopIcon } from './desktopIcon.js';
 import { createApp, distDir, servingSPA } from './app.js';
-import { getGateConfig } from './settingsStore.js';
+import { getGateConfig, getSetting } from './settingsStore.js';
+import { appVersion, updateChannel } from './version.js';
 import { bootMark, bootLine } from './bootTimes.js';
 import { currentAppIcon } from './appIconSettings.js';
 import { startUpdatePoll } from './updatePoll.js';
@@ -203,10 +205,15 @@ export const serverReady = listenWithFallback(PORT, PORT_ATTEMPTS).then((port) =
     // A restart is the boundary between two runs, and half of reading a log is
     // knowing which run a line belongs to. No path here: `DB_PATH` is a place on
     // someone's disk, which is exactly the kind of fact the export must not carry.
+    // The version, install kind, channel and commit say which code wrote the
+    // lines after it, so a report can be read against that release.
+    const me = appVersion();
     logActivity({
         area: 'server',
         event: 'server.started',
-        detail: `${servingSPA ? 'standalone' : 'api-only'} · node ${process.versions.node} · ${process.platform}`,
+        detail: `version ${me.version} · ${me.deployment} · channel ${updateChannel(getSetting('update_channel', 'stable'))}`
+            + (me.commitShort ? ` · commit ${me.commitShort}` : '')
+            + ` · ${servingSPA ? 'standalone' : 'api-only'} · node ${process.versions.node} · ${process.platform}`,
     });
     // Catch the shell up on a boot, not only on a change: an install that was
     // packaged before this existed still has the built-in mark on disk, and a
@@ -292,6 +299,10 @@ if (startsModelWork) scheduleTransferSweep({ delay: 45000, ...getGateConfig() })
 // lost but the DB still shows it running/pending). Deferred so it doesn't compete
 // with startup; runs on its own serial chain and yields to interactive work.
 if (startsModelWork) setTimeout(() => { try { resumePendingRecovery(); } catch { /* never fatal */ } }, 8000);
+
+// A word list's translations and example sentences a restart interrupted: the
+// words still waiting are kept per deck (server/wordListDeck.js).
+if (startsModelWork) setTimeout(() => { try { resumeWordListWork(); } catch { /* never fatal */ } }, 9000);
 
 // Card media the database no longer points at. A staged import holds its blobs
 // in memory-free storage rather than in memory, so a crash or a restart between

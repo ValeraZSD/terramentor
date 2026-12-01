@@ -7,7 +7,7 @@ import { compileWidget, getCachedBuild, specHashOf, extractWidgetSpecs } from '.
 import { generatePaperExercise, paperAuditQuestion } from './paper.js';
 import {
     lessonDefects, questionDefects, citationFaults, questionWeaknesses, stripSelfCertifyingCloser,
-    vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS,
+    vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
 import { generateMaterial } from './studyMaterial.js';
@@ -19,10 +19,11 @@ import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
-import { findDrills } from './drillCheck.js';
+import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot } from './itemReports.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
+import { rejected } from './failureFacts.js';
 
 /**
  * Background generator for the learning feed's teaching cache (feed_items).
@@ -301,13 +302,7 @@ function kickWhenBackoffEnds() {
  * topic was not asked for.
  */
 export function lessonWriteState(nodeId) {
-    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiEnabled()) return null;
-    if (!(requested.get(nodeId) >= Date.now())) return null;
-    if (db.prepare(`SELECT 1 FROM feed_items WHERE node_id = ? AND kind = 'lesson' LIMIT 1`).get(nodeId)) return null;
-    const row = db.prepare('SELECT is_note FROM live_nodes nodes WHERE id = ?').get(nodeId);
-    if (!row || row.is_note || !nodeIsTeachable(nodeId)) return null;
-    const missing = nextMissing(nodeId);
-    if (missing?.type !== 'plan' && missing?.type !== 'lesson') return null;
+    if (!(requested.get(nodeId) >= Date.now()) || !firstLessonMissing(nodeId)) return null;
     // The write on this topic failed and is backing off: say so rather than
     // promise a lesson that is not coming yet.
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
@@ -315,6 +310,47 @@ export function lessonWriteState(nodeId) {
         return { nodeId, state: 'failed', reason: message, ...facts };
     }
     return { nodeId, state: 'writing' };
+}
+
+/**
+ * Would the writer's next step on this topic be its first lesson (its outline
+ * or a part), with AI on? Not for a note, a topic not taught, or one with a
+ * lesson already written.
+ */
+let firstLessonStmts = null;
+function firstLessonMissing(nodeId) {
+    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiEnabled()) return false;
+    firstLessonStmts ??= {
+        lesson: db.prepare(`SELECT 1 FROM feed_items WHERE node_id = ? AND kind = 'lesson' LIMIT 1`),
+        node: db.prepare('SELECT is_note FROM live_nodes nodes WHERE id = ?'),
+    };
+    if (firstLessonStmts.lesson.get(nodeId)) return false;
+    const row = firstLessonStmts.node.get(nodeId);
+    if (!row || row.is_note || !nodeIsTeachable(nodeId)) return false;
+    const missing = nextMissing(nodeId);
+    return missing?.type === 'plan' || missing?.type === 'lesson';
+}
+
+// How many topics one page of the home or course stream asks the writer for:
+// the course stream asked for its first three topics already.
+const STREAM_LESSON_ASKS = 3;
+
+/**
+ * `composeFeed`'s `lessonWriteOf` for one page of the home or course stream.
+ * Each topic it is called on stands in on that page through its Overview; the
+ * first `asks` of them still waiting for a first lesson are asked for (the
+ * learner is looking at them), and every one answers `lessonWriteState`: a
+ * topic nobody asked for stays an Overview, as before.
+ */
+export function streamLessonWriter(asks = STREAM_LESSON_ASKS) {
+    let left = asks;
+    return (nodeId) => {
+        if (left > 0 && firstLessonMissing(nodeId)) {
+            left--;
+            requestNode(nodeId);
+        }
+        return lessonWriteState(nodeId);
+    };
 }
 
 /**
@@ -459,7 +495,11 @@ export function pendingLessonCheck(nodeId, { now = Date.now() } = {}) {
         const meta = safeParse(row.meta) || {};
         const due = Date.parse(meta.recheckNext || '');
         if (Number.isFinite(due) && due > now) continue;
-        const drills = !meta.drillsChecked && findDrills(row.content).length > 0;
+        // A row the key check alone cleared (`true`) is read again only if a
+        // drill has a question that check never held its prompts against.
+        const fenced = findDrills(row.content);
+        const drills = fenced.length > 0 && (!meta.drillsChecked
+            || (meta.drillsChecked !== DRILL_CHECK_GENERATION && fenced.some(d => parseDrillBody(d.body)?.promptLabel)));
         const facts = row.status === 'ready' && !meta.factChecked;
         if (drills || facts) return { type: 'recheck', row, meta, drills, facts };
     }
@@ -489,11 +529,11 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
         const v = await vetLessonDrills(content, f.title, { signal });
         content = v.markdown;
         for (const r of v.removed) {
-            console.warn(`[FeedGen] Re-check of "${f.title}": removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : 'a drill'} (${r.reason})`);
+            console.warn(`[FeedGen] Re-check of "${f.title}": removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : r.label ? `the question "${r.label}"` : 'a drill'} (${r.reason})`);
         }
         if (v.removed.length) patch.drillItemsRemoved = [...(meta.drillItemsRemoved || []), ...v.removed];
         if (v.unchecked.length) noVerdict = true;
-        else patch.drillsChecked = true;
+        else patch.drillsChecked = DRILL_CHECK_GENERATION;
     }
     if (facts) {
         const partIndex = Number.isInteger(meta.partIndex) ? meta.partIndex : Math.ceil(row.seq / 2);
@@ -607,6 +647,61 @@ async function generateStep(target, missing, signal) {
 
 /** Any non-feed task running or queued? Then the model belongs to the user. */
 const interactiveWorkActive = () => tasks.interactiveActive(['feed']);
+
+// The task kinds that write a course (server/routes/createProject.js,
+// server/shortCourses.js). A creation is minutes to an hour of calls with
+// nobody waiting on any one of them, so it does not hold back a lesson a
+// learner IS waiting on: the topic they opened, or the first topics of the
+// course being written (`askFirstLessons`). Everything else the writer would
+// do (the look-ahead, checks, cards) still waits for it.
+const CREATION_KINDS = ['create_project', 'short_course'];
+/** Any task running or queued that is neither the feed nor a course creation? */
+const nonCreationWorkActive = () => tasks.interactiveActive(['feed', ...CREATION_KINDS]);
+// The `nextMissing` steps that teach the topic, in the order its page shows
+// them: written beside a creation for a topic a learner waits on.
+const TEACHING_STEPS = new Set(['plan', 'lesson', 'question', 'bank-map']);
+
+// How many of a new course's topics are taught while it is still being
+// written: the first, and the one after it, so a learner who finishes the
+// first is not left waiting at the second.
+export const FIRST_LESSON_TOPICS = 2;
+
+/**
+ * Ask for the lessons of the topics this course's own stream starts with,
+ * while the rest of the course is still being written. The same pick as the
+ * course's Study (`getFocusNodes` for the project), so the topics written
+ * first are the ones Study opens on. Returns the topic ids asked for; none
+ * while the course has no topic yet, or when its topics are not taught.
+ * Never throws: a course creation must not fail because of its lessons.
+ */
+export function askFirstLessons(projectId, count = FIRST_LESSON_TOPICS) {
+    try {
+        if (!Number.isInteger(projectId) || projectId <= 0 || !aiEnabled()) return [];
+        const { focus } = getFocusNodes({ projectId, maxTotal: count });
+        const ids = focus.filter(f => f.teachable).map(f => f.nodeId);
+        for (const id of ids) requestNode(id);
+        return ids;
+    } catch (err) {
+        console.warn('[FeedGen] could not ask for a new course\'s first lessons:', err?.message);
+        return [];
+    }
+}
+
+/**
+ * The topic this course's Study opens on, and whether a lesson of it is
+ * written: the creation screen offers "Start Studying" once it is, so the
+ * press lands on a lesson rather than on the Overview standing in for one.
+ * The same pick as Study and `askFirstLessons`; "written" as in
+ * `lessonWriteState`, any lesson row. `{ nodeId: null, written: false }`
+ * while the course has no topic.
+ */
+export function firstLessonState(projectId) {
+    const first = getFocusNodes({ projectId, maxTotal: 1 }).focus[0];
+    if (!first) return { nodeId: null, written: false };
+    const written = !!first.teachable
+        && !!db.prepare(`SELECT 1 FROM feed_items WHERE node_id = ? AND kind = 'lesson' LIMIT 1`).get(first.nodeId);
+    return { nodeId: first.nodeId, written };
+}
 
 /** Lessons already written and servable for this focus set. */
 function readyLessonCount(focusIds) {
@@ -1085,7 +1180,7 @@ async function generateOne(f, missing, signal) {
         // No title in the message: it becomes the task's error, which the
         // activity log records verbatim, and that log promises no topic titles.
         // The failure record names the topic from its origin instead.
-        if (!parts) throw new Error('Outline generation failed: two attempts returned no usable lesson plan');
+        if (!parts) throw rejected(new Error('Outline generation failed: two attempts returned no usable lesson plan'), 'unusableReply');
         // A task node is one part, enforced rather than requested: the model is
         // asked for one and, left to itself, still returns four segments of
         // invented interface documentation. Truncating is safe — part 1 of such
@@ -1352,7 +1447,7 @@ async function generateOne(f, missing, signal) {
         // come out; the lesson is not rewritten for them (feedQuality.js).
         const drills = await vetLessonDrills(vetted ? vetted.markdown : md, f.title, { signal });
         for (const r of drills.removed) {
-            console.warn(`[FeedGen] Drill on "${f.title}" part ${missing.i}: removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : 'the drill'} (${r.reason})`);
+            console.warn(`[FeedGen] Drill on "${f.title}" part ${missing.i}: removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : r.label ? `the question "${r.label}"` : 'the drill'} (${r.reason})`);
         }
         if (vetted) vetted = { ...vetted, markdown: drills.markdown };
         else md = drills.markdown;
@@ -1403,7 +1498,7 @@ async function generateOne(f, missing, signal) {
             // and nothing else, and the background tier re-reads those.
             ...(unresolved || unaudited || vetted?.unchecked?.length || drills.unchecked.length ? {} : { audited: true }),
             ...(auditRead ? { factChecked: true } : {}),
-            ...(drills.unchecked.length ? {} : { drillsChecked: true }),
+            ...(drills.unchecked.length ? {} : { drillsChecked: DRILL_CHECK_GENERATION }),
         }));
         return;
     }
@@ -1584,8 +1679,26 @@ async function runBurst() {
 
     try {
         while (!cancelled) {
-            if (interactiveWorkActive()) {
+            if (nonCreationWorkActive()) {
                 // The model belongs to the user right now — come back shortly.
+                setTimeout(ensureBuffer, YIELD_RETRY_MS).unref();
+                break;
+            }
+            // A topic the learner is waiting on comes first, whatever the
+            // buffer says. Taught, it stays on the list for its end-of-topic
+            // material below; with nothing left to write it drops off.
+            // Only a course creation may be running now (CREATION_KINDS): then a
+            // requested topic gets what its page shows first, its outline,
+            // parts and their questions, and nothing else goes ahead of it. Its
+            // practice and end-of-topic material wait, and so does its place
+            // on the list, until the creation is done.
+            const wanted = requestedTargets();
+            const creating = interactiveWorkActive();
+            let hit = pickTarget(wanted, f => {
+                const step = nextMissing(f.nodeId);
+                return creating && step && !TEACHING_STEPS.has(step.type) ? null : step;
+            }, f => { if (!creating && !pendingMaterial(f.nodeId)) requested.delete(f.nodeId); });
+            if (!hit && creating) {
                 setTimeout(ensureBuffer, YIELD_RETRY_MS).unref();
                 break;
             }
@@ -1602,7 +1715,6 @@ async function runBurst() {
             // are real topics and are taught once their project is switched on.
             const { focus } = getFocusNodes();
             const teachable = focus.filter(f => f.teachable);
-            const wanted = requestedTargets();
 
             // Teaching text first — a missing lesson stalls the feed, while a
             // missing widget only costs interactivity on a card that still
@@ -1610,10 +1722,6 @@ async function runBurst() {
             // full, because they enrich cards ALREADY in the buffer (gating them
             // on buffer depth would mean the card is served before its build).
             const buffer = bufferStatus(teachable.map(x => x.nodeId));
-            // A topic the learner is waiting on comes first, whatever the
-            // buffer says. Taught, it stays on the list for its end-of-topic
-            // material below; with nothing left to write it drops off.
-            let hit = pickTarget(wanted, f => nextMissing(f.nodeId), f => { if (!pendingMaterial(f.nodeId)) requested.delete(f.nodeId); });
             if (!hit && !buffer.full) {
                 hit = pickTarget(teachable, f => nextMissing(f.nodeId));
             }
@@ -1719,6 +1827,18 @@ async function runBurst() {
     } catch (err) {
         if (cancelled) {
             if (handle) handle.cancelled();
+            return;
+        }
+        // The topic's course was deleted while its step ran (deleting a course
+        // still being created is how a learner cancels it, and the writer is on
+        // its first topics then): the write failed on the missing node. The
+        // writer is fine, so no backoff; every other course's work carries on.
+        if (onTopic != null && !db.prepare('SELECT 1 FROM live_nodes WHERE id = ?').get(onTopic)) {
+            // Logged, so a real failure that met a deletion still shows.
+            console.warn(`[FeedGen] Topic ${onTopic} was deleted during its step: ${err?.message}`);
+            requested.delete(onTopic);
+            if (handle) handle.cancelled();
+            ensureBuffer();
             return;
         }
         consecutiveFailures++;

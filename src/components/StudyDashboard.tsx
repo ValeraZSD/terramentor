@@ -364,6 +364,9 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
                         {
                             key: 'cards', node: hasCards && currentProjectId != null && (
                                 <CardsPanel
+                                    // One panel per project: a reload a pending press started
+                                    // for the last project cannot land in this one.
+                                    key={currentProjectId}
                                     projectId={currentProjectId}
                                     compact
                                     reloadKey={cardsKey}

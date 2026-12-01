@@ -1,6 +1,6 @@
 import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, scopeKey } from '../../store';
-import type { FeedCard } from '../../types';
+import type { FeedCard, LessonWrite } from '../../types';
 import { courseBlocks, groupCards, groupLead, type ChapterCard, type FeedGroup, type StandaloneCard } from './courseBlocks';
 import CourseBlock from './CourseBlock';
 import FeedHeader from './FeedHeader';
@@ -19,7 +19,7 @@ import OnboardingCard from './OnboardingCard';
 import LibraryNoticeCard from './LibraryNoticeCard';
 import AiSetupCard from './AiSetupCard';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
-import { feedGenSignal, lessonPending } from '../../utils/feedPlacement';
+import { feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
 import { ArrowLeft, FolderOpen, History, Loader2, ListTree } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
@@ -96,6 +96,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const extendFeed = useStore(s => s.extendFeed);
     const pullFeedUpdates = useStore(s => s.pullFeedUpdates);
     const retryLessonWrite = useStore(s => s.retryLessonWrite);
+    const retryStreamLessonWrite = useStore(s => s.retryStreamLessonWrite);
     const setView = useStore(s => s.setView);
     const openProjectNode = useStore(s => s.openProjectNode);
     const setFeedFocusItem = useStore(s => s.setFeedFocusItem);
@@ -111,6 +112,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const generatingPct = useStore(s => s.aiTasks.find(t => t.kind === 'feed' && t.status === 'running')?.progress.percent ?? null);
     const genSignal = useStore(s => feedGenSignal(s.aiTasks));
     const lessonWrite = useStore(s => s.feedLessonWrite);
+    const lessonWrites = useStore(s => s.feedLessonWrites);
 
     const cardRefs = useRef(new Map<string, HTMLElement>());
     const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -286,13 +288,24 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // "writing" with nothing writing behind it.
     const aiConfigRev = useStore(s => s.aiConfigRev);
     const waitingOnWrite = useRef(false);
-    waitingOnWrite.current = lessonWrite != null;
+    waitingOnWrite.current = lessonWrite != null || Object.keys(lessonWrites).length > 0;
     useEffect(() => {
         if (!aiConfigRev || !waitingOnWrite.current) return;
         void pullFeedUpdates();
     }, [aiConfigRev, pullFeedUpdates]);
 
-    const shownCards = useMemo(() => (roundAt < 0 ? feedCards : feedCards.slice(0, roundAt + 1)), [feedCards, roundAt]);
+    // On the home and course streams: a topic whose first lesson is being
+    // written is drawn as "Writing the lesson" in place of its Overview, and
+    // its course's later topics wait under it (`streamWait`).
+    const wait = useMemo(() => streamWait(studying ? [] : feedCards, lessonWrites), [studying, feedCards, lessonWrites]);
+    const shownCards = useMemo(() => {
+        const upTo = roundAt < 0 ? feedCards : feedCards.slice(0, roundAt + 1);
+        return wait.hidden.size ? upTo.filter(c => !wait.hidden.has(c.key)) : upTo;
+    }, [feedCards, roundAt, wait]);
+    // A course's Study that opens on such a topic is that wait and nothing
+    // else, as a topic's own page is: there is nothing to read above it yet.
+    const leadCard = courseStudying ? shownCards.find(c => c.kind !== 'notice') : undefined;
+    const leadWrite = leadCard ? wait.slots.get(leadCard.key) : undefined;
     const groups = useMemo(() => groupCards(shownCards), [shownCards]);
     // Today: one course at a time, each under its own header (courseBlocks.ts).
     const blocks = useMemo(() => courseBlocks(groups), [groups]);
@@ -385,6 +398,15 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 {lessonWrite?.state === 'failed'
                     ? <LessonWriteFailed write={lessonWrite} title={studyNode?.title} onRetry={retryLessonWrite} />
                     : <LessonBeingWritten title={studyNode?.title} />}
+            </div>
+        );
+    }
+    if (leadCard?.kind === 'lesson' && leadWrite) {
+        return (
+            <div className="h-full flex flex-col bg-slate-100 dark:bg-slate-900">
+                {leadWrite.state === 'failed'
+                    ? <LessonWriteFailed write={leadWrite} title={leadCard.nodeTitle} onRetry={() => retryStreamLessonWrite(leadWrite.nodeId)} />
+                    : <LessonBeingWritten title={leadCard.nodeTitle} />}
             </div>
         );
     }
@@ -489,10 +511,12 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 <ChapterSection key={card.key} innerRef={setCardRef(card.key)}>
                     {/* A run of questions is labelled at its head
                         and nowhere else (QuestionCard.labelled). */}
-                    {renderChapterCard(card, !!feedDone[card.key], handleDone,
-                        group.cards[i - 1]?.kind !== 'question',
-                        runDone(group.cards, i, feedDone),
-                        !group.continued)}
+                    {wait.slots.has(card.key)
+                        ? <StreamLessonSlot write={wait.slots.get(card.key)!} onRetry={retryStreamLessonWrite} />
+                        : renderChapterCard(card, !!feedDone[card.key], handleDone,
+                            group.cards[i - 1]?.kind !== 'question',
+                            runDone(group.cards, i, feedDone),
+                            !group.continued)}
                 </ChapterSection>
             ))}
         </ChapterGroup>
@@ -612,7 +636,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                         <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
                     </div>
                 )}
-                {roundAt < 0 && feedExhausted && feedCards.length > 0 && (
+                {/* A lesson slot on the page already says what comes next:
+                    no "Writing more lessons" or "That's everything" under it. */}
+                {roundAt < 0 && feedExhausted && feedCards.length > 0 && wait.slots.size === 0 && (
                     generating ? (
                         // Reaching the end while the generator is mid-burst is not
                         // a dead end — the next lessons are minutes away and will
@@ -678,6 +704,17 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         </div>
         </StreamCourse.Provider>
     );
+}
+
+/**
+ * A topic's lesson slot on the home or course stream (`streamWait`): the
+ * chapter's header already names the topic, so the slot names only what is
+ * happening, as a topic's own page does (LessonPending.tsx).
+ */
+function StreamLessonSlot({ write, onRetry }: { write: LessonWrite; onRetry: (nodeId: number) => Promise<void> }) {
+    return write.state === 'failed'
+        ? <LessonWriteFailed write={write} onRetry={() => onRetry(write.nodeId)} />
+        : <LessonBeingWritten />;
 }
 
 /** Whether every question in the run starting at `i` is answered: the run's one label ticks for all of them. */

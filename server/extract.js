@@ -48,12 +48,20 @@ function parser(name) {
     return (parsers[name] ??= loadParser[name]().catch((err) => { delete parsers[name]; throw err; }));
 }
 
-export const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB per file
-const MAX_TEXT_CHARS = 4_000_000;               // ~4 MB of extracted text
+// A course or library file up to MAX_FILE_BYTES is kept whole: its text is
+// read and its original stored ("Open original", the maths re-read, export).
+// One over it, up to MAX_TEXT_ONLY_BYTES, is read for its text only and the
+// original is not stored: a manual is large for its pictures, and what the
+// course is built from is the text. Reading a PDF takes about three times its
+// size in memory (a 503 MB PDF peaked at 1.33 GB), so the second limit stays.
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_TEXT_ONLY_BYTES = 500 * 1024 * 1024;
+/** The characters of a file's text that are read; the rest is cut (clamp). */
+export const MAX_TEXT_CHARS = 4_000_000;
 
 // Cheap pre-filter for any ZIP-based input (Office files here; the bundle and
 // .apkg doors reuse it). Office docs are XML and compress well, so the cap is
-// generous; 25 MB compressed in can never legitimately need hundreds of MB out.
+// generous; an Office file of real text never needs hundreds of MB out.
 const OFFICE_ZIP_LIMITS = { maxEntries: 4096, maxTotalBytes: 300 * 1024 * 1024 };
 // One slide's or one notes page's XML; a real one is kilobytes.
 const PPTX_PART_CAP = 32 * 1024 * 1024;
@@ -286,12 +294,17 @@ function garbledUtf16(text) {
     return /[\p{Cs}�]/u.test(text) || looksBinary(Buffer.from(text.slice(0, 8000), 'utf8'));
 }
 
+const TRUNCATED_MARK = '\n\n[...truncated: file exceeded extraction limit]';
+
 function clamp(text) {
     if (text.length > MAX_TEXT_CHARS) {
-        return text.slice(0, MAX_TEXT_CHARS) + '\n\n[...truncated: file exceeded extraction limit]';
+        return text.slice(0, MAX_TEXT_CHARS) + TRUNCATED_MARK;
     }
     return text;
 }
+
+/** Whether this extracted text was cut at `MAX_TEXT_CHARS` (said beside the file). */
+export const isTruncated = (text) => typeof text === 'string' && text.endsWith(TRUNCATED_MARK);
 
 // Render a single ExcelJS cell value to a string (cells can be rich text,
 // formula results, hyperlinks, dates, etc.).

@@ -273,7 +273,7 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     const today = studyToday({ now });
     refreshTopicDates({ today });
     const projects = db.prepare(`
-        SELECT p.id, p.name, p.color, p.icon, p.start_date, p.deadline, p.made_from,
+        SELECT p.id, p.name, p.color, p.icon, p.start_date, p.deadline, p.made_from, p.ai_generating,
                EXISTS(
                    SELECT 1 FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
                    WHERE n.project_id = p.id
@@ -308,6 +308,36 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
                  n.scheduled_start ASC, n.id ASC
         LIMIT ?
     `);
+    // A course still being written has phases and sections whose children are
+    // not written yet: childless, so LEAF_NODE takes them for topics. The
+    // creation writes every phase, then a phase's sections, then their topics,
+    // so in id order an undated course's Study opened on the second phase's
+    // title, and a lesson was written for it. While the course is being
+    // written, a childless node above the deepest level written so far is a
+    // container waiting for its children, not a topic. It reads depth only:
+    // before any topic exists the containers are the deepest level and still
+    // show, and a topic added by hand right under a phase while a continuation
+    // runs is hidden until the run ends.
+    let waitingStmt = null;
+    const waitingIn = (p) => {
+        if (!p.ai_generating) return null;
+        waitingStmt ??= db.prepare(`
+            WITH RECURSIVE tree(id, depth) AS (
+                SELECT id, 0 FROM live_nodes WHERE project_id = ? AND parent_id IS NULL AND is_note = 0
+                UNION ALL
+                SELECT n.id, tree.depth + 1 FROM live_nodes n JOIN tree ON n.parent_id = tree.id WHERE n.is_note = 0
+            )
+            SELECT t.id FROM tree t
+            WHERE t.depth < (SELECT MAX(depth) FROM tree)
+              AND NOT EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = t.id AND c.is_note = 0)
+        `);
+        const ids = new Set(waitingStmt.all(p.id).map(r => r.id));
+        return ids.size ? ids : null;
+    };
+    const topicsOnly = (rows, waiting) => (waiting ? rows.filter(n => !waiting.has(n.id)) : rows);
+    const aheadOf = (info, limit) => (info.waiting
+        ? topicsOnly(aheadStmt.all(info.project.id, today, limit + info.waiting.size), info.waiting).slice(0, limit)
+        : aheadStmt.all(info.project.id, today, limit));
 
     const infos = projects.map(p => {
         let pace = null;
@@ -316,11 +346,13 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
             // lay the shared plan for the real today under them.
             try { pace = calculatePace(p.id, { today }); } catch { pace = null; }
         }
+        const waiting = waitingIn(p);
         return {
             project: p,
             pace,
-            overdue: overdueStmt.all(p.id, today),
-            todays: todayStmt.all(p.id, today, today),
+            waiting,
+            overdue: topicsOnly(overdueStmt.all(p.id, today), waiting),
+            todays: topicsOnly(todayStmt.all(p.id, today, today), waiting),
         };
     });
 
@@ -377,7 +409,7 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
         return !(status === 'waiting' && i.project.deadline && i.project.deadline >= today);
     };
     const standingInfos = infos.filter(i => isStanding(i) && holdsSlot(i)
-        && aheadStmt.all(i.project.id, today, 1).length > 0);
+        && aheadOf(i, 1).length > 0);
     const reserved = standingInfos.length
         ? Math.min(standingInfos.length, Math.max(1, Math.floor(maxTotal / 3)))
         : 0;
@@ -395,10 +427,10 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     };
     const take = (info, cap) => {
         const nodes = isStanding(info)
-            ? aheadStmt.all(info.project.id, today, maxPerProject)
+            ? aheadOf(info, maxPerProject)
             : anyScheduledWork
                 ? [...info.overdue, ...info.todays]
-                : aheadStmt.all(info.project.id, today, maxPerProject);
+                : aheadOf(info, maxPerProject);
         for (const n of nodes.slice(0, maxPerProject)) {
             if (focus.length >= cap) break;
             // The standing loop below calls this once per PASS, so a node the
@@ -652,10 +684,15 @@ export function readLessonParts(nodeId, beforePart, { withText = true } = {}) {
  *   whether the writer is on that topic's first lesson (`writing`) or failed
  *   at it (`failed` + `reason`). Returned as applied: null when it is not this
  *   page's topic.
+ * lessonWriteOf: on the home and course streams, `(nodeId) => LessonWrite |
+ *   null` for a topic whose Overview stands in for its lesson (on screen, its
+ *   `read-N` held, or served on this page); the route's `streamLessonWriter`.
+ *   What it answers is returned as `lessonWrites`, by topic: the page draws
+ *   "Writing the lesson" in that stand-in's place.
  * now: the instant the recall round reads (which topics are fading, how many
  *   days ago); gates pin it, everyone else gets the real one.
  */
-export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, now = new Date(), courses = [] } = {}) {
+export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, now = new Date(), courses = [] } = {}) {
     // The learner's day as the instants it spans: every "today" counter below
     // counts what was stamped inside it (server/studyDay.js).
     const day = studyDay();
@@ -680,6 +717,26 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // the page would pass through before the learner has read a line.
     const write = scoped && lessonWrite?.nodeId === nodeId
         && focus.some(f => f.nodeId === nodeId && f.teachable) ? lessonWrite : null;
+    // The same state on the home and course streams, for every topic whose
+    // Overview stands in for its lesson there: the ones already on screen
+    // (their `read-N` held) first, in the page's order, then those served
+    // below. Asked of each topic once, and never of one whose checkpoint the
+    // page holds: that chapter is closed here, so its lesson would be written
+    // but never served, and the Overview the learner already read would turn
+    // back into a wait.
+    const streamWrites = {};
+    const askedWrite = new Set();
+    const streamWriteOf = (id) => {
+        if (scoped || typeof lessonWriteOf !== 'function' || askedWrite.has(id)) return;
+        if (excludeKeys.has(`checkpoint-${id}`)) return;
+        askedWrite.add(id);
+        const w = lessonWriteOf(id);
+        if (w) streamWrites[id] = w;
+    };
+    for (const k of excludeKeys) {
+        const m = /^read-(\d+)$/.exec(k);
+        if (m) streamWriteOf(Number(m[1]));
+    }
 
     const readyStmt = db.prepare(`
         SELECT * FROM feed_items
@@ -907,6 +964,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     source: 'authored',
                 });
                 anyDegradedServed = true;
+                if (aiEnabled) streamWriteOf(f.nodeId);
             }
             // Saved questions, drawn by the log rather than from the head of
             // the newest row: `slice(0, 2)` served the same two forever.
@@ -927,6 +985,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             // The lesson is on its way, or failed and is offered again (Try
             // again on the page): either way the topic is not over.
             if (write && write.nodeId === f.nodeId) taughtOut = false;
+            // So on a stream drawing it as "Writing the lesson": a checkpoint
+            // there would close the chapter over a lesson not written yet, and
+            // the stream serves nothing more of a closed chapter.
+            if (streamWrites[f.nodeId]) taughtOut = false;
         }
 
         // Paper practice goes LAST in the node's queue — work it by hand once the
@@ -1273,9 +1335,9 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // are being prepared" promised something that could not arrive. The home
     // feed draws its own setup card saying what is missing; a topic's or a
     // course's feed draws none, so it gets the one line that says it.
-    if (write) {
+    if (write || Object.keys(streamWrites).length) {
         // The topic's page says the lesson is being written, or why it was
-        // not; "being prepared" said it twice.
+        // not; "being prepared" said it twice. So does a stream's lesson slot.
     } else if (anyDegradedServed && !excluded('notice-ai') && aiEnabled && !aiModelChosen) {
         if (scoped || projectScope) items.unshift({ key: 'notice-ai', kind: 'notice', message: 'Choose a model in Settings → AI & Models.' });
     } else if (anyDegradedServed && !excluded('notice-ai') && (openingPage || !homeStream)) {
@@ -1387,7 +1449,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
 
     // `capacity`: the library's week this stream was ranked by, for the
     // header built in the same request (null on one course or one topic).
-    return { items, exhausted, transfers, placements, lessonWrite: write, capacity: capacity ?? null };
+    return { items, exhausted, transfers, placements, lessonWrite: write, lessonWrites: streamWrites, capacity: capacity ?? null };
 }
 
 /** Slim header for the feed shell: today's activity, catch-up state, deadline chip. */
