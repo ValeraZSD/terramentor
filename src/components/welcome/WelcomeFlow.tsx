@@ -47,6 +47,12 @@ const QUESTIONS = [
 ] as const;
 type QuestionId = typeof QUESTIONS[number]['id'];
 
+/** The style box grows with the lines the choices add, so none is hidden
+ *  behind a scroll; one empty row stays free for typing, up to eight. */
+function styleRows(text: string, min: number): number {
+    return Math.min(8, Math.max(min, text.split('\n').length + 1));
+}
+
 function readStep(): number {
     try {
         const n = Number(sessionStorage.getItem(STEP_KEY));
@@ -231,7 +237,7 @@ export default function WelcomeFlow() {
                                                 />
                                                 <TextArea
                                                     id={id}
-                                                    rows={q.rows}
+                                                    rows={styleRows(answers.style, q.rows)}
                                                     value={answers.style}
                                                     onChange={e => setAnswers(a => ({ ...a, style: e.target.value }))}
                                                     placeholder={t(q.placeholder)}

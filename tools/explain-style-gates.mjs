@@ -174,6 +174,9 @@ section('1. welcome, new library: choices land in the box as lines and are saved
         check('and shows unpressed', JSON.stringify(pressed(w)) === JSON.stringify(['Short and to the point']), JSON.stringify(pressed(w)));
         await type(w, styleBox(w), 'Short and to the point\nwith a summary at the end');
         check('a typed line beside a choice keeps the choice pressed', JSON.stringify(pressed(w)) === JSON.stringify(['Short and to the point']), JSON.stringify(pressed(w)));
+        await type(w, styleBox(w), 'a\nb\nc\nd');
+        check('the box grows to show every line, one row spare', styleBox(w).rows === 5, String(styleBox(w).rows));
+        await type(w, styleBox(w), 'Short and to the point\nwith a summary at the end');
         const next = [...w.document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Continue');
         await click(w, next);
         const saved = puts.find(p => p.key === 'user_profile');
