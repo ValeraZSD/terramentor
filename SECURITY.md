@@ -591,7 +591,8 @@ different cases, covered with the other limits under "What is NOT protected".
 - **An upload is bounded in the aggregate, not only per file** (`server/uploadGuard.js`). A
   multipart body is judged on its `Content-Length` before any of it is read: over the route's
   cap it is refused, and a body that declares no length at all (a chunked upload) is refused
-  outright, because the per-file caps alone would let a hundred files sit in memory at once.
+  outright, because the per-file caps alone would let a hundred files sit in memory (or, for
+  course and library files, on the learner's disk) at once.
   Browsers always declare the length of a file upload, so no supported client meets that refusal.
 - **Course and deck archives are bounded where they are decompressed.** Every ZIP-based input
   is first checked for its entry count (`assertZipSafe`), which an archive cannot understate: it
@@ -1235,7 +1236,8 @@ prebuilt `dist/`, but a **contributor** running `npm run dev` was exposed),
 `react-router-dom` 6 → 7 (an open redirect via a backslash in
 `<Link>`/`useNavigate`, and constructor injection during SSR hydration; neither was reachable,
 since the app does no SSR and renders no `<Link>`), `multer` 2.3 → 2.4 (orphaned disk writes on
-an aborted upload; every upload here uses memory storage) and `undici` 8.10 → 8.11 (a WebSocket
+an aborted upload; the course and library uploads now wait on disk, on the fixed version, and
+the rest use memory storage) and `undici` 8.10 → 8.11 (a WebSocket
 decompression crash; undici is also the app's own outbound HTTP client now, and it opens no
 WebSocket).
 

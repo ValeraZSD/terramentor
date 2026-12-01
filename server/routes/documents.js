@@ -5,27 +5,92 @@ import { chunkText, searchDocuments } from '../ai.js';
 import { indexDocument } from '../embeddings.js';
 import multer from 'multer';
 import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import vaultStorage from '../vaultStorage.js';
-import { extractText, MAX_FILE_BYTES } from '../extract.js';
+import { dataPaths } from '../paths.js';
+import { makePrivateDir } from '../privateFiles.js';
+import { extractText, isTruncated, MAX_TEXT_ONLY_BYTES } from '../extract.js';
 import { queueRecovery } from '../pdfRecovery.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { documentChunkIds, freeDocumentAssets } from '../documentAssets.js';
-import { claimStaged, discardStaged, persistDocument, stageFile } from '../stagedDocuments.js';
+import { claimStaged, discardStaged, keepsOriginal, persistDocument, stageFile, textOnlyRefusal } from '../stagedDocuments.js';
 import { getUiLanguage } from '../language.js';
 import { languageFromAcceptHeader } from '../creationLanguage.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
-import { apiError, errorBody, errorFields, keptBody, keyed } from '../clientError.js';
+import { apiError, errorBody, errorFields, keptBody, keyed, KeyedError } from '../clientError.js';
 import { citedDocumentReadings, inertTitle } from '../citations.js';
 
 const app = routeTable('documents');
 
-// Uploads are buffered in memory (we hash + extract them immediately, then
-// hand the bytes to the content-addressed blob store) and hard-capped per file.
+// Uploads wait on disk, in the library's own folder, and are read one at a
+// time: a batch of large files held in memory together is what the old 25 MB
+// limit was guarding against. Each is removed once it is read, and its
+// request's leftovers when the request ends; what a crash left is swept at
+// start and by later uploads once it is an hour old (never a file a live
+// request still holds, nor one another server on the same library is still
+// receiving).
+const INCOMING = path.join(dataPaths().vaultRoot, 'incoming');
+const INCOMING_STALE_MS = 60 * 60 * 1000;
+/** Uploads a live request holds, waiting their turn to be read. */
+const held = new Set();
 const vaultUpload = multer({
-    storage: multer.memoryStorage(),
-    limits: { fileSize: MAX_FILE_BYTES, files: 100 },
+    storage: multer.diskStorage({
+        destination: (req, file, cb) => {
+            try { makePrivateDir(INCOMING); cb(null, INCOMING); } catch (err) { cb(err); }
+        },
+        filename: (req, file, cb) => cb(null, randomUUID()),
+    }),
+    limits: { fileSize: MAX_TEXT_ONLY_BYTES, files: 100 },
 });
+
+function sweepIncoming() {
+    let names = [];
+    try { names = fs.readdirSync(INCOMING); } catch { return; }
+    const now = Date.now();
+    for (const name of names) {
+        const p = path.join(INCOMING, name);
+        if (held.has(p)) continue;
+        try { if (now - fs.statSync(p).mtimeMs > INCOMING_STALE_MS) fs.unlinkSync(p); } catch { /* gone already */ }
+    }
+}
+sweepIncoming();
+
+// One file read at a time across every upload request: reading a PDF takes
+// about three times its size in memory, and the New course window sends its
+// batches together, so ten 300 MB files read side by side would need ~9 GB.
+// The reading is CPU work on this one thread anyway, so nothing is slower.
+let reading = Promise.resolve();
+function oneAtATime(work) {
+    const run = reading.then(work, work);
+    reading = run.catch(() => {});
+    return run;
+}
+
+function release(file) {
+    held.delete(file.path);
+    try { fs.rmSync(file.path, { force: true }); } catch { /* the sweep gets it */ }
+}
+
+/** One upload's bytes; the waiting file goes as soon as it is read. */
+async function readUploaded(file) {
+    try { return await fs.promises.readFile(file.path); }
+    finally { release(file); }
+}
+
+/**
+ * Run an upload request's handler over its files, then remove whatever it did
+ * not read: an early refusal, a throw, or a client that went away. A client
+ * gone stops the reading at the next file, so the files waiting their turn
+ * are not read for nobody (nor recorded as failed when they are found gone).
+ */
+async function withUploads(req, res, handle) {
+    let gone = false;
+    res.on('close', () => { if (!res.writableFinished) gone = true; });
+    try { return await handle(() => gone); }
+    finally { for (const file of req.files || []) release(file); }
+}
 
 
 // MIME type for inline viewing of an original by its logical kind/extension.
@@ -95,22 +160,28 @@ app.post('/api/documents', (req, res) => {
 // is recorded with status='failed' + error so the user sees why — it never
 // aborts the batch or crashes the server.
 const handleVaultUpload = (req, res, next) =>
-    // 256 MB aggregate: 100 × 25 MB is the per-file shape, but a batch that
-    // size buffered in memory at once is not a shape anything wants.
-    rejectOversizedBody(256 * 1024 * 1024)(req, res, () =>
+    // One request carries at most one largest file (the margin is the form
+    // around it): the window sends files in batches, and the disk the uploads
+    // wait on is the learner's.
+    rejectOversizedBody(MAX_TEXT_ONLY_BYTES + 64 * 1024)(req, res, () => {
+        sweepIncoming();
         vaultUpload.array('files')(req, res, (err) => {
+            // multer removes what it wrote when it fails; on success the
+            // request holds its files until withUploads lets them go.
             if (err) {
                 const body = err.code === 'LIMIT_FILE_SIZE'
-                    ? keyed('File exceeds the {{mb}} MB limit', { mb: Math.round(MAX_FILE_BYTES / 1024 / 1024) })
+                    ? keyed('File exceeds the {{mb}} MB limit', { mb: Math.round(MAX_TEXT_ONLY_BYTES / 1024 / 1024) })
                     : err.code === 'LIMIT_FILE_COUNT'
                         ? keyed('Too many files in one upload (max 100) — please upload in smaller batches')
                         : err.message ? errorBody(err, 400) : keyed('Upload failed');
                 return res.status(400).json(body);
             }
+            for (const file of req.files || []) held.add(file.path);
             next();
-        }));
+        });
+    });
 
-app.post('/api/documents/upload', handleVaultUpload, wrap(async (req, res) => {
+app.post('/api/documents/upload', handleVaultUpload, wrap((req, res) => withUploads(req, res, async (isGone) => {
     const projectId = req.body.projectId ? Number(req.body.projectId) : null;
     const nodeId = req.body.nodeId ? Number(req.body.nodeId) : null;
     // Checked before any file is read: a missing owner fails the documents
@@ -127,15 +198,28 @@ app.post('/api/documents/upload', handleVaultUpload, wrap(async (req, res) => {
     for (const file of files) {
         const title = (file.originalname || 'file').slice(0, 500);
         try {
-            // Extraction also validates the type (throws on disallowed/mismatched).
-            const { text, kind, meta } = await extractText(file.buffer, file.originalname);
-            const { hash, size } = vaultStorage.put(file.buffer);
-            // The row, its chunks, the background index and (for a PDF) math
-            // recovery — shared with a claim from the New project dialog.
-            const { docId, chunkCount } = persistDocument({
-                nodeId, projectId, title, text, kind, filename: file.originalname, hash, size, pageCount: meta.pageCount ?? null,
+            const result = await oneAtATime(async () => {
+                if (isGone()) return null;
+                const buffer = await readUploaded(file);
+                // Extraction also validates the type (throws on disallowed/mismatched).
+                const { text, kind, meta } = await extractText(buffer, file.originalname);
+                // Over MAX_FILE_BYTES only the text is kept (stagedDocuments.js).
+                const keep = keepsOriginal(buffer.length);
+                const refusal = keep ? null : textOnlyRefusal(text);
+                if (refusal) throw new KeyedError(refusal.messageKey, refusal.params);
+                const { hash, size } = keep ? vaultStorage.put(buffer) : { hash: null, size: buffer.length };
+                // The row, its chunks, the background index and (for a PDF) math
+                // recovery — shared with a claim from the New project dialog.
+                const { docId, chunkCount } = persistDocument({
+                    nodeId, projectId, title, text, kind, filename: file.originalname, hash, size, pageCount: meta.pageCount ?? null,
+                });
+                return {
+                    ok: true, id: docId, title, file_type: kind, file_hash: hash, file_size: size, page_count: meta.pageCount ?? null, status: 'ready', chunks: chunkCount,
+                    text_only: !keep, truncated: isTruncated(text),
+                };
             });
-            results.push({ ok: true, id: docId, title, file_type: kind, file_hash: hash, file_size: size, page_count: meta.pageCount ?? null, status: 'ready', chunks: chunkCount });
+            if (!result) break; // the client went away
+            results.push(result);
         } catch (err) {
             // Shown in the vault beside the file, now and on every later visit,
             // so the stored reason is the learner's version of it too, kept
@@ -149,23 +233,27 @@ app.post('/api/documents/upload', handleVaultUpload, wrap(async (req, res) => {
         }
     }
     res.json({ documents: results });
-}));
+})));
 
 // Files dropped into the New project dialog, read before the project exists
 // (server/stagedDocuments.js): an AI creation builds its outline from them, so
 // they have to be extracted and mapped before its first model call. Each comes
 // back with what the dialog shows — pages, characters, the contents found — or
 // with why it cannot be used.
-app.post('/api/documents/staged', handleVaultUpload, wrap(async (req, res) => {
+app.post('/api/documents/staged', handleVaultUpload, wrap((req, res) => withUploads(req, res, async (isGone) => {
     const files = req.files || [];
     if (files.length === 0) return res.status(400).json(keyed('No files uploaded'));
     const documents = [];
     // Each file's language is read with the interface language as its hint,
     // exactly as the creation reads the files (stagedDocuments.js filesLanguage).
     const hint = getUiLanguage() || languageFromAcceptHeader(req.headers['accept-language']);
-    for (const file of files) documents.push(await stageFile(file.buffer, file.originalname, Date.now(), { hint }));
+    for (const file of files) {
+        const staged = await oneAtATime(async () => (isGone() ? null : stageFile(await readUploaded(file), file.originalname, Date.now(), { hint })));
+        if (!staged) break; // the client went away
+        documents.push(staged);
+    }
     res.json({ documents });
-}));
+})));
 
 // "Create empty" with staged files: they go to the new project as they are.
 app.post('/api/documents/staged/claim', (req, res) => {

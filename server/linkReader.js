@@ -33,11 +33,13 @@
 
 import { safeFetch } from './netSafety.js';
 import { readCappedText, decodeText } from './httpBody.js';
-import { MAX_FILE_BYTES } from './extract.js';
 import { decodeEntities } from './lessonSources.js';
 
 /** How much of a web page is read before it is cut. */
 const PAGE_BYTES = 3 * 1024 * 1024;
+/** How much of a file at a link is downloaded, into memory, before it is refused
+ *  (SECURITY.md names this limit). */
+export const LINK_MAX_BYTES = 25 * 1024 * 1024;
 /** One answer of YouTube's player API (a long video's is ~300 KB). */
 const PLAYER_BYTES = 4 * 1024 * 1024;
 /** One caption track as JSON (a three-hour talk is ~2 MB). */
@@ -246,12 +248,12 @@ async function readPage(link, { lang, signal }) {
     try {
         if (/text\/html|application\/xhtml/.test(type)) return pageResult(link, await readCappedText(res, PAGE_BYTES, { sniffCharset: true }));
         const declared = Number(res.headers.get('content-length'));
-        if (declared > MAX_FILE_BYTES) {
+        if (declared > LINK_MAX_BYTES) {
             await res.body?.cancel?.().catch(() => {});
             return fail(link, 'too_large');
         }
         const filename = fileNameOf(res, link.url);
-        const got = await readCappedBytes(res, MAX_FILE_BYTES);
+        const got = await readCappedBytes(res, LINK_MAX_BYTES);
         if (got.over) return fail(link, 'too_large');
         const buffer = got.buffer;
         if (isPdf(buffer)) {
