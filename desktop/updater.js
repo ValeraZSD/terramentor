@@ -330,8 +330,8 @@ function finish(result) {
         // show it under Details without repeating the sentence above.
         ...(said ? { said } : {}),
     });
-    // No second start here: the old version's tray ends with 0 after showing why
-    // it could not start, and a retry would only show that box again.
+    // No second start here: a tray older than this updater ends with 0 after
+    // showing why it could not start, and a retry would only show that box again.
     const back = start();
     const ok = await waitHealthy({ version: installed, run: () => back });
     log(ok.ok ? `${installed} is running again` : `${installed} did not come back up (${ok.why})`);

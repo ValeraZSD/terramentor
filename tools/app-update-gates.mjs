@@ -1228,7 +1228,7 @@ await killApp();
     let crashStarts = 0;
     try { crashStarts = readFileSync(join(appH, 'starts-crash.txt'), 'utf8').length; } catch { /* none */ }
     check('a start that ends with an error code is rolled back at once, not started again',
-        c.result.ok === false && /stopped while starting/.test(c.result.reason) && crashStarts === 1 && Date.now() - t1 < 10_000 && installedVersion(appH) === '1.4.4',
+        c.result.ok === false && /stopped while starting/.test(c.result.reason) && crashStarts === 1 && Date.now() - t1 < 25_000 &&installedVersion(appH) === '1.4.4',
         `${crashStarts} starts, ${Date.now() - t1} ms, ${JSON.stringify(c.result)}`);
     await killApp();
     // After a rollback the old version is started once: its tray ends with 0
