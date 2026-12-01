@@ -60,7 +60,7 @@ try {
     console.log('\nHow many parts of a topic are read');
     {
         const fresh = [lesson('a1', 7, 1, 2), question('q1', 7), lesson('a2', 7, 2, 2)];
-        check('a new two-part lesson: 0 of 2', JSON.stringify(lessonParts(fresh, 7, {})) === '{"read":0,"total":2}',
+        check('a new two-part lesson: 0 of 2', JSON.stringify(lessonParts(fresh, 7, {})) === '{"read":0,"total":2,"readParts":[]}',
             JSON.stringify(lessonParts(fresh, 7, {})));
         check('part 1 read in this stream: 1 of 2', lessonParts(fresh, 7, { a1: true })?.read === 1);
         check('both read: 2 of 2', lessonParts(fresh, 7, { a1: true, a2: true })?.read === 2);
@@ -79,6 +79,10 @@ try {
 
         // Reported before it was read: done so the stream moves on, not read.
         check('a reported part is not a part read', lessonParts(fresh, 7, { a1: true }, c => c.key === 'a1')?.read === 0);
+        // Part 1 reported, part 2 read: the part read is part 2, so its segment is the one filled.
+        const skipped = lessonParts(fresh, 7, { a1: true, a2: true }, c => c.key === 'a1');
+        check('part 1 reported and part 2 read: 1 of 2, and the part read is part 2',
+            skipped?.read === 1 && JSON.stringify(skipped?.readParts) === '[2]', JSON.stringify(skipped));
 
         // A review round splits the topic into two chapters; still one lesson.
         const split = [lesson('c1', 4, 1, 3), question('r1', 99), lesson('c2', 4, 2, 3), lesson('c3', 4, 3, 3)];
@@ -95,7 +99,9 @@ try {
 console.log('\nWhat the screen says');
 {
     const group = readFileSync(chapterGroup, 'utf8');
-    check('the header draws one segment per part', /Array\.from\(\{ length: total \}/.test(group) && /<ProgressBar[^>]*value=\{i < read \? 1 : 0\}/.test(group));
+    check('the header draws one segment per part', /Array\.from\(\{ length: total \}/.test(group) && /<ProgressBar[^>]*value=\{readParts\.includes\(i \+ 1\) \? 1 : 0\}/.test(group));
+    check('…each filled for its own part, and the count announced politely when it changes',
+        !/value=\{i < read/.test(group) && /<p aria-live="polite"[^>]*>\s*\{read === 0/.test(group));
     check('…beside the count in words', /t\("Lesson in \{\{count\}\} parts"/.test(group) && /t\("\{\{read\}\} of \{\{count\}\} parts read"/.test(group));
     const view = readFileSync(join(root, 'src', 'components', 'feed', 'FeedView.tsx'), 'utf8');
     check('the stream hands every chapter its parts', /parts=\{lessonParts\(feedCards, group\.head\.nodeId, feedDone, isReported\)\}/.test(view));

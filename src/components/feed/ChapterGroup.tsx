@@ -42,6 +42,8 @@ interface Props {
 export interface LessonParts {
     read: number;
     total: number;
+    /** The part numbers read (1-based, ascending): a segment fills for its own part, not by count. */
+    readParts: number[];
 }
 
 /**
@@ -67,11 +69,12 @@ export function lessonParts(
         for (const p of c.readBefore ?? []) read.add(p.partIndex);
         if (done[c.key] && !reported(c)) read.add(c.partIndex);
     }
-    return total > 1 ? { read: Math.min(total, read.size), total } : null;
+    const readParts = [...read].filter(p => p >= 1 && p <= total).sort((a, b) => a - b);
+    return total > 1 ? { read: readParts.length, total, readParts } : null;
 }
 
 /** One segment per part, read ones filled, and the count in words. */
-function PartsProgress({ read, total }: LessonParts) {
+function PartsProgress({ read, total, readParts }: LessonParts) {
     const { t } = useTranslation();
     return (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -79,10 +82,11 @@ function PartsProgress({ read, total }: LessonParts) {
                 the app's one bar; the words beside it are what is read out. */}
             <div className="flex gap-1" aria-hidden="true">
                 {Array.from({ length: total }, (_, i) => (
-                    <ProgressBar key={i} decorative size="sm" value={i < read ? 1 : 0} max={1} className="w-6" />
+                    <ProgressBar key={i} decorative size="sm" value={readParts.includes(i + 1) ? 1 : 0} max={1} className="w-6" />
                 ))}
             </div>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
+            {/* Polite: a part finished in the stream changes the count, and it is said. */}
+            <p aria-live="polite" className="text-sm text-slate-600 dark:text-slate-300">
                 {read === 0
                     ? t("Lesson in {{count}} parts", { count: total })
                     : t("{{read}} of {{count}} parts read", { read, count: total })}
