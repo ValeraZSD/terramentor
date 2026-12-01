@@ -10,7 +10,7 @@ import {
     vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
-import { generateMaterial } from './studyMaterial.js';
+import { generateMaterial, writeLessonCards } from './studyMaterial.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
@@ -18,7 +18,7 @@ import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText, SPEC_FENCES } from './lessonSources.js';
-import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonPartsWritten, LESSON_CARDS_MAX } from './lessonCards.js';
+import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonPartsWritten } from './lessonCards.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot } from './itemReports.js';
@@ -1053,8 +1053,8 @@ export function pendingMaterial(nodeId) {
  * bank, because they are served in the topic's own stream before its
  * checkpoint. Once per topic, whatever cards it already holds (an older
  * outline-only set, an import: the course-wide dedupe keeps them apart). A
- * failure waits and is asked again (`lessonCardsFailed`), never recorded for
- * good; the `skippedCards` an older version wrote is not read.
+ * failure waits and is asked again (`lessonCardsFailed`), and only a run of
+ * them stops it; the `skippedCards` an older version wrote is not read.
  */
 export function pendingLessonCards(nodeId) {
     if (!getFeedSettings().prepareCards) return null;
@@ -1266,14 +1266,15 @@ async function generateOne(f, missing, signal) {
 
     if (missing.type === 'material' && missing.kind === 'flashcards') {
         // The lesson's cards: written once, and a failure is asked again
-        // after a wait (`lessonCardsFailed`), never given up on for good.
-        // A lesson the course already holds every card of is written too.
+        // after a wait (`lessonCardsFailed`), until a run of failures says
+        // the lesson cannot be carded. A lesson the course already holds
+        // every card of is written too.
         const record = (next) => {
             const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
             if (row) db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(next(safeParse(row.meta) || {})), missing.plan.id);
         };
         try {
-            const { count } = await generateMaterial(f.nodeId, 'flashcards', { cardCount: LESSON_CARDS_MAX, signal });
+            const { count } = await writeLessonCards(f.nodeId, { signal });
             record(meta => lessonCardsWritten(meta, count));
             console.log(`[FeedGen] Wrote ${count} cards from the lesson of "${f.title}"`);
         } catch (err) {

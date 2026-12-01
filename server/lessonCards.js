@@ -10,16 +10,28 @@
  */
 import db, { NOT_REPORTED } from './database.js';
 import { teachingText, SPEC_FENCES } from './lessonSources.js';
-import { normalizeChoice } from './agentic.js';
 
 const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
-/** At most this many cards come from one topic's lesson, however many words it glossed. */
+// Statements prepared on first use and kept: `lessonPartsWritten` runs for
+// every candidate topic of every burst.
+const prepared = new Map();
+const stmt = (sql) => {
+    let s = prepared.get(sql);
+    if (!s) prepared.set(sql, s = db.prepare(sql));
+    return s;
+};
+
+/** Written ahead by the feed, at most this many cards come from one topic's lesson, however many words it glossed. */
 export const LESSON_CARDS_MAX = 12;
 /** How much lesson text the card writer reads, split evenly over the parts. */
 export const LESSON_CARD_SOURCE_CHARS = 12000;
-/** At most this many of the course's existing terms are listed for the writer to skip. */
+/** At most this many of the course's existing cards are listed for the writer to skip. */
 const KNOWN_TERMS_MAX = 150;
+/** A listed card that names no term is shown by its question, cut to this length. */
+const KNOWN_FRONT_CHARS = 120;
+/** After this many failed writes in a row (the waits between them add up to about a day and a half) a topic's lesson cards stop being asked for. */
+export const LESSON_CARD_TRIES = 8;
 /**
  * A topic finished, or given cards, this many days ago or less is RECENT: its
  * unseen cards may start on Today though the topic left the focus window.
@@ -37,9 +49,9 @@ const RETRY_MAX_MS = 24 * 60 * 60 * 1000;
  * (`teachingText`). Empty when nothing is written.
  */
 export function lessonCardSource(nodeId) {
-    const plan = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
+    const plan = stmt(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
     const titles = safeParse(plan?.content)?.parts || [];
-    const rows = db.prepare(`
+    const rows = stmt(`
         SELECT seq, content FROM feed_items
         WHERE node_id = ? AND kind = 'lesson' AND ${NOT_REPORTED()}
         ORDER BY seq
@@ -62,30 +74,42 @@ export function lessonCardSource(nodeId) {
 export function lessonPartsWritten(nodeId, planContent) {
     const parts = safeParse(planContent)?.parts;
     if (!Array.isArray(parts) || !parts.length) return false;
-    const have = new Set(db.prepare(`SELECT seq FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).all(nodeId).map(r => r.seq));
+    const have = new Set(stmt(`SELECT seq FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).all(nodeId).map(r => r.seq));
     return parts.every((_, i) => have.has(i * 2 + 1));
 }
 
-/** What two cards are compared by: a front or a term, case, spacing, quotes and end punctuation aside. */
+/**
+ * What two cards are compared by: a front or a term, with case, spacing,
+ * surrounding quotes and end punctuation aside. Nothing inside the text is
+ * dropped: "B-cell" and "cell" are two cards, "a.u.b." is not "u.b.".
+ */
 export function cardKey(s) {
-    return normalizeChoice(String(s ?? '').normalize('NFC').replace(/^["'“”„«»‘’`]+|["'“”„«»‘’`]+$/g, ''));
+    return String(s ?? '')
+        .normalize('NFC')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^["'“”„«»‘’`]+/, '')
+        .replace(/["'“”„«»‘’`\s.!?;:,…]+$/, '')
+        .trim();
 }
 
 /**
- * Everything the course already teaches as a card, as `cardKey`s: the front
- * and the term of every live card in the topic's course, and those of every
- * lesson card the learner removed (a word taken out of a lesson's list is not
- * written back by the next lesson). A card the app withdrew, as when a
- * learner's report has it rewritten, does not block its replacement.
+ * The cards that count as "the course already teaches this": every live card
+ * in the topic's course, and every lesson card the learner removed (a word
+ * taken out of a lesson's list is not written back by the next lesson). A card
+ * the app withdrew, as when a learner's report has it rewritten, does not
+ * block its replacement. `?` = the topic.
  */
+const COURSE_CARDS = `
+    FROM flashcards f JOIN live_nodes n ON n.id = f.node_id
+    WHERE n.project_id = (SELECT project_id FROM live_nodes WHERE id = ?)
+      AND (f.deleted_at IS NULL OR (f.origin = 'lesson' AND f.deleted_by IS NULL))`;
+
+/** Everything the course already teaches as a card (`COURSE_CARDS`), as the `cardKey`s of each one's front and term. */
 export function courseCardKeys(nodeId) {
-    const rows = db.prepare(`
-        SELECT f.front, f.term FROM flashcards f JOIN live_nodes n ON n.id = f.node_id
-        WHERE n.project_id = (SELECT project_id FROM live_nodes WHERE id = ?)
-          AND (f.deleted_at IS NULL OR (f.origin = 'lesson' AND f.deleted_by IS NULL))
-    `).all(nodeId);
     const keys = new Set();
-    for (const r of rows) {
+    for (const r of stmt(`SELECT f.front, f.term ${COURSE_CARDS}`).all(nodeId)) {
         for (const v of [r.front, r.term]) {
             const k = cardKey(v);
             if (k) keys.add(k);
@@ -94,24 +118,39 @@ export function courseCardKeys(nodeId) {
     return keys;
 }
 
-/** The terms the course's lesson cards already teach, newest first, for the writer to skip. */
+/**
+ * What the writer is told the course already has (`COURSE_CARDS`), for it to
+ * skip: each card's term, or its question when it names none (an older card,
+ * one written from the outline). The topic's own come first, then the
+ * newest, so the cards nearest this lesson are the ones never cut.
+ */
 export function knownTerms(nodeId) {
-    return db.prepare(`
-        SELECT f.term FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-        WHERE n.project_id = (SELECT project_id FROM live_nodes WHERE id = ?) AND f.term IS NOT NULL AND f.node_id <> ?
-        ORDER BY f.id DESC LIMIT ?
-    `).all(nodeId, nodeId, KNOWN_TERMS_MAX).map(r => r.term);
+    const rows = stmt(`
+        SELECT COALESCE(NULLIF(TRIM(f.term), ''), f.front) AS k ${COURSE_CARDS}
+        ORDER BY (f.node_id = ?) DESC, f.id DESC LIMIT ?
+    `).all(nodeId, nodeId, KNOWN_TERMS_MAX * 2);
+    const seen = new Set();
+    const out = [];
+    for (const { k } of rows) {
+        const text = String(k ?? '').replace(/\s+/g, ' ').trim().slice(0, KNOWN_FRONT_CHARS);
+        const key = cardKey(text);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push(text);
+        if (out.length >= KNOWN_TERMS_MAX) break;
+    }
+    return out;
 }
 
-/** How many more cards this topic's lesson may make. */
+/** How many more cards the feed may write ahead from this topic's lesson. */
 export function lessonCardRoom(nodeId) {
-    const have = db.prepare(`SELECT COUNT(*) AS n FROM live_flashcards flashcards WHERE node_id = ? AND origin = 'lesson'`).get(nodeId).n;
+    const have = stmt(`SELECT COUNT(*) AS n FROM live_flashcards flashcards WHERE node_id = ? AND origin = 'lesson'`).get(nodeId).n;
     return Math.max(0, LESSON_CARDS_MAX - have);
 }
 
 /** The cards a topic's lesson made, as its end lists them. */
 export function lessonCardsOf(nodeId) {
-    return db.prepare(`
+    return stmt(`
         SELECT id, term, front, back FROM live_flashcards flashcards
         WHERE node_id = ? AND origin = 'lesson' ORDER BY id
     `).all(nodeId);
@@ -119,8 +158,12 @@ export function lessonCardsOf(nodeId) {
 
 // ---------------------------------------------------------------------------
 // The plan's record (`meta.lessonCards`): `{ done: true, made, at }` once
-// written; `{ tries, retryAt }` after a failure. Never a skip for good: the
-// writer is asked again after a wait that doubles from 15 minutes to a day.
+// written; `{ tries, retryAt }` after a failure. One failure is never a skip:
+// the writer is asked again after a wait that doubles from 15 minutes to a
+// day. A lesson it fails on LESSON_CARD_TRIES times running (a model that
+// cannot read it, a check that disputes every card) is recorded done with
+// `gaveUp`, so it is not asked about every day for ever; the topic's card
+// panel and the bulk dialog still write its cards on request.
 // ---------------------------------------------------------------------------
 
 /** Are this topic's lesson cards still to be written, now? */
@@ -138,6 +181,9 @@ export function lessonCardsWritten(meta, made, now = Date.now()) {
 
 export function lessonCardsFailed(meta, now = Date.now()) {
     const tries = (Number(meta?.lessonCards?.tries) || 0) + 1;
+    if (tries >= LESSON_CARD_TRIES) {
+        return { ...meta, lessonCards: { done: true, made: 0, gaveUp: true, tries, at: new Date(now).toISOString() } };
+    }
     const wait = Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (tries - 1));
     return { ...meta, lessonCards: { tries, retryAt: new Date(now + wait).toISOString() } };
 }

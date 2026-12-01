@@ -12,16 +12,20 @@
 //     they teach, the lesson's sentence as context, provenance, and in a
 //     course that teaches a language, the lines a voice reads;
 //   * every card goes through the cold card check, one card alone included;
-//   * CAPPED per topic, and DEDUPED across the course: a word a card already
-//     teaches anywhere in the course, or one the learner removed from a
-//     lesson's list, is not written again;
+//   * CAPPED per topic when the feed writes them ahead (a count asked for by
+//     hand, or a report's one replacement, is not clipped), and DEDUPED across
+//     the course: a word a card already teaches anywhere in the course, or one
+//     the learner removed from a lesson's list, is not written again, the
+//     writer is told them (older cards by their question), and two writes at
+//     once leave one card per word;
 //   * TIMING: a topic's lesson cards are due once its lesson parts are
 //     written, before its question bank, whatever cards the topic already
-//     holds; a failure is retried after a wait, never recorded for good;
+//     holds; a failure is retried after a wait, and only a run of eight stops it;
 //   * unseen cards of a RECENTLY finished topic start on Today and on the
 //     course's page, within the course's new-card limit, while a long-finished
 //     topic's old cards stay where they were;
-//   * a finished topic's shown progress does not fall when its cards arrive;
+//   * the course's progress does not fall when a topic's lesson cards arrive,
+//     the topic finished or still open;
 //   * the lesson's end lists the cards it made, and Remove takes one out.
 //
 // `--root <checkout>` runs the same assertions against another tree's server
@@ -63,6 +67,11 @@ const REPLIES = {
     'In de stad': [card('de bel', 'the bell'), card('de straat', 'the street')],
     'Veel woorden': Array.from({ length: 20 }, (_, i) => card(`woord${i + 1}`, `word ${i + 1}`)),
     'Eén woord': [card('de kat', 'the cat')],
+    'Veel woorden, met de hand': Array.from({ length: 20 }, (_, i) => card(`hand${i + 1}`, `hand word ${i + 1}`)),
+    'Tweemaal': [card('de trein', 'the train'), card('het station', 'the station')],
+    // "B-cell" is not "cell", however a key is normalised.
+    Immunity: [card('B-cell', 'a white blood cell that makes antibodies')],
+    Leaves: [card('xylem', 'tubes that carry water up the plant')],
     Photosynthesis: [
         card('chlorophyll', 'the green pigment that absorbs light', 'Chlorophyll absorbs red and blue light.'),
         card('stomata', 'pores on a leaf that let gases in and out', 'Stomata open during the day.'),
@@ -115,6 +124,12 @@ const { composeFeed } = await import(S('feed.js'));
 const { setNewPerDay } = await import(S('decks.js'));
 const { projectProgress } = await import(S('progress.js'));
 const { softDelete } = await import(S('softDelete.js'));
+// Absent from a tree before this change: the look-ahead's own write then falls
+// back to what that tree's look-ahead asked for.
+const studyMaterial = await import(S('studyMaterial.js'));
+const ahead = studyMaterial.writeLessonCards
+    ?? ((nodeId) => generateMaterial(nodeId, 'flashcards', { cardCount: 12 }));
+const lessonCardsMod = await import(S('lessonCards.js')).catch(() => ({}));
 
 let pass = 0, fail = 0;
 const ok = (name, got, want) => {
@@ -205,15 +220,59 @@ const stad = topic(dutch, 'In de stad');
 plan(stad, { parts: 1, lessons: ['In town: de straat (the street), de bel (the bell).'] });
 await generateMaterial(stad, 'flashcards', { cardCount: 8 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
 ok('a word the learner removed from a lesson\'s list is not written back', cardsOf(stad).map(c => c.back), ['the street']);
+const stadAsk = writerAsks.find(a => /Current Topic: In de stad/.test(a)) || '';
+ok('…and the writer is told it, so it does not spend a card on it', /ALREADY CARDS[^\n]*de bel/.test(stadAsk), true);
 
 const veel = topic(dutch, 'Veel woorden');
 plan(veel, { parts: 1, lessons: ['Twenty words, each glossed.'] });
-// A caller asking for more (the bulk dialog's count) still gets the topic's cap,
-// and asking again adds nothing past it.
-await generateMaterial(veel, 'flashcards', { cardCount: 50 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
-ok('one topic\'s lesson makes at most 12 cards, however many are asked for', cardsOf(veel).length, 12);
-await generateMaterial(veel, 'flashcards', { cardCount: 50 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+// Written ahead by the feed, a topic's lesson makes at most its cap, and
+// writing it again adds nothing past it.
+await ahead(veel).catch(e => console.log(`  (the look-ahead's write threw: ${e.message})`));
+ok('written ahead, one topic\'s lesson makes at most 12 cards', cardsOf(veel).length, 12);
+await ahead(veel).catch(e => console.log(`  (the look-ahead's write threw: ${e.message})`));
 ok('…and writing it again adds none past the cap', cardsOf(veel).length, 12);
+// A count the learner asked for (the bulk dialog's) is theirs, not the cap's.
+const hand = topic(dutch, 'Veel woorden, met de hand');
+plan(hand, { parts: 1, lessons: ['Twenty more words, each glossed.'] });
+await generateMaterial(hand, 'flashcards', { cardCount: 15 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+ok('a count asked for by hand is not clipped to the look-ahead\'s cap', cardsOf(hand).length, 15);
+
+// A learner's report has one card rewritten: the app withdraws it, and its
+// replacement is written though the topic's lesson cards are at their cap.
+const legacyId = db.prepare(`INSERT INTO flashcards (node_id, front, back) VALUES (?, 'An older outline card', 'x')`).run(veel).lastInsertRowid;
+softDelete('flashcards', legacyId, { by: 'app' });
+const asksBefore = writerAsks.length;
+const rewrite = await generateMaterial(veel, 'flashcards', { cardCount: 1, priorFault: 'The answer was wrong.' })
+    .catch(e => ({ count: `threw: ${e.message}` }));
+ok('a reported card is replaced though the topic\'s lesson cards are at their cap', rewrite.count, 1);
+const rewriteAsk = writerAsks.slice(asksBefore).join('\n');
+ok('…and its writer is told the topic\'s own cards, so it writes a new one', /ALREADY CARDS[^\n]*woord1\b/.test(rewriteAsk), true);
+
+// An older card on the topic itself, written from the outline before lessons
+// made cards: it has no term, only its question, and the writer is shown it.
+const leaves = topic(bio, 'Leaves');
+db.prepare(`INSERT INTO flashcards (node_id, front, back) VALUES (?, 'What does phloem carry?', 'sugars')`).run(leaves);
+plan(leaves, { parts: 1, lessons: ['Xylem carries water up; phloem carries sugars down.'] });
+await generateMaterial(leaves, 'flashcards', { cardCount: 8 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+const leavesAsk = writerAsks.find(a => /Current Topic: Leaves/.test(a)) || '';
+ok('the writer is shown the topic\'s older cards, which name no term', /ALREADY CARDS[^\n]*What does phloem carry\?/.test(leavesAsk), true);
+const askedFor = Number((leavesAsk.match(/at most (\d+) cards/) || [])[1]);
+ok('…and, the course holding cards already, it is asked for more than it may keep', askedFor > 8, true);
+ok('…while the topic keeps no more than were asked for', cardsOf(leaves).filter(c => c.origin === 'lesson').length <= 8, true);
+
+// Two writes of one topic at once (the look-ahead and a bulk run) leave one
+// card per word: the course's cards are read again as they are saved.
+const twice = topic(dutch, 'Tweemaal');
+plan(twice, { parts: 1, lessons: ['De trein (the train) stopt bij het station (the station).'] });
+await Promise.all([ahead(twice), ahead(twice)].map(p => p.catch(e => console.log(`  (a write threw: ${e.message})`))));
+ok('two writes at once leave one card per word', cardsOf(twice).map(c => c.back).sort(), ['the station', 'the train']);
+
+// A key is the word itself: "B-cell" is a different card from "cell".
+const imm = topic(bio, 'Immunity');
+db.prepare(`INSERT INTO flashcards (node_id, front, back${cols.has('term') ? ', term' : ''}) VALUES (?, 'What is a cell?', 'the unit of life'${cols.has('term') ? `, 'cell'` : ''})`).run(photo);
+plan(imm, { parts: 1, lessons: ['A B-cell (a white blood cell) makes antibodies.'] });
+await generateMaterial(imm, 'flashcards', { cardCount: 8 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+ok('a word is not taken for a shorter one inside it ("B-cell" is not "cell")', cardsOf(imm).map(c => c.term), ['B-cell']);
 
 const een = topic(dutch, 'Eén woord');
 plan(een, { parts: 1, lessons: ['Only de kat (the cat).'] });
@@ -247,6 +306,17 @@ setMeta(held, { lessonCards: { tries: 1, retryAt: iso(1) } });
 ok('…and are asked for again once it has passed', decide(held), 'flashcards');
 setMeta(held, { lessonCards: { done: true, made: 3 } });
 ok('once written they are not written again', decide(held) === 'flashcards', false);
+// A lesson the writer fails on every time is not asked about every day for
+// ever: after a run of failures spread over days, it stops.
+const failTimes = (n) => {
+    let m = {};
+    for (let i = 0; i < n; i++) m = lessonCardsMod.lessonCardsFailed ? lessonCardsMod.lessonCardsFailed(m, 0) : m;
+    return { ...m, lessonCards: m.lessonCards && !m.lessonCards.done ? { ...m.lessonCards, retryAt: iso(1) } : m.lessonCards };
+};
+setMeta(held, failTimes(7));
+ok('after seven failures it is still asked again', decide(held), 'flashcards');
+setMeta(held, failTimes(8));
+ok('…after eight it stops asking', decide(held) === 'flashcards', false);
 setSetting('feed_prepare_cards', 'false');
 setMeta(held, {});
 ok('with the cards switch off none are written ahead', decide(held) === 'flashcards', false);
@@ -294,6 +364,18 @@ const before = projectProgress(prog).fraction;
 for (let i = 0; i < 6; i++) addCard(doneTopic, `p${i}`, 0);
 const after = projectProgress(prog).fraction;
 ok('the course\'s progress does not drop when a finished topic gains cards', after >= before, true);
+// An OPEN topic, its lesson written, its bank not yet: twelve unseen cards from
+// that lesson must not make it weigh twelve topics and pull the course down.
+const prog2 = project('Progress, open topic');
+for (let i = 0; i < 3; i++) topic(prog2, `Closed ${i}`, { status: 'completed', completedAt: iso(3) });
+const beingTaught = topic(prog2, 'Being taught');
+plan(beingTaught, { parts: 1, lessons: ['The lesson, written.'] });
+const before2 = projectProgress(prog2).fraction;
+for (let i = 0; i < 12; i++) {
+    db.prepare(`INSERT INTO flashcards (node_id, front, back${cols.has('origin') ? ', origin' : ''}) VALUES (?, ?, 'x'${cols.has('origin') ? `, 'lesson'` : ''})`).run(beingTaught, `o${i}`);
+}
+const after2 = projectProgress(prog2).fraction;
+ok('the course\'s progress does not drop when an open topic\'s lesson gives it cards', { before: before2, after: after2 }, { before: before2, after: before2 });
 
 // ---------------------------------------------------------------------------
 console.log('\n--- the lesson\'s end lists its cards, and Remove takes one out ---');

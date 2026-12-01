@@ -26,7 +26,7 @@ import { KeyedError } from './clientError.js';
 import { rejected as turnedDown } from './failureFacts.js';
 import { getLanguage } from './language.js';
 import { normalizeSpeechMarks, speechMarksColumn, scriptsOf } from './speechMarks.js';
-import { lessonCardSource, lessonCardRoom, courseCardKeys, cardKey, knownTerms } from './lessonCards.js';
+import { lessonCardSource, lessonCardRoom, courseCardKeys, cardKey, knownTerms, LESSON_CARDS_MAX } from './lessonCards.js';
 
 const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
@@ -90,9 +90,18 @@ export function buildFlashcardPrompt(nodeId, count) {
     return AI_PROMPTS.flashcard_generator(buildNodeContext(nodeId), count, taughtLanguage(nodeId));
 }
 
-/** The card writer's prompt over the topic's written lesson (`lessonCardSource`). */
-export function buildLessonCardPrompt(nodeId, max, lesson) {
-    return AI_PROMPTS.lesson_card_writer(buildNodeContext(nodeId), lesson, max, taughtLanguage(nodeId), knownTerms(nodeId));
+/**
+ * The card writer's prompt over the topic's written lesson (`lessonCardSource`),
+ * for `keep` cards. It is asked for more when the course already has cards
+ * (up to twice as many): a writer told "at most 12" spends some of them on
+ * words the course has, those are dropped, and the lesson's next words would
+ * never be written. What is kept is still the first `keep` new ones, in the
+ * writer's order, most useful first.
+ */
+export function buildLessonCardPrompt(nodeId, keep, lesson) {
+    const known = knownTerms(nodeId);
+    const ask = Math.min(keep * 2, keep + known.length);
+    return AI_PROMPTS.lesson_card_writer(buildNodeContext(nodeId), lesson, ask, taughtLanguage(nodeId), known);
 }
 
 /**
@@ -366,9 +375,11 @@ function writeVetVerdicts(nodeId, quizId, own, verdicts) {
  * `fromLesson`: written from the topic's lesson (`origin = 'lesson'`, its
  * `term` and the lesson's sentence kept), at most `max` of them; a reply whose
  * every card the course already has is a lesson with nothing new to teach,
- * not a failure.
+ * not a failure. `capped`: written ahead by the feed, so the topic's room
+ * (`lessonCardRoom`) holds too, read again as the cards are saved.
+ * `replacing`: one card a learner reported is being rewritten.
  */
-export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesson = false, max = Infinity } = {}) {
+export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesson = false, max = Infinity, capped = false, replacing = false } = {}) {
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
     if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
 
@@ -424,18 +435,31 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesso
         }
         return speechMarksColumn(marks);
     };
+    // The course's cards are read AGAIN as these are saved: the check above
+    // awaited a model, and another write of this course (the look-ahead, a
+    // bulk run, a report's rewrite) may have saved the same word meanwhile,
+    // or filled the topic's room. The transaction is synchronous, so nothing
+    // lands between this read and the inserts.
     const insertedIds = [];
+    let crowded = 0;
     db.transaction(() => {
+        const now = courseCardKeys(nodeId);
+        const room = capped ? lessonCardRoom(nodeId) : Infinity;
         for (const card of cards) {
+            const keys = [cardKey(card.front), cardKey(card.term)].filter(Boolean);
+            if (insertedIds.length >= room || keys.some(k => now.has(k))) { crowded++; continue; }
+            keys.forEach(k => now.add(k));
             insertedIds.push(insertStmt.run(
                 nodeId, card.front, card.back, card.extra || null, provenance, marksOf(card),
                 fromLesson ? 'lesson' : null, card.term || null,
             ).lastInsertRowid);
         }
     })();
-    const skipped = drafts.length - usable.length;
+    const skipped = drafts.length - insertedIds.length - rejected;
 
-    const nothingNew = fromLesson && !usable.length && duplicates > 0;
+    // A report's replacement that came back as words the course has is not a
+    // replacement: it fails, as any rewrite that wrote nothing does.
+    const nothingNew = fromLesson && !replacing && !insertedIds.length && !rejected && duplicates + crowded > 0;
     if (insertedIds.length === 0 && drafts.length > 0 && !nothingNew) {
         throw turnedDown(new Error(rejected
             ? `A second check disputed ${rejected} of the cards and the rest were empty or already in this course, so none were saved.`
@@ -471,7 +495,7 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesso
  * @param {'mastery_check'|'flashcards'} kind
  * @returns {Promise<{kind: string, count: number}>} what was written
  */
-export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null } = {}) {
+export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null, capped = false } = {}) {
     const withFault = (user) => priorFault
         ? `${user}\n\nA PREVIOUS VERSION WAS REPORTED BY THE LEARNER. Write a DIFFERENT one — not a reworded version of the same one — and do not repeat this fault:\n${priorFault}`
         : user;
@@ -483,19 +507,30 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
     }
     if (kind === 'flashcards') {
         // A topic whose lesson is written gets cards FROM it: what the learner
-        // read comes back, capped per topic. The outline-only writer stays for
-        // a topic with no lesson text (an imported course's, a reported one).
+        // read comes back. Written ahead by the feed (`capped`) they stop at
+        // the topic's cap; a count the learner asked for (the bulk dialog, a
+        // report's one replacement) is theirs. The outline-only writer stays
+        // for a topic with no lesson text (an imported course's, a reported one).
         const lesson = lessonCardSource(nodeId);
         if (lesson) {
-            const max = Math.min(cardCount, lessonCardRoom(nodeId));
+            const max = capped ? Math.min(cardCount, lessonCardRoom(nodeId)) : cardCount;
             if (max <= 0) return { kind, count: 0 };
             const { system, user } = buildLessonCardPrompt(nodeId, max, lesson);
             const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions' });
-            return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, fromLesson: true, max })).count };
+            return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, fromLesson: true, max, capped, replacing: !!priorFault })).count };
         }
         const { system, user } = buildFlashcardPrompt(nodeId, cardCount);
         const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions' });
         return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal })).count };
     }
     throw new Error(`Unknown material kind: ${kind}`);
+}
+
+/**
+ * A topic's lesson cards as the feed writes them ahead, once its lesson is
+ * written (feedGen `pendingLessonCards`): from the lesson, up to the topic's
+ * cap (`LESSON_CARDS_MAX`).
+ */
+export function writeLessonCards(nodeId, { signal } = {}) {
+    return generateMaterial(nodeId, 'flashcards', { cardCount: LESSON_CARDS_MAX, capped: true, signal });
 }

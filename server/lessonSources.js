@@ -598,12 +598,6 @@ export function resolveLessonCitations(markdown, sources = []) {
     return resolveCitations(markdown, sources);
 }
 
-/**
- * A stored lesson without its sources line: what the QUESTION writer and the
- * next part's writer are shown. A question about which document said what
- * tests the filing, not the subject (feedQuality.js `citationFaults`), and a
- * later part shown a finished source list would write one of its own.
- */
 // Fence languages that are a SPEC for the renderer rather than taught content.
 // Only these are stripped when a model reads a written part (the next part's
 // writer, the card writer); a code block in a real language IS the material
@@ -611,6 +605,12 @@ export function resolveLessonCitations(markdown, sources = []) {
 // keep building on and simply declares its own.
 export const SPEC_FENCES = /^```(mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?^```/gm;
 
+/**
+ * A stored lesson without its sources line: what the QUESTION writer and the
+ * next part's writer are shown. A question about which document said what
+ * tests the filing, not the subject (feedQuality.js `citationFaults`), and a
+ * later part shown a finished source list would write one of its own.
+ */
 export function teachingText(markdown) {
     return String(markdown ?? '').replace(SOURCES_TAIL, '');
 }
