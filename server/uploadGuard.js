@@ -2,9 +2,10 @@ import { apiError, keyed } from './clientError.js';
 /**
  * The aggregate cap on a multipart upload, checked before multer reads a byte.
  *
- * Multipart bodies are buffered in memory and multer's caps are PER FILE —
- * `files: 100` × a 25 MB file cap is 2.5 GB of buffers if they all land at
- * once. `Content-Length` is what bounds the whole body, so a request is judged
+ * multer's caps are PER FILE: `files: 100` × a 25 MB file cap is 2.5 GB of
+ * memory if they all land at once (the routes that buffer in memory), or of
+ * the learner's disk (the course and library uploads, which write there).
+ * `Content-Length` is what bounds the whole body, so a request is judged
  * on it: over the cap is refused with 413, and a body that carries no usable
  * length at all (a chunked upload) is refused with 411 rather than let through
  * on the per-file caps alone, because that is the one shape the aggregate

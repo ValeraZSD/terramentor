@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto';
 import db from './database.js';
 import { chunkText } from './ai.js';
 import { indexDocument } from './embeddings.js';
-import { extractText } from './extract.js';
+import { extractText, isTruncated, MAX_FILE_BYTES } from './extract.js';
 import { queueRecovery } from './pdfRecovery.js';
 import { buildSourceMap, withoutPageMarks } from './sourceMap.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
@@ -84,6 +84,20 @@ export function sweepStaged(now = Date.now()) {
  */
 export const textChars = (text) => withoutPageMarks(text).replace(/\s+/g, '').length;
 
+/** Whether a file of this size keeps its original, or only its text. */
+export const keepsOriginal = (bytes) => bytes <= MAX_FILE_BYTES;
+
+/**
+ * Why a file kept as text only cannot be kept at all: it has no text. A small
+ * scan is still kept (its original can be re-read later); a large one would
+ * leave an empty row and nothing to re-read. Null when it has text.
+ */
+export function textOnlyRefusal(text) {
+    if (textChars(text)) return null;
+    return keyed('No text found in it. A file over {{mb}} MB keeps only its text, so there is nothing to keep.',
+        { mb: Math.round(MAX_FILE_BYTES / 1024 / 1024) });
+}
+
 /** The language one file's text is written in: its middle sample, read with
  *  the interface language as the hint for text only that can settle
  *  (Cyrillic shared by Russian and Ukrainian, Han without kana). */
@@ -125,6 +139,11 @@ export function stagedSummary(row, { hint = null } = {}) {
         // OCR or a vision model later), but there is nothing in it yet for the
         // outline to follow, and the dialog says so.
         noText: chars === 0,
+        // Read for its text only: too big to keep the original (stageFile).
+        textOnly: !row.file_hash && !row.origin && (row.file_size ?? 0) > MAX_FILE_BYTES,
+        // Its text ran past what is read (extract.js MAX_TEXT_CHARS): the rest
+        // is not used, and for a text-only file it is not kept anywhere.
+        truncated: isTruncated(row.content),
         suggestedTitle: map.title || row.title,
         titleFrom: map.titleFrom,
         structure: { method: map.method, sections: map.sections.length, top: top.slice(0, 12), topCount: top.length },
@@ -176,7 +195,8 @@ function parseMap(json) {
 /**
  * Read one dropped file and hold it. A file that cannot be read comes back as
  * a failure the dialog shows (`reason: 'no_text'` for a scan with no text
- * layer) and nothing is kept.
+ * layer) and nothing is kept. Over `MAX_FILE_BYTES` only its text is held, not
+ * its original (`textOnly` in the summary).
  */
 export async function stageFile(buffer, originalname, now = Date.now(), { hint = null } = {}) {
     sweepStaged(now);
@@ -195,8 +215,11 @@ export async function stageFile(buffer, originalname, now = Date.now(), { hint =
     // A photo is accepted by the vault (kept as its original, shown as a
     // picture), but there is nothing in it a course outline can be built from.
     if (!text) return { ok: false, title, ...keyed('No text to build a course from: a picture has no words to read.'), reason: 'no_text' };
+    const keep = keepsOriginal(buffer.length);
+    const refusal = keep ? null : textOnlyRefusal(text);
+    if (refusal) return { ok: false, title, ...refusal, reason: 'no_text' };
     const map = buildSourceMap({ text, kind, meta, filename: originalname });
-    const { hash, size } = vaultStorage.put(buffer);
+    const { hash, size } = keep ? vaultStorage.put(buffer) : { hash: null, size: buffer.length };
     const id = randomUUID();
     db.prepare(`INSERT INTO staged_documents
         (id, title, original_filename, file_type, content, file_hash, file_size, page_count, source_map, created_at)

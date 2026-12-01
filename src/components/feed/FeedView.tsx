@@ -4,7 +4,7 @@ import type { FeedCard, LessonWrite } from '../../types';
 import { courseBlocks, groupCards, groupLead, type ChapterCard, type FeedGroup, type StandaloneCard } from './courseBlocks';
 import CourseBlock from './CourseBlock';
 import FeedHeader from './FeedHeader';
-import ChapterGroup, { ChapterSection } from './ChapterGroup';
+import ChapterGroup, { ChapterSection, lessonParts } from './ChapterGroup';
 import LessonCard from './LessonCard';
 import QuestionCard from './QuestionCard';
 import FlashcardFeedCard from './FlashcardFeedCard';
@@ -29,6 +29,8 @@ import { useStudyClock } from '../../hooks/useStudyClock';
 import { ContentLang } from '../../utils/contentLang';
 import { motionReduced } from '../../utils/accessibility';
 import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
+import { useItemReports } from '../../utils/itemReportStore';
+import { feedRowRef } from '../../utils/itemReports';
 import OwnLine from '../ui/OwnLine';
 
 /**
@@ -84,6 +86,12 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const feedLoading = useStore(s => s.feedLoading);
     const feedExhausted = useStore(s => s.feedExhausted);
     const feedDone = useStore(s => s.feedDone);
+    // A part reported before it was read is done but not read (LessonCard).
+    const reportsByRef = useItemReports(s => s.byRef);
+    const isReported = useCallback((card: FeedCard) => {
+        const ref = card.kind === 'lesson' ? feedRowRef(card.feedItemId) : null;
+        return ref != null && reportsByRef[ref] != null;
+    }, [reportsByRef]);
     // A lesson opening on its questions is where the stream stops until they
     // are answered or skipped: the cards after it ask those same questions
     // again, after the part, and shown under the round they would be asked
@@ -506,6 +514,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             // mode; a chapter still mid-teaching has no checkpoint
             // yet, and advisory is the app default.
             gateMode={group.cards.find(c => c.kind === 'checkpoint')?.gateMode}
+            parts={lessonParts(feedCards, group.head.nodeId, feedDone, isReported)}
         >
             {group.cards.map((card, i) => (
                 <ChapterSection key={card.key} innerRef={setCardRef(card.key)}>

@@ -24,6 +24,7 @@ import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, rangeText } from './courseSize.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
+import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
@@ -824,7 +825,17 @@ async function* openAIChatStream(settings, messages, options = {}) {
     }
 }
 
-async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools } = {}, priorAttempts = 0) {
+/** How long a finished stream is read on for its usage block (below). An
+ *  object so a gate can lengthen it; nothing else writes it. */
+export const USAGE_WAIT = { ms: 1000 };
+
+/** The wires whose usage block is documented to come AFTER the finish chunk
+ *  (OpenRouter's, which carries the cost), so only these are read on for it;
+ *  every other stream ends at its finish. A Set so a gate can add its
+ *  loopback wire; nothing else writes it. */
+export const USAGE_AFTER_FINISH = new Set(['openrouter']);
+
+async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     // `fields` are spread LAST by openAIBody, so passing the tool schemas
@@ -880,9 +891,32 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     const flushToolCalls = function* () {
         if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls() };
     };
+    // On the wires in USAGE_AFTER_FINISH the usage block (tokens, and
+    // OpenRouter's cost) comes on a chunk of its own AFTER the one with the
+    // finish reason. There the stream is read on for it once the answer is
+    // complete, until [DONE], the end of the body or USAGE_WAIT.ms, whichever
+    // is first; elsewhere it ends at the finish. Nothing after the finish is yielded,
+    // and a read that fails in that wait ends it quietly (the answer is
+    // whole), unless the caller aborted: that still throws.
+    let usageSeen = false;
+    let finishedAt = 0;
+    const noteUsage = (json) => {
+        if (!json?.usage || typeof json.usage !== 'object') return;
+        usageSeen = true;
+        onUsage?.(json.usage);
+    };
+    const nextRead = () => {
+        const read = reader.read();
+        if (!finishedAt) return read;
+        let timer;
+        return Promise.race([
+            read.catch((e) => { if (signal?.aborted) throw e; return { done: true }; }),
+            new Promise(r => { timer = setTimeout(() => r({ done: true }), Math.max(0, finishedAt + USAGE_WAIT.ms - performance.now())); }),
+        ]).finally(() => clearTimeout(timer));
+    };
     try {
-        while (true) {
-            const { done, value } = await reader.read();
+        reading: while (true) {
+            const { done, value } = await nextRead();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split('\n');
@@ -891,9 +925,18 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 if (!line.startsWith('data:')) continue;
                 const data = line.slice(5).trim();
                 if (!data) continue;
-                if (data === '[DONE]') { yield* flushToolCalls(); yield endOfStream(); return; }
+                if (data === '[DONE]') break reading;
                 let json;
                 try { json = JSON.parse(data); } catch { continue; }
+                if (finishedAt) {
+                    // An error after the finish ends the wait at once, and is
+                    // not thrown: every token is already on the learner's
+                    // screen, and failing now would mark a whole answer failed.
+                    if (json.error) break reading;
+                    noteUsage(json);
+                    if (usageSeen) break reading;
+                    continue;
+                }
                 if (json.error) {
                     const code = Number(json.error?.code);
                     const httpStatus = Number.isInteger(code) && code >= 100 && code <= 599 ? code : undefined;
@@ -903,6 +946,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                           retryBeforeOutput: !produced && !thinkingChars && !callFragments.size
                               && AI_RETRY_STATUSES.has(httpStatus) && attempts < AI_RETRY_ATTEMPTS });
                 }
+                noteUsage(json);
                 const choice = json.choices?.[0];
                 const delta = choice?.delta || {};
                 const reasoning = delta.reasoning_content ?? delta.reasoning;
@@ -921,12 +965,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 }
                 if (choice?.finish_reason) {
                     finishReason = choice.finish_reason;
-                    yield* flushToolCalls();
-                    yield endOfStream();
-                    return;
+                    if (usageSeen || !USAGE_AFTER_FINISH.has(wireOf(settings))) break reading;
+                    finishedAt = performance.now();
                 }
             }
         }
+        signal?.throwIfAborted();
         yield* flushToolCalls();
         yield endOfStream();
     } finally {
@@ -1513,7 +1557,8 @@ export async function deleteModel(modelName) {
 
 // Synchronous Generation
 
-const OPERATION_TIMEOUTS = {
+/** An object so a gate can shrink it; nothing else writes it. */
+export const OPERATION_TIMEOUTS = {
     summary: 60000,
     structure: 120000,
     resources: 90000,
@@ -1679,13 +1724,13 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
         // the local one, which knows only what Ollama returned.
         if (!content) throw emptyReplyError(settings, localShape || {});
         console.log(`[AI:${settings.provider}] Success, content length: ${content.length}`);
+        const used = usageFacts(usage, wireOf(settings));
         logActivity({
             area: 'ai',
             event: 'ai.request',
             ms: Date.now() - startedAt,
             detail: `${settings.provider} · ${settings.model} · ${operation} · ${content.length} chars`
-                + (Number.isFinite(usage?.prompt_tokens) && Number.isFinite(usage?.completion_tokens)
-                    ? ` · ${usage.prompt_tokens} in · ${usage.completion_tokens} out` : ''),
+                + (used ? ` · ${used}` : ''),
         });
         return content;
     } catch (err) {
@@ -1873,7 +1918,11 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
             reject(stalled);
         }, idleMs);
     });
-    const parts = streamResponseRaw(prompt, systemPrompt, context, { ...options, settings, signal: inner.signal })[Symbol.asyncIterator]();
+    // The provider's usage block, when its stream sends one (tokens, a cost).
+    let usage = null;
+    const parts = streamResponseRaw(prompt, systemPrompt, context, {
+        ...options, settings, signal: inner.signal, onUsage: (u) => { usage = u; },
+    })[Symbol.asyncIterator]();
     let finished = false;
     try {
         for (;;) {
@@ -1919,6 +1968,7 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
         if (!finished) parts.return?.().catch(() => { });
         signal?.removeEventListener('abort', onAbort);
         const why = failure ? failureFacts(failure) : null;
+        const used = usageFacts(usage, wireOf(settings));
         logActivity({
             area: 'ai',
             event: why ? 'ai.stream_failed' : 'ai.stream',
@@ -1926,6 +1976,7 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
             ms: Date.now() - startedAt,
             detail: `${settings.provider} · ${settings.model} · ${produced} chars`
                 + (thinking ? ` · thinking ${thinking.length}` : '')
+                + (used ? ` · ${used}` : '')
                 + (why ? ` · ${why}` : ''),
         });
     }
@@ -1994,7 +2045,7 @@ async function* streamResponseRaw(
     messages = toProviderMessages(messages, settings.provider);
 
     if (settings.provider === 'openai') {
-        yield* openAIChatStream(settings, messages, { temperature, top_p: 0.9, signal, tools: options.tools });
+        yield* openAIChatStream(settings, messages, { temperature, top_p: 0.9, signal, tools: options.tools, onUsage: options.onUsage });
         return;
     }
     // The Ollama provider keeps the text protocol — its OpenAI-compatible

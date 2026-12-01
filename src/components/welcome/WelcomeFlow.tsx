@@ -11,6 +11,7 @@ import Checkbox from '../Checkbox';
 import { Button } from '../ui/Button';
 import { Field, TextArea, TextInput } from '../ui/Field';
 import { LanguageRow, ThemeCards, autoLanguageLabel } from '../settings/AppearanceControls';
+import ExplainStyleChoices, { StyleChoicesBlock } from '../ExplainStyleChoices';
 import ConnectModel from './ConnectModel';
 import PrivacyNote from './PrivacyNote';
 
@@ -42,9 +43,15 @@ const QUESTIONS = [
     { id: 'name', label: k("What should the tutor call you?"), placeholder: k("Your first name"), rows: 0 },
     { id: 'work', label: k("What do you do?"), placeholder: k("e.g. second-year nursing student, working part-time in a pharmacy"), rows: 0 },
     { id: 'know', label: k("What do you already know, and where are you weaker?"), placeholder: k("e.g. comfortable with algebra, rusty on statistics; fluent English, beginner French"), rows: 3 },
-    { id: 'style', label: k("How do you like things explained?"), placeholder: k("e.g. a worked example first, then the rule; short paragraphs"), rows: 2 },
+    { id: 'style', label: k("How do you like things explained?"), placeholder: k("Pick any that fit, or say it in your own words"), rows: 3 },
 ] as const;
 type QuestionId = typeof QUESTIONS[number]['id'];
+
+/** The style box grows with the lines the choices add, so none is hidden
+ *  behind a scroll; one empty row stays free for typing, up to eight. */
+function styleRows(text: string, min: number): number {
+    return Math.min(8, Math.max(min, text.split('\n').length + 1));
+}
 
 function readStep(): number {
     try {
@@ -197,21 +204,46 @@ export default function WelcomeFlow() {
                                 </p>
                             </div>
                             {savedProfile === null ? null : savedProfile ? (
-                                <Field label={t("Your learner profile")}>
-                                    {id => (
-                                        <TextArea
-                                            id={id}
-                                            rows={8}
-                                            maxLength={PROFILE_MAX}
-                                            value={freeProfile}
-                                            onChange={e => setFreeProfile(e.target.value)}
-                                        />
-                                    )}
-                                </Field>
+                                <>
+                                    <Field label={t("Your learner profile")}>
+                                        {id => (
+                                            <TextArea
+                                                id={id}
+                                                rows={8}
+                                                maxLength={PROFILE_MAX}
+                                                value={freeProfile}
+                                                onChange={e => setFreeProfile(e.target.value)}
+                                            />
+                                        )}
+                                    </Field>
+                                    <StyleChoicesBlock
+                                        value={freeProfile}
+                                        onChange={setFreeProfile}
+                                        max={PROFILE_MAX}
+                                    />
+                                </>
                             ) : (
                                 QUESTIONS.map(q => (
                                     <Field key={q.id} label={t(q.label)}>
-                                        {id => q.rows ? (
+                                        {id => q.id === 'style' ? (
+                                            // Ready-made answers above the box: each one
+                                            // pressed lands in it as a line, so what is
+                                            // saved is still the text the learner sees.
+                                            <div className="space-y-3">
+                                                <ExplainStyleChoices
+                                                    label={t(q.label)}
+                                                    value={answers.style}
+                                                    onChange={style => setAnswers(a => ({ ...a, style }))}
+                                                />
+                                                <TextArea
+                                                    id={id}
+                                                    rows={styleRows(answers.style, q.rows)}
+                                                    value={answers.style}
+                                                    onChange={e => setAnswers(a => ({ ...a, style: e.target.value }))}
+                                                    placeholder={t(q.placeholder)}
+                                                />
+                                            </div>
+                                        ) : q.rows ? (
                                             <TextArea
                                                 id={id}
                                                 rows={q.rows}

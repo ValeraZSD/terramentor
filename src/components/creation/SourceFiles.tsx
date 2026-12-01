@@ -29,6 +29,7 @@ import { serverText } from '../../utils/serverText';
 import { READ_REASON, READ_REASON_OTHER } from '../shortCourses/readReasons';
 import type { ShortReadFail } from '../shortCourses/shortCourseTypes';
 import OwnLine from '../ui/OwnLine';
+import { KEEP_ORIGINAL_BYTES, LINK_MAX_BYTES } from '../../utils/uploadLimits';
 
 /** One piece of material: a file or a link, being read, read, or refused. */
 export interface SourceFile {
@@ -47,9 +48,6 @@ export interface SourceFile {
     fail?: ShortReadFail;
 }
 
-/** The per-file cap the server enforces (`MAX_FILE_BYTES`, server/extract.js). */
-export const MAX_FILE_BYTES = 25 * 1024 * 1024;
-
 /** The digits follow the interface language (`fmt`); KB and MB are the symbols. */
 const humanSize = (bytes: number, fmt: (value: number, options?: NumberOptions) => string) =>
     bytes < 1024 * 1024
@@ -63,7 +61,7 @@ export const usableSource = (f: SourceFile) => f.status === 'done' && !!f.doc?.o
  *  file refused here or by the server. Null for a row Create sends, which
  *  includes a file with no text: the course keeps that one in its Vault. */
 export function whyRefused(f: SourceFile, t: TFunction): string | null {
-    if (f.fail) return t(READ_REASON[f.fail.reason] ?? READ_REASON_OTHER, { size: Math.round(MAX_FILE_BYTES / 1024 / 1024) });
+    if (f.fail) return t(READ_REASON[f.fail.reason] ?? READ_REASON_OTHER, { size: Math.round(LINK_MAX_BYTES / 1024 / 1024) });
     if (f.error) return f.error;
     if (f.doc && !f.doc.ok) return serverText(f.doc) ?? t("It could not be read.");
     return null;
@@ -412,6 +410,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     let title: string | undefined;
     let fix: ReactNode = null;
     let note = '';
+    let kept = '';
     const [pasting, setPasting] = useState(false);
     const [transcript, setTranscript] = useState('');
     const pasteRef = useRef<HTMLTextAreaElement>(null);
@@ -472,10 +471,14 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         icon = s.method === 'none' ? <FileText className={quietIcon} aria-hidden="true" /> : <BookOpen className={quietIcon} aria-hidden="true" />;
         // A file with neither (plain text, notes) still says it was READ.
         line = [pages, chapters].filter(Boolean).join(' · ') || t("Read in full");
+        // Used like any other file; only its original is not kept.
+        if (doc.textOnly) kept = t("Only its text is kept: the file is over {{mb}} MB.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) });
+        // Past the read limit the rest of the text is cut (server/extract.js).
+        if (doc.truncated) kept = [kept, t("Only the first part of its text is used: it is longer than one file may be.")].filter(Boolean).join(' ');
     }
 
     // The size shows only beside a failed FILE, where it is the reason (the
-    // 25 MB cap); a link has none.
+    // per-file limit); a link has none.
     const failed = !isLink && !!(file.error || (doc && !doc.ok));
     const leftOut = !!(doc?.ok && doc.noText) || !!note;
     const name = rowName(file);
@@ -492,6 +495,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
                     </div>
                     {line && <p className={cx('text-sm', tone)} title={title}>{line}</p>}
                     {note && <p className="text-sm text-slate-500 dark:text-slate-400">{note}</p>}
+                    {kept && <p className="text-sm text-slate-500 dark:text-slate-400">{kept}</p>}
                     {fix && <div className="mt-2">{fix}</div>}
                 </div>
                 <IconButton size="sm" label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />

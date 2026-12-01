@@ -32,7 +32,7 @@
 
 import db from './database.js';
 import vaultStorage from './vaultStorage.js';
-import { extractText, MAX_FILE_BYTES } from './extract.js';
+import { extractText } from './extract.js';
 import { sniffMediaType } from './ankiMedia.js';
 import { logActivity } from './activityLog.js';
 import { getAISettings, visionAvailability } from './ai.js';
@@ -43,8 +43,9 @@ import { k, keptBody, keyed } from './clientError.js';
 
 /** Files one message (and one upload request) may carry. */
 export const ATTACH_MAX_FILES = 10;
-/** One file: the vault's own per-file cap. */
-export const ATTACH_MAX_BYTES = MAX_FILE_BYTES;
+/** One file. Its own limit, not the library's: an attachment is held in memory
+ *  and a picture goes to the model whole. */
+export const ATTACH_MAX_BYTES = 25 * 1024 * 1024;
 /** One upload request, all files together (checked on Content-Length). */
 export const ATTACH_BODY_CAP = 64 * 1024 * 1024;
 /** How long an attached file waits in the composer before it is forgotten. */

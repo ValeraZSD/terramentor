@@ -2072,11 +2072,16 @@ export interface UploadedDocument {
     id: number;
     title: string;
     file_type?: string;
-    file_hash?: string;
+    /** Null for a text-only file (`text_only`). */
+    file_hash?: string | null;
     file_size?: number;
     page_count?: number | null;
     status: 'ready' | 'failed' | string;
     chunks?: number;
+    /** Over the 100 MB keep limit: read for its text, its original not stored. */
+    text_only?: boolean;
+    /** Its text ran past the characters that are read; the rest is not used. */
+    truncated?: boolean;
     error?: string;
     messageKey?: string;
     params?: Record<string, unknown>;
@@ -2099,6 +2104,10 @@ export type StagedDocument =
         char_count: number;
         /** A scan with no text layer: it goes into the project but cannot shape the outline. */
         noText: boolean;
+        /** Over the 100 MB keep limit: read for its text, its original not stored. */
+        textOnly: boolean;
+        /** Its text ran past the characters that are read; the rest is not used. */
+        truncated: boolean;
         suggestedTitle: string;
         /** `metadata`: the file's own title (offered as the name); `filename`: made from its name. */
         titleFrom: 'metadata' | 'filename';
