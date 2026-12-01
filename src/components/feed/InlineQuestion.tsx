@@ -10,7 +10,7 @@ import SpellingOffer from '../answer/SpellingOffer';
 import { formatOf, answerHint, defaultAnswer, answerIsComplete, answerAsText, correctVerdict } from '../answer/formats';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
-import { gradeAnswer, GradedAnswer } from '../../utils/grading';
+import { gradeAnswer, GradedAnswer, runsHere } from '../../utils/grading';
 import { QuizQuestion } from '../../types';
 import { Check, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -81,7 +81,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     const down = useServerDown();
     const [unreached, setUnreached] = useState(false);
     useEffect(() => { if (!down) setUnreached(false); }, [down]);
-    const blocked = down && format.grading === 'ai';
+    const blocked = down && format.grading === 'ai' && !runsHere(question);
 
     /** A verdict, or null when there is none to give (no answer from the computer). */
     const check = async (answer: string): Promise<GradedAnswer | null> => {

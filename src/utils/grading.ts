@@ -36,16 +36,24 @@ export interface GradedAnswer {
 }
 
 /**
+ * Can this code question be graded by running it here, in the browser? Then a
+ * lost computer does not stop its Check.
+ */
+export function runsHere(question: QuizQuestion): boolean {
+    return question.type === 'code' && !!useStore.getState().codeRunner
+        && !!runnableLanguage(question.language) && testsToGradeBy(question.tests).length > 0;
+}
+
+/**
  * A code answer in a language the runner knows, on a question that carries
  * tests: run the reference and the answer on them, here, and let the rows
  * decide. Null when the run cannot speak for the answer (see `runVerdict`),
  * and the model judges it instead.
  */
 async function gradeByRunning(question: QuizQuestion, answer: string): Promise<GradedAnswer | null> {
-    if (!useStore.getState().codeRunner) return null;
-    const language = runnableLanguage(question.language);
+    if (!runsHere(question)) return null;
+    const language = runnableLanguage(question.language)!;
     const tests = testsToGradeBy(question.tests);
-    if (!language || tests.length === 0) return null;
     let run: RunResult;
     try {
         const { checkCode } = await loadRunner();
