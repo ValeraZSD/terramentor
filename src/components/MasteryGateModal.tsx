@@ -449,6 +449,7 @@ export default function MasteryGateModal({
 
         setSubmitting(true);
         setSubmitError(null);
+        setUnreached(false);
         try {
             const out = new Set(questions.flatMap((_, i) => (isReported(i) ? [i] : [])));
             let correct = 0;

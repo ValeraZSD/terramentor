@@ -438,6 +438,17 @@ console.log('--- the mastery check ---');
     check('...no result screen, the reason is said', !/Mastery check passed|Not Yet Mastered/.test(m.host.textContent) && UNCHECKED.test(m.host.textContent),
         m.host.textContent.slice(0, 300));
     check('...and the typed answer is still there', m.host.querySelector('textarea')?.value === RIGHT);
+    // The next press reaches the server, which refuses the save: its error shows,
+    // not the earlier note about a computer that is answering again.
+    net.routes = {
+        ...routes,
+        '/api/ai/check-answer': () => json({ correct: true, gradedBy: 'ai' }),
+        '/api/projects/1/mastery/mastery-check': () => json({ error: 'database is locked' }, 500),
+    };
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    check('...a later save the server refuses says so, not "not checked"', /were not saved/.test(m.host.textContent) && !UNCHECKED.test(m.host.textContent),
+        m.host.textContent.slice(0, 300));
     m.done();
 }
 if (M.reach) {

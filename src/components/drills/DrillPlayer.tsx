@@ -225,7 +225,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         if (!given || feedback || checking || !currentItem) return;
         if (answersMatch(given, currentItem.answer)) { grade(given, true); return; }
         // Not an exact match — let the AI grader judge meaning (a drill is retrieval
-        // practice, not spelling). Fall back to the local verdict if it's offline.
+        // practice, not spelling). A check the computer never answered gives no
+        // verdict; a refusal from the server falls back to the local one.
         // The item can be reported and left (its Next) while the grader is
         // still out: a verdict that comes back after that belongs to the item
         // the learner left, never to the one now on screen.
