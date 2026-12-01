@@ -13,7 +13,7 @@ import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dra
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
-import { heldKeys, lessonPending, placeCheckpoints, pulledLessonWrite, pullGate, replacedKeys } from './utils/feedPlacement';
+import { heldKeys, placeCheckpoints, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
 import { accentSolidTriplet, accentFgTriplet, parseCssColor } from './utils/color';
 import { accentTextSurface } from './utils/accentVars';
@@ -403,6 +403,20 @@ const dashboardStillLoading = (projectId: number) => [...dashboardPending.values
 let feedSeq = 0;
 // Moves on each Try again on a failed lesson (`pulledLessonWrite`).
 let lessonRetrySeq = 0;
+/**
+ * A next or pulled page merged into the stream (`placeCheckpoints`). Cards on
+ * screen never move, except that a lesson the page was waiting on goes where
+ * its slot was drawn and replaces the Overview that stood in for it ("Writing
+ * the lesson" was drawn there, so nobody read it): on a topic's own page its
+ * one topic, on a stream each topic drawn so (`pullSlots`). The replaced
+ * stand-in is still sent as held (`heldKeys`).
+ */
+function mergeFeedPage(state: Pick<AppState, 'feedCards' | 'feedLessonWrite' | 'feedLessonWrites' | 'feedReplacedKeys'>, fresh: FeedCard[]) {
+    if (!fresh.length) return { feedCards: state.feedCards, feedReplacedKeys: state.feedReplacedKeys };
+    const { slots, replace } = pullSlots(state.feedCards, state.feedLessonWrite, state.feedLessonWrites, state.feedReplacedKeys);
+    const placed = placeCheckpoints(state.feedCards, fresh, slots, replace);
+    return { feedCards: placed, feedReplacedKeys: [...state.feedReplacedKeys, ...replacedKeys(state.feedCards, placed)] };
+}
 /** The project list request on its way, if any. The Dashboard badge's fallback
  *  (a course opened before the list arrived) waits for it instead of asking
  *  again, so a cold open sends one list request. loadProjects never reuses it:
@@ -705,6 +719,9 @@ interface AppState {
     /** On a topic's own page, its first lesson while it is written (or failed
      *  to be): the newest page's word on it, never merged. */
     feedLessonWrite: LessonWrite | null;
+    /** On the home and course streams, the same by topic, for each topic whose
+     *  Overview stands in for its lesson (`streamWait`): the newest page's word. */
+    feedLessonWrites: Record<number, LessonWrite>;
     /** Keys of held cards a landed lesson replaced (the Overview standing in
      *  for it), still sent as held on every later page (`heldKeys`). */
     feedReplacedKeys: string[];
@@ -749,6 +766,8 @@ interface AppState {
     pullFeedUpdates: (opts?: { force?: boolean }) => Promise<void>;
     /** Try again on the topic whose first lesson could not be written. */
     retryLessonWrite: () => Promise<void>;
+    /** The same on the home or course stream, for one of its topics (`feedLessonWrites`). */
+    retryStreamLessonWrite: (nodeId: number) => Promise<void>;
     /**
      * A visual block inside a feed card was repaired: splice the fixed spec into
      * that card — lesson, question or practice alike — and persist it, so the
@@ -1135,6 +1154,7 @@ export const useStore = create<AppState>((set, get) => ({
     feedTransfers: {},
     feedPlacements: {},
     feedLessonWrite: null,
+    feedLessonWrites: {},
     feedReplacedKeys: [],
     feedLoading: false,
     feedExhausted: false,
@@ -1903,7 +1923,7 @@ export const useStore = create<AppState>((set, get) => ({
         const sameScope = scopeKey(get().feedScope) === scopeKey(scope);
         set(sameScope
             ? { feedLoading: true, feedScope: scope }
-            : { feedLoading: true, feedScope: scope, feedLessonWrite: null, feedReplacedKeys: [] });
+            : { feedLoading: true, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedReplacedKeys: [] });
         try {
             const res = await api.getFeed(undefined, 15, scope);
             // A slower load — for another scope, or an older load of this one —
@@ -1917,6 +1937,7 @@ export const useStore = create<AppState>((set, get) => ({
                 feedLessonWrite: sameScope
                     ? pulledLessonWrite(res.lessonWrite, get().feedLessonWrite, retrySeq !== lessonRetrySeq)
                     : res.lessonWrite ?? null,
+                feedLessonWrites: pulledLessonWrites(res.lessonWrites, sameScope ? get().feedLessonWrites : {}, sameScope && retrySeq !== lessonRetrySeq),
                 feedReplacedKeys: [],
                 feedExhausted: res.exhausted,
                 feedDone: {},
@@ -1955,7 +1976,7 @@ export const useStore = create<AppState>((set, get) => ({
             const seen = new Set(exclude);
             const fresh = res.items.filter(c => !seen.has(c.key));
             set(state => ({
-                feedCards: fresh.length ? placeCheckpoints(state.feedCards, fresh) : state.feedCards,
+                ...mergeFeedPage(state, fresh),
                 feedHeader: res.header,
                 // Merged, not replaced: a later page carries head starts only
                 // for the topics IT holds, and dropping the earlier ones would
@@ -1963,6 +1984,7 @@ export const useStore = create<AppState>((set, get) => ({
                 feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                 feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
                 feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
+                feedLessonWrites: pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq),
                 feedExhausted: res.exhausted,
                 feedLoading: false,
             }));
@@ -2004,21 +2026,14 @@ export const useStore = create<AppState>((set, get) => ({
                 // topics the learner had moved on to), and on a topic's own page
                 // a lesson written after its checkpoint arrived goes in before
                 // that checkpoint (`placeCheckpoints`). A lesson the page was
-                // waiting on goes where its slot was drawn, and replaces the
-                // Overview that stood in for it while the page showed only
-                // "Writing the lesson" (nobody read that stand-in). Its key is
-                // still sent as held (`heldKeys`).
-                const placed = fresh.length
-                    ? placeCheckpoints(state.feedCards, fresh, state.feedLessonWrite?.nodeId ?? null,
-                        lessonPending(state.feedCards, state.feedLessonWrite))
-                    : state.feedCards;
+                // waiting on goes where its slot was drawn (`mergeFeedPage`).
                 return {
-                    feedCards: placed,
-                    feedReplacedKeys: [...state.feedReplacedKeys, ...replacedKeys(state.feedCards, placed)],
+                    ...mergeFeedPage(state, fresh),
                     feedHeader: res.header,
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                     feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
                     feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
+                    feedLessonWrites: pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq),
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                 };
@@ -2039,6 +2054,25 @@ export const useStore = create<AppState>((set, get) => ({
             // moved to another topic meanwhile.
             if (get().feedLessonWrite?.nodeId !== write.nodeId) return;
             set({ feedLessonWrite: res.lessonWrite });
+            if (!res.lessonWrite) void get().pullFeedUpdates({ force: true });
+        } catch (e) {
+            get().addToast('error', i18n.t("Couldn't start the lesson again."), messageOf(e));
+        }
+    },
+
+    retryStreamLessonWrite: async (nodeId) => {
+        if (get().feedLessonWrites[nodeId]?.state !== 'failed') return;
+        lessonRetrySeq++;
+        const seq = feedSeq;
+        try {
+            const res = await api.retryLessonWrite(nodeId);
+            // As on a topic's page: "Writing the lesson" at once, the lesson
+            // pulled when it lands; ignored once the page left this stream.
+            if (seq !== feedSeq) return;
+            set(state => {
+                const { [nodeId]: _, ...rest } = state.feedLessonWrites;
+                return { feedLessonWrites: res.lessonWrite ? { ...rest, [nodeId]: res.lessonWrite } : rest };
+            });
             if (!res.lessonWrite) void get().pullFeedUpdates({ force: true });
         } catch (e) {
             get().addToast('error', i18n.t("Couldn't start the lesson again."), messageOf(e));
