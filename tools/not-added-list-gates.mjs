@@ -132,7 +132,7 @@ const ROWS = [
     // Kept by the course, in its Vault, though nothing is built from it.
     { row: { key: 'c', name: 'scan.pdf', size: 10, status: 'done', doc: { ...OK_DOC, id: '2', noText: true } }, listed: null },
     { row: { key: 'd', name: 'lecture-video.mp4', size: 30e6, status: 'done', error: 'Over the 25 MB limit for one file.' },
-        listed: ['lecture-video.mp4', 'Over the 25 MB limit for one file. For a video, paste its YouTube link.'] },
+        listed: ['lecture-video.mp4', 'Over the 25 MB limit for one file. For a video, paste its YouTube link, or add its transcript as a text file.'] },
     { row: { key: 'e', name: 'old.pdf', size: 10, status: 'done', doc: { ok: false, name: 'old.pdf', error: 'This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.' } },
         listed: ['old.pdf', 'This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.'] },
     { row: { key: 'f', name: 'odd.bin', size: 10, status: 'done', doc: { ok: false, name: 'odd.bin' } },
@@ -268,7 +268,7 @@ if (details) {
         check(`${g.name}: named, a red mark, the reason in red`, !!li && red(li.querySelector('svg')) && red(reasonEl), li?.innerHTML.slice(0, 120));
     }
     check('it says the rest went in, then where files can go later',
-        text.includes("Everything else is added to the course. Files can be added later in the course's Vault."));
+        text.includes("Everything else is added to the course. Files can be added later on the course's Vault tab."));
     check('no box of its own scrolls inside the body', ![...details.querySelectorAll('*')].some(el => /overflow-(y-)?(auto|scroll)/.test(el.getAttribute('class') ?? '')));
 }
 // The other view: the Activity log.
@@ -281,7 +281,7 @@ runWith(got);
 view = await mountRun();
 check(`all of it refused: "${got.length} of ${got.length}", no "Everything else", the Vault line kept`,
     box()?.querySelector('h3')?.textContent.trim() === `Not added to the course: ${got.length} of ${got.length}`
-    && !box().textContent.includes('Everything else') && box().textContent.includes("Files can be added later in the course's Vault."), box()?.textContent.slice(0, 80));
+    && !box().textContent.includes('Everything else') && box().textContent.includes("Files can be added later on the course's Vault tab."), box()?.textContent.slice(0, 80));
 await view.unmount();
 
 for (const [label, items] of [['nothing left out', []], ['no list kept (a run picked up after a reload)', undefined]]) {

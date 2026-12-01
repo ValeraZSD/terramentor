@@ -66,7 +66,7 @@ export function whyRefused(f: SourceFile, t: TFunction): string | null {
     const why = f.error ?? (f.doc && !f.doc.ok ? serverText(f.doc) ?? t("It could not be read.") : null);
     // A video file is never read here, whatever stopped it; its link is.
     // Said here, not by the server: the Vault and the chat take no links.
-    return why && VIDEO_FILE.test(f.name) ? `${why} ${t("For a video, paste its YouTube link.")}` : why;
+    return why && VIDEO_FILE.test(f.name) ? `${why} ${t("For a video, paste its YouTube link, or add its transcript as a text file.")}` : why;
 }
 const VIDEO_FILE = /\.(mp4|m4v|mov|webm|mkv|avi|wmv)$/i;
 
