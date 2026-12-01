@@ -8,14 +8,28 @@ const NETWORK_CODE = /^(?:E[A-Z]{2,20}|UND_ERR_[A-Z_]{2,30})$/;
 const FINISH_REASONS = new Set(['stop', 'length', 'content_filter', 'tool_calls']);
 
 /**
+ * Why the app itself turned a model's answer down, set by the code that threw
+ * as `rejection` on the error (`rejected(err, word)`): the answer was not the
+ * shape asked for (`unusableReply`), or a check refused what it said
+ * (`vetoed`). Anything else in the field is ignored.
+ */
+export const REJECTIONS = new Set(['unusableReply', 'vetoed']);
+
+/** Mark a thrown error with why its answer was turned down; returns the error. */
+export function rejected(err, word) {
+    if (REJECTIONS.has(word)) err.rejection = word;
+    return err;
+}
+
+/**
  * What a failure WAS, from its structured fields only — never its message.
  *
  * An error's message is free text, and a provider's is whatever it chose to
  * send back: OpenRouter and llama.cpp both echo the request into a 400, so the
  * message of a failed call can hold the learner's prompt, a line of their
  * document, or the key the request carried. So a failed event says which kind
- * of failure (`stalled`, `interrupted`, `timeout`, `aborted`, `looped`, `emptyReply`, `http`, a network
- * code, else `error`), the HTTP status, how many attempts and the finish
+ * of failure (`stalled`, `interrupted`, a word from REJECTIONS, `timeout`, `aborted`, `looped`,
+ * `emptyReply`, `http`, a network code, else `error`), the HTTP status, how many attempts and the finish
  * reason — every one a number or a word from a fixed list. Takes a thrown
  * error or the task's failure record (tasks.js `describeFailure`), which carry
  * the same field names.
@@ -32,6 +46,7 @@ export function failureFacts(err) {
     // kind; a task the app stopped under (tasks.js) failed at nothing.
     else if (e.stalled === true) kind = 'stalled';
     else if (e.interrupted === true) kind = 'interrupted';
+    else if (REJECTIONS.has(e.rejection)) kind = e.rejection;
     else if (e.name === 'TimeoutError') kind = 'timeout';
     else if (e.name === 'AbortError') kind = 'aborted';
     else if (http) kind = 'http';

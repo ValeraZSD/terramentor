@@ -400,6 +400,9 @@ function describeFailure(err, task) {
         // The app stopped (closed, restarted, updated) while the task ran
         // (interruptedRecord below).
         interrupted: e.interrupted === true ? true : null,
+        // The app turned the model's answer down (failureFacts.js REJECTIONS):
+        // a word from a fixed list, so the activity log can say which.
+        rejection: typeof e.rejection === 'string' && e.rejection.length <= 32 ? e.rejection : null,
         // The endpoint answered, and the answer was empty (emptyReplyError in
         // ai.js). What it spent getting there is the whole diagnosis, so the
         // two numbers travel with the flag.

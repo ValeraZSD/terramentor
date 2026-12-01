@@ -23,6 +23,7 @@ import { findDrills } from './drillCheck.js';
 import { learnerFaultForSlot } from './itemReports.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
+import { rejected } from './failureFacts.js';
 
 /**
  * Background generator for the learning feed's teaching cache (feed_items).
@@ -1140,7 +1141,7 @@ async function generateOne(f, missing, signal) {
         // No title in the message: it becomes the task's error, which the
         // activity log records verbatim, and that log promises no topic titles.
         // The failure record names the topic from its origin instead.
-        if (!parts) throw new Error('Outline generation failed: two attempts returned no usable lesson plan');
+        if (!parts) throw rejected(new Error('Outline generation failed: two attempts returned no usable lesson plan'), 'unusableReply');
         // A task node is one part, enforced rather than requested: the model is
         // asked for one and, left to itself, still returns four segments of
         // invented interface documentation. Truncating is safe — part 1 of such

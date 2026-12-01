@@ -23,6 +23,7 @@ import {
     isUnverified, isPending, markUnverified, markPending, markConfirmed, settleFormFlag, REVERIFY_BASE_WAIT_MS,
 } from './questionTrust.js';
 import { KeyedError } from './clientError.js';
+import { rejected as turnedDown } from './failureFacts.js';
 import { getLanguage } from './language.js';
 import { normalizeSpeechMarks, speechMarksColumn, scriptsOf } from './speechMarks.js';
 
@@ -141,7 +142,7 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
     }, []);
 
     if (questions.length === 0) {
-        throw new KeyedError('The model did not return any gradeable questions. Try again or lower the question count.');
+        throw turnedDown(new KeyedError('The model did not return any gradeable questions. Try again or lower the question count.'), 'unusableReply');
     }
 
     // "Remember" loop: interleave a couple of ghost questions drawn from
@@ -269,7 +270,7 @@ export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
         // Every question was unsound. Leaving the row behind would hand the mastery
         // check a saved quiz it can never use, so the row went and the caller
         // reports the failure.
-        throw new KeyedError('Every question the model wrote failed the answer check — none could be graded honestly. Try again.');
+        throw turnedDown(new KeyedError('Every question the model wrote failed the answer check — none could be graded honestly. Try again.'), 'vetoed');
     }
     return { ...quiz, questions: outcome.questions, dropped: outcome.dropped, unverified: outcome.unverified };
 }
@@ -418,9 +419,9 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal } = {}) {
     transaction();
 
     if (insertedIds.length === 0 && drafts.length > 0) {
-        throw new Error(rejected
+        throw turnedDown(new Error(rejected
             ? `A second check disputed ${rejected} of the cards and the rest were empty or already on this topic, so none were saved.`
-            : 'Every card the model returned was empty or already on this topic.');
+            : 'Every card the model returned was empty or already on this topic.'), rejected ? 'vetoed' : 'unusableReply');
     }
     return { count: insertedIds.length, ids: insertedIds, skipped, rejected };
 }
