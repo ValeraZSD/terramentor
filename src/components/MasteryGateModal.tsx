@@ -19,6 +19,9 @@ import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DialogFooter } from './ui/Dialog';
 import ReportItem, { reportedLine } from './ui/ReportItem';
+import { UncheckedNote } from './ConnectionLine';
+import { useServerDown } from '../hooks/useServerDown';
+import { gotNoAnswer } from '../utils/serverReach';
 import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
 
@@ -83,6 +86,12 @@ export default function MasteryGateModal({
     // replaces the questions with a failure screen: the answers stay on screen
     // and Submit sends the same sitting again.
     const [submitError, setSubmitError] = useState<string | null>(null);
+    // The computer cannot be reached: nothing can be checked or saved, so
+    // Submit is greyed out under the reason. `unreached`: one submit got no
+    // answer; the answers stay, unmarked, and Submit sends them again.
+    const down = useServerDown();
+    const [unreached, setUnreached] = useState(false);
+    useEffect(() => { if (!down) setUnreached(false); }, [down]);
     const [generating, setGenerating] = useState<boolean | 'timeout'>(false);
     // Live count of characters the model has emitted while generating the quiz —
     // streamed over SSE so the loading state feels alive (as the Tutor chat does).
@@ -491,6 +500,7 @@ export default function MasteryGateModal({
                 ...(results[i]?.explanation ? { explanation: results[i].explanation } : {}),
             }]));
             const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptRef.current.id, review);
+            setUnreached(false);
 
             // The server found too little checked among what was asked (fewer
             // than MIN_GATE_QUESTIONS, none at all included) and wrote no
@@ -520,6 +530,9 @@ export default function MasteryGateModal({
             // which re-reads the tree and the dashboard, tells the card that
             // opened the check and looks for a finished project.
         } catch (err: unknown) {
+            // A check or the save got no answer from the computer: no
+            // verdicts are shown and nothing was recorded.
+            if (await gotNoAnswer(err)) { setUnreached(true); return; }
             const reason = err instanceof Error ? err.message : String(err);
             setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason }));
         } finally {
@@ -974,7 +987,9 @@ export default function MasteryGateModal({
                             always in the same spot and always reachable — on a
                             phone a four-option question would otherwise push
                             Submit below the fold. */}
-                        {submitError && (
+                        {/* The dialog covers the line under the header, so it
+                            says itself why Submit is greyed out. */}
+                        {down || unreached ? <UncheckedNote down={down} many className="mb-2" /> : submitError && (
                             <p role="alert" className="mb-2 text-sm text-amber-800 dark:text-amber-200">
                                 {submitError}
                             </p>
@@ -1007,7 +1022,7 @@ export default function MasteryGateModal({
                                         {t("Close")}
                                     </Button>
                                 ) : (
-                                    <Button variant="primary" onClick={handleSubmit} disabled={!allAnswered} busy={submitting}>
+                                    <Button variant="primary" onClick={handleSubmit} disabled={!allAnswered || down} busy={submitting}>
                                         {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                     </Button>
                                 )}

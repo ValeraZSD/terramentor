@@ -13,6 +13,8 @@ import { useConfirmPress } from '../../hooks/useConfirmPress';
 import { usePointerVerb } from '../../utils/platform';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { Button } from '../ui/Button';
+import { UncheckedNote } from '../ConnectionLine';
+import { gotNoAnswer } from '../../utils/serverReach';
 import ProgressBar from '../ui/ProgressBar';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import CardMedia, { CardAudioProvider, parseCardMedia } from '../CardMedia';
@@ -89,6 +91,9 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     // The report dialog is up: the clock holds where it is (time spent saying
     // what is wrong with an item is not time to answer it).
     const [asking, setAsking] = useState(false);
+    // A typed check got no answer from the computer: unmarked, the clock holds
+    // and Check reads Try again, until a check is answered or the item changes.
+    const [unreached, setUnreached] = useState(false);
     const remainingRef = useRef<number | null>(null);
 
     const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -230,9 +235,14 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             const q = `${currentItem.context || spec.promptLabel || 'What is the answer for'}: ${currentItem.prompt}`;
             const res = await api.checkAnswer(q, currentItem.answer, given);
             if (checkSeq.current !== mine) return;
+            setUnreached(false);
             grade(given, !!res.correct);
-        } catch {
+        } catch (err) {
+            // No answer from the computer: no verdict, the answer stays typed
+            // and the clock held until Try again (`unreached`).
+            const silent = await gotNoAnswer(err);
             if (checkSeq.current !== mine) return;
+            if (silent) { setUnreached(true); return; }
             grade(given, false);
         } finally {
             if (checkSeq.current === mine) setChecking(false);
@@ -255,13 +265,13 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     // holds while a typed answer is with the grader: the learner has answered.
     // A new item starts its clock from the top; the report dialog closing
     // resumes it from where it held (declared first: effects run in order).
-    useEffect(() => { remainingRef.current = null; }, [phase, pos, order]);
+    useEffect(() => { remainingRef.current = null; setUnreached(false); }, [phase, pos, order]);
     useEffect(() => {
         if (phase !== 'playing' || !currentItem || !seconds) {
             setRemaining(null);
             return;
         }
-        if (feedback || checking || asking || currentOut) return;
+        if (feedback || checking || asking || currentOut || unreached) return;
         const from = remainingRef.current ?? seconds;
         setRemaining(from);
         const startedTick = Date.now();
@@ -278,7 +288,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         }, 100);
         return () => { if (tick.current) { clearInterval(tick.current); tick.current = null; } };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [phase, pos, feedback, checking, seconds, asking, currentOut]);
+    }, [phase, pos, feedback, checking, seconds, asking, currentOut, unreached]);
 
     // Focus the input on each new type item.
     useEffect(() => {
@@ -607,10 +617,11 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                             spellCheck={false}
                             className="w-full px-4 py-3 text-center text-lg border border-slate-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent/60"
                         />
+                        {!feedback && unreached && <UncheckedNote down={false} className="mt-3 justify-center" />}
                         {!feedback && (
                             <div className="mt-3 flex justify-center">
                                 <Button variant="primary" onClick={gradeType} disabled={!typed.trim()} busy={checking}>
-                                    {t("Check")}
+                                    {unreached ? t("Try again") : t("Check")}
                                 </Button>
                             </div>
                         )}

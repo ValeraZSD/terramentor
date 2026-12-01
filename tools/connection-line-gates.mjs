@@ -1,0 +1,418 @@
+#!/usr/bin/env node
+/**
+ * tools/connection-line-gates.mjs — when the computer cannot be reached, the
+ * app says so once, and no question is marked on a check that never happened.
+ *
+ *   node tools/connection-line-gates.mjs [--root DIR]
+ *
+ * A phone keeps its page after the computer behind it went to sleep or left
+ * the network. Every request then fails. Before this suite's fix, nothing
+ * said why, and the answer checker's fallback compared a typed answer letter
+ * by letter with the key: a right answer in other words came back "Not
+ * quite", the same red verdict as a wrong one.
+ *
+ * Mounts the real feed question card, mastery check and drill in jsdom with
+ * the real `api.ts` and the real grader; only `fetch` is replaced, by the
+ * shapes a browser gives when the server never answers (Chrome's
+ * "Failed to fetch", Safari's "Load failed", a proxy's plain-text 502). What
+ * counts as a verdict, a line or a kept answer is read from what is on screen
+ * and what reached the network, never from the code's own flags.
+ *
+ * --root runs the same cases against another checkout's sources (a worktree
+ * of origin/main, say): before the fix the grader, card, check and drill
+ * cases fail and the line does not exist.
+ */
+import { createRequire } from 'node:module';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const argv = process.argv.slice(2);
+const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
+const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const ROOT = resolve(argOf('--root') || repo);
+const src = (p) => join(ROOT, 'src', p).replace(/\\/g, '/');
+
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+const { JSDOM } = require('jsdom');
+
+let pass = 0, fail = 0;
+const check = (name, ok, detail = '') => {
+    ok ? pass++ : fail++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok || !detail ? '' : `  (${detail})`}`);
+};
+
+// ---------------------------------------------------------------------------
+// The page.
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
+const { window } = dom;
+globalThis.window = window;
+globalThis.document = window.document;
+Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+for (const k of ['HTMLElement', 'HTMLTextAreaElement', 'HTMLInputElement', 'Element', 'Node', 'KeyboardEvent', 'MouseEvent', 'MutationObserver', 'Event', 'File', 'SVGSVGElement', 'HTMLCanvasElement']) {
+    if (window[k]) globalThis[k] = window[k];
+}
+globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window);
+globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window);
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia = (q) => ({ matches: q === '(pointer: fine)', media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+window.ResizeObserver = globalThis.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+
+// ---------------------------------------------------------------------------
+// The network: every request the app makes goes through this `fetch`.
+// `net.mode` is what the server side does for anything not routed by hand:
+//   up       the server answers ({} unless `net.routes` has the path)
+//   chrome   no answer: fetch rejects as Chrome does
+//   safari   no answer: fetch rejects as Safari does
+//   proxy    a proxy in front answers 502 in plain text: the server is gone
+// `net.routes[path]` overrides one path: a function (init) => Response | throw.
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const net = { mode: 'up', routes: {}, log: [] };
+const silence = (mode) => {
+    if (mode === 'chrome') throw new TypeError('Failed to fetch');
+    if (mode === 'safari') throw new TypeError('Load failed');
+    if (mode === 'proxy') return new Response('Bad Gateway', { status: 502, headers: { 'Content-Type': 'text/plain' } });
+    return null;
+};
+globalThis.fetch = window.fetch = async (input, init = {}) => {
+    const path = String(typeof input === 'string' ? input : input.url).replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+    net.log.push(path);
+    if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const route = net.routes[path];
+    if (route) return route(init);
+    return silence(net.mode) ?? json({});
+};
+const reset = (mode = 'up', routes = {}) => { net.mode = mode; net.routes = routes; net.log = []; };
+
+// ---------------------------------------------------------------------------
+// The bundle: the real modules, from ROOT. Only the translator, the store,
+// the markdown renderer and the report flag (store-bound) are stubbed.
+const has = (p) => existsSync(join(ROOT, 'src', p));
+const stubs = {
+    'react-i18next': `export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? '')) : k), i18n: { language: 'en' } });
+        export const initReactI18next = { type: '3rdParty', init() { } };`,
+    'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
+    'store': `import { useSyncExternalStore } from 'react';
+        const g = globalThis;
+        g.__st = { state: { a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true }, forgiveSpelling: false, codeRunner: false, projects: [], nodes: [], searchProviders: [], addToast() { }, aiProvider: 'openai', aiModel: 'stub' }, subs: new Set() };
+        export const useStore = (sel) => useSyncExternalStore(
+            (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
+            () => sel(g.__st.state));
+        useStore.getState = () => g.__st.state;
+        useStore.setState = (p) => { g.__st.state = { ...g.__st.state, ...(typeof p === 'function' ? p(g.__st.state) : p) }; g.__st.subs.forEach(f => f()); };
+        export const themeKeyOf = () => 'light';
+        export const isDarkTheme = () => false;`,
+    'Markdown': `import { createElement } from 'react'; export default function Markdown({ content }) { return createElement('span', null, content); }`,
+    'codeLanguages': `import { createElement } from 'react'; export const highlightLanguage = (l) => l; export default function SyntaxHighlighter({ children }) { return createElement('pre', null, children); }`,
+    'ReportItem': `import { createElement, Fragment } from 'react';
+        export default function ReportItem() { return null; } export const reportedLine = () => "";
+        export function ReportScope({ children }) { return createElement(Fragment, null, children); }
+        export function ReportLink() { return null; }`,
+    'itemReportStore': `const state = { byRef: {}, load() { return Promise.resolve(); }, setReport() { } };
+        export const useItemReports = Object.assign((sel) => sel(state), { getState: () => state });`,
+};
+const cacheDir = join(repo, 'node_modules', '.cache');
+mkdirSync(cacheDir, { recursive: true });
+const outDir = mkdtempSync(join(cacheDir, 'connection-line-gates-'));
+const out = join(outDir, 'bundle.cjs');
+const exportsOf = [
+    `export { api } from '${src('api.ts')}';`,
+    `export { gradeAnswer } from '${src('utils/grading.ts')}';`,
+    `export { default as InlineQuestion } from '${src('components/feed/InlineQuestion.tsx')}';`,
+    `export { default as MasteryGateModal } from '${src('components/MasteryGateModal.tsx')}';`,
+    `export { default as DrillPlayer } from '${src('components/drills/DrillPlayer.tsx')}';`,
+    has('components/ConnectionLine.tsx') ? `export { ConnectionLine } from '${src('components/ConnectionLine.tsx')}';` : '',
+    has('utils/serverReach.ts') ? `export * as reach from '${src('utils/serverReach.ts')}';` : '',
+].join('\n');
+await esbuild.build({
+    stdin: { contents: exportsOf, resolveDir: ROOT, loader: 'tsx' },
+    bundle: true, format: 'cjs', platform: 'node', outfile: out,
+    jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' },
+    packages: 'external',
+    define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
+    logLevel: 'silent',
+    plugins: [{
+        name: 'stubs',
+        setup(b) {
+            b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
+            b.onResolve({ filter: /^(\.\.?\/)+store$/ }, () => ({ path: 'store', namespace: 'stub' }));
+            b.onResolve({ filter: /^(\.\.?\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
+            b.onResolve({ filter: /^\.\.?\/(\.\.\/)*(Markdown|MathText)$/ }, () => ({ path: 'Markdown', namespace: 'stub' }));
+            b.onResolve({ filter: /^\.\.?\/(\.\.\/)*codeLanguages$/ }, () => ({ path: 'codeLanguages', namespace: 'stub' }));
+            b.onResolve({ filter: /\/ui\/ReportItem$/ }, () => ({ path: 'ReportItem', namespace: 'stub' }));
+            b.onResolve({ filter: /\/utils\/itemReportStore$/ }, () => ({ path: 'itemReportStore', namespace: 'stub' }));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({ contents: stubs[args.path], loader: 'js', resolveDir: repo }));
+        },
+    }],
+});
+const React = require('react');
+const { createRoot } = require('react-dom/client');
+const M = require(out);
+const h = React.createElement;
+const act = (fn) => React.act(fn);
+const wait = (ms) => act(() => new Promise((r) => setTimeout(r, ms)));
+const settle = () => wait(60);
+/** Back to "the server is there" between cases: the line from one case must not carry into the next. */
+const fresh = () => act(() => { M.reach?.resetServerReach?.(); reset('up'); });
+
+const buttons = (host, label) => [...host.querySelectorAll('button')].filter(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label);
+const anyButton = (host, ...labels) => labels.map(l => buttons(host, l)[0]).find(Boolean) ?? null;
+function typeInto(el, value) {
+    const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+    el.dispatchEvent(new window.Event('input', { bubbles: true }));
+}
+function mount(el) {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(el));
+    return { host, done: () => { act(() => root.unmount()); host.remove(); } };
+}
+
+// Our own words for the states, kept apart from the app's: a red verdict, and
+// a sentence that says the answer could not be checked for want of the
+// computer.
+const RED_VERDICT = /Not quite|Not marked/;
+const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked/i;
+const LINE = /can'?t reach .*computer/i;
+
+// The answer from the report that started this: right, in other words than
+// the key (the key itself says "jij" is allowed too).
+const OPEN_Q = {
+    type: 'short_answer',
+    question: 'Translate into Dutch: "After the lesson you cycle home."',
+    correct_answer: 'Na de les fiets je naar huis (jij is ook goed).',
+    explanation: 'Inversion after a fronted time phrase.',
+};
+const RIGHT = 'Na de les fiets jij naar huis';
+
+const NO_ANSWER = [
+    ['Chrome: fetch rejected', 'chrome'],
+    ['Safari: fetch rejected', 'safari'],
+    ['a proxy in front answers 502 in plain text', 'proxy'],
+];
+
+// ---------------------------------------------------------------------------
+console.log('--- the grader: no answer from the computer, no verdict ---');
+for (const [label, mode] of NO_ANSWER) {
+    fresh();
+    reset(mode);
+    const outcome = await M.gradeAnswer(OPEN_Q, RIGHT).then(r => ({ verdict: r }), e => ({ error: e }));
+    check(`${label}: a right answer in other words gets no verdict at all`, !outcome.verdict,
+        outcome.verdict ? `returned ${JSON.stringify({ correct: outcome.verdict.correct, gradedBy: outcome.verdict.gradedBy })}` : '');
+}
+{
+    fresh();
+    reset('up', { '/api/ai/check-answer': () => json({ correct: true, explanation: 'Fine.' }) });
+    const r = await M.gradeAnswer(OPEN_Q, RIGHT).catch(e => ({ error: String(e) }));
+    check('control: the server answers, its verdict stands', r.correct === true && r.gradedBy === 'ai', JSON.stringify(r));
+}
+{
+    // The server is there and says its model failed: that is an answer, not a
+    // lost computer (the server's own no-model path is not this suite's).
+    fresh();
+    reset('up', { '/api/ai/check-answer': () => json({ error: 'The model provider failed' }, 502) });
+    const r = await M.gradeAnswer(OPEN_Q, RIGHT).then(v => ({ verdict: v }), e => ({ error: e }));
+    check('control: an AI provider failure (the server answering 502 JSON) still grades as before', !!r.verdict, String(r.error ?? ''));
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- the line: one sentence on every screen while the computer is gone ---');
+if (!M.ConnectionLine || !M.reach) {
+    check('a no-connection line exists (src/components/ConnectionLine.tsx, src/utils/serverReach.ts)', false, `not in ${ROOT}`);
+} else {
+    const lineCount = (host) => [...host.querySelectorAll('p')].filter(p => LINE.test(p.textContent)).length;
+    const page = mount(h(M.ConnectionLine));
+    // The probe a lost request starts runs on after the request: the wait keeps it inside act().
+    const call = () => act(async () => { await M.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+
+    fresh();
+    await call(); await settle();
+    check('the server answers: no line', lineCount(page.host) === 0, page.host.textContent);
+
+    fresh();
+    reset('up', { '/api/projects': () => { throw new TypeError('Failed to fetch'); } });
+    await call(); await settle();
+    check('one request lost, the server answers the probe: no line (a blip is not an outage)', lineCount(page.host) === 0, page.host.textContent);
+
+    fresh();
+    reset('up', { '/api/projects': () => json({ error: 'The model provider failed' }, 502) });
+    await call(); await settle();
+    check('an AI provider failure (502 JSON from the server): no line, no probe sent',
+        lineCount(page.host) === 0 && !net.log.includes('/api/build'), `${page.host.textContent} | ${net.log.join(' ')}`);
+
+    for (const [label, mode] of NO_ANSWER) {
+        fresh();
+        reset(mode);
+        for (let i = 0; i < 5; i++) await call();
+        await settle();
+        check(`${label}, five requests: the line is up, once`, lineCount(page.host) === 1, `${lineCount(page.host)} lines: ${page.host.textContent}`);
+    }
+
+    reset('up');
+    await call(); await settle();
+    check('any request answered again: the line goes', lineCount(page.host) === 0, page.host.textContent);
+
+    fresh();
+    reset('chrome');
+    await call(); await settle();
+    const up = lineCount(page.host) === 1;
+    reset('up');
+    await wait(2600);
+    check('the computer comes back with nothing else asked: the line goes by itself within seconds', up && lineCount(page.host) === 0,
+        `up before: ${up}; after: ${page.host.textContent}`);
+    page.done();
+
+    const layout = readFileSync(join(ROOT, 'src/components/Layout.tsx'), 'utf8');
+    check('every screen: Layout draws the line, outside the exam-focus conditions',
+        /^\s*<ConnectionLine\s*\/>/m.test(layout), 'no unconditional <ConnectionLine /> in Layout.tsx');
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- the feed question card ---');
+/** The card as the feed holds it: the verdict it hands up comes back down as `graded`. */
+function FeedCard({ onGraded }) {
+    const [graded, setGraded] = React.useState(null);
+    return h(M.InlineQuestion, { question: OPEN_Q, nodeId: 5, graded, onGraded: (r) => { onGraded(r); setGraded(r); } });
+}
+async function feedCard({ mode, routes = {} }) {
+    fresh();
+    const graded = [];
+    const card = mount(h(FeedCard, { onGraded: (r) => graded.push(r) }));
+    await settle();
+    const box = card.host.querySelector('textarea');
+    act(() => typeInto(box, RIGHT));
+    reset(mode, routes);
+    await act(async () => { buttons(card.host, 'Check answer')[0]?.click(); });
+    await settle();
+    return { ...card, graded, box };
+}
+for (const [label, mode] of NO_ANSWER) {
+    const c = await feedCard({ mode });
+    const text = c.host.textContent;
+    check(`${label}: no verdict is handed up to be recorded`, c.graded.length === 0, JSON.stringify(c.graded.map(g => ({ correct: g.correct, gradedBy: g.gradedBy }))));
+    check(`${label}: no red verdict on screen`, !RED_VERDICT.test(text), text.slice(0, 200));
+    check(`${label}: it says the answer could not be checked`, UNCHECKED.test(text), text.slice(0, 200));
+    const box = c.host.querySelector('textarea');
+    check(`${label}: the typed answer is still there to send again`, box?.value === RIGHT, box ? JSON.stringify(box.value) : 'no answer box');
+    c.done();
+}
+{
+    // A lost request while the server answers the probe: Try again, and it is checked.
+    const c = await feedCard({ mode: 'up', routes: { '/api/ai/check-answer': () => { throw new TypeError('Failed to fetch'); } } });
+    const again = anyButton(c.host, 'Try again', 'Check answer');
+    check('a lost check offers to try again, enabled', !!again && !again.disabled, again ? `disabled=${again.disabled}` : 'no button');
+    reset('up', { '/api/ai/check-answer': () => json({ correct: true, explanation: 'Fine.' }) });
+    await act(async () => { again?.click(); });
+    await settle();
+    check('...and trying again with the computer there gives the verdict', c.graded.length === 1 && c.graded[0].correct === true,
+        JSON.stringify(c.graded.map(g => g.correct)));
+    c.done();
+}
+if (M.reach) {
+    // The line is up: the check is greyed out where it sits, under the reason, before any press.
+    fresh();
+    reset('chrome');
+    await act(() => M.api.getProjects().catch(() => { }));
+    await settle();
+    const card = mount(h(FeedCard, { onGraded: () => { } }));
+    await settle();
+    act(() => typeInto(card.host.querySelector('textarea'), RIGHT));
+    const btn = anyButton(card.host, 'Check answer', 'Try again');
+    check('computer known gone: Check is greyed out, the reason beside it', !!btn?.disabled && UNCHECKED.test(card.host.textContent),
+        `disabled=${btn?.disabled}; ${card.host.textContent.slice(0, 200)}`);
+    reset('up');
+    await act(() => M.api.getProjects().catch(() => { }));
+    await settle();
+    check('...and it comes back by itself when the computer does, the answer kept',
+        !anyButton(card.host, 'Check answer', 'Try again')?.disabled && card.host.querySelector('textarea')?.value === RIGHT && !UNCHECKED.test(card.host.textContent),
+        card.host.textContent.slice(0, 200));
+    card.done();
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- the mastery check ---');
+{
+    fresh();
+    const mcq = (i) => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `c000000${i}-0000-4000-8000-000000000000` });
+    const questions = [mcq(0), mcq(1), mcq(2), { ...OPEN_Q, quizId: 7, index: 3, uuid: 'c0000003-0000-4000-8000-000000000000' }];
+    const submitted = [];
+    const routes = {
+        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
+        '/api/projects/1/mastery/mastery-check': (init) => { submitted.push(JSON.parse(init.body)); return json({ passed: true, pass_threshold: 0.8, completed: true }); },
+        // The check of the open answer is lost; everything else, the probe included, answers.
+        '/api/ai/check-answer': () => { throw new TypeError('Load failed'); },
+    };
+    reset('up', routes);
+    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    await settle();
+    for (let i = 0; i < 3; i++) {
+        act(() => { buttons(m.host, '4')[0]?.click(); });
+        act(() => { buttons(m.host, 'Next')[0]?.click(); });
+    }
+    const box = m.host.querySelector('textarea');
+    if (box) act(() => typeInto(box, RIGHT));
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    check('fixture: the check reached its last question with an answer box', !!box);
+    check('a lost check of one answer: nothing is submitted with a made-up verdict', submitted.length === 0,
+        submitted.map(s => `score ${s.score}/${s.total}`).join(', '));
+    check('...no result screen, the reason is said', !/Mastery check passed|Not Yet Mastered/.test(m.host.textContent) && UNCHECKED.test(m.host.textContent),
+        m.host.textContent.slice(0, 300));
+    check('...and the typed answer is still there', m.host.querySelector('textarea')?.value === RIGHT);
+    m.done();
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- the drill ---');
+{
+    fresh();
+    reset('chrome');
+    const spec = { modes: ['type'], items: [{ prompt: 'Wavelength gets longer', answer: 'Receding' }, { prompt: 'Siren pitch rises', answer: 'Approaching' }] };
+    const d = mount(h(M.DrillPlayer, { spec }));
+    await settle();
+    await act(async () => { [...d.host.querySelectorAll('button')].find(b => b.textContent.includes('Start drill'))?.click(); });
+    await settle();
+    const input = d.host.querySelector('input');
+    // Not the key's exact words, so the drill asks the checker.
+    if (input) act(() => typeInto(input, 'it moves away'));
+    await act(async () => { buttons(d.host, 'Check')[0]?.click(); });
+    await settle();
+    const text = d.host.textContent;
+    check('fixture: the drill shows a typed item', !!input);
+    check('a typed answer with no answer from the computer is not marked wrong', !/Not quite/.test(text), text.slice(0, 200));
+    check('...it says it was not checked, and keeps the answer', UNCHECKED.test(text) && d.host.querySelector('input')?.value === 'it moves away', text.slice(0, 200));
+    d.done();
+}
+
+// ---------------------------------------------------------------------------
+// Every door to the checker, found by what it calls, not by a list the code
+// keeps: each must tell a lost computer from a server's answer.
+console.log('--- every surface that asks the checker ---');
+{
+    const files = [];
+    const walk = (dir) => {
+        for (const name of readdirSync(dir)) {
+            const p = join(dir, name);
+            if (statSync(p).isDirectory()) walk(p);
+            else if (/\.tsx?$/.test(name)) files.push(p);
+        }
+    };
+    walk(join(ROOT, 'src'));
+    const callers = files.filter(f => /\bapi\.checkAnswer\(|\bgradeAnswer\(/.test(readFileSync(f, 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '')));
+    const names = callers.map(f => relative(join(ROOT, 'src'), f).replace(/\\/g, '/')).sort();
+    // Pinned by name, so a new door shows up here as a change to this list.
+    const expected = ['components/MasteryGateModal.tsx', 'components/drills/DrillPlayer.tsx', 'components/feed/InlineQuestion.tsx', 'utils/grading.ts'];
+    check('the doors to the checker are the four known ones', JSON.stringify(names) === JSON.stringify(expected), names.join(', '));
+    for (const f of callers) {
+        const text = readFileSync(f, 'utf8');
+        check(`${relative(join(ROOT, 'src'), f).replace(/\\/g, '/')} tells a lost computer apart`, /\b(isUnreached|gotNoAnswer)\(/.test(text));
+    }
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+try { rmSync(outDir, { recursive: true, force: true }); } catch { /* a cache dir left behind costs nothing */ }
+process.exit(fail ? 1 : 0);

@@ -9,6 +9,7 @@ import { testsToGradeBy, runnableLanguage } from '../runner/languages';
 import { runVerdict } from '../runner/verdict';
 import { loadRunner } from '../runner/load';
 import type { RunResult } from '../runner/protocol';
+import { gotNoAnswer, isUnreached, unreachedError } from './serverReach';
 
 /** Result of grading one question — reported up exactly once. */
 export interface GradedAnswer {
@@ -110,9 +111,11 @@ export function gradeLocally(
 /**
  * Grade one answer the way every question surface does: closed formats by
  * local match, open ones through the checker with an honest fallback when it
- * cannot be reached. The feed and the quiz carrying their own copies, with
- * slightly different fallbacks, leaves a format added to one silently
- * ungradeable in the other — so there is exactly one.
+ * answers with an error, and an `isUnreached` throw when the computer could
+ * not be reached at all (no verdict, nothing to record). The feed and the
+ * quiz carrying their own copies, with slightly different fallbacks, leaves a
+ * format added to one silently ungradeable in the other — so there is exactly
+ * one.
  */
 export async function gradeAnswer(
     question: QuizQuestion,
@@ -147,9 +150,17 @@ export async function gradeAnswer(
             ...(res.unsure ? { unsure: true } : {}),
             ...(form && res.formMiss && !res.correct ? { formMiss: true, hint: typeof res.hint === 'string' ? res.hint : '' } : {}),
         };
-    } catch {
-        // Grader unreachable — the same bare comparison the server would have
-        // made, and reported as such so it is never written as evidence.
+    } catch (err) {
+        // No answer from the computer at all: there is no verdict to give. A
+        // letter-by-letter comparison here marked a right answer in other
+        // words "Not quite" on a phone that had lost the computer, so the
+        // question says it could not be checked and keeps the answer instead
+        // (`isUnreached` at the caller). A timeout may be a slow model on a
+        // server that is fine: the probe decides which it was.
+        if (await gotNoAnswer(err)) throw isUnreached(err) ? err : unreachedError();
+        // The server answered with an error: the same bare comparison the
+        // server would have made, and reported as such so it is never written
+        // as evidence.
         // On a form task every letter counts, but capitals and punctuation
         // only when the task is about them, which a bare comparison cannot
         // tell: the server's fallback leaves both out the same way.
