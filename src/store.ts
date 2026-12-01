@@ -35,6 +35,12 @@ import {
     AtlasSettings, ATLAS_SETTINGS_KEY, DEFAULT_ATLAS_SETTINGS, normalizeAtlasSettings,
 } from './components/atlas/atlasSettings';
 
+/** No answer from the computer, and the probe agrees: the line under the header
+ *  already says so, so a load or save that failed this way adds no toast. */
+async function lostWithServer(err: unknown): Promise<boolean> {
+    return await gotNoAnswer(err) && (serverDown() || await confirmUnreachable());
+}
+
 type View = 'today' | 'projects' | 'workspace' | 'settings' | 'atlas';
 /**
  * TWO QUESTIONS, NOT FOUR ANSWERS.
@@ -1869,7 +1875,8 @@ export const useStore = create<AppState>((set, get) => ({
             // on resume. Nothing is wrong and nothing is actionable — the next tick
             // refetches — so background callers stay quiet. Only a load the learner
             // actually triggered (app start, manual refresh) reports.
-            if (!silent) get().addToast('error', i18n.t('Failed to load projects'), e.message);
+            if (silent || await lostWithServer(e)) return;
+            get().addToast('error', i18n.t('Failed to load projects'), e.message);
         } finally {
             if (projectsRequest === request) projectsRequest = null;
         }
@@ -1952,7 +1959,7 @@ export const useStore = create<AppState>((set, get) => ({
             // screen is already the message, and the feed loads once it opens.
             // Toasting it would show "Failed to load your feed" on the first
             // screen after a phone is connected by its code, which unlocks in a second.
-            if (e?.data?.authRequired) return;
+            if (e?.data?.authRequired || await lostWithServer(e)) return;
             get().addToast('error', i18n.t('Failed to load your feed'), e.message);
         }
     },
@@ -1992,6 +1999,7 @@ export const useStore = create<AppState>((set, get) => ({
         } catch (e: any) {
             if (seq !== feedSeq) return;
             set({ feedLoading: false });
+            if (await lostWithServer(e)) return;
             get().addToast('error', i18n.t('Failed to load more cards'), e.message);
         }
     },
@@ -2144,7 +2152,7 @@ export const useStore = create<AppState>((set, get) => ({
             // No answer from the computer, and the probe agrees: the line under
             // the header says why, once, rather than a toast for every card
             // answered meanwhile. A request lost while the server is there keeps it.
-            if (await gotNoAnswer(e) && (serverDown() || await confirmUnreachable())) return false;
+            if (await lostWithServer(e)) return false;
             get().addToast('error', i18n.t('Failed to save your progress'), messageOf(e));
             return false;
         }

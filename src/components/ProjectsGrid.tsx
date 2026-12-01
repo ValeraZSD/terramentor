@@ -45,6 +45,7 @@ import { Project, ScheduleOverviewRow } from '../types';
 import { api } from '../api';
 import { usePointerVerb } from '../utils/platform';
 import { useTranslation } from 'react-i18next';
+import { useServerDown } from '../hooks/useServerDown';
 import { useDragA11y, useDragKeyboard, useMovedSay, projectName } from '../hooks/useDragA11y';
 import { takeDraft, type CreationInput } from './creation/creationRuns';
 import { forgetOpenedCourseLink, onOpenedCourseLink, openedCourseLink } from '../utils/openedCourseLink';
@@ -82,6 +83,7 @@ const showFrom = (search: string): Show => {
 
 export default function ProjectsGrid() {
     const { t } = useTranslation();
+    const serverDown = useServerDown();
     const pointerVerb = usePointerVerb();
     const projects = useStore(s => s.projects);
     const setProjects = useStore(s => s.setProjects);
@@ -484,7 +486,9 @@ export default function ProjectsGrid() {
                         );
                     })()}
 
-                    {projects.length === 0 && (
+                    {/* With the computer unreachable the list is unknown, not empty: the
+                        line under the header says so, and "No projects yet" would be false. */}
+                    {projects.length === 0 && !serverDown && (
                         <div className="text-center py-16">
                             <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No projects yet")}</p>
                             <p className="text-slate-500 dark:text-slate-400 mt-1">
