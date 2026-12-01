@@ -131,8 +131,8 @@ const ROWS = [
     { row: { key: 'c', name: 'scan.pdf', size: 10, status: 'done', doc: { ...OK_DOC, id: '2', noText: true } }, listed: null },
     { row: { key: 'd', name: 'lecture-video.mp4', size: 30e6, status: 'done', error: 'Over the 25 MB limit for one file.' },
         listed: ['lecture-video.mp4', 'Over the 25 MB limit for one file.'] },
-    { row: { key: 'e', name: 'old.pdf', size: 10, status: 'done', doc: { ok: false, name: 'old.pdf', error: 'File does not look like a valid PDF.' } },
-        listed: ['old.pdf', 'File does not look like a valid PDF.'] },
+    { row: { key: 'e', name: 'old.pdf', size: 10, status: 'done', doc: { ok: false, name: 'old.pdf', error: 'This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.' } },
+        listed: ['old.pdf', 'This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.'] },
     { row: { key: 'f', name: 'odd.bin', size: 10, status: 'done', doc: { ok: false, name: 'odd.bin' } },
         listed: ['odd.bin', 'It could not be read.'] },
     { row: { key: 'g', name: 'example.com', size: 0, status: 'done', url: 'https://example.com/page', fail: { reason: 'blocked', fix: 'file' } },
@@ -237,6 +237,7 @@ if (details) {
         check(`${g.name}: named, a red mark, the reason in red`, !!li && red(li.querySelector('svg')) && red(reasonEl), li?.innerHTML.slice(0, 120));
     }
     check('it says where a fixed file can go', text.includes("Once a file is fixed, it can be added in the course's Vault."));
+    check(`it says what the course is made from ("the other ${ADDED}")`, text.includes(`The course is made from the other ${ADDED}.`));
     check('no box of its own scrolls inside the body', ![...details.querySelectorAll('*')].some(el => /overflow-(y-)?(auto|scroll)/.test(el.getAttribute('class') ?? '')));
 }
 // The other view: the Activity log.
@@ -247,7 +248,7 @@ await view.unmount();
 
 runWith(got.filter(g => g.link));
 view = await mountRun();
-check("links alone, nothing else: the box, \"N of N\", with no Vault line", box()?.querySelector("h3")?.textContent.trim() === `Not added to the course: ${got.filter(g => g.link).length} of ${got.filter(g => g.link).length}` && !box().textContent.includes("Vault"), box()?.textContent.slice(0, 80));
+check("links alone, nothing else: the box, \"N of N\", with no Vault line", box()?.querySelector("h3")?.textContent.trim() === `Not added to the course: ${got.filter(g => g.link).length} of ${got.filter(g => g.link).length}` && !box().textContent.includes("Vault") && !box().textContent.includes("made from the other"), box()?.textContent.slice(0, 80));
 await view.unmount();
 
 for (const [label, items] of [['nothing left out', []], ['no list kept (a run picked up after a reload)', undefined]]) {

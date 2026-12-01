@@ -216,6 +216,8 @@ const STRUCTURED = {
     xlsx: 'xlsx',
     pptx: 'pptx',
 };
+/** The program a person opens an Office file in, for a refusal they can act on. */
+const OFFICE_PROGRAM = { docx: 'Word', xlsx: 'Excel', pptx: 'PowerPoint' };
 
 function extOf(filename) {
     const m = /\.([a-z0-9]+)$/i.exec(filename || '');
@@ -491,7 +493,9 @@ export async function extractText(buffer, filename) {
     let meta = {};
 
     if (structured === 'pdf' || (!structured && isPdf(buffer))) {
-        if (!isPdf(buffer)) throw new KeyedError('File does not look like a valid PDF.');
+        // A learner reads these where the file is listed: what is wrong, in
+        // plain words, then what to do (no format names a person does not know).
+        if (!isPdf(buffer)) throw new KeyedError('This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.');
         kind = 'pdf';
         ({ text, meta } = await extractPdf(buffer));
     } else if (!structured && (isJpeg(buffer) || isPng(buffer) || isWebp(buffer))) {
@@ -502,7 +506,7 @@ export async function extractText(buffer, filename) {
     } else if (structured) {
         // docx / xlsx / pptx — must actually be a ZIP-based Office document.
         if (!isZip(buffer)) {
-            throw new KeyedError('File does not look like a valid {{type}} (expected a ZIP-based Office document).', { type: ext.toUpperCase() });
+            throw new KeyedError('This {{type}} file could not be opened: it may be damaged. Open it in {{type}}, save it again and add that copy.', { type: OFFICE_PROGRAM[ext] ?? ext.toUpperCase() });
         }
         // Inspect the central directory and reject zip bombs before any parser
         // inflates the bytes. extractPptx reuses this same loaded zip.
@@ -524,7 +528,7 @@ export async function extractText(buffer, filename) {
         }
         const utf16 = decodeUtf16Bom(buffer);
         if (utf16 === null ? looksBinary(buffer) : garbledUtf16(utf16)) {
-            throw new KeyedError('File looks binary, not text — it can\'t be read as study material.');
+            throw new KeyedError('The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file, or for a video, paste its YouTube link.');
         }
         kind = 'text';
         text = utf16 ?? buffer.toString('utf8');

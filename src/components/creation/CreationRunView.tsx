@@ -79,7 +79,15 @@ function NotAddedList({ items, added }: { items: NotAdded[] | undefined; added: 
                     </li>
                 ))}
             </ul>
-            {items.some(item => !item.link) && <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">{t("Once a file is fixed, it can be added in the course's Vault.")}</p>}
+            {/* What happens now, before what to do later: a stranger read the red
+                box as "something broke" until it said the rest went in. */}
+            {(added > 0 || items.some(item => !item.link)) && (
+                <p className="mt-3 text-sm text-slate-700 dark:text-slate-200">
+                    {[added > 0 ? t("The course is made from the other {{n}}.", { n: fmt(added) }) : '',
+                        items.some(item => !item.link) ? t("Once a file is fixed, it can be added in the course's Vault.") : '']
+                        .filter(Boolean).join(' ')}
+                </p>
+            )}
         </section>
     );
 }
