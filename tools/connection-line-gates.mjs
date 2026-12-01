@@ -17,7 +17,9 @@
  * shapes a browser gives when the server never answers (Chrome's
  * "Failed to fetch", Safari's "Load failed", a proxy's plain-text 502). What
  * counts as a verdict, a line or a kept answer is read from what is on screen
- * and what reached the network, never from the code's own flags.
+ * and what reached the network, never from the code's own flags. The real
+ * store and Projects page are loaded in a page of their own for the loads:
+ * no toast and no "No projects yet" while the computer is gone.
  *
  * --root runs the same cases against another checkout's sources (a worktree
  * of origin/main, say): before the fix the grader, card, check and drill
@@ -510,6 +512,91 @@ console.log('--- every surface that asks the checker ---');
     for (const f of callers) {
         const text = readFileSync(f, 'utf8');
         check(`${relative(join(ROOT, 'src'), f).replace(/\\/g, '/')} tells a lost computer apart`, /\b(isUnreached|gotNoAnswer)\(/.test(text));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The real store and the Projects page, in a page of their own: a load that
+// fails because the computer is gone adds no toast (the line already says
+// why), and the Projects page does not call an unknown list empty. A load the
+// server answered with an error still toasts, so a store that never toasts
+// cannot pass.
+console.log('--- loads and the Projects page with the computer gone ---');
+{
+    const pageBundle = (await esbuild.build({
+        stdin: {
+            contents: `
+                import { useStore } from './src/store';
+                import ProjectsGrid from './src/components/ProjectsGrid';
+                import { MemoryRouter } from 'react-router-dom';
+                import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
+                const mount = (el) => { const root = createRoot(el); act(() => root.render(createElement(MemoryRouter, null, createElement(ProjectsGrid)))); return root; };
+                window.__gate = { useStore, mount, act };`,
+            resolveDir: ROOT, loader: 'tsx',
+        },
+        bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
+        define: { 'process.env.NODE_ENV': '"development"' },
+        loader: { '.css': 'empty', '.svg': 'dataurl' },
+        // --root may name a bare copy of src/ with no packages of its own.
+        nodePaths: [join(repo, 'node_modules')],
+    })).outputFiles[0].text;
+
+    /** A fresh page: `answer(path)` returns a Response, or throws as a browser does with no server. */
+    const storePage = (answer) => {
+        const d = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
+        const w = d.window;
+        w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+        w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+        w.IS_REACT_ACT_ENVIRONMENT = true;
+        w.MessageChannel = MessageChannel;
+        w.fetch = async (url) => answer(new URL(String(url), 'http://localhost/').pathname);
+        w.eval(pageBundle);
+        const g = w.__gate;
+        const flush = () => g.act(() => new Promise(r => w.setTimeout(r, 120)));
+        return { ...g, w, el: w.document.getElementById('root'), flush, toasts: () => g.useStore.getState().toasts.map(t => t.message), close: () => w.close() };
+    };
+    const gone = () => { throw new TypeError('Failed to fetch'); };
+    const broken = (path) => path === '/api/build' ? json({ build: 'x' }) : json({ error: 'database is locked' }, 500);
+
+    {
+        const p = storePage(gone);
+        await p.act(async () => { await p.useStore.getState().loadProjects(); });
+        await p.flush();
+        check('a load of the course list the computer never answered adds no toast', p.toasts().length === 0, p.toasts().join(' | '));
+        await p.act(async () => { await p.useStore.getState().loadFeed(); });
+        await p.flush();
+        check('...nor does a feed load', p.toasts().length === 0, p.toasts().join(' | '));
+        p.useStore.setState({ feedCards: [{ key: 'q:1', type: 'question' }], feedExhausted: false, feedLoading: false });
+        await p.act(async () => { await p.useStore.getState().extendFeed(); });
+        await p.flush();
+        check('...nor loading more cards', p.toasts().length === 0, p.toasts().join(' | '));
+        p.close();
+    }
+    {
+        const p = storePage(broken);
+        await p.act(async () => { await p.useStore.getState().loadProjects(); });
+        await p.flush();
+        check('a course-list load the server refused still says so', p.toasts().includes('Failed to load projects'), p.toasts().join(' | ') || 'no toast');
+        p.close();
+    }
+    {
+        const p = storePage(gone);
+        p.useStore.setState({ projects: [], _navigate: () => { } });
+        p.mount(p.el);
+        await p.act(async () => { await p.useStore.getState().loadProjects(); });
+        await p.flush();
+        check('the Projects page with the computer gone does not say there are no courses', !/No projects yet/.test(p.el.textContent),
+            p.el.textContent.slice(0, 200));
+        p.close();
+    }
+    {
+        const p = storePage((path) => path === '/api/projects' ? json([]) : json({}));
+        p.useStore.setState({ projects: [], _navigate: () => { } });
+        p.mount(p.el);
+        await p.act(async () => { await p.useStore.getState().loadProjects(); });
+        await p.flush();
+        check('...and with the computer there and no courses, it does', /No projects yet/.test(p.el.textContent), p.el.textContent.slice(0, 200));
+        p.close();
     }
 }
 
