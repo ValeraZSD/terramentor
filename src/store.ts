@@ -26,7 +26,7 @@ import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
-import { type PagePatternId, DEFAULT_PAGE_PATTERN, clampPatternStrength, isPagePatternId, pagePatternImage } from './utils/pagePattern';
+import { type PagePatternId, DEFAULT_PAGE_PATTERN, clampPatternStrength, isPagePatternId, narrowVeil, pagePatternImage } from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
@@ -155,6 +155,9 @@ interface ThemeCache {
      *  pattern. The choice itself rides beside it for the store's first state. */
     pagePattern?: string | null;
     otherPagePattern?: string | null;
+    /** The veil a narrow canvas lays over it, per mode the same way. */
+    pageVeilNarrow?: number;
+    otherPageVeilNarrow?: number;
     pagePatternId?: string;
     pagePatternStrength?: number;
 }
@@ -217,17 +220,24 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
     // (which runs before the contrast is known) never paints one either.
     const imageFor = (mode: Theme) => (contrastMore ? null : pagePatternImage(id, mode, tint, strength));
     const image = imageFor(theme);
+    // A canvas with no room beside its column (a phone) shows the drawing
+    // behind the text under this veil (`.page-canvas` in index.css).
+    const veil = narrowVeil(theme, tint, strength);
     if (image) {
         root.style.setProperty('--page-pattern', image);
+        root.style.setProperty('--page-veil-narrow', String(veil));
         root.setAttribute('data-page-pattern', id);
     } else {
         root.style.removeProperty('--page-pattern');
+        root.style.removeProperty('--page-veil-narrow');
         root.removeAttribute('data-page-pattern');
     }
     const other: Theme = theme === 'dark' ? 'light' : 'dark';
     patchThemeCache({
         pagePattern: image,
         otherPagePattern: choice === 'system' ? imageFor(other) : undefined,
+        pageVeilNarrow: veil,
+        otherPageVeilNarrow: choice === 'system' ? narrowVeil(other, tint, strength) : undefined,
         pagePatternId: id,
         pagePatternStrength: strength,
     });

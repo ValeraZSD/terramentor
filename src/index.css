@@ -32,7 +32,9 @@ html.dark {
    `--lane` either side of the middle (each canvas sets its own), and the veil
    fades out over 8rem past it, leaving the margins the whole drawing.
    LANE_VEIL in pagePattern.ts is the 0.95 and 0.8 here, and says why they
-   differ. */
+   differ. A canvas with no room beside the column (a phone) gets one even,
+   lighter veil instead, so the drawing shows faintly behind the cards and
+   text (`narrowVeil` in pagePattern.ts picks how light). */
 .page-canvas {
   background-color: rgb(var(--c-slate-100));
 }
@@ -43,20 +45,31 @@ html.dark {
 
 html[data-page-pattern] .page-canvas {
   --page-veil: rgb(var(--c-slate-100) / 0.95);
+  --page-veil-all: rgb(var(--c-slate-100) / var(--page-veil-narrow, 0.95));
   background-image:
     linear-gradient(90deg,
       transparent calc(50% - var(--lane, 21rem) - 8rem),
       var(--page-veil) calc(50% - var(--lane, 21rem)),
       var(--page-veil) calc(50% + var(--lane, 21rem)),
       transparent calc(50% + var(--lane, 21rem) + 8rem)),
+    linear-gradient(var(--page-veil-all), var(--page-veil-all)),
     var(--page-pattern);
-  background-size: 100% 100%, 20rem 20rem;
-  background-repeat: no-repeat, repeat;
-  background-position: 0 0, center top;
+  /* Exactly one veil is drawn: the column's on a canvas with at least 2rem
+     beside the column on each side, the even one (store.ts `narrowVeil`, on
+     `--page-veil-narrow`) on a narrower canvas such as a phone's. A layer
+     sized 0 is not painted, and the factor of 1000 turns the width test into
+     a switch. */
+  background-size:
+    clamp(0px, (100% - 2 * var(--lane, 21rem) - 4rem) * 1000, 100%) 100%,
+    clamp(0px, (2 * var(--lane, 21rem) + 4rem - 100%) * 1000, 100%) 100%,
+    20rem 20rem;
+  background-repeat: no-repeat, no-repeat, repeat;
+  background-position: 0 0, 0 0, center top;
 }
 
 html.dark[data-page-pattern] .page-canvas {
   --page-veil: rgb(var(--c-slate-900) / 0.8);
+  --page-veil-all: rgb(var(--c-slate-900) / var(--page-veil-narrow, 0.8));
 }
 
 /* More contrast, a forced palette and paper get the plain page. */

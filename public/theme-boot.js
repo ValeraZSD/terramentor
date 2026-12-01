@@ -43,6 +43,7 @@
                 t.themeVars = t.otherVars;
                 t.themeSurface = t.otherSurface;
                 t.pagePattern = t.otherPagePattern;
+                t.pageVeilNarrow = t.otherPageVeilNarrow;
             }
         }
         if (t.theme) {
@@ -72,6 +73,9 @@
         if (typeof t.pagePattern === 'string' && /^url\("data:image\/svg\+xml,[^"]*"\)$/.test(t.pagePattern)
             && /^[a-z]+$/.test(t.pagePatternId)) {
             root.style.setProperty('--page-pattern', t.pagePattern);
+            if (typeof t.pageVeilNarrow === 'number' && t.pageVeilNarrow >= 0 && t.pageVeilNarrow <= 1) {
+                root.style.setProperty('--page-veil-narrow', String(t.pageVeilNarrow));
+            }
             root.setAttribute('data-page-pattern', t.pagePatternId);
         }
         if (t.accentRgb) root.style.setProperty('--accent-rgb', t.accentRgb);

@@ -252,7 +252,8 @@ Latest result, 23 November 2026, NVDA 2026.3 with Microsoft Edge:
   above their contrast floors in light and dark, and a project colour is darkened until white
   text on it meets AA.
 - `page-pattern-gates.mjs`: a background pattern (Settings → General → Appearance → Background)
-  keeps muted text in the reading column at AA over its strongest line, in every shipped colour
+  keeps muted text in the reading column, and across the whole page on a narrow screen, at AA
+  over its strongest line, in every shipped colour
   theme, light and dark (a theme whose muted text is under AA on the plain page loses at most 3%
   more), and is gone under Higher contrast, a forced colour palette and print. A Higher contrast
   chosen in Settings holds from the first frame of a load; one that follows the system holds once

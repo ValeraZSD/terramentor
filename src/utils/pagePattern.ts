@@ -27,7 +27,10 @@ import { themeRamp, type ThemeMode } from './themeRamp';
  * fixed` would repaint on every scroll and is ignored by iOS Safari. Each
  * canvas names its reading column's half width (`--lane`), and a veil in the
  * page colour lies over the pattern inside it, so lines of text sit on a page
- * that is almost plain while the margins carry the drawing.
+ * that is almost plain while the margins carry the drawing. A canvas too
+ * narrow for margins (a phone) gets one even veil over the whole page instead,
+ * as light as keeps muted text readable over the drawing's darkest line
+ * (`narrowVeil`), so the pattern still shows behind the cards and text.
  *
  * WHAT IT COSTS. One SVG of 4 to 8 KB per pattern, made in the page as
  * a data: URL (no file to fetch, nothing to cache wrongly); the browser draws
@@ -266,6 +269,43 @@ export function patternInk(mode: ThemeMode, tint: string, strength: number): { i
  *  muted text is 4.64:1 on the plain page), so its column is nearly plain; dark
  *  mode's muted text has room to spare and lets more of the drawing through. */
 export const LANE_VEIL = { light: 0.95, dark: 0.8 } as const;
+
+/** The least share of the pattern hidden on a NARROW canvas: one with no room
+ *  beside its column, as on a phone, where the drawing shows behind the cards
+ *  and the text instead, and quieter than in a wide window's margins. */
+export const NARROW_VEIL_FLOOR = 0.35;
+
+const rgbOf = (hex: string): [number, number, number] =>
+    [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map(v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrastOf = (a: number[], b: number[]) => {
+    const x = luminance(a), y = luminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+const mixRgb = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i] - v) * t);
+
+/** The veil over a narrow canvas, for a mode, a tint and a strength: the least,
+ *  from NARROW_VEIL_FLOOR up to the column's LANE_VEIL, that keeps muted text
+ *  readable over the strongest stroke (AA, or within 3% of what it has on the
+ *  plain page when that is under AA). A dark page needs little, a pale tinted
+ *  one about half, white nearly all of it. */
+export function narrowVeil(mode: ThemeMode, tint: string, strength: number): number {
+    const ramp = themeRamp(mode, tint);
+    const page = rgbOf(ramp[mode === 'dark' ? '900' : '100']);
+    const muted = rgbOf(ramp[mode === 'dark' ? '400' : '500']);
+    const { ink, opacity } = patternInk(mode, tint, strength);
+    const stroke = mixRgb(page, rgbOf(ink), opacity);
+    const plain = contrastOf(muted, page);
+    const lane = Math.round(LANE_VEIL[mode] * 100);
+    for (let step = Math.round(NARROW_VEIL_FLOOR * 100); step < lane; step++) {
+        const over = contrastOf(muted, mixRgb(stroke, page, step / 100));
+        if (plain < 4.5 ? over >= plain * 0.97 : over >= 4.5) return step / 100;
+    }
+    return lane / 100;
+}
 
 /** The CSS background for a pattern, or null for none. Every theme repaint
  *  asks for it (and a slider drag asks once per step), so the last few are

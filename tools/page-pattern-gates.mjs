@@ -61,7 +61,7 @@ try {
     mod = await bundleTs('src/utils/pagePattern.ts', scratch, {
         what: 'page patterns',
         needs: ['PAGE_PATTERN_IDS', 'PAGE_PATTERNS', 'TILE', 'LANE_VEIL', 'layoutPattern', 'computeLayout', 'patternSvg', 'patternInk', 'svgDataUrl', 'pagePatternImage',
-            'MIN_PATTERN_STRENGTH', 'MAX_PATTERN_STRENGTH', 'DEFAULT_PATTERN_STRENGTH', 'clampPatternStrength'],
+            'MIN_PATTERN_STRENGTH', 'MAX_PATTERN_STRENGTH', 'DEFAULT_PATTERN_STRENGTH', 'clampPatternStrength', 'narrowVeil', 'NARROW_VEIL_FLOOR'],
         plugins: [stubPlugin],
     });
 } finally {
@@ -69,7 +69,7 @@ try {
 }
 if (!mod) process.exit(0);
 const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, computeLayout, patternSvg, patternInk, svgDataUrl, pagePatternImage,
-    MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, DEFAULT_PATTERN_STRENGTH, clampPatternStrength } = mod;
+    MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, DEFAULT_PATTERN_STRENGTH, clampPatternStrength, narrowVeil, NARROW_VEIL_FLOOR } = mod;
 const { themeRamp } = await import(pathToFileURL(join(root, 'src/utils/themeRamp.ts')).href);
 
 const PATTERNS = PAGE_PATTERN_IDS.filter((id) => id !== 'none');
@@ -258,6 +258,17 @@ for (const tint of TINTS) {
         ok(`${mode} · ${tint} · muted text in the column stays readable over the pattern`,
             plain < 4.5 ? over >= plain * 0.97 : over >= 4.5,
             `${over.toFixed(2)}:1 over the strongest stroke, ${plain.toFixed(2)}:1 on the plain page`);
+        // A canvas with no room beside its column (a phone) lays one even veil
+        // over everything, as light as the text allows at that strength.
+        const bad = [];
+        for (let s = MIN_PATTERN_STRENGTH; s <= MAX_PATTERN_STRENGTH; s += 10) {
+            const v = narrowVeil(mode, tint, s);
+            const p = patternInk(mode, tint, s);
+            const under = ratio(muted, mix(mix(page, hexToRgb(p.ink), p.opacity), page, v));
+            const fine = plain < 4.5 ? under >= plain * 0.97 : under >= 4.5;
+            if (!fine || v < NARROW_VEIL_FLOOR || v > LANE_VEIL[mode]) bad.push(`${s}%: veil ${v}, ${under.toFixed(2)}:1`);
+        }
+        ok(`${mode} · ${tint} · muted text under the narrow-screen veil stays readable at every strength`, bad.length === 0, bad.join('; '));
         // And the drawing is there to see at the weakest strength: not a
         // setting that does nothing.
         const faint = patternInk(mode, tint, MIN_PATTERN_STRENGTH);
@@ -285,8 +296,8 @@ ok('schema · both rows are client-writable and kept per device like the interfa
 
 const CSS = read('src/index.css');
 const rem = TILE / 16;
-ok('css · the tile is drawn at TILE / 16 rem', new RegExp(`background-size:\\s*100% 100%,\\s*${rem}rem ${rem}rem`).test(CSS),
-    `no "background-size: 100% 100%, ${rem}rem ${rem}rem" in .page-canvas`);
+ok('css · the tile is drawn at TILE / 16 rem', new RegExp(`background-size:[^;]*,\\s*${rem}rem ${rem}rem;`).test(CSS),
+    `no "background-size: ..., ${rem}rem ${rem}rem" in .page-canvas`);
 const veils = [...CSS.matchAll(/--page-veil:\s*rgb\(var\(--c-slate-(\d+)\)\s*\/\s*([\d.]+)\)/g)];
 const veilOf = (rung) => Number(veils.find((m) => m[1] === rung)?.[2]);
 ok('css · the veil is the page colour at LANE_VEIL, per mode',
@@ -309,8 +320,25 @@ const canvasBody = /html\[data-page-pattern\] \.page-canvas\s*\{([^}]*)\}/.exec(
 const veilAt = canvasBody.indexOf('var(--page-veil)'), patternAt = canvasBody.indexOf('var(--page-pattern)');
 ok('css · the veil is the top layer, over the pattern', veilAt >= 0 && patternAt > veilAt,
     'var(--page-veil) does not come before var(--page-pattern) in background-image');
-const laneStops = (canvasBody.match(/var\(--lane,/g) ?? []).length;
+const laneGradient = /linear-gradient\(90deg,([^;]*?)\),\s*linear-gradient/.exec(canvasBody)?.[1] ?? '';
+const laneStops = (laneGradient.match(/var\(--lane,/g) ?? []).length;
 ok('css · the veil\'s four stops all follow --lane', laneStops === 4, `${laneStops} of the gradient's stops read var(--lane)`);
+// Exactly one veil per canvas: the column's where the canvas has room beside
+// it, the even one where it has none, switched on the same width both ways.
+const sizeValue = (/background-size:([^;]*);/.exec(canvasBody)?.[1] ?? '').replace(/\s+/g, ' ').trim();
+const [, wideAt, narrowAt] = /^clamp\(0px, \(100% - (.+?)\) \* 1000, 100%\) 100%, clamp\(0px, \((.+?) - 100%\) \* 1000, 100%\) 100%, /
+    .exec(sizeValue) ?? [];
+ok('css · the column veil and the even veil switch at the same width, one or the other',
+    wideAt != null && narrowAt != null && /var\(--lane, /.test(wideAt) && wideAt.replace(/ - /g, ' + ') === narrowAt,
+    `column veil above ${wideAt ?? '?'}, even veil below ${narrowAt ?? '?'}`);
+const evenVeil = [...CSS.matchAll(/--page-veil-all:\s*rgb\(var\(--c-slate-(\d+)\)\s*\/\s*var\(--page-veil-narrow,\s*([\d.]+)\)\)/g)];
+ok('css · the even veil is the page colour at --page-veil-narrow, falling back to LANE_VEIL per mode',
+    evenVeil.length === 2 && Number(evenVeil.find((m) => m[1] === '100')?.[2]) === LANE_VEIL.light
+    && Number(evenVeil.find((m) => m[1] === '900')?.[2]) === LANE_VEIL.dark,
+    evenVeil.map((m) => `slate-${m[1]} / ${m[2]}`).join(', ') || 'no --page-veil-all');
+const evenAt = canvasBody.indexOf('var(--page-veil-all)');
+ok('css · the even veil lies over the pattern too', evenAt > 0 && evenAt < patternAt,
+    'var(--page-veil-all) does not come before var(--page-pattern)');
 ok('css · the pattern never repaints on scroll (no fixed attachment)', !/page-canvas[^}]*background-attachment:\s*fixed/.test(CSS),
     'background-attachment: fixed on .page-canvas');
 const defaultLane = Number(/var\(--lane,\s*([\d.]+)rem\)/.exec(CSS)?.[1]);
@@ -351,17 +379,23 @@ const bootRun = (cache, systemDark = false) => {
         window: { matchMedia: (q) => ({ matches: systemDark && q === '(prefers-color-scheme: dark)' }) },
         JSON,
     });
-    return { image: props.get('--page-pattern'), id: attrs.get('data-page-pattern') };
+    return { image: props.get('--page-pattern'), id: attrs.get('data-page-pattern'), veil: props.get('--page-veil-narrow') };
 };
 {
     const light = pagePatternImage('leaves', 'light', '#bbf7d0', 50), dark = pagePatternImage('leaves', 'dark', '#bbf7d0', 50);
-    const base = { theme: 'light', themeChoice: 'system', themeVars: {}, otherVars: {}, pagePatternId: 'leaves', pagePattern: light, otherPagePattern: dark };
+    const base = { theme: 'light', themeChoice: 'system', themeVars: {}, otherVars: {}, pagePatternId: 'leaves', pagePattern: light, otherPagePattern: dark,
+        pageVeilNarrow: 0.6, otherPageVeilNarrow: 0.4 };
     const same = bootRun(base, false);
     ok('boot · the cached pattern is painted before the first frame', same.image === light && same.id === 'leaves',
         `painted ${same.id ?? 'nothing'}`);
+    ok('boot · the narrow veil for that mode lands with it', same.veil === '0.6', `--page-veil-narrow ${same.veil}`);
     const swapped = bootRun(base, true);
     ok('boot · a system theme now dark paints the dark pattern', swapped.image === dark && swapped.id === 'leaves',
         'theme-boot.js did not swap in otherPagePattern');
+    ok('boot · ...with the dark mode\'s narrow veil', swapped.veil === '0.4', `--page-veil-narrow ${swapped.veil}`);
+    ok('boot · a cached veil that is not a share is not replayed',
+        bootRun({ ...base, pageVeilNarrow: '1); background: red' }, false).veil === undefined
+        && bootRun({ ...base, pageVeilNarrow: 7 }, false).veil === undefined, 'a bad veil was set');
     const fixed = bootRun({ ...base, themeChoice: 'light' }, true);
     ok('boot · a fixed light theme keeps the light pattern on a dark system', fixed.image === light, 'swapped when it should not');
     const none = bootRun({ ...base, pagePattern: null, otherPagePattern: null }, false);
@@ -375,8 +409,8 @@ ok('store · Higher contrast paints and caches no pattern',
     /contrastMore \? null : pagePatternImage\(/.test(STORE) && /otherPagePattern: choice === 'system' \? imageFor\(other\)/.test(STORE),
     'applyPagePatternToDom no longer drops the image under more contrast (the boot script would paint it)');
 ok('boot · the store caches the pattern under the names the boot script reads',
-    /patchThemeCache\(\{\s*pagePattern: image,\s*otherPagePattern: [^\n]+\s*pagePatternId: id,/.test(STORE),
-    'store.ts applyPagePatternToDom no longer writes pagePattern / otherPagePattern / pagePatternId');
+    /patchThemeCache\(\{\s*pagePattern: image,\s*otherPagePattern: [^\n]+\s*pageVeilNarrow: veil,\s*otherPageVeilNarrow: [^\n]*narrowVeil\(other, [^\n]+\s*pagePatternId: id,/.test(STORE),
+    'store.ts applyPagePatternToDom no longer writes pagePattern / otherPagePattern / pageVeilNarrow / otherPageVeilNarrow / pagePatternId');
 
 const shapes = spawnSync(process.execPath, [join(root, 'tools/pattern-shapes.mjs'), '--check'], { encoding: 'utf8' });
 ok('shapes · the copied icon outlines match the installed icon set', shapes.status === 0, (shapes.stdout + shapes.stderr).trim());
