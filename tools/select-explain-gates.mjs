@@ -364,6 +364,10 @@ if (C) {
         asked.length === 1 && asked[0][1] === 7 && asked[0][2] === 'verbs' && asked[0][3] === 'The modal verbs kunnen and moeten take an infinitive.', JSON.stringify(asked));
     ok('the answer shows with the AI line', bar()?.textContent.includes(ANSWER) && /This is an AI\. It can make mistakes\./.test(bar()?.textContent ?? ''));
     ok('the pressed button went away, so the focus moved to the answer, not to the page', !!bar() && bar().contains(doc.activeElement), doc.activeElement?.outerHTML.slice(0, 80));
+    const mouseDown = (el) => { const e = new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }); el.dispatchEvent(e); return e.defaultPrevented; };
+    const answerText = bar().querySelector('[data-md]');
+    ok('a mouse can still select text in the answer; only a button press keeps the page selection',
+        !!answerText && mouseDown(answerText) === false && mouseDown(button('Close')) === true);
     window.getSelection().removeAllRanges();
     await fire();
     ok('the answer stays when the phone clears its selection on the tap', bar()?.textContent.includes(ANSWER));
@@ -438,6 +442,37 @@ if (C) {
     ok('…and the release offers Explain', !!button('Explain'), bar()?.outerHTML ?? 'no bar');
     await m.unmount();
 
+    // An answer that lands after the learner moved on leaves their focus where it is.
+    let answerNow;
+    globalThis.__api.explainSelection = () => new Promise(r => { answerNow = r; });
+    m = await mountLesson('<p>The modal verbs kunnen and moeten take an infinitive.</p>');
+    selectText(m.article, 'kunnen');
+    await fire();
+    await act(async () => { button('Explain').click(); });
+    await settle();
+    const elsewhere = doc.createElement('button');
+    doc.body.appendChild(elsewhere);
+    elsewhere.focus();
+    await act(async () => { answerNow({ explanation: ANSWER }); });
+    await settle();
+    ok('a late answer does not pull the focus back from where the learner went',
+        bar()?.textContent.includes(ANSWER) && doc.activeElement === elsewhere, doc.activeElement?.outerHTML.slice(0, 80));
+    elsewhere.remove();
+    globalThis.__api.explainSelection = async () => ({ explanation: ANSWER });
+    // A dialog opened over it takes its own Escape.
+    const dlg = doc.createElement('div');
+    dlg.setAttribute('aria-modal', 'true');
+    doc.body.appendChild(dlg);
+    let dialogHeard = 0;
+    const toDialog = () => { dialogHeard++; };
+    window.addEventListener('keydown', toDialog);
+    await act(async () => { doc.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    window.removeEventListener('keydown', toDialog);
+    dlg.remove();
+    ok('with a dialog over it, Escape goes to the dialog and the answer stays', dialogHeard === 1 && !!bar(), `heard ${dialogHeard}, bar ${!!bar()}`);
+    await act(async () => { button('Close')?.click(); });
+    await m.unmount();
+
     // A passage: Explain yes, a card no.
     globalThis.__calls = [];
     m = await mountLesson('<p>Dutch puts the infinitive at the very end of a sentence that has a modal verb in it.</p>');
@@ -496,7 +531,30 @@ if (C) {
         selectText(m.article, 'Dutch puts the infinitive at the very end of a sentence');
         await fire();
         ok('with no model, a passage offers nothing at all', !bar());
+        let heard = 0;
+        const listen = () => { heard++; };
+        window.addEventListener('keydown', listen);
+        await act(async () => { m.article.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+        window.removeEventListener('keydown', listen);
+        ok('…and an Escape passes through to the page, since nothing is drawn', heard === 1, `heard ${heard}`);
         await m.unmount();
+    }
+
+    // A status request that failed is asked again on the next selection, not remembered as "no model".
+    let failOnce = true;
+    globalThis.__api.getAIStatus = async () => { if (failOnce) { failOnce = false; throw new Error('network'); } return statusReady; };
+    const C4 = await load('SelectionExplain (status blip)', `export { default } from './src/components/feed/SelectionExplain.tsx';`);
+    if (C4) {
+        Comp = C4.default;
+        m = await mountLesson('<p>The modal verbs kunnen and moeten take an infinitive.</p>');
+        selectText(m.article, 'moeten');
+        await fire();
+        const first = !button('Make a card');
+        selectText(m.article, 'kunnen');
+        await fire();
+        ok('one failed status request does not turn Explain into Make a card', first && !!button('Explain'), bar()?.outerHTML ?? 'no bar');
+        await m.unmount();
+        globalThis.__api.getAIStatus = async () => status;
     }
 
     // A touch screen: a bar along the bottom, not by the selection.

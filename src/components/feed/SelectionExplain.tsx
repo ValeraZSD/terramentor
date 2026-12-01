@@ -169,8 +169,13 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
 
     // After a press the panel takes the focus, so a keyboard or screen reader
     // follows the answer instead of being left on a button that is gone.
+    // Only on leaving the offer: an answer that lands later never pulls the
+    // focus back from wherever the learner moved it meanwhile.
+    const lastPhase = useRef<Phase>('offer');
     useEffect(() => {
-        if (phase === 'offer') return;
+        const was = lastPhase.current;
+        lastPhase.current = phase;
+        if (was !== 'offer' || phase === 'offer') return;
         const box = boxRef.current;
         if (box && !box.contains(document.activeElement)) box.focus({ preventScroll: true });
     }, [phase]);
@@ -180,7 +185,11 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
     useEffect(() => {
         if (!open) return;
         const onKey = (e: KeyboardEvent) => {
-            const inside = !!boxRef.current?.contains(document.activeElement);
+            const box = boxRef.current;
+            // Nothing drawn (no model and a passage, say), or a dialog opened
+            // over it: the key is not this surface's.
+            if (!box || [...document.querySelectorAll('[aria-modal="true"]')].some(d => !box.contains(d))) return;
+            const inside = box.contains(document.activeElement);
             if (e.key === 'Escape') {
                 // One Escape closes the topmost thing only: this, not a dialog under it.
                 e.stopPropagation();
@@ -243,13 +252,14 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         }
     };
 
-    // Keep the page's selection while a mouse presses a button here: the
-    // selection clears on mousedown's default, not pointerdown's. The release
-    // is caught on the document, wherever the pointer is let go.
+    // Keep the page's selection while a mouse presses a BUTTON here: the
+    // selection clears on mousedown's default, not pointerdown's. Text in the
+    // answer stays selectable. The release is caught on the document,
+    // wherever the pointer is let go.
     const hold = {
         onPointerDown: () => { pressing.current = true; },
         onMouseDown: (e: ReactMouseEvent) => {
-            if (!(e.target as HTMLElement).closest('textarea')) e.preventDefault();
+            if ((e.target as HTMLElement).closest('button')) e.preventDefault();
         },
     };
 
