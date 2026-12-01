@@ -1227,8 +1227,10 @@ and platform (`appVersion()`, `server/version.js`). A failure's detail is
 `failureFacts()` (`server/failureFacts.js`): a word from a fixed list or an HTTP
 status, never the error's text. Code that turns a model's answer down marks the error
 with `rejected(err, word)`, a word from `REJECTIONS` (`unusableReply`, `vetoed`), which
-the task's failure record keeps as `rejection`, so a failed task reads `unusableReply`
-instead of `error`. `ai.request` and `ai.stream` add `usageFacts()`
+the task's failure record keeps as `rejection`, so a failed task whose throw is marked
+reads that word instead of `error`. Marked today: the feed's lesson plan, and the quiz and
+flashcard writers' parse, answer-check and defect-gate refusals (`server/studyMaterial.js`).
+A stream that is aborted during the `USAGE_WAIT_MS` wait still throws the abort. `ai.request` and `ai.stream` add `usageFacts()`
 (`server/usageFacts.js`): tokens in and out from any usage block, and `USD <cost>` only
 on the OpenRouter wire, whose `usage.cost` is sent by default on every response. A
 stream is read on for up to `USAGE_WAIT_MS` after its finish chunk, because that usage

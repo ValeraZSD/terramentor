@@ -1156,8 +1156,8 @@ provider, which model id, which operation, how long, how much came back, the tok
 when the endpoint reports them, and the cost in US dollars when the endpoint is OpenRouter, which
 sends it with every answer; the app keeps no price list of its own), background jobs and
 their failures (why one failed, as a word from a fixed list or an HTTP status: `http 402`,
-`timeout`, `unusableReply` for an answer that was not the shape asked for, `vetoed` for one a
-check refused; never the error's text), projects created, imported and deleted, each server
+`timeout`, `unusableReply` for an answer the app could not use, `vetoed` for one a check
+refused; never the error's text), projects created, imported and deleted, each server
 start (the app version, how it is installed, the update channel, the commit when known, the
 Node.js version and the operating system), and each press of
 "Share it on Tailscale" with whether it took and, if not, which kind of refusal (a word from a
@@ -1178,7 +1178,8 @@ The downloaded file starts with a study summary, worked out from your study reco
 moment you press Download: study days, study minutes and the minutes per activity (reading,
 questions, cards, checks, paper exercises), proven topics, checks taken, questions answered,
 card reviews done in the app and how many of them were Again, Hard, Good and Easy, mock exams
-finished, mock exams and placement checks started and not finished, the number of courses,
+finished, mock exams not yet handed in or not yet marked, placement checks written and not yet
+answered (courses in the trash left out of both), the number of courses,
 the first study day, and one line per week (days, minutes, checks, answers, reviews) for up to a year.
 It is numbers and dates only: it selects no title, note, card, question, answer or course name,
 so none can be in the file. It is not stored anywhere and the app does not send it either; it is

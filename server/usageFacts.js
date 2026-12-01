@@ -8,7 +8,7 @@ const COST_IN_USD = new Set(['openrouter']);
 
 const count = (n) => (Number.isInteger(n) && n >= 0 ? n : null);
 
-/** A dollar amount as the provider gave it, without float noise or an exponent. */
+/** A dollar amount as the provider gave it, without float noise; under 1e-10 it is written as an exponent. */
 function dollars(cost) {
     if (cost === 0) return '0';
     const text = cost.toFixed(10).replace(/0+$/, '').replace(/\.$/, '');
