@@ -116,7 +116,7 @@ export function userAgent(detail) {
  * i.e. never on a development machine, which is precisely why it needs a test.
  */
 export function readGitCommit(root = repoRoot) {
-    if (/^[0-9a-f]{7,40}$/i.test(process.env.GIT_SHA || '')) return process.env.GIT_SHA;
+    if (/^[0-9a-f]{7,40}$/i.test(process.env.GIT_SHA || '')) return process.env.GIT_SHA.toLowerCase();
     try {
         const gitDir = join(root, '.git');
         if (!existsSync(gitDir)) return null;
