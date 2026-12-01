@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * tools/connection-line-gates.mjs — when the computer cannot be reached, the
- * app says so once, and no question is marked on a check that never happened.
+ * tools/connection-line-gates.mjs — when the computer cannot be reached, one
+ * line under the header tells the learner, and no question is marked on a
+ * check that never happened.
  *
  *   node tools/connection-line-gates.mjs [--root DIR]
  *
