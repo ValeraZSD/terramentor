@@ -501,15 +501,52 @@ export interface AssistantEditResult {
 
 export interface AssistantEditRecord {
     id: number;
-    kind: AssistantEditKind | 'link' | 'attachment';
+    kind: AssistantEditKind | 'link' | 'attachment' | 'outline';
     targetId: number;
     before: Record<string, string | number | null>;
-    after: Record<string, string | number>;
+    /** An outline change's record holds the steps it applied instead of fields. */
+    after: Record<string, string | number> & { steps?: OutlineStep[] };
     undone: boolean;
     /** A saved file whose Undo kept it (renamed or moved since), and where it is now. */
     kept?: string[];
     current?: { projectId: number; nodeId: number | null };
 }
+
+/** A place in a course's outline as a step names it; `new` = a section the same block makes. */
+export interface OutlinePlace { id: number | null; title: string; new?: boolean }
+
+/** What a topic holds of the learner's, as a preview names it. */
+export interface OutlineFacts {
+    status: string; cards: number; cardsSeen: number; answers: number; chats: number; notes: boolean; hasState: boolean;
+}
+
+/** One step of an outline change as the server judged it (server/outlineEdits.js). */
+export interface OutlineStep {
+    op: 'section' | 'add' | 'move' | 'describe' | 'remove' | 'skip';
+    ok: boolean;
+    /** A refusal: an i18n key, filled in with `params`. */
+    reason?: string;
+    params?: Record<string, string | number>;
+    node?: number;
+    title: string | null;
+    description?: string | null;
+    parent?: OutlinePlace | null;
+    from?: OutlinePlace | null;
+    anchor?: { where: 'before' | 'after'; id: number; title: string };
+    /** A topic that becomes a section by taking topics in. */
+    becomesSection?: OutlinePlace;
+    /** describe: the old description, and how many unread lesson items it clears. */
+    was?: string;
+    clears?: number;
+    facts?: OutlineFacts;
+    /** remove: how many topics go; skip: each topic closed, with what it holds. */
+    topics?: number | { id: number; title: string; facts: OutlineFacts }[];
+    section?: boolean;
+    /** A skip offered because removing would have lost the learner's work. */
+    asked?: 'remove';
+}
+
+export interface OutlinePlan { projectId: number; course: string; steps: OutlineStep[]; stamp: string }
 
 /**
  * One lookup a turn ran before it answered (server/aiTools.js).

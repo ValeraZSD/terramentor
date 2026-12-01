@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2, Loader2,
-    MessageSquareWarning, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, Undo2,
+    FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, SkipForward, Trash2, Undo2,
 } from 'lucide-react';
 import Checkbox from './Checkbox';
 import { ItemQuote, ReportedNote, reasonLabel, reportedLine, undoItemReport } from './ui/ReportItem';
@@ -19,7 +19,7 @@ import { ProjectIcon, PROJECT_ICONS } from './ProjectIcon';
 import { useLanguages } from './ProjectFormFields';
 import {
     linkOf, liveOutcome, similarFront, shortCourseMade, shownAddress, PROJECT_FIELDS, type CardProposal, type CheckTarget, type CourseDraftProposal, type LinkProposal,
-    type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
+    type OutlineProposal, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
     type WrongProposal,
 } from '../utils/assistantWrites';
 import { REPORT_FORMS } from '../utils/report';
@@ -36,7 +36,7 @@ import { READ_REASON, READ_REASON_OTHER } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import type { TFunction } from 'i18next';
-import type { AssistantCheck, AssistantEditKind, ChatAttachment } from '../types';
+import type { AssistantCheck, AssistantEditKind, ChatAttachment, OutlineFacts, OutlinePlan, OutlineStep } from '../types';
 import { compareCheck, type CompareCardProposal, type DiffRun } from '../utils/compareBlocks';
 import { diffWords, type WordPart } from '../utils/wordDiff';
 import { MarkedText, PairSeam } from './CompareCard';
@@ -792,6 +792,259 @@ export function TopicChangeProposals({ topics, labels, turnKey }: { topics: Topi
     return (
         <div className="space-y-2">
             {shown.map(x => <TopicChangePreview key={x.i} proposal={x.p} label={x.label!} turnKey={turnKey} index={x.i} />)}
+        </div>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A course's outline: topics added, moved, re-described, removed or skipped
+// ---------------------------------------------------------------------------
+
+type OutlineOutcome = { state: 'applied' | 'undone'; editId: number; steps: OutlineStep[]; kept?: string[] };
+const outlineOutcomes = new Map<string, OutlineOutcome>();
+
+const HELD_STATUS: Record<string, string> = { in_progress: k("Started"), completed: k("Done"), skipped: k("Skipped") };
+
+/** What a topic holds of the learner's, in words: "Started · 3 cards met · Your notes". */
+function heldWords(t: TFunction, num: (n: number) => string, f: OutlineFacts | undefined): string | null {
+    if (!f?.hasState) return null;
+    const out: string[] = [];
+    if (HELD_STATUS[f.status]) out.push(t(HELD_STATUS[f.status]));
+    if (f.cardsSeen) out.push(t("{{cards}} cards met", { count: f.cardsSeen, cards: num(f.cardsSeen) }));
+    if (f.answers) out.push(t("{{answers}} answers given", { count: f.answers, answers: num(f.answers) }));
+    if (f.chats) out.push(t("{{chats}} chats", { count: f.chats, chats: num(f.chats) }));
+    if (f.notes) out.push(t("Your notes"));
+    // Study time or a file of the learner's, with nothing above to name.
+    if (!out.length) out.push(t("Your study time or files"));
+    return out.join(' · ');
+}
+
+const OUTLINE_ICON = { section: FolderPlus, add: Plus, move: MoveRight, describe: Pencil, remove: Trash2, skip: SkipForward } as const;
+
+/** One step as a sentence: what it does and where. */
+function outlineSentence(t: TFunction, s: OutlineStep): string {
+    const title = s.title ?? '';
+    const parent = s.parent?.title;
+    switch (s.op) {
+        case 'section':
+            return parent ? t("New section “{{title}}” in “{{parent}}”", { title, parent }) : t("New section “{{title}}”", { title });
+        case 'add':
+            return parent ? t("New topic “{{title}}” in “{{parent}}”", { title, parent }) : t("New topic “{{title}}” at the top level", { title });
+        case 'move': {
+            if (s.anchor) {
+                const other = s.anchor.title;
+                // Into another section beside a topic there: say which section.
+                const across = !!parent && (s.from?.id ?? null) !== (s.parent?.id ?? null);
+                if (s.anchor.where === 'after') {
+                    return across ? t("Move “{{title}}” after “{{other}}” in “{{parent}}”", { title, other, parent }) : t("Move “{{title}}” after “{{other}}”", { title, other });
+                }
+                return across ? t("Move “{{title}}” before “{{other}}” in “{{parent}}”", { title, other, parent }) : t("Move “{{title}}” before “{{other}}”", { title, other });
+            }
+            return parent ? t("Move “{{title}}” into “{{parent}}”", { title, parent }) : t("Move “{{title}}” to the top level", { title });
+        }
+        case 'describe':
+            return t("New description for “{{title}}”", { title });
+        case 'remove':
+            return s.section
+                ? t("Delete the section “{{title}}” and everything in it", { title })
+                : t("Delete “{{title}}”", { title });
+        case 'skip':
+            return s.asked === 'remove'
+                ? t("Skip “{{title}}” instead of deleting it: it holds your progress", { title })
+                : t("Skip “{{title}}”", { title });
+    }
+}
+
+/** A step's detail under its sentence: the new words, what goes, what it holds. */
+function OutlineStepDetail({ step: s, applied }: { step: OutlineStep; applied: boolean }) {
+    const { t } = useTranslation();
+    const num = useNumberFormat();
+    const muted = 'text-sm text-slate-600 dark:text-slate-300';
+    const held = heldWords(t, num, s.facts);
+    if (!s.ok) {
+        return (
+            <p className="inline-flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                {t("Not done: {{reason}}", { reason: t(s.reason ?? '', s.params ?? {}) })}
+            </p>
+        );
+    }
+    return (
+        <div className="space-y-1 empty:hidden">
+            {s.op === 'add' && s.description && <p dir="auto" className={muted}>{s.description}</p>}
+            {s.op === 'describe' && (() => {
+                const [was, will] = markedTexts(String(s.was ?? '').trim(), String(s.description ?? ''));
+                return (
+                    <div className="grid gap-1.5">
+                        <div dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
+                            <p className="text-xs text-slate-500 dark:text-slate-400">{applied ? t("Before") : t("Now")}</p>
+                            {String(s.was ?? '').trim() ? was : <p className="italic text-slate-500 dark:text-slate-400">{t("No description")}</p>}
+                        </div>
+                        <div dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
+                            <p className="text-xs text-slate-500 dark:text-slate-400">{applied ? t("After") : t("After you apply")}</p>
+                            {will}
+                        </div>
+                    </div>
+                );
+            })()}
+            {s.op === 'describe' && !!s.clears && (
+                <p className={muted}>{t("The lesson parts not read yet are cleared, so the next ones follow the new description.")}</p>
+            )}
+            {s.becomesSection && <p className={muted}>{t("“{{title}}” becomes a section.", { title: s.becomesSection.title })}</p>}
+            {s.op === 'remove' && <p className={muted}>{t("Nothing in it was studied yet. You can bring it back from Recently deleted in Settings.")}</p>}
+            {s.op === 'skip' && (
+                <>
+                    <p className={muted}>{t("A skipped topic leaves your plan. Nothing in it is deleted.")}</p>
+                    {Array.isArray(s.topics) && s.topics.length > 0 && (
+                        <ul className="space-y-0.5">
+                            {s.topics.map(x => {
+                                const words = heldWords(t, num, x.facts);
+                                return (
+                                    <li key={x.id} dir="auto" className="text-sm text-slate-700 dark:text-slate-200">
+                                        <span className="font-medium">{x.title}</span>
+                                        {words && <span className="text-slate-500 dark:text-slate-400"> · {words}</span>}
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )}
+                </>
+            )}
+            {(s.op === 'move' || s.op === 'describe') && held && (
+                <p className={muted}>{t("Your progress in it stays: {{what}}", { what: held })}</p>
+            )}
+        </div>
+    );
+}
+
+function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposal; turnKey: string; index: number }) {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    const loadProjects = useStore(s => s.loadProjects);
+    const refreshNodes = useStore(s => s.refreshNodes);
+    const courseName = useStore(s => s.projects.find(p => p.id === proposal.projectId)?.name);
+    const outcomeKey = `${turnKey}:outline:${index}`;
+    const source = sourceOf(turnKey, 'outline', index);
+    const [plan, setPlan] = useState<OutlinePlan | null | 'missing'>(null);
+    const [outcome, setOutcomeState] = useState<OutlineOutcome | undefined>(() => outlineOutcomes.get(outcomeKey));
+    const [busy, setBusy] = useState(false);
+    const [note, setNote] = useState<string | null>(null);
+    const setOutcome = (o: OutlineOutcome) => { outlineOutcomes.set(outcomeKey, o); setOutcomeState(o); };
+    const opsKey = JSON.stringify(proposal.ops);
+    const liveRef = useRef(true);
+    const readPlan = () => api.previewAssistantOutline({ projectId: proposal.projectId, ops: proposal.ops })
+        .then(p => { if (liveRef.current) setPlan(p); })
+        .catch(() => { if (liveRef.current) setPlan('missing'); });
+
+    useEffect(() => {
+        liveRef.current = true;
+        // A preview drawn again after a reload: its Apply is on record, and the
+        // record, not a new plan, is what it shows.
+        const recorded = !outlineOutcomes.has(outcomeKey) && source
+            ? api.getAssistantEdit(source).then(r => r.edit).catch(() => null)
+            : Promise.resolve(null);
+        void recorded.then(edit => {
+            if (!liveRef.current) return;
+            if (edit?.kind === 'outline') setOutcome({ state: edit.undone ? 'undone' : 'applied', editId: edit.id, steps: edit.after.steps ?? [] });
+            const known = edit?.kind === 'outline' ? (edit.undone ? 'undone' : 'applied') : outlineOutcomes.get(outcomeKey)?.state;
+            if (known !== 'applied') void readPlan();
+        });
+        return () => { liveRef.current = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [outcomeKey, source, opsKey]);
+
+    const applied = outcome?.state === 'applied';
+    const current = plan && plan !== 'missing' ? plan : null;
+    // The course gone, or a plan that cannot be read: nothing to offer.
+    if (!applied && !current) return null;
+    const steps = applied ? outcome!.steps : current!.steps;
+    const course = courseName ?? current?.course ?? '';
+
+    const reload = () => { void loadProjects({ silent: true }); void refreshNodes(); };
+    const apply = async () => {
+        if (!current) return;
+        setBusy(true);
+        setNote(null);
+        try {
+            const r = await api.applyAssistantOutline({ projectId: proposal.projectId, ops: proposal.ops, stamp: current.stamp, source });
+            setOutcome({ state: 'applied', editId: r.id, steps: r.steps });
+            reload();
+        } catch (e) {
+            const err = e as { status?: number; data?: { preview?: OutlinePlan } };
+            if (err.status === 409 && err.data?.preview) {
+                // The course moved since the preview was drawn: show what Apply
+                // would do now, and let the learner decide again.
+                setPlan(err.data.preview);
+                setNote(t("Nothing was changed: the course changed after the assistant wrote this. The list now shows what Apply does now; press it again to do that."));
+            } else {
+                addToast('error', t("Could not apply the change"), e instanceof Error ? e.message : String(e));
+            }
+        } finally { setBusy(false); }
+    };
+    const undo = async () => {
+        if (!outcome) return;
+        setBusy(true);
+        try {
+            const r = await api.undoAssistantEdit(outcome.editId);
+            setOutcome({ ...outcome, state: 'undone', kept: r.gone ? undefined : r.kept });
+            reload();
+            // Apply again needs a plan of the course as it is after the Undo.
+            await readPlan();
+        } catch (e) {
+            addToast('error', t("Could not undo the change"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
+
+    return (
+        <div data-outline-preview className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
+                <ListTree className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 truncate">{applied
+                    ? t("Changed the outline of “{{course}}”", { course })
+                    : t("Suggested changes to the outline of “{{course}}”", { course })}</span>
+            </div>
+            <ol className="mt-2 divide-y divide-slate-200 border-y border-slate-200 dark:divide-slate-700 dark:border-slate-700">
+                {steps.map((s, i) => {
+                    const Icon = OUTLINE_ICON[s.op] ?? Pencil;
+                    return (
+                        <li key={i} data-outline-step={s.op} data-ok={s.ok ? 'yes' : 'no'} className="flex gap-2.5 px-3 py-2.5">
+                            <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', s.ok ? 'text-slate-500 dark:text-slate-400' : 'text-slate-400 dark:text-slate-500')} aria-hidden="true" />
+                            <div className="min-w-0 flex-1 space-y-1">
+                                <p dir="auto" className={cx('break-words text-sm font-medium', s.ok ? 'text-slate-800 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400')}>
+                                    {outlineSentence(t, s)}
+                                </p>
+                                <OutlineStepDetail step={s} applied={applied} />
+                            </div>
+                        </li>
+                    );
+                })}
+            </ol>
+            <div className="px-3 pt-3 space-y-2 empty:hidden">
+                {note && <StaleNote text={note} />}
+                {outcome?.state === 'undone' && !!outcome.kept?.length && (
+                    <p className="text-sm text-slate-600 dark:text-slate-300">
+                        {t("Kept as they are now: {{titles}}. The rest is back as it was.", { titles: outcome.kept.join(", ") })}
+                    </p>
+                )}
+            </div>
+            <div className="pt-3 empty:hidden">
+                <ApplyFoot
+                    outcome={outcome ? { state: outcome.state, editId: outcome.editId, before: {}, kept: outcome.kept } : undefined}
+                    busy={busy} inPlace={false} canApply={applied || steps.some(s => s.ok)}
+                    onApply={apply} onUndo={undo}
+                    applyLabel={t("Apply")} appliedLabel={t("Applied")}
+                />
+            </div>
+        </div>
+    );
+}
+
+/** Each proposed change to a course's outline: every step judged, applied as one on the press, with Undo. */
+export function OutlineProposals({ outlines, turnKey }: { outlines: OutlineProposal[]; turnKey: string }) {
+    if (!outlines.length) return null;
+    return (
+        <div className="space-y-2">
+            {outlines.map((o, i) => <OutlinePreview key={i} proposal={o} turnKey={turnKey} index={i} />)}
         </div>
     );
 }
