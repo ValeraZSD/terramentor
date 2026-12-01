@@ -14,13 +14,13 @@
  */
 import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
-import { buildNodeContext, questionSource, AI_PROMPTS, aiProvenance, generateResponse } from './ai.js';
+import { buildNodeContext, questionSource, AI_PROMPTS, aiProvenance, generateResponse, TAUGHT_TEXT_CHARS } from './ai.js';
 import { parseJsonWithRepair, escapeLatexBackslashes, normalizeChoice } from './agentic.js';
 import { normalizeQuestionFormat } from './answerFormats.js';
 import { questionDefects, verifyQuestion, checkItemKeys } from './feedQuality.js';
 import { getGhostQuestions } from './dailyPlan.js';
-import { TAUGHT_TEXT_CHARS } from './ai.js';
 import { taughtLesson } from './lessonSources.js';
+import { MIN_GATE_QUESTIONS } from './mastery.js';
 import {
     isUnverified, isPending, markUnverified, markPending, markConfirmed, settleFormFlag, REVERIFY_BASE_WAIT_MS,
 } from './questionTrust.js';
@@ -87,17 +87,30 @@ export function bankLessons(quizId) {
 }
 
 /**
- * Is a taught topic still owed a check written from its lessons? Yes when
- * `checkLessons` has them, the topic holds no bank written from them yet, and
- * every bank it holds is the app's own (`generated_by` set): a person's bank
- * is theirs and stays the topic's check. Written, the new bank is what the
- * draws ask from then on (questionLog.js `preferTaught`); the older banks stay
- * stored with every answer given to them, so no learner loses anything.
+ * The app's banks of a topic that were written before it had lessons to write
+ * from (`origin` NULL, `generated_by` set) and that no learner has answered:
+ * no question of theirs in `question_log`, no `quiz_attempts` row. Once the
+ * topic is taught, a bank written from its lessons replaces them
+ * (`generateMaterial`). A bank with an answer stays, and so does a person's
+ * bank (no `generated_by`).
+ */
+export function unansweredOutlineBanks(nodeId) {
+    return db.prepare(`
+        SELECT q.id FROM live_quizzes q
+        WHERE q.node_id = ? AND q.generated_by IS NOT NULL AND q.origin IS NULL
+          AND NOT EXISTS (SELECT 1 FROM question_log l WHERE l.quiz_id = q.id)
+          AND NOT EXISTS (SELECT 1 FROM quiz_attempts a WHERE a.quiz_id = q.id)
+        ORDER BY q.id
+    `).pluck().all(nodeId);
+}
+
+/**
+ * Is a taught topic owed a check written from its lessons? Yes when
+ * `checkLessons` has them and the topic holds a bank that
+ * `unansweredOutlineBanks` names.
  */
 export function checkWantsLessons(nodeId) {
-    const rows = db.prepare('SELECT origin, generated_by FROM live_quizzes quizzes WHERE node_id = ?').all(nodeId);
-    if (!rows.length || rows.some(r => r.origin === 'lesson' || r.generated_by == null)) return false;
-    return !!checkLessons(nodeId);
+    return unansweredOutlineBanks(nodeId).length > 0 && !!checkLessons(nodeId);
 }
 
 /**
@@ -515,7 +528,22 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
         const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, 'both');
         const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions' });
         const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays, fromLessons: !!taught }), { signal });
-        return { kind, count: vetted.questions.filter(q => !q.isGhost).length };
+        const count = vetted.questions.filter(q => !q.isGhost).length;
+        // A bank written from the lessons replaces the app's unanswered banks
+        // written before them, once it can hold a check by itself: at least
+        // MIN_GATE_QUESTIONS questions a verifier confirmed. They are withdrawn
+        // the app's way (soft delete, BY_APP), never offered for Restore. A
+        // bank answered meanwhile is no longer named and stays.
+        let replaced = 0;
+        if (taught) {
+            const proven = vetted.questions.filter(q => !q.isGhost && !isUnverified(q)).length;
+            const old = proven >= MIN_GATE_QUESTIONS ? unansweredOutlineBanks(nodeId) : [];
+            if (old.length) {
+                db.transaction(() => { for (const id of old) if (softDelete('quizzes', id, { by: BY_APP })) replaced++; })();
+                console.log(`[StudyMaterial] Check written from the lessons replaced ${replaced} unanswered older bank(s)`);
+            }
+        }
+        return { kind, count, fromLessons: !!taught, replaced };
     }
     if (kind === 'flashcards') {
         const { system, user } = buildFlashcardPrompt(nodeId, cardCount);

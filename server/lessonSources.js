@@ -636,12 +636,16 @@ export function taughtLesson(nodeId, maxChars) {
         .map((r) => {
             const i = (r.seq + 1) / 2;
             const t = Array.isArray(titles) ? titles[i - 1] : null;
-            return { title: (typeof t === 'string' ? t : t?.title) || `Part ${i}`, text: teachingText(r.content).replace(SPEC_FENCES, '[visual]').trim() };
+            const title = (typeof t === 'string' ? t : t?.title) || `Part ${i}`;
+            return { head: `PART ${i}: ${title}\n`, text: teachingText(r.content).replace(SPEC_FENCES, '[visual]').trim() };
         })
         .filter(p => p.text);
     if (!parts.length) return '';
-    const share = Math.floor(maxChars / parts.length);
+    // The whole reading stays within maxChars, part headings, the " …" of a
+    // cut part and the blank lines between parts included.
+    const room = maxChars - parts.reduce((n, p) => n + p.head.length + 2, 0) - 2 * (parts.length - 1);
+    const share = Math.max(0, Math.floor(room / parts.length));
     return parts
-        .map((p, k) => `PART ${k + 1}: ${p.title}\n${p.text.length > share ? `${p.text.slice(0, share).trim()} …` : p.text}`)
+        .map((p) => `${p.head}${p.text.length > share ? `${p.text.slice(0, share).trim()} …` : p.text}`)
         .join('\n\n');
 }
