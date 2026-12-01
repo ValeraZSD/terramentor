@@ -351,6 +351,38 @@ app.post('/api/ai/explain-question', async (req, res) => {
     }
 });
 
+// What a piece of a lesson means, on the learner's press after selecting it
+// (src/components/feed/SelectionExplain.tsx). Blocking and stored nowhere, for
+// the same reasons as explain-question: one short answer, never a chat turn.
+// The client sends the selection and the sentence around it, both bounded
+// here as they are there (src/utils/lessonSelection.ts).
+export const EXPLAIN_SELECTION_MAX = 300;
+export const EXPLAIN_SENTENCE_MAX = 600;
+app.post('/api/ai/explain-selection', async (req, res) => {
+    const squash = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+    const text = squash(req.body?.text);
+    const nodeId = Number(req.body?.nodeId);
+    if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('nodeId is required'));
+    if (!text) return res.status(400).json(keyed('Select some text to explain.'));
+    if (text.length > EXPLAIN_SELECTION_MAX) {
+        return res.status(400).json(keyed('Select at most {{max}} characters to explain.', { max: EXPLAIN_SELECTION_MAX }));
+    }
+    const sentence = squash(req.body?.sentence).slice(0, EXPLAIN_SENTENCE_MAX) || text;
+    const node = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    if (!node) return res.status(404).json(keyed('That topic does not exist.'));
+    try {
+        const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId));
+        const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation' });
+        if (!explanation || !explanation.trim()) {
+            return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));
+        }
+        res.json({ explanation: explanation.trim() });
+    } catch (error) {
+        console.error('Explain selection error:', error);
+        res.status(500).json(errorBody(error));
+    }
+});
+
 app.post('/api/ai/check-answer', async (req, res) => {
     const { question, correctAnswer, userAnswer, format, language, testsForm, nodeId } = req.body;
     if (!question || !correctAnswer || !userAnswer) {

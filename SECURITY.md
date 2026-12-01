@@ -708,7 +708,9 @@ These are the edges of what the app can promise, and what to do at each one.
   also carry up to two excerpts of the web pages linked on its topic (about 700 characters each),
   so a course with no documents but with links sends those. With embeddings
   on, the topic and part title of each such lesson also goes to the embedding endpoint to rank
-  the passages. A file you attach in the assistant goes there too: a picture as itself, to the
+  the passages. Text you select in a lesson goes there when you press Explain on it, with the
+  sentence around it and the topic's title, and nowhere when you only select it; the answer is not
+  stored. A file you attach in the assistant goes there too: a picture as itself, to the
   chat model, in the message it was attached to and again in the next messages while it is
   among the newest pictures of that conversation (or when the assistant reopens it), and a
   document as its extracted text. A phone photo is redrawn in the browser before it is
