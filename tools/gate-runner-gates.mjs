@@ -34,7 +34,7 @@
 //      outright, and nothing can remove anything after that).
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { constants as osConstants, getPriority, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -267,13 +267,15 @@ async function stopRun(signal) {
     }
     const left = await survivors(run.scratch);
     check(`${how}: no fixture and no process a fixture started is left`, left.length === 0 && notedPids(run.scratch).length === 4, JSON.stringify(left));
-    check(`${how}: the links in the fixtures' temp folders did not lead a removal outside them`, sentinelIntact());
     if (WINDOWS || signal === 'SIGKILL') {
         // A runner killed outright removes nothing; this gate removes what it left, by the same rules.
         console.log(`  note  ${how}: the temp folder is not checked, a runner killed outright cannot remove it`);
-        for (const name of tempLeft(run)) removeInside(run.temp, join(run.temp, name));
+        const left = tempLeft(run).flatMap((name) => removeInside(run.temp, join(run.temp, name)));
+        check(`${how}: what the stopped run left is removed, and the links in it did not lead the removal outside`,
+            left.length === 0 && tempLeft(run).length === 0 && sentinelIntact(), left.join(' '));
     } else {
         check(`${how}: the run left nothing in the temp folder`, tempLeft(run).length === 0, tempLeft(run).join(' '));
+        check(`${how}: the links in the fixtures' temp folders did not lead the removal outside them`, sentinelIntact());
     }
 }
 
@@ -300,8 +302,9 @@ console.log('\n5. scratch/: each suite\'s temp folder, and the links in it');
     const run = await runRunner('scratch', ['--jobs', '1', '--timeout-ms', String(TIMEOUT_MS)]);
     const rows = rowsOf(run.out);
     const ENDS = { 'a-pass': ['PASS', 'passed'], 'b-fail': ['FAIL', 'failed'], 'c-crash': ['FAIL', 'crashed'], 'd-hang': ['FAIL', 'was stopped at its limit'] };
-    check('the scratch fixtures end as they are made to', run.code === 1
-        && JSON.stringify(rows.map((r) => `${r.name} ${r.verdict}`)) === JSON.stringify([...Object.keys(ENDS).map((n) => `${n}-gates.mjs ${ENDS[n][0]}`), 'e-after-gates.mjs PASS']), run.out);
+    check('the scratch fixtures end as they are made to: one crashed, one was stopped at its limit', run.code === 1
+        && JSON.stringify(rows.map((r) => `${r.name} ${r.verdict}`)) === JSON.stringify([...Object.keys(ENDS).map((n) => `${n}-gates.mjs ${ENDS[n][0]}`), 'e-after-gates.mjs PASS'])
+        && run.out.includes('c-crash-gates fell over') && run.out.includes(`still running after ${TIMEOUT_MS / 1000}s`), run.out);
     const temps = [...Object.keys(ENDS), 'e-after'].map((n) => {
         try { return readFileSync(join(run.scratch, `${n}.tmp`), 'utf8'); } catch { return null; }
     });
@@ -340,6 +343,16 @@ console.log('\n5. scratch/: each suite\'s temp folder, and the links in it');
     rmdirSync(doomed);
     const leftDangling = removeInside(root, join(root, 'dangling'));
     check('a link whose target is gone is removed as a link', leftDangling.length === 0 && !lexists(join(root, 'dangling')), leftDangling.join(' '));
+    // A second name of a read-only file outside: removing the name must leave the file as it was.
+    const readOnly = join(outside, 'read-only.txt');
+    writeFileSync(readOnly, 'keep');
+    chmodSync(readOnly, 0o444);
+    linkSync(readOnly, join(root, 'inner', 'second-name.txt'));
+    const leftInner = removeInside(root, join(root, 'inner'));
+    check('a second name of a read-only file is removed, and the file keeps its content and stays read-only',
+        leftInner.length === 0 && !existsSync(join(root, 'inner')) && readFileSync(readOnly, 'utf8') === 'keep' && (statSync(readOnly).mode & 0o222) === 0,
+        `${leftInner.join(' ')} mode ${(statSync(readOnly).mode & 0o777).toString(8)}`);
+    chmodSync(readOnly, 0o666);
     symlinkSync(outside, join(root, 'as-root'), 'junction');
     let rootRefused = false;
     try { removeRoot(join(root, 'as-root')); } catch (err) { rootRefused = /refused/.test(err.message); }

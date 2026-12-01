@@ -17,14 +17,19 @@
  *   - a file is unlinked by name. A read-only file is made writable first only
  *     when it has no other name, since the attribute belongs to the file and a
  *     second name may be outside the root;
- *   - nothing is retried here, and nothing throws once the walk has begun: what
- *     could not be removed (a file another process still holds) is returned.
+ *   - a folder's real path is checked again before each of its entries, so a
+ *     process still running cannot swap it for a link mid-walk unnoticed (it
+ *     narrows that window to one call; the runner stops what a suite left
+ *     running first where it can);
+ *   - nothing is retried here, and removeInside throws only before it removes
+ *     anything: what could not be removed (a file another process still
+ *     holds) is returned.
  */
 import { chmodSync, lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /** True when `p` is below `root`, never `root` itself. Lexical: both must be absolute and resolved. */
-export function isStrictlyInside(root, p) {
+function isStrictlyInside(root, p) {
     const rel = relative(root, p);
     return rel !== '' && !isAbsolute(rel) && rel.split(sep)[0] !== '..';
 }
@@ -54,7 +59,12 @@ function removeEntry(p, left) {
         if (!samePath(p, real)) { removeLink(p, left); return; }
         let names;
         try { names = readdirSync(p); } catch { left.push(p); return; }
-        for (const name of names) removeEntry(join(p, name), left);
+        for (const name of names) {
+            // Checked again before each entry: a process that outlived its suite could
+            // put a link where this folder was while the walk is in it.
+            if (!samePath(p, realOf(p) ?? '')) { left.push(p); return; }
+            removeEntry(join(p, name), left);
+        }
         try { rmdirSync(p); } catch (err) { if (err.code !== 'ENOENT') left.push(p); }
         return;
     }

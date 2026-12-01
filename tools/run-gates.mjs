@@ -40,8 +40,9 @@
  * it makes with `tmpdir()`, and whatever a browser it starts writes to the temp
  * folder, lands there. The suite's folder is removed when the suite ends, as it
  * ends (pass, fail, crash, time limit), and the run's folder when the run ends
- * or is stopped. Removal never enters a link (tools/lib/scratchTree.mjs): some
- * suites link the repo's own folders into their scratch.
+ * or is stopped (a runner killed outright cannot remove it). Removal never
+ * enters a link (tools/lib/scratchTree.mjs): some suites link the repo's own
+ * folders into their scratch.
  *
  * Stopping. A suite past its time limit is killed with everything it started (a
  * process group on Linux and macOS, `taskkill /T` on Windows), and so is
@@ -272,17 +273,25 @@ function removeSuiteTemp(dir) {
     try { removeInside(runTemp, dir); } catch { /* removeRunTemp reports it */ }
 }
 
-/** Remove the run's temp folder, trying for a few seconds while something still holds a file in it. */
-function removeRunTemp() {
-    if (!runTemp) return '';
+/**
+ * Remove the run's temp folder, trying again every 300 ms while something still
+ * holds a file in it: up to 3 s at the run's end, 1 s when it was stopped, and
+ * once on the way out of a run that ended any other way (a second Ctrl+C, a
+ * crash in the runner). A runner killed outright removes nothing.
+ */
+let runTempDone = false;
+function removeRunTemp(attempts = 10) {
+    if (!runTemp || runTempDone) return '';
+    runTempDone = true;
     let left = [];
-    for (let attempt = 0; attempt < 10; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
         if (attempt) Atomics.wait(PAUSE, 0, 0, 300);
         try { left = removeRoot(runTemp); } catch (err) { return `\nThe suites' temp folder ${runTemp} was not removed: ${err.message}\n`; }
         if (!left.length) return '';
     }
     return `\nThe suites' temp folder ${runTemp} was not removed: ${left.length} path(s) still in use, such as ${left[0]}\n`;
 }
+process.once('exit', () => { removeRunTemp(1); });
 
 /** Every suite started, for the sweeps: { pid, tag, start, end }. */
 const started = [];
@@ -344,6 +353,7 @@ function runSuite(t) {
         let exited = false;
         let finished = false;
         let grace = null;
+        let reaped = false;
         const finish = () => {
             if (finished) return;
             finished = true;
@@ -354,7 +364,12 @@ function runSuite(t) {
             r.ms = proc.end - t0;
             r.stdout = Buffer.concat(out).toString('utf8');
             r.stderr = Buffer.concat(err).toString('utf8');
-            // Ended, and what it left running stopped: its temp folder goes now, not at the run's end.
+            // Its temp folder goes now, not at the run's end. Something it left running
+            // that holds no pipe may still be there (the run's last sweep is what
+            // stops it): on Linux it is found by its tag first, cheaply. Elsewhere
+            // finding it means listing every process on the machine, too slow to do
+            // per suite; there the removal leaves what is still held for the run's end.
+            if (process.platform === 'linux' && !reaped) r.leftovers = reap([proc]);
             removeSuiteTemp(temp);
             done(r);
         };
@@ -394,6 +409,7 @@ function runSuite(t) {
             // let go. Something the suite started may hold them past its end.
             grace = setTimeout(() => {
                 r.leftovers = reap([proc]);
+                reaped = true;
                 grace = setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); finish(); }, 500);
             }, GRACE_MS);
         });
@@ -610,7 +626,7 @@ function stop(signal) {
     const notRun = targets.length - results.length - live.length;
     let text = `\nStopped by ${signal}: ${live.length} running suite(s) killed with everything they started` +
         `${leftovers.length ? ` (${leftovers.length} process(es))` : ''}, ${notRun} not started.\n`;
-    text += removeRunTemp() + slowest() + failures() + finalLine(` (stopped by ${signal})`);
+    text += removeRunTemp(4) + slowest() + failures() + finalLine(` (stopped by ${signal})`);
     exitWith(code, text);
 }
 
@@ -685,7 +701,12 @@ function runPool(browserQueue, poolQueue) {
 // earlier; side by side, on a fresh checkout, one of them may start first.
 try { mkdirSync(join(repoRoot, 'node_modules', '.cache'), { recursive: true }); } catch { /* the suite reports it */ }
 
-runTemp = realpathSync.native(mkdtempSync(join(tmpdir(), 'run-gates-')));
+try {
+    runTemp = realpathSync.native(mkdtempSync(join(tmpdir(), 'run-gates-')));
+} catch (err) {
+    process.stderr.write(`run-gates: cannot make a temp folder in ${tmpdir()}: ${err.message}\n`);
+    process.exit(1);
+}
 
 write(`Running ${targets.length} suites${opts.shards ? ` (shard ${[...opts.shards].join(',')})` : ''}, ${jobs === 1 ? 'one at a time' : `${jobs} at a time, browser suites one at a time`}` +
     `${IDLE ? ', at idle priority' : ''}\n`);
