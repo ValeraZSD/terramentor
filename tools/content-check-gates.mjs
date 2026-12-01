@@ -497,7 +497,10 @@ section('5. generated flashcards are checked before they are saved');
     check('a card the verifier calls AMBIGUOUS is not saved either', !fronts.some(f => f.startsWith('A noble gas')));
 
     drillCheckerUp = false;
-    const node2 = mkNode('Химические элементы 2');
+    // In a course of its own: the two cards saved above are already in this
+    // one, and a course holds one card per front (server/lessonCards.js).
+    const otherCourse = db.prepare(`INSERT INTO projects (name) VALUES ('Химия 2')`).run().lastInsertRowid;
+    const node2 = Number(db.prepare('INSERT INTO nodes (project_id, title) VALUES (?, ?)').run(otherCourse, 'Химические элементы 2').lastInsertRowid);
     const out2 = await finalizeFlashcards(node2, raw);
     check('a verifier that cannot answer is not evidence against a card: all five saved', out2.count === 5 && out2.rejected === 0, JSON.stringify(out2));
     drillCheckerUp = true;
