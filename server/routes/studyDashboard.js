@@ -307,6 +307,7 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
                (SELECT COUNT(*) FROM live_flashcards f WHERE f.node_id = d.id) AS cards,
                (SELECT COUNT(*) FROM live_flashcards f WHERE f.node_id = d.id
                   AND f.review_count > 0 AND f.last_reviewed IS NOT NULL) AS seen,
+               (SELECT COUNT(*) FROM live_flashcards f WHERE f.node_id = d.id AND f.origin = 'lesson') AS lesson_cards,
                -- …and whether it teaches, which decides its WEIGHT. Without it
                -- a taught topic carrying ten cards weighed ten here and one in
                -- the tree beside this bar (53% against 69% on one phase).

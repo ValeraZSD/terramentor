@@ -164,6 +164,9 @@ export interface Node {
      *  server does (`topicDone` / `server/progress.js`). */
     cards?: number;
     seen?: number;
+    /** Of `cards`, those a lesson wrote (server/lessonCards.js): they add no
+     *  weight to the topic (`topicWeight`). */
+    lesson_cards?: number;
     /** The learner's own answers on this node in the mastery record — a seeded
      *  prior (placement, transfer) has none. With `seen`, what keeps a topic
      *  being worked on from reading "Not started" (`leafStatus`). */
