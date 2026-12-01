@@ -60,9 +60,20 @@ function statements() {
         // A mock exam not yet handed in (`writing`) or handed in and not yet
         // marked (`marking`); a placement check whose questions wait for
         // answers (`ready`). A check of any other kind is stored only once it
-        // is finished, so nothing records one left half done.
-        mocksOpen: db.prepare("SELECT COUNT(*) AS n FROM mock_sittings WHERE status != 'done'"),
-        placementsOpen: db.prepare("SELECT COUNT(*) AS n FROM placement_probes WHERE state = 'ready'"),
+        // is finished, so nothing records one left half done. Courses in the
+        // trash are left out: their work is no longer open to the learner.
+        // Finished work stays counted wherever it lives, as the reviews do.
+        mocksOpen: db.prepare(`
+            SELECT COUNT(*) AS n FROM mock_sittings s
+            JOIN exam_papers p ON p.id = s.paper_id
+            JOIN live_projects lp ON lp.id = p.project_id
+            WHERE s.status != 'done'
+        `),
+        placementsOpen: db.prepare(`
+            SELECT COUNT(*) AS n FROM placement_probes pp
+            JOIN live_projects lp ON lp.id = pp.project_id
+            WHERE pp.state = 'ready'
+        `),
         checks: db.prepare(`
             SELECT evidence_type AS type, COUNT(*) AS n FROM mastery_evidence
             WHERE evidence_type IN (${types}) GROUP BY evidence_type
