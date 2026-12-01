@@ -23,6 +23,9 @@ import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
 import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
 
+/** At most this many unseen cards of recently finished topics are read per course on a page of the feed. */
+const RECENT_CARDS_READ = 200;
+
 /**
  * Learning-feed composition — the home page's algorithm.
  *
@@ -1116,20 +1119,28 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // lesson's cards written after it closed). A finished topic leaves the
     // focus window, and its cards would otherwise never start. Same course
     // budget, so they only take what the focus topics leave of the day. Not
-    // on a topic's own page, which serves that topic's cards alone.
+    // on a topic's own page, which serves that topic's cards alone. At most
+    // RECENT_CARDS_READ per course are read, since this runs on every page of
+    // the feed: a course whose daily limit is higher starts the rest on a
+    // later page or day.
     if (!scoped) {
         const since = new Date(now.getTime() - RECENTLY_FINISHED_DAYS * 86400000).toISOString();
-        const inFocusSet = new Set(focusIds);
         candidates.push(...db.prepare(`
-            SELECT f.*, n.title AS node_title, n.project_id,
-                   p.name AS project_name, p.color AS project_color
-            FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-            ${ACTIVE_PROJECT_JOIN}
-            WHERE f.next_review IS NULL AND n.status = 'completed'
-              AND (julianday(n.completed_at) >= julianday(?) OR julianday(f.created_at) >= julianday(?))
-              ${projectScope ? 'AND n.project_id = ?' : ''}
-            ORDER BY n.project_id ASC, n.completed_at DESC, f.id ASC
-        `).all(since, since, ...(projectScope ? [projectScope] : [])).filter(r => !inFocusSet.has(r.node_id)));
+            SELECT * FROM (
+                SELECT f.*, n.title AS node_title, n.project_id,
+                       p.name AS project_name, p.color AS project_color,
+                       n.completed_at AS recent_completed_at,
+                       ROW_NUMBER() OVER (PARTITION BY n.project_id ORDER BY n.completed_at DESC, f.id ASC) AS recent_rank
+                FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+                ${ACTIVE_PROJECT_JOIN}
+                WHERE f.next_review IS NULL AND n.status = 'completed'
+                  AND (julianday(n.completed_at) >= julianday(?) OR julianday(f.created_at) >= julianday(?))
+                  ${projectScope ? 'AND n.project_id = ?' : ''}
+                  ${focusIds.length ? `AND f.node_id NOT IN (${focusIds.map(() => '?').join(',')})` : ''}
+            ) WHERE recent_rank <= ?
+            ORDER BY project_id ASC, recent_completed_at DESC, id ASC
+        `).all(since, since, ...(projectScope ? [projectScope] : []), ...focusIds, RECENT_CARDS_READ)
+            .map(row => { delete row.recent_rank; delete row.recent_completed_at; return row; }));
     }
     const newRows = [];
     const used = new Map();
