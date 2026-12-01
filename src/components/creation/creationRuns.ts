@@ -55,7 +55,12 @@ export interface CreationInput {
      *  the course is built from them, and the project keeps them. A run that
      *  fails before it made a project leaves them staged, so "Back" has them. */
     documents: StagedDocument[];
+    /** The material the dialog could not use, and why (`leftOut`): the run's
+     *  screen lists it, since the dialog that said so is gone after Create. */
+    notAdded?: NotAdded[];
 }
+
+export interface NotAdded { name: string; reason: string; link: boolean }
 
 export interface CreationRun {
     key: string;

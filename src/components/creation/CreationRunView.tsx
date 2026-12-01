@@ -31,6 +31,7 @@ import { Button } from '../ui/Button';
 import ScrollShade from '../ui/ScrollShade';
 import SegmentedControl from '../ui/SegmentedControl';
 import { useElementWidth } from '../../hooks/useElementWidth';
+import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useStore } from '../../store';
 import { Explain } from '../ui/Disclosure';
 import { RunStatus, RunSteps } from './CreationProgress';
@@ -40,10 +41,36 @@ import { useFirstLessonWritten } from './useFirstLesson';
 import { retryMayHelp } from '../../utils/failureCause';
 import {
     COURSE_DIALOG_SIZE, canRetry, cancelCreationRun, closeCreationView, continueCreationRun,
-    footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, useCreationRuns,
+    footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, useCreationRuns, type NotAdded,
 } from './creationRuns';
 
 type View = 'outline' | 'log';
+
+/**
+ * The files and links the New course window could not use, each with the
+ * reason its row gave. That window is gone once Create is pressed, and with it
+ * the only place that named them. Folded: the count is the news, the names a
+ * press away, and the list scrolls on its own so a long one leaves the run in
+ * view.
+ */
+function NotAddedList({ items }: { items: NotAdded[] | undefined }) {
+    const { t } = useTranslation();
+    const fmt = useNumberFormat();
+    if (!items?.length) return null;
+    return (
+        <Explain summary={t("Not added to the course: {{n}}", { n: fmt(items.length) })}>
+            <ul className="max-h-40 space-y-1.5 overflow-y-auto">
+                {items.map((item, i) => (
+                    <li key={i} className="min-w-0">
+                        <span className="break-words font-medium text-slate-700 dark:text-slate-200">{item.name}</span>
+                        <span className="block break-words">{item.reason}</span>
+                    </li>
+                ))}
+            </ul>
+            {items.some(item => !item.link) && <p className="mt-2">{t("A file can be added later, in the course's Vault.")}</p>}
+        </Explain>
+    );
+}
 
 /** Below this the buttons stack: each then fills its row, not ragged widths. */
 const ACTIONS_STACK_BELOW = 520;
@@ -198,6 +225,7 @@ export default function CreationRunView() {
         <Modal isOpen={!!viewing} onClose={closeCreationView} closeButton={!footCloses} title={run.name} {...COURSE_DIALOG_SIZE} fill>
             <div className="shrink-0 space-y-3 border-b border-slate-200 px-6 pb-3 pt-4 dark:border-slate-700">
                 <RunStatus run={run} />
+                <NotAddedList items={run.input.notAdded} />
                 <SegmentedControl<View> label={t("Show")} size="sm" block="narrow" value={view} options={views} onChange={setPicked} />
             </div>
 

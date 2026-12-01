@@ -15,6 +15,7 @@ import {
     AlertCircle, BookOpen, CircleAlert, File, FileText, FileX, FolderOpen, Globe, Link2, Loader2, Plus, SquarePlay, X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import type { StagedDocument } from '../../types';
 import { useStore } from '../../store';
 import { Button, IconButton } from '../ui/Button';
@@ -57,6 +58,23 @@ const humanSize = (bytes: number, fmt: (value: number, options?: NumberOptions) 
 
 /** Material the run can build from: read, with text in it. */
 export const usableSource = (f: SourceFile) => f.status === 'done' && !!f.doc?.ok && !f.doc.noText;
+
+/** Why a row will not go into the course, in the words the row says it; null
+ *  for a row that will. A row being read has none of these yet. */
+export function whyLeftOut(f: SourceFile, t: TFunction): string | null {
+    if (f.fail) return t(READ_REASON[f.fail.reason] ?? READ_REASON_OTHER, { size: Math.round(MAX_FILE_BYTES / 1024 / 1024) });
+    if (f.error) return f.error;
+    if (f.doc && !f.doc.ok) return serverText(f.doc) ?? t("It could not be read.");
+    if (f.doc?.noText) return t("No text was found in it.");
+    return null;
+}
+
+/** What Create leaves behind, by name and why, for the run's screen to list. */
+export const leftOut = (files: SourceFile[], t: TFunction) =>
+    files.flatMap(f => {
+        const reason = whyLeftOut(f, t);
+        return reason == null ? [] : [{ name: f.name, reason, link: f.url != null }];
+    });
 
 /** The site of a link, for "Reading youtube.com"; the text itself when it is not one. */
 export function hostOf(raw: string): string {
@@ -403,7 +421,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         // amber mark, the reason in plain words, and the way on beside it.
         const fail = file.fail;
         icon = <CircleAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />;
-        line = t(READ_REASON[fail.reason] ?? READ_REASON_OTHER, { size: Math.round(MAX_FILE_BYTES / 1024 / 1024) });
+        line = whyLeftOut(file, t);
         tone = 'text-slate-600 dark:text-slate-300';
         fix = fail.fix === 'file' ? <Button size="sm" variant="neutral" onClick={onChooseFile}>{t("Choose a file")}</Button>
             : fail.fix === 'retry' && file.url ? <Button size="sm" variant="neutral" onClick={() => fixes.onRetry(file.key)}>{t("Try again")}</Button>
@@ -415,7 +433,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         note = fix || pasting ? t("Left out unless it is fixed.") : t("It will be left out.");
     } else if (file.error || (doc && !doc.ok)) {
         icon = <AlertCircle className="h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />;
-        line = file.error || (doc && !doc.ok ? serverText(doc) ?? '' : '');
+        line = whyLeftOut(file, t);
         tone = 'text-red-700 dark:text-red-300';
     } else if (doc?.ok && doc.noText) {
         // Not drawn as an error: an amber triangle on a screen about to be
