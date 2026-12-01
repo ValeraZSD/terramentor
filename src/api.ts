@@ -1554,6 +1554,14 @@ export const api = {
             }),
         }),
 
+    /** What a selected piece of a lesson means: 1-3 sentences, stored nowhere.
+     *  Only ever called from a press on Explain, never from the selection. */
+    explainSelection: (nodeId: number, text: string, sentence: string) =>
+        request<{ explanation: string }>('/ai/explain-selection', {
+            method: 'POST',
+            body: JSON.stringify({ nodeId, text, sentence }),
+        }),
+
     /**
      * Teach one question the learner just got wrong, in place. Deliberately not
      * `streamChat`: this must not be written into the node's tutor history, and
@@ -1573,7 +1581,7 @@ export const api = {
 
     /** A card the assistant proposed, added on the learner's press. `existed`:
      *  that topic already had a card with this front, and nothing was added. */
-    addAssistantCard: (card: { nodeId: number; front: string; back: string; extra?: string | null }) =>
+    addAssistantCard: (card: { nodeId: number; front: string; back: string; extra?: string | null; byLearner?: boolean }) =>
         request<{ id: number; existed: boolean }>('/assistant/cards', {
             method: 'POST',
             body: JSON.stringify(card),
