@@ -1,0 +1,341 @@
+// tools/lesson-cards-gates.mjs — the words and terms a lesson teaches become
+// cards, and those cards come back.
+//
+// Run:  node tools/lesson-cards-gates.mjs [--root <checkout>]
+//
+// A stub model on loopback stands in for the card writer and the card check;
+// nothing here reaches a real model. What it pins:
+//
+//   * GROUNDED: the card writer is handed the topic's written lesson parts (a
+//     part the learner reported is not taught text and stays out), and the
+//     cards it returns are stored as cards FROM THE LESSON: the word or term
+//     they teach, the lesson's sentence as context, provenance, and in a
+//     course that teaches a language, the lines a voice reads;
+//   * every card goes through the cold card check, one card alone included;
+//   * CAPPED per topic, and DEDUPED across the course: a word a card already
+//     teaches anywhere in the course, or one the learner removed from a
+//     lesson's list, is not written again;
+//   * TIMING: a topic's lesson cards are due once its lesson parts are
+//     written, before its question bank, whatever cards the topic already
+//     holds; a failure is retried after a wait, never recorded for good;
+//   * unseen cards of a RECENTLY finished topic start on Today and on the
+//     course's page, within the course's new-card limit, while a long-finished
+//     topic's old cards stay where they were;
+//   * a finished topic's shown progress does not fall when its cards arrive;
+//   * the lesson's end lists the cards it made, and Remove takes one out.
+//
+// `--root <checkout>` runs the same assertions against another tree's server
+// (main before this change must fail).
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
+
+const rootArg = process.argv.indexOf('--root');
+const ROOT = rootArg > 0 ? pathToFileURL(resolve(process.argv[rootArg + 1]) + '/').href : new URL('../', import.meta.url).href;
+const S = (f) => new URL(`server/${f}`, ROOT).href;
+
+const scratch = mkdtempSync(join(tmpdir(), 'lesson-cards-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+// --- the stub model ----------------------------------------------------------
+// The card writer's replies, by the topic named in its prompt. Each card is
+// what a careful writer would return for that topic's lesson.
+const card = (term, back, extra = '', say) => ({
+    term, front: `What does "${term}" mean?`, back, extra, ...(say ? { say } : {}),
+});
+const REPLIES = {
+    'Op de fiets': [
+        card('de fiets', 'the bicycle', 'Mijn fiets is rood. (My bicycle is red.)',
+            [{ at: 'Mijn fiets is rood. (My bicycle is red.)', text: 'Mijn fiets is rood', lang: 'nl', voices: 1 }]),
+        card('de bel', 'the bell', 'De bel gaat. (The bell rings.)'),
+    ],
+    // "de fiets" again, asked another way: the course already teaches it.
+    'Thuis': [
+        { term: 'de fiets', front: 'Translate into English: de fiets', back: 'bicycle', extra: '' },
+        card('het huis', 'the house', 'Het huis is groot. (The house is big.)'),
+    ],
+    // "de bel" was removed from the first lesson's list by the learner.
+    'In de stad': [card('de bel', 'the bell'), card('de straat', 'the street')],
+    'Veel woorden': Array.from({ length: 20 }, (_, i) => card(`woord${i + 1}`, `word ${i + 1}`)),
+    'Eén woord': [card('de kat', 'the cat')],
+    Photosynthesis: [
+        card('chlorophyll', 'the green pigment that absorbs light', 'Chlorophyll absorbs red and blue light.'),
+        card('stomata', 'pores on a leaf that let gases in and out', 'Stomata open during the day.'),
+    ],
+};
+const BACK_OF = new Map(Object.values(REPLIES).flat().map(c => [c.front, c.back]));
+const writerAsks = [];   // every prompt the card writer got
+const checked = [];      // every front the cold card check was asked about
+const stub = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+        const msgs = (() => { try { return JSON.parse(body).messages || []; } catch { return []; } })();
+        const all = msgs.map(m => m.content).join('\n');
+        let content = null;
+        if (/flashcard creator/i.test(all)) {
+            writerAsks.push(all);
+            const topic = (all.match(/Current Topic: (.+)/) || [])[1]?.trim();
+            if (REPLIES[topic]) content = JSON.stringify(REPLIES[topic]);
+        } else if (/checking a practice drill/i.test(all)) {
+            const prompts = (all.split('PROMPTS:\n')[1] || '').split('\n\n')[0].split('\n')
+                .map(l => l.replace(/^\d+\.\s*/, '')).filter(Boolean);
+            checked.push(...prompts);
+            content = JSON.stringify({ answers: prompts.map((p, i) => ({ n: i + 1, answer: BACK_OF.get(p) ?? 'AMBIGUOUS' })) });
+        }
+        if (content == null) {
+            res.writeHead(400, { 'content-type': 'application/json' });
+            res.end('{"error":{"message":"stub: not part of this gate"}}');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 20 } }));
+    });
+});
+// A port without "502"/"503"/"504" in it (see material-lookahead-gates.mjs).
+for (;;) {
+    await new Promise(r => stub.listen(0, '127.0.0.1', r));
+    if (!/50[234]/.test(String(stub.address().port))) break;
+    await new Promise(r => stub.close(r));
+}
+process.env.AI_PROVIDER = 'openai';
+process.env.AI_BASE_URL = `http://127.0.0.1:${stub.address().port}/v1`;
+process.env.AI_MODEL = 'stub-model';
+process.env.AI_API_KEY = 'stub-key';
+
+const { default: db } = await import(S('database.js'));
+const { generateMaterial } = await import(S('studyMaterial.js'));
+const { pendingMaterial, requestNode } = await import(S('feedGen.js'));
+const { composeFeed } = await import(S('feed.js'));
+const { setNewPerDay } = await import(S('decks.js'));
+const { projectProgress } = await import(S('progress.js'));
+const { softDelete } = await import(S('softDelete.js'));
+
+let pass = 0, fail = 0;
+const ok = (name, got, want) => {
+    const good = JSON.stringify(got) === JSON.stringify(want);
+    good ? pass++ : fail++;
+    console.log(`${good ? '  ok  ' : ' FAIL '} ${name}${good ? '' : `  (got ${JSON.stringify(got)}, want ${JSON.stringify(want)})`}`);
+};
+const setSetting = (k, v) => db.prepare(
+    `INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+).run(k, v);
+const cols = new Set(db.prepare(`PRAGMA table_info(flashcards)`).all().map(c => c.name));
+/** The topic's live cards, with the columns this change adds where the tree has them. */
+const cardsOf = (nodeId) => db.prepare(`SELECT * FROM live_flashcards flashcards WHERE node_id = ? ORDER BY id`).all(nodeId)
+    .map(r => ({ front: r.front, back: r.back, extra: r.extra ?? null, say: r.say ?? null, generated_by: r.generated_by ?? null,
+        origin: cols.has('origin') ? r.origin : undefined, term: cols.has('term') ? r.term : undefined, id: r.id }));
+const iso = (daysAgo) => new Date(Date.now() - daysAgo * 86400000).toISOString();
+const planOf = (nodeId) => db.prepare(`SELECT id, meta FROM feed_items WHERE node_id = ? AND kind = 'plan'`).get(nodeId);
+const metaOf = (nodeId) => JSON.parse(planOf(nodeId)?.meta || '{}');
+const setMeta = (nodeId, meta) => db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), planOf(nodeId).id);
+
+// --- fixture ------------------------------------------------------------------
+const project = (name, extra = {}) => db.prepare(
+    `INSERT INTO projects (name, description, content_language, learning_language) VALUES (?, 'gate fixture', ?, ?)`,
+).run(name, extra.content ?? 'en', extra.learning ?? null).lastInsertRowid;
+let position = 0;
+const topic = (projectId, title, { status = 'not_started', completedAt = null } = {}) => db.prepare(
+    `INSERT INTO nodes (project_id, title, description, position, status, completed_at) VALUES (?, ?, 'A short overview.', ?, ?, ?)`,
+).run(projectId, title, position++, status, completedAt).lastInsertRowid;
+/**
+ * A planned topic. `lessons`: the text of each written part (fewer than
+ * `parts` = still being written); `questions`: write each part's question too;
+ * `reported`: part numbers the learner reported as wrong.
+ */
+const plan = (nodeId, { parts = 2, lessons = [], questions = true, reported = [] } = {}) => {
+    db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'plan', 0, ?, '{}', 'internal')`)
+        .run(nodeId, JSON.stringify({ parts: Array.from({ length: parts }, (_, i) => ({ title: `Part ${i + 1}`, focus: '' })) }));
+    lessons.forEach((text, i) => {
+        db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status, result) VALUES (?, 'lesson', ?, ?, '{}', 'consumed', ?)`)
+            .run(nodeId, i * 2 + 1, text, reported.includes(i + 1) ? JSON.stringify({ reported: true }) : null);
+        if (questions) db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'question', ?, '{}', '{}', 'consumed')`).run(nodeId, i * 2 + 2);
+    });
+};
+const LESSON_1 = 'On the road, de fiets (the bicycle) is everywhere.\n\nMijn fiets is rood. (My bicycle is red.)\n\nRing de bel (the bell) at a corner.';
+const REPORTED = 'REPORTED-PART-TEXT about trains';
+
+const dutch = project('Dutch for travel', { learning: 'nl' });
+const fiets = topic(dutch, 'Op de fiets');
+plan(fiets, { parts: 2, lessons: [LESSON_1, REPORTED], reported: [2] });
+
+setSetting('ai_enabled', 'true');
+
+// ---------------------------------------------------------------------------
+console.log('\n--- the card writer reads the lesson, and its cards are the lesson\'s ---');
+// ---------------------------------------------------------------------------
+await generateMaterial(fiets, 'flashcards', { cardCount: 8 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+const fietsAsk = writerAsks.find(a => /Current Topic: Op de fiets/.test(a)) || '';
+ok('the card writer is handed the written lesson', fietsAsk.includes('de fiets (the bicycle)') && fietsAsk.includes('Mijn fiets is rood.'), true);
+ok('…but not a part the learner reported as wrong', fietsAsk.includes('REPORTED-PART-TEXT'), false);
+const fietsCards = cardsOf(fiets);
+ok('both glossed words became cards', fietsCards.map(c => c.back).sort(), ['the bell', 'the bicycle']);
+ok('each card is marked as written from the lesson', fietsCards.map(c => c.origin), ['lesson', 'lesson']);
+ok('…names the word it teaches', fietsCards.map(c => c.term), ['de fiets', 'de bel']);
+ok('…carries the lesson\'s sentence as context', fietsCards[0]?.extra, 'Mijn fiets is rood. (My bicycle is red.)');
+ok('…and names the model that wrote it', fietsCards.every(c => !!c.generated_by), true);
+ok('in a language course its sentence is read aloud', /Mijn fiets is rood/.test(fietsCards[0]?.say || ''), true);
+ok('every card went through the cold card check', fietsCards.every(c => checked.includes(c.front)), true);
+
+const bio = project('Biology');
+const photo = topic(bio, 'Photosynthesis');
+plan(photo, { parts: 1, lessons: ['Plants capture light with chlorophyll, a green pigment. Gases pass through stomata, small pores on the leaf.'] });
+await generateMaterial(photo, 'flashcards', { cardCount: 8 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+const photoAsk = writerAsks.find(a => /Current Topic: Photosynthesis/.test(a)) || '';
+ok('a course that teaches no language: the writer reads its lesson too', photoAsk.includes('Gases pass through stomata'), true);
+ok('…and its key terms become lesson cards', cardsOf(photo).map(c => [c.term, c.origin]), [['chlorophyll', 'lesson'], ['stomata', 'lesson']]);
+ok('…with nothing for a voice to read', cardsOf(photo).every(c => c.say == null), true);
+
+// ---------------------------------------------------------------------------
+console.log('\n--- capped per topic, deduped across the course, one card still checked ---');
+// ---------------------------------------------------------------------------
+const thuis = topic(dutch, 'Thuis');
+plan(thuis, { parts: 1, lessons: ['Thuis: het huis (the house) and de fiets (the bicycle) in the hall.'] });
+await generateMaterial(thuis, 'flashcards', { cardCount: 8 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+ok('a word another topic of the course already teaches is not written again', cardsOf(thuis).map(c => c.back), ['the house']);
+
+const bel = fietsCards.find(c => c.back === 'the bell');
+if (bel) softDelete('flashcards', bel.id);
+const stad = topic(dutch, 'In de stad');
+plan(stad, { parts: 1, lessons: ['In town: de straat (the street), de bel (the bell).'] });
+await generateMaterial(stad, 'flashcards', { cardCount: 8 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+ok('a word the learner removed from a lesson\'s list is not written back', cardsOf(stad).map(c => c.back), ['the street']);
+
+const veel = topic(dutch, 'Veel woorden');
+plan(veel, { parts: 1, lessons: ['Twenty words, each glossed.'] });
+// A caller asking for more (the bulk dialog's count) still gets the topic's cap,
+// and asking again adds nothing past it.
+await generateMaterial(veel, 'flashcards', { cardCount: 50 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+ok('one topic\'s lesson makes at most 12 cards, however many are asked for', cardsOf(veel).length, 12);
+await generateMaterial(veel, 'flashcards', { cardCount: 50 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+ok('…and writing it again adds none past the cap', cardsOf(veel).length, 12);
+
+const een = topic(dutch, 'Eén woord');
+plan(een, { parts: 1, lessons: ['Only de kat (the cat).'] });
+const checkedBefore = checked.length;
+await generateMaterial(een, 'flashcards', { cardCount: 8 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
+ok('a lesson that yields ONE card still has it checked', checked.length > checkedBefore && checked.includes('What does "de kat" mean?'), true);
+
+// ---------------------------------------------------------------------------
+console.log('\n--- written once the lesson is, never given up on for good ---');
+// ---------------------------------------------------------------------------
+const decide = (nodeId) => {
+    const m = pendingMaterial(nodeId);
+    return m ? m.kind : null;
+};
+const timing = project('Timing');
+const mid = topic(timing, 'Lessons written, a question to come');
+plan(mid, { parts: 2, lessons: ['Part one text.', 'Part two text.'], questions: false });
+ok('cards are due once every lesson part is written, before the bank and the questions', decide(mid), 'flashcards');
+const half = topic(timing, 'Half written');
+plan(half, { parts: 2, lessons: ['Part one text.'], questions: false });
+ok('…never while a lesson part is still unwritten', decide(half), null);
+const held = topic(timing, 'Already has a card');
+plan(held, { parts: 1, lessons: ['Text.'] });
+db.prepare(`INSERT INTO flashcards (node_id, front, back) VALUES (?, 'Q', 'A')`).run(held);
+ok('a topic that already holds cards still gets its lesson\'s cards', decide(held), 'flashcards');
+setMeta(held, { skippedCards: true });
+ok('an old one-time failure record does not stop them for good', decide(held), 'flashcards');
+setMeta(held, { lessonCards: { tries: 1, retryAt: iso(-1) } });
+ok('after a failure they wait for the retry time', decide(held), null);
+setMeta(held, { lessonCards: { tries: 1, retryAt: iso(1) } });
+ok('…and are asked for again once it has passed', decide(held), 'flashcards');
+setMeta(held, { lessonCards: { done: true, made: 3 } });
+ok('once written they are not written again', decide(held) === 'flashcards', false);
+setSetting('feed_prepare_cards', 'false');
+setMeta(held, {});
+ok('with the cards switch off none are written ahead', decide(held) === 'flashcards', false);
+setSetting('feed_prepare_cards', 'true');
+
+// ---------------------------------------------------------------------------
+console.log('\n--- a finished topic\'s unseen cards start, within the daily limit ---');
+// ---------------------------------------------------------------------------
+const NOW = new Date();
+const course = project('Italian', { learning: 'it' });
+const open = topic(course, 'Open topic');
+const recent = topic(course, 'Finished two days ago', { status: 'completed', completedAt: iso(2) });
+const long = topic(course, 'Finished long ago', { status: 'completed', completedAt: iso(120) });
+const backfilled = topic(course, 'Finished long ago, cards made yesterday', { status: 'completed', completedAt: iso(120) });
+const addCard = (nodeId, front, createdDaysAgo) => db.prepare(
+    `INSERT INTO flashcards (node_id, front, back, created_at) VALUES (?, ?, 'x', ?)`,
+).run(nodeId, front, iso(createdDaysAgo).replace('T', ' ').slice(0, 19)).lastInsertRowid;
+const recentIds = [addCard(recent, 'r1', 2), addCard(recent, 'r2', 2), addCard(recent, 'r3', 2)];
+const longIds = [addCard(long, 'l1', 120)];
+const backIds = [addCard(backfilled, 'b1', 1)];
+setNewPerDay(course, 10);
+const newKeys = (opts) => composeFeed({ limit: 60, now: NOW, ...opts }).items
+    .filter(c => c.kind === 'flashcard' && c.isNew).map(c => c.card.id);
+const onToday = newKeys({});
+ok('Today starts a recently finished topic\'s unseen cards', recentIds.every(id => onToday.includes(id)), true);
+ok('…and those of a topic whose cards were written recently', backIds.every(id => onToday.includes(id)), true);
+ok('…but not the old cards of a topic finished long ago', longIds.some(id => onToday.includes(id)), false);
+const onCourse = newKeys({ projectId: course });
+ok('the course\'s own page starts them too', recentIds.every(id => onCourse.includes(id)), true);
+setNewPerDay(course, 2);
+const capped = newKeys({}).filter(id => [...recentIds, ...backIds].includes(id));
+ok('…within the course\'s new cards a day', capped.length, 2);
+setNewPerDay(course, 10);
+db.prepare(`UPDATE nodes SET status = 'completed', completed_at = ? WHERE id = ?`).run(iso(1), open);
+ok('a course with every topic finished still starts them', recentIds.every(id => newKeys({}).includes(id)), true);
+ok('a topic\'s own page serves only its own cards', newKeys({ nodeId: recent }).every(id => recentIds.includes(id)), true);
+
+// ---------------------------------------------------------------------------
+console.log('\n--- a finished topic\'s progress does not fall when its cards arrive ---');
+// ---------------------------------------------------------------------------
+const prog = project('Progress');
+const doneTopic = topic(prog, 'Done', { status: 'completed', completedAt: iso(3) });
+topic(prog, 'Not yet');
+const before = projectProgress(prog).fraction;
+for (let i = 0; i < 6; i++) addCard(doneTopic, `p${i}`, 0);
+const after = projectProgress(prog).fraction;
+ok('the course\'s progress does not drop when a finished topic gains cards', after >= before, true);
+
+// ---------------------------------------------------------------------------
+console.log('\n--- the lesson\'s end lists its cards, and Remove takes one out ---');
+// ---------------------------------------------------------------------------
+const { createApp } = await import(S('app.js'));
+const app = createServer(createApp());
+const port = await new Promise(r => app.listen(0, '127.0.0.1', () => r(app.address().port)));
+const call = (path, init = {}) => fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers: { 'content-type': 'application/json', ...(init.headers || {}) } });
+const listOf = async (nodeId) => {
+    const r = await call(`/api/ai/flashcards/${nodeId}/from-lesson`);
+    if (!r.ok) return { status: r.status };
+    const j = await r.json();
+    return { status: r.status, terms: (j.cards || []).map(c => c.term) };
+};
+const listed = await listOf(fiets);
+ok('the lesson\'s end lists the cards it made, removed ones aside', listed, { status: 200, terms: ['de fiets'] });
+const fietsCard = cardsOf(fiets).find(c => c.term === 'de fiets');
+const del = fietsCard ? await call(`/api/ai/flashcards/${fietsCard.id}`, { method: 'DELETE' }) : null;
+ok('Remove takes it out', del?.status === 200 && (await listOf(fiets)).terms?.length === 0, true);
+const back = fietsCard ? await call(`/api/deleted/flashcards/${fietsCard.id}/restore`, { method: 'POST' }) : null;
+ok('…and Undo puts it back', back?.status === 200 && (await listOf(fiets)).terms?.join(), 'de fiets');
+ok('a topic with no lesson cards lists none', (await listOf(held)).terms, []);
+await new Promise(r => app.close(r));
+
+// ---------------------------------------------------------------------------
+console.log('\n--- a failed write is retried later, in a real burst ---');
+// ---------------------------------------------------------------------------
+const broken = topic(dutch, 'Kapot');
+plan(broken, { parts: 1, lessons: ['Kapot (broken).'] });
+db.prepare(`INSERT INTO quizzes (node_id, title, questions) VALUES (?, 'bank', ?)`).run(broken, JSON.stringify(
+    Array.from({ length: 6 }, (_, i) => ({ type: 'multiple_choice', question: `Q${i}?`, options: ['a', 'b', 'c', 'd'], correct_answer: 'a', explanation: 'x' })),
+));
+ok('fixture: the topic wants its lesson cards', decide(broken), 'flashcards');
+requestNode(broken);
+const outcome = () => metaOf(broken);
+for (let waited = 0; waited < 8000 && !outcome().lessonCards && !outcome().skippedCards; waited += 100) await new Promise(r => setTimeout(r, 100));
+const after1 = outcome();
+ok('a failed write records a retry time, not a skip for good',
+    { skipped: !!after1.skippedCards, retryLater: !!after1.lessonCards && !after1.lessonCards.done && Date.parse(after1.lessonCards.retryAt) > Date.now() },
+    { skipped: false, retryLater: true });
+
+console.log(`\n${fail ? 'FAILED' : 'PASSED'} — ${pass} passed, ${fail} failed`);
+try { db.close(); } catch { /* already closed */ }
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* swept by the OS */ }
+process.exit(fail ? 1 : 0);
