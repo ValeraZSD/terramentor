@@ -3,7 +3,16 @@ import {
     buildDeckData, getNewPerDay, getRetention, retentionForecast, setNewPerDay, setRetention, studyQueue,
 } from '../decks.js';
 import { projectTeaches, setProjectTeaches } from '../nodeRole.js';
-import { requireProject } from './projectRows.js';
+import {
+    continueWordList, createWordListDeck, startWordListWork, WordListError, wordListStatus,
+} from '../wordListDeck.js';
+import { aiReady } from '../shortCourses.js';
+import { isSupportedLanguage } from '../language.js';
+import { logActivity } from '../activityLog.js';
+import { scheduleNodeSync } from '../nodeEmbeddings.js';
+import { scheduleSearchWords } from '../searchWords.js';
+import { requestOrigin } from './taskStream.js';
+import { projectFieldError, requireProject } from './projectRows.js';
 import { routeTable } from './routeTable.js';
 import { apiError, errorBody, keyed } from '../clientError.js';
 
@@ -22,7 +31,10 @@ app.get('/api/projects/:projectId/deck', (req, res) => {
             forecastDays: Math.min(60, Math.max(7, Number.parseInt(req.query.days, 10) || 14)),
         });
         if (!data) return res.status(404).json(keyed('Project not found'));
-        res.json(data);
+        // A deck made from a word list: what still waits for a model or for
+        // the learner, so no typed word is out of sight.
+        const wordList = wordListStatus(Number(projectId));
+        res.json(wordList ? { ...data, wordList: { ...wordList, modelReady: aiReady() } } : data);
     } catch (err) {
         res.status(500).json(errorBody(err));
     }
@@ -111,6 +123,63 @@ app.get('/api/projects/:projectId/deck/retention-forecast', (req, res) => {
     if (!requireProject(req, res)) return;
     try {
         res.json(retentionForecast(Number(projectId)));
+    } catch (err) {
+        res.status(500).json(errorBody(err));
+    }
+});
+
+// A WORD LIST made into a deck (server/wordListDeck.js). The text is read by
+// the same reader the dialog's preview uses, so the cards are the rows the
+// learner saw. Rows with a translation are cards at once; a model's
+// translations and example sentences follow as a task, once checked.
+app.post('/api/decks/word-list', (req, res) => {
+    const { name, text, color, wordLanguage, translateTo, examples } = req.body || {};
+    if (typeof text !== 'string') return res.status(400).json(apiError('text must be a string'));
+    const unset = (v) => v === undefined || v === null || v === '';
+    const fieldError = projectFieldError({ name: unset(name) ? undefined : name, color: unset(color) ? undefined : color });
+    if (fieldError) return res.status(400).json(fieldError);
+    for (const [k, v] of [['wordLanguage', wordLanguage], ['translateTo', translateTo]]) {
+        if (!unset(v) && !isSupportedLanguage(v)) return res.status(400).json(apiError(`${k} is not a language this app knows`));
+    }
+    let made;
+    try {
+        made = createWordListDeck({
+            name, text, color: unset(color) ? undefined : color,
+            wordLanguage: unset(wordLanguage) ? null : wordLanguage,
+            translateTo: unset(translateTo) ? 'en' : translateTo,
+            examples: examples !== false,
+        });
+    } catch (err) {
+        if (err instanceof WordListError) return res.status(err.status).json(errorBody(err, err.status));
+        return res.status(500).json(errorBody(err));
+    }
+    // The deck is written: nothing after this may answer "try again", or a
+    // retry makes a second deck. Work left that fails to start waits in its row.
+    let task = null;
+    try {
+        task = startWordListWork(made.projectId, { origin: requestOrigin(req, { surface: 'projects' }) });
+    } catch (err) {
+        console.warn('[WordList] model work did not start:', err?.message);
+    }
+    try {
+        scheduleNodeSync();
+        scheduleSearchWords();
+        logActivity({ area: 'deck', event: 'deck.word_list', projectId: made.projectId, detail: `${made.cards} card(s), ${made.skipped} line(s) skipped` });
+    } catch (err) {
+        console.warn('[WordList] after the deck was made:', err?.message);
+    }
+    res.json({ ...made, taskId: task?.id ?? null, modelWork: !!task });
+});
+
+// The deck page's Continue: everything still waiting is asked for again.
+app.post('/api/projects/:projectId/deck/word-list/continue', (req, res) => {
+    const project = requireProject(req, res);
+    if (!project) return;
+    try {
+        if (!wordListStatus(project.id)) return res.status(404).json(keyed('Nothing in this deck waits for a meaning or a sentence.'));
+        if (!aiReady()) return res.status(409).json(keyed('Connect an AI model in Settings to write them.'));
+        const task = continueWordList(project.id, { origin: requestOrigin(req, { surface: 'project' }) });
+        res.json({ taskId: task?.id ?? null });
     } catch (err) {
         res.status(500).json(errorBody(err));
     }

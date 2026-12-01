@@ -18,6 +18,7 @@ import ExposedBanner from './ExposedBanner';
 import MasteryGateModal from './MasteryGateModal';
 import PlacementModal from './PlacementModal';
 import AnkiImportModal from './AnkiImportModal';
+import WordListModal from './WordListModal';
 import CourseUpdateModal from './CourseUpdateModal';
 import CompletionSummary from './completion/CompletionSummary';
 import AssistantDrawer, { DEFAULT_WIDTH, DOCK_QUERY, MIN_WIDTH } from './AssistantDrawer';
@@ -683,6 +684,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             {/* Reachable from Settings and from the projects grid, so it is
                 mounted at the root rather than inside either. */}
             <AnkiImportModal open={ankiImportOpen} onClose={closeAnkiImport} />
+            <WordListModal />
             <CourseUpdateModal />
 
             {/* The finished-project screen, at the root for the same reason the
