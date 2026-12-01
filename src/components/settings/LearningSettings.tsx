@@ -12,6 +12,7 @@ import FeedSettingsPanel from './FeedSettingsPanel';
 import SrsTuningPanel from './SrsTuningPanel';
 import MasteryTuningPanel from './MasteryTuningPanel';
 import ProvingModeCards from './ProvingModeCards';
+import { StyleChoicesBlock } from '../ExplainStyleChoices';
 import type { SettingsSnapshot } from './settingsSnapshot';
 
 // About You: hard character cap (mirrored server-side when injecting into AI
@@ -72,6 +73,26 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             addToast('success', tr("Learner profile updated"), tr("The AI tutor will use it from your next message."));
         } catch (e: any) {
             addToast('error', tr("Failed to save learner profile"), e?.message);
+        }
+    };
+
+    // A ready-made answer pressed under the box is saved at once: there is no
+    // box to leave. The chip's own state is the confirmation; a failed write
+    // puts the text back and says so. One write at a time (the choices wait
+    // for it), and the text goes back only if nothing was typed meanwhile.
+    const [savingStyle, setSavingStyle] = useState(false);
+    const toggleStyle = async (next: string) => {
+        const before = userProfile;
+        setUserProfile(next);
+        setSavingStyle(true);
+        try {
+            await api.setSetting('user_profile', next);
+            savedProfileRef.current = next;
+        } catch (e: any) {
+            setUserProfile(cur => cur === next ? before : cur);
+            addToast('error', tr("Failed to save learner profile"), e?.message);
+        } finally {
+            setSavingStyle(false);
         }
     };
 
@@ -323,6 +344,12 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                 {num(userProfile.length)}/{num(PROFILE_MAX)}
                             </span>
                         )}
+                    </div>
+                    <div className="mt-4">
+                        {/* Not before the stored profile is read: a press on an
+                            empty-looking box would write over it. */}
+                        <StyleChoicesBlock value={userProfile} onChange={next => void toggleStyle(next)}
+                            disabled={snapshot?.ok !== true || savingStyle} max={PROFILE_MAX} />
                     </div>
                 </div>
                 </SettingGroup>
