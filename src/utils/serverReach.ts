@@ -74,6 +74,8 @@ let probing: Promise<boolean> | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retries = 0;
 let watching = false;
+/** Counts answered responses, so a probe can tell an answer came while it was out. */
+let answers = 0;
 const listeners = new Set<() => void>();
 
 function publish(next: boolean) {
@@ -89,13 +91,18 @@ export function serverDown(): boolean {
 
 /** Called for every response the server itself wrote. */
 export function noteAnswered(): void {
+    answers++;
     retries = 0;
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
     publish(false);
 }
 
-/** Called for every request that got no answer. Starts (or joins) a probe. */
+/**
+ * Called for every request that got no answer. Starts (or joins) a probe;
+ * while the line is already up the retry timer does the asking, at its own pace.
+ */
 export function noteNoAnswer(): void {
+    if (down) return;
     void confirmUnreachable();
 }
 
@@ -107,9 +114,12 @@ export function noteNoAnswer(): void {
 export function confirmUnreachable(): Promise<boolean> {
     if (probing) return probing;
     watch();
+    const answersBefore = answers;
     probing = probe().then((answered) => {
         probing = null;
         if (answered) { noteAnswered(); return false; }
+        // Another request was answered while this probe waited: the server is there.
+        if (answers !== answersBefore) return false;
         publish(true);
         scheduleRetry();
         return true;
