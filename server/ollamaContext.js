@@ -4,22 +4,24 @@
 // request asks for more (docs.ollama.com/context-length), and it cuts a longer
 // prompt to fit. A lesson prompt is about 10,800 tokens and an assistant turn
 // about 21,000, so on an 8 GB card every lesson came back empty: Ollama logged
-// "truncating input prompt limit=2050 prompt=7215" and the model answered a
-// fragment of its instructions.
+// "truncating input prompt limit=2050 prompt=7215".
 //
 // The size follows the work, in steps, and never shrinks for a model: Ollama
 // reloads a model whenever num_ctx changes, so a feed that alternates lessons
 // and quizzes would otherwise reload it on every switch. A bigger step costs
-// memory on the card, which is why short work does not start at the top one.
-// A model trained on less than the step gets its own length; Ollama clamps it.
+// memory on the card, which is why short work does not start at the top one,
+// and long work still gets a step that holds it (a card that cannot keep it
+// all runs part of the model on the processor: slower, but the prompt is
+// whole). A model trained on less than the step gets its own length; Ollama
+// clamps it.
 
-export const CONTEXT_STEPS = [8192, 16384, 32768];
-/** Room left for the answer (and a thinking model's reasoning) after the prompt. */
+export const CONTEXT_STEPS = [8192, 16384, 32768, 65536, 131072];
+/** Room left for the answer after the prompt. */
 export const ANSWER_ROOM = 4096;
+/** ...and for a model that reasons before it answers. */
+export const THINKING_ANSWER_ROOM = 8192;
 /** What one picture is counted as. */
 export const IMAGE_TOKENS = 1500;
-/** Characters per token, on the safe side for the languages courses are written in. */
-const CHARS_PER_TOKEN = 3;
 
 function textOf(content) {
     if (typeof content === 'string') return content;
@@ -27,16 +29,32 @@ function textOf(content) {
     return JSON.stringify(content);
 }
 
-/** A cautious token count for a message list: characters / 3, plus each picture. */
-export function estimatePromptTokens(messages = []) {
-    let chars = 0;
-    let images = 0;
-    for (const m of messages) {
-        chars += textOf(m?.content).length;
-        if (Array.isArray(m?.images)) images += m.images.length;
-        if (Array.isArray(m?.tool_calls)) chars += JSON.stringify(m.tool_calls).length;
+/**
+ * Tokens a text takes, counted on the safe side: three ASCII characters a
+ * token, two for other alphabets (Cyrillic, Greek, accented Latin), one for
+ * Chinese, Japanese and Korean, whose tokenizers spend a token or more on
+ * most characters.
+ */
+function tokensOf(text) {
+    let ascii = 0, other = 0, cjk = 0;
+    for (const ch of text) {
+        const c = ch.codePointAt(0);
+        if (c < 0x80) ascii++;
+        else if (c >= 0x2E80) cjk++;
+        else other++;
     }
-    return Math.ceil(chars / CHARS_PER_TOKEN) + images * IMAGE_TOKENS;
+    return ascii / 3 + other / 2 + cjk;
+}
+
+/** A cautious token count for a message list, pictures included. */
+export function estimatePromptTokens(messages = []) {
+    let tokens = 0;
+    for (const m of messages) {
+        tokens += tokensOf(textOf(m?.content));
+        if (Array.isArray(m?.images)) tokens += m.images.length * IMAGE_TOKENS;
+        if (Array.isArray(m?.tool_calls)) tokens += tokensOf(JSON.stringify(m.tool_calls));
+    }
+    return Math.ceil(tokens);
 }
 
 /** The smallest step that holds `tokens`, or the top step when none does. */
@@ -50,11 +68,13 @@ const asked = new Map();
 /**
  * The num_ctx to send with `messages` to `model` on the Ollama at `host`:
  * the step that holds the prompt and the answer, or the biggest step this
- * model was already given, whichever is larger.
+ * model was already given, whichever is larger. `thinking`: the call lets
+ * the model reason first, which needs more room after the prompt.
  */
-export function ollamaContextFor(host, model, messages) {
-    const key = `${host}|${model}`;
-    const need = stepFor(estimatePromptTokens(messages) + ANSWER_ROOM);
+export function ollamaContextFor(host, model, messages, { thinking = false } = {}) {
+    const key = `${String(host ?? '').replace(/\/+$/, '')}|${model}`;
+    const room = thinking ? THINKING_ANSWER_ROOM : ANSWER_ROOM;
+    const need = stepFor(estimatePromptTokens(messages) + room);
     const size = Math.max(need, asked.get(key) ?? 0);
     asked.set(key, size);
     return size;

@@ -1690,7 +1690,7 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
                 model: settings.model,
                 messages,
                 stream: false,
-                options: { temperature, top_p, num_predict: 32768, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, messages) },
+                options: { temperature, top_p, num_predict: 32768, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, messages, { thinking: useThink }) },
                 think: useThink,
             };
 
@@ -2067,7 +2067,7 @@ async function* streamResponseRaw(
             model: settings.model,
             messages,
             stream: true,
-            options: { temperature, top_p: 0.9, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, messages) },
+            options: { temperature, top_p: 0.9, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, messages, { thinking: useThink }) },
             think: useThink,
         });
 

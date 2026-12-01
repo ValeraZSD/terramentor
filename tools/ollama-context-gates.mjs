@@ -3,16 +3,25 @@
 // Run:  node tools/ollama-context-gates.mjs
 //
 // What it holds (server/ollamaContext.js and the Ollama calls in server/ai.js):
-//   - a call sends `options.num_ctx`, sized to hold its prompt and the answer:
-//     a quiz-sized prompt gets 8,192, a lesson-sized one (~10,800 tokens)
-//     16,384, an assistant-sized one (~21,000) 32,768, never more;
+//   - a call sends `options.num_ctx`, sized to hold its prompt and the answer.
+//     The sizes are pinned on prompt lengths measured from the app itself
+//     (1 Dec 2026, the model bench's cases through a recording Ollama): a quiz
+//     prompt is ~5,800 characters and gets 8,192; a lesson prompt is
+//     30,000-30,150 characters (~7,200 tokens in local tokenizers, ~10,800 in
+//     Claude's) and gets 16,384, or 32,768 for a model that thinks first (a
+//     thinking 9B spent 5,000-11,500 tokens on a lesson); an assistant turn
+//     (~21,000 Claude tokens, ~60,000 characters) gets 32,768;
+//   - Chinese, Japanese and Korean text counts more per character than English;
+//   - pictures count toward the size; a prompt past every step gets the top one;
 //   - a model never gets a smaller size than it was given before, so Ollama does
 //     not reload it on every switch between short and long work; another model
-//     (or the same name on another server) starts from its own need;
-//   - pictures count toward the size;
+//     (or the same name on another server) starts from its own need, and a
+//     trailing slash on the address is the same server;
 //   - the plain call, the stream, the picture reading and the one-word key test
-//     all send it, through a stub Ollama that records each request body;
-//   - every `.chat(` call on an Ollama client in server/ sends a num_ctx.
+//     each send the size their OWN messages need, through a stub Ollama that
+//     records each request body;
+//   - every `.chat(` or `.generate(` call in a server file that uses Ollama
+//     sends a num_ctx.
 //
 // Why: Ollama gives a model 4,096 tokens on a card under 24 GiB unless the
 // request asks for more, and cuts a longer prompt, so on an 8 GB card every
@@ -37,38 +46,38 @@ function check(name, ok, detail = '') {
 }
 const section = (s) => console.log(`\n${s}`);
 
-const ctx = await import('../server/ollamaContext.js');
-const { ollamaContextFor, resetOllamaContext, estimatePromptTokens } = ctx;
+const { ollamaContextFor, resetOllamaContext } = await import('../server/ollamaContext.js');
 
-// Prompts sized by tokens, at the module's own three characters a token.
-const prompt = (tokens) => [{ role: 'system', content: 'x'.repeat(tokens * 3) }, { role: 'user', content: 'go' }];
+// A prompt of `chars` characters of plain English-like text (or of `ch`).
+const prompt = (chars, ch = 'x') => [{ role: 'system', content: ch.repeat(chars) }, { role: 'user', content: 'go' }];
+const fresh = (msgs, opts) => { resetOllamaContext(); return ollamaContextFor('http://h', 'm', msgs, opts); };
 
 section('the size follows the work');
 {
-    resetOllamaContext();
-    check('a quiz-sized prompt (1,400 tokens) gets 8,192', ollamaContextFor('h', 'quiz-model', prompt(1400)) === 8192);
-    resetOllamaContext();
-    check('a lesson-sized prompt (10,800 tokens) gets 16,384', ollamaContextFor('h', 'm', prompt(10800)) === 16384);
-    resetOllamaContext();
-    check('an assistant-sized prompt (21,000 tokens) gets 32,768', ollamaContextFor('h', 'm', prompt(21000)) === 32768);
-    resetOllamaContext();
-    check('a prompt bigger than every step gets the top step, never more', ollamaContextFor('h', 'm', prompt(90000)) === 32768);
-    resetOllamaContext();
-    check('a prompt that fits 8,192 alone but not with room for the answer moves up',
-        ollamaContextFor('h', 'm', prompt(6000)) === 16384);
-    const pics = [{ role: 'user', content: 'read this', images: ['a', 'b', 'c', 'd'] }];
-    check('pictures count toward the prompt', estimatePromptTokens(pics) >= 4 * 1000, String(estimatePromptTokens(pics)));
+    check('a quiz prompt (5,800 characters) gets 8,192', fresh(prompt(5800)) === 8192, String(fresh(prompt(5800))));
+    check('a lesson prompt (30,150 characters) gets 16,384', fresh(prompt(30150)) === 16384, String(fresh(prompt(30150))));
+    check('...and 32,768 when the model thinks first', fresh(prompt(30150), { thinking: true }) === 32768);
+    check('an assistant turn (60,000 characters) gets 32,768', fresh(prompt(60000)) === 32768, String(fresh(prompt(60000))));
+    check('a 300,000-character prompt gets 131,072', fresh(prompt(300000)) === 131072, String(fresh(prompt(300000))));
+    check('a prompt past every step gets the top step, never more', fresh(prompt(2_000_000)) === 131072);
+    check('a prompt of 20,000 characters, which fits 8,192 alone but not with the answer, moves up', fresh(prompt(20000)) === 16384);
+    check('6,000 characters of Japanese count as a token each: 16,384, where 6,000 of English or Russian get 8,192',
+        fresh(prompt(6000, '学')) === 16384 && fresh(prompt(6000)) === 8192 && fresh(prompt(6000, 'ж')) === 8192,
+        `${fresh(prompt(6000, '学'))} / ${fresh(prompt(6000))} / ${fresh(prompt(6000, 'ж'))}`);
+    const pics = [{ role: 'user', content: 'read this', images: Array(5).fill('a') }];
+    check('pictures count toward the size (five pictures, a short line: 16,384)', fresh(pics) === 16384, String(fresh(pics)));
 }
 
 section('a model is never shrunk');
 {
     resetOllamaContext();
-    ollamaContextFor('h', 'm', prompt(10800));
-    check('after a lesson, a quiz on the same model keeps 16,384', ollamaContextFor('h', 'm', prompt(1400)) === 16384);
-    check('...another model starts from its own need', ollamaContextFor('h', 'other', prompt(1400)) === 8192);
-    check('...and the same name on another server does too', ollamaContextFor('h2', 'm', prompt(1400)) === 8192);
-    ollamaContextFor('h', 'm', prompt(21000));
-    check('...while a bigger prompt still moves it up', ollamaContextFor('h', 'm', prompt(10)) === 32768);
+    ollamaContextFor('http://h', 'm', prompt(30150));
+    check('after a lesson, a quiz on the same model keeps 16,384', ollamaContextFor('http://h', 'm', prompt(5800)) === 16384);
+    check('...the same server written with a trailing slash is the same', ollamaContextFor('http://h/', 'm', prompt(5800)) === 16384);
+    check('...another model starts from its own need', ollamaContextFor('http://h', 'other', prompt(5800)) === 8192);
+    check('...and the same name on another server does too', ollamaContextFor('http://h2', 'm', prompt(5800)) === 8192);
+    ollamaContextFor('http://h', 'm', prompt(60000));
+    check('...while a bigger prompt still moves it up', ollamaContextFor('http://h', 'm', prompt(10)) === 32768);
 }
 
 section('every Ollama call sends it');
@@ -99,29 +108,34 @@ section('every Ollama call sends it');
     process.env.AI_MODEL = 'local-model';
 
     const ai = await import('../server/ai.js');
-    const lastChat = () => [...O.bodies].reverse().find(b => b.url === '/api/chat')?.json;
+    const sent = () => [...O.bodies].reverse().find(b => b.url === '/api/chat')?.json?.options?.num_ctx;
+    const lesson = 'y'.repeat(30150);
+
     resetOllamaContext();
-
     const plain = await ai.generateResponse('Write a quiz.', 'You write quizzes.', [], { operation: 'questions', job: 'questions' });
-    check('a plain call sends num_ctx 8,192 for a short prompt', plain === 'answered' && lastChat()?.options?.num_ctx === 8192,
-        JSON.stringify(lastChat()?.options));
-
-    const lesson = 'y'.repeat(10800 * 3);
+    check('a plain call sends num_ctx 8,192 for a short prompt', plain === 'answered' && sent() === 8192, String(sent()));
+    resetOllamaContext();
     await ai.generateResponse('Write the lesson.', lesson, [], { operation: 'lessons', job: 'lessons' });
-    check('...and 16,384 for a lesson-sized one', lastChat()?.options?.num_ctx === 16384, JSON.stringify(lastChat()?.options));
+    check('...and 16,384 for a lesson prompt', sent() === 16384, String(sent()));
 
+    resetOllamaContext();
     let streamed = '';
-    for await (const part of ai.streamResponse('hi', 'short', [], { job: 'conversation' })) {
+    for await (const part of ai.streamResponse('hi', lesson, [], { job: 'conversation' })) {
         if (part.type === 'content') streamed += part.content;
     }
-    check('a stream sends it too, and keeps the size the model already has', streamed === 'streamed' && lastChat()?.options?.num_ctx === 16384,
-        JSON.stringify(lastChat()?.options));
+    check('a stream sends the size its own messages need', streamed === 'streamed' && sent() === 16384, String(sent()));
 
-    await ai.transcribeImageToText(Buffer.from([137, 80, 78, 71]), { job: 'vision' });
-    check('the picture reading sends it', lastChat()?.options?.num_ctx === 16384, JSON.stringify(lastChat()?.options));
+    resetOllamaContext();
+    await ai.transcribeImageToText(Buffer.from([137, 80, 78, 71]), { job: 'vision', prompt: lesson });
+    check('the picture reading sends the size its own instruction needs', sent() === 16384, String(sent()));
 
-    await ai.tinyReplyFor({ provider: 'ollama', ollamaUrl: url, model: 'local-model', enabled: true });
-    check('the one-word key test sends it', lastChat()?.options?.num_ctx === 16384, JSON.stringify(lastChat()?.options));
+    resetOllamaContext();
+    const tiny = { provider: 'ollama', ollamaUrl: url, model: 'local-model', enabled: true };
+    await ai.tinyReplyFor(tiny);
+    check('the one-word key test sends 8,192 on a fresh model', sent() === 8192, String(sent()));
+    await ai.generateResponse('Write the lesson.', lesson, [], { operation: 'lessons', job: 'lessons' });
+    await ai.tinyReplyFor(tiny);
+    check('...and keeps the 16,384 a lesson gave the same model', sent() === 16384, String(sent()));
     O.server.close();
 }
 
@@ -140,15 +154,15 @@ section('no Ollama chat in server/ without it');
     let calls = 0;
     for (const f of files) {
         const src = readFileSync(f, 'utf8');
-        if (!/ollama|Ollama/.test(src)) continue;
-        // An Ollama client's chat: `ollama.chat(`, `client.chat(` or `new Ollama(...).chat(`.
-        for (const m of src.matchAll(/(\bollama|\bOllama\([^)]*\))\s*\.chat\(/g)) {
+        // A file that talks to Ollama through its client; any client variable's chat or generate.
+        if (!/from\s+['"](\.\/ollamaClient\.js|ollama)['"]/.test(src)) continue;
+        for (const m of src.matchAll(/\.(chat|generate)\(/g)) {
             calls++;
             const window = src.slice(Math.max(0, m.index - 1500), m.index + 600);
             if (!/num_ctx/.test(window)) missing.push(`${f.slice(serverDir.length + 1)}:${src.slice(0, m.index).split('\n').length}`);
         }
     }
-    check(`every Ollama .chat( call names num_ctx (${calls} found)`, calls >= 4 && missing.length === 0, missing.join(', '));
+    check(`every Ollama .chat( / .generate( call names num_ctx (${calls} found)`, calls >= 4 && missing.length === 0, missing.join(', '));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
