@@ -47,27 +47,27 @@ import {
 type View = 'outline' | 'log';
 
 /**
- * The files and links the New course window could not use, each with the
- * reason its row gave. That window is gone once Create is pressed, and with it
- * the only place that named them. Folded: the count is the news, the names a
- * press away, and the list scrolls on its own so a long one leaves the run in
- * view.
+ * The files and links the New course window refused, each with the reason its
+ * row gave. That window is gone once Create is pressed, and with it the only
+ * place that named them. Folded: the count is the news, the names a press
+ * away. It opens the scrolling body, in both views, so the head keeps its
+ * height on a phone and the screen keeps one scroller.
  */
 function NotAddedList({ items }: { items: NotAdded[] | undefined }) {
     const { t } = useTranslation();
     const fmt = useNumberFormat();
     if (!items?.length) return null;
     return (
-        <Explain summary={t("Not added to the course: {{n}}", { n: fmt(items.length) })}>
-            <ul className="max-h-40 space-y-1.5 overflow-y-auto">
-                {items.map((item, i) => (
-                    <li key={i} className="min-w-0">
+        <Explain className="mb-4" summary={t("Not added to the course: {{n}}", { n: fmt(items.length) })}>
+            <ul className="space-y-1.5">
+                {items.map(item => (
+                    <li key={item.key} className="min-w-0">
                         <span className="break-words font-medium text-slate-700 dark:text-slate-200">{item.name}</span>
                         <span className="block break-words">{item.reason}</span>
                     </li>
                 ))}
             </ul>
-            {items.some(item => !item.link) && <p className="mt-2">{t("A file can be added later, in the course's Vault.")}</p>}
+            {items.some(item => !item.link) && <p className="mt-2">{t("Once a file is fixed, it can be added in the course's Vault.")}</p>}
         </Explain>
     );
 }
@@ -225,7 +225,6 @@ export default function CreationRunView() {
         <Modal isOpen={!!viewing} onClose={closeCreationView} closeButton={!footCloses} title={run.name} {...COURSE_DIALOG_SIZE} fill>
             <div className="shrink-0 space-y-3 border-b border-slate-200 px-6 pb-3 pt-4 dark:border-slate-700">
                 <RunStatus run={run} />
-                <NotAddedList items={run.input.notAdded} />
                 <SegmentedControl<View> label={t("Show")} size="sm" block="narrow" value={view} options={views} onChange={setPicked} />
             </div>
 
@@ -248,6 +247,7 @@ export default function CreationRunView() {
                 role="region"
                 aria-label={views.find(v => v.value === view)?.label}
             >
+                <NotAddedList items={run.input.notAdded} />
                 {view === 'outline' && (
                     <div className="space-y-4">
                         {summary && <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">{summary}</p>}

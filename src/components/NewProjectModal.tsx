@@ -33,7 +33,7 @@ import { freeColour } from '../utils/freeColour';
 import { OutlineBriefPanel } from './ExternalAuthoring';
 import type { BriefKept } from './ExternalAuthoring';
 import ProjectImportZone from './ProjectImportZone';
-import SourceFiles, { MAX_FILE_BYTES, MAX_SOURCE_FILES, hostOf, leftOut, linksIn, onlyLinks, usableSource, type SourceFile } from './creation/SourceFiles';
+import SourceFiles, { MAX_FILE_BYTES, MAX_SOURCE_FILES, hostOf, linksIn, onlyLinks, refusedRows, usableSource, type SourceFile } from './creation/SourceFiles';
 import { Button } from './ui/Button';
 import { Field, TextArea, TextInput } from './ui/Field';
 import ScrollShade from './ui/ScrollShade';
@@ -424,7 +424,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
             icon: newIcon || 'brain',
             language: newLanguage,
             documents: claimable,
-            notAdded: leftOut(files, t),
+            notAdded: refusedRows(files, t),
         });
         onClose();
         openCreationRun(key);

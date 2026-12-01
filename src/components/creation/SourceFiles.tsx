@@ -59,21 +59,24 @@ const humanSize = (bytes: number, fmt: (value: number, options?: NumberOptions) 
 /** Material the run can build from: read, with text in it. */
 export const usableSource = (f: SourceFile) => f.status === 'done' && !!f.doc?.ok && !f.doc.noText;
 
-/** Why a row will not go into the course, in the words the row says it; null
- *  for a row that will. A row being read has none of these yet. */
-export function whyLeftOut(f: SourceFile, t: TFunction): string | null {
+/** Why a row is refused, as its row says it: a link that could not be read, a
+ *  file refused here or by the server. Null for a row Create sends, which
+ *  includes a file with no text: the course keeps that one in its Vault. */
+export function whyRefused(f: SourceFile, t: TFunction): string | null {
     if (f.fail) return t(READ_REASON[f.fail.reason] ?? READ_REASON_OTHER, { size: Math.round(MAX_FILE_BYTES / 1024 / 1024) });
     if (f.error) return f.error;
     if (f.doc && !f.doc.ok) return serverText(f.doc) ?? t("It could not be read.");
-    if (f.doc?.noText) return t("No text was found in it.");
     return null;
 }
 
-/** What Create leaves behind, by name and why, for the run's screen to list. */
-export const leftOut = (files: SourceFile[], t: TFunction) =>
+/** A row's name as it is drawn: a link the reader could name, by its title. */
+export const rowName = (f: SourceFile) => f.fail?.title || f.name;
+
+/** What Create leaves out, by name and why, for the run's screen to list. */
+export const refusedRows = (files: SourceFile[], t: TFunction) =>
     files.flatMap(f => {
-        const reason = whyLeftOut(f, t);
-        return reason == null ? [] : [{ name: f.name, reason, link: f.url != null }];
+        const reason = whyRefused(f, t);
+        return reason == null ? [] : [{ key: f.key, name: rowName(f), reason, link: f.url != null }];
     });
 
 /** The site of a link, for "Reading youtube.com"; the text itself when it is not one. */
@@ -421,7 +424,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         // amber mark, the reason in plain words, and the way on beside it.
         const fail = file.fail;
         icon = <CircleAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />;
-        line = whyLeftOut(file, t);
+        line = whyRefused(file, t);
         tone = 'text-slate-600 dark:text-slate-300';
         fix = fail.fix === 'file' ? <Button size="sm" variant="neutral" onClick={onChooseFile}>{t("Choose a file")}</Button>
             : fail.fix === 'retry' && file.url ? <Button size="sm" variant="neutral" onClick={() => fixes.onRetry(file.key)}>{t("Try again")}</Button>
@@ -433,7 +436,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         note = fix || pasting ? t("Left out unless it is fixed.") : t("It will be left out.");
     } else if (file.error || (doc && !doc.ok)) {
         icon = <AlertCircle className="h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />;
-        line = whyLeftOut(file, t);
+        line = whyRefused(file, t);
         tone = 'text-red-700 dark:text-red-300';
     } else if (doc?.ok && doc.noText) {
         // Not drawn as an error: an amber triangle on a screen about to be
@@ -475,7 +478,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     // 25 MB cap); a link has none.
     const failed = !isLink && !!(file.error || (doc && !doc.ok));
     const leftOut = !!(doc?.ok && doc.noText) || !!note;
-    const name = file.fail?.title || file.name;
+    const name = rowName(file);
     return (
         // Every row is the height of a two-line one, and a one-line row
         // CENTRES in it: rows of three heights in one list read as ragged.
