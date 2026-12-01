@@ -9,6 +9,7 @@ import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import { Explain } from '../ui/Disclosure';
 import { ThemeCards, LanguageRow } from './AppearanceControls';
 import { ColourChooser } from './ColourFields';
+import { PageBackground } from './PageBackground';
 import { NUMBER_STYLES, AUTO as NUMBER_AUTO, formatNumber } from '../../utils/numberFormat';
 import { settingTargetId } from '../../utils/settingTarget';
 
@@ -99,6 +100,15 @@ export default function GeneralSettings({ active }: { active: boolean }) {
                         label={tr("Colours")}
                         block
                         control={<ColourChooser />}
+                    />
+                    {/* …and what is drawn on it: the page around a screen's
+                        content, plain or patterned (PageBackground). Last,
+                        because it is drawn in the colours chosen above. */}
+                    <SettingRow
+                        id={settingTargetId('background')}
+                        label={tr("Background")}
+                        block
+                        control={<PageBackground />}
                     />
                 </SettingGroup>
             </section>
