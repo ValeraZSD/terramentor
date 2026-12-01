@@ -30,7 +30,7 @@ import { READ_REASON, READ_REASON_OTHER } from '../shortCourses/readReasons';
 import type { ShortReadFail } from '../shortCourses/shortCourseTypes';
 import OwnLine from '../ui/OwnLine';
 import { KEEP_ORIGINAL_BYTES, LINK_MAX_BYTES } from '../../utils/uploadLimits';
-import { PROBLEM_BOX, PROBLEM_TONE } from './problemStyle';
+import { PROBLEM_BOX, PROBLEM_REASON, PROBLEM_TONE } from './problemStyle';
 
 /** One piece of material: a file or a link, being read, read, or refused. */
 export interface SourceFile {
@@ -465,11 +465,11 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         // As it was pasted until the reader names it.
     } else if (file.fail) {
         // A link that could not be read: drawn as every row that is not added
-        // (a tinted row, the reason in red), and the way on beside it.
+        // (a tinted row, the reason in plain dark text), and the way on beside it.
         const fail = file.fail;
         icon = refusedIcon(isLink);
         line = whyRefused(file, t);
-        tone = PROBLEM_TONE;
+        tone = PROBLEM_REASON;
         fix = fail.fix === 'file' ? <Button size="sm" variant="neutral" onClick={onChooseFile}>{t("Choose a file")}</Button>
             : fail.fix === 'retry' && file.url ? <Button size="sm" variant="neutral" onClick={() => fixes.onRetry(file.key)}>{t("Try again")}</Button>
                 : fail.fix === 'transcript' && !pasting ? <Button size="sm" variant="neutral" onClick={() => setPasting(true)}>{t("Paste the transcript")}</Button>
@@ -479,7 +479,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     } else if (file.error || (doc && !doc.ok)) {
         icon = refusedIcon(isLink);
         line = whyRefused(file, t);
-        tone = PROBLEM_TONE;
+        tone = PROBLEM_REASON;
     } else if (doc?.ok && doc.noText) {
         // Not drawn as an error: an amber triangle on a screen about to be
         // confirmed read as "I did something wrong", amber text as a failure.

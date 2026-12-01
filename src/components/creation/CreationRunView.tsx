@@ -35,7 +35,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useStore } from '../../store';
 import { Explain } from '../ui/Disclosure';
 import { cx } from '../ui/vocabulary';
-import { PROBLEM_BOX, PROBLEM_TONE } from './problemStyle';
+import { PROBLEM_BOX, PROBLEM_REASON, PROBLEM_TONE } from './problemStyle';
 import { RunStatus, RunSteps } from './CreationProgress';
 import { ACTIVE_ROW_ATTR, ActivityLog, LiveStructureTree, RUN_BODY_ATTR, stripMarkdown } from './CreationRunParts';
 import { openingLeaf } from './liveTree';
@@ -51,8 +51,8 @@ type View = 'outline' | 'log';
 /**
  * The files and links the New course window refused, each with the reason its
  * row gave. That window is gone once Create is pressed, and with it the only
- * place that named them. Drawn as a problem (red box, one mark on the heading, the
- * reason in red), never as grey text that reads like the files that went in,
+ * place that named them. Drawn as a problem (a tinted box under one red heading
+ * with one mark; each reason in plain dark text), never as grey text mixed with the files that went in,
  * and always open: folded, it was read past. The heading counts it against all
  * the material (`documents` went in), so three refused of twenty reads as such.
  * It opens the scrolling body, in both views, so the head keeps its height on a
@@ -75,7 +75,7 @@ function NotAddedList({ items, added }: { items: NotAdded[] | undefined; added: 
                 {items.map(item => (
                     <li key={item.key} className="min-w-0 text-sm">
                         <span className="block break-words font-medium text-slate-800 dark:text-slate-100">{item.name}</span>
-                        <span className={cx('block break-words', PROBLEM_TONE)}>{item.reason}</span>
+                        <span className={cx('block break-words', PROBLEM_REASON)}>{item.reason}</span>
                     </li>
                 ))}
             </ul>

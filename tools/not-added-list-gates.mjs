@@ -188,6 +188,9 @@ check(`its heading counts them against all the material ("Can't be added: ${got.
 check(`the rest has its own heading ("Will be added: ${ROWS.length - got.length}")`,
     groups[1]?.querySelector('h3')?.textContent.trim() === `Will be added: ${ROWS.length - got.length}`, groups[1]?.querySelector('h3')?.textContent);
 const red = (el) => /\btext-red-\d/.test(el?.getAttribute('class') ?? '');
+// A reason is read, not an alarm: the plain dark text, never red (the heading
+// says it once) and never the grey of a file that went in.
+const plainReason = (el) => /\btext-slate-700\b/.test(el?.getAttribute('class') ?? '') && !red(el) && !/\btext-slate-500\b/.test(el?.getAttribute('class') ?? '');
 // The warning mark: lucide names it in the svg's class.
 const warnings = (el) => [...(el?.querySelectorAll('svg') ?? [])].filter(s => /circle-alert|alert-circle/.test(s.getAttribute('class') ?? '')).length;
 check('ONE warning mark for the group, on its red heading, none on the rows',
@@ -197,8 +200,8 @@ for (const li of rowsOf(groups[0])) {
     const reasonEl = [...li.querySelectorAll('p')].find(p => p.textContent === g?.reason);
     // A link keeps the link mark, a file the file mark: the kind, not a warning.
     const kind = ROWS.find(r => r.row.key === g?.key)?.row.url != null ? 'lucide-link-2' : 'lucide-file-text';
-    check(`${g?.name}: a plain ${kind === 'lucide-link-2' ? 'link' : 'file'} mark, the reason in red, a tinted row`,
-        (li.querySelector('svg')?.getAttribute('class') ?? '').split(' ').includes(kind) && !red(li.querySelector('svg')) && (!g?.reason || red(reasonEl)) && /\bbg-red-/.test(li.className), li.className);
+    check(`${g?.name}: a plain ${kind === 'lucide-link-2' ? 'link' : 'file'} mark, the reason in plain dark text, a tinted row`,
+        (li.querySelector('svg')?.getAttribute('class') ?? '').split(' ').includes(kind) && !red(li.querySelector('svg')) && (!g?.reason || plainReason(reasonEl)) && /\bbg-red-/.test(li.className), li.className);
 }
 check('no row in the rest is drawn as a problem', rowsOf(groups[1]).every(li => !/\bbg-red-/.test(li.className) && !red(li.querySelector('svg'))));
 await list.unmount();
@@ -271,7 +274,7 @@ if (details) {
     for (const g of got) {
         const li = items.find(x => x.textContent.includes(g.name) && x.textContent.includes(g.reason));
         const reasonEl = li && [...li.querySelectorAll('span')].find(s => s.textContent === g.reason);
-        check(`${g.name}: named, the reason in red`, !!li && red(reasonEl), li?.innerHTML.slice(0, 120));
+        check(`${g.name}: named, the reason in plain dark text`, !!li && plainReason(reasonEl), li?.innerHTML.slice(0, 120));
     }
     check('ONE warning mark in the box, on its heading; no mark per item',
         warnings(details) === 1 && warnings(details.querySelector('h3')) === 1 && items.every(li => !li.querySelector('svg')), warnings(details));
