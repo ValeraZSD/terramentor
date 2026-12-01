@@ -76,6 +76,10 @@
             if (typeof t.pageVeilNarrow === 'number' && t.pageVeilNarrow >= 0 && t.pageVeilNarrow <= 1) {
                 root.style.setProperty('--page-veil-narrow', String(t.pageVeilNarrow));
             }
+            // Size and Spacing: the tile's side in rem (store.ts `patternTileRem`).
+            if (typeof t.pagePatternTileRem === 'number' && t.pagePatternTileRem >= 10 && t.pagePatternTileRem <= 40) {
+                root.style.setProperty('--page-pattern-size', t.pagePatternTileRem + 'rem');
+            }
             root.setAttribute('data-page-pattern', t.pagePatternId);
         }
         if (t.accentRgb) root.style.setProperty('--accent-rgb', t.accentRgb);

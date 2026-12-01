@@ -80,7 +80,10 @@ const text = await render();
 if (process.argv.includes('--check')) {
     let current = '';
     try { current = readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n'); } catch { /* absent */ }
-    if (current !== text) {
+    // The outlines decide, not the version line: an update that changes none
+    // of these icons leaves the file correct.
+    const outlines = (t) => t.replace(/^\/\/ Outlines from lucide-react \S+,/m, '// Outlines from lucide-react,');
+    if (outlines(current) !== outlines(text)) {
         console.error('src/utils/pagePatternShapes.ts is out of date: run node tools/pattern-shapes.mjs');
         process.exit(1);
     }

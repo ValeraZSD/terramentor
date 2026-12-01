@@ -54,15 +54,19 @@ html[data-page-pattern] .page-canvas {
       transparent calc(50% + var(--lane, 21rem) + 8rem)),
     linear-gradient(var(--page-veil-all), var(--page-veil-all)),
     var(--page-pattern);
-  /* Exactly one veil is drawn: the column's on a canvas with at least 2rem
-     beside the column on each side, the even one (store.ts `narrowVeil`, on
+  /* The column's veil is drawn on a canvas with at least 2rem beside the
+     column on each side, the even one (store.ts `narrowVeil`, on
      `--page-veil-narrow`) on a narrower canvas such as a phone's. A layer
-     sized 0 is not painted, and the factor of 1000 turns the width test into
-     a switch. */
+     sized 0 is not painted, and the factor of 1000 turns each width test into
+     a switch, which still passes through a part-width layer within a few
+     pixels of its turn; the even veil turns off 0.5rem later than the column's
+     turns on, so in that band both are drawn and the text is never bare. The
+     tile is `--page-pattern-size` (Size and Spacing, store.ts
+     `patternTileRem`). */
   background-size:
     clamp(0px, (100% - 2 * var(--lane, 21rem) - 4rem) * 1000, 100%) 100%,
-    clamp(0px, (2 * var(--lane, 21rem) + 4rem - 100%) * 1000, 100%) 100%,
-    20rem 20rem;
+    clamp(0px, (2 * var(--lane, 21rem) + 4.5rem - 100%) * 1000, 100%) 100%,
+    var(--page-pattern-size, 20rem) var(--page-pattern-size, 20rem);
   background-repeat: no-repeat, no-repeat, repeat;
   background-position: 0 0, 0 0, center top;
 }

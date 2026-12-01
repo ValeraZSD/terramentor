@@ -46,11 +46,43 @@ export const MAX_PATTERN_STRENGTH = 100;
 export const PATTERN_STRENGTH_STEP = 5;
 export const DEFAULT_PATTERN_STRENGTH = 50;
 
-/** The tile's side in its own units. It is drawn at that many CSS pixels at
- *  100% interface size, and scales with the interface (the stylesheet sizes it
- *  in rem, `TILE / 16`), so a larger interface gets larger leaves, not more of
- *  them. */
+/** The tile's side in its own units at Normal spacing. It is drawn at that many
+ *  CSS pixels at 100% interface size and Medium size, and scales with the
+ *  interface (the stylesheet sizes it in rem, `patternTileRem`), so a larger
+ *  interface gets larger leaves, not more of them. */
 export const TILE = 320;
+
+/** How large the drawing is: the whole tile, shapes and the gaps between them,
+ *  drawn at this share of Medium. Large stops at 1.4: Large and Wide on a
+ *  three-times-density phone at 160% interface size is already a bitmap about
+ *  2,700 px a side. */
+export const PATTERN_SIZES = ['small', 'medium', 'large'] as const;
+export type PatternSize = typeof PATTERN_SIZES[number];
+export const DEFAULT_PATTERN_SIZE: PatternSize = 'medium';
+export const PATTERN_SIZE_SCALE: Record<PatternSize, number> = { small: 0.75, medium: 1, large: 1.4 };
+
+/** How close the shapes sit: the side of the square the same shapes are spread
+ *  over, at the same drawn size. They are placed once on the Closer square and
+ *  moved apart for the others (`computeLayout`), so every spacing draws the
+ *  same shapes in the same arrangement and only the room between them changes.
+ *  Closer stops at 288 units, where every pattern still places all its shapes. */
+export const PATTERN_SPACINGS = ['close', 'normal', 'wide'] as const;
+export type PatternSpacing = typeof PATTERN_SPACINGS[number];
+export const DEFAULT_PATTERN_SPACING: PatternSpacing = 'normal';
+export const PATTERN_SPACING_SIDE: Record<PatternSpacing, number> = { close: 288, normal: TILE, wide: 400 };
+
+/** The tile's drawn side in rem, for a spacing and a size. */
+export function patternTileRem(spacing: PatternSpacing, size: PatternSize): number {
+    return Math.round(PATTERN_SPACING_SIDE[spacing] / 16 * PATTERN_SIZE_SCALE[size] * 100) / 100;
+}
+
+/** The stroke in an icon's own 24 units. The whole tile scales with Size, so a
+ *  fixed stroke would thin to a blur at Small and thicken to a marker at Large;
+ *  this keeps the drawn line near Medium's, inside the 1 to 2 the icon set is
+ *  drawn for. */
+export function patternStroke(size: PatternSize): number {
+    return Math.round(Math.min(2, Math.max(1, 1.6 / PATTERN_SIZE_SCALE[size])) * 100) / 100;
+}
 
 interface IconPattern {
     kind: 'icons';
@@ -96,6 +128,16 @@ export function clampPatternStrength(value: unknown): number {
     return Math.min(MAX_PATTERN_STRENGTH, Math.max(MIN_PATTERN_STRENGTH, stepped));
 }
 
+/** A size the setting may hold, else the default. */
+export function clampPatternSize(value: unknown): PatternSize {
+    return (PATTERN_SIZES as readonly unknown[]).includes(value) ? value as PatternSize : DEFAULT_PATTERN_SIZE;
+}
+
+/** A spacing the setting may hold, else the default. */
+export function clampPatternSpacing(value: unknown): PatternSpacing {
+    return (PATTERN_SPACINGS as readonly unknown[]).includes(value) ? value as PatternSpacing : DEFAULT_PATTERN_SPACING;
+}
+
 // ---- The layout ---------------------------------------------------------------
 
 /** A small seeded generator (mulberry32): the same pattern id lays out the same tile everywhere. */
@@ -113,9 +155,9 @@ function seeded(text: string): () => number {
 }
 
 /** Distance on the square whose edges wrap, which is the square a tile repeats on. */
-function wrappedDistance(ax: number, ay: number, bx: number, by: number): number {
+function wrappedDistance(ax: number, ay: number, bx: number, by: number, side: number): number {
     const dx = Math.abs(ax - bx), dy = Math.abs(ay - by);
-    return Math.hypot(Math.min(dx, TILE - dx), Math.min(dy, TILE - dy));
+    return Math.hypot(Math.min(dx, side - dx), Math.min(dy, side - dy));
 }
 
 export interface PlacedShape {
@@ -138,25 +180,31 @@ const clearance = (p: PlacedShape) => (p.shape === 'dot' ? p.size / 2 + 6 : p.si
  * which spreads them evenly without the grid a repeat would show. Largest
  * first, so the small ones fill the gaps; the shapes are handed out in turn
  * so each appears about equally often. A shape that still overlaps one
- * already placed is dropped rather than drawn into it. Worked out once per
- * pattern: the layout does not depend on colour or strength.
+ * already placed is dropped rather than drawn into it (the gate holds every
+ * pattern to its full count). The shapes are placed on the Closer square and
+ * then moved apart in proportion for a wider spacing, which only adds room,
+ * so a spacing opens up the same scatter. Worked out once per pattern and
+ * spacing: the layout does not depend on colour, strength or size.
  */
-export function layoutPattern(id: Exclude<PagePatternId, 'none'>): PlacedShape[] {
-    let placed = layouts.get(id);
-    if (!placed) layouts.set(id, placed = computeLayout(id));
+export function layoutPattern(id: Exclude<PagePatternId, 'none'>, spacing: PatternSpacing = DEFAULT_PATTERN_SPACING): PlacedShape[] {
+    const key = `${id}|${spacing}`;
+    let placed = layouts.get(key);
+    if (!placed) layouts.set(key, placed = computeLayout(id, spacing));
     return placed;
 }
 
 const layouts = new Map<string, PlacedShape[]>();
 
 /** The layout worked out afresh; exported so the gate can show two runs agree. */
-export function computeLayout(id: Exclude<PagePatternId, 'none'>): PlacedShape[] {
+export function computeLayout(id: Exclude<PagePatternId, 'none'>, spacing: PatternSpacing = DEFAULT_PATTERN_SPACING): PlacedShape[] {
     const spec = PAGE_PATTERNS[id];
     if (spec.kind !== 'icons') return [];
+    const side = PATTERN_SPACING_SIDE[spacing];
     const rand = seeded(id);
     const placed: PlacedShape[] = [];
+    let square = PATTERN_SPACING_SIDE.close;
     const room = (p: PlacedShape) => placed.reduce(
-        (least, q) => Math.min(least, wrappedDistance(p.x, p.y, q.x, q.y) - clearance(p) - clearance(q)),
+        (least, q) => Math.min(least, wrappedDistance(p.x, p.y, q.x, q.y, square) - clearance(p) - clearance(q)),
         Infinity,
     );
     const place = (make: () => PlacedShape, tries: number) => {
@@ -175,33 +223,45 @@ export function computeLayout(id: Exclude<PagePatternId, 'none'>): PlacedShape[]
     for (const size of sizes) {
         const shape = spec.shapes[turn % spec.shapes.length];
         const rotate = (rand() * 2 - 1) * spec.turn;
-        if (place(() => ({ shape, x: rand() * TILE, y: rand() * TILE, size, rotate }), 40)) turn++;
+        // 120 spots each: at 40 the leaves keep only 22 of 24 on the Closer square.
+        if (place(() => ({ shape, x: rand() * square, y: rand() * square, size, rotate }), 120)) turn++;
     }
-    for (let i = 0; i < spec.dots; i++) {
+    const grow = side / square;
+    for (const p of placed) { p.x *= grow; p.y *= grow; }
+    square = side;
+    // The dots are texture, not shapes: as many to the same area at every
+    // spacing, so a wider one opens room between the shapes, not bare patches.
+    // They are what fills the holes, so each looks harder for the emptiest spot.
+    const dots = Math.round(spec.dots * (side / TILE) ** 2);
+    for (let i = 0; i < dots; i++) {
         const size = 2.5 + rand() * 1.5;
-        place(() => ({ shape: 'dot', x: rand() * TILE, y: rand() * TILE, size, rotate: 0 }), 40);
+        place(() => ({ shape: 'dot', x: rand() * square, y: rand() * square, size, rotate: 0 }), 80);
     }
     return placed;
 }
 
 /** Every copy a placed shape needs: itself, and itself one tile over across
  *  each edge (and corner) its clear circle crosses. */
-export function wrappedCopies(p: PlacedShape): [number, number][] {
+export function wrappedCopies(p: PlacedShape, side: number = TILE): [number, number][] {
     const r = clearance(p);
-    const xs = [0, ...(p.x - r < 0 ? [TILE] : []), ...(p.x + r > TILE ? [-TILE] : [])];
-    const ys = [0, ...(p.y - r < 0 ? [TILE] : []), ...(p.y + r > TILE ? [-TILE] : [])];
+    const xs = [0, ...(p.x - r < 0 ? [side] : []), ...(p.x + r > side ? [-side] : [])];
+    const ys = [0, ...(p.y - r < 0 ? [side] : []), ...(p.y + r > side ? [-side] : [])];
     return xs.flatMap(dx => ys.map(dy => [p.x + dx, p.y + dy] as [number, number]));
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
 
-/** The tile as SVG markup, in one ink at one opacity. */
-export function patternSvg(id: Exclude<PagePatternId, 'none'>, ink: string, opacity: number): string {
+/** The tile as SVG markup, in one ink at one opacity, for a spacing and a size. */
+export function patternSvg(
+    id: Exclude<PagePatternId, 'none'>, ink: string, opacity: number,
+    spacing: PatternSpacing = DEFAULT_PATTERN_SPACING, size: PatternSize = DEFAULT_PATTERN_SIZE,
+): string {
     const spec = PAGE_PATTERNS[id];
-    const head = `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE}" height="${TILE}" viewBox="0 0 ${TILE} ${TILE}">`;
+    const side = PATTERN_SPACING_SIDE[spacing];
+    const head = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}" viewBox="0 0 ${side} ${side}">`;
     if (spec.kind === 'dots') {
         // A half-drop grid: every other row moved half a step, the dots of a notebook's dot paper.
-        const step = TILE / 10;
+        const step = side / 10;
         const dots: string[] = [];
         for (let row = 0; row < 10; row++) {
             for (let col = 0; col < 10; col++) {
@@ -211,12 +271,12 @@ export function patternSvg(id: Exclude<PagePatternId, 'none'>, ink: string, opac
         }
         return `${head}<g fill="${ink}" opacity="${round(opacity)}">${dots.join('')}</g></svg>`;
     }
-    const placed = layoutPattern(id);
+    const placed = layoutPattern(id, spacing);
     const used = [...new Set(placed.map(p => p.shape).filter((s): s is PatternShape => s !== 'dot'))];
     const defs = used.map((s, i) => `<g id="s${i}">${PATTERN_SHAPES[s]}</g>`).join('');
     const marks: string[] = [];
     for (const p of placed) {
-        for (const [x, y] of wrappedCopies(p)) {
+        for (const [x, y] of wrappedCopies(p, side)) {
             if (p.shape === 'dot') {
                 marks.push(`<circle cx="${round(x)}" cy="${round(y)}" r="${round(p.size / 2)}" fill="${ink}" stroke="none"/>`);
             } else {
@@ -227,7 +287,7 @@ export function patternSvg(id: Exclude<PagePatternId, 'none'>, ink: string, opac
     }
     // One group opacity, not a stroke opacity: where two strokes of one icon
     // cross, a stroke opacity would draw the crossing darker.
-    return `${head}<defs>${defs}</defs><g fill="none" stroke="${ink}" color="${ink}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" opacity="${round(opacity)}">${marks.join('')}</g></svg>`;
+    return `${head}<defs>${defs}</defs><g fill="none" stroke="${ink}" color="${ink}" stroke-width="${patternStroke(size)}" stroke-linecap="round" stroke-linejoin="round" opacity="${round(opacity)}">${marks.join('')}</g></svg>`;
 }
 
 /** SVG markup as a CSS `url()`: only the characters a data URL cannot carry are escaped. */
@@ -259,7 +319,8 @@ export function patternInk(mode: ThemeMode, tint: string, strength: number): { i
     const ramp = themeRamp(mode, tint);
     const s = (clampPatternStrength(strength) - MIN_PATTERN_STRENGTH) / (MAX_PATTERN_STRENGTH - MIN_PATTERN_STRENGTH);
     const [low, high] = mode === 'dark' ? [0.08, 0.3] : [0.1, 0.42];
-    return { ink: ramp[mode === 'dark' ? '400' : '500'], opacity: low + s * (high - low) };
+    // Rounded as the SVG writes it, so the veils are worked out for the opacity drawn.
+    return { ink: ramp[mode === 'dark' ? '400' : '500'], opacity: round(low + s * (high - low)) };
 }
 
 /** Share of the pattern the veil over a reading column hides, per mode
@@ -309,14 +370,18 @@ export function narrowVeil(mode: ThemeMode, tint: string, strength: number): num
 
 /** The CSS background for a pattern, or null for none. Every theme repaint
  *  asks for it (and a slider drag asks once per step), so the last few are
- *  kept: the same pattern, mode, tint and strength is the same string. */
-export function pagePatternImage(id: PagePatternId, mode: ThemeMode, tint: string, strength: number): string | null {
+ *  kept: the same pattern, mode, tint, strength, spacing and size is the same
+ *  string. */
+export function pagePatternImage(
+    id: PagePatternId, mode: ThemeMode, tint: string, strength: number,
+    spacing: PatternSpacing = DEFAULT_PATTERN_SPACING, size: PatternSize = DEFAULT_PATTERN_SIZE,
+): string | null {
     if (id === 'none') return null;
-    const key = `${id}|${mode}|${tint}|${strength}`;
+    const key = `${id}|${mode}|${tint}|${strength}|${spacing}|${size}`;
     let image = images.get(key);
     if (image === undefined) {
         const { ink, opacity } = patternInk(mode, tint, strength);
-        image = svgDataUrl(patternSvg(id, ink, opacity));
+        image = svgDataUrl(patternSvg(id, ink, opacity, spacing, size));
         if (images.size >= MAX_KEPT_IMAGES) images.delete(images.keys().next().value as string);
         images.set(key, image);
     }

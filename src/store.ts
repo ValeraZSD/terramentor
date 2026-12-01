@@ -26,7 +26,10 @@ import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
-import { type PagePatternId, DEFAULT_PAGE_PATTERN, clampPatternStrength, isPagePatternId, narrowVeil, pagePatternImage } from './utils/pagePattern';
+import {
+    type PagePatternId, type PatternSize, type PatternSpacing, DEFAULT_PAGE_PATTERN, clampPatternSize, clampPatternSpacing,
+    clampPatternStrength, isPagePatternId, narrowVeil, pagePatternImage, patternTileRem,
+} from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
@@ -158,8 +161,12 @@ interface ThemeCache {
     /** The veil a narrow canvas lays over it, per mode the same way. */
     pageVeilNarrow?: number;
     otherPageVeilNarrow?: number;
+    /** The tile's drawn side in rem (Size and Spacing), on `--page-pattern-size`. */
+    pagePatternTileRem?: number;
     pagePatternId?: string;
     pagePatternStrength?: number;
+    pagePatternSize?: string;
+    pagePatternSpacing?: string;
 }
 
 const readThemeCache = (): ThemeCache => {
@@ -199,11 +206,13 @@ const initialThemeTint = (): string =>
     parseCssColor(readThemeCache().themeTint) || DEFAULT_THEME_TINT;
 
 /** The page pattern this device painted last, until the settings load says. */
-let pagePatternPref: { id: PagePatternId; strength: number } = (() => {
+let pagePatternPref: { id: PagePatternId; strength: number; size: PatternSize; spacing: PatternSpacing } = (() => {
     const cache = readThemeCache();
     return {
         id: isPagePatternId(cache.pagePatternId) ? cache.pagePatternId : DEFAULT_PAGE_PATTERN,
         strength: clampPatternStrength(cache.pagePatternStrength),
+        size: clampPatternSize(cache.pagePatternSize),
+        spacing: clampPatternSpacing(cache.pagePatternSpacing),
     };
 })();
 
@@ -215,21 +224,24 @@ let pagePatternPref: { id: PagePatternId; strength: number } = (() => {
  */
 const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) => {
     const root = document.documentElement;
-    const { id, strength } = pagePatternPref;
+    const { id, strength, size, spacing } = pagePatternPref;
     // Higher contrast draws no pattern, and caches none, so the boot script
     // (which runs before the contrast is known) never paints one either.
-    const imageFor = (mode: Theme) => (contrastMore ? null : pagePatternImage(id, mode, tint, strength));
+    const imageFor = (mode: Theme) => (contrastMore ? null : pagePatternImage(id, mode, tint, strength, spacing, size));
     const image = imageFor(theme);
     // A canvas with no room beside its column (a phone) shows the drawing
     // behind the text under this veil (`.page-canvas` in index.css).
     const veil = narrowVeil(theme, tint, strength);
+    const tileRem = patternTileRem(spacing, size);
     if (image) {
         root.style.setProperty('--page-pattern', image);
         root.style.setProperty('--page-veil-narrow', String(veil));
+        root.style.setProperty('--page-pattern-size', `${tileRem}rem`);
         root.setAttribute('data-page-pattern', id);
     } else {
         root.style.removeProperty('--page-pattern');
         root.style.removeProperty('--page-veil-narrow');
+        root.style.removeProperty('--page-pattern-size');
         root.removeAttribute('data-page-pattern');
     }
     const other: Theme = theme === 'dark' ? 'light' : 'dark';
@@ -238,8 +250,11 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
         otherPagePattern: choice === 'system' ? imageFor(other) : undefined,
         pageVeilNarrow: veil,
         otherPageVeilNarrow: choice === 'system' ? narrowVeil(other, tint, strength) : undefined,
+        pagePatternTileRem: tileRem,
         pagePatternId: id,
         pagePatternStrength: strength,
+        pagePatternSize: size,
+        pagePatternSpacing: spacing,
     });
 };
 
@@ -615,6 +630,8 @@ interface AppState {
     /** The drawing behind a screen's content, and how strongly it is drawn. See `utils/pagePattern.ts`. */
     pagePattern: PagePatternId;
     patternStrength: number;
+    patternSize: PatternSize;
+    patternSpacing: PatternSpacing;
     /** Whole-interface zoom, as a percentage. See `applyUiScale`. */
     uiScale: number;
     /** Interface language preference: 'auto' (follow the browser) or a locale code. */
@@ -963,6 +980,8 @@ interface AppState {
     setUiScale: (scale: number) => Promise<void>;
     setPagePattern: (id: PagePatternId) => Promise<void>;
     setPatternStrength: (strength: number) => Promise<void>;
+    setPatternSize: (size: PatternSize) => Promise<void>;
+    setPatternSpacing: (spacing: PatternSpacing) => Promise<void>;
     setUiLanguage: (code: string) => Promise<void>;
     setSidebarWidth: (width: number) => Promise<void>;
     setDetailPanelWidth: (width: number) => Promise<void>;
@@ -1124,6 +1143,8 @@ export const useStore = create<AppState>((set, get) => ({
     appIcon: DEFAULT_APP_ICON,
     pagePattern: pagePatternPref.id,
     patternStrength: pagePatternPref.strength,
+    patternSize: pagePatternPref.size,
+    patternSpacing: pagePatternPref.spacing,
     uiScale: initialUiScale(),
     aiProvider: null,
     aiModel: null,
@@ -1529,6 +1550,30 @@ export const useStore = create<AppState>((set, get) => ({
         await saveSetting(get, 'page_pattern_strength', String(value), before, value, paint);
     },
 
+    setPatternSize: async (size) => {
+        const value = clampPatternSize(size);
+        const before = get().patternSize;
+        const paint = (next: PatternSize) => {
+            set({ patternSize: next });
+            pagePatternPref = { ...pagePatternPref, size: next };
+            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+        };
+        paint(value);
+        await saveSetting(get, 'page_pattern_size', value, before, value, paint);
+    },
+
+    setPatternSpacing: async (spacing) => {
+        const value = clampPatternSpacing(spacing);
+        const before = get().patternSpacing;
+        const paint = (next: PatternSpacing) => {
+            set({ patternSpacing: next });
+            pagePatternPref = { ...pagePatternPref, spacing: next };
+            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+        };
+        paint(value);
+        await saveSetting(get, 'page_pattern_spacing', value, before, value, paint);
+    },
+
     setSidebarWidth: async (width) => {
         // Cap against the viewport so a narrow laptop can't let the sidebar
         // starve the center pane.
@@ -1686,7 +1731,9 @@ export const useStore = create<AppState>((set, get) => ({
             // Unknown (a pattern a later build added) is no pattern, never a guess.
             const pagePattern = isPagePatternId(settings.page_pattern) ? settings.page_pattern : DEFAULT_PAGE_PATTERN;
             const patternStrength = clampPatternStrength(settings.page_pattern_strength);
-            pagePatternPref = { id: pagePattern, strength: patternStrength };
+            const patternSize = clampPatternSize(settings.page_pattern_size);
+            const patternSpacing = clampPatternSpacing(settings.page_pattern_spacing);
+            pagePatternPref = { id: pagePattern, strength: patternStrength, size: patternSize, spacing: patternSpacing };
             const uiLanguage = settings.ui_language || 'auto';
             // An unknown or absent value follows the interface language.
             const numberFormat = isNumberStyle(settings.number_format) ? settings.number_format : NUMBER_AUTO;
@@ -1715,7 +1762,7 @@ export const useStore = create<AppState>((set, get) => ({
             writeWelcomeCache(welcome === 'done');
             const keyShortcuts = settings.key_shortcuts !== 'false';
             setSingleKeyShortcuts(keyShortcuts);
-            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, uiScale, keyShortcuts, atlasColorMode, atlasSurface, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
+            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, uiScale, keyShortcuts, atlasColorMode, atlasSurface, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
             if (!codeRunner) void loadedRunner()?.then((m) => m.closeSpareRunner()).catch(() => { /* it did not load */ });
