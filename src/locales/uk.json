@@ -4383,6 +4383,8 @@
   "This card was edited after it was reported, so there is nothing to undo.": "Цю картку відредагували після скарги, тож скасовувати нічого.",
   "This card was reviewed again after that rating, so the rating can no longer be taken back.": "Цю картку повторили ще раз після тієї оцінки, тож оцінку вже не можна скасувати.",
   "This card was reviewed again since, so that rating stays.": "Відтоді цю картку вже повторили знову, тож та оцінка залишається.",
+  "This change already gives it a new description.": "Ця зміна вже дає йому новий опис.",
+  "This change puts something into “{{title}}”, so it is not deleted.": "Ця зміна додає щось до «{{title}}», тому воно не видаляється.",
   "This changed since the preview was drawn.": "Це змінилося після того, як було створено попередній перегляд.",
   "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.": "Цей обліковий запис ChatGPT не може використовувати підписку в інших застосунках. Потрібен ChatGPT Plus або Pro, а робочий обліковий запис може це забороняти.",
   "This ChatGPT connection is being removed.": "Це підключення ChatGPT видаляється.",

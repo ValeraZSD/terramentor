@@ -3678,6 +3678,8 @@
   "This card was edited after it was reported, so there is nothing to undo.": "このカードは報告後に編集されたため、取り消すものがありません。",
   "This card was reviewed again after that rating, so the rating can no longer be taken back.": "この評価の後にこのカードが再び復習されたため、評価を取り消せなくなりました。",
   "This card was reviewed again since, so that rating stays.": "このカードはその後もう一度復習されたため、その評価はそのまま残ります。",
+  "This change already gives it a new description.": "この変更ですでに新しい説明を付けています。",
+  "This change puts something into “{{title}}”, so it is not deleted.": "この変更で「{{title}}」に項目を入れるため、削除しません。",
   "This changed since the preview was drawn.": "プレビューが表示された後に、これは変更されました。",
   "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.": "この ChatGPT アカウントは、ほかのアプリでプランを使えません。ChatGPT Plus または Pro が必要で、職場のアカウントでは許可されないことがあります。",
   "This ChatGPT connection is being removed.": "この ChatGPT 接続は削除されている途中です。",

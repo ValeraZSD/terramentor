@@ -24,7 +24,7 @@
  *     there, and keeps (and names) whatever the learner changed since.
  */
 import { createHash } from 'node:crypto';
-import db from './database.js';
+import db, { NOW_ISO } from './database.js';
 import { BY_APP, restore, softDelete } from './softDelete.js';
 import { markLearnerEdit, topicHasState, topicsWithState } from './courseUpdate.js';
 import { topicDescription, topicTitle } from './projectFields.js';
@@ -48,7 +48,12 @@ const prep = (sql) => {
     if (!s) { s = db.prepare(sql); statements.set(sql, s); }
     return s;
 };
-const hasColumn = (table, col) => !!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(col);
+const columns = new Map();
+const hasColumn = (table, col) => {
+    const key = `${table}.${col}`;
+    if (!columns.has(key)) columns.set(key, !!prep(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(col));
+    return columns.get(key);
+};
 
 // ---- what a step names ------------------------------------------------------------
 
@@ -170,6 +175,9 @@ function simulate(projectId, rawOps) {
     let adds = 0;
     let tempId = 0;
     const steps = [];
+    // What this block puts somewhere (new rows, moved rows) and the topics it re-describes.
+    const placed = new Set();
+    const described = new Set();
     const refuse = (step, reason, params) => steps.push({ ...step, ok: false, reason, ...(params ? { params } : {}) });
 
     /** A node a step may name: live in this course, a topic or a section, not a note. */
@@ -213,6 +221,7 @@ function simulate(projectId, rawOps) {
             const id = `new:${++tempId}`;
             nodes.set(id, { id, title, description: description ?? '', is_note: 0, role: 'topic', status: 'not_started', fresh: true, parent });
             attach(id, parent);
+            placed.add(id);
             if (op.op === 'add') adds++;
             else lastSection = id;
             steps.push({ op: op.op, ok: true, temp: id, title, description, parent: label(parent), ...(becomesSection ? { becomesSection } : {}) });
@@ -251,6 +260,7 @@ function simulate(projectId, rawOps) {
             if (empties != null) { refuse(base, k('It is the last topic in “{{title}}”, which would be left with none.'), { title: nodes.get(empties).title }); continue; }
             const becomesSection = key !== null && !nodes.get(key).fresh && !isSection(key) ? label(key) : null;
             attach(n.id, key, at);
+            placed.add(n.id);
             steps.push({
                 op: 'move', ok: true, node: n.id, title: n.title, parent: label(key), from: label(from),
                 ...(anchor ? { anchor } : {}), ...(becomesSection ? { becomesSection } : {}), facts: factsOf(n),
@@ -262,6 +272,9 @@ function simulate(projectId, rawOps) {
             const description = topicDescription(op.description);
             if (!description) { refuse(base, k('A description is one or two sentences saying what the topic covers.')); continue; }
             if (description === String(n.description ?? '').replace(/\s+/g, ' ').trim()) { refuse(base, k('It already says that.')); continue; }
+            // One new description per topic and block: Undo restores the one before it.
+            if (described.has(n.id)) { refuse(base, k('This change already gives it a new description.')); continue; }
+            described.add(n.id);
             const clears = isSection(n.id) ? 0 : prep('SELECT COUNT(*) AS n FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').get(n.id).n;
             steps.push({ op: 'describe', ok: true, node: n.id, title: n.title, was: n.description ?? '', description, clears, facts: factsOf(n) });
             n.description = description;
@@ -272,8 +285,12 @@ function simulate(projectId, rawOps) {
         const under = subtree(n.id).filter(id => !nodes.get(id).removed && !nodes.get(id).is_note && typeof id === 'number');
         const leaves = under.filter(id => !isSection(id) && nodes.get(id).role === 'topic');
         const open = leaves.filter(id => !CLOSED.has(nodes.get(id).status));
-        const held = under.some(id => nodes.get(id).hasState);
+        // A note under it is someone's own text: it counts as the learner's.
+        const notes = subtree(n.id).filter(id => typeof id === 'number' && !nodes.get(id).removed && nodes.get(id).is_note);
+        const held = notes.length > 0 || under.some(id => nodes.get(id).hasState);
         if (op.op === 'remove' && !held) {
+            // What this block put there would go with it, unseen in the preview.
+            if (subtree(n.id).some(id => placed.has(id))) { refuse(base, k('This change puts something into “{{title}}”, so it is not deleted.'), { title: n.title }); continue; }
             const empties = emptiesParent(n.id);
             if (empties != null) { refuse(base, k('It is the last topic in “{{title}}”, which would be left with none.'), { title: nodes.get(empties).title }); continue; }
             for (const id of subtree(n.id)) nodes.get(id).removed = true;
@@ -360,7 +377,7 @@ export function applyOutline({ projectId, ops, stamp, source = null }) {
                 const row = prep('SELECT uuid, description, generated_by FROM live_nodes nodes WHERE id = ?').get(s.node);
                 const feed = prep('SELECT * FROM feed_items WHERE node_id = ? AND consumed_at IS NULL ORDER BY id').all(s.node);
                 before.described[s.node] = { description: row.description ?? '', generated_by: row.generated_by ?? null, feed };
-                prep('UPDATE nodes SET description = ?, generated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(s.description, provenance ?? row.generated_by ?? null, s.node);
+                prep(`UPDATE nodes SET description = ?, generated_by = ?, updated_at = ${NOW_ISO} WHERE id = ?`).run(s.description, provenance ?? row.generated_by ?? null, s.node);
                 // Lessons written from the old scope are stale: written again from the new one.
                 prep('DELETE FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').run(s.node);
                 markLearnerEdit('node', row.uuid, ['description']);
@@ -369,30 +386,34 @@ export function applyOutline({ projectId, ops, stamp, source = null }) {
                 for (const t of s.topics) {
                     const row = prep('SELECT status, completed_at FROM live_nodes nodes WHERE id = ?').get(t.id);
                     before.skipped[t.id] = { status: row.status, completed_at: row.completed_at ?? null };
-                    prep("UPDATE nodes SET status = 'skipped', completed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(t.id);
+                    prep(`UPDATE nodes SET status = 'skipped', completed_at = NULL, updated_at = ${NOW_ISO} WHERE id = ?`).run(t.id);
                     after.skipped.push(t.id);
                 }
-            } else if (s.op === 'remove') {
-                // The learner's own delete (they pressed Apply): it is listed in
-                // Recently deleted, and Undo restores it from there.
-                softDelete('nodes', s.node);
-                after.removed.push(s.node);
             } else if (s.op === 'move') {
                 after.moved.push(s.node);
             }
         }
-        // Every list the plan changed is written in its final order: parent and place.
-        const setPlace = prep('UPDATE nodes SET parent_id = ?, position = ? WHERE id = ?');
+        // Every list the plan changed is written in its final order: parent and
+        // place. Before any delete, so a topic moved out of a section that is
+        // then deleted has left it first.
+        const setPlace = prep(`UPDATE nodes SET parent_id = ?, position = ?, updated_at = ${NOW_ISO} WHERE id = ?`);
         // A list nothing changed keeps its numbers as they are (gaps and all).
         for (const [key, ids] of sim.order) {
+            if (typeof key === 'number' && sim.nodes.get(key).removed) continue;
             const live = ids.filter(id => !sim.nodes.get(id).removed);
-            if (JSON.stringify(live) === JSON.stringify(sim.original.get(key) ?? [])) continue;
+            if (JSON.stringify(live) === JSON.stringify((sim.original.get(key) ?? []).filter(id => !sim.nodes.get(id).removed))) continue;
             const parent = idOf(key) ?? null;
             live.forEach((id, i) => {
                 const node = sim.nodes.get(id);
                 if (!node.fresh && (node.parent_id ?? null) === parent && node.position === i) return;
                 setPlace.run(parent, i, idOf(id));
             });
+        }
+        for (const s of doable.filter(x => x.op === 'remove')) {
+            // The learner's own delete (they pressed Apply): it is listed in
+            // Recently deleted, and Undo restores it from there.
+            softDelete('nodes', s.node);
+            after.removed.push(s.node);
         }
         for (const id of after.moved) {
             const n = sim.nodes.get(id);
@@ -419,43 +440,38 @@ export function undoOutline(rec) {
     const before = JSON.parse(rec.before);
     const after = JSON.parse(rec.after);
     const pid = rec.target_id;
-    const kept = [];
+    const kept = new Map();
     let restored = 0;
     if (!prep('SELECT 1 FROM live_projects projects WHERE id = ?').get(pid)) return { gone: true };
     db.transaction(() => {
         const { nodes } = readCourse(pid);
-        const createdIds = new Set(after.created.map(c => c.id));
-        // Newest first: a section's topics go before the section.
-        for (const c of [...after.created].reverse()) {
-            const n = nodes.get(c.id);
-            if (!n) continue;
-            const others = prep('SELECT 1 FROM live_nodes nodes WHERE parent_id = ? AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1')
-                .get(c.id, JSON.stringify([...createdIds]));
-            if (n.title !== c.title || n.hasState || others) { kept.push(n.title); continue; }
-            softDelete('nodes', c.id, { by: BY_APP });
-            restored++;
-        }
-        for (const id of after.removed) {
+        const keep = (id, title) => { if (title) kept.set(id, title); };
+        // Deleted rows first, newest first: a section deleted after a topic in
+        // it comes back before the topic, which needs it live.
+        for (const id of [...after.removed].reverse()) {
             const r = restore('nodes', id);
-            if (r.refused === 'parent_deleted') kept.push(prep('SELECT title FROM nodes WHERE id = ?').pluck().get(id));
-            else restored++;
+            if (r.restored) restored++;
+            else if (r.refused === 'parent_deleted') keep(id, prep('SELECT title FROM nodes WHERE id = ?').pluck().get(id));
+            // 'not_deleted': the learner brought it back already, or emptied it from Recently deleted.
         }
         for (const id of after.skipped) {
             const row = prep('SELECT status, title FROM live_nodes nodes WHERE id = ?').get(id);
             if (!row) continue;
-            if (row.status !== 'skipped') { kept.push(row.title); continue; }
+            if (row.status !== 'skipped') { keep(id, row.title); continue; }
             const was = before.skipped[id];
-            prep('UPDATE nodes SET status = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(was.status || 'not_started', was.completed_at ?? null, id);
+            prep(`UPDATE nodes SET status = ?, completed_at = ?, updated_at = ${NOW_ISO} WHERE id = ?`).run(was.status || 'not_started', was.completed_at ?? null, id);
             restored++;
         }
         for (const [key, text] of Object.entries(after.described)) {
             const id = Number(key);
             const row = prep('SELECT description, title FROM live_nodes nodes WHERE id = ?').get(id);
             if (!row) continue;
-            if ((row.description ?? '') !== text) { kept.push(row.title); continue; }
+            if ((row.description ?? '') !== text) { keep(id, row.title); continue; }
             const was = before.described[key];
-            prep('UPDATE nodes SET description = ?, generated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(was.description, was.generated_by, id);
-            // What was written from the new scope goes; what was waiting before comes back.
+            prep(`UPDATE nodes SET description = ?, generated_by = ?, updated_at = ${NOW_ISO} WHERE id = ?`).run(was.description, was.generated_by, id);
+            // What was written from the new scope goes; what was waiting before
+            // comes back under its own id (feed_items is AUTOINCREMENT, so a
+            // deleted id is never handed out again).
             prep('DELETE FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').run(id);
             for (const f of was.feed) {
                 const cols = Object.keys(f);
@@ -463,8 +479,11 @@ export function undoOutline(rec) {
             }
             restored++;
         }
-        // Places: a row still where Apply put it goes back where it was.
-        const setPlace = prep('UPDATE nodes SET parent_id = ?, position = ? WHERE id = ?');
+        // Places: a row still where Apply put it goes back where it was, when
+        // that place is still there. Before the new rows go, so a new section
+        // is empty again once the topics moved into it are back where they were.
+        const setPlace = prep(`UPDATE nodes SET parent_id = ?, position = ?, updated_at = ${NOW_ISO} WHERE id = ?`);
+        const parentLive = prep('SELECT 1 FROM live_nodes nodes WHERE id = ?');
         const moved = new Set(after.moved);
         for (const [key, place] of Object.entries(after.shape)) {
             const id = Number(key);
@@ -472,16 +491,33 @@ export function undoOutline(rec) {
             if (!was || (was[0] === place[0] && was[1] === place[1])) continue;
             const now = prep('SELECT parent_id, position, title FROM live_nodes nodes WHERE id = ?').get(id);
             if (!now) continue;
-            if ((now.parent_id ?? null) !== (place[0] ?? null) || now.position !== place[1]) {
-                if (moved.has(id)) kept.push(now.title);
+            const stayed = (now.parent_id ?? null) === (place[0] ?? null) && now.position === place[1];
+            if (!stayed || (was[0] != null && !parentLive.get(was[0]))) {
+                if (moved.has(id)) keep(id, now.title);
                 continue;
             }
             setPlace.run(was[0] ?? null, was[1], id);
+            if (moved.has(id)) restored++;
         }
-        restored += after.moved.length - after.moved.filter(id => kept.includes(nodes.get(id)?.title)).length;
+        // New rows last, newest first: a section's topics go before the section.
+        // One the learner has made theirs stays: started, renamed, holding
+        // anything under it, or a card, link, quiz or file of theirs.
+        const holds = prep(`SELECT EXISTS (SELECT 1 FROM live_nodes nodes WHERE parent_id = @id)
+            OR EXISTS (SELECT 1 FROM live_flashcards flashcards WHERE node_id = @id)
+            OR EXISTS (SELECT 1 FROM live_resources resources WHERE node_id = @id)
+            OR EXISTS (SELECT 1 FROM live_quizzes quizzes WHERE node_id = @id)
+            OR EXISTS (SELECT 1 FROM live_documents documents WHERE node_id = @id)`).pluck();
+        for (const c of [...after.created].reverse()) {
+            const n = nodes.get(c.id);
+            if (!n) continue;
+            if (n.title !== c.title || n.hasState || holds.get({ id: c.id })) { keep(c.id, n.title); continue; }
+            softDelete('nodes', c.id, { by: BY_APP });
+            restored++;
+        }
         prep('UPDATE assistant_edits SET undone_at = ? WHERE id = ?').run(nowIso(), rec.id);
     })();
     scheduleNodeSync();
+    scheduleSearchWords();
     logActivity({ area: 'assistant', event: 'assistant.outline.undone', projectId: pid });
-    return { restored: restored ? ['outline'] : [], kept: [...new Set(kept.filter(Boolean))] };
+    return { restored: restored ? ['outline'] : [], kept: [...kept.values()] };
 }

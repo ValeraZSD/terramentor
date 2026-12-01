@@ -4853,6 +4853,8 @@
   "This card was edited after it was reported, so there is nothing to undo.": "عدلت هذه البطاقة بعد الإبلاغ عنها، لذا لا يوجد ما يمكن التراجع عنه.",
   "This card was reviewed again after that rating, so the rating can no longer be taken back.": "روجعت هذه البطاقة مجددا بعد ذلك التقييم، لذا لم يعد التراجع عن التقييم ممكنا.",
   "This card was reviewed again since, so that rating stays.": "روجعت هذه البطاقة مرة أخرى منذ ذلك الحين، لذا يبقى ذلك التقييم.",
+  "This change already gives it a new description.": "هذا التغيير يعطيه وصفًا جديدًا بالفعل.",
+  "This change puts something into “{{title}}”, so it is not deleted.": "هذا التغيير يضع شيئًا في «{{title}}»، لذلك لا يُحذف.",
   "This changed since the preview was drawn.": "تغير هذا منذ بناء المعاينة.",
   "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.": "لا يستطيع حساب ChatGPT هذا استخدام اشتراكه في تطبيقات أخرى. يلزم ChatGPT Plus أو Pro، وقد لا يسمح حساب العمل بذلك.",
   "This ChatGPT connection is being removed.": "تجري إزالة اتصال ChatGPT هذا.",

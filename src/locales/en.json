@@ -3913,6 +3913,8 @@
   "This card was edited after it was reported, so there is nothing to undo.": "This card was edited after it was reported, so there is nothing to undo.",
   "This card was reviewed again after that rating, so the rating can no longer be taken back.": "This card was reviewed again after that rating, so the rating can no longer be taken back.",
   "This card was reviewed again since, so that rating stays.": "This card was reviewed again since, so that rating stays.",
+  "This change already gives it a new description.": "This change already gives it a new description.",
+  "This change puts something into “{{title}}”, so it is not deleted.": "This change puts something into “{{title}}”, so it is not deleted.",
   "This changed since the preview was drawn.": "This changed since the preview was drawn.",
   "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.": "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.",
   "This ChatGPT connection is being removed.": "This ChatGPT connection is being removed.",

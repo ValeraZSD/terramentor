@@ -4148,6 +4148,8 @@
   "This card was edited after it was reported, so there is nothing to undo.": "Questa carta è stata modificata dopo la segnalazione, quindi non c'è nulla da annullare.",
   "This card was reviewed again after that rating, so the rating can no longer be taken back.": "Questa carta è stata ripassata di nuovo dopo quella valutazione, quindi la valutazione non si può più annullare.",
   "This card was reviewed again since, so that rating stays.": "Questa scheda è stata ripassata di nuovo nel frattempo, quindi quella valutazione resta.",
+  "This change already gives it a new description.": "Questa modifica gli dà già una nuova descrizione.",
+  "This change puts something into “{{title}}”, so it is not deleted.": "Questa modifica mette qualcosa in «{{title}}», quindi non viene eliminato.",
   "This changed since the preview was drawn.": "Questo è cambiato da quando è stata generata l'anteprima.",
   "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.": "Questo account ChatGPT non può usare il suo piano in altre app. Serve ChatGPT Plus o Pro, e un account di lavoro potrebbe non consentirlo.",
   "This ChatGPT connection is being removed.": "Questa connessione ChatGPT è in fase di rimozione.",

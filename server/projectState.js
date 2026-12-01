@@ -25,9 +25,11 @@ import { getGateConfig } from './settingsStore.js';
 import { studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
 
-/** Open topics listed by title; the rest are counted. Enough for a course
- *  section or two, short enough that a small model reads all of it. */
+/** Open topics listed with their dates and mastery: enough for a course
+ *  section or two, short enough that a small model reads all of it. The next
+ *  ones up to OPEN_TOPICS_NAMED by id and title only; the rest are counted. */
 const OPEN_TOPICS_LISTED = 25;
+const OPEN_TOPICS_NAMED = 200;
 const RECENT_TESTS = 5;
 const CLOSED_TOPICS_LISTED = 10;
 const SECTIONS_LISTED = 5;
@@ -210,7 +212,11 @@ export function projectStateText(projectId, { markers = true } = {}) {
             const mastery = t.mastery != null ? `mastery ${pct(t.mastery)}` : 'no evidence yet';
             lines.push(`- ${t.id} · ${t.title}${sectionOf(t)} · ${t.status} · ${t.scheduled_end || 'unscheduled'}${overdue} · ${mastery}${c?.due ? ` · ${c.due} cards due` : ''}`);
         }
-        if (open.length > OPEN_TOPICS_LISTED) lines.push(`(${open.length - OPEN_TOPICS_LISTED} more open topics not listed)`);
+        // The rest by id and title only, so a change to the outline can name any
+        // of them, and a long course still costs a few words a topic.
+        const rest = open.slice(OPEN_TOPICS_LISTED, OPEN_TOPICS_NAMED);
+        if (rest.length) lines.push(`More open topics (nodeId · title): ${rest.map(t => `${t.id} · ${t.title}`).join('; ')}`);
+        if (open.length > OPEN_TOPICS_NAMED) lines.push(`(${open.length - OPEN_TOPICS_NAMED} more open topics not listed)`);
     } else if (topics.length) {
         lines.push('', 'Every topic is closed.');
     }

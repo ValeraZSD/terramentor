@@ -358,6 +358,74 @@ db.prepare("UPDATE nodes SET status = 'in_progress' WHERE id = ?").run(weather);
 const u9 = await undo(a9.json.id);
 ok('a new topic started before the Undo is kept and named; the other goes', !!live(weather) && !live(food) && u9.json?.kept?.includes('Weather'), JSON.stringify(u9.json));
 
+// ---- 7b. steps that touch each other, and what Undo meets --------------------------------
+section('7b. steps that touch each other apply and undo in the right order');
+// A section with a started topic and an untouched one; another with two untouched.
+const extras = node(course, null, 'Extras', 3);
+const startedExtra = node(course, extras, 'Started extra', 0, { status: 'in_progress' });
+const plainExtra = node(course, extras, 'Plain extra', 1);
+const spare = node(course, null, 'Spare', 4);
+const spareA = node(course, spare, 'Spare A', 0);
+const spareB = node(course, spare, 'Spare B', 1);
+const holder = node(course, travel, 'Holder', 3);
+node(course, holder, 'A note in it', 0, { is_note: true });
+const parentOf = (id) => db.prepare('SELECT parent_id FROM nodes WHERE id = ?').get(id).parent_id;
+
+const outOps = [{ op: 'move', node: startedExtra, under: basics }, { op: 'remove', node: extras }];
+const pOut = await preview(outOps);
+ok('a started topic moved out first leaves its section free to delete', pOut.json?.steps?.[1]?.op === 'remove' && pOut.json.steps[1].ok, JSON.stringify(pOut.json?.steps));
+const aOut = await apply(outOps, pOut.json.stamp);
+ok('...Apply moves it before the delete: it stays live, in its new section', aOut.status === 200 && !!live(startedExtra) && parentOf(startedExtra) === basics
+    && !live(extras) && !live(plainExtra), JSON.stringify(aOut.json).slice(0, 300));
+const uOut = await undo(aOut.json.id);
+ok('...Undo brings the section back with both topics in their places', !!live(extras) && titlesUnder(extras).join('|') === 'Started extra|Plain extra' && !uOut.json?.kept?.length, JSON.stringify(uOut.json));
+
+const reasonsOf = async (ops) => (await preview(ops)).json?.steps?.map(s => (s.ok ? 'ok' : s.reason)) ?? [];
+const addInto = await reasonsOf([{ op: 'add', parent: spare, title: 'Spare C' }, { op: 'remove', node: spare }]);
+ok('a section this block adds a topic to is not deleted by the same block', addInto[0] === 'ok' && /puts something into/.test(addInto[1] ?? ''), addInto.join(' / '));
+const moveInto = await reasonsOf([{ op: 'move', node: numbers, under: spare }, { op: 'remove', node: spare }]);
+ok('...nor one it moves a topic into', moveInto[0] === 'ok' && /puts something into/.test(moveInto[1] ?? ''), moveInto.join(' / '));
+
+const twiceOps = [{ op: 'describe', node: greet, description: 'First new scope.' }, { op: 'describe', node: greet, description: 'Second new scope.' }];
+const pTwice = await preview(twiceOps);
+ok('a second description of one topic in one block is refused', pTwice.json?.steps?.[0]?.ok && !pTwice.json.steps[1].ok && /already gives it a new description/.test(pTwice.json.steps[1].reason ?? ''), JSON.stringify(pTwice.json?.steps));
+const feedTwice = feedRows(greet);
+const aTwice = await apply(twiceOps, pTwice.json.stamp);
+await undo(aTwice.json.id);
+ok('...and Undo puts back the description from before the block, lessons and all', live(greet)?.description === 'Saying hello.' && JSON.stringify(feedRows(greet)) === JSON.stringify(feedTwice), live(greet)?.description);
+
+const practiceOps = [{ op: 'section', parent: null, title: 'Practice' }, { op: 'move', node: numbers, under: 'new' }, { op: 'move', node: colours, under: 'new' }];
+const beforePractice = shape();
+const pPractice = await preview(practiceOps);
+const aPractice = await apply(practiceOps, pPractice.json.stamp);
+const practice = aPractice.json?.created?.[0];
+ok('a new section can take existing topics', aPractice.status === 200 && titlesUnder(practice).join('|') === 'Numbers|Colours', JSON.stringify(aPractice.json).slice(0, 300));
+const uPractice = await undo(aPractice.json.id);
+ok('...Undo puts the topics back and takes the emptied section too', !live(practice) && !uPractice.json?.kept?.length
+    && JSON.stringify(shape().filter(r => beforePractice.some(b => b.id === r.id))) === JSON.stringify(beforePractice), JSON.stringify(uPractice.json));
+
+const nestOps = [{ op: 'remove', node: spareA }, { op: 'remove', node: spare }];
+const pNest = await preview(nestOps);
+const aNest = await apply(nestOps, pNest.json.stamp);
+ok('a topic and then its section are deleted', aNest.status === 200 && !live(spareA) && !live(spare) && !live(spareB), JSON.stringify(aNest.json).slice(0, 300));
+const uNest = await undo(aNest.json.id);
+ok('...Undo brings back the section first, then the topic in it', !!live(spare) && !!live(spareA) && !!live(spareB) && parentOf(spareA) === spare && !uNest.json?.kept?.length, JSON.stringify(uNest.json));
+
+const aBack = await apply([{ op: 'remove', node: spareB }], (await preview([{ op: 'remove', node: spareB }])).json.stamp);
+db.prepare('UPDATE nodes SET deleted_at = NULL, deleted_by = NULL WHERE id = ?').run(spareB);
+const uBack = await undo(aBack.json.id);
+ok('a row the learner already brought back is not counted as restored', uBack.status === 200 && Array.isArray(uBack.json?.restored) && uBack.json.restored.length === 0 && !!live(spareB), JSON.stringify(uBack.json));
+
+const aVerbs = await apply([{ op: 'add', parent: basics, title: 'Verbs' }], (await preview([{ op: 'add', parent: basics, title: 'Verbs' }])).json.stamp);
+const verbs = aVerbs.json.created[0];
+db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'lopen', 'to walk')").run(verbs);
+const uVerbs = await undo(aVerbs.json.id);
+ok('a new topic the learner added a card to is kept on Undo, with its card', !!live(verbs) && uVerbs.json?.kept?.includes('Verbs')
+    && db.prepare('SELECT COUNT(*) AS n FROM flashcards WHERE node_id = ? AND deleted_at IS NULL').get(verbs).n === 1, JSON.stringify(uVerbs.json));
+
+const pHolder = (await preview([{ op: 'remove', node: holder }])).json?.steps?.[0];
+ok('a topic with a note under it is skipped, not deleted with the note', pHolder?.ok && pHolder.op === 'skip' && pHolder.asked === 'remove', JSON.stringify(pHolder));
+
 // ---- 8. refusals ----------------------------------------------------------------------------
 section('8. what no rule allows is refused and named, never applied');
 const pr = await preview([
@@ -406,6 +474,13 @@ ok('a real assistant turn (which holds project_state) is taught the block', sys.
 const { projectStateText } = await import('../server/projectState.js');
 const state = projectStateText(course);
 ok('project_state names the sections with their ids', new RegExp(`- ${basics} · Basics`).test(state) && new RegExp(`- ${travel} · Travel`).test(state), state);
+// A long course: every open topic up to the 200th can be named by id.
+const long = Number(db.prepare("INSERT INTO projects (name) VALUES ('A long course')").run().lastInsertRowid);
+const longPart = node(long, null, 'Part one', 0);
+const longTopics = Array.from({ length: 60 }, (_, i) => node(long, longPart, `Long topic ${i + 1}`, i));
+const longState = projectStateText(long);
+ok('in a 60-topic course, the 30th and the 60th topic carry their ids', longState.includes(`${longTopics[29]} · Long topic 30`) && longState.includes(`${longTopics[59]} · Long topic 60`)
+    && !/more open topics not listed/.test(longState), longState.slice(-600));
 
 server.close(); stub.close();
 try { db.close(); } catch { /* closing */ }
