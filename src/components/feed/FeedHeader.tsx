@@ -30,7 +30,7 @@ function shortProjectName(name: string): string {
 }
 
 /**
- * Slim sticky strip above the feed: date, today's activity, the most-pressed
+ * Slim strip above the feed: date, today's activity, the most-pressed
  * deadline. One chip row — it must not wrap on a phone.
  * Deliberately no lists, no per-project breakdown — the feed IS the plan.
  *
@@ -95,15 +95,20 @@ export default function FeedHeader({ header, loading }: Props) {
     });
 
     return (
-        // The dialog is a SIBLING of the sticky strip, never a child of it.
-        // `backdrop-blur-sm` is a backdrop-filter, and like a transform that
-        // makes the element the containing block for every `position: fixed`
-        // descendant — so a modal mounted inside it is centred in a 76px-tall
-        // strip instead of the viewport, which drew it clipped and half
-        // off-screen. Same trap as a fixed dialog inside a transformed ancestor.
+        // The dialog is a SIBLING of the strip, never a child of it. A
+        // backdrop-filter (the strip once had `backdrop-blur-sm`) or a
+        // transform makes the element the containing block for every
+        // `position: fixed` descendant — so a modal mounted inside it was
+        // centred in a 76px-tall strip instead of the viewport, clipped and
+        // half off-screen.
+        //
+        // No fill of its own: the strip scrolls away with the page (the
+        // course block's header is what pins, CourseBlock), so a fill only
+        // hid a band of the page pattern until it scrolled off. Its rule is
+        // the column's width, like the course header's under it.
         <>
-        <div className="sticky top-0 z-10 bg-slate-100/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/60 dark:border-slate-700/60">
-            <div className="max-w-2xl mx-auto px-3 sm:px-4 py-2">
+        <div className="max-w-2xl mx-auto px-3 sm:px-4">
+            <div className="py-2 border-b border-slate-200/60 dark:border-slate-700/60">
                 {/* One line from `sm` up (date · chips · reload). Below that the chips
                     drop to their own line via order-last + basis-full, never wrapping among themselves. */}
                 <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 sm:gap-x-3 gap-y-1">

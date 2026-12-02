@@ -44,7 +44,7 @@ html.dark {
 }
 
 html[data-page-pattern] .page-canvas {
-  --page-veil: rgb(var(--c-slate-100) / 0.95);
+  --page-veil: rgb(var(--c-slate-100) / var(--page-veil-lane, 0.95));
   --page-veil-all: rgb(var(--c-slate-100) / var(--page-veil-narrow, 0.95));
   background-image:
     linear-gradient(90deg,
@@ -62,17 +62,18 @@ html[data-page-pattern] .page-canvas {
      pixels of its turn; the even veil turns off 0.5rem later than the column's
      turns on, so in that band both are drawn and the text is never bare. The
      tile is `--page-pattern-size` (Size and Spacing, store.ts
-     `patternTileRem`). */
+     `patternTileRem`); a gradient is one picture the canvas's size
+     (`--page-pattern-box`, pagePattern.ts `patternGradientSvg`). */
   background-size:
     clamp(0px, (100% - 2 * var(--lane, 21rem) - 4rem) * 1000, 100%) 100%,
     clamp(0px, (2 * var(--lane, 21rem) + 4.5rem - 100%) * 1000, 100%) 100%,
-    var(--page-pattern-size, 20rem) var(--page-pattern-size, 20rem);
-  background-repeat: no-repeat, no-repeat, repeat;
-  background-position: 0 0, 0 0, center top;
+    var(--page-pattern-box, var(--page-pattern-size, 20rem) var(--page-pattern-size, 20rem));
+  background-repeat: no-repeat, no-repeat, var(--page-pattern-repeat, repeat);
+  background-position: 0 0, 0 0, var(--page-pattern-at, center top);
 }
 
 html.dark[data-page-pattern] .page-canvas {
-  --page-veil: rgb(var(--c-slate-900) / 0.8);
+  --page-veil: rgb(var(--c-slate-900) / var(--page-veil-lane, 0.8));
   --page-veil-all: rgb(var(--c-slate-900) / var(--page-veil-narrow, 0.8));
 }
 
