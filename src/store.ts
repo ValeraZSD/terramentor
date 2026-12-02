@@ -1232,8 +1232,9 @@ async function refreshCourse() {
 /**
  * Moving a phase's last topic out removed the phase. Say so, with Undo: the
  * phase comes back with its id, place and name, and the topic goes back in it.
+ * `from` is where the move put the topic (null at the top level).
  */
-function offerUndoMove(moving: Node, removed: EmptiedRow) {
+function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
     // It came out of the removed row, so it had a parent.
     const parentId = moving.parent_id;
     if (parentId == null) return;
@@ -1242,7 +1243,7 @@ function offerUndoMove(moving: Node, removed: EmptiedRow) {
         label: i18n.t('Undo'),
         run: async () => {
             try {
-                await api.undoMove(moving.id, { parent_id: parentId, position: moving.position, restore: removed.id });
+                await api.undoMove(moving.id, { parent_id: parentId, position: moving.position, restore: removed.id, from });
             } catch (e) {
                 useStore.getState().addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
             }
@@ -2744,18 +2745,20 @@ export const useStore = create<AppState>((set, get) => ({
         const ask = get().wrapAsk;
         if (!ask) return false;
         const before = get().nodes;
+        let wrapped: Awaited<ReturnType<typeof api.wrapNode>>;
         try {
-            const { removed } = await api.wrapNode(ask.topic.id, { title: title.trim(), add: ask.add, move: ask.move });
-            set({ wrapAsk: null });
-            await refreshCourse();
-            get().addToast('success', ask.topic.parent_id == null ? i18n.t('Phase created') : i18n.t('Section created'));
-            const moved = ask.move == null ? undefined : before.find(n => n.id === ask.move);
-            if (moved && removed?.[0]) offerUndoMove(moved, removed[0]);
-            return true;
+            wrapped = await api.wrapNode(ask.topic.id, { title: title.trim(), add: ask.add, move: ask.move });
         } catch (e) {
             get().addToast('error', i18n.t('Failed to save changes'), failureText(e, '') || undefined);
             return false;
         }
+        // Written: a refetch that fails now must not say the wrap failed.
+        set({ wrapAsk: null });
+        await refreshCourse().catch(() => undefined);
+        get().addToast('success', ask.topic.parent_id == null ? i18n.t('Phase created') : i18n.t('Section created'));
+        const moved = ask.move == null ? undefined : before.find(n => n.id === ask.move);
+        if (moved && wrapped.removed?.[0]) offerUndoMove(moved, wrapped.removed[0], wrapped.container.id);
+        return true;
     },
 
     closeWrapAsk: () => set({ wrapAsk: null }),
@@ -2878,7 +2881,7 @@ export const useStore = create<AppState>((set, get) => ({
             () => endDropFlashIf(`node:${id}`, flash),
         );
         if (refusedBy) set({ wrapAsk: { topic: refusedBy, move: id, moveTitle: moving?.title } });
-        else if (emptied && moving) offerUndoMove(moving, emptied);
+        else if (emptied && moving) offerUndoMove(moving, emptied, parentId);
     },
 
     reorderNodes: async (nodeIds, parentId, movedId) => {

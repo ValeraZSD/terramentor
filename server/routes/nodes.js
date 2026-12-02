@@ -432,6 +432,12 @@ app.put('/api/nodes/:id', (req, res) => {
     if (note === 1 && db.prepare('SELECT 1 FROM live_nodes nodes WHERE parent_id = ? AND is_note = 0 LIMIT 1').get(req.params.id)) {
         return res.status(400).json(keyed(NOTE_HOLDING_TOPICS));
     }
+    // A note turned into a topic where it stands nests a topic under its
+    // parent, as a move there would.
+    if (note === 0 && (parent_id === undefined || parent_id === current.parent_id) && nodeNoteStmt.get(current.id).is_note) {
+        const nesting = nestRefusal(current.parent_id, 0);
+        if (nesting) return res.status(409).json(nesting);
+    }
     if (note === 0 && parent_id === undefined && db.prepare(
         'SELECT 1 FROM live_nodes n JOIN live_nodes p ON p.id = n.parent_id WHERE n.id = ? AND p.is_note = 1').get(req.params.id)) {
         return res.status(400).json(keyed(TOPIC_UNDER_NOTE));
@@ -557,8 +563,10 @@ app.put('/api/nodes/:id/move', (req, res) => {
         placeNode(node, parent_id, position);
         if (parent_id !== node.parent_id && !node.is_note) removeEmptied([node.parent_id]);
     })();
-    if (parent_id !== node.parent_id) markLearnerEdit('node', node.uuid, ['parent']);
-    scheduleNodeSync();
+    if (parent_id !== node.parent_id) {
+        markLearnerEdit('node', node.uuid, ['parent']);
+        scheduleNodeSync();
+    }
     res.json(projectNodesStmt.all(node.project_id));
 });
 
@@ -592,7 +600,9 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
     if (!node) return res.status(404).json(keyed('Node not found'));
     if (node.is_note) return res.status(400).json(keyed('A note is material, so it cannot be put in a phase.'));
-    if (typeof title !== 'string' || !title.trim()) return res.status(400).json(keyed('A phase needs a name.'));
+    if (typeof title !== 'string' || !title.trim()) {
+        return res.status(400).json(node.parent_id == null ? keyed('A phase needs a name.') : keyed('A section needs a name.'));
+    }
     if (add !== undefined && (typeof add !== 'string' || !add.trim())) return res.status(400).json(keyed('A topic needs a title.'));
     if (move !== undefined && !isId(move)) return res.status(400).json(apiError('move must be a node id.'));
     if (add !== undefined && move !== undefined) return res.status(400).json(apiError('Send add or move, not both.'));
@@ -633,28 +643,34 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
 /**
  * Undo a move that emptied a phase or section: bring back the row the app
  * removed (`restore`, with its id, place and name) and put the moved row back
- * in it. Nothing is removed on the way back: the row it leaves held nothing
- * before the move either.
+ * in it. Only while the moved row is still where that move put it (`from`):
+ * once it has moved on, its way back could empty another phase, so the undo
+ * is refused instead. `parent_id` must lie in what `restore` brings back.
  *
- *   body: { parent_id, position, restore }
+ *   body: { parent_id, position, restore, from }
  *     restore  the phase or section the move removed (the highest one)
+ *     from     where the move put the row: its parent's id, null at the top
  *   200: the course's rows, as /move answers
  */
 app.post('/api/nodes/:id/undo-move', (req, res) => {
-    const { parent_id, position, restore: removedId } = req.body ?? {};
+    const { parent_id, position, restore: removedId, from } = req.body ?? {};
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
     if (!node) return res.status(404).json(keyed('Node not found'));
     if (!isId(parent_id) || !isId(removedId)) return res.status(400).json(apiError('parent_id and restore must be node ids.'));
+    if (from !== null && !isId(from)) return res.status(400).json(apiError('from must be a node id or null.'));
     if (position !== undefined && !isPosition(position)) return res.status(400).json(keyed('Position must be a whole number, 0 or more.'));
+    const notUndoable = { ...keyed('That can no longer be undone.'), code: 'not_undoable' };
     const removedRow = db.prepare('SELECT project_id, deleted_by FROM nodes WHERE id = ? /* with deleted */').get(removedId);
-    if (!removedRow || removedRow.project_id !== node.project_id || removedRow.deleted_by !== BY_APP) {
-        return res.status(409).json({ ...keyed('That can no longer be undone.'), code: 'not_undoable' });
+    if (!removedRow || removedRow.project_id !== node.project_id || removedRow.deleted_by !== BY_APP || node.parent_id !== from) {
+        return res.status(409).json(notUndoable);
     }
     const failed = db.transaction(() => {
         const back = restore('nodes', removedId, { app: true });
         if (back.refused) return keyed('That can no longer be undone.');
+        if (!lineOf(parent_id).has(removedId) || nestRefusal(parent_id, node.is_note)) throw new UndoRefused(keyed('That can no longer be undone.'));
         const bad = reparentError(node.id, parent_id);
         if (bad) throw new UndoRefused(keyed(bad));
+        placeBack(removedId);
         placeNode(node, parent_id, position);
         return null;
     });
@@ -670,6 +686,15 @@ app.post('/api/nodes/:id/undo-move', (req, res) => {
     scheduleNodeSync();
     res.json(projectNodesStmt.all(node.project_id));
 });
+
+// A restored row back at its place: before the first sibling numbered at or
+// after it, as its siblings may have been numbered again since it went.
+function placeBack(id) {
+    const row = db.prepare('SELECT id, project_id, parent_id, position FROM live_nodes nodes WHERE id = ?').get(id);
+    const siblings = siblingGroupStmt.all(row.project_id, row.parent_id).filter(s => s.id !== id);
+    siblings.splice(siblings.filter(s => s.position < row.position).length, 0, { id, position: -1 });
+    siblings.forEach((s, idx) => { if (s.position !== idx) nodePositionStmt.run(idx, s.id); });
+}
 
 // Thrown inside the undo's transaction so the restore is rolled back with it.
 class UndoRefused extends Error {

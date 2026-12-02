@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useId, useState } from 'react';
+import { FormEvent, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../store';
 import Modal from './Modal';
@@ -23,10 +23,14 @@ export default function WrapTopicDialog() {
 
     // A new ask starts from the topic's own title: the phase is usually named
     // after what it now holds, and the field is selected so typing replaces it.
-    useEffect(() => {
+    // Set while rendering, not in an effect: the dialog focuses (and so
+    // selects) the field when it opens, and an empty field selects nothing.
+    const [shownAsk, setShownAsk] = useState(ask);
+    if (ask !== shownAsk) {
+        setShownAsk(ask);
         if (ask) setName(ask.topic.title);
         setBusy(false);
-    }, [ask]);
+    }
 
     const section = ask?.topic.parent_id != null;
     const title = ask?.topic.title ?? '';

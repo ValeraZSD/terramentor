@@ -39,7 +39,13 @@
 //   5. moving the last topic out of a phase, by any of the three move doors,
 //      removes the phase; moving within it, up into the phase above, or a
 //      note away from its topic does not; undo-move brings the phase back
-//      where it was, with its id, and the topic back into it.
+//      between the same neighbours, with its id, and the topic back into it,
+//      and refuses once the topic has moved on or for a row outside the one
+//      it brings back.
+//
+// Lines marked "(control)" pass on the old code too: they fail when the guard
+// refuses too much (a note, a topic with nothing studied, a phase still
+// holding something).
 //
 // `--server <dir>` runs it against another copy of server/ (the pre-change
 // code), where it must fail.
@@ -147,6 +153,8 @@ try {
         ['a paper attempt', (t) => ins(`INSERT INTO paper_attempts (node_id, mode) VALUES (?, 'document')`, t)],
         ['an explain-back', (t) => ins(`INSERT INTO explain_backs (node_id, part_index, explanation, verdict, created_at) VALUES (?, 0, 'words', 'good', ?)`, t, AT)],
     ];
+    // A row that tries the three move doors onto each kind.
+    const roamer = node(c1, ph, 'A row that tries every door');
     for (const [kind, add] of KINDS) {
         const t = node(c1, ph, `Topic with ${kind}`);
         add(t);
@@ -156,6 +164,14 @@ try {
             r.status === 409 && r.json?.code === 'topic_has_work' && r.json?.topic?.id === t,
             `${r.status} ${r.text.slice(0, 160)}`);
         ok(`${kind}: nothing was written`, nodeCount() === before && childrenOf(t).length === 0);
+        const moves = [
+            await call('PUT', `/api/nodes/${roamer}/move`, { parent_id: t, position: 0 }),
+            await call('PUT', '/api/nodes/reorder', { nodeIds: [roamer], parentId: t }),
+            await call('PUT', `/api/nodes/${roamer}`, { parent_id: t }),
+        ];
+        ok(`${kind}: /move, /reorder and PUT onto the topic are refused too (409), the row stays put`,
+            moves.every(m => m.status === 409 && m.json?.code === 'topic_has_work') && rowOf(roamer).parent_id === ph,
+            moves.map(m => m.status).join());
     }
 
     // The 409 is a keyed message a learner reads, naming the topic.
@@ -178,17 +194,17 @@ try {
         const t = node(c1, ph, `Fresh topic, ${kind}`);
         add(t);
         const r = await call('POST', '/api/nodes', { project_id: c1, parent_id: t, title: 'Goes under' });
-        ok(`${kind}: a row may still go under the topic`, r.status === 200 && childrenOf(t).length === 1,
+        ok(`${kind}: a row may still go under the topic (control)`, r.status === 200 && childrenOf(t).length === 1,
             `${r.status} ${r.text.slice(0, 160)}`);
     }
     const noted = await call('POST', '/api/nodes', { project_id: c1, parent_id: studied, title: 'A note', is_note: true });
-    ok('a note may go under a studied topic', noted.status === 200 && childrenOf(studied).length === 1,
+    ok('a note may go under a studied topic (control)', noted.status === 200 && childrenOf(studied).length === 1,
         `${noted.status} ${noted.text.slice(0, 160)}`);
     // A phase the learner marked in progress already has rows: it is asked nothing.
     const busyPhase = node(c1, null, 'A phase in progress', { status: 'in_progress' });
     node(c1, busyPhase, 'Its topic');
     const r1 = await call('POST', '/api/nodes', { project_id: c1, parent_id: busyPhase, title: 'Second topic' });
-    ok('a row with rows under it takes another, whatever its status', r1.status === 200, `${r1.status} ${r1.text.slice(0, 160)}`);
+    ok('a row with rows under it takes another, whatever its status (control)', r1.status === 200, `${r1.status} ${r1.text.slice(0, 160)}`);
 
     // The three move doors.
     const mover = node(c1, ph, 'A topic to move');
@@ -206,8 +222,21 @@ try {
         `${putR.status} ${putR.text.slice(0, 160)}`);
     const noteRow = node(c1, ph, 'Loose note', { note: 1 });
     const noteMove = await call('PUT', `/api/nodes/${noteRow}/move`, { parent_id: studied });
-    ok('a note may be moved onto a studied topic', noteMove.status === 200 && rowOf(noteRow).parent_id === studied,
+    ok('a note may be moved onto a studied topic (control)', noteMove.status === 200 && rowOf(noteRow).parent_id === studied,
         `${noteMove.status} ${noteMove.text.slice(0, 160)}`);
+    // The fourth door: a note under a studied topic turned into a topic.
+    const studied2 = node(c1, ph, 'Percentages');
+    card(studied2);
+    const noteOn = node(c1, studied2, 'Percentages notes', { note: 1 });
+    const unNote = await call('PUT', `/api/nodes/${noteOn}`, { is_note: 0 });
+    ok('a note under a studied topic turned into a topic is refused (409) and stays a note',
+        unNote.status === 409 && unNote.json?.code === 'topic_has_work' && rowOf(noteOn).is_note === 1,
+        `${unNote.status} ${unNote.text.slice(0, 160)}`);
+    const fresh = node(c1, ph, 'Ratios');
+    const noteOnFresh = node(c1, fresh, 'Ratios notes', { note: 1 });
+    const unNote2 = await call('PUT', `/api/nodes/${noteOnFresh}`, { is_note: 0 });
+    ok('a note under a topic with nothing studied may become a topic (control)', unNote2.status === 200 && rowOf(noteOnFresh).is_note === 0,
+        `${unNote2.status} ${unNote2.text.slice(0, 160)}`);
 
     // ========================================================================
     console.log('\n--- 2. wrap: the topic goes into a new phase or section, keeping itself ---');
@@ -265,6 +294,18 @@ try {
             && (wm.json?.removed ?? []).some(r => r.id === lonely),
         JSON.stringify(wm.json?.removed));
 
+    // The drop door from a phase that keeps rows: they are numbered again.
+    const t4b = node(c2, null, 'Calculus');
+    card(t4b);
+    const keeper = node(c2, null, 'Phase that keeps rows');
+    const k0 = node(c2, keeper, 'Limits');
+    const kMove = node(c2, keeper, 'Derivatives');
+    const k2 = node(c2, keeper, 'Integrals');
+    const wk = await call('POST', `/api/nodes/${t4b}/wrap`, { title: 'Calculus phase', move: kMove });
+    ok('wrap with move: the rows left behind are numbered again from 0',
+        wk.status === 200 && JSON.stringify(childrenOf(keeper).map(r => [r.id, r.position])) === JSON.stringify([[k0, 0], [k2, 1]]),
+        `${wk.status} ${JSON.stringify(childrenOf(keeper))}`);
+
     // A section one level down: the wrap makes a row at that depth.
     const deep = node(c2, cm?.id ?? null, 'Linear equations');
     card(deep);
@@ -291,6 +332,13 @@ try {
     const anc = await call('POST', `/api/nodes/${deep}/wrap`, { title: 'P', move: cm?.id ?? -1 });
     ok('wrap moving a row of the topic\'s own line in is refused (400) and writes nothing',
         anc.status === 400 && nodeCount() === n0, `${anc.status} ${anc.text.slice(0, 160)}`);
+    // The refusal names what the learner was making.
+    const blankPhase = await call('POST', `/api/nodes/${t5}/wrap`, { title: ' ' });
+    const lvl = node(c2, cm?.id ?? null, 'Inequalities');
+    const blankSection = await call('POST', `/api/nodes/${lvl}/wrap`, { title: ' ' });
+    ok('a blank name is refused as a phase\'s at the top and as a section\'s below',
+        blankPhase.json?.messageKey === 'A phase needs a name.' && blankSection.json?.messageKey === 'A section needs a name.',
+        `${blankPhase.text.slice(0, 100)} / ${blankSection.text.slice(0, 100)}`);
     const aNote = node(c2, t5, 'Statistics notes', { note: 1 });
     const n1 = nodeCount();
     const wn = await call('POST', `/api/nodes/${aNote}/wrap`, { title: 'P' });
@@ -354,13 +402,13 @@ try {
             `${e.status} ${e.text.slice(0, 100)} / ${d.status} ${d.text.slice(0, 100)}`);
     }
     const pc = db.prepare("SELECT id FROM nodes WHERE title = 'Phase with its own cards'").pluck().get();
-    ok('...and its cards stay live', cardsOn(pc) === 1);
+    ok('...and its cards stay live (control)', cardsOn(pc) === 1);
 
     const two = node(c4, null, 'Phase with two topics');
     const twoA = node(c4, two, 'One');
     node(c4, two, 'Two');
     const d2 = await call('DELETE', `/api/nodes/${twoA}`);
-    ok('a phase with another topic left stays', d2.status === 200 && isLive(two) && d2.json?.removed == null, d2.text.slice(0, 160));
+    ok('a phase with another topic left stays (control)', d2.status === 200 && isLive(two) && d2.json?.removed == null, d2.text.slice(0, 160));
 
     // A chain: a phase whose one section holds one topic.
     const chainP = node(c4, null, 'Chain phase');
@@ -379,7 +427,7 @@ try {
     const keepT = node(c4, keepP, 'Kept topic');
     const keepN = node(c4, keepT, 'A note on it', { note: 1 });
     const dn = await call('DELETE', `/api/nodes/${keepN}`);
-    ok('deleting a note takes no topic or phase with it', dn.status === 200 && isLive(keepT) && isLive(keepP), dn.text.slice(0, 160));
+    ok('deleting a note takes no topic or phase with it (control)', dn.status === 200 && isLive(keepT) && isLive(keepP), dn.text.slice(0, 160));
 
     // ========================================================================
     console.log('\n--- 5. moving the last topic out of a phase ---');
@@ -394,7 +442,9 @@ try {
     const undoCases = [];
     for (const [door, go] of doors) {
         const p = node(c5, null, `Phase left by ${door}`);
-        const pos = rowOf(p).position;
+        // The row before it at the top level: it comes back right after that one.
+        const tops = topRows(c5).map(r => r.id);
+        const prev = tops[tops.indexOf(p) - 1];
         const t = node(c5, p, `Topic moved by ${door}`);
         const r = await go(t);
         ok(`${door}: moving the phase's last topic out removes the phase`,
@@ -402,28 +452,64 @@ try {
             `${r.status} ${r.text.slice(0, 160)}`);
         ok(`${door}: the removed phase is not offered in Recently deleted`,
             !isLive(p) && !(await deletedList()).some(i => i.table === 'nodes' && i.id === p));
-        undoCases.push({ door, p, t, pos });
+        // Undo, as the toast offers it right after the move.
+        const un = await call('POST', `/api/nodes/${t}/undo-move`, { parent_id: p, position: 0, restore: p, from: home });
+        const after = topRows(c5).map(r => r.id);
+        ok(`${door}: undo-move brings the phase back with its id, place and name, and the topic into it`,
+            un.status === 200 && isLive(p) && after[after.indexOf(p) - 1] === prev && rowOf(p).title === `Phase left by ${door}`
+                && rowOf(t).parent_id === p,
+            `${un.status} ${un.text.slice(0, 160)}`);
+        undoCases.push({ door, p, t });
     }
-    const { p: up, t: ut, pos: upos } = undoCases[0];
-    const un = await call('POST', `/api/nodes/${ut}/undo-move`, { parent_id: up, position: 0, restore: up });
-    ok('undo-move brings the phase back with its id, place and name, and the topic into it',
-        un.status === 200 && isLive(up) && rowOf(up).position === upos && rowOf(up).title === 'Phase left by /move'
-            && rowOf(ut).parent_id === up,
-        `${un.status} ${un.text.slice(0, 160)}`);
-    const again = await call('POST', `/api/nodes/${ut}/undo-move`, { parent_id: up, position: 0, restore: up });
+    const { p: up, t: ut } = undoCases[0];
+    const again = await call('POST', `/api/nodes/${ut}/undo-move`, { parent_id: up, position: 0, restore: up, from: up });
     ok('undo-move of a phase that is live again is refused (409)', again.status === 409, `${again.status} ${again.text.slice(0, 160)}`);
     const learnerDeleted = node(c5, null, 'Deleted by the learner');
     await call('DELETE', `/api/nodes/${learnerDeleted}`);
-    const notApp = await call('POST', `/api/nodes/${ut}/undo-move`, { parent_id: learnerDeleted, restore: learnerDeleted });
+    const notApp = await call('POST', `/api/nodes/${ut}/undo-move`, { parent_id: learnerDeleted, restore: learnerDeleted, from: up });
     ok('undo-move never restores a row the learner deleted (409)', notApp.status === 409 && !isLive(learnerDeleted),
         `${notApp.status} ${notApp.text.slice(0, 160)}`);
+    // Stale: the topic moved on after the move that removed its phase. Taking
+    // it back now would empty the phase it is in.
+    const staleP = node(c5, null, 'Phase for a stale undo');
+    const staleT = node(c5, staleP, 'Moves twice');
+    await call('PUT', `/api/nodes/${staleT}/move`, { parent_id: home });
+    const lone = node(c5, null, 'Lone phase');
+    node(c5, lone, 'Was alone');
+    await call('PUT', `/api/nodes/${staleT}/move`, { parent_id: lone });
+    const stale = await call('POST', `/api/nodes/${staleT}/undo-move`, { parent_id: staleP, position: 0, restore: staleP, from: home });
+    ok('undo-move after the topic moved on is refused (409) and brings nothing back',
+        stale.status === 409 && !isLive(staleP) && rowOf(staleT).parent_id === lone, `${stale.status} ${stale.text.slice(0, 160)}`);
+    // The topic goes only into what the undo brings back.
+    const wrongP = node(c5, null, 'Phase for a wrong parent');
+    const wrongT = node(c5, wrongP, 'Goes home');
+    await call('PUT', `/api/nodes/${wrongT}/move`, { parent_id: home });
+    const wrongParent = await call('POST', `/api/nodes/${wrongT}/undo-move`, { parent_id: lone, restore: wrongP, from: home });
+    ok('undo-move into a row outside the one it brings back is refused (409) and brings nothing back',
+        wrongParent.status === 409 && !isLive(wrongP) && rowOf(wrongT).parent_id === home,
+        `${wrongParent.status} ${wrongParent.text.slice(0, 160)}`);
+
+    // Back between the same neighbours, though they were numbered again
+    // after it went and the one after it is older (lower id).
+    const c6 = project('Undo place');
+    const pA = node(c6, null, 'A');
+    const pC = node(c6, null, 'C');
+    const pP = node(c6, null, 'P');
+    await call('PUT', '/api/nodes/reorder', { nodeIds: [pA, pP, pC], parentId: null });
+    node(c6, pA, 'A topic');
+    const tP = node(c6, pP, 'P topic');
+    await call('PUT', `/api/nodes/${tP}/move`, { parent_id: pA });
+    await call('PUT', '/api/nodes/reorder', { nodeIds: [pA, pC], parentId: null });
+    const ub = await call('POST', `/api/nodes/${tP}/undo-move`, { parent_id: pP, position: 0, restore: pP, from: pA });
+    ok('undo-move puts the phase back between the same neighbours, after they were numbered again',
+        ub.status === 200 && topRows(c6).map(r => r.title).join() === 'A,P,C', `${ub.status} ${JSON.stringify(topRows(c6))}`);
 
     // Moves that leave the phase holding something.
     const stay = node(c5, null, 'Stays');
     const s1 = node(c5, stay, 'First');
     node(c5, stay, 'Second');
     const within = await call('PUT', `/api/nodes/${s1}/move`, { parent_id: stay, position: 1 });
-    ok('moving within a phase removes nothing', within.status === 200 && isLive(stay), within.text.slice(0, 160));
+    ok('moving within a phase removes nothing (control)', within.status === 200 && isLive(stay), within.text.slice(0, 160));
     // Up out of a section into its own phase: the section empties and goes,
     // the phase the topic lands in stays.
     const lineP = node(c5, null, 'Line phase');
@@ -444,14 +530,14 @@ try {
         const n = node(c5, holder, `Its note, moved by ${door}`, { note: 1 });
         const to = node(c5, home, `Topic the note goes to by ${door}`);
         const r = await go(n, to);
-        ok(`${door}: moving a topic's only note away keeps the topic`, r.status === 200 && rowOf(n).parent_id === to && isLive(holder),
+        ok(`${door}: moving a topic's only note away keeps the topic (control)`, r.status === 200 && rowOf(n).parent_id === to && isLive(holder),
             `${r.status} ${r.text.slice(0, 160)}`);
     }
     const ownCards = node(c5, null, 'Phase with cards, left');
     card(ownCards);
     const oc = node(c5, ownCards, 'Leaves it');
     const ocMove = await call('PUT', `/api/nodes/${oc}/move`, { parent_id: home });
-    ok('moving the last topic out of a phase with its own cards keeps the phase', ocMove.status === 200 && isLive(ownCards),
+    ok('moving the last topic out of a phase with its own cards keeps the phase (control)', ocMove.status === 200 && isLive(ownCards),
         ocMove.text.slice(0, 160));
 } finally {
     server.close();
