@@ -1009,17 +1009,27 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
         near(sc?.x(-100), 8) && near(sc?.x(0), 8 + (100 / 424) * 984) && near(sc?.x(300), 8 + (400 / 424) * 984),
         show(sc && [sc.x(-100), sc.x(0), sc.x(300)]));
     check('…and reads a position back as its day', near(sc?.dayAt(8 + (100 / 424) * 984), 0) && near(sc?.dayAt(8), -100), show(sc && [sc.dayAt(8 + (100 / 424) * 984), sc.dayAt(8)]));
+    // The chart's axis on it: a series from that start, a date on day 250. Its
+    // first day under the strip's start (8 px), its day 100 (today) under the
+    // dot, the date's line under the flag, the grid to the box's right edge
+    // as the strip's track.
+    const cs = typeof panel.chartScale === 'function' ? panel.chartScale({ startDay: -100, endDay: 300, dateDay: 250 }, ago(100), TODAY, 1000, 16) : undefined;
+    check('the chart on the strip\'s scale: its first day at the start (8 px), today (day 100) at the strip\'s today, the date at the flag (350/424 on)',
+        near(cs?.xOf(0), 8) && near(cs?.left, 8) && near(cs?.xOf(100), 8 + (100 / 424) * 984) && near(cs?.dateX, 8 + (350 / 424) * 984),
+        show(cs && { first: cs.xOf(0), left: cs.left, today: cs.xOf(100), date: cs.dateX }));
+    check('…its grid ends where the strip\'s track does, at the box\'s right edge, and a position reads back as its day',
+        cs?.right === 1000 && near(cs?.dayOf(cs.xOf(37)), 37), show(cs && { right: cs.right, day37: cs.dayOf(cs.xOf(37)) }));
     // Both components take their positions from it: no second scale, and no
     // gutter in the chart that would shift its days off the strip's.
     const plain = f => readFileSync(join(root, f), 'utf8').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
     const chartSrc = plain('src/components/plan/PaceHistory.tsx');
     const stripSrc = plain('src/components/plan/PlanStrip.tsx');
-    check('…the strip and the chart both place days with stripScale, and neither keeps a scale of its own',
-        /stripScale\(/.test(chartSrc) && /stripScale\(/.test(stripSrc) && !/\* 1\.06/.test(chartSrc + stripSrc) && !/gutter/.test(chartSrc),
-        show({ chart: /stripScale\(/.test(chartSrc), strip: /stripScale\(/.test(stripSrc) }));
+    check('…the strip places days with stripScale and the chart with chartScale, and neither keeps a scale of its own',
+        /chartScale\(/.test(chartSrc) && /stripScale\(/.test(stripSrc) && !/\* 1\.06|scale\.x\(/.test(chartSrc + stripSrc) && !/gutter/.test(chartSrc),
+        show({ chart: /chartScale\(/.test(chartSrc), strip: /stripScale\(/.test(stripSrc) }));
 
     // The line under the strip that says what the fill is.
-    const wl =(v, work, studiedText) => (typeof panel.workLine === 'function' ? panel.workLine(v, work, studiedText, t, num) : undefined);
+    const wl = (v, work, studiedText) => (typeof panel.workLine === 'function' ? panel.workLine(v, work, studiedText, t, num) : undefined);
     check('a deck: "Cards met: 116 of 1501 · Time studied: 6 h 20 min"',
         wl({ ...histV, unit: 'cards' }, { done: 116, total: 1501 }, '6 h 20 min') === 'Cards met: 116 of 1501 · Time studied: 6 h 20 min', show(wl({ ...histV, unit: 'cards' }, { done: 116, total: 1501 }, '6 h 20 min')));
     check('a course: "Topics done: 8 of 20", with no time when none was studied',

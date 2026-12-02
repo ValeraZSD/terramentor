@@ -272,8 +272,25 @@ export function stripScale(facts: Pick<StripFacts, 'startDay' | 'endDay'>, width
     };
 }
 
-/** Days from `today` to `day` (both YYYY-MM-DD), negative for a day past. */
-export const daysFrom = (day: string, today: string) => dayNum(day) - dayNum(today);
+/**
+ * The chart's x-axis on the strip's scale, for a box as wide as the strip's:
+ * `xOf(i)` places the series' day i (from its first day, `firstDay`),
+ * `dayOf(x)` reads a position back as that index, `left` and `right` are the
+ * grid's ends (the strip's track runs from its start to the box's right
+ * edge), and `dateX` is the flag's place.
+ */
+export function chartScale(facts: Pick<StripFacts, 'startDay' | 'endDay' | 'dateDay'>, firstDay: string, today: string, width: number, rem: number) {
+    const scale = stripScale(facts, width, rem);
+    const offset = dayNum(firstDay) - dayNum(today);
+    const left = scale.x(facts.startDay);
+    return {
+        xOf: (i: number) => scale.x(offset + i),
+        dayOf: (x: number) => scale.dayAt(x) - offset,
+        left,
+        right: Math.max(left + 1, width),
+        dateX: scale.x(facts.dateDay),
+    };
+}
 
 /** One day of the chart under the strip: the work done by its end. */
 export interface HistoryPoint { day: string; done: number }

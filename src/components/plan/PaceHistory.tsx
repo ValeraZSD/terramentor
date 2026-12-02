@@ -4,7 +4,7 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { MENU_SURFACE } from '../ui/Popover';
-import { daysFrom, shortDay, stripScale, type HistoryPoint, type PaceChart, type StripFacts } from './verdict';
+import { chartScale, shortDay, type HistoryPoint, type PaceChart, type StripFacts } from './verdict';
 
 /**
  * The chart under the plan's strip, a burn-up from the course's start to the
@@ -15,7 +15,7 @@ import { daysFrom, shortDay, stripScale, type HistoryPoint, type PaceChart, type
  * the picture and the verdict say the same thing. The axis top is the whole
  * course.
  *
- * Drawn on the strip's own day scale (`stripScale`), so each day lines up
+ * Drawn on the strip's own day scale (`chartScale`), so each day lines up
  * with its place on the strip above, in pixels from the measured width, as
  * the app's other line chart (evidence/EstimateChart); every label is HTML,
  * so the text size reaches it.
@@ -57,12 +57,7 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
     // The strip's own scale, on a box as wide as the strip's, so every day
     // sits under its place on the strip: the start under the strip's left
     // end, today under its dot, the date under its flag.
-    const scale = stripScale(facts, width, rem);
-    const offset = daysFrom(first.day, today);
-    const xOf = (i: number) => scale.x(offset + i);
-    const left = scale.x(facts.startDay);
-    // The grid runs as far as the strip's track: to the box's right edge.
-    const right = Math.max(left + 1, width);
+    const { xOf, dayOf, left, right, dateX } = chartScale(facts, first.day, today, width, rem);
     // The whole course's number sits over the top line, inside the chart,
     // so no gutter pushes the chart off the strip's scale.
     const height = Math.round(6.5 * rem);
@@ -76,7 +71,7 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
     const nearest = (clientX: number) => {
         const rect = box.current?.getBoundingClientRect();
         if (!rect) return null;
-        const day = Math.round(scale.dayAt(clientX - rect.left) - offset);
+        const day = Math.round(dayOf(clientX - rect.left));
         // Only the days so far have a count: past today the pointer rests on today.
         return Math.min(end, Math.max(0, day));
     };
@@ -128,9 +123,9 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
 
     // The x-axis, as on the strip: the start at its left end, Today centred
     // under its day, the date centred under the flag (kept inside the box).
-    // Today and the start give way to the date when they would touch it.
+    // The date's label always shows; the start's gives way to it, and Today
+    // gives way to either when it would touch them.
     const todayX = xOf(end);
-    const dateX = scale.x(facts.dateDay);
     const gap = Math.round(0.5 * rem);
     const measured = axis.date > 0;
     const dateLeft = Math.min(Math.max(0, width - axis.date), Math.max(0, dateX - axis.date / 2));
