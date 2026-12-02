@@ -163,6 +163,8 @@ check('a letter at the end of a key is kept ("vitamin" for "vitamin a" goes to t
 
 // ---------------------------------------------------------------------------
 section('2. sameAnswer');
+// Invisible characters, built from their code points so the fixture shows them.
+const RLM = String.fromCharCode(0x200f), SHY = String.fromCharCode(0xad), ZWNJ = String.fromCharCode(0x200c);
 const SAME = [
     // Rows feed-gates.mjs pins too: packaging stays forgiven.
     ['the same answer, differently packaged', '525 Hz', 'The answer is 525 Hz', true],
@@ -196,7 +198,24 @@ const SAME = [
     ['an "a" inside a name is no article', 'vitamin A deficiency', 'vitamin deficiency', false],
     ['two ordinals, the number cut off neither', '1. Weltkrieg', '2. Weltkrieg', false],
     ['a letter after a copula, at the end, is the answer', 'Her blood type is A', 'Her blood type is', false],
+    ['a hyphenated prefix is part of the name', 'L-glucose', 'glucose', false],
+    ['a hyphenated letter is part of the word', 'A-level', 'level', false],
+    ['a minus before a one-letter variable', 'x-y', 'xy', false],
+    ['a number written ".5" is not 5', '.5', '5', false],
+    ['German "was" asks "what"; it is no copula', 'Was ist das', 'ist das', false],
     // Same answers.
+    ['an invisible direction mark', `${RLM}oxygen`, 'oxygen', true],
+    ['a soft hyphen inside a word', `oxy${SHY}gen`, 'oxygen', true],
+    ['a zero-width non-joiner parts words as a space does', `می${ZWNJ}خواهم`, 'می خواهم', true],
+    ['markdown bold around an option', '**mitochondria**', 'mitochondria', true],
+    ['code ticks around an expression', '`x+1`', 'x+1', true],
+    ['single quotes around the whole answer', "'oxygen'", 'oxygen', true],
+    ['a closing colon or ellipsis', 'oxygen…', 'oxygen:', true],
+    ['a full-width exclamation mark', 'кот！', 'кот', true],
+    ['an Arabic question mark', 'قط؟', 'قط', true],
+    ['a hyphen inside a word', 'e-mail', 'email', true],
+    ['a Hebrew maqaf parts two words', 'בית־ספר', 'בית ספר', true],
+    ['".5" is 0.5', '.5', '0.5', true],
     ['a one-word copula option agrees with itself', 'is', 'is', true],
     ['"Option 3:" packaging', 'Option 3: 5', '5', true],
     ['an ordinal agrees with itself', '1. Weltkrieg', '1. Weltkrieg', true],

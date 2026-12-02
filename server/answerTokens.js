@@ -35,8 +35,8 @@ const ARTICLES = new Set([
     'il', 'lo', 'gli',
 ]);
 
-/** Copulas: filler anywhere. */
-const COPULAS = new Set(['is', 'are', 'was', 'were', 'ist', 'sind']);
+/** Copulas: filler anywhere. Not "was": in German it asks "what". */
+const COPULAS = new Set(['is', 'are', 'were', 'ist', 'sind']);
 
 // A word, a number with its sign and decimals, or any other single sign: an
 // operator, a relation, a bracket, a prime, a degree, a set or logic symbol.
@@ -47,24 +47,38 @@ export function answerTokens(s) {
     return String(s ?? '')
         .normalize('NFC')
         .toLowerCase()
+        // Invisible format characters (direction marks, a zero-width space, a
+        // soft hyphen) are no part of an answer; a zero-width non-joiner
+        // separates two words as a space does.
+        .replace(/\u200c/g, ' ')
+        .replace(/\p{Cf}/gu, '')
+        // Markdown around a copied option: code ticks, bold, and single
+        // quotes around the whole answer.
+        .replace(/`+/g, '').replace(/\*\*|__/g, '')
+        .replace(/^\s*['‘’](.*)['‘’]\s*$/u, '$1')
         .replace(/\$/g, '')
         // Unicode minus / en-dash / figure-dash all mean "minus" here.
         .replace(/[−‒–]/g, '-')
         // Two-character relations and arrows are the one-character signs.
         .replace(/<=/g, '≤').replace(/>=/g, '≥').replace(/!=/g, '≠').replace(/->/g, '→').replace(/<-/g, '←')
         .replace(/[*·⋅]/g, '×').replace(/÷/g, '/')
-        // A hyphen or an apostrophe inside a word ("well-known", "l'eau")
-        // joins two words; it subtracts nothing and marks no derivative.
-        .replace(/(?<=[\p{L}\p{M}])[-'’](?=\p{L})/gu, ' ')
+        // A hyphen inside a word makes one word ("e-mail" is "email",
+        // "L-glucose" is not "glucose"). Before a single letter it is a minus:
+        // "x-y" is not "xy". An apostrophe or a Hebrew maqaf between letters
+        // parts two words ("l'eau").
+        .replace(/(?<=[\p{L}\p{M}])-(?=\p{L}{2})/gu, '')
+        .replace(/(?<=[\p{L}\p{M}])['’־](?=\p{L})/gu, ' ')
+        // ".5" is 0.5, never 5.
+        .replace(/(?<!\p{N})\.(?=\p{N})/gu, '0.')
         // Decimal comma is the norm in most of Europe, so "1,5" and "1.5" are
         // one number. Only between digits, so a list ("2, 3, 5") is untouched.
         .replace(/(\p{N}),(?=\p{N})/gu, '$1.')
-        // Sentence punctuation is no part of an answer: commas, quotes, a
-        // full stop that is not a decimal point, and a ? or ! closing a word
-        // (after a number or a bracket, "5!" is a factorial).
-        .replace(/(?<=[\p{L}\p{M}]\s*)[?!。]+\s*$/u, '')
+        // Sentence punctuation is no part of an answer, in any script: commas,
+        // quotes, a full stop that is not a decimal point, and a ? ! : or …
+        // closing a word (after a number or a bracket, "5!" is a factorial).
+        .replace(/(?<=[\p{L}\p{M}]\s*)[?!:…。？！：؟।॥]+\s*$/u, '')
         .replace(/(?<!\p{N})\.|\.(?!\p{N})/gu, ' ')
-        .replace(/[,;"«»“”„¿¡、，]/g, ' ')
+        .replace(/[,;"«»“”„¿¡、，；「」『』،؛।॥]/g, ' ')
         // A minus belongs to the number only when it PREFIXES one: "x - 3" is
         // a subtraction, "-3" a negative quantity.
         .match(TOKEN) || [];
