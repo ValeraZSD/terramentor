@@ -96,7 +96,7 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                             // and painted with the verdict.
                             <div className="mt-2">
                                 <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">{t("Your answer:")}</p>
-                                <AnswerInput question={question} value={answer} onChange={() => {}} result={{ correct, answer, run }} />
+                                <AnswerInput question={question} value={answer} onChange={() => {}} disabled={unmarked} result={unmarked ? null : { correct, answer, run }} />
                             </div>
                         ) : (
                             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
