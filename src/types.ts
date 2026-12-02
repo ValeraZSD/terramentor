@@ -961,6 +961,8 @@ export interface FeedRevisitCard extends FeedCardCommon {
     canWrite: boolean;
     /** A new version (or the first lesson) is being written now. */
     writing: boolean;
+    /** The last try at writing it failed; the press is offered again. */
+    failed?: boolean;
 }
 
 /** A lesson part already read (`readLessonParts`, server/feed.js); the text

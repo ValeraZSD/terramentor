@@ -2316,8 +2316,8 @@ export const api = {
         if (scope?.kind === 'node') params.set('nodeId', String(scope.id));
         else if (scope?.kind === 'project') params.set('projectId', String(scope.id));
         // Practice presses on a finished topic's page: how many rounds of its
-        // own questions it holds so far.
-        if (scope?.kind === 'node' && practice?.nodeId === scope.id && practice.rounds > 0) {
+        // own questions it holds so far (on a section's page, a topic under it).
+        if (scope?.kind === 'node' && practice && practice.rounds > 0) {
             params.set('practice', String(practice.nodeId));
             params.set('rounds', String(practice.rounds));
         }

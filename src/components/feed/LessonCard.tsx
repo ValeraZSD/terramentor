@@ -9,7 +9,6 @@ import Markdown from '../Markdown';
 import { FlashcardDrillLauncher } from '../drills/DrillLauncher';
 import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
-import { FOCUS_RING } from '../ui/vocabulary';
 import ReportItem, { ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
@@ -279,14 +278,15 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             {/* Where this topic picks up from, on its first part: the lesson
                 before it opens on its own page. */}
             {card.previousTopic && (
-                <button
-                    type="button"
+                <Button
+                    size="sm"
+                    wrap
+                    icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}
                     onClick={() => studyNode(card.projectId, card.previousTopic!.nodeId)}
-                    className={`mb-3 inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-lg text-start text-sm text-accent-fg can-hover:hover:underline ${FOCUS_RING}`}
+                    className="mb-3 max-w-full"
                 >
-                    <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span className="min-w-0">{t("Previous topic: {{title}}", { title: card.previousTopic.title })}</span>
-                </button>
+                    {t("Previous topic: {{title}}", { title: card.previousTopic.title })}
+                </Button>
             )}
             {offerEarlier && <EarlierParts card={card} />}
             {(label || heading) && (

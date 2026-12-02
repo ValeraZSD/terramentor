@@ -1,4 +1,4 @@
-import { Dumbbell, Loader2, PenLine } from 'lucide-react';
+import { Dumbbell, PenLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
@@ -31,22 +31,25 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
                         {drawn > 0 ? t("More practice") : t("Practise this topic")}
                     </Button>
                 )}
-                {!card.writing && (
-                    <Button
-                        icon={<PenLine className="w-4 h-4" aria-hidden="true" />}
-                        disabled={!card.canWrite}
-                        onClick={() => void writeTopicLesson(card.nodeId)}
-                    >
-                        {writeLabel}
-                    </Button>
-                )}
+                {/* Stays mounted while it writes, so a keyboard press keeps its focus. */}
+                <Button
+                    icon={<PenLine className="w-4 h-4" aria-hidden="true" />}
+                    busy={card.writing}
+                    disabled={!card.canWrite}
+                    onClick={() => void writeTopicLesson(card.nodeId)}
+                >
+                    {writeLabel}
+                </Button>
             </div>
             {card.writing ? (
-                <p role="status" className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+                <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
                     {card.saved > 0
                         ? t("Writing a new version. Each part replaces the old one when it is ready.")
                         : t("Writing the lesson")}
+                </p>
+            ) : card.failed ? (
+                <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
+                    {t("Could not write it")}
                 </p>
             ) : !card.canWrite && (
                 <p className="text-sm text-slate-600 dark:text-slate-300">
