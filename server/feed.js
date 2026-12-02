@@ -1517,7 +1517,7 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
         SELECT n.project_id AS pid, p.name AS name, COUNT(*) AS c
         FROM plan_nodes n
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${OPEN_WORK_LEAF} AND n.scheduled_end < ?
+        WHERE ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER} AND n.scheduled_end < ?
         GROUP BY n.project_id
     `).all(today).filter(r => !HELD.has(weekOf().courses.get(r.pid)?.status));
     const catchUp = {

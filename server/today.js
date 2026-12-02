@@ -221,7 +221,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
         SELECT n.id, n.project_id, n.title, n.scheduled_start, n.scheduled_end, ${LEAF_STATUS} AS status
         FROM plan_nodes n
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${OPEN_WORK_LEAF}
+        WHERE ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER}
           AND n.scheduled_end < ?
         ORDER BY n.scheduled_end ASC
     `).all(today);
@@ -230,7 +230,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
         SELECT n.id, n.project_id, n.title, n.scheduled_start, n.scheduled_end, ${LEAF_STATUS} AS status
         FROM plan_nodes n
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${OPEN_WORK_LEAF}
+        WHERE ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER}
           AND n.scheduled_start <= ?
           AND n.scheduled_end >= ?
         ORDER BY n.position ASC
