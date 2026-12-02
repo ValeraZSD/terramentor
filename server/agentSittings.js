@@ -34,7 +34,7 @@ import db from './database.js';
 import { masteryCheckTarget } from './today.js';
 import { drawFromNode } from './questionLog.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
-import { formTested, gradeLocally, hasUsableKey, normalizeTyped } from './answerFormats.js';
+import { formTested, gradeLocally, hasUsableKey, normalizeCodeTests, normalizeTyped } from './answerFormats.js';
 import { getNodeLanguage } from './language.js';
 import { missedOf, missedText, shownAnswer, shownKey } from './checkFeedback.js';
 import { checkAnswerWithAI, graderUnreached } from './ai.js';
@@ -195,6 +195,7 @@ async function gradeOne(q, raw, { form = false, forgiveSpelling = false, nodeId 
         const res = await checkAnswerWithAI(q.question, String(q.correct_answer ?? ''), answer, {
             format: q.type === 'code' ? 'code' : 'short_answer',
             language: text(q.language, 24),
+            tests: q.type === 'code' ? normalizeCodeTests(q.tests) : [],
             testsForm,
             lang: testsForm ? getNodeLanguage(nodeId) : null,
         });
