@@ -92,7 +92,9 @@ export default function MasteryGateModal({
     // (`unsaved`); the answers stay, unmarked, and Submit sends them again.
     const down = useServerDown();
     const [unreached, setUnreached] = useState<false | 'lost' | 'slow' | 'unsaved'>(false);
-    useEffect(() => { if (!down) setUnreached(false); }, [down]);
+    // The computer answering again says nothing about a save that got no
+    // answer: that note stays until a send settles it.
+    useEffect(() => { if (!down) setUnreached(u => (u === 'unsaved' ? u : false)); }, [down]);
     const [generating, setGenerating] = useState<boolean | 'timeout'>(false);
     // Live count of characters the model has emitted while generating the quiz —
     // streamed over SSE so the loading state feels alive (as the Tutor chat does).

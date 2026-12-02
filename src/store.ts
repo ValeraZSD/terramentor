@@ -2065,7 +2065,9 @@ export const useStore = create<AppState>((set, get) => ({
             // on resume. Nothing is wrong and nothing is actionable — the next tick
             // refetches — so background callers stay quiet. Only a load the learner
             // actually triggered (app start, manual refresh) reports.
-            if (silent || await lostWithServer(e)) return;
+            // A newer load (one started while this one's probe was out) owns
+            // the list and says its own failure.
+            if (silent || await lostWithServer(e) || projectsRequest !== request) return;
             get().addToast('error', i18n.t('Failed to load projects'), e.message);
         } finally {
             if (projectsRequest === request) projectsRequest = null;
@@ -3249,5 +3251,9 @@ onServerReachChange(() => {
     if (serverDown()) { reachLost = true; return; }
     if (!reachLost) return;
     reachLost = false;
-    void useStore.getState().loadProjects({ silent: true });
+    // The answer that said it is back may be a course-list load's own: a new
+    // load now would supersede it and drop its list. Ask again only if it fails.
+    const inFlight = projectsRequest;
+    if (inFlight) void inFlight.catch(() => useStore.getState().loadProjects({ silent: true }));
+    else void useStore.getState().loadProjects({ silent: true });
 });

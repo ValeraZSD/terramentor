@@ -86,6 +86,7 @@ export default function ProjectsGrid() {
     const serverDown = useServerDown();
     const pointerVerb = usePointerVerb();
     const projects = useStore(s => s.projects);
+    const projectsLoaded = useStore(s => s.projectsLoaded);
     const setProjects = useStore(s => s.setProjects);
     const loadProjects = useStore(s => s.loadProjects);
     const addToast = useStore(s => s.addToast);
@@ -493,8 +494,9 @@ export default function ProjectsGrid() {
                     })()}
 
                     {/* With the computer unreachable the list is unknown, not empty: the
-                        line under the header says so, and "No projects yet" would be false. */}
-                    {projects.length === 0 && !serverDown && (
+                        line under the header says so, and "No projects yet" would be false.
+                        So it is before any load has brought the list back. */}
+                    {projects.length === 0 && projectsLoaded && !serverDown && (
                         <div className="text-center py-16">
                             <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No projects yet")}</p>
                             <p className="text-slate-500 dark:text-slate-400 mt-1">

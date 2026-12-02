@@ -175,6 +175,9 @@ export async function gradeAnswer(
         // came in while the probe was out): still no verdict from the checker,
         // so none is made up here either.
         if ((err as { timedOut?: unknown } | null)?.timedOut === true) throw slowCheckError();
+        // A 200 whose JSON ends early (the connection closed mid-body): the
+        // checker's verdict never arrived whole, so there is none to show.
+        if (err instanceof SyntaxError) throw unreachedError();
         // The server answered with an error: the same bare comparison the
         // server would have made, and reported as such so it is never written
         // as evidence.
