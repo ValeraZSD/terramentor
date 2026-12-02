@@ -4,25 +4,27 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { MENU_SURFACE } from '../ui/Popover';
-import { niceCeiling, shortDay, type HistoryPoint } from './verdict';
+import { shortDay, type HistoryPoint, type PaceChart } from './verdict';
 
 /**
- * The chart under the plan's strip: the course's work done day by day from
- * its start to today, and the even pace from nothing at the start to
- * everything on the date. Where the solid line runs steeper than the dashed
- * one the learner was going faster than the date needs; a flat stretch is a
- * pause. Its own time scale (the start to today): on the strip's, a month of
- * history before a year-long date would be a sliver.
+ * The chart under the plan's strip, a burn-up from the course's start to the
+ * learner's date: the work done day by day up to today (a flat stretch is a
+ * pause, a steep one a burst), and from today a dashed line at the recent
+ * pace, the pace the headline judges by. It ends on the whole course before
+ * the date when that pace gets there in time, and short of it when not, so
+ * the picture and the verdict say the same thing. The axis top is the whole
+ * course.
  *
  * Drawn in pixels from the measured width, as the app's other line chart
  * (evidence/EstimateChart); every label is HTML, so the text size reaches it.
  */
 
-export default function PaceHistory({ points, unit, total, today }: {
-    points: HistoryPoint[];
+export default function PaceHistory({ chart, unit, total, today, deadline }: {
+    chart: PaceChart;
     unit: 'cards' | 'topics';
     total: number;
     today: string;
+    deadline: string;
 }) {
     const { t } = useTranslation();
     const num = useNumberFormat();
@@ -34,30 +36,32 @@ export default function PaceHistory({ points, unit, total, today }: {
     // would otherwise talk over every day it passes.
     const [byKey, setByKey] = useState(false);
 
+    const { points, span, ahead } = chart;
     // A gutter on the left for the axis's two numbers, room above and below
     // so the line at 0 or at the top is not cut.
     const height = Math.round(6 * rem);
     const first = points[0];
     const last = points[points.length - 1];
-    const max = niceCeiling(Math.max(last.done, last.even, ...points.map(p => p.done)));
-    // Wide enough for the axis top's digits ("20,000"), at least 2.75rem.
-    const gutter = Math.round(Math.max(2.75, 0.6 * num(max).length + 0.5) * rem);
+    const end = points.length - 1;
+    // Wide enough for the total's digits ("20,000"), at least 2.75rem.
+    const gutter = Math.round(Math.max(2.75, 0.6 * num(total).length + 0.5) * rem);
     const pad = Math.round(0.5 * rem);
     const left = gutter + pad;
     const right = Math.max(left + 1, width - pad);
     const top = pad;
     const bottom = height - pad;
-    const xOf = (i: number) => left + (points.length > 1 ? i / (points.length - 1) : 0.5) * (right - left);
-    const yOf = (v: number) => bottom - (v / max) * (bottom - top);
+    const xOf = (day: number) => left + (day / span) * (right - left);
+    const yOf = (v: number) => bottom - (Math.min(v, total) / total) * (bottom - top);
 
     const line = width === 0 ? '' : points
         .map((p, i) => `${i ? 'L' : 'M'}${xOf(i).toFixed(1)},${yOf(p.done).toFixed(1)}`).join(' ');
 
     const nearest = (clientX: number) => {
         const rect = box.current?.getBoundingClientRect();
-        if (!rect || points.length === 0) return null;
-        const f = (clientX - rect.left - left) / Math.max(1, right - left);
-        return Math.min(points.length - 1, Math.max(0, Math.round(f * (points.length - 1))));
+        if (!rect) return null;
+        const day = Math.round(((clientX - rect.left - left) / Math.max(1, right - left)) * span);
+        // Only the days so far have a count: past today the pointer rests on today.
+        return Math.min(end, Math.max(0, day));
     };
     const onMove = (e: PointerEvent) => { setByKey(false); setActive(nearest(e.clientX)); };
     const onKey = (e: KeyboardEvent) => {
@@ -68,7 +72,6 @@ export default function PaceHistory({ points, unit, total, today }: {
         if (step == null && e.key !== 'Home' && e.key !== 'End') return;
         e.preventDefault();
         setByKey(true);
-        const end = points.length - 1;
         setActive(cur => {
             if (e.key === 'Home') return 0;
             if (e.key === 'End') return end;
@@ -93,9 +96,23 @@ export default function PaceHistory({ points, unit, total, today }: {
     const high = at != null && at.y < (top + bottom) / 2;
     const tipTop = at && high ? at.y + 10 : undefined;
     const tipBottom = at && !high ? height - at.y + 10 : undefined;
-    const tipLines = (p: HistoryPoint) => [day(p.day), count(p.done), t("Even pace: {{n}}", { n: num(Math.round(p.even)) })];
+    const tipLines = (p: HistoryPoint) => [day(p.day), count(p.done)];
     // The day a screen reader hears: where the keyboard is, else today.
-    const spoken = byKey && active != null ? active : points.length - 1;
+    const spoken = byKey && active != null ? active : end;
+
+    // Where the recent pace leads, said in words for the screen reader.
+    const aheadDate = ahead ? new Date(Date.parse(`${first.day}T00:00:00Z`) + Math.round(ahead.day) * 86_400_000).toISOString().slice(0, 10) : null;
+    const summary = [
+        title,
+        t("From {{start}} to today: {{from}} to {{to}} of {{total}}.", { start: shortDay(first.day, today), from: num(first.done), to: num(last.done), total: num(total) }),
+        ahead && aheadDate ? t("At your recent pace: {{n}} by {{date}}.", { n: num(Math.floor(ahead.value)), date: shortDay(aheadDate, today) }) : '',
+        t("Arrow keys step through the days."),
+    ].filter(Boolean).join(' ');
+
+    // The x-axis: the start at the left, the date at the right, Today under
+    // its day when it is clear of both.
+    const todayX = xOf(end);
+    const showToday = todayX - left > 4 * rem && right - todayX > 5 * rem;
 
     return (
         <figure className="m-0 mt-3">
@@ -105,12 +122,14 @@ export default function PaceHistory({ points, unit, total, today }: {
                     <span aria-hidden="true" className="h-0.5 w-4 rounded-full bg-accent-fg" />
                     {title}
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                    <svg aria-hidden="true" width="16" height="2" className="overflow-visible">
-                        <line x1="0" x2="16" y1="1" y2="1" className="stroke-slate-500 dark:stroke-slate-400" strokeWidth={1.5} strokeDasharray="4 3" />
-                    </svg>
-                    {t("Even pace to your date")}
-                </span>
+                {ahead && (
+                    <span className="inline-flex items-center gap-1.5">
+                        <svg aria-hidden="true" width="16" height="2" className="overflow-visible">
+                            <line x1="0" x2="16" y1="1" y2="1" className="stroke-accent-fg" strokeWidth={2} strokeDasharray="3 3" />
+                        </svg>
+                        {t("At your recent pace")}
+                    </span>
+                )}
             </figcaption>
             <div
                 ref={box}
@@ -127,12 +146,10 @@ export default function PaceHistory({ points, unit, total, today }: {
                 tabIndex={0}
                 aria-orientation="horizontal"
                 aria-valuemin={0}
-                aria-valuemax={points.length - 1}
+                aria-valuemax={end}
                 aria-valuenow={spoken}
                 aria-valuetext={tipLines(points[spoken]).join('. ')}
-                aria-label={`${title}. ${t("From {{start}} to today: {{from}} to {{to}}. An even pace to your date would be at {{even}} today.", {
-                    start: shortDay(first.day, today), from: num(first.done), to: num(last.done), even: num(Math.round(last.even)),
-                })} ${t("Arrow keys step through the days.")}`}
+                aria-label={summary}
                 onPointerMove={onMove}
                 onPointerDown={onMove}
                 onPointerLeave={e => { if (e.pointerType === 'mouse') setActive(null); }}
@@ -141,24 +158,29 @@ export default function PaceHistory({ points, unit, total, today }: {
             >
                 {width > 0 && (
                     <svg width={width} height={height} className="absolute inset-0 overflow-visible" aria-hidden="true">
-                        {/* Recessive grid: 0 and the axis top only. */}
-                        {[0, max].map(v => (
+                        {/* Recessive grid: nothing and the whole course. */}
+                        {[0, total].map(v => (
                             <line key={v} x1={left} x2={right} y1={yOf(v)} y2={yOf(v)}
                                 className="stroke-slate-200 dark:stroke-slate-700" strokeWidth={1} />
                         ))}
-                        <line x1={xOf(0)} x2={xOf(points.length - 1)} y1={yOf(first.even)} y2={yOf(last.even)}
-                            className="stroke-slate-500 dark:stroke-slate-400" strokeWidth={1.5} strokeDasharray="4 3" />
+                        {/* Today: what is done on its left, what the pace leads to on its right. */}
+                        <line x1={todayX} x2={todayX} y1={top} y2={bottom}
+                            className="stroke-slate-200 dark:stroke-slate-700" strokeWidth={1} />
+                        {ahead && (
+                            <line x1={todayX} x2={xOf(ahead.day)} y1={yOf(last.done)} y2={yOf(ahead.value)} data-chart="ahead"
+                                className="stroke-accent-fg" strokeWidth={2} strokeDasharray="3 3" strokeLinecap="round" />
+                        )}
                         {at && (
                             <line x1={at.x} x2={at.x} y1={top} y2={bottom}
                                 className="stroke-slate-400 dark:stroke-slate-500" strokeWidth={1} />
                         )}
                         <path d={line} fill="none" className="stroke-accent-fg" strokeWidth={2}
                             strokeLinejoin="round" strokeLinecap="round" />
-                        <circle cx={at ? at.x : xOf(points.length - 1)} cy={at ? at.y : yOf(last.done)} r={4}
+                        <circle cx={at ? at.x : todayX} cy={at ? at.y : yOf(last.done)} r={4}
                             className="fill-accent-fg stroke-white dark:stroke-slate-800" strokeWidth={2} />
                     </svg>
                 )}
-                {[max, 0].map(v => (
+                {[total, 0].map(v => (
                     <span key={v} aria-hidden="true"
                         className="absolute -translate-y-1/2 text-end text-xs tabular-nums text-slate-600 dark:text-slate-300"
                         style={{ top: yOf(v), left: 0, width: gutter }}>
@@ -175,11 +197,10 @@ export default function PaceHistory({ points, unit, total, today }: {
                     </div>
                 )}
             </div>
-            <div aria-hidden="true" dir="ltr" className="mt-1 flex justify-between text-xs tabular-nums text-slate-600 dark:text-slate-300"
-                style={{ paddingLeft: left - pad, paddingRight: 0 }}>
-                <span>{shortDay(first.day, today)}</span>
-                {/* The series' own last day: "Today" while the dialog's day is still its day. */}
-                <span>{day(last.day)}</span>
+            <div aria-hidden="true" dir="ltr" className="relative mt-1 h-4 text-xs leading-4 tabular-nums text-slate-600 dark:text-slate-300">
+                <span className="absolute" style={{ left: left - pad }}>{shortDay(first.day, today)}</span>
+                {showToday && <span className="absolute -translate-x-1/2" style={{ left: todayX }}>{t("Today")}</span>}
+                <span className="absolute font-medium text-slate-800 dark:text-slate-100" style={{ right: 0 }}>{shortDay(deadline, today)}</span>
             </div>
         </figure>
     );

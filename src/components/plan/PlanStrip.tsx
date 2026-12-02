@@ -42,7 +42,7 @@ export default function PlanStrip({ verdict, week, work, series, start, studied,
     const line = weekLine(verdict, week, t, num);
     const so = workLine(verdict, work, studied ?? null, t, num, studiedSince ?? null, today);
     // Built once per series, not on every keystroke in the dialog's date fields.
-    const history = useMemo(() => paceHistory(series, work, verdict.deadline), [series, work, verdict.deadline]);
+    const history = useMemo(() => paceHistory(series, work, verdict.deadline, verdict.recent), [series, work, verdict.deadline, verdict.recent]);
     if (!facts && !line) return null;
     return (
         <div>
@@ -61,8 +61,11 @@ export default function PlanStrip({ verdict, week, work, series, start, studied,
             {/* A chart needs two days at least: one point is not a line. Drawn
                 only from the start the strip shows: just after a save moved
                 it, the series is still the old one until the new one lands. */}
-            {facts && history && work && history.points.length > 1 && (!start || series?.from === start) && (
-                <PaceHistory points={history.points} unit={verdict.unit === 'cards' ? 'cards' : 'topics'} total={work.total} today={today} />
+            {/* Not while it is too early to judge: the chart's dashed line is the
+                pace the verdict judges by, and there is none yet. */}
+            {facts && history && work && verdict.deadline && verdict.band !== 'learning' && history.points.length > 1
+                && (!start || series?.from === start) && (
+                <PaceHistory chart={history} unit={verdict.unit === 'cards' ? 'cards' : 'topics'} total={work.total} today={today} deadline={verdict.deadline} />
             )}
         </div>
     );

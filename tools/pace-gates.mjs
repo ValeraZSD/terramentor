@@ -964,31 +964,41 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
     check('…with no start mark either: Today is the start', startedToday?.startAhead === null, show(startedToday?.startAhead));
     check('a past start has no start mark ahead', sv?.startAhead === null, show(sv?.startAhead));
 
-    // The chart under the strip: the work done day by day from the start,
-    // and the even pace from nothing at the start to everything on the date.
+    // The chart under the strip, a burn-up to the date: the work done day by
+    // day from the start, and from today a dashed line at the recent pace.
     // The course above: 2 closed before its start, 2 on day 5, 1 on day 7,
-    // 1 today; 7 in all, the date 60 days on, so 70 days from start to date.
-    const ph = (series, work, deadline) => (typeof panel.paceHistory === 'function' ? panel.paceHistory(series, work, deadline) : undefined);
+    // 1 today, 6 done; the date 60 days on, so 70 days from start to date.
+    const ph = (series, work, deadline, recent) => (typeof panel.paceHistory === 'function' ? panel.paceHistory(series, work, deadline, recent) : undefined);
     const series = { from: ago(10), to: TODAY, base: 2, days: [{ day: ago(5), count: 2 }, { day: ago(3), count: 1 }, { day: TODAY, count: 1 }] };
-    const hp = ph(series, { done: 6, total: 7 }, ahead(60));
+    const hp = ph(series, { done: 6, total: 7 }, ahead(60), 7);
     const wantDone = [2, 2, 2, 2, 2, 4, 4, 5, 5, 5, 6];
     check('the chart: one point a day from the start to today, the running count',
         isDeepStrictEqual(hp?.points?.map(p => p.done), wantDone), show({ got: hp?.points?.map(p => p.done), want: wantDone }));
-    check('…dated from the start', hp?.points?.[0]?.day === ago(10) && hp.points.at(-1)?.day === TODAY, show(hp?.points && [hp.points[0]?.day, hp.points.at(-1)?.day]));
-    check('…the even pace 0 at the start and 1 of 7 today (10 of the 70 days)',
-        hp?.points?.[0]?.even === 0 && hp.points.at(-1)?.even === 1, show(hp?.points && [hp.points[0]?.even, hp.points.at(-1)?.even]));
-    check('…no chart without a series', ph(null, { done: 6, total: 7 }, ahead(60)) === null, show(ph(null, { done: 6, total: 7 }, ahead(60))));
-    check('…nor without a date after the start (no even pace to draw against)',
-        ph(series, { done: 6, total: 7 }, ago(10)) === null && ph(series, { done: 6, total: 7 }, ago(12)) === null && ph(series, { done: 6, total: 7 }, null) === null,
-        show([ph(series, { done: 6, total: 7 }, ago(10)), ph(series, { done: 6, total: 7 }, null)]));
-    // The axis top: the next round number up, close enough that the lines
-    // fill most of the chart (54 under 60, not under 100).
-    const tops = [[54, 60], [36, 40], [96, 100], [101, 120], [1501, 2000], [7, 8], [0, 1], [0.4, 1]];
-    const nc = (x) => (typeof panel.niceCeiling === 'function' ? panel.niceCeiling(x) : undefined);
-    check('the chart\'s axis top: 54→60, 36→40, 96→100, 101→120, 1501→2000, 7→8, nothing→1',
-        tops.every(([x, want]) => nc(x) === want), show(tops.map(([x, want]) => ({ x, want, got: nc(x) }))));
-    const empty = ph({ from: ago(4), to: TODAY, base: 0, days: [] }, { done: 0, total: 7 }, ahead(60));
-    check('…nothing done yet: a flat line at 0 over the 5 days', isDeepStrictEqual(empty?.points?.map(p => p.done), [0, 0, 0, 0, 0]), show(empty?.points?.map(p => p.done)));
+    check('…dated from the start, 70 days wide (the start to the date)', hp?.points?.[0]?.day === ago(10) && hp.points.at(-1)?.day === TODAY && hp.span === 70,
+        show(hp && { first: hp.points?.[0]?.day, last: hp.points?.at(-1)?.day, span: hp.span }));
+    // The dashed line is the pace the headline judges by. 40 topics, 34 left,
+    // 60 days (8.57 weeks) to go: the date needs 3.97 a week.
+    const big = { done: 6, total: 40 };
+    const fast = ph(series, big, ahead(60), 7);
+    const slow = ph(series, big, ahead(60), 3.5);
+    check('…at 7 a week (more than the 3.97 the date needs) it reaches all 40 on day 44, before the date (day 70)',
+        isDeepStrictEqual(fast?.ahead, { day: 44, value: 40 }), show(fast?.ahead));
+    check('…at 3.5 a week (less than the date needs) it ends on the date at 36 of 40, short of the whole',
+        isDeepStrictEqual(slow?.ahead, { day: 70, value: 36 }), show(slow?.ahead));
+    check('…no dashed line without a recent pace, at a pace of 0, or with nothing left',
+        ph(series, big, ahead(60), null)?.ahead === null && ph(series, big, ahead(60), 0)?.ahead === null
+        && ph(series, { done: 6, total: 6 }, ahead(60), 7)?.ahead === null, show([ph(series, big, ahead(60), null)?.ahead, ph(series, { done: 6, total: 6 }, ahead(60), 7)?.ahead]));
+    check('…a date today: the chart ends today', ph(series, big, TODAY, 7)?.span === 10, show(ph(series, big, TODAY, 7)?.span));
+    check('…no chart without a series', ph(null, big, ahead(60), 7) === null, show(ph(null, big, ahead(60), 7)));
+    check('…nor without a date, or with the date passed',
+        ph(series, big, null, 7) === null && ph(series, big, ago(1), 7) === null && ph(series, big, ago(12), 7) === null,
+        show([ph(series, big, null, 7), ph(series, big, ago(1), 7)]));
+    check('…nor with nothing done yet (a flat line at nothing says what "0 of 7" says)',
+        ph({ from: ago(4), to: TODAY, base: 0, days: [] }, { done: 0, total: 7 }, ahead(60), 2) === null,
+        show(ph({ from: ago(4), to: TODAY, base: 0, days: [] }, { done: 0, total: 7 }, ahead(60), 2)));
+    check('…work with no day starts the line: 2 done before the start, none since, still drawn',
+        isDeepStrictEqual(ph({ from: ago(4), to: TODAY, base: 2, days: [] }, { done: 2, total: 7 }, ahead(60), 1)?.points?.map(p => p.done), [2, 2, 2, 2, 2]),
+        show(ph({ from: ago(4), to: TODAY, base: 2, days: [] }, { done: 2, total: 7 }, ahead(60), 1)));
 
     // The line under the strip that says what the fill is.
     const wl = (v, work, studiedText) => (typeof panel.workLine === 'function' ? panel.workLine(v, work, studiedText, t, num) : undefined);

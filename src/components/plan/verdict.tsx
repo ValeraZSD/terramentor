@@ -254,45 +254,50 @@ export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string
     return { dateDay, range, place, endDay, rangeLabel, sentence: oneStop(sentence), startDay, startLabel, doneDay, startAhead };
 }
 
-/**
- * The chart's axis top: the smallest round number at or above the highest
- * value (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten), so the
- * lines fill most of the height: 54 tops at 60, not 100.
- */
-export function niceCeiling(x: number): number {
-    if (!(x > 1)) return 1;
-    const p = 10 ** Math.floor(Math.log10(x));
-    return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map(m => Math.round(m * p)).find(v => v >= x) ?? 10 * p;
-}
-
-/** One day of the chart under the strip: the work done by its end, and an even pace's. */
-export interface HistoryPoint { day: string; done: number; even: number }
+/** One day of the chart under the strip: the work done by its end. */
+export interface HistoryPoint { day: string; done: number }
 
 /**
- * The chart under the strip: one point a day from the start to today, the
- * running count of work done, and where an even pace from nothing at the
- * start to everything on the date would stand that day. A change of pace is
- * a change of slope. Null without a series.
+ * The chart under the strip, a burn-up from the course's start to the date:
+ * `points` one a day from the start to today, the running count of work done
+ * (a change of pace is a change of slope); `span` the days from the start to
+ * the date, the chart's width; `ahead` where the recent pace leads from
+ * today: the day (from the start) and the count its dashed line ends on,
+ * the whole course on the day it would be done, or what it reaches by the
+ * date. The same pace the headline judges by, so the two cannot disagree.
  */
-export function paceHistory(series: WorkSeries | null | undefined, work: { done: number; total: number } | null | undefined, deadline: string | null): { points: HistoryPoint[] } | null {
-    if (!series || !work || !(work.total > 0)) return null;
+export interface PaceChart { points: HistoryPoint[]; span: number; ahead: { day: number; value: number } | null }
+
+/**
+ * The chart's data, or null when there is nothing to draw: no series, no
+ * date ahead, or nothing done yet (a flat line at nothing says what "0 of
+ * 96" already says).
+ */
+export function paceHistory(series: WorkSeries | null | undefined, work: { done: number; total: number } | null | undefined, deadline: string | null, recent: number | null): PaceChart | null {
+    if (!series || !work || !(work.total > 0) || !deadline) return null;
     const from = dayNum(series.from);
     const days = dayNum(series.to) - from;
-    if (!(days >= 0)) return null;
-    // Days from the start to the date: an even pace closes total / span a day.
-    const span = deadline ? dayNum(deadline) - from : 0;
-    // No date after the start: there is no even pace to draw against.
-    if (!(span > 0)) return null;
+    const span = dayNum(deadline) - from;
+    if (!(days >= 0) || !(span >= days) || !(span > 0)) return null;
     const byDay = new Map(series.days.map(d => [d.day, d.count]));
     const points: HistoryPoint[] = [];
     let done = series.base;
     for (let i = 0; i <= days; i++) {
         const day = new Date((from + i) * DAY_MS).toISOString().slice(0, 10);
         done += byDay.get(day) ?? 0;
-        const even = Math.min(work.total, (work.total * i) / span);
-        points.push({ day, done, even });
+        points.push({ day, done });
     }
-    return { points };
+    if (done === 0) return null;
+    const left = work.total - done;
+    const perDay = recent != null && recent > 0 ? recent / 7 : 0;
+    let ahead: PaceChart['ahead'] = null;
+    if (left > 0 && perDay > 0) {
+        const finish = days + left / perDay;
+        ahead = finish <= span
+            ? { day: finish, value: work.total }
+            : { day: span, value: done + perDay * (span - days) };
+    }
+    return { points, span, ahead };
 }
 
 /**
