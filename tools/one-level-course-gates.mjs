@@ -209,6 +209,7 @@ async function boardSays(id) {
             heading, add: add?.textContent ?? null,
             dialogTitle: dialog?.querySelector('h2')?.textContent ?? null,
             dialogLabel: dialog?.querySelector('label')?.textContent ?? null,
+            dialogExample: dialog?.querySelector('input')?.getAttribute('placeholder') ?? null,
             text: host.textContent, deleteTitles,
         };
         const cancel = dialog && [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Cancel');
@@ -256,8 +257,8 @@ async function whileSaving(id, title) {
 
 /** The words a course of this shape is owed, written out here rather than read from the app. */
 const OWED = {
-    phase: { heading: 'Phases', add: 'Add phase', create: 'Create phase', name: 'Phase name', remove: 'Delete phase' },
-    topic: { heading: 'Topics', add: 'Add topic', create: 'Create topic', name: 'Topic name', remove: 'Delete topic' },
+    phase: { heading: 'Phases', add: 'Add phase', create: 'Create phase', name: 'Phase name', example: 'e.g., The basics', remove: 'Delete phase' },
+    topic: { heading: 'Topics', add: 'Add topic', create: 'Create topic', name: 'Topic name', example: 'e.g., Fractions', remove: 'Delete topic' },
 };
 
 /** Checks the board over course `id` names its top rows `word`; `cards` is what each card's delete question is titled. */
@@ -268,6 +269,7 @@ async function boardNames(id, word, cards) {
     eq(`…its Add button says ${owed.add}`, said.add, owed.add);
     eq(`…the dialog it opens says ${owed.create}`, said.dialogTitle, owed.create);
     eq(`…over a field labelled ${owed.name}`, said.dialogLabel, owed.name);
+    eq(`…whose example is a ${word}, not another word for one`, said.dialogExample, owed.example);
     eq('…and deleting a card asks to delete what it is', JSON.stringify(said.deleteTitles), JSON.stringify(cards));
     return said;
 }

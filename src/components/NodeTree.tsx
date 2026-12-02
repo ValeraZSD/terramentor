@@ -371,7 +371,7 @@ export default function NodeTree() {
                     <TextInput
                         value={newTitle}
                         onChange={e => setNewTitle(e.target.value)}
-                        placeholder={t("e.g., Chapter 1, Module A…")}
+                        placeholder={t(createWords.example)}
                         autoFocus
                         onKeyDown={e => e.key === 'Enter' && handleCreate()}
                     />
