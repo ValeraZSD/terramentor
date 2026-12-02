@@ -363,7 +363,7 @@ export default function ProjectsGrid() {
 
     return (
         <>
-            <div className="h-full overflow-auto px-4 py-6 sm:p-8 bg-slate-100 dark:bg-slate-900">
+            <div className="h-full overflow-auto px-4 py-6 sm:p-8 page-canvas [--lane:36rem]">
                 <div className="max-w-6xl mx-auto">
                     <div className="flex items-center justify-between gap-4 mb-8">
                         <div>

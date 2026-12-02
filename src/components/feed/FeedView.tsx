@@ -388,7 +388,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
 
     if ((feedLoading && feedCards.length === 0) || (scoped && !scopeMatches)) {
         return (
-            <div className="h-full flex items-center justify-center bg-slate-100 dark:bg-slate-900">
+            <div className="h-full flex items-center justify-center page-canvas">
                 <div className="text-center">
                     <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" />
                     <p className="text-slate-600 dark:text-slate-300 font-medium">{tr("Building your feed…")}</p>
@@ -401,7 +401,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // read yet, so the page says that and holds no card (see LessonPending.tsx).
     if (pending) {
         return (
-            <div className="h-full flex flex-col bg-slate-100 dark:bg-slate-900">
+            <div className="h-full flex flex-col page-canvas">
                 {studyHeader}
                 {lessonWrite?.state === 'failed'
                     ? <LessonWriteFailed write={lessonWrite} title={studyNode?.title} onRetry={retryLessonWrite} />
@@ -421,7 +421,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
 
     if (scoped && feedCards.length === 0) {
         return (
-            <div className="h-full flex flex-col bg-slate-100 dark:bg-slate-900">
+            <div className="h-full flex flex-col page-canvas">
                 {studyHeader}
                 <div className="flex-1 flex items-center justify-center">
                     <div className="text-center max-w-sm px-6">
@@ -450,7 +450,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
 
     if (!feedHeader && feedCards.length === 0) {
         return (
-            <div className="h-full flex items-center justify-center bg-slate-100 dark:bg-slate-900">
+            <div className="h-full flex items-center justify-center page-canvas">
                 <div className="text-center text-slate-400">
                     <FolderOpen className="w-12 h-12 mx-auto mb-3 opacity-50" />
                     <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("Couldn't load your feed")}</p>
@@ -473,7 +473,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             // in an empty page put the setup card and the checklist, the two
             // things that say what the app is for, on a screen nobody had
             // reached yet.
-            <div className="h-full overflow-y-auto bg-slate-100 dark:bg-slate-900">
+            <div className="h-full overflow-y-auto page-canvas">
                 <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 space-y-5">
                     {/* The library warning first: on this one screen it outranks
                         everything, because the empty library it explains is the
@@ -590,7 +590,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         <StreamCourse.Provider value={scoped ? studyProject?.name ?? null : null}>
         <div
             ref={scrollerRef}
-            className="h-full overflow-y-auto bg-slate-100 dark:bg-slate-900"
+            className="h-full overflow-y-auto page-canvas"
             // On Today a course header is pinned at the top: a control that
             // takes focus scrolls into view below it, not under it.
             style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : '3.25rem' } as CSSProperties}

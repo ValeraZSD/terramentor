@@ -77,7 +77,7 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
     // Full-page spinner only on initial load; background refreshes preserve stale data
     if (!dashboard && (dashboardLoading || (currentProjectId != null && answeredFor !== currentProjectId))) {
         return (
-            <div className="flex-1 flex items-center justify-center bg-slate-100 dark:bg-slate-900">
+            <div className="flex-1 flex items-center justify-center page-canvas">
                 <div className="text-center">
                     <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" />
                     <p className="text-slate-600 dark:text-slate-300 font-medium">{tr("Loading your study hub…")}</p>
@@ -88,7 +88,7 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
 
     if (!dashboard || !project) {
         return (
-            <div className="flex-1 flex items-center justify-center bg-slate-100 dark:bg-slate-900">
+            <div className="flex-1 flex items-center justify-center page-canvas">
                 <div className="text-center text-slate-400">
                     <BarChart3 className="w-12 h-12 mx-auto mb-3 opacity-50" />
                     <p className="text-lg font-medium">{tr("No Data Available")}</p>
@@ -288,7 +288,7 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
     );
 
     return (
-        <div className="flex-1 overflow-auto bg-slate-100 dark:bg-slate-900">
+        <div className="flex-1 overflow-auto page-canvas [--lane:36rem]">
             <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
 
                 <div className="flex items-start justify-between gap-2">

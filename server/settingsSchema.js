@@ -180,6 +180,12 @@ export const SETTINGS = {
     app_icon_style: client('ui', oneOf('full', 'simple')),
     app_icon_bg: client('ui', hex),
     app_icon_radius: client('ui', int(0, 50)),
+    // The drawing behind a screen's content (src/utils/pagePattern.ts PAGE_PATTERN_IDS).
+    page_pattern: client('ui', oneOf('none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots')),
+    page_pattern_strength: client('ui', int(10, 100)),
+    // Its size and how close its shapes sit (PATTERN_SIZES, PATTERN_SPACINGS there).
+    page_pattern_size: client('ui', oneOf('small', 'medium', 'large')),
+    page_pattern_spacing: client('ui', oneOf('close', 'normal', 'wide')),
     ui_scale: client('ui', int(80, 160)),
     ui_language: client('ui', (value) => {
         const s = asText(value).trim();
@@ -371,6 +377,7 @@ export const SETTING_SCOPES = Object.freeze({
     ],
     device: [
         'theme', 'theme_tint', 'theme_surfaces', 'accent_color', 'app_icon_style', 'app_icon_bg', 'app_icon_radius',
+        'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing',
         'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer',
         'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',
