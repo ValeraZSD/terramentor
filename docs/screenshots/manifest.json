@@ -326,8 +326,6 @@
       "file": "prove.webp",
       "state": "mastery-result",
       "screen": [
-        "({{length}} items) · bottom-left",
-        "({{length}} items) · middle-left",
         "Actions for {{title}} · bottom-centre",
         "Actions for {{title}} · top-centre",
         "Add phase · top-centre",
