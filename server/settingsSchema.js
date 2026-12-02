@@ -123,6 +123,18 @@ const json = (max, isShape) => (value) => {
 };
 /** @param {unknown} v */
 const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** @param {unknown} c */
+const isHex6 = (c) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
+/** The page pattern's colour (pagePattern.ts `PatternColour`): which one is
+ *  drawn, and the colour each choice keeps while another is picked.
+ *  @param {unknown} v */
+const isPatternColour = (v) => {
+    if (!isPlainObject(v)) return false;
+    const o = /** @type {Record<string, unknown>} */ (v);
+    return Object.keys(o).every((key) => key === 'mode' || key === 'solid' || key === 'corners')
+        && (o.mode === 'page' || o.mode === 'solid' || o.mode === 'gradient')
+        && isHex6(o.solid) && Array.isArray(o.corners) && o.corners.length === 4 && o.corners.every(isHex6);
+};
 
 /**
  * An address the app will send requests to: http or https, parseable, no
@@ -183,9 +195,13 @@ export const SETTINGS = {
     // The drawing behind a screen's content (src/utils/pagePattern.ts PAGE_PATTERN_IDS).
     page_pattern: client('ui', oneOf('none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots')),
     page_pattern_strength: client('ui', int(10, 100)),
-    // Its size and how close its shapes sit (PATTERN_SIZES, PATTERN_SPACINGS there).
-    page_pattern_size: client('ui', oneOf('small', 'medium', 'large')),
-    page_pattern_spacing: client('ui', oneOf('close', 'normal', 'wide')),
+    // Its size and how close its shapes sit, in percent of the default
+    // (MIN/MAX_PATTERN_SIZE and _SPACING there; older libraries hold the step
+    // names small/medium/large and close/normal/wide, which the client reads).
+    page_pattern_size: client('ui', int(75, 140)),
+    page_pattern_spacing: client('ui', int(90, 125)),
+    // Its colour: { mode: page|solid|gradient, solid: hex, corners: [4 hex] } (clampPatternColour).
+    page_pattern_colour: client('ui', json(256, isPatternColour)),
     ui_scale: client('ui', int(80, 160)),
     ui_language: client('ui', (value) => {
         const s = asText(value).trim();
@@ -314,6 +330,7 @@ export const SETTINGS = {
     // The zone the learner's page last sent (server/studyDay.js): which day
     // "today" is for work with no request. Kept from the request, never typed.
     time_zone: server('learning'),
+    // Cached the old daily briefing; deleted at startup (database.js), never written.
     today_briefing: server('internal'),
     app_version: server('internal'),
     // The migration code and the schema the last finished start left (database.js).
@@ -377,7 +394,7 @@ export const SETTING_SCOPES = Object.freeze({
     ],
     device: [
         'theme', 'theme_tint', 'theme_surfaces', 'accent_color', 'app_icon_style', 'app_icon_bg', 'app_icon_radius',
-        'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing',
+        'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour',
         'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer',
         'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',

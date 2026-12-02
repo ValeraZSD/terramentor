@@ -249,13 +249,13 @@ function exerciseIsProof(exercise, feedItemId) {
  * background chain got a confirming verdict from a later audit before the
  * mark (a mark consumes the card, so an earlier one stays uncounted).
  */
-export async function generatePaperExercise(nodeId, nodeTitle, { signal } = {}) {
+export async function generatePaperExercise(nodeId, nodeTitle, { signal, priorFault = null } = {}) {
     const context = buildNodeContext(nodeId);
     const source = questionSource(nodeId);
     const lang = getNodeLanguage(nodeId);
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
-            const { system, user } = AI_PROMPTS.paper_exercise(nodeTitle, context, { lang });
+            const { system, user } = AI_PROMPTS.paper_exercise(nodeTitle, context, { lang, priorFault });
             const resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', callId: 'paper.write' });
             const exercise = validatePaperExercise(parseObjectResponse(resp));
             if (!exercise) continue;
