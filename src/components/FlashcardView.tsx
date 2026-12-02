@@ -19,6 +19,8 @@ import { dayLabel } from '../utils/locale';
 import { RATING_ORDER } from './flashcards/ratingStyles';
 import { RatingButton } from './flashcards/RatingButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
+import { useServerDown } from '../hooks/useServerDown';
+import { lostWithServer, serverDown } from '../utils/serverReach';
 
 interface Props {
     flashcards: Flashcard[];
@@ -51,6 +53,10 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
     /** The rating write that failed, resent as-is if the same card gets the same rating (`retryOrNew`). */
     const unsent = useRef<UnsentRating | null>(null);
     const [saving, setSaving] = useState(false);
+    // Ratings are not kept for later while the computer is gone: a rating
+    // carries the card's next state, and sent later it could write over a
+    // review done on the computer meanwhile.
+    const down = useServerDown();
     const [editing, setEditing] = useState(false);
     const [edits, setEdits] = useState<Record<number, Flashcard>>({});
     const stored = flashcards[queue.index];
@@ -84,6 +90,8 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             queue.advance(null);
             return;
         }
+        // A rating that writes needs the computer (greyed out while it is gone).
+        if (serverDown()) return;
         writing.current = true;
         setSaving(true);
         try {
@@ -106,7 +114,9 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             undoSnapshots.current.push({ index: queue.index, snapshot });
             queue.advance(requeueAt(update));
         } catch (e: any) {
-            addToast('error', t("Failed to update card"), e?.message);
+            // The computer is gone: the line under the header says so and the
+            // ratings grey out until it answers. No toast per press.
+            if (!(await lostWithServer(e))) addToast('error', t("Failed to update card"), e?.message);
         } finally {
             writing.current = false;
             setSaving(false);
@@ -288,7 +298,9 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                                     : formatInterval(computeNextInterval(currentCard, rating, new Date(), retention).intervalDays, t)}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
-                                disabled={saving}
+                                // A rating that writes waits for the computer; a
+                                // "Knew it" that keeps the card's date writes nothing.
+                                disabled={saving || (down && !keepsItsDate(currentCard, rating))}
                                 className="flex-1"
                             />
                         ))}

@@ -32,6 +32,9 @@ import { RATING_ORDER, RATING_STYLES as DIFFICULTY_CONFIG } from './flashcards/r
 import { ContentLang } from '../utils/contentLang';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
+import { useServerDown } from '../hooks/useServerDown';
+import { lostWithServer, serverDown } from '../utils/serverReach';
+import { ConnectionLine } from './ConnectionLine';
 
 interface EnrichedFlashcard extends Flashcard {
     node_title?: string;
@@ -157,6 +160,10 @@ function SessionSurface({ className = '', label, children }: { className?: strin
                     className={`${className ? `${SURFACE} ${className}` : SURFACE} outline-none`}
                     style={accent}
                 >
+                    {/* The session covers the header and its line: it says
+                        itself that the computer cannot be reached, which is
+                        why the ratings are greyed out. */}
+                    <ConnectionLine />
                     {children}
                 </div>
             ), document.body)}
@@ -221,6 +228,11 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const keyShortcuts = useStore(s => s.keyShortcuts);
     const hasKeyboard = usePhysicalKeyboard() && keyShortcuts;
     const sessionLabel = title ?? t("Flashcard Review");
+    // A rating needs the computer: greyed out while it cannot be reached (the
+    // line at the top says why), flipping and reading still work. Not kept for
+    // later: a rating carries the card's next state, and sent later it could
+    // write over a review done on the computer meanwhile.
+    const down = useServerDown();
 
     const [cards, setCards] = useState<EnrichedFlashcard[]>([]);
     const [loading, setLoading] = useState(true);
@@ -343,7 +355,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     }, [queue.flipped, currentCard?.id]);
 
     const handleRate = useCallback(async (rating: ReviewRating) => {
-        if (!cardOnScreen || !currentCard || writing.current || reportHolds) return;
+        if (!cardOnScreen || !currentCard || writing.current || reportHolds || serverDown()) return;
         writing.current = true;
         setSaving(true);
         try {
@@ -367,7 +379,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             // still belong on the ladder.
             queue.advance(requeueAt(update));
         } catch (e: any) {
-            addToast('error', t("Failed to update card"), e.message);
+            // The computer is gone: the line at the top says so and the
+            // ratings grey out until it answers. No toast per press.
+            if (!(await lostWithServer(e))) addToast('error', t("Failed to update card"), e.message);
         } finally {
             writing.current = false;
             setSaving(false);
@@ -968,7 +982,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                     when={formatInterval(computeNextInterval(currentCard, rating, new Date(), retention).intervalDays, t)}
                                     onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                     armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
-                                    disabled={!queue.flipped || saving}
+                                    disabled={!queue.flipped || saving || down}
                                     tabIndex={queue.flipped ? 0 : -1}
                                     // The digit is a KEYCAP, not a rank — it
                                     // names the key that presses this button.
