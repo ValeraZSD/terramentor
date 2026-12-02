@@ -44,8 +44,10 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
 // ---- stub model ----------------------------------------------------------------
 const seen = [];
 let refuseModel = false;
-// The card the card writer returns, set per case.
-let cardReply = null;
+// The cards the card writer returns, set per case.
+let cardReplies = [];
+// The exercise the paper writer returns: null for one the validator refuses.
+let paperReply = null;
 const ROLES = {
     paper: 'You set ONE exercise the learner will work through BY HAND',
     cards: 'You are a flashcard creator',
@@ -72,10 +74,8 @@ const stub = createServer((req, res) => {
             return res.end(JSON.stringify({ error: { message: 'refused by the gate' } }));
         }
         let content = JSON.stringify({ verdict: 'ok', reason: 'fine' });
-        // An exercise the validator refuses: this gate reads the prompt, not
-        // what was written from it.
-        if (role === 'paper') content = '{}';
-        if (role === 'cards') content = JSON.stringify([cardReply]);
+        if (role === 'paper') content = JSON.stringify(paperReply || {});
+        if (role === 'cards') content = JSON.stringify(cardReplies);
         // The subject's answer to the card's front, whatever the card says.
         if (role === 'check') content = JSON.stringify({ answers: [{ n: 1, answer: 'ATP' }] });
         // The second look sides with whichever candidate names ATP.
@@ -111,6 +111,7 @@ setSetting.run('ai_web_search', 'off');
 setSetting.run('ui_language', 'en');
 
 const IR = await import(B + 'itemReports.js');
+const { checkItemKeys } = await import(B + 'feedQuality.js');
 const { generateForNode } = await import(B + 'feedGen.js');
 const { generateMaterial } = await import(B + 'studyMaterial.js');
 const { createApp } = await import(B + 'app.js');
@@ -161,6 +162,18 @@ ok('fixture: the exercise is reported as a paper exercise', rp.status === 201 &&
 db.prepare('DELETE FROM feed_items WHERE id = ?').run(P1);
 IR.setRewrite(rp.json.report.id, { state: 'requested', at: new Date().toISOString() });
 seen.length = 0;
+paperReply = {
+    mode: 'document',
+    brief: 'Count the ATP made at each stage of respiration for one glucose molecule, showing each stage.',
+    materials: '',
+    rubric: [
+        { id: 'r1', point: 'the glycolysis yield is shown', weight: 1 },
+        { id: 'r2', point: 'the Krebs cycle yield is shown', weight: 1 },
+        { id: 'r3', point: 'the electron transport chain yield is shown', weight: 2 },
+        { id: 'r4', point: 'the stages are added once each', weight: 1 },
+    ],
+    reference_solution: 'Glycolysis 2, Krebs cycle 2, chain about 26 to 28: about 30 in all.',
+};
 {
     const ac = new AbortController();
     try {
@@ -178,6 +191,12 @@ ok('…and the exercise they reported, so the new one does not repeat it',
     paperCalls.length > 0 && paperCalls.every(s => s.user.includes(EXERCISE.brief)));
 ok('…and comes last in the prompt, after the topic\'s context',
     paperCalls.length > 0 && paperCalls.every(s => s.user.indexOf(NOTE) > s.user.indexOf('CONTEXT:')));
+const newPaper = db.prepare("SELECT content FROM feed_items WHERE node_id = ? AND kind = 'practice'").get(paperTopic);
+ok('the new exercise takes the slot (fixture)', !!newPaper && JSON.parse(newPaper.content).brief === paperReply.brief, JSON.stringify(newPaper));
+ok('…and the report stops asking: its rewrite is done, and the slot is handed no old fault again',
+    IR.getReport(rp.json.report.id)?.rewrite?.state === 'done' && IR.learnerFaultForSlot(paperTopic, 'paper', 100) == null,
+    JSON.stringify(IR.getReport(rp.json.report.id)?.rewrite));
+paperReply = null;
 // A topic with no report standing is written as before: no fault in its prompt.
 const plainTopic = addNode('Photosynthesis', 1);
 addPlan(plainTopic, ['Light reactions']);
@@ -200,24 +219,44 @@ const cardTopic = addNode('The mitochondrion', 2);
 const FRONT = 'What does the mitochondrion make for the cell?';
 const cardsOf = () => db.prepare('SELECT front, back FROM flashcards WHERE node_id = ?').all(cardTopic);
 // A long, wrong back: past the 4 words a free answer is compared with.
-cardReply = { front: FRONT, back: 'Glucose, which the rest of the cell burns for energy' };
+const WRONG = { front: FRONT, back: 'Glucose, which the rest of the cell burns for energy' };
+cardReplies = [WRONG];
 seen.length = 0;
 let wrongOut = null, wrongErr = null;
 try { wrongOut = await generateMaterial(cardTopic, 'flashcards', { cardCount: 1, priorFault: 'A learner reported that the previous flashcard is wrong.' }); } catch (e) { wrongErr = e; }
 const checks = seen.filter(s => s.role === 'check');
 ok('the card writer was asked for one card (fixture)', seen.some(s => s.role === 'cards'), JSON.stringify(seen.map(s => s.role)));
 ok('its back is checked: the checker is asked the card\'s front', checks.length > 0 && checks.every(s => s.user.includes(FRONT)), JSON.stringify(seen.map(s => s.role)));
-ok('…cold: no pass shows a pool holding the card\'s own back', checks.length > 0 && checks.every(s => !s.user.includes('POOL') && !s.user.includes(cardReply.back)),
+ok('…cold: no pass shows a pool holding the card\'s own back', checks.length > 0 && checks.every(s => !s.user.includes('POOL') && !s.user.includes(WRONG.back)),
     checks.map(s => s.user.slice(-200)).join(' | '));
+ok('…once: a second cold pass would ask the same thing again', checks.length === 1, `${checks.length} check calls`);
 ok('…and the cold answer that disagrees with the long back goes to a second look', seen.some(s => s.role === 'arbiter'), JSON.stringify(seen.map(s => s.role)));
-ok('the wrong back is not saved', !cardsOf().some(c => c.back === cardReply.back), JSON.stringify([cardsOf(), wrongOut, wrongErr?.message]));
+ok('the wrong back is not saved', !cardsOf().some(c => c.back === WRONG.back), JSON.stringify([cardsOf(), wrongOut, wrongErr?.message]));
 // A right long back passes the same check and is saved.
-cardReply = { front: FRONT, back: 'ATP, the molecule the cell spends for energy' };
+const RIGHT = { front: FRONT, back: 'ATP, the molecule the cell spends for energy' };
+cardReplies = [RIGHT];
 seen.length = 0;
 let rightOut = null, rightErr = null;
 try { rightOut = await generateMaterial(cardTopic, 'flashcards', { cardCount: 1 }); } catch (e) { rightErr = e; }
-ok('a right back is checked too, and saved', seen.some(s => s.role === 'check') && cardsOf().some(c => c.back === cardReply.back),
+ok('a right back is checked too, and saved', seen.some(s => s.role === 'check') && cardsOf().some(c => c.back === RIGHT.back),
     JSON.stringify([seen.map(s => s.role), cardsOf(), rightOut, rightErr?.message]));
+// A batch keeps its two passes, the first over the pool of backs.
+const batchTopic = addNode('The cell membrane', 4);
+cardReplies = [
+    { front: 'What surrounds every cell?', back: 'The cell membrane' },
+    { front: 'What is the membrane mostly made of?', back: 'Phospholipids' },
+];
+seen.length = 0;
+try { await generateMaterial(batchTopic, 'flashcards', { cardCount: 2 }); } catch { /* what is saved is not this assertion */ }
+const batchChecks = seen.filter(s => s.role === 'check');
+ok('a batch of cards is checked as before: two passes, the first over the pool',
+    batchChecks.length === 2 && batchChecks[0].user.includes('POOL') && !batchChecks[1].user.includes('POOL'), `${batchChecks.length} check calls`);
+// A word list's batch of one keeps both passes too: it is not a card alone.
+seen.length = 0;
+const wl = await checkItemKeys('Dutch words', { title: 'Translations', items: [{ prompt: 'de bank', answer: 'the bank', distractors: [] }] }, { exact: true });
+const wlChecks = seen.filter(s => s.role === 'check');
+ok('a word list of one item keeps both passes, the first over the pool',
+    wlChecks.length === 2 && wlChecks[0].user.includes('POOL') && !!wl, `${wlChecks.length} check calls`);
 
 // ---- 3. a lesson part written again ------------------------------------------------
 section('3. a lesson part written again takes its unanswered question with it');
@@ -244,6 +283,39 @@ ok('both rewrites are asked for', rw1.status === 200 && rw2.status === 200 && rw
 ok('the unanswered question written from the old part is gone, to be written again from the new one', !feedRow(Q1), JSON.stringify(feedRow(Q1)));
 ok('a question the learner already answered stays: it is their record', feedRow(Q2)?.status === 'consumed', JSON.stringify(feedRow(Q2)));
 ok('the unanswered question of a part nobody reported is left alone', feedRow(Q3)?.status === 'ready', JSON.stringify(feedRow(Q3)));
+
+setSetting.run('ai_enabled', 'true');
+// Written since: the new part and its new question hold the slots. Pressed
+// again, the rewrite finds a newer part there and leaves its question alone.
+// (Whatever the first press left in those slots is cleared first: on a tree
+// where the old question stayed, that is already a failure above.)
+db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind IN ('lesson', 'question') AND seq IN (1, 2)").run(lessonTopic);
+addFeed(lessonTopic, 'lesson', 1, 'The chain pumps protons out of the matrix.');
+const Q1b = addFeed(lessonTopic, 'question', 2, mc('Where does the chain pump protons?', 'Out of the matrix'));
+const again = await call('POST', `/api/item-reports/${rl1.json?.report?.id}/rewrite`);
+ok('a second press after the new part was written leaves the new part\'s question', again.status === 200 && feedRow(Q1b)?.status === 'ready',
+    JSON.stringify([again.status, feedRow(Q1b)]));
+// A first press that stopped after asking (the part out of its slot, its
+// question still there): pressed again, the question goes.
+const rl3 = await report(`fi:${db.prepare("SELECT id FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 5").get(lessonTopic).id}`, 'wrong', null);
+db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 5").run(lessonTopic);
+IR.setRewrite(rl3.json.report.id, { state: 'requested', at: new Date().toISOString() });
+const retry = await call('POST', `/api/item-reports/${rl3.json.report.id}/rewrite`);
+ok('a press after a first one that stopped short still takes the old question out', retry.status === 200 && !feedRow(Q3), JSON.stringify([retry.status, feedRow(Q3)]));
+// The outline was replaced after the report: the slot holds another part,
+// and the question there is that part's.
+const outlineTopic = addNode('Fermentation', 5);
+addPlan(outlineTopic, ['Without oxygen']);
+const M1 = addFeed(outlineTopic, 'lesson', 1, 'Without oxygen, yeast makes ethanol.');
+addFeed(outlineTopic, 'question', 2, mc('What does yeast make without oxygen?', 'Ethanol'));
+const rm1 = await report(`fi:${M1}`, 'wrong', null);
+db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind IN ('plan', 'lesson', 'question')").run(outlineTopic);
+addPlan(outlineTopic, ['Lactic acid']);
+addFeed(outlineTopic, 'lesson', 1, 'Muscles short of oxygen make lactic acid.');
+const N2 = addFeed(outlineTopic, 'question', 2, mc('What do muscles short of oxygen make?', 'Lactic acid'));
+const rwm = await call('POST', `/api/item-reports/${rm1.json?.report?.id}/rewrite`);
+ok('after the outline was replaced, the new part\'s question is left alone', rwm.status === 200 && feedRow(N2)?.status === 'ready', JSON.stringify([rwm.status, feedRow(N2)]));
+setSetting.run('ai_enabled', 'false');
 for (let i = 0, n = -1; i < 50 && n !== seen.length; i++) { n = seen.length; await wait(120); }
 
 console.log(`\n${pass} passed, ${fail} failed`);
