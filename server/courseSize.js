@@ -23,9 +23,9 @@ export const COURSE_SIZES = Object.freeze({
     full: Object.freeze({ phases: [5, 10], sections: [3, 6], topics: [3, 6] }),
     // Asked for only by a learner who picked Medium in the New course form; the
     // plan never chooses it. It fills the gap between a short course (one level
-    // of 3 to 8 topics) and the smallest course the plan sizes itself (12 or
-    // more topics, usually 40 or so).
-    medium: Object.freeze({ phases: [2, 3], sections: [2, 3], topics: [3, 4] }),
+    // of 3 to 8 topics) and the smallest course Long can be (a standard course,
+    // 27 topics or more), and stays under that, so the form's three sizes climb.
+    medium: Object.freeze({ phases: [2, 3], sections: [2, 2], topics: [3, 4] }),
 });
 
 /**

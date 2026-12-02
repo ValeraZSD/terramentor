@@ -235,10 +235,13 @@ if (size && typeof size.readSizeChoice === 'function' && typeof size.sizeFromCho
         size.sizeFromChoice('full', 'short') === 'standard' && size.sizeFromChoice('full', 'standard') === 'standard'
         && size.sizeFromChoice('full', 'full') === 'full');
     ok('7. Auto keeps the plan\'s size', ['short', 'standard', 'full'].every(p => size.sizeFromChoice('auto', p) === p));
-    // Medium sits between a short course and the smallest course the plan sizes.
+    // The form states each size in topics: Short, Medium and Long must climb
+    // without overlap, or Long reads as smaller than Medium can be. Long's
+    // fewest is a standard course's (sizeFromChoice('full', …) is standard or full).
     const [mMin, mMax] = size.topicRange('medium');
-    ok('7. Medium is bigger than a short course and overlaps the plan\'s smallest',
-        mMin > size.SHORT_TOPICS[1] && mMax >= size.topicRange('short')[0], `${mMin}-${mMax}`);
+    const [lMin] = size.topicRange('standard');
+    ok('7. Medium sits between Short and Long, overlapping neither',
+        mMin > size.SHORT_TOPICS[1] && mMax < lMin, `short ..${size.SHORT_TOPICS[1]}, medium ${mMin}-${mMax}, long ${lMin}..`);
     const rule = (c) => ai.courseSizeRule(c);
     ok('7. the phase plan is told the Medium range and to answer "medium"',
         rule('medium').keys === 'medium' && rule('medium').rule.includes('2 to 3 phases'));
