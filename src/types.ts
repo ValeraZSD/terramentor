@@ -629,7 +629,7 @@ export interface ChatConversationHit extends ChatConversation {
 // still draws a chip, it just draws it as the generic "AI task".
 export type AITaskKind =
     | 'today_chat' | 'quiz' | 'mastery_check'
-    | 'flashcards' | 'insights' | 'briefing' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
+    | 'flashcards' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
     | 'bulk' | 'recover' | 'placement' | 'atlas'
     | 'media_describe' | 'srs_optimize' | 'search_words' | 'short_course';
 
@@ -643,7 +643,7 @@ export type AITaskStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 export interface AITaskOrigin {
     surface: 'assistant' | 'feed' | 'topic' | 'project' | 'projects' | 'settings' | 'atlas' | 'app';
     detail?: string;
-    job?: 'feed' | 'index_document' | 'index_topics' | 'name_regions' | 'describe_media' | 'recover_pdf' | 'briefing' | 'search_words';
+    job?: 'feed' | 'index_document' | 'index_topics' | 'name_regions' | 'describe_media' | 'recover_pdf' | 'search_words';
     projectId?: number;
     nodeId?: number;
     messageId?: number;
@@ -2155,24 +2155,6 @@ export interface AIStatus {
     available: boolean;
     models?: { name: string }[];
     error?: string;
-}
-
-export interface InsightAction {
-  type: 'open_node' | 'generate_flashcards' | 'generate_quiz' | 'recalibrate';
-  nodeId?: number;
-  label: string;
-  variant: 'primary' | 'secondary' | 'outline';
-}
-
-export interface LearningInsights {
-    stats: {
-        completed: number;
-        inProgress: number;
-        total: number;
-        quizAttempts: number;
-        flashcards: number;
-    };
-    insights: string | { message: string; actions: InsightAction[] };
 }
 
 export interface ConfirmDialogState {
