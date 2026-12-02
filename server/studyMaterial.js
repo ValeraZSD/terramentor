@@ -14,11 +14,13 @@
  */
 import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
-import { buildNodeContext, questionSource, AI_PROMPTS, aiProvenance, generateResponse } from './ai.js';
-import { parseJsonWithRepair, escapeLatexBackslashes } from './agentic.js';
+import { buildNodeContext, questionSource, AI_PROMPTS, aiProvenance, generateResponse, TAUGHT_TEXT_CHARS } from './ai.js';
+import { parseJsonWithRepair, escapeLatexBackslashes, normalizeChoice } from './agentic.js';
 import { normalizeQuestionFormat } from './answerFormats.js';
 import { questionDefects, verifyQuestion, checkItemKeys } from './feedQuality.js';
 import { getGhostQuestions } from './dailyPlan.js';
+import { taughtLesson } from './lessonSources.js';
+import { MIN_GATE_QUESTIONS } from './mastery.js';
 import {
     isUnverified, isPending, markUnverified, markPending, markConfirmed, settleFormFlag, REVERIFY_BASE_WAIT_MS,
 } from './questionTrust.js';
@@ -55,11 +57,111 @@ export function bankTitle(nodeId) {
 }
 
 /**
+ * What a topic's mastery check is written from beside its outline: the
+ * lessons the learner was taught (`taughtLesson`), once every part its plan
+ * names is written. Asked in order after those parts, a check written from the
+ * outline alone could ask something in the topic's scope that no part taught.
+ *
+ * '' (the check stays scope-based, as before) for a topic with no lesson, for
+ * one whose last part is not written yet (a check taken early proves the
+ * topic, like a head start), and for a REVIEW: a head start's check proves a
+ * topic the learner already knows, which is wider than the recap they get.
+ */
+export function checkLessons(nodeId) {
+    const plan = db.prepare(`SELECT content, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
+    if (!plan || safeParse(plan.meta)?.headStart) return '';
+    const parts = safeParse(plan.content)?.parts;
+    if (!Array.isArray(parts) || !parts.length) return '';
+    const have = new Set(db.prepare(`SELECT seq FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).all(nodeId).map(r => r.seq));
+    if (!parts.every((_, i) => have.has(i * 2 + 1))) return '';
+    return taughtLesson(nodeId, TAUGHT_TEXT_CHARS);
+}
+
+/**
+ * The lessons a bank's answer check reads: the topic's lessons as they are now
+ * when the bank was written from them (`quizzes.origin = 'lesson'`), else ''.
+ * A part reported since is not read, like the feed's re-check.
+ */
+export function bankLessons(quizId) {
+    const row = db.prepare('SELECT node_id, origin FROM live_quizzes quizzes WHERE id = ?').get(quizId);
+    return row?.origin === 'lesson' ? taughtLesson(row.node_id, TAUGHT_TEXT_CHARS) : '';
+}
+
+/**
+ * The app's banks of a topic that were written before it had lessons to write
+ * from (`origin` NULL, `generated_by` set) and that no learner has answered:
+ * no question of theirs in `question_log`, no `quiz_attempts` row. Once the
+ * topic is taught, a bank written from its lessons replaces them
+ * (`generateMaterial`). A bank with an answer stays, and so does a person's
+ * bank (no `generated_by`).
+ */
+export function unansweredOutlineBanks(nodeId) {
+    return db.prepare(`
+        SELECT q.id FROM live_quizzes q
+        WHERE q.node_id = ? AND q.generated_by IS NOT NULL AND q.origin IS NULL
+          AND NOT EXISTS (SELECT 1 FROM question_log l WHERE l.quiz_id = q.id)
+          AND NOT EXISTS (SELECT 1 FROM quiz_attempts a WHERE a.quiz_id = q.id)
+        ORDER BY q.id
+    `).pluck().all(nodeId);
+}
+
+const lessonBanks = (nodeId) => db.prepare("SELECT questions FROM live_quizzes quizzes WHERE node_id = ? AND origin = 'lesson'").all(nodeId);
+
+/**
+ * Is a taught topic owed a check written from its lessons? Yes when
+ * `checkLessons` has them and the topic holds a bank that
+ * `unansweredOutlineBanks` names. The feed asks for it once per topic (plan
+ * meta `lessonCheck`, feedGen.js `pendingMaterial`); a bank from that try that
+ * is still too small (its questions waiting on a verifier, or too few kept)
+ * takes over later or not at all (`retireOutlineBanks`), and is never written
+ * again.
+ */
+export function checkWantsLessons(nodeId) {
+    return unansweredOutlineBanks(nodeId).length > 0 && !!checkLessons(nodeId);
+}
+
+/**
+ * Withdraw a taught topic's `unansweredOutlineBanks` once its banks from the
+ * lessons can hold a check by themselves: at least MIN_GATE_QUESTIONS
+ * questions a verifier confirmed. Run when such a bank is written and when one
+ * of its questions is confirmed later (feedGen.js `reverifyOne`), so a bank
+ * written while the verifier was away still takes over. Withdrawn the app's
+ * way (soft delete, BY_APP, never offered for Restore), with the feed plan's
+ * placement of their questions by part (`bankParts`), so the stream places the
+ * bank it asks now. A bank answered meanwhile is no longer named and stays.
+ * No model call. Returns how many banks went.
+ */
+export function retireOutlineBanks(nodeId) {
+    const proven = lessonBanks(nodeId).reduce((n, r) => {
+        const qs = safeParse(r.questions);
+        return n + (Array.isArray(qs) ? qs.filter(q => q && !q.isGhost && !isUnverified(q)).length : 0);
+    }, 0);
+    if (proven < MIN_GATE_QUESTIONS || !checkLessons(nodeId)) return 0;
+    const old = unansweredOutlineBanks(nodeId);
+    if (!old.length) return 0;
+    let retired = 0;
+    db.transaction(() => {
+        for (const id of old) if (softDelete('quizzes', id, { by: BY_APP })) retired++;
+        const plan = db.prepare("SELECT id, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1").get(nodeId);
+        const meta = safeParse(plan?.meta);
+        if (meta && 'bankParts' in meta) {
+            delete meta.bankParts;
+            db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?').run(JSON.stringify(meta), plan.id);
+        }
+    })();
+    console.log(`[StudyMaterial] The check from the lessons replaced ${retired} unanswered older bank(s)`);
+    return retired;
+}
+
+/**
  * Build the prompt for a node's quiz, folding in the node's weak past
- * performance so the model can target known gaps.
+ * performance so the model can target known gaps. `taught` is the lesson text
+ * the prompt carries (`checkLessons`), '' when it is scope-based: the caller
+ * hands it to `finalizeQuiz` as `fromLessons`, so the bank says which it is.
  */
 export function buildQuizPrompt(nodeId, questionCount, questionType) {
     const context = buildNodeContext(nodeId);
+    const taught = checkLessons(nodeId);
     let pastPerformance = [];
     try {
         const weakQuizzes = db.prepare(`
@@ -68,7 +170,7 @@ export function buildQuizPrompt(nodeId, questionCount, questionType) {
         `).all(nodeId);
         pastPerformance = weakQuizzes.map(w => w.title);
     } catch { /* no history is the normal case for a new topic */ }
-    return AI_PROMPTS.quiz_generator(context, questionCount, questionType, pastPerformance);
+    return { ...AI_PROMPTS.quiz_generator(context, questionCount, questionType, pastPerformance, taught), taught };
 }
 
 /**
@@ -108,7 +210,7 @@ export function buildLessonCardPrompt(nodeId, keep, lesson) {
  * Parse the model's raw output into normalized questions, optionally interleave
  * ghost (review) questions, persist the quiz, and return { id, questions }.
  */
-export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14, questionType = null } = {}) {
+export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14, questionType = null, fromLessons = false } = {}) {
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
     if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
 
@@ -203,8 +305,8 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
     // an abort it is how soon the chain takes them over. A ghost is a copy of a
     // question checked in its own bank (a stamped one was skipped above).
     const stored = questions.map(q => (q.isGhost ? q : markPending(q, { delayMs: REVERIFY_BASE_WAIT_MS })));
-    const result = db.prepare('INSERT INTO quizzes (node_id, title, questions, generated_by) VALUES (?, ?, ?, ?)')
-        .run(nodeId, bankTitle(nodeId), JSON.stringify(stored), aiProvenance({ job: 'questions' }));
+    const result = db.prepare('INSERT INTO quizzes (node_id, title, questions, generated_by, origin) VALUES (?, ?, ?, ?, ?)')
+        .run(nodeId, bankTitle(nodeId), JSON.stringify(stored), aiProvenance({ job: 'questions' }), fromLessons ? 'lesson' : null);
 
     // Read back: the database gave each question its uuid on the way in
     // (database.js), and that is how `vetQuiz` finds it again after anything
@@ -248,8 +350,10 @@ export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
     const source = Array.isArray(storedQs) ? storedQs : quiz.questions;
     const own = source.filter(q => q && typeof q === 'object' && !q.isGhost);
     // The material the writer had (buildQuizPrompt), so a question about the
-    // topic's own text is answered from that text.
+    // topic's own text is answered from that text; and for a bank written from
+    // the lessons, those lessons, so a question they never taught is vetoed.
     const material = questionSource(nodeId);
+    const taught = bankLessons(quiz.id);
 
     const verdicts = new Array(own.length);
     let finished = 0;
@@ -259,10 +363,10 @@ export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
             const i = cursor++;
             // Asked about the question, never about its stamp.
             const { unverified: _stamp, ...question } = own[i];
-            let verdict = await verifyQuestion(title, question, { signal, source: material });
+            let verdict = await verifyQuestion(title, question, { signal, source: material, taught });
             // No verdict is not a pass: ask once more before keeping the
             // question on the strength of nothing.
-            if (verdict?.available === false) verdict = await verifyQuestion(title, question, { signal, source: material });
+            if (verdict?.available === false) verdict = await verifyQuestion(title, question, { signal, source: material, taught });
             verdicts[i] = verdict;
             onProgress?.(++finished, own.length);
         }
@@ -493,17 +597,20 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesso
  *
  * @param {number} nodeId
  * @param {'mastery_check'|'flashcards'} kind
- * @returns {Promise<{kind: string, count: number}>} what was written
+ * @returns {Promise<{kind: string, count: number, replaced?: number}>} what was
+ *   written, and for a check from the lessons how many older banks it replaced
+ *   (`retireOutlineBanks`)
  */
 export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null, capped = false } = {}) {
     const withFault = (user) => priorFault
         ? `${user}\n\nA PREVIOUS VERSION WAS REPORTED BY THE LEARNER. Write a DIFFERENT one — not a reworded version of the same one — and do not repeat this fault:\n${priorFault}`
         : user;
     if (kind === 'mastery_check') {
-        const { system, user } = buildQuizPrompt(nodeId, questionCount, 'both');
+        const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, 'both');
         const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions' });
-        const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays }), { signal });
-        return { kind, count: vetted.questions.filter(q => !q.isGhost).length };
+        const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays, fromLessons: !!taught }), { signal });
+        const count = vetted.questions.filter(q => !q.isGhost).length;
+        return { kind, count, replaced: taught ? retireOutlineBanks(nodeId) : 0 };
     }
     if (kind === 'flashcards') {
         // A topic whose lesson is written gets cards FROM it: what the learner

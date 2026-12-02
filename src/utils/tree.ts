@@ -51,8 +51,13 @@ export function isOneLevelCourse(
 ): boolean {
     const tops = tree.filter(n => !n.is_note);
     if (tops.length === 0) return false;
-    if (project?.made_from == null && (project?.ai_generating || project?.creation_finished === 0)) return false;
+    if (isWrittenInPhases(project)) return false;
     return tops.every(isLeafNode);
+}
+
+/** A full course the model is writing, or whose run stopped before its sections: its top rows are phases. */
+export function isWrittenInPhases(project: Parameters<typeof isOneLevelCourse>[1]): boolean {
+    return project?.made_from == null && !!(project?.ai_generating || project?.creation_finished === 0);
 }
 
 /**

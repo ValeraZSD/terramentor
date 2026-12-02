@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { TextInput } from './ui/Field';
 import { inlineDelta } from '../utils/direction';
+import { topLevelWords, type TopLevelWords } from '../utils/outlineWords';
 
 export default function NodeTree() {
     const { t } = useTranslation();
@@ -63,9 +64,18 @@ export default function NodeTree() {
         }, 3000);
         return () => clearInterval(interval);
     }, [loadProjects]);
-    const [showCreate, setShowCreate] = useState(false);
     const [newTitle, setNewTitle] = useState('');
     const expanded = useStore(s => s.expanded);
+    // Phases, or topics in a course with no phases: the sidebar and the
+    // dashboard decide it by the same rule.
+    const project = projects.find(p => p.id === currentProjectId);
+    const words = useMemo(() => topLevelWords(tree, project), [tree, project]);
+    // The add dialog is open while it holds the words it opened with (null:
+    // closed). Opening it is the only way to set them, so it never shows words
+    // from an older render, and the row it saves can change the course's shape
+    // while it is still on screen without renaming it.
+    const [createWords, setCreateWords] = useState<TopLevelWords | null>(null);
+    const dialogWords = createWords ?? words;
 
     // ONE drag context for the whole board, so a row can be carried from one
     // category card into another (a context per card would keep a row inside
@@ -125,7 +135,7 @@ export default function NodeTree() {
     const handleCreate = async () => {
         if (!newTitle.trim()) return;
         await createNode({ title: newTitle, parent_id: null });
-        setShowCreate(false);
+        setCreateWords(null);
         setNewTitle('');
     };
 
@@ -238,10 +248,10 @@ export default function NodeTree() {
     return (
         <div className="flex-1 flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 shrink-0">
-                {/* Left section - Categories title */}
+                {/* Left section - the heading: Phases, or Topics */}
                 <div className="flex items-center gap-3 min-w-0">
                     <div>
-                        <h2 className="font-semibold text-slate-800 dark:text-white">{t("Categories")}</h2>
+                        <h2 className="font-semibold text-slate-800 dark:text-white">{t(words.heading)}</h2>
                         <p className="text-xs text-slate-500 dark:text-slate-400">{t("Drag to reorder")}</p>
                     </div>
                 </div>
@@ -270,17 +280,17 @@ export default function NodeTree() {
                     </div>
                 )}
 
-                {/* Right section - Add Category button. `whitespace-nowrap`: beside a
+                {/* Right section - the Add button. `whitespace-nowrap`: beside a
                     narrow pane (detail panel open) its label would wrap onto the
                     heading; the row wraps instead. */}
                 <Button
                     size="sm"
                     variant="primary"
-                    onClick={() => setShowCreate(true)}
+                    onClick={() => setCreateWords(words)}
                     icon={<Plus className="w-4 h-4" aria-hidden="true" />}
                     className="shrink-0 whitespace-nowrap"
                 >
-                    {t("Add Category")}
+                    {t(words.add)}
                 </Button>
             </div>
 
@@ -307,6 +317,7 @@ export default function NodeTree() {
                                 <CategoryCard
                                     key={node.id}
                                     node={node}
+                                    words={words}
                                     rows={lists.get(node.id) ?? []}
                                     rowDrag={rowDragFor(node.id)}
                                     rowTarget={drag?.kind === 'row' && over?.kind === 'card' && over.id === node.id}
@@ -343,14 +354,14 @@ export default function NodeTree() {
 
                 {tree.length === 0 && (
                     <div className="text-center py-16">
-                        <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No categories yet")}</p>
-                        <p className="text-slate-500 dark:text-slate-400 mt-1">{t("Add your first category to get started")}</p>
+                        <p className="text-slate-500 dark:text-slate-400 text-lg">{t(words.empty)}</p>
+                        <p className="text-slate-500 dark:text-slate-400 mt-1">{t(words.emptyHint)}</p>
                     </div>
                 )}
             </div>
 
-            <Modal isOpen={showCreate} onClose={() => setShowCreate(false)} title={t("Create Category")} footer={<>
-                <Button variant="quiet" onClick={() => setShowCreate(false)}>
+            <Modal isOpen={createWords !== null} onClose={() => setCreateWords(null)} title={t(dialogWords.create)} footer={<>
+                <Button variant="quiet" onClick={() => setCreateWords(null)}>
                     {t("Cancel")}
                 </Button>
                 <Button variant="primary" onClick={handleCreate} disabled={!newTitle.trim()}>
@@ -358,11 +369,11 @@ export default function NodeTree() {
                 </Button>
             </>}>
                 <div>
-                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">{t("Category Name")}</label>
+                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">{t(dialogWords.name)}</label>
                     <TextInput
                         value={newTitle}
                         onChange={e => setNewTitle(e.target.value)}
-                        placeholder={t("e.g., Chapter 1, Module A…")}
+                        placeholder={t(dialogWords.example)}
                         autoFocus
                         onKeyDown={e => e.key === 'Enter' && handleCreate()}
                     />
