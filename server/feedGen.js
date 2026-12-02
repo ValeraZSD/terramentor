@@ -18,6 +18,7 @@ import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText, SPEC_FENCES } from './lessonSources.js';
+import { contextFor, coursePiece, nodeRecipe, passagesPiece } from './promptContext.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot } from './itemReports.js';
@@ -1173,7 +1174,7 @@ async function generateOne(f, missing, signal) {
         });
         let parts = null;
         for (let attempt = 0; attempt < 2 && !parts; attempt++) {
-            const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, job: 'courses' });
+            const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, job: 'courses', callId: 'feed.outline' });
             const parsed = parseObjectResponse(resp);
             const candidate = Array.isArray(parsed?.parts)
                 ? parsed.parts.map(normalizePart).filter(Boolean).slice(0, shape.cap)
@@ -1226,7 +1227,7 @@ async function generateOne(f, missing, signal) {
             for (let attempt = 0; attempt < 2 && !assigned; attempt++) {
                 let resp;
                 try {
-                    resp = await generateResponse(user, system, [], { temperature: 0.2, signal, operation: 'authoring' });
+                    resp = await generateResponse(user, system, [], { temperature: 0.2, signal, operation: 'authoring', callId: 'feed.bank_map' });
                 } catch (err) {
                     // A final refusal is no verdict on the map: it ends the burst, unrecorded.
                     if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
@@ -1381,7 +1382,9 @@ async function generateOne(f, missing, signal) {
         const grounding = await lessonSourcesFor(f.nodeId, {
             topicTitle: f.title, partTitle: partInfo.title, partFocus: partInfo.focus,
         });
-        const lessonContext = buildNodeContext(f.nodeId, { completedTopics: true }) + courseContextForNode(f.nodeId) + grounding.text;
+        const lessonContext = contextFor(f.nodeId, [...nodeRecipe({ completedTopics: true }), 'course', 'passages'], {
+            given: { course: coursePiece(courseContextForNode(f.nodeId)), passages: passagesPiece(grounding) },
+        }).text;
         const priorParts = collectPriorParts(f.nodeId, missing.parts, missing.i);
         // A plan sized as a review is written as one, part by part. Read off
         // the PLAN, not the live head start: the parts must agree with the
@@ -1425,7 +1428,7 @@ async function generateOne(f, missing, signal) {
             );
             const answered = {};
             const candidate = stripSelfCertifyingCloser(
-                clampLesson(await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered })),
+                clampLesson(await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson' })),
                 lang,
             );
             writer = answered;
@@ -1582,7 +1585,7 @@ async function generateOne(f, missing, signal) {
             language: type === 'code' ? qLanguage : null,
             priorFault: fault,
         });
-        const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions' });
+        const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', callId: 'feed.question' });
         const candidate = normalizeModelQuestion(parseQuestionReply(resp));
         if (!candidate) {
             fault = 'the previous attempt did not produce a valid JSON object in the required shape';
