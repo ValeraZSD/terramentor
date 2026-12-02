@@ -114,7 +114,7 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
                 ? t("{{count}} words from this lesson are now cards", { count: kept })
                 : t("{{count}} terms from this lesson are now cards", { count: kept })}
         >
-            <p className="mb-2">{t("They come back on Today for review. Remove any you don't want to practise.", { count: kept })}</p>
+            <p className="mb-2">{t("They join your daily review. Remove any you don't want to practise.", { count: kept })}</p>
             <ul className="divide-y divide-slate-200 dark:divide-slate-700">
                 {cards.map(c => {
                     const gone = removed.has(c.id);
@@ -125,7 +125,7 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
                                 <p>{secondLine(c, words)}</p>
                             </div>
                             {gone ? (
-                                <Button ref={keep(c.id)} size="sm" variant="quiet" className="shrink-0" busy={busy.has(c.id)}
+                                <Button ref={keep(c.id)} size="sm" className="shrink-0" busy={busy.has(c.id)}
                                     icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => undo(c.id)}
                                     aria-label={t("Undo removing “{{term}}”", { term: c.term || c.front })}>
                                     {t("Undo")}
