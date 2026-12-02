@@ -42,11 +42,12 @@ import { claimStaged, discardStaged, loadStaged, stagedLanguage, stagedSummary, 
 import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
 import { KeyedError, k } from './clientError.js';
+import { SHORT_TOPICS } from './courseSize.js';
 
 /** The bounds of a short course. Under `minWords` a source is too little for
  *  a course; over `maxWords` it is a book, which wants a full course or a few of
  *  its chapters. */
-export const SHORT = { minWords: 250, maxWords: 40000, minTopics: 3, maxTopics: 8 };
+export const SHORT = { minWords: 250, maxWords: 40000, minTopics: SHORT_TOPICS[0], maxTopics: SHORT_TOPICS[1] };
 
 /**
  * How many topics a source of `words` words makes: one sitting per topic, and
