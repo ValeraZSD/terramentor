@@ -423,7 +423,8 @@ export function applyOutline({ projectId, ops, stamp, source = null }) {
             if ((n.parent_id ?? null) !== (n.parent ?? null)) markLearnerEdit('node', n.uuid, ['parent']);
         }
         after.shape = shapeOf(pid);
-        after.steps = doable.map(({ temp, ...s }) => s);
+        // Every step, the refused ones too: the record says what was left out.
+        after.steps = sim.steps.map(({ temp, ...s }) => s);
         editId = Number(prep(`INSERT INTO assistant_edits (kind, target_id, source, before, after, applied_at) VALUES ('outline', ?, ?, ?, ?, ?)`)
             .run(pid, typeof source === 'string' ? source.slice(0, 80) : null, JSON.stringify(before), JSON.stringify(after), nowIso()).lastInsertRowid);
     })();
@@ -451,7 +452,7 @@ export function undoOutline(rec) {
         const keep = (id, title) => { if (title) kept.set(id, title); };
         const isLive = prep('SELECT 1 FROM live_nodes nodes WHERE id = ?');
         // A row's title even when it is deleted, or emptied from Recently deleted (the step's).
-        const stepTitle = new Map((after.steps ?? []).filter(s => s.node != null).map(s => [s.node, s.title]));
+        const stepTitle = new Map((after.steps ?? []).filter(s => s.ok && s.node != null).map(s => [s.node, s.title]));
         const titleOf = (id) => prep('SELECT title FROM nodes /* with deleted */ WHERE id = ?').pluck().get(id) ?? stepTitle.get(id);
         // Deleted rows first, newest first: a section deleted after a topic in
         // it comes back before the topic, which needs it live.

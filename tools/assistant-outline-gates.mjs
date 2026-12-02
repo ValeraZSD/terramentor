@@ -390,7 +390,11 @@ const twiceOps = [{ op: 'describe', node: greet, description: 'First new scope.'
 const pTwice = await preview(twiceOps);
 ok('a second description of one topic in one block is refused', pTwice.json?.steps?.[0]?.ok && !pTwice.json.steps[1].ok && /already gives it a new description/.test(pTwice.json.steps[1].reason ?? ''), JSON.stringify(pTwice.json?.steps));
 const feedTwice = feedRows(greet);
-const aTwice = await apply(twiceOps, pTwice.json.stamp);
+const aTwice = await apply(twiceOps, pTwice.json.stamp, '930:outline:0');
+const recTwice = await call('GET', '/api/assistant/edits?source=930%3Aoutline%3A0');
+ok('Apply\'s answer and its record still name the step it left out, and why',
+    aTwice.json?.steps?.length === 2 && aTwice.json.steps[1].ok === false && /already gives it a new description/.test(aTwice.json.steps[1].reason ?? '')
+    && recTwice.json?.edit?.after?.steps?.length === 2 && recTwice.json.edit.after.steps[1].ok === false, JSON.stringify([aTwice.json?.steps, recTwice.json?.edit?.after?.steps]).slice(0, 400));
 await undo(aTwice.json.id);
 ok('...and Undo puts back the description from before the block, lessons and all', live(greet)?.description === 'Saying hello.' && JSON.stringify(feedRows(greet)) === JSON.stringify(feedTwice), live(greet)?.description);
 
