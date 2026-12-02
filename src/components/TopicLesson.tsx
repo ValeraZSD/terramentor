@@ -11,9 +11,11 @@ import type { LessonSummary } from '../types';
  * opened on the topic's Study page, where its parts read as they were taught.
  *
  * Nothing at all when no part is kept: a row saying "no lesson" is a control
- * with nothing behind it. `refreshKey` reloads it when the topic's status,
- * title or Overview changes under it; the row on screen stays until the new
- * answer arrives, so a save does not make it blink.
+ * with nothing behind it. Whether the topic was edited since is said once, on
+ * the Study page beside "Write a new version", where it can be acted on.
+ * `refreshKey` reloads it when the topic's status changes under it; the row
+ * on screen stays until the new answer arrives, so a save does not make it
+ * blink.
  */
 export default function TopicLesson({ nodeId, projectId, refreshKey }: { nodeId: number; projectId: number; refreshKey?: string }) {
     const { t } = useTranslation();
@@ -33,27 +35,20 @@ export default function TopicLesson({ nodeId, projectId, refreshKey }: { nodeId:
     if (!lesson || lesson.parts <= 0) return null;
 
     return (
-        <div className="space-y-1.5 rounded-lg border border-slate-200/60 bg-slate-50 p-3 dark:border-slate-700/60 dark:bg-slate-900/40">
-            <div className="flex items-center justify-between gap-3">
-                <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
-                    <BookOpen className="h-4 w-4 shrink-0 text-accent-fg" aria-hidden="true" />
-                    {t("Lesson in {{count}} parts", { count: lesson.parts })}
-                </p>
-                <Button
-                    size="sm"
-                    trailing={<ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />}
-                    onClick={() => studyNode(projectId, nodeId)}
-                    aria-label={t("Open the lesson")}
-                    className="shrink-0"
-                >
-                    {t("Open")}
-                </Button>
-            </div>
-            {lesson.changed && (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {t("The topic changed since this lesson was written.")}
-                </p>
-            )}
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200/60 bg-slate-50 p-3 dark:border-slate-700/60 dark:bg-slate-900/40">
+            <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-300">
+                <BookOpen className="h-4 w-4 shrink-0 text-accent-fg" aria-hidden="true" />
+                {t("Lesson in {{count}} parts", { count: lesson.parts })}
+            </p>
+            <Button
+                size="sm"
+                trailing={<ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                onClick={() => studyNode(projectId, nodeId)}
+                aria-label={t("Open the lesson")}
+                className="shrink-0"
+            >
+                {t("Open")}
+            </Button>
         </div>
     );
 }

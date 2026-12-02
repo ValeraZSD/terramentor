@@ -438,7 +438,7 @@ export default function DetailPanel() {
                             topic's Study page shows its parts in the stream. */}
                         {isLeaf && !isNote && selectedNodeId != null && currentProjectId != null
                             && (node.status === 'completed' || node.status === 'skipped') && (
-                            <TopicLesson nodeId={selectedNodeId} projectId={currentProjectId} refreshKey={`${node.status}:${node.title}:${node.description ?? ''}`} />
+                            <TopicLesson nodeId={selectedNodeId} projectId={currentProjectId} refreshKey={node.status} />
                         )}
 
                         {/* What the app thinks you know about this topic, and

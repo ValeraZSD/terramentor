@@ -3,7 +3,7 @@
 // A lesson part is stamped with it when it is written (feedGen.js), and the
 // saved lesson compares the stamp with the topic as it is now
 // (`lessonChanged` in savedLessons.js): an edited Overview, title or Material
-// note makes "The topic changed since this lesson was written". The learner's
+// note makes "This topic was edited after this lesson was written". The learner's
 // own notes are left out: writing a note while studying does not change the
 // topic.
 //
