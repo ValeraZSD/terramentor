@@ -16,8 +16,8 @@ import {
     WORK, batchTopics, buildProjectDescription, cleanSummary, firstLessons, linkTopic, outlineGapsError, planPhases, projectSources,
     rememberWritten, sendBatchDone, writePhases, writeSections, writeTopics,
 } from '../creationStages.js';
-import { sizeForPhaseCount } from '../courseSize.js';
-import { decideCourseShape } from '../courseShape.js';
+import { readSizeChoice, sizeForPhaseCount, SIZE_CHOICES } from '../courseSize.js';
+import { decideCourseShape, shapeByChoice } from '../courseShape.js';
 import { asSourceRows, sourceWords, writeShortCourseNow } from '../shortCourses.js';
 import { readAverageMs, recordAverageMs } from '../durationAverages.js';
 import { getLanguage, getProjectLanguage, getUiLanguage, isSupportedLanguage, withLearning } from '../language.js';
@@ -266,10 +266,11 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             queuePosition: null,
             track: null,
             // Short or in phases, once the run has judged it (courseShape.js),
-            // and what judged it: 'bounds' (the material's length), 'model'
-            // or 'fallback'.
+            // and what judged it: 'bounds' (the material's length), 'model',
+            // 'fallback' or 'learner' (the form's Size row, `sizeChoice`).
             shape: null,
             shapeBy: null,
+            sizeChoice: null,
             // How many topics a short course's write made: the tree a
             // reattached page rebuilds from the database may hold more since.
             topicsWritten: null,
@@ -309,7 +310,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         }
         if (data.failure) s.failure = data.failure;
         if (data.shape === 'short' || data.shape === 'phased') s.shape = data.shape;
-        if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback') s.shapeBy = data.by;
+        if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback' || data.by === 'learner') s.shapeBy = data.by;
+        if (data.phase === 'sized' && SIZE_CHOICES.includes(data.size)) s.sizeChoice = data.size;
         if (data.phase === 'topics_written' && Array.isArray(data.topics)) s.topicsWritten = data.topics.length;
         if (typeof data.currentCategory === 'string') s.currentCategory = data.currentCategory;
         if (typeof data.currentElement === 'string') s.currentElement = data.currentElement;
@@ -597,6 +599,9 @@ app.post('/api/ai/create-project', (req, res) => {
     // `name` and `description` are reassigned once the identity step below has
     // judged them, so every later prompt reads the final pair.
     let { name, description, summary, color, icon, content_language, documentIds } = req.body;
+    // The New course form's Size row: `auto` (the default, and anything else
+    // sent) leaves the shape and the size to the model.
+    const sizeChoice = readSizeChoice(req.body?.size);
     // Colour and icon by the plain create's rule, before any model call: they
     // were stored as sent. Unset (absent, null, "") still means the default.
     const unset = (v) => v === undefined || v === null || v === '';
@@ -744,15 +749,17 @@ app.post('/api/ai/create-project', (req, res) => {
             }
         };
 
-        // Short or in phases (server/courseShape.js): the learner never picks.
-        // One short call judges it from the name, the goal and a summary of
-        // the material; material longer than a short course holds is never
-        // asked about, and a failed call keeps the course in phases.
+        // Short or in phases (server/courseShape.js). A size picked in the form
+        // decides it; with Auto one short call judges it from the name, the
+        // goal and a summary of the material. Material longer than a short
+        // course holds is never asked about, and a failed call keeps the
+        // course in phases.
         send({ phase: 'sizing', message: 'Choosing the course size', messageKey: 'Choosing the course size' });
-        const shape = await decideCourseShape({
-            name: learnerName, goal: learnerDescription, src, words: src.docs.map(d => sourceWords(d.text)), signal,
+        const words = src.docs.map(d => sourceWords(d.text));
+        const shape = shapeByChoice(sizeChoice, words) ?? await decideCourseShape({
+            name: learnerName, goal: learnerDescription, src, words, signal,
         });
-        send({ phase: 'sized', shape: shape.shape, by: shape.by });
+        send({ phase: 'sized', shape: shape.shape, by: shape.by, size: sizeChoice });
         if (shape.shape === 'short') {
             if (learningCandidates.length || explainCandidates.length) await settleIdentity();
             send({ phase: 'writing_topics', message: 'Writing the topics', messageKey: 'Writing the topics' });
@@ -922,6 +929,8 @@ app.post('/api/ai/create-project', (req, res) => {
             send, signal, startCall, endCall, tracker, isCancelled: run.isCancelled, curate: curateResources,
             pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, projectSummary, lang: creationLang, src,
             recordSources: sourceRecorder(src, documentIdOf),
+            // The form's Size row (courseSize.js): Medium and Full hold the plan.
+            sizeChoice,
             provenance: null,
             counts: { categories: 0, elements: 0, subElements: 0, resources: 0 },
             // Parts no answer filled (creationStages.js outlineGapsError).

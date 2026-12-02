@@ -21,7 +21,22 @@ export const COURSE_SIZES = Object.freeze({
     short: Object.freeze({ phases: [2, 4], sections: [2, 4], topics: [3, 5] }),
     standard: Object.freeze({ phases: [3, 6], sections: [3, 5], topics: [3, 5] }),
     full: Object.freeze({ phases: [5, 10], sections: [3, 6], topics: [3, 6] }),
+    // Asked for only by a learner who picked Medium in the New course form; the
+    // plan never chooses it. It fills the gap between a short course (one level
+    // of 3 to 8 topics) and the smallest course the plan sizes itself (12 or
+    // more topics, usually 40 or so).
+    medium: Object.freeze({ phases: [2, 3], sections: [2, 3], topics: [3, 4] }),
 });
+
+/**
+ * A short course's topics, fewest and most: one level, no phases
+ * (shortCourses.js SHORT). Here, beside the phased sizes, so the New course
+ * form states every size from one place; this module imports nothing.
+ */
+export const SHORT_TOPICS = Object.freeze([3, 8]);
+
+/** The sizes the phase plan chooses between; `medium` is the learner's alone. */
+export const PLAN_SIZES = Object.freeze(['short', 'standard', 'full']);
 
 /** A plan that names no size, or one we do not know, is a standard course. */
 export const DEFAULT_COURSE_SIZE = 'standard';
@@ -29,7 +44,39 @@ export const DEFAULT_COURSE_SIZE = 'standard';
 /** The size a reply named, or the default. */
 export function readCourseSize(value) {
     const key = String(value ?? '').trim().toLowerCase();
-    return Object.hasOwn(COURSE_SIZES, key) ? key : DEFAULT_COURSE_SIZE;
+    return PLAN_SIZES.includes(key) ? key : DEFAULT_COURSE_SIZE;
+}
+
+// ---- the size the learner picks (the New course form's Size row) ----------------
+
+/**
+ * What the form offers. `auto` leaves the shape and the size to the model, as
+ * every course was made before the row existed; the rest are the learner's word.
+ */
+export const SIZE_CHOICES = Object.freeze(['auto', 'short', 'medium', 'full']);
+
+/** The choice a request named, or `auto`. */
+export function readSizeChoice(value) {
+    const key = String(value ?? '').trim().toLowerCase();
+    return SIZE_CHOICES.includes(key) ? key : 'auto';
+}
+
+/**
+ * The plan size a learner's choice holds the phases to, given what the plan
+ * judged: Medium is always medium; Full is a course of weeks or more, so the
+ * plan's own "short" is raised to standard; Auto (and Short, which never
+ * reaches the phases unless its material was too long) keeps the plan's call.
+ */
+export function sizeFromChoice(choice, planned) {
+    if (choice === 'medium') return 'medium';
+    if (choice === 'full') return planned === 'full' ? 'full' : 'standard';
+    return planned;
+}
+
+/** Fewest and most topics a phased size can come to. */
+export function topicRange(size) {
+    const s = COURSE_SIZES[size];
+    return [s.phases[0] * s.sections[0] * s.topics[0], s.phases[1] * s.sections[1] * s.topics[1]];
 }
 
 /**

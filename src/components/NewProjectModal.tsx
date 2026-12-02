@@ -26,7 +26,7 @@ import { useTranslation } from 'react-i18next';
 import ConnectAIActions from './ConnectAIActions';
 import { isAINotConnected } from '../utils/aiStatus';
 import { useStore } from '../store';
-import { api } from '../api';
+import { api, type SizeChoice } from '../api';
 import Modal from './Modal';
 import { StudyLanguageField } from './ProjectFormFields';
 import { freeColour } from '../utils/freeColour';
@@ -47,6 +47,7 @@ import { cx, FOCUS_RING } from './ui/vocabulary';
 import { COURSE_DIALOG_SIZE, openCreationRun, startCreationRun, type CreationInput } from './creation/creationRuns';
 import { preloadCreationRunView } from './creation/CreationRunHost';
 import AppearancePicker from './creation/AppearancePicker';
+import CourseSizeField from './creation/CourseSizeField';
 import { DEFAULT_PROJECT_ICON } from './ProjectIcon';
 import { findLearningLanguage } from '../../server/learningLanguage.js';
 import { catalogLanguage, languagesFromAcceptHeader, resolveCreationLanguage, typedName } from '../../server/creationLanguage.js';
@@ -62,11 +63,14 @@ const ONE_ROW_FOOT_REM = 38;
 
 /** `draft` refills the form: a creation that failed before it made a project
  *  hands back what was typed, and its files, still read (see `takeDraft`). */
-export default function NewProjectModal({ isOpen, draft, courseLink = null, onClose }: {
+export default function NewProjectModal({ isOpen, draft, courseLink = null, toForm = false, onClose }: {
     isOpen: boolean;
     draft: CreationInput | null;
     /** A course link the app was opened with that could not be read: the dialog opens on Import with it filled in. */
     courseLink?: string | null;
+    /** Open on the Create form, past the first choice: the Today page's
+     *  "Create a course" has already made it. */
+    toForm?: boolean;
     onClose: () => void;
 }) {
     const { t } = useTranslation();
@@ -90,7 +94,7 @@ export default function NewProjectModal({ isOpen, draft, courseLink = null, onCl
     };
     // The first step, two tiles, takes the height it needs; the form and the
     // run that replaces it in place share the fixed box.
-    const [choosing, setChoosing] = useState(!draft && !courseLink);
+    const [choosing, setChoosing] = useState(!draft && !courseLink && !toForm);
     // Where the title's ← goes, set by the step on show; none on the first.
     const [back, setBack] = useState<(() => void) | null>(null);
     const onBack = useCallback((to: (() => void) | null) => setBack(() => to), []);
@@ -102,7 +106,7 @@ export default function NewProjectModal({ isOpen, draft, courseLink = null, onCl
         // Import a course, Lessons…), so the title says it too.
         <Modal isOpen={isOpen} onClose={leave} title={t("New course")} maxWidth={COURSE_DIALOG_SIZE.maxWidth}
             className={choosing ? '' : COURSE_DIALOG_SIZE.className} fill onBack={back ?? undefined}>
-            <NewProjectForm draft={draft} courseLink={courseLink} onClose={onClose} onCancel={cancel} mayLeave={mayLeave} release={release} holdsWork={holdsWork} onChoosing={setChoosing} onBack={onBack} />
+            <NewProjectForm draft={draft} courseLink={courseLink} toForm={toForm} onClose={onClose} onCancel={cancel} mayLeave={mayLeave} release={release} holdsWork={holdsWork} onChoosing={setChoosing} onBack={onBack} />
         </Modal>
     );
 }
@@ -137,9 +141,10 @@ function Choice({ icon, title, line, onClick }: { icon: ReactNode; title: string
     );
 }
 
-function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, release, holdsWork, onChoosing, onBack }: {
+function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave, release, holdsWork, onChoosing, onBack }: {
     draft: CreationInput | null;
     courseLink: string | null;
+    toForm: boolean;
     /** Whether the first step (create or import) is showing. */
     onChoosing: (choosing: boolean) => void;
     /** What the title's ← does on this step; null on the first. */
@@ -175,7 +180,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
     // A plain open asks first: create or import. A form handed back (a run's
     // Back, the assistant's "Open in New course") opens on the form itself, and
     // a course link the app was opened with opens on Import.
-    const [createMode, setCreateMode] = useState<'choose' | 'ai' | 'external' | 'import'>(draft ? 'ai' : courseLink ? 'import' : 'choose');
+    const [createMode, setCreateMode] = useState<'choose' | 'ai' | 'external' | 'import'>(draft || toForm ? 'ai' : courseLink ? 'import' : 'choose');
     // The chatbot path's own fields and the reply pasted back, kept here so a
     // step back (its ←, the system's Back) does not drop them.
     const [brief, setBrief] = useState<BriefKept>({ level: '', goal: '', reply: '' });
@@ -192,6 +197,8 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
     const [newColor, setNewColor] = useState(() => draft?.color || freeColour(projects));
     const [newIcon, setNewIcon] = useState(() => draft?.icon || DEFAULT_PROJECT_ICON);
     const [newLanguage, setNewLanguage] = useState(draft?.language ?? '');
+    // Auto by default: the AI judges the size, as before the row existed.
+    const [newSize, setNewSize] = useState<SizeChoice>(draft?.size ?? 'auto');
     const [files, setFiles] = useState<SourceFile[]>(() => fromDraft(draft?.documents));
     // The name field has been typed in: a file's title never overwrites that.
     const nameTyped = useRef(!!draft?.name);
@@ -425,6 +432,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
             language: newLanguage,
             documents: claimable,
             notAdded: refusedRows(files, t),
+            size: newSize,
         });
         onClose();
         openCreationRun(key);
@@ -558,6 +566,7 @@ function NewProjectForm({ draft, courseLink, onClose, onCancel, mayLeave, releas
                     />
                 )}
             </Field>
+            <CourseSizeField size={newSize} setSize={setNewSize} />
             <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} fit={wide} />
             <SourceFiles files={files} onAdd={addFiles} onRemove={removeFile} onLinks={addLinks} fixes={linkFixes} draft={linkDraft} onDraft={setLinkDraft} />
         </>
