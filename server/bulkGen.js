@@ -25,7 +25,7 @@
 import db from './database.js';
 import { getAISettings, withAnswerScope } from './ai.js';
 import { generateMaterial } from './studyMaterial.js';
-import { WORK_LEAF } from './today.js';
+import { WORK_LEAF, WAITING_CONTAINER } from './today.js';
 import { refreshTopicDates } from './topicDates.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import * as tasks from './tasks.js';
@@ -112,7 +112,7 @@ export function bulkCandidates(projectId) {
     const rows = db.prepare(`
         SELECT n.id, n.title, n.status, n.parent_id, n.position, n.scheduled_end
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${WORK_LEAF}
+        WHERE n.project_id = ? AND ${WORK_LEAF} AND NOT ${WAITING_CONTAINER}
         ORDER BY n.position ASC, n.id ASC
     `).all(projectId);
 
