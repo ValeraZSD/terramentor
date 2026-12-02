@@ -15,6 +15,9 @@ const PHASE_WORDS = {
     name: k('Phase name'),
     remove: k('Delete phase'),
     created: k('Phase created'),
+    empty: k('No phases yet'),
+    emptyHint: k('Add your first phase to get started'),
+    start: k('Add your first phase in the Outline to start this course.'),
 };
 
 export type TopLevelWords = typeof PHASE_WORDS;
@@ -26,12 +29,28 @@ const TOPIC_WORDS: TopLevelWords = {
     name: k('Topic name'),
     remove: k('Delete topic'),
     created: k('Topic created'),
+    empty: k('No topics yet'),
+    emptyHint: k('Add your first topic to get started'),
+    start: k('Add your first topic in the Outline to start this course.'),
 };
 
-/** The board's words for this course's top rows. An empty course is not one level, so it is offered phases. */
-export function topLevelWords(
-    tree: TreeNode[],
-    project?: Parameters<typeof isOneLevelCourse>[1],
-): TopLevelWords {
+type CourseShape = Parameters<typeof isOneLevelCourse>[1];
+
+/**
+ * The board's words for this course's top rows. A course with no rows at its
+ * top yet is named by how it is written: a short course (`made_from`) as one
+ * level of topics (server/shortCourses.js), any other in phases.
+ */
+export function topLevelWords(tree: TreeNode[], project?: CourseShape): TopLevelWords {
+    if (!tree.some(n => !n.is_note)) return project?.made_from != null ? TOPIC_WORDS : PHASE_WORDS;
     return isOneLevelCourse(tree, project) ? TOPIC_WORDS : PHASE_WORDS;
+}
+
+/**
+ * The toast for a new row, read from the course as it was before the row went
+ * in: a row at the top is named as the board's Add button named it, though the
+ * first row of an empty course makes it one level on its own.
+ */
+export function createdToast(tree: TreeNode[], project: CourseShape, parentId: number | null | undefined): string {
+    return parentId == null ? topLevelWords(tree, project).created : k('Item created');
 }

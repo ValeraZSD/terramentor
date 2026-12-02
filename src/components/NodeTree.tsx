@@ -71,6 +71,9 @@ export default function NodeTree() {
     // dashboard decide it by the same rule.
     const project = projects.find(p => p.id === currentProjectId);
     const words = useMemo(() => topLevelWords(tree, project), [tree, project]);
+    // The add dialog keeps the words it opened with: the row it saves can
+    // change the course's shape while the dialog is still on screen.
+    const [createWords, setCreateWords] = useState(words);
 
     // ONE drag context for the whole board, so a row can be carried from one
     // category card into another (a context per card would keep a row inside
@@ -281,7 +284,7 @@ export default function NodeTree() {
                 <Button
                     size="sm"
                     variant="primary"
-                    onClick={() => setShowCreate(true)}
+                    onClick={() => { setCreateWords(words); setShowCreate(true); }}
                     icon={<Plus className="w-4 h-4" aria-hidden="true" />}
                     className="shrink-0 whitespace-nowrap"
                 >
@@ -347,16 +350,15 @@ export default function NodeTree() {
                     </DragOverlay>
                 </DndContext>
 
-                {/* An empty course is not one level (`topLevelWords`), so it is always offered phases. */}
                 {tree.length === 0 && (
                     <div className="text-center py-16">
-                        <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No phases yet")}</p>
-                        <p className="text-slate-500 dark:text-slate-400 mt-1">{t("Add your first phase to get started")}</p>
+                        <p className="text-slate-500 dark:text-slate-400 text-lg">{t(words.empty)}</p>
+                        <p className="text-slate-500 dark:text-slate-400 mt-1">{t(words.emptyHint)}</p>
                     </div>
                 )}
             </div>
 
-            <Modal isOpen={showCreate} onClose={() => setShowCreate(false)} title={t(words.create)} footer={<>
+            <Modal isOpen={showCreate} onClose={() => setShowCreate(false)} title={t(createWords.create)} footer={<>
                 <Button variant="quiet" onClick={() => setShowCreate(false)}>
                     {t("Cancel")}
                 </Button>
@@ -365,7 +367,7 @@ export default function NodeTree() {
                 </Button>
             </>}>
                 <div>
-                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">{t(words.name)}</label>
+                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">{t(createWords.name)}</label>
                     <TextInput
                         value={newTitle}
                         onChange={e => setNewTitle(e.target.value)}
