@@ -11,6 +11,7 @@ import {
     SCRIPTS, getNodeLanguage, closerPatterns, nativeScripts, driftedToEnglish,
 } from './language.js';
 import { linearCombinationFaults } from './arithmetic.js';
+import { isVisualBrief } from './visualAuthor.js';
 import { findDrills, parseDrillBody, drillDefects, answerPool, rewriteDrill, replaceDrill } from './drillCheck.js';
 
 /**
@@ -1031,6 +1032,12 @@ export const MAX_ELIMINABLE_OPTIONS = 1;
  * come back as `disputes`, the visual is left alone, and the caller rewrites the
  * prose instead. An unrecognised verdict counts as ok, so a smaller model that
  * ignores the third option degrades to removing the visual.
+ *
+ * A SCENE BRIEF (an ```animation in plain words, `isVisualBrief`) is the form
+ * the lesson prompt asks for, and the specialist pass draws it when the card
+ * is shown. Nothing here can judge it: it has no markup for the still-scene
+ * test to find, and the judge compares a finished drawing with its prose. So
+ * a brief is passed over and stays in the lesson as written.
  */
 export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
     let text = String(markdown || '');
@@ -1040,6 +1047,7 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
     // not checked, and reported so the row does not claim otherwise.
     const unchecked = [];
     for (const v of extractCheckableVisuals(text)) {
+        if (isVisualBrief(v.kind, v.spec)) continue;
         let reason = null;
         if (isStaticAnimation(v.kind, v.spec)) {
             reason = 'nothing in the scene actually moves';
