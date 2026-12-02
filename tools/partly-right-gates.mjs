@@ -189,9 +189,11 @@ check('...a key joined by a word for "and" too (Russian)', t.asked && t.r?.corre
 t = await asked(() => checkAnswerWithAI('Which part of a neuron carries the signal away?', 'the axon', 'axon'));
 check('a one-item key is still accepted on its word without the checker', !t.asked && t.r?.correct === true);
 // More list words the quick path knows, each named here: the language, a
-// short listed key, and one item of it typed.
-for (const [label, key, item] of [['Ukrainian та', 'лось та як', 'лось'], ['Ukrainian і', 'лось і як', 'лось'], ['Turkish ve', 'elma ve su', 'elma'],
-    ['Chinese 、', '氧气、氢气和水', '氧气和水'], ['Arabic ،', 'ماء، ملح', 'ملح']]) {
+// listed key, and one item of it typed. Each pair is inside the quick path's
+// reach (key under ten characters, the item at least four and found whole in
+// the key), so each was accepted outright before the list check.
+for (const [label, key, item] of [['Ukrainian та', 'один та 2', 'один'], ['Ukrainian і', 'лось і як', 'лось'], ['Turkish ve', 'dört ve 2', 'dört'],
+    ['Chinese 、', '氧气、水和氢气', '水和氢气'], ['Arabic ،', 'الماء،ملح', 'الماء']]) {
     replies.push(reply({ correct: false, partial: true, explanation: 'x' }));
     const r = await asked(() => checkAnswerWithAI('Name both.', key, item));
     check(`...a listed key in ${label} goes to the checker too`, r.asked && r.r?.correct === false, JSON.stringify(r.r));
