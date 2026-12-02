@@ -12,8 +12,6 @@ export default function CourseSizeField({ size, setSize }: { size: SizeChoice; s
     const { t } = useTranslation();
     const fmt = useNumberFormat();
     const [mediumMin, mediumMax] = topicRange('medium');
-    // Long is standard or full, as the plan judges (courseSize.js sizeFromChoice).
-    const [fullMin] = topicRange('standard');
     const meaning: Record<SizeChoice, string> = {
         auto: t("The AI picks the size from your name, goal and material."),
         short: t("{{min}} to {{max}} topics on one level, no phases.", { min: fmt(SHORT_TOPICS[0]), max: fmt(SHORT_TOPICS[1]) }),
@@ -21,7 +19,9 @@ export default function CourseSizeField({ size, setSize }: { size: SizeChoice; s
             min: fmt(mediumMin), max: fmt(mediumMax),
             phasesMin: fmt(COURSE_SIZES.medium.phases[0]), phasesMax: fmt(COURSE_SIZES.medium.phases[1]),
         }),
-        full: t("About {{min}} topics or more, in phases.", { min: fmt(fullMin) }),
+        // Said from Medium's top so the sizes meet with no gap ("what about
+        // 25?"); true because Long's fewest is above it (empty-phase-gates 7).
+        full: t("More than {{max}} topics, in phases.", { max: fmt(mediumMax) }),
     };
     const order: SizeChoice[] = ['auto', 'short', 'medium', 'full'];
     return (

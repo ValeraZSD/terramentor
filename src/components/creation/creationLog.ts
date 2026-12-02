@@ -14,7 +14,8 @@ export function shapeLine(shape: 'short' | 'phased' | null | undefined, by: Shap
     if (shape === 'short') return i18n.t("A short course: a few topics on one level");
     if (shape !== 'phased') return null;
     if (by === 'bounds') return i18n.t("Your material is long: a full course, in phases");
-    if (by === 'learner' && size === 'medium') return i18n.t("A medium course: a few phases");
+    // No count here ("a few" read against the form's "2 or 3"): the form says it.
+    if (by === 'learner' && size === 'medium') return i18n.t("A medium course, in phases");
     if (by === 'learner' && size === 'full') return i18n.t("A long course, in phases");
     return i18n.t("A course in phases");
 }
