@@ -173,8 +173,8 @@ export default function Workspace() {
     // verdict speaks in weeks and does not.
     //
     // A card-only project names its first tab "Deck" rather than "Dashboard" —
-    // it is not a summary of a plan, it is the cards — and drops the category
-    // board, whose whole vocabulary (categories, items, "Add Category") belongs
+    // it is not a summary of a plan, it is the cards — and drops the Outline
+    // board, whose whole vocabulary (phases, items, "Add phase") belongs
     // to a project with topics. Its stages are reachable from the card page's
     // ladder, which is a better list of them than a grid of cards would be.
     //
