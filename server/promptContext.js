@@ -32,17 +32,16 @@ const MAX_COMPLETED_TOPICS = 150;
 
 /**
  * One named block of a prompt. `cap` cuts the text to that many characters and
- * says so on a last line the model can read; `fence` wraps it in a tag;
- * `priority` orders what is dropped first when a whole prompt is over budget
- * (lowest first). `chars` is the length before any cut.
+ * says so on a last line the model can read; `fence` wraps it in a tag.
+ * `chars` is the length before any cut.
  */
-export function piece(name, text, { cap = Infinity, priority = 0, fence = '' } = {}) {
+export function piece(name, text, { cap = Infinity, fence = '' } = {}) {
     let body = String(text ?? '');
     const chars = body.length;
     const cut = chars > cap;
     if (cut) body = `${body.slice(0, cap)}\n[cut: ${cap} of ${chars} chars]`;
     if (fence && body) body = `<${fence}>\n${body}\n</${fence}>`;
-    return { name, text: body, chars, cut, priority };
+    return { name, text: body, chars, cut };
 }
 
 /** The pieces in order as one text, and what went in by name and size. */
@@ -86,19 +85,22 @@ function getOrderedLeaves(projectId) {
     `).all(projectId);
 }
 
+const statements = new Map();
+const stmt = (sql) => {
+    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
+    return statements.get(sql);
+};
+
 /** The rows every node piece reads: the topic, its project, its parents. Null for no live topic. */
 function nodeFacts(nodeId) {
-    const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    const nodeById = stmt('SELECT * FROM live_nodes nodes WHERE id = ?');
+    const node = nodeById.get(nodeId);
     if (!node) return null;
-    const project = db
-        .prepare('SELECT * FROM live_projects projects WHERE id = ?')
-        .get(node.project_id);
+    const project = stmt('SELECT * FROM live_projects projects WHERE id = ?').get(node.project_id);
     const parents = [];
     let currentId = node.parent_id;
     while (currentId) {
-        const parent = db
-            .prepare('SELECT * FROM live_nodes nodes WHERE id = ?')
-            .get(currentId);
+        const parent = nodeById.get(currentId);
         if (parent) {
             parents.unshift(parent);
             currentId = parent.parent_id;
