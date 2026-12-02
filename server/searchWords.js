@@ -200,6 +200,7 @@ export async function writeSearchWords(course, { model = null, signal } = {}) {
     let raw;
     try {
         raw = await generateResponse(user, system, [], {
+            callId: 'create.search_words',
             temperature: 0.2,
             operation: 'search_words',
             signal,
