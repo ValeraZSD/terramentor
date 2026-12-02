@@ -1154,8 +1154,13 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
     // The value each prompt is paired with elsewhere in the set, both ways:
     // answering a key's partner is a direction mix-up, not a different answer.
     const partners = (v) => items.flatMap(o => (sameOption(o.prompt, v) ? [o.answer] : sameOption(o.answer, v) ? [o.prompt] : []));
+    // One item alone (a card written again on its own): a pool of its one
+    // answer hands the checker the key, so every pass is cold, and a cold
+    // answer to a long key is not skipped but goes to the second look, as the
+    // assistant's card check does (assistantChecks.js).
+    const single = items.length === 1;
     for (let pass = 0; pass < ITEM_CHECK_PASSES; pass++) {
-        const free = pass > 0;
+        const free = single || pass > 0;
         let verdicts = null;
         try {
             const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items), { fit: askFit });
@@ -1186,11 +1191,11 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
             if (echo) { echoed.add(i); return; }
             // A free answer says nothing about a long key, nor about whether
             // the drill's own values are ambiguous: only the pool pass shows them.
-            if (free && (!isShortKey(it.answer) || /^ambiguous$/i.test(theirs))) return;
+            if (free && !single && (!isShortKey(it.answer) || /^ambiguous$/i.test(theirs))) return;
             judged.add(i);
             passJudged.add(i);
             if (gone.has(i) || agrees || contested.has(i)) return;
-            if (/^ambiguous$/i.test(theirs)) gone.set(i, 'more than one value in the set answers it');
+            if (/^ambiguous$/i.test(theirs)) gone.set(i, single ? 'the prompt has no single right answer' : 'more than one value in the set answers it');
             else contested.set(i, { theirs, free });
         });
     }
