@@ -5057,7 +5057,7 @@ Rules:
     // The rubric carries the grade: at least 4 points, because mastery.js needs
     // MIN_GATE_QUESTIONS (4) of assessment evidence before paper work can clear
     // the completion gate, and a 2-point rubric would silently never qualify.
-    paper_exercise: (nodeTitle, context, { lang = null } = {}) => ({
+    paper_exercise: (nodeTitle, context, { lang = null, priorFault = null } = {}) => ({
         system: `You set ONE exercise the learner will work through BY HAND on paper, then photograph for marking. Paper is how they will actually be examined, so the task must be worth the pen.
 CRITICAL: Output ONLY a JSON object:
 {"mode": "document" | "photo", "brief": "...", "materials": "...", "rubric": [{"id": "r1", "point": "...", "weight": 1}], "reference_solution": "..."}
@@ -5076,7 +5076,7 @@ Rules:
 10. ${NOTATION_RULE}
 11. The reference_solution is marked against, so its arithmetic must be right. Work each step in the order you present it, substitute the values the brief actually gives, and write the result of THAT substitution — never a figure remembered from a similar exercise. Keep the numbers small enough to be sure of; if a step would need a long hand calculation, set the exercise on quantities that do not.
 12. Words, phrases or sentences of a language the topic is ABOUT keep that language's own spelling and script wherever they appear, even when the brief around them is in another language. Never transliterate them into the brief's alphabet: a gap to fill sits inside the real spelling ("m_n — man", never "м_н — мужчина"), or the learner is asked to complete a word that does not exist in the language they are learning.`,
-        user: `Topic: ${nodeTitle}\n\nCONTEXT:\n${context}`
+        user: `Topic: ${nodeTitle}\n\nCONTEXT:\n${context}${priorFault ? `\n\nA PREVIOUS EXERCISE ON THIS TOPIC WAS REPORTED BY THE LEARNER. Set a DIFFERENT one, not a reworded version of the same one, and do not repeat this fault:\n${priorFault}` : ''}`
     }),
 
     // Grading a photographed page.

@@ -44,6 +44,7 @@
                 t.themeSurface = t.otherSurface;
                 t.pagePattern = t.otherPagePattern;
                 t.pageVeilNarrow = t.otherPageVeilNarrow;
+                t.pageVeilLane = t.otherPageVeilLane;
             }
         }
         if (t.theme) {
@@ -79,6 +80,16 @@
             // Size and Spacing: the tile's side in rem (store.ts `patternTileRem`).
             if (typeof t.pagePatternTileRem === 'number' && t.pagePatternTileRem >= 10 && t.pagePatternTileRem <= 40) {
                 root.style.setProperty('--page-pattern-size', t.pagePatternTileRem + 'rem');
+            }
+            // A gradient is one picture the canvas's size, not a tile.
+            if (t.pagePatternColour && t.pagePatternColour.mode === 'gradient') {
+                root.style.setProperty('--page-pattern-box', '100% 100%');
+                root.style.setProperty('--page-pattern-repeat', 'no-repeat');
+                root.style.setProperty('--page-pattern-at', '0 0');
+            }
+            // The reading column's veil, heavier only under a chosen colour.
+            if (typeof t.pageVeilLane === 'number' && t.pageVeilLane >= 0 && t.pageVeilLane <= 1) {
+                root.style.setProperty('--page-veil-lane', String(t.pageVeilLane));
             }
             root.setAttribute('data-page-pattern', t.pagePatternId);
         }
