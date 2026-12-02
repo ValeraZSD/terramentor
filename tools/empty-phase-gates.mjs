@@ -249,27 +249,32 @@ if (size && typeof size.readSizeChoice === 'function' && typeof size.sizeFromCho
     ok('7. Medium and Long are courses in phases, the learner\'s call',
         ['medium', 'full'].every(c => shape.shapeByChoice(c, [])?.shape === 'phased' && shape.shapeByChoice(c, []).by === 'learner'));
     ok('7. Medium holds the phases to medium, whatever the plan says',
-        ['short', 'standard', 'full'].every(p => size.sizeFromChoice('medium', p) === 'medium'));
-    ok('7. Long raises a plan\'s short to standard and keeps standard and full',
-        size.sizeFromChoice('full', 'short') === 'standard' && size.sizeFromChoice('full', 'standard') === 'standard'
+        ['small', 'standard', 'full'].every(p => size.sizeFromChoice('medium', p) === 'medium'));
+    ok('7. Long raises a plan\'s small to standard and keeps standard and full',
+        size.sizeFromChoice('full', 'small') === 'standard' && size.sizeFromChoice('full', 'standard') === 'standard'
         && size.sizeFromChoice('full', 'full') === 'full');
-    ok('7. Auto keeps the plan\'s size', ['short', 'standard', 'full'].every(p => size.sizeFromChoice('auto', p) === p));
+    ok('7. Auto keeps the plan\'s size', ['small', 'standard', 'full'].every(p => size.sizeFromChoice('auto', p) === p));
     // The form states each size in topics: Short, Medium and Long must climb
-    // without overlap, or Long reads as smaller than Medium can be. Long's
-    // fewest is a standard course's (sizeFromChoice('full', …) is standard or full).
-    const [mMin, mMax] = size.topicRange('medium');
-    const [lMin] = size.topicRange('standard');
-    ok('7. Medium sits between Short and Long, overlapping neither',
-        mMin > size.SHORT_TOPICS[1] && mMax < lMin, `short ..${size.SHORT_TOPICS[1]}, medium ${mMin}-${mMax}, long ${lMin}..`);
+    // with no gap between them, or a course of a size in the gap has no row,
+    // and Long must start above Medium, or it reads as smaller than Medium can
+    // be. A phased size's fewest topics are its fewest phases × sections ×
+    // topics; Long's fewest is a standard course's (sizeFromChoice('full', …)
+    // is standard or full).
+    const fewest = ({ phases, sections, topics }) => phases[0] * sections[0] * topics[0];
+    const most = ({ phases, sections, topics }) => phases[1] * sections[1] * topics[1];
+    const mMin = fewest(size.COURSE_SIZES.medium), mMax = most(size.COURSE_SIZES.medium);
+    const lMin = fewest(size.COURSE_SIZES.standard);
+    ok('7. Short ends where Medium starts, and Medium ends below Long',
+        size.SHORT_TOPICS[1] === mMin && mMax < lMin, `short ..${size.SHORT_TOPICS[1]}, medium ${mMin}-${mMax}, long ${lMin}..`);
     const rule = (c) => ai.courseSizeRule(c);
     ok('7. the phase plan is told the Medium range and to answer "medium"',
         rule('medium').keys === 'medium' && rule('medium').rule.includes('2 to 3 phases'));
     ok('7. Short that reaches the phases is the smallest phased size, and the plan is told so',
-        ['short', 'standard', 'full'].every(p => size.sizeFromChoice('short', p) === 'short') && rule('short').keys === 'short' && rule('short').rule.includes('2 to 4 phases'));
+        ['small', 'standard', 'full'].every(p => size.sizeFromChoice('short', p) === 'small') && rule('short').keys === 'small' && rule('short').rule.includes('2 to 4 phases'));
     const cols = db.prepare('SELECT name FROM pragma_table_info(?)').pluck().all('projects');
     ok('7. a course keeps its Size row choice, for a continued creation', cols.includes('size_choice'));
-    ok('7. Long offers the plan standard or full only', rule('full').keys === 'standard or full' && !/\bshort\b/.test(rule('full').keys));
-    ok('7. Auto offers all three', rule('auto').keys === 'short, standard or full');
+    ok('7. Long offers the plan standard or full only', rule('full').keys === 'standard or full' && !/\b(short|small)\b/.test(rule('full').keys));
+    ok('7. Auto offers all three', rule('auto').keys === 'small, standard or full');
 } else if (size) {
     ok('7. the server reads the Size row', false, 'readSizeChoice / sizeFromChoice / shapeByChoice / courseSizeRule missing');
 }

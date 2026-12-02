@@ -41,6 +41,7 @@ import { isItemRef, REPORT_NOTE_MAX, REPORT_REASONS, type ReportReason } from '.
 import {
     newPerDay, projectColour, projectDescription, projectIconName, projectName, projectStatus, topicTitle,
 } from '../../server/projectFields.js';
+import { SHORT_TOPICS } from '../../server/courseSize.js';
 
 export interface CheckTarget {
     projectId: number;
@@ -474,13 +475,15 @@ function parseShort(text: string): ShortCourseProposal | null {
     const f = fieldsOf(text, { name: 'name', title: 'name', from: 'from', source: 'from', icon: 'icon', topics: 'topics' });
     const name = projectName(f.name ?? '') ?? '';
     const from = (f.from ?? '').trim();
-    // 3 to 8 distinct titles, as server/shortCourses.js proposedTopics keeps
-    // them: a card of two would be made as a course of two.
+    // As many distinct titles as a short course holds (SHORT_TOPICS), as
+    // server/shortCourses.js proposedTopics keeps them: a card of two would be
+    // made as a course of two.
+    const [fewest, most] = SHORT_TOPICS;
     const topics = [...new Set((f.topics ?? '').split('\n')
         .map(l => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 200))
         .filter(Boolean))]
-        .slice(0, 8);
-    if (!name || !from || topics.length < 3) return null;
+        .slice(0, most);
+    if (!name || !from || topics.length < fewest) return null;
     return { name, from, icon: projectIconName(f.icon ?? ''), topics };
 }
 
