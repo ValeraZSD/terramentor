@@ -17,12 +17,13 @@
  * named one level or not by its SHAPE as written here, never by either rule.
  *
  * The Outline board names a course's top rows by the same rule: Phases, or
- * Topics in a course with no phases, on its heading, its Add button, the
- * dialogs that add and delete one, its empty state and the toast after an add.
- * It called both "Categories". A course with no rows yet is named by how it is
- * written: a short course in topics, any other in phases. The real board is
- * mounted in jsdom over the courses below, with the store, the API and i18n
- * stubbed (a key renders as itself).
+ * Topics in a course with no phases, or both when it holds both, on its
+ * heading, the question that deletes one, its empty state and the toast after
+ * an add. It called both "Categories". A course with no rows yet is named by
+ * how it is written: a short course in topics, any other in phases. The
+ * header's button adds a phase on every course: a topic is added by the
+ * list's own last row. The real board is mounted in jsdom over the courses
+ * below, with the store, the API and i18n stubbed (a key renders as itself).
  *
  * Deterministic: a scratch database, no model, no network.
  */
@@ -125,7 +126,8 @@ async function boardModule() {
             useStore.setState = g.__setState;
             export const takeOpenedForNow = () => null;
             export const isDarkTheme = () => false;`,
-        'api': `export const api = new Proxy({}, { get: () => () => new Promise(() => { }) }); export const newAttemptId = () => 'attempt';`,
+        // A delete first asks what else would go: nothing, here.
+        'api': `export const api = new Proxy({}, { get: (_, name) => name === 'deleteEffect' ? async () => ({ removes: null }) : () => new Promise(() => { }) }); export const newAttemptId = () => 'attempt';`,
     };
     const stubPlugin = {
         name: 'stubs',
@@ -195,7 +197,7 @@ async function mountBoard(id, store = {}) {
 /**
  * What the board says over one course: its heading, its Add button, the dialog
  * that button opens (title and field label), the empty state, and the title of
- * the delete question for each card in order.
+ * the delete question for each card and each topic row, in the board's order.
  */
 async function boardSays(id) {
     const deleteTitles = [];
@@ -211,11 +213,12 @@ async function boardSays(id) {
             dialogLabel: dialog?.querySelector('label')?.textContent ?? null,
             dialogExample: dialog?.querySelector('input')?.getAttribute('placeholder') ?? null,
             text: host.textContent, deleteTitles,
+            addTopicField: !!host.querySelector('input[data-add-topic]'),
         };
         const cancel = dialog && [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Cancel');
         if (cancel) act(() => cancel.click());
-        // Each card's ⋮ menu, then its Delete.
-        for (const card of host.querySelectorAll('[data-category-id]')) {
+        // Each card's or topic row's ⋮ menu, then its Delete.
+        for (const card of host.querySelectorAll('[data-category-id], [data-topic-row]')) {
             const menu = card.querySelector('button[aria-label^="Actions for"]');
             act(() => menu.click());
             const remove = [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent === 'Delete');
@@ -230,13 +233,17 @@ async function boardSays(id) {
 
 /**
  * The add dialog over course `id` while its save is on the way: the store's
- * course already holds the new row (as `refreshNodes` leaves it), the dialog
- * is not closed yet. Returns the board's heading then, and the dialog's title.
+ * course already holds the new phase and its first topic (as `refreshNodes`
+ * leaves it), the dialog is not closed yet. Returns the board's heading then,
+ * the dialog's title, and what the store was asked to add.
  */
-async function whileSaving(id, title) {
+async function whileSaving(id, title, topic) {
+    let asked = null;
     const board = await mountBoard(id, {
-        createNode: async () => {
-            addNode(id, null, title, 0);
+        createNode: async (data) => {
+            asked = data;
+            const phase = addNode(id, null, title, 0);
+            addNode(id, phase, topic, 0);
             globalThis.__setState({ tree: courseTree(id), nodes: courseRows(id) });
             await new Promise(() => { }); // the save never ends here
         },
@@ -244,33 +251,37 @@ async function whileSaving(id, title) {
     const { act } = board;
     try {
         act(() => board.add.click());
-        const input = board.dialog().querySelector('input');
+        const [name, first] = board.dialog().querySelectorAll('input');
         const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        act(() => { setValue.call(input, title); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
+        const type = (input, text) => act(() => { setValue.call(input, text); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
+        type(name, title);
+        if (first) type(first, topic);
         const create = [...board.dialog().querySelectorAll('button')].find((b) => b.textContent === 'Create');
         await act(async () => { create.click(); await new Promise((r) => setTimeout(r, 0)); });
-        return { heading: board.heading(), dialogTitle: board.dialog()?.querySelector('h2')?.textContent ?? null };
+        return { heading: board.heading(), dialogTitle: board.dialog()?.querySelector('h2')?.textContent ?? null, asked };
     } finally {
         board.unmount();
     }
 }
 
-/** The words a course of this shape is owed, written out here rather than read from the app. */
-const OWED = {
-    phase: { heading: 'Phases', add: 'Add phase', create: 'Create phase', name: 'Phase name', example: 'e.g., The basics', remove: 'Delete phase' },
-    topic: { heading: 'Topics', add: 'Add topic', create: 'Create topic', name: 'Topic name', example: 'e.g., Fractions', remove: 'Delete topic' },
-};
+/** The headings a course is owed by what its top level holds, written out here rather than read from the app. */
+const HEADING = { phase: 'Phases', topic: 'Topics', both: 'Phases and topics' };
+/** The header's button and its dialog: a phase, on every course. */
+const ADDS = { add: 'Add phase', create: 'Create phase', name: 'Phase name', example: 'e.g., The basics' };
 
-/** Checks the board over course `id` names its top rows `word`; `cards` is what each card's delete question is titled. */
-async function boardNames(id, word, cards) {
+/**
+ * Checks the board over course `id` is headed for `word` (a key of HEADING);
+ * `rows` is what each card's or topic row's delete question is titled, in the
+ * board's order.
+ */
+async function boardNames(id, word, rows) {
     const said = await boardSays(id);
-    const owed = OWED[word];
-    eq(`…the Outline board's heading says ${owed.heading}`, said.heading, owed.heading);
-    eq(`…its Add button says ${owed.add}`, said.add, owed.add);
-    eq(`…the dialog it opens says ${owed.create}`, said.dialogTitle, owed.create);
-    eq(`…over a field labelled ${owed.name}`, said.dialogLabel, owed.name);
-    eq(`…whose example is a ${word}, not another word for one`, said.dialogExample, owed.example);
-    eq('…and deleting a card asks to delete what it is', JSON.stringify(said.deleteTitles), JSON.stringify(cards));
+    eq(`…the Outline board's heading says ${HEADING[word]}`, said.heading, HEADING[word]);
+    eq(`…its Add button says ${ADDS.add}`, said.add, ADDS.add);
+    eq(`…the dialog it opens says ${ADDS.create}`, said.dialogTitle, ADDS.create);
+    eq(`…over a field labelled ${ADDS.name}`, said.dialogLabel, ADDS.name);
+    eq('…whose example is a phase, not another word for one', said.dialogExample, ADDS.example);
+    eq('…and deleting a card or a row asks to delete what it is', JSON.stringify(said.deleteTitles), JSON.stringify(rows));
     return said;
 }
 
@@ -314,7 +325,9 @@ addNode(phased, section, 'Topic', 0);
 r = read(phased);
 eq('a course in phases lists each phase', r.rows, 2);
 eq('…and the sidebar draws them as phases', r.oneLevel, false);
-await boardNames(phased, 'phase', Array(2).fill('Delete phase'));
+// On the board, the empty "Phase 2" holds nothing, so it is a topic (the leaf
+// rule): a card for Phase 1, then a topic row.
+await boardNames(phased, 'both', ['Delete phase', 'Delete topic']);
 
 // ---- a course being written in phases: its phases start out empty ---------------
 
@@ -355,27 +368,28 @@ addNode(short, shortTopics[1], 'Fixed ends', 0);
 r = read(short);
 eq('a short course whose topic gains a topic under it shows its phases', r.rows, 4);
 eq('…and the sidebar draws them as phases again', r.oneLevel, false);
-await boardNames(short, 'phase', Array(4).fill('Delete phase'));
+// The board draws each row as what it holds: one phase between three topics.
+await boardNames(short, 'both', ['Delete topic', 'Delete phase', 'Delete topic', 'Delete topic']);
 
 // ---- an empty course -----------------------------------------------------------------
 
 // A row added by hand to an empty course is a topic until something goes
-// inside it, so the board asks for a topic: asking for a phase would rename
-// the row to a topic the moment it is saved.
+// inside it, so the board is a list of topics whose only row adds the first.
 
 const empty = addProject('Nothing yet');
 r = read(empty);
 eq('an empty course has no Phase progress rows', r.rows, 0);
 eq('…and is not called one level', r.oneLevel, false);
 const emptySaid = await boardNames(empty, 'topic', []);
-check('…and the board says it has no topics yet', emptySaid.text.includes('No topics yet'), emptySaid.text);
-check('…and asks for the first topic', emptySaid.text.includes('Add your first topic to get started'), emptySaid.text);
+check('…and the board offers the field that adds its first topic', emptySaid.addTopicField, emptySaid.text);
+check('…instead of an empty-state text', !emptySaid.text.includes('No topics yet'), emptySaid.text);
 
 // ---- a full course the model is still writing, no rows yet: its rows will be phases ----
 
 const emptyWritten = addProject('Being written', { generating: 1 });
 const emptyWrittenSaid = await boardNames(emptyWritten, 'phase', []);
 check('a full course being written with no rows yet says it has no phases yet', emptyWrittenSaid.text.includes('No phases yet'), emptyWrittenSaid.text);
+check('…and offers no field to add a topic', !emptyWrittenSaid.addTopicField);
 const emptyStopped = addProject('Stopped before its phases', { finished: 0 });
 await boardNames(emptyStopped, 'phase', []);
 
@@ -384,36 +398,33 @@ await boardNames(emptyStopped, 'phase', []);
 const emptyShort = addProject('Short, not written yet', { madeFrom: SHORT_FROM, generating: 1 });
 eq('a short course with no topics yet has no Phase progress rows', read(emptyShort).rows, 0);
 const emptyShortSaid = await boardNames(emptyShort, 'topic', []);
-check('…and the board says it has no topics yet', emptyShortSaid.text.includes('No topics yet'), emptyShortSaid.text);
-check('…and asks for the first topic', emptyShortSaid.text.includes('Add your first topic to get started'), emptyShortSaid.text);
+check('…and the board offers the field that adds its first topic', emptyShortSaid.addTopicField, emptyShortSaid.text);
 
-// ---- the add dialog keeps its words while the row is saved ----------------------------
-// The first row of an empty course makes it one level: the board said Topics
-// before it, and still does while the dialog that added it closes.
+// ---- the add dialog keeps its words while the phase is saved ---------------------------
+// The first phase of an empty course changes what the board is headed: the
+// dialog that added it keeps its own words while it closes.
 
 const fresh = addProject('Fresh course');
-const saving = await whileSaving(fresh, 'Beats');
-eq('while the first row of an empty course is saved, the board still says Topics', saving.heading, 'Topics');
-eq('…and the open dialog still says what it was opened to add', saving.dialogTitle, 'Create topic');
+const saving = await whileSaving(fresh, 'Beats', 'Two tones');
+eq('while a phase is saved, the open dialog still says what it was opened to add', saving.dialogTitle, 'Create phase');
+eq('…it asked for the phase with its first topic, in one write',
+    JSON.stringify(saving.asked), JSON.stringify({ title: 'Beats', parent_id: null, first_topic: 'Two tones' }));
+eq('…and the board is headed for what the course now holds', saving.heading, 'Phases');
 const boardSrc = src('src/components/NodeTree.tsx');
 check('…since the dialog is open exactly while it holds the words it opened with, never a first render\'s',
     /useState<TopLevelWords \| null>\(null\)/.test(boardSrc) && boardSrc.includes('isOpen={createWords !== null}'));
 
 // ---- the toast after an add names what was added ------------------------------------
-// Read from the course BEFORE the new row, as the board's Add button named it.
+// A phase is made with its first topic; any other row added is a topic.
 
 const { createdToast } = await boardModule();
-const toastFor = (id, parentId = null) => createdToast(courseTree(id), courseRow(id), parentId);
-eq('a row added at the top of an empty course is a topic', toastFor(empty), 'Topic created');
-eq('…of a full course being written with no rows yet, a phase', toastFor(emptyWritten), 'Phase created');
-eq('…of a short course with no topics yet, a topic', toastFor(emptyShort), 'Topic created');
-eq('…of a course in phases, a phase', toastFor(phased), 'Phase created');
-eq('…of a course with no phases, a topic', toastFor(flat), 'Topic created');
-eq('a row added inside another is an item', toastFor(flat, courseTree(flat)[0].id), 'Item created');
+eq('a row added with a first topic is a phase', createdToast({ title: 'Beats', parent_id: null, first_topic: 'Two tones' }), 'Phase created');
+eq('…a row added at the top without one, a topic', createdToast({ title: 'Beats', parent_id: null }), 'Topic created');
+eq('…a row added inside another, a topic', createdToast({ title: 'Beats', parent_id: courseTree(flat)[0].id }), 'Topic created');
 const store = src('src/store.ts');
 const createNodeBody = store.slice(store.indexOf('createNode: async'), store.indexOf('updateNode: async'));
-const toastVar = createNodeBody.match(/const (\w+) = createdToast\(get\(\)\.tree, [^;]*, nodeData\.parent_id\);/)?.[1];
-check('the store asks for the toast from the course as it was before the add',
+const toastVar = createNodeBody.match(/const (\w+) = createdToast\(nodeData\);/)?.[1];
+check('the store names the toast from what it was asked to add',
     !!toastVar && createNodeBody.indexOf('createdToast(') < createNodeBody.indexOf('api.createNode('), createNodeBody.slice(0, 400));
 check('…and shows it once the row is in', !!toastVar && createNodeBody.includes(`addToast('success', i18n.t(${toastVar}))`));
 
