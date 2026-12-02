@@ -98,8 +98,11 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
         ? t("Cards met: {{n}} of {{m}}", { n: num(n), m: num(total) })
         : t("Topics done: {{n}} of {{m}}", { n: num(n), m: num(total) }));
     const day = (d: string) => (d === today ? t("Today") : shortDay(d, today));
-    const shown = active != null ? points[active] : null;
-    const at = shown && active != null ? { x: xOf(active), y: yOf(shown.done) } : null;
+    // A day picked on a longer series (before a save moved the start) is no
+    // longer on the chart: nothing is picked then.
+    const pick = active != null && active <= end ? active : null;
+    const shown = pick != null ? points[pick] : null;
+    const at = shown && pick != null ? { x: xOf(pick), y: yOf(shown.done) } : null;
     // The tooltip beside its point, flipped left in the right half, and below
     // a high point / above a low one, as on the app's other line chart.
     const tipLeft = at && at.x <= width / 2 ? at.x + 12 : undefined;
@@ -110,7 +113,7 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
     const tipBottom = at && !high ? height - at.y + 10 : undefined;
     const tipLines = (p: HistoryPoint) => [day(p.day), count(p.done)];
     // The day a screen reader hears: where the keyboard is, else today.
-    const spoken = byKey && active != null ? active : end;
+    const spoken = byKey && pick != null ? pick : end;
 
     // Where the recent pace leads, said in words for the screen reader.
     const aheadDate = ahead ? new Date(Date.parse(`${first.day}T00:00:00Z`) + Math.round(ahead.day) * 86_400_000).toISOString().slice(0, 10) : null;
