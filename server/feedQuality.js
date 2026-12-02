@@ -11,6 +11,8 @@ import {
     SCRIPTS, getNodeLanguage, closerPatterns, nativeScripts, driftedToEnglish,
 } from './language.js';
 import { linearCombinationFaults } from './arithmetic.js';
+import { sameUpToFiller } from './answerTokens.js';
+import { isVisualBrief } from './visualAuthor.js';
 import { findDrills, parseDrillBody, drillDefects, answerPool, rewriteDrill, replaceDrill } from './drillCheck.js';
 
 /**
@@ -854,35 +856,42 @@ function parseObject(resp, key) {
  *    multiple-choice question whose answer is written in its own script.
  *
  * So: tokenize instead of squashing (Unicode letters, and numbers WITH their
- * sign and decimals intact), and allow containment only on whole-token
- * boundaries so packaging is forgiven while a different number never is.
+ * sign and decimals intact).
+ *
+ * Containment on whole tokens then forgave too much: any extra word was packaging, so "not
+ * oxygen" agreed with "oxygen", and the operators were not tokens at all, so
+ * "2x+3" agreed with "2x-3" and "x<3" with "x>3". Now the two must say the
+ * same thing up to articles and copulas (answerTokens.js `sameUpToFiller`),
+ * and failing that, the packaging the verifier writes around a copied option
+ * ("The answer is", "Option 3:", the option's number) is cut off one side
+ * and the two compared again, then the other side. Never both at once: a
+ * leading number cut off both would make "1. Weltkrieg" agree with
+ * "2. Weltkrieg". A one-letter symbol in brackets closing the answer ("The
+ * ohm (Ω)", "nitrogen (N₂)") restates it and is cut the same way, one side
+ * at a time; a Roman numeral is not ("copper (I)" names an oxidation state).
  */
-function tokenizeAnswer(s) {
-    return String(s ?? '')
-        .toLowerCase()
-        .replace(/\$/g, '')
-        // Unicode minus / en-dash / figure-dash all mean "negative" here.
-        .replace(/[−‒–]/g, '-')
-        // Decimal comma is the norm in most of Europe, and the verifier writes its answer free-hand while the key
-        // is an authored option — so "1,5" and "1.5" must not read as different
-        // numbers. Only between digits, so a list ("2, 3, 5") is untouched.
-        .replace(/(\p{N}),(?=\p{N})/gu, '$1.')
-        // A minus only belongs to the number when it PREFIXES one: "x - 3" is a
-        // subtraction, "-3" is a negative quantity.
-        .match(/\p{L}+|(?<![\p{L}\p{N}])-?\p{N}+(?:[.,]\p{N}+)*/gu) || [];
+const PACKAGING = /^\s*(?:(?:the\s+)?(?:correct\s+|right\s+)?answer\s*(?:is\b|:)|option\s*\d{1,2}\s*[:.)]|\(?\d{1,2}[.)]\s+(?=\S))\s*/i;
+const SYMBOL_GLOSS = /(?<=[\p{L}\p{M}])\s+\(\s*([^()\s]{1,4})\s*\)\s*$/u;
+
+/** `s` without a closing symbol gloss, or null when it has none. */
+function withoutGloss(s) {
+    const m = SYMBOL_GLOSS.exec(s);
+    if (!m) return null;
+    const letters = m[1].match(/\p{L}/gu) || [];
+    return letters.length === 1 && !/^[ivxlcdm]$/i.test(letters[0]) ? s.slice(0, m.index) : null;
+}
+
+/** Each reading of `s` with its packaging, its symbol gloss or both cut off. */
+function unwrapped(s) {
+    const t = String(s ?? '');
+    const u = t.replace(PACKAGING, '');
+    const unpacked = u === t ? null : u;
+    return [unpacked, withoutGloss(t), unpacked === null ? null : withoutGloss(unpacked)].filter(x => x !== null);
 }
 
 export function sameAnswer(a, b) {
-    const x = tokenizeAnswer(a);
-    const y = tokenizeAnswer(b);
-    if (!x.length || !y.length) return false;
-    const [short, long] = x.length <= y.length ? [x, y] : [y, x];
-    // Contiguous token-subsequence containment: "525 hz" is found inside
-    // "the answer is 525 hz", but "5 hz" is not inside "525 hz".
-    for (let i = 0; i + short.length <= long.length; i++) {
-        if (short.every((tok, j) => tok === long[i + j])) return true;
-    }
-    return false;
+    if (sameUpToFiller(a, b)) return true;
+    return unwrapped(a).some(x => sameUpToFiller(x, b)) || unwrapped(b).some(x => sameUpToFiller(a, x));
 }
 
 /**
@@ -1031,6 +1040,12 @@ export const MAX_ELIMINABLE_OPTIONS = 1;
  * come back as `disputes`, the visual is left alone, and the caller rewrites the
  * prose instead. An unrecognised verdict counts as ok, so a smaller model that
  * ignores the third option degrades to removing the visual.
+ *
+ * A SCENE BRIEF (an ```animation in plain words, `isVisualBrief`) is the form
+ * the lesson prompt asks for, and the specialist pass draws it when the card
+ * is shown. Nothing here can judge it: it has no markup for the still-scene
+ * test to find, and the judge compares a finished drawing with its prose. So
+ * a brief is passed over and stays in the lesson as written.
  */
 export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
     let text = String(markdown || '');
@@ -1040,6 +1055,7 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
     // not checked, and reported so the row does not claim otherwise.
     const unchecked = [];
     for (const v of extractCheckableVisuals(text)) {
+        if (isVisualBrief(v.kind, v.spec)) continue;
         let reason = null;
         if (isStaticAnimation(v.kind, v.spec)) {
             reason = 'nothing in the scene actually moves';

@@ -94,7 +94,11 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const firstCourseWriting = writingCourse != null && feedCards.every(c => c.kind === 'notice');
     // "Create your first course" only to a library with no course at all: one
     // whose courses are all finished or archived has an empty Today too.
-    const startHere = writingCourse != null || projects.length === 0;
+    // Before the list arrives an empty `projects` says nothing, so neither
+    // message shows until it does.
+    const projectsLoaded = useStore(s => s.projectsLoaded);
+    const startHere = writingCourse != null || (projectsLoaded && projects.length === 0);
+    const noActiveCourse = !startHere && projectsLoaded;
     const feedHeader = useStore(s => s.feedHeader);
     const feedLoading = useStore(s => s.feedLoading);
     const feedExhausted = useStore(s => s.feedExhausted);
@@ -152,11 +156,11 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         else cardRefs.current.delete(key);
     }, []);
 
-    // The feed's own strip is sticky, so a card the stream scrolls to has to
-    // stop clear of it (chapter headers are not sticky: see ChapterGroup). Its
-    // height changes with the viewport (the chip row wraps on a phone), so
-    // measure it and publish it as --feed-top rather than guessing an offset
-    // that would overlap on one breakpoint or the other.
+    // A card the stream scrolls to stops this far down: the height of the
+    // feed's strip, which scrolls away with the page (only a course block's
+    // header pins: CourseBlock). Its height changes with the viewport (the
+    // chip row wraps on a phone), so measure it and publish it as --feed-top
+    // rather than guessing an offset that fits one breakpoint only.
     const headerWrapRef = useRef<HTMLDivElement | null>(null);
     const [headerHeight, setHeaderHeight] = useState(0);
     useEffect(() => {
@@ -245,7 +249,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     useEffect(() => () => setFeedFocusItem(null), [setFeedFocusItem]);
 
     // Which topic the study clock is running for: the card a third of the way
-    // down the reading area, below the sticky header — where the eyes are while
+    // down the reading area, below the header — where the eyes are while
     // reading, so a lesson whose last line is still showing at the top does
     // not keep the time once the next card fills the screen. A gap between
     // cards goes to the nearest one. Measured on scroll, a frame at a time,
@@ -360,8 +364,10 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // own page, notes and tutor) is a different destination, so the two
     // buttons never lead to the same place.
     const studyHeader = studying ? (
-        <div className="sticky top-0 z-10 bg-slate-100/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-700">
-            <div className="max-w-2xl mx-auto px-3 sm:px-4 py-2.5 flex items-center gap-2">
+        // Drawn on the page like the home feed's strip (FeedHeader): it
+        // scrolls away with the page, so a fill would only hide the pattern.
+        <div className="max-w-2xl mx-auto px-3 sm:px-4">
+            <div className="py-2.5 flex items-center gap-2 border-b border-slate-200 dark:border-slate-700">
                 <Button
                     size="sm"
                     variant="quiet"
@@ -520,7 +526,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                             <div className="flex-[3]" aria-hidden="true" />
                         </>
                     )}
-                    {(scoped || !startHere) && <div className="text-center max-w-sm mx-auto px-6 py-8">
+                    {(scoped || noActiveCourse) && <div className="text-center max-w-sm mx-auto px-6 py-8">
                         <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
                         <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active projects yet")}</p>
                         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">

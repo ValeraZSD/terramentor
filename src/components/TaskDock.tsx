@@ -104,7 +104,7 @@ function reducedMotion(): boolean {
 /**
  * Global AI task dock — the small bar pinned to the bottom of the screen that
  * shows every background AI generation (tutor turns, mastery checks, flashcards,
- * insights, briefings, project creation) wherever you are in the app.
+ * project creation) wherever you are in the app.
  *
  * Each chip: a breathing dot in the owning project's colour while running
  * (grey while queued), the task label, and live progress (percent where a
