@@ -137,14 +137,16 @@ async function finishFormCheck(app, token, responses) {
     const res = r.result || {};
     const title = r.topic?.title || '';
     if (res.unproven) {
-        return reply(`The mastery check on "${title}" could not count: too few of its questions are confirmed yet. Terramentor recorded `
+        return reply(`The mastery check on "${title}" could not count: ${res.unmarked
+            ? `too few answers could be marked. ${res.unmarkedText}`
+            : 'too few of its questions are confirmed yet.'} Terramentor recorded `
             + 'no result; the learner can try again later.', { nodeId: r.topic?.id, title, result: { counted: false } });
     }
     const pct = res.total ? Math.round((res.score / res.total) * 100) : 0;
     const completed = !!res.passed && !!res.completed && !r.topicCompleted;
     return reply(`The learner took the mastery check on "${title}" in this host's form: ${res.score} of ${res.total} (${pct}%), `
         + `${res.passed ? 'passed' : 'not passed'} (the pass mark is ${res.passPct}%). Terramentor recorded it as the topic's mastery check`
-        + `${completed ? ' and marked the topic completed' : ''}.${res.missedText ? `\n${res.missedText}` : ''}`,
+        + `${completed ? ' and marked the topic completed' : ''}.${res.unmarkedText ? `\n${res.unmarkedText}` : ''}${res.missedText ? `\n${res.missedText}` : ''}`,
     {
         nodeId: r.topic?.id, projectId: r.topic?.projectId, title,
         result: { score: res.score, total: res.total, passed: !!res.passed, passPct: res.passPct, completed: !!res.completed, missed: res.missed || [] },
