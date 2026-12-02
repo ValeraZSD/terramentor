@@ -2173,7 +2173,7 @@
   "Not proven yet. Take a quiz or mastery check to verify mastery.": "まだ証明されていません。クイズか習熟チェックを受けて習熟度を確認してください。",
   "Not quite": "もう少しです",
   "Not reported": "情報なし",
-  "Not right yet: a full answer covers every part.": "まだ正解ではありません：完全な答えはすべての部分を含みます。",
+  "Not right yet: answer every part of the question.": "まだ正解ではありません：問題のすべての部分に答えてください。",
   "not saved yet, check the connection": "まだ保存されていません。接続を確認してください",
   "Not saved: {{reason}}.": "保存されませんでした: {{reason}}。",
   "Not saved. Your text is still here.": "保存されていません。入力した文章はそのまま残っています。",

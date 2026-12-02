@@ -326,7 +326,7 @@ async function mount(el) {
     return { host, rerender: (next) => act(() => r.render(next)), unmount: async () => { await act(() => r.unmount()); host.remove(); } };
 }
 const PARTLY = 'Partly right';
-const NOT_YET = 'Not right yet: a full answer covers every part.';
+const NOT_YET = 'Not right yet: answer every part of the question.';
 const OPEN_Q = { question: GOLDEN[0].q, type: 'short_answer', correct_answer: GOLDEN[0].key, explanation: 'Plants take in CO2 and give off O2.' };
 /** The verdict block under the answer: the element carrying the coloured rule. */
 const verdictOf = (host) => [...host.querySelectorAll('div.border-s-2')].at(-1) || null;

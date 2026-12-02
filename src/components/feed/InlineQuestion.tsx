@@ -133,7 +133,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
             : said === 'unsure' ? t("Not marked") : t("Not quite");
     const verdict = !arrived || !shown ? ''
         : open ? `${t("Not quite")}. ${tryHint}`
-            : said === 'partial' ? `${headline}. ${t("Not right yet: a full answer covers every part.")}`
+            : said === 'partial' ? `${headline}. ${t("Not right yet: answer every part of the question.")}`
                 : headline;
     const look = final ? VERDICT_LOOK[kind(final)] : null;
     const Mark = look?.icon ?? X;
@@ -225,7 +225,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         {/* Half right reads as a step, not a failure, and still
                             says plainly that it is not a right answer. */}
                         {said === 'partial' && (
-                            <p className="text-sm text-slate-700 dark:text-slate-300 mt-1">{t("Not right yet: a full answer covers every part.")}</p>
+                            <p className="text-sm text-slate-700 dark:text-slate-300 mt-1">{t("Not right yet: answer every part of the question.")}</p>
                         )}
                         {!final.correct && (
                             <div className="mt-1.5">

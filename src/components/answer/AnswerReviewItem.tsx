@@ -69,9 +69,9 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                                 {/* A row says right or wrong by its badge alone; half
                                     right needs its words, or it reads as either. */}
                                 {kind === 'partial' && (
-                                    <p className={`text-sm font-semibold ${look.text}`}>
+                                    <p className={`text-sm font-semibold mb-1 ${look.text}`}>
                                         {t("Partly right")}
-                                        <span className="font-normal text-slate-600 dark:text-slate-300"> · {t("Not right yet: a full answer covers every part.")}</span>
+                                        <span className="font-normal text-slate-600 dark:text-slate-300"> · {t("Not right yet: answer every part of the question.")}</span>
                                     </p>
                                 )}
                                 <div className="font-medium text-slate-700 dark:text-slate-200">
