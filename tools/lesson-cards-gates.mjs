@@ -26,7 +26,8 @@
 //     topic's old cards stay where they were;
 //   * the course's progress does not fall when a topic's lesson cards arrive,
 //     the topic finished or still open;
-//   * the lesson's end lists the cards it made, and Remove takes one out.
+//   * the lesson's end lists the cards it made; a card deleted elsewhere
+//     (the course's cards) leaves the list, and one restored comes back.
 //
 // `--root <checkout>` runs the same assertions against another tree's server
 // (main before this change must fail).
@@ -378,7 +379,7 @@ const after2 = projectProgress(prog2).fraction;
 ok('the course\'s progress does not drop when an open topic\'s lesson gives it cards', { before: before2, after: after2 }, { before: before2, after: before2 });
 
 // ---------------------------------------------------------------------------
-console.log('\n--- the lesson\'s end lists its cards, and Remove takes one out ---');
+console.log('\n--- the lesson\'s end lists its cards; a deleted one leaves it ---');
 // ---------------------------------------------------------------------------
 const { createApp } = await import(S('app.js'));
 const app = createServer(createApp());
@@ -394,9 +395,9 @@ const listed = await listOf(fiets);
 ok('the lesson\'s end lists the cards it made, removed ones aside', listed, { status: 200, terms: ['de fiets'] });
 const fietsCard = cardsOf(fiets).find(c => c.term === 'de fiets');
 const del = fietsCard ? await call(`/api/ai/flashcards/${fietsCard.id}`, { method: 'DELETE' }) : null;
-ok('Remove takes it out', del?.status === 200 && (await listOf(fiets)).terms?.length === 0, true);
+ok('a deleted card leaves the list', del?.status === 200 && (await listOf(fiets)).terms?.length === 0, true);
 const back = fietsCard ? await call(`/api/deleted/flashcards/${fietsCard.id}/restore`, { method: 'POST' }) : null;
-ok('…and Undo puts it back', back?.status === 200 && (await listOf(fiets)).terms?.join(), 'de fiets');
+ok('…and a restored one comes back', back?.status === 200 && (await listOf(fiets)).terms?.join(), 'de fiets');
 ok('a topic with no lesson cards lists none', (await listOf(held)).terms, []);
 await new Promise(r => app.close(r));
 
