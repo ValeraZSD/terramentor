@@ -308,8 +308,13 @@ const scenarios = (C, tag) => [
     [`${tag}explain`, () => post('/api/ai/explain-question', {
         nodeId: C.topic, question: 'Why does a locked moon show one face?', correctAnswer: KEY, userAnswer: 'It stopped spinning',
     }), () => 'explain.question'],
+    // Every input at the route's own cap, so the size check measures the
+    // largest prompt this call can send.
     [`${tag}explain selection`, () => post('/api/ai/explain-selection', {
-        nodeId: C.topic, text: 'bulge', sentence: 'the planet raises a bulge on the moon', part: LESSON_ONE,
+        nodeId: C.topic,
+        text: 'bulge '.repeat(60).slice(0, 300).trim(),
+        sentence: `the planet raises a bulge on the moon ${'and the bulge drags on the spin '.repeat(30)}`.slice(0, 600),
+        part: `${LESSON_ONE}${'The bulge lags behind the line to the planet, and that lag is the torque. '.repeat(60)}`.slice(0, 4000),
     }), () => 'explain.selection'],
     [`${tag}placement`, () => authorProbeQuestion({ node_id: C.topic, title: C.title, phase_title: C.phaseTitle }), bySignature()],
     [`${tag}paper`, () => generatePaperExercise(C.topic, C.title), bySignature()],

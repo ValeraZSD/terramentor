@@ -123,7 +123,7 @@ export const CONTRACT = Object.freeze({
     'explain.question': row('TEACH', 'routes/quizzes.js', 16384, {
         open: { passages: NOT_PLANNED, completed: NOT_PLANNED, neighbours: NOT_PLANNED },
     }),
-    'explain.selection': row('TEACH', 'routes/quizzes.js', 8192, {
+    'explain.selection': row('TEACH', 'routes/quizzes.js', 16384, {
         open: { passages: NOT_PLANNED, neighbours: NOT_PLANNED },
     }),
     'grade.answer': row('GRADE', 'ai.js checkAnswerWithAI', 8192),
