@@ -15,9 +15,9 @@ import { useScrollToSelected } from '../hooks/useScrollToSelected';
 import { useDragA11y, useDragKeyboard, nodeTitle } from '../hooks/useDragA11y';
 import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
-import { TextInput } from './ui/Field';
+import { Field, TextInput } from './ui/Field';
 import { inlineDelta } from '../utils/direction';
-import { topLevelWords, type TopLevelWords } from '../utils/outlineWords';
+import { addsPhases, topLevelWords, type TopLevelWords } from '../utils/outlineWords';
 
 export default function NodeTree() {
     const { t } = useTranslation();
@@ -76,6 +76,11 @@ export default function NodeTree() {
     // while it is still on screen without renaming it.
     const [createWords, setCreateWords] = useState<TopLevelWords | null>(null);
     const dialogWords = createWords ?? words;
+    // A phase is made with its first topic, so the board never holds an empty one.
+    const withFirstTopic = addsPhases(dialogWords);
+    const [firstTopic, setFirstTopic] = useState('');
+    const firstTopicRef = useRef<HTMLInputElement>(null);
+    const canCreate = !!newTitle.trim() && (!withFirstTopic || !!firstTopic.trim());
 
     // ONE drag context for the whole board, so a row can be carried from one
     // category card into another (a context per card would keep a row inside
@@ -133,10 +138,13 @@ export default function NodeTree() {
     };
 
     const handleCreate = async () => {
-        if (!newTitle.trim()) return;
-        await createNode({ title: newTitle, parent_id: null });
+        if (!canCreate) return;
+        await createNode(withFirstTopic
+            ? { title: newTitle, parent_id: null, first_topic: firstTopic }
+            : { title: newTitle, parent_id: null });
         setCreateWords(null);
         setNewTitle('');
+        setFirstTopic('');
     };
 
     const resetDrag = () => {
@@ -364,19 +372,42 @@ export default function NodeTree() {
                 <Button variant="quiet" onClick={() => setCreateWords(null)}>
                     {t("Cancel")}
                 </Button>
-                <Button variant="primary" onClick={handleCreate} disabled={!newTitle.trim()}>
+                <Button variant="primary" onClick={handleCreate} disabled={!canCreate}>
                     {t("Create")}
                 </Button>
             </>}>
-                <div>
-                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">{t(dialogWords.name)}</label>
-                    <TextInput
-                        value={newTitle}
-                        onChange={e => setNewTitle(e.target.value)}
-                        placeholder={t(dialogWords.example)}
-                        autoFocus
-                        onKeyDown={e => e.key === 'Enter' && handleCreate()}
-                    />
+                <div className="space-y-4">
+                    <Field label={t(dialogWords.name)}>
+                        {id => (
+                            <TextInput
+                                id={id}
+                                value={newTitle}
+                                onChange={e => setNewTitle(e.target.value)}
+                                placeholder={t(dialogWords.example)}
+                                autoFocus
+                                onKeyDown={e => {
+                                    if (e.key !== 'Enter') return;
+                                    // Enter on the phase's name goes on to its first topic.
+                                    if (withFirstTopic && !firstTopic.trim()) firstTopicRef.current?.focus();
+                                    else handleCreate();
+                                }}
+                            />
+                        )}
+                    </Field>
+                    {withFirstTopic && (
+                        <Field label={t("First topic")}>
+                            {id => (
+                                <TextInput
+                                    id={id}
+                                    ref={firstTopicRef}
+                                    value={firstTopic}
+                                    onChange={e => setFirstTopic(e.target.value)}
+                                    placeholder={t("e.g., Fractions")}
+                                    onKeyDown={e => e.key === 'Enter' && handleCreate()}
+                                />
+                            )}
+                        </Field>
+                    )}
                 </div>
             </Modal>
         </div>

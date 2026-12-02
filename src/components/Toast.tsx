@@ -80,6 +80,16 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
                         <p className="text-sm font-medium text-slate-900 dark:text-white">{toast.message}</p>
                     </div>
                 )}
+                {toast.action && (
+                    // Closed first, so a second press cannot run it twice.
+                    <Button
+                        size="sm"
+                        onClick={(e) => { e.stopPropagation(); const { run } = toast.action!; onDismiss(toast.id); void run(); }}
+                        className="shrink-0 -my-1.5"
+                    >
+                        {toast.action.label}
+                    </Button>
+                )}
                 {toast.count > 1 && (
                     <span
                         aria-label={tr("{{count}} occurrences", { count: toast.count })}

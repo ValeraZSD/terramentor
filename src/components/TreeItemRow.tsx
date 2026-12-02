@@ -3,6 +3,7 @@ import { FOCUS_RING } from './ui/vocabulary';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useStore } from '../store';
+import { api } from '../api';
 import { isLeafNode, leafStatus, nextLeafStatus } from '../utils/tree';
 import { useCanHover } from '../utils/platform';
 import DropdownMenu from './DropdownMenu';
@@ -109,9 +110,17 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
     };
 
     const handleDelete = async () => {
+        // The last topic of a phase or section takes it along: the server says
+        // which row would go, so the question names it before the press.
+        const removes = await api.deleteEffect(node.id).then(r => r.removes, () => null);
+        const message = !removes
+            ? t("Delete \"{{title}}\"? You can bring it back from Recently deleted in Settings.", { title: node.title })
+            : removes.parent_id == null
+                ? t("Delete \"{{title}}\"? The phase \"{{container}}\" holds nothing else, so it goes too. You can bring both back from Recently deleted in Settings.", { title: node.title, container: removes.title })
+                : t("Delete \"{{title}}\"? The section \"{{container}}\" holds nothing else, so it goes too. You can bring both back from Recently deleted in Settings.", { title: node.title, container: removes.title });
         const confirmed = await showConfirm({
             title: t("Delete Item"),
-            message: t("Delete \"{{title}}\"? You can bring it back from Recently deleted in Settings.", { title: node.title }),
+            message,
             confirmLabel: t("Delete"),
             variant: 'danger',
         });
