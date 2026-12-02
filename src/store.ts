@@ -2149,7 +2149,7 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     openProjectNode: (projectId, nodeId) => {
-        // Cross-project deep link (Today hub / briefing action).
+        // Cross-project deep link (the atlas, a bridge, the assistant).
         // applyRoute → loadProjectData → revealNode handles the cold load.
         const nav = get()._navigate;
         if (nav) nav(`/project/${projectId}/tree/${nodeId}`);

@@ -582,7 +582,7 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
     const courseLang = useContentLang();
     const lang = surface === 'assistant' ? undefined : courseLang;
     // Safety net: `content` is typed as string, but it's frequently sourced from
-    // AI-generated JSON (insights, chat) that a local model can malform — e.g. a
+    // AI-generated JSON (chat) that a local model can malform — e.g. a
     // `message` field that arrives as an object/array/number. A non-string here
     // would throw `content.split is not a function` and take down the whole
     // workspace via the error boundary. Coerce instead so a bad payload degrades
