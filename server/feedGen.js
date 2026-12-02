@@ -17,10 +17,11 @@ import { isUnavailable } from './embeddings.js';
 import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
-import { lessonSourcesFor, resolveLessonCitations, teachingText, SPEC_FENCES } from './lessonSources.js';
+import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
+import { specFencesForReading } from './specFences.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
-import { learnerFaultForSlot } from './itemReports.js';
+import { learnerFaultForSlot, settleSlotRewrites } from './itemReports.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
 import { rejected } from './failureFacts.js';
@@ -764,14 +765,16 @@ function normalizePart(p) {
 /**
  * Text of the parts written BEFORE `curIndex`, so the next part continues the
  * sequence instead of re-teaching. Fenced visual SPECS are stripped (the next
- * part needs to know what was TAUGHT, not carry an SVG); real code blocks are
+ * part needs to know what was TAUGHT, not carry an SVG), a drill reads as its
+ * pairs (specFences.js); real code blocks are
  * KEPT, because in a programming topic the code is the taught thing and the
  * running example lives in it. Each prior part is
  * capped at an EQUAL share of PRIOR_PARTS_TOTAL (total / number-of-prior-parts),
  * so every part stays represented rather than the nearest ones eating the budget.
- * Returned in reading order [{ title, content }].
+ * Returned in reading order [{ title, content }]. Exported for
+ * tools/drill-reading-gates.mjs.
  */
-function collectPriorParts(nodeId, parts, curIndex) {
+export function collectPriorParts(nodeId, parts, curIndex) {
     // Gather every earlier part that actually has taught text.
     const collected = [];
     for (let j = 1; j < curIndex; j++) {
@@ -782,7 +785,7 @@ function collectPriorParts(nodeId, parts, curIndex) {
         if (!row) continue;
         // Without its sources line: a later part shown a finished source list
         // writes one of its own instead of leaving it to the app.
-        const content = teachingText(row.content).replace(SPEC_FENCES, '[visual]').trim();
+        const content = specFencesForReading(teachingText(row.content)).trim();
         if (!content) continue;
         collected.push({ title: parts[j - 1]?.title || `Part ${j}`, content });
     }
@@ -1322,7 +1325,10 @@ async function generateOne(f, missing, signal) {
     }
 
     if (missing.type === 'practice') {
-        const exercise = await generatePaperExercise(f.nodeId, f.title, { signal });
+        // An exercise written again because the learner reported the last one
+        // starts from what they said, as a reported lesson does.
+        const priorFault = learnerFaultForSlot(f.nodeId, 'paper', PRACTICE_SEQ);
+        const exercise = await generatePaperExercise(f.nodeId, f.title, { signal, priorFault });
         if (!exercise) {
             // Same contract as an ungradeable question: record the failure on the
             // plan and move on. No paper card is strictly better than one whose
@@ -1331,12 +1337,14 @@ async function generateOne(f, missing, signal) {
             meta.skippedPractice = true;
             db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
             console.warn(`[FeedGen] Skipped paper exercise for "${f.title}" (no valid exercise authored)`);
+            if (priorFault) settleSlotRewrites(f.nodeId, 'paper', PRACTICE_SEQ, 'failed');
             return;
         }
         db.prepare(`
             INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
             VALUES (?, 'practice', ?, ?, ?, 'ready')
         `).run(f.nodeId, PRACTICE_SEQ, JSON.stringify(exercise), JSON.stringify({ mode: exercise.mode, ...aiProvenanceFields({ job: 'questions' }) }));
+        if (priorFault) settleSlotRewrites(f.nodeId, 'paper', PRACTICE_SEQ, 'done');
         return;
     }
 
