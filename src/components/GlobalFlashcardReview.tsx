@@ -399,7 +399,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
      * the screen still describes the truth.
      */
     const handleUndo = useCallback(async () => {
-        if (writing.current || !queue.canGoBack) return;
+        // Undo writes too: greyed while the computer is gone, like the ratings.
+        if (writing.current || !queue.canGoBack || serverDown()) return;
         const step = undoSteps.current[undoSteps.current.length - 1];
         if (!step) return;
         const card = cards[step.index];
@@ -733,6 +734,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             {...SESSION_TOOL}
                             onClick={() => void handleUndo()}
                             busy={undoing}
+                            disabled={down}
                             // The label is `hidden sm:inline`, so on a phone the
                             // button is an icon and a title attribute — neither
                             // of which a screen reader announces.

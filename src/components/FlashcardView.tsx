@@ -125,7 +125,8 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
 
     /** Put the previous card's schedule back and return to it. */
     const handleUndo = async () => {
-        if (writing.current || !queue.canGoBack) return;
+        // Undo writes too: greyed while the computer is gone, like the ratings.
+        if (writing.current || !queue.canGoBack || serverDown()) return;
         const step = undoSnapshots.current[undoSnapshots.current.length - 1];
         if (!step) return;
         const card = flashcards[step.index];
@@ -210,6 +211,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                             variant="quiet"
                             onClick={() => void handleUndo()}
                             busy={undoing}
+                            disabled={down}
                             aria-label={t("Undo the last rating")}
                             title={t("Go back to the previous card and take back its rating")}
                             icon={<Undo2 className="w-4 h-4" aria-hidden="true" />}
