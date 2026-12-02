@@ -10,14 +10,14 @@ import {
     vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
-import { generateMaterial } from './studyMaterial.js';
+import { generateMaterial, checkLessons, checkWantsLessons, bankLessons, retireOutlineBanks } from './studyMaterial.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
 import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
-import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
+import { lessonSourcesFor, resolveLessonCitations, teachingText, SPEC_FENCES } from './lessonSources.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot } from './itemReports.js';
@@ -463,9 +463,14 @@ async function reverifyOne(f, entry, signal) {
     // What the first check read: a paper exercise was written from the
     // topic's material alone, a feed question from its lesson part as well.
     const source = entry.where === 'feed' && !practice ? feedQuestionSource(entry.feedItemId) : questionSource(entry.nodeId ?? f.nodeId);
-    const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source });
+    // A bank written from the lessons is re-checked against them as well.
+    const taught = entry.where === 'bank' ? bankLessons(entry.quizId) : '';
+    const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source, taught });
     const outcome = applyVerdict(entry, verdict);
     console.log(`[FeedGen] Re-verified a ${practice ? 'paper exercise' : `${entry.where} question`} on "${f.title}": ${outcome}${verdict.available ? '' : ` (${verdict.reason})`}`);
+    // A bank from the lessons written while the verifier was away takes over
+    // from the older banks once enough of it is confirmed.
+    if (taught && outcome === 'confirmed') retireOutlineBanks(entry.nodeId ?? f.nodeId);
     return outcome;
 }
 
@@ -756,12 +761,6 @@ function normalizePart(p) {
     return null;
 }
 
-// Fence languages that are a SPEC for the renderer rather than taught content.
-// Only these are stripped from the prior-part context; a code block in a real
-// language IS the material and must survive, or the next part cannot see the
-// class it is supposed to keep building on and simply declares its own.
-const SPEC_FENCES = /^```(mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?^```/gm;
-
 /**
  * Text of the parts written BEFORE `curIndex`, so the next part continues the
  * sequence instead of re-teaching. Fenced visual SPECS are stripped (the next
@@ -1045,9 +1044,13 @@ export function pendingMaterial(nodeId) {
     if (!plan) return null;
     const meta = safeParse(plan.meta) || {};
 
-    if (fs.prepareCheck && !meta.skippedCheck) {
-        if (ownedQuestions(nodeId) < MIN_GATE_QUESTIONS) return { type: 'material', kind: 'mastery_check', plan };
-    }
+    if (fs.prepareCheck && !meta.skippedCheck && ownedQuestions(nodeId) < MIN_GATE_QUESTIONS) return { type: 'material', kind: 'mastery_check', plan };
+    // A taught topic holding an unanswered bank the app wrote before its
+    // lessons gets one written from them (studyMaterial.js
+    // `checkWantsLessons`), once: `lessonCheck` records the try. A different
+    // ask from the one `skippedCheck` closed (that was a bank from the outline),
+    // so it does not stop this one.
+    if (fs.prepareCheck && !meta.lessonCheck && checkWantsLessons(nodeId)) return { type: 'material', kind: 'mastery_check', plan };
 
     if (fs.prepareCards && !meta.skippedCards) {
         const has = db.prepare(`SELECT 1 FROM live_flashcards flashcards WHERE node_id = ? LIMIT 1`).get(nodeId);
@@ -1241,6 +1244,12 @@ async function generateOne(f, missing, signal) {
         // whole bank then waits for the last part, which is safe.
         const plan = db.prepare(`SELECT id, meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
         if (!plan) return;
+        // A bank withdrawn while the map was being made (a check from the
+        // lessons took over, studyMaterial.js `retireOutlineBanks`): this map
+        // places questions no longer asked, and the next burst maps the bank
+        // that is.
+        const live = db.prepare('SELECT 1 FROM live_quizzes quizzes WHERE id = ?');
+        if ([...new Set(bank.map(b => b.quizId))].some(id => !live.get(id))) return;
         const meta = safeParse(plan.meta) || {};
         meta.bankParts = assigned
             ? { map: Object.fromEntries(bank.map((b, k) => [b.question.uuid, assigned[k]])), ...aiProvenanceFields({ job: 'courses' }) }
@@ -1256,6 +1265,19 @@ async function generateOne(f, missing, signal) {
     }
 
     if (missing.type === 'material') {
+        // A check written from the lessons is tried once per topic
+        // (`pendingMaterial`): recorded however it ends, unless the burst ends
+        // before the bank is saved.
+        const fromLessons = missing.kind === 'mastery_check' && !!checkLessons(f.nodeId);
+        const lastLessonBank = () => db.prepare("SELECT MAX(id) FROM live_quizzes quizzes WHERE node_id = ? AND origin = 'lesson'").pluck().get(f.nodeId) || 0;
+        const banksBefore = fromLessons ? lastLessonBank() : 0;
+        // Merged into the plan's meta as it is NOW: the model call may have
+        // changed it meanwhile (`retireOutlineBanks` drops `bankParts`).
+        const markPlan = (patch) => {
+            const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
+            db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`)
+                .run(JSON.stringify({ ...(safeParse(row?.meta) || {}), ...patch }), missing.plan.id);
+        };
         try {
             const { count } = await generateMaterial(f.nodeId, missing.kind, {
                 questionCount: MATERIAL_QUESTIONS, cardCount: MATERIAL_CARDS, signal,
@@ -1266,24 +1288,34 @@ async function generateOne(f, missing, signal) {
             const short = missing.kind === 'flashcards'
                 ? !count
                 : ownedQuestions(f.nodeId) < MIN_GATE_QUESTIONS;
-            if (short) {
-                const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
-                const meta = safeParse(row?.meta) || {};
-                meta[missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck'] = true;
-                db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
-                console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
+            if (short || fromLessons) {
+                markPlan({
+                    ...(short ? { [missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck']: true } : {}),
+                    ...(fromLessons ? { lessonCheck: true } : {}),
+                });
+                if (short) console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
             }
         } catch (err) {
             // A final refusal is no verdict on the topic either: it ends the burst, unrecorded.
-            if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
+            if (signal?.aborted || err?.final === true || isTransient(err, signal)) {
+                // Stopped while its questions were being checked: the bank is
+                // saved, its unchecked questions wait for the background
+                // re-check, and it is the topic's one try.
+                if (fromLessons && lastLessonBank() > banksBefore) markPlan({ lessonCheck: true });
+                throw err; // retried by generateStep
+            }
             // The model could not write usable material for this topic. Record
             // it and move on: the mastery check and the card panel both still
             // generate on demand, so the learner is no worse off than before
             // this tier existed — and a topic that fails every burst would
             // otherwise spend the whole background budget on itself.
-            const meta = safeParse(missing.plan.meta) || {};
-            meta[missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck'] = true;
-            db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
+            // A failed check from the lessons on a topic that still holds a bank
+            // closes only that ask: `skippedCheck` is for a topic left with none.
+            const holdsBank = missing.kind === 'mastery_check' && ownedQuestions(f.nodeId) >= MIN_GATE_QUESTIONS;
+            markPlan({
+                ...(holdsBank ? {} : { [missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck']: true }),
+                ...(fromLessons ? { lessonCheck: true } : {}),
+            });
             console.warn(`[FeedGen] Skipped ${missing.kind} for "${f.title}": ${err.message}`);
         }
         return;
