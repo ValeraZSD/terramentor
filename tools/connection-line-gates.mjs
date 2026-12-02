@@ -438,6 +438,7 @@ console.log('--- the mastery check ---');
     check('...no result screen, the reason is said', !/Mastery check passed|Not Yet Mastered/.test(m.host.textContent) && UNCHECKED.test(m.host.textContent),
         m.host.textContent.slice(0, 300));
     check('...and the typed answer is still there', m.host.querySelector('textarea')?.value === RIGHT);
+    check('...and the note says the answers are kept', /answers are still here/i.test(m.host.textContent), m.host.textContent.slice(0, 300));
     // The next press reaches the server, which refuses the save: its error shows,
     // not the earlier note about a computer that is answering again.
     net.routes = {

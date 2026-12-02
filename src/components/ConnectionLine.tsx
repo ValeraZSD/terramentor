@@ -49,6 +49,8 @@ export function UncheckedNote({ down, many = false, className = '' }: { down: bo
                     : many
                         ? t("Couldn't reach your computer, so your answers weren't checked.")
                         : t("Couldn't reach your computer, so this answer wasn't checked.")}
+                {/* A whole set of answers waits behind one Submit: say it is safe. */}
+                {many && <> {t("Your answers are still here.")}</>}
             </span>
         </p>
     );
