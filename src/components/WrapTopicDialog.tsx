@@ -21,14 +21,13 @@ export default function WrapTopicDialog() {
     const [name, setName] = useState('');
     const [busy, setBusy] = useState(false);
 
-    // A new ask starts from the topic's own title: the phase is usually named
-    // after what it now holds, and the field is selected so typing replaces it.
-    // Set while rendering, not in an effect: the dialog focuses (and so
-    // selects) the field when it opens, and an empty field selects nothing.
+    // A new ask starts with an empty name: the topic's own title as the default
+    // gave a phase and its first topic the same name whenever the learner
+    // pressed on without reading. The button stays greyed until a name is in.
     const [shownAsk, setShownAsk] = useState(ask);
     if (ask !== shownAsk) {
         setShownAsk(ask);
-        if (ask) setName(ask.topic.title);
+        setName('');
         setBusy(false);
     }
 
@@ -65,8 +64,8 @@ export default function WrapTopicDialog() {
                 <div className="space-y-2 text-sm text-slate-600 dark:text-slate-300">
                     <p className="break-words">
                         {section
-                            ? t('"{{title}}" keeps its lessons, cards and progress, and becomes the first topic of the new section.', { title })
-                            : t('"{{title}}" keeps its lessons, cards and progress, and becomes the first topic of the new phase.', { title })}
+                            ? t('This topic already holds lessons, cards or progress, so nothing can go inside it. It moves into a new section and keeps all of them.')
+                            : t('This topic already holds lessons, cards or progress, so nothing can go inside it. It moves into a new phase and keeps all of them.')}
                     </p>
                     {added && <p className="break-words">{t('"{{added}}" goes in after it.', { added })}</p>}
                 </div>
@@ -76,7 +75,7 @@ export default function WrapTopicDialog() {
                             id={id}
                             value={name}
                             onChange={e => setName(e.target.value)}
-                            onFocus={e => e.currentTarget.select()}
+                            placeholder={t('e.g., The basics')}
                             disabled={busy}
                         />
                     )}

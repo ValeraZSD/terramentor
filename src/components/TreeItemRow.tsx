@@ -113,14 +113,18 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
         // The last topic of a phase or section takes it along: the server says
         // which row would go, so the question names it before the press.
         const removes = await api.deleteEffect(node.id).then(r => r.removes, () => null);
-        const message = !removes
-            ? t("Delete \"{{title}}\"? You can bring it back from Recently deleted in Settings.", { title: node.title })
-            : removes.parent_id == null
-                ? t("Delete \"{{title}}\"? The phase \"{{container}}\" holds nothing else, so it goes too. You can bring both back from Recently deleted in Settings.", { title: node.title, container: removes.title })
-                : t("Delete \"{{title}}\"? The section \"{{container}}\" holds nothing else, so it goes too. You can bring both back from Recently deleted in Settings.", { title: node.title, container: removes.title });
+        // When a phase goes too, the title names both rows: the body alone was
+        // easy to skim past.
+        const names = { title: node.title, container: removes?.title ?? '' };
         const confirmed = await showConfirm({
-            title: t("Delete Item"),
-            message,
+            title: !removes
+                ? t("Delete Item")
+                : removes.parent_id == null
+                    ? t("Delete \"{{title}}\" and the phase \"{{container}}\"?", names)
+                    : t("Delete \"{{title}}\" and the section \"{{container}}\"?", names),
+            message: !removes
+                ? t("Delete \"{{title}}\"? You can bring it back from Recently deleted in Settings.", names)
+                : t("\"{{container}}\" holds nothing else. You can bring both back from Recently deleted in Settings.", names),
             confirmLabel: t("Delete"),
             variant: 'danger',
         });
