@@ -269,7 +269,9 @@ function Chip({ label, paint }: { label: string; paint: string | CornerLayers })
             >
                 {typeof paint !== 'string' && <TopLayer paint={paint.top} />}
             </span>
-            {label}
+            {/* One line: a label that does not fit makes the switch stand its
+                segments apart (SegmentedControl), never breaks inside one. */}
+            <span className="whitespace-nowrap">{label}</span>
         </span>
     );
 }
