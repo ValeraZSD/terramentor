@@ -725,7 +725,10 @@ section('5. where it is mounted, and what SECURITY.md says it sends');
         /sentence around it/.test(says) && says.includes(`up to ${capOf('EXPLAIN_PART_MAX')} characters of the lesson part`)
         && says.includes(`at most ${capOf('EXPLAIN_CONTEXT_MAX')} characters`)
         && /buildNodeContext\(nodeId, \{ completedTopics: true \}\)/.test(routeSrc)
-        && sent.every(([doc, code]) => says.includes(doc) && aiSrc.includes(code)), says);
+        && sent.every(([doc, code]) => says.includes(doc) && aiSrc.includes(code))
+        // ...and the recipe buildNodeContext reads names each of those pieces.
+        && /'overview', 'notes', 'subtopics', 'resources', 'media'/.test(aiSrc)
+        && /completedTopics \? \['completed'\]/.test(aiSrc) && /profile \? \['profile'\]/.test(aiSrc), says);
 }
 const lesson = read('src/components/feed/LessonCard.tsx');
 ok('the lesson mounts it on the whole part', /<SelectionExplain nodeId=\{card\.nodeId\} nodeTitle=\{card\.nodeTitle\} rootRef=\{articleRef\} \/>/.test(lesson));
