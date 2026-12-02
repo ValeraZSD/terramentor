@@ -165,6 +165,7 @@ check('a letter at the end of a key is kept ("vitamin" for "vitamin a" goes to t
 section('2. sameAnswer');
 // Invisible characters, built from their code points so the fixture shows them.
 const RLM = String.fromCharCode(0x200f), SHY = String.fromCharCode(0xad), ZWNJ = String.fromCharCode(0x200c);
+const IPLUS = String.fromCharCode(0x2064);
 const SAME = [
     // Rows feed-gates.mjs pins too: packaging stays forgiven.
     ['the same answer, differently packaged', '525 Hz', 'The answer is 525 Hz', true],
@@ -203,17 +204,26 @@ const SAME = [
     ['a minus before a one-letter variable', 'x-y', 'xy', false],
     ['a number written ".5" is not 5', '.5', '5', false],
     ['German "was" asks "what"; it is no copula', 'Was ist das', 'ist das', false],
+    ['a hyphen is a sign of its own', '--dry-run', '--dryrun', false],
+    ['a hyphen is no product', 'a-bc', 'abc', false],
+    ['"**" inside an answer is a power', '2**3', '23', false],
+    ['underscores are part of a name', '__init__', 'init', false],
+    ['a quoted value is a string', "'5'", '5', false],
+    ['a dot product is not a cross product', 'a·b', 'a×b', false],
+    ['a factorial after a letter', 'n!', 'n', false],
+    ['a closing colon in code', 'else:', 'else', false],
+    ['a dot after a letter is no decimal point', 'x.5', 'x0.5', false],
+    ['an invisible plus in a mixed number', `2${IPLUS}1/2`, '21/2', false],
     // Same answers.
     ['an invisible direction mark', `${RLM}oxygen`, 'oxygen', true],
     ['a soft hyphen inside a word', `oxy${SHY}gen`, 'oxygen', true],
     ['a zero-width non-joiner parts words as a space does', `می${ZWNJ}خواهم`, 'می خواهم', true],
     ['markdown bold around an option', '**mitochondria**', 'mitochondria', true],
     ['code ticks around an expression', '`x+1`', 'x+1', true],
-    ['single quotes around the whole answer', "'oxygen'", 'oxygen', true],
-    ['a closing colon or ellipsis', 'oxygen…', 'oxygen:', true],
-    ['a full-width exclamation mark', 'кот！', 'кот', true],
+    ['a closing ellipsis', 'oxygen…', 'oxygen', true],
+    ['a full-width question mark', 'кот？', 'кот', true],
     ['an Arabic question mark', 'قط؟', 'قط', true],
-    ['a hyphen inside a word', 'e-mail', 'email', true],
+    ['an invisible plus reads as a plus', `2${IPLUS}1/2`, '2+1/2', true],
     ['a Hebrew maqaf parts two words', 'בית־ספר', 'בית ספר', true],
     ['".5" is 0.5', '.5', '0.5', true],
     ['a one-word copula option agrees with itself', 'is', 'is', true],

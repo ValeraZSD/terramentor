@@ -51,32 +51,35 @@ export function answerTokens(s) {
         // soft hyphen) are no part of an answer; a zero-width non-joiner
         // separates two words as a space does.
         .replace(/\u200c/g, ' ')
+        // An invisible plus keeps its meaning: a mixed number "2 1/2" pasted
+        // from rendered maths is 2 + 1/2, never 21/2.
+        .replace(/\u2064/g, '+')
         .replace(/\p{Cf}/gu, '')
-        // Markdown around a copied option: code ticks, bold, and single
-        // quotes around the whole answer.
-        .replace(/`+/g, '').replace(/\*\*|__/g, '')
-        .replace(/^\s*['‘’](.*)['‘’]\s*$/u, '$1')
+        // Markdown around a copied option: code ticks or bold around the
+        // whole answer. Inside an answer "**" is a power, so it stays.
+        .replace(/^\s*(`+|\*\*)(.+)\1\s*$/u, '$2')
         .replace(/\$/g, '')
         // Unicode minus / en-dash / figure-dash all mean "minus" here.
         .replace(/[−‒–]/g, '-')
         // Two-character relations and arrows are the one-character signs.
         .replace(/<=/g, '≤').replace(/>=/g, '≥').replace(/!=/g, '≠').replace(/->/g, '→').replace(/<-/g, '←')
-        .replace(/[*·⋅]/g, '×').replace(/÷/g, '/')
-        // A hyphen inside a word makes one word ("e-mail" is "email",
-        // "L-glucose" is not "glucose"). Before a single letter it is a minus:
-        // "x-y" is not "xy". An apostrophe or a Hebrew maqaf between letters
-        // parts two words ("l'eau").
-        .replace(/(?<=[\p{L}\p{M}])-(?=\p{L}{2})/gu, '')
+        // "*" is a product; a raised dot is its own sign (a dot product is
+        // not a cross product).
+        .replace(/\*/g, '×').replace(/·/g, '⋅').replace(/÷/g, '/')
+        // A hyphen is a sign of its own: "L-glucose" is not "glucose", "x-y"
+        // is not "xy", "--dry-run" is not "--dryrun". An apostrophe or a
+        // Hebrew maqaf between letters parts two words ("l'eau").
         .replace(/(?<=[\p{L}\p{M}])['’־](?=\p{L})/gu, ' ')
-        // ".5" is 0.5, never 5.
-        .replace(/(?<!\p{N})\.(?=\p{N})/gu, '0.')
+        // ".5" is 0.5, never 5 (not after a letter or a dot: "x.5", "1..5").
+        .replace(/(?<![\p{L}\p{M}\p{N}.])\.(?=\p{N})/gu, '0.')
         // Decimal comma is the norm in most of Europe, so "1,5" and "1.5" are
         // one number. Only between digits, so a list ("2, 3, 5") is untouched.
         .replace(/(\p{N}),(?=\p{N})/gu, '$1.')
         // Sentence punctuation is no part of an answer, in any script: commas,
-        // quotes, a full stop that is not a decimal point, and a ? ! : or …
-        // closing a word (after a number or a bracket, "5!" is a factorial).
-        .replace(/(?<=[\p{L}\p{M}]\s*)[?!:…。？！：؟।॥]+\s*$/u, '')
+        // quotes, a full stop that is not a decimal point, and a ? or …
+        // closing a word. A closing ! or : stays: "n!" is a factorial, "else:"
+        // is code.
+        .replace(/(?<=[\p{L}\p{M}]\s*)[?…。？؟।॥]+\s*$/u, '')
         .replace(/(?<!\p{N})\.|\.(?!\p{N})/gu, ' ')
         .replace(/[,;"«»“”„¿¡、，；「」『』،؛।॥]/g, ' ')
         // A minus belongs to the number only when it PREFIXES one: "x - 3" is
