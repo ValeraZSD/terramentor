@@ -653,8 +653,9 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
                 className,
             )}
             style={style}
-            onPointerDown={onPointerDown}
-            onMouseDown={onMouseDown}
+            // Not controls: they keep the page's selection while a button
+            // here is pressed, like `KEEP_EVENTS` (the panel's role is above).
+            {...{ onPointerDown, onMouseDown }}
         >
             {children}
         </div>,
