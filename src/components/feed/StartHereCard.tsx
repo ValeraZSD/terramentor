@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 
+/** `writing`: the course being written ('' when it has no name yet), or null. */
 export default function StartHereCard({ writing }: { writing: string | null }) {
     const { t } = useTranslation();
     const navigate = useAppNavigate();
@@ -31,7 +32,7 @@ export default function StartHereCard({ writing }: { writing: string | null }) {
                 </>
             ) : (
                 <>
-                    <p className="mt-2 text-lg font-semibold text-slate-900 dark:text-white break-words">{writing}</p>
+                    <p className="mt-2 text-lg font-semibold text-slate-900 dark:text-white break-words">{writing || t("Your new course")}</p>
                     <p role="status" className="mt-1 flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
                         <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none text-accent-fg" aria-hidden="true" />
                         {t("Writing your first lesson. It opens here when it is ready.")}

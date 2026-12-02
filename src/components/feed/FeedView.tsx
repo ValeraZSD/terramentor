@@ -74,10 +74,11 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const currentProjectId = useStore(s => s.currentProjectId);
     const projects = useStore(s => s.projects);
     // The course being written, if any: a run this window started or reattached
-    // to, else a project the server still marks as generating.
+    // to, else a project the server still marks as generating. '' = a course
+    // with no name yet (a run from a link or file names itself later).
     const writingCourse = useCreationRuns(s => {
         const live = s.order.map(k => s.runs[k]).find(r => isRunLive(r));
-        return live ? live.name : null;
+        return live ? live.name.trim() : null;
     }) ?? projects.find(p => p.ai_generating === 1)?.name ?? null;
     const studyNode = studying ? findNode(tree, studyNodeId) : null;
     const studyPath = studying ? getNodePath(tree, studyNodeId).slice(0, -1) : [];
@@ -91,6 +92,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const scopeMatches = scopeKey(feedScope) === wantScope;
     const feedCards = useStore(s => s.feedCards);
     const firstCourseWriting = writingCourse != null && feedCards.every(c => c.kind === 'notice');
+    // "Create your first course" only to a library with no course at all: one
+    // whose courses are all finished or archived has an empty Today too.
+    const startHere = writingCourse != null || projects.length === 0;
     const feedHeader = useStore(s => s.feedHeader);
     const feedLoading = useStore(s => s.feedLoading);
     const feedExhausted = useStore(s => s.feedExhausted);
@@ -112,6 +116,15 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const loadFeed = useStore(s => s.loadFeed);
     const extendFeed = useStore(s => s.extendFeed);
     const pullFeedUpdates = useStore(s => s.pullFeedUpdates);
+    // The feed sends no "nothing to study" notice while a course is written, so
+    // an empty Today must ask again once the writing ends, or it would keep
+    // showing the card's empty state beside a course that now exists.
+    const wasWriting = useRef(writingCourse != null);
+    useEffect(() => {
+        const now = writingCourse != null;
+        if (wasWriting.current && !now && !scoped) void pullFeedUpdates({ force: true });
+        wasWriting.current = now;
+    }, [writingCourse, scoped, pullFeedUpdates]);
     const retryLessonWrite = useStore(s => s.retryLessonWrite);
     const retryStreamLessonWrite = useStore(s => s.retryStreamLessonWrite);
     const setView = useStore(s => s.setView);
@@ -493,8 +506,8 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     {/* One next step, not a checklist of five: make a course, or
                         wait for the one being written (composeFeed sends no
                         "nothing to study" notice while it is). */}
-                    {!scoped && <StartHereCard writing={writingCourse} />}
-                    {scoped && <div className="text-center max-w-sm mx-auto px-6 py-8">
+                    {!scoped && startHere && <StartHereCard writing={writingCourse} />}
+                    {(scoped || !startHere) && <div className="text-center max-w-sm mx-auto px-6 py-8">
                         <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
                         <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active projects yet")}</p>
                         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">

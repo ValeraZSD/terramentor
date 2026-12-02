@@ -197,6 +197,7 @@ export default function ProjectsGrid() {
             pageLink.current = link;
             setShowCreate(false);
             setDraft(null);
+            setToForm(false);
             setCourseLink(null);
             setLinkPage({ link, course: null });
             readLinkedCourse(link).then(
