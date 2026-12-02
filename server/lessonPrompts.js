@@ -28,6 +28,7 @@ import { AI_PROMPTS, aiProvenance, generateResponse } from './ai.js';
 import { readReplyObject } from './jsonRepair.js';
 import { feedRowIsProof } from './questionTrust.js';
 import { apiError } from './clientError.js';
+import { specFencesForReading } from './specFences.js';
 
 export const PRE_QUESTIONS_MAX = 1;
 // A tap, never typing: choice and true/false only.
@@ -38,7 +39,6 @@ export const EXPLANATION_MAX = 2000;
 // prose, and a long animation would push the explanation out of a small model.
 // A code listing stays: on a programming course it IS what the part teaches.
 const PART_TEXT_MAX = 6000;
-const SPEC_FENCES = /^```(mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?(^```|$(?![\s\S]))/gm;
 
 /** One tap, graded here with no model: a pre-question must work with none set up. */
 const gradedLocally = (q) => !!q && TAP_FORMATS.has(q.type) && ANSWER_FORMATS[q.type]?.grading === 'local' && hasUsableKey(q);
@@ -146,13 +146,13 @@ export function recordPreQuestions(nodeId, { outcome, items }) {
 }
 
 /**
- * The part's text for the marker: visuals out, code kept, capped. A long part
+ * The part's text for the marker: visuals out, drills as their pairs, code
+ * kept, capped (specFences.js). A long part
  * loses its MIDDLE, not its end: the conclusion is what an explanation most
  * often states.
  */
 export function partProse(markdown) {
-    const text = String(markdown || '')
-        .replace(SPEC_FENCES, '[figure]')
+    const text = specFencesForReading(String(markdown || ''), { label: '[figure]', unclosed: true })
         .replace(/\n{3,}/g, '\n\n')
         .trim();
     if (text.length <= PART_TEXT_MAX) return text;
