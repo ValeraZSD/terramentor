@@ -27,7 +27,7 @@
  * Deterministic: a scratch database, no model, no network.
  */
 
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -485,8 +485,16 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
     // The container case: the commit comes from the build argument.
     const savedSha = process.env.GIT_SHA;
     process.env.GIT_SHA = '0123abcd4567ef890123abcd4567ef890123abcd';
+    // A quiet start (server/extension.js): the feed's start-up kick would
+    // otherwise run a burst five seconds after boot. On a slow machine that
+    // lands mid-gate, takes the feed section's first failure on another
+    // course's topic and starts the writer's backoff before the section asks.
+    const quietHooks = join(scratch, 'quiet-start.mjs');
+    writeFileSync(quietHooks, 'export default { quietStart: true };\n');
+    process.env.TERRAMENTOR_EXTENSION = quietHooks;
     const { serverReady } = await import('../server/index.js');
     await serverReady;
+    delete process.env.TERRAMENTOR_EXTENSION;
     if (savedSha === undefined) delete process.env.GIT_SHA; else process.env.GIT_SHA = savedSha;
     const ai = await import('../server/ai.js');
     const tasks = await import('../server/tasks.js');
@@ -645,14 +653,11 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
         for (let waited = 0; waited < ms && feedErrors().length === before; waited += 50) await new Promise(r => setTimeout(r, 50));
         return feedErrors()[0]?.detail || null;
     };
-    // Only the hang needs the short time limit. Under it, a loaded runner can
-    // take longer than 300 ms to answer the 402, which then counts as a
-    // timeout and waits out the writer's backoff instead of being logged.
-    const refusedWhy = await failFeed('refuse402');
     const shortTimeouts = { ...ai.OPERATION_TIMEOUTS };
     for (const k of Object.keys(ai.OPERATION_TIMEOUTS)) ai.OPERATION_TIMEOUTS[k] = 300;
-    let timeoutWhy;
+    let refusedWhy, timeoutWhy;
     try {
+        refusedWhy = await failFeed('refuse402');
         timeoutWhy = await failFeed('hang');
     } finally {
         Object.assign(ai.OPERATION_TIMEOUTS, shortTimeouts);
