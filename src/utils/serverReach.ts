@@ -102,6 +102,8 @@ let retries = 0;
 let watching = false;
 /** Counts answered responses, so a probe can tell an answer came while it was out. */
 let answers = 0;
+/** `answers` when the probe now out was sent. */
+let answersAtProbe = 0;
 /** Bumped by `resetServerReach`: a probe sent before it publishes nothing after it. */
 let epoch = 0;
 const listeners = new Set<() => void>();
@@ -137,12 +139,21 @@ export function noteNoAnswer(): void {
 /**
  * Ask the server directly whether it is there. Resolves true when it is NOT
  * (and the line goes up), false when it answered. Calls made while a probe is
- * out share that probe.
+ * out share that probe, unless a request was answered after it was sent: its
+ * silence is then set aside, so a failure that came after that answer gets a
+ * probe of its own once it ends (else the line stayed hidden while the
+ * computer was gone).
  */
 export function confirmUnreachable(): Promise<boolean> {
-    if (probing) return probing;
+    if (probing) {
+        if (answers === answersAtProbe) return probing;
+        const joined = answers;
+        const epochJoined = epoch;
+        return probing.then((gone) => (gone || answers !== joined || epoch !== epochJoined ? gone : confirmUnreachable()));
+    }
     watch();
     const answersBefore = answers;
+    answersAtProbe = answers;
     const epochBefore = epoch;
     const mine: Promise<boolean> = probe().then((answered) => {
         if (epoch !== epochBefore) return !answered;

@@ -21,7 +21,7 @@ import { DialogFooter } from './ui/Dialog';
 import ReportItem, { reportedLine } from './ui/ReportItem';
 import { UncheckedNote } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
-import { gotNoAnswer, isSlowCheck, isUnreached } from '../utils/serverReach';
+import { gotNoAnswer, isSlowCheck } from '../utils/serverReach';
 import { holdReload } from '../utils/freshness';
 import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
@@ -148,10 +148,13 @@ export default function MasteryGateModal({
     const lastTriggerRef = useRef<string | null>(null);
     // The attempt id of the check on screen, tied to the draw it answers.
     const attemptRef = useRef<{ questions: DrawnQuestion[]; answers: string; id: string } | null>(null);
-    // The verdicts of a sitting graded in full whose save got no answer: Submit
-    // again sends them as they were, with the same attempt id, rather than
-    // asking the checker again for a score that could come out different.
-    const gradedRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number } | null>(null);
+    // The verdicts of a sitting graded in full whose save may have reached the
+    // server (no answer, or our own timeout): Submit again sends them as they
+    // were, with the same attempt id, rather than asking the checker again for
+    // a score that could come out different. A save the server refused was
+    // stored nowhere, so the next Submit grades afresh, unless an earlier send
+    // of the same attempt may have been (`mayBeStored` sticks).
+    const gradedRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; mayBeStored?: boolean } | null>(null);
     // A sitting whose save went out and got no reply: it may have landed. Until
     // a reply comes, Send again sends exactly it, with its attempt id, and the
     // answers stay as they were sent; an edit would be a second sitting the
@@ -494,7 +497,7 @@ export default function MasteryGateModal({
                 if (graded.correct) correct++;
                 results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), explanation: graded.explanation, run: graded.run };
             }
-            gradedRef.current = { questions, answers: answerKey, results, correct };
+            gradedRef.current = prior ?? { questions, answers: answerKey, results, correct };
             setAnswerResults(results);
 
             const kept = questions.filter((_, i) => !out.has(i));
@@ -561,16 +564,25 @@ export default function MasteryGateModal({
             // which re-reads the tree and the dashboard, tells the card that
             // opened the check and looks for a finished project.
         } catch (err: unknown) {
-            // The save went out and no reply came (no answer, or our own
-            // timeout): it may have landed, so the next send is this one again.
-            // A reply of any kind (a refusal) ends that.
-            const noReply = saving && (isUnreached(err) || (err as { timedOut?: unknown } | null)?.timedOut === true);
-            if (!noReply) sentRef.current = null;
-            setAwaitingReply(noReply);
-            // A check or the save got no answer from the computer: no
-            // verdicts are shown and nothing was recorded. The note says which:
-            // after a lost save the answers WERE checked.
-            if (await gotNoAnswer(err)) { setUnreached(saving ? 'unsaved' : 'lost'); return; }
+            // A check got no answer from the computer: no verdicts are shown
+            // and nothing was recorded. A save that got no answer in time
+            // (none at all, or our own timeout, its body included) may be
+            // stored or not: the note says it could not be confirmed, never
+            // that it was not saved, and the answers WERE checked. So may a
+            // save the server accepted (200) whose body came back cut short
+            // and unreadable (`SyntaxError`).
+            const noAnswer = await gotNoAnswer(err);
+            const mayBeStored = saving && (noAnswer || (err as { timedOut?: unknown } | null)?.timedOut === true || err instanceof SyntaxError);
+            // Such a save may have landed, so the next send is this one again,
+            // the answers locked as sent; a reply of any kind (a refusal) ends that.
+            if (!mayBeStored) sentRef.current = null;
+            setAwaitingReply(mayBeStored);
+            if (mayBeStored && gradedRef.current) gradedRef.current.mayBeStored = true;
+            else if (!gradedRef.current?.mayBeStored) gradedRef.current = null;
+            // A retry the server refused after an uncertain save: the first
+            // send may still be stored, so "not saved" could be false.
+            if (mayBeStored || (saving && gradedRef.current?.mayBeStored)) { setUnreached('unsaved'); return; }
+            if (noAnswer) { setUnreached('lost'); return; }
             if (!saving && isSlowCheck(err)) { setUnreached('slow'); return; }
             const reason = err instanceof Error ? err.message : String(err);
             setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason }));

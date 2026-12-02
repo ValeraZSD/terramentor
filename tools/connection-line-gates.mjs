@@ -91,9 +91,23 @@ globalThis.fetch = window.fetch = async (input, init = {}) => {
 const reset = (mode = 'up', routes = {}) => { net.mode = mode; net.routes = routes; net.log = []; };
 /** A request nobody answers: it ends only when its own signal aborts it. */
 const hang = (init) => new Promise((_, rej) => init.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError')), { once: true }));
-// The API's own request timeout is 30 s; the gate runs it in 40 ms.
+/** A 200 whose body never finishes: it errors only when the request's own signal aborts it. */
+const stall = (init) => new Response(new ReadableStream({
+    start(c) { init.signal?.addEventListener('abort', () => c.error(new DOMException('Aborted', 'AbortError')), { once: true }); },
+}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+/** A 200 whose connection drops mid-body. */
+const dropped = () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"corr')); c.error(new TypeError('network error')); } }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } });
+// The API's own request timeout is 30 s; the gate runs it in 40 ms. While
+// `held.on`, the line's retry waits are not run but kept, with their delay,
+// for a case to read and fire by hand.
 const realSetTimeout = globalThis.setTimeout;
-const quick = (fn, ms, ...rest) => realSetTimeout(fn, ms === 30000 ? 40 : ms, ...rest);
+const RETRY_WAITS = new Set([2000, 4000, 8000, 15000]);
+const held = { on: false, timers: [] };
+const quick = (fn, ms, ...rest) => {
+    if (held.on && RETRY_WAITS.has(ms)) { held.timers.push({ fn, ms }); return realSetTimeout(() => { }, 0); }
+    return realSetTimeout(fn, ms === 30000 ? 40 : ms, ...rest);
+};
 globalThis.setTimeout = quick;
 window.setTimeout = quick;
 
@@ -258,6 +272,19 @@ for (const [label, mode] of NO_ANSWER) {
     check('the check timed out and an answer came in while the probe was out: no verdict, no line',
         !crossed.verdict && crossed.error?.slowCheck === true && !M.reach?.serverDown?.(),
         crossed.verdict ? `returned ${JSON.stringify({ correct: crossed.verdict.correct, gradedBy: crossed.verdict.gradedBy })}` : '');
+    // The headers came, the body did not: the same as a check that timed out.
+    fresh();
+    reset('up', { '/api/ai/check-answer': stall });
+    const stalled = await act(() => M.gradeAnswer(OPEN_Q, RIGHT).then(v => ({ verdict: v }), e => ({ error: e })));
+    check('the checker\'s answer started but its body never finished: no verdict, told as slow',
+        !stalled.verdict && stalled.error?.slowCheck === true,
+        stalled.verdict ? `returned ${JSON.stringify({ correct: stalled.verdict.correct, gradedBy: stalled.verdict.gradedBy })}` : String(stalled.error));
+    fresh();
+    reset('chrome', { '/api/ai/check-answer': dropped });
+    const cut = await act(() => M.gradeAnswer(OPEN_Q, RIGHT).then(v => ({ verdict: v }), e => ({ error: e })));
+    check('the connection dropped mid-answer: no verdict, told as no answer from the computer',
+        !cut.verdict && M.reach?.isUnreached?.(cut.error) === true,
+        cut.verdict ? `returned ${JSON.stringify({ correct: cut.verdict.correct, gradedBy: cut.verdict.gradedBy })}` : String(cut.error));
 }
 if (M.reach) {
     // A probe sent before a reset publishes nothing after it.
@@ -315,13 +342,19 @@ if (!M.ConnectionLine || !M.reach) {
     check('any request answered again: the line goes', lineCount(page.host) === 0, page.host.textContent);
 
     fresh();
+    held.on = true; held.timers = [];
     reset('chrome');
     await call(); await settle();
     const up = lineCount(page.host) === 1;
+    // The probe's own 8 s limit is held too, harmlessly: every probe here is answered or refused at once.
+    const retries = held.timers.filter(r => r.ms !== 8000);
     reset('up');
-    await wait(3500);
-    check('the computer comes back with nothing else asked: the line goes by itself within seconds', up && lineCount(page.host) === 0,
-        `up before: ${up}; after: ${page.host.textContent}`);
+    await act(async () => { retries[0]?.fn(); await new Promise(r => setTimeout(r, 30)); });
+    await settle();
+    held.on = false;
+    check('the computer comes back with nothing else asked: the line goes by itself on the first retry, 2 s after it went up',
+        up && retries.length === 1 && retries[0].ms === 2000 && lineCount(page.host) === 0,
+        `up before: ${up}; retry waits ${retries.map(r => r.ms).join(', ') || 'none'}; after: ${page.host.textContent}`);
 
     // A request the app itself cancels (the learner closed what asked) is no sign of anything.
     fresh();
@@ -355,11 +388,94 @@ if (!M.ConnectionLine || !M.reach) {
         await settle();
         check('a probe that fails after a newer request was answered raises no line', lineCount(page.host) === 0, page.host.textContent);
     }
+    // ...but a request that fails AFTER that answer is news: it needs a probe
+    // of its own, or the line stays hidden while the computer is gone.
+    fresh();
+    {
+        let release = () => { };
+        const failing = () => { throw new TypeError('Failed to fetch'); };
+        const probe = () => new Promise((_, rej) => { release = () => rej(new TypeError('Failed to fetch')); });
+        reset('up', { '/api/projects': failing, '/api/build': probe });
+        await call();
+        net.routes = { '/api/build': probe };
+        await call();
+        net.routes = { '/api/build': probe, '/api/projects': failing };
+        await call();
+        // From here the computer is gone for everything, the next probe included.
+        net.mode = 'chrome'; net.routes = {};
+        await act(async () => { release(); await new Promise(r => setTimeout(r, 30)); });
+        await settle();
+        check('a failure after an answer that crossed the probe gets a probe of its own: the line goes up', lineCount(page.host) === 1,
+            `${page.host.textContent || 'no line'} | ${net.log.join(' ')}`);
+    }
     page.done();
 
-    const layout = readFileSync(join(ROOT, 'src/components/Layout.tsx'), 'utf8');
-    check('every screen: Layout draws the line, outside the exam-focus conditions',
-        /^\s*<ConnectionLine\s*\/>/m.test(layout), 'no unconditional <ConnectionLine /> in Layout.tsx');
+    // The exam in focus mode hides the header, which is what keeps the page
+    // clear of a phone's notch and clock: the line, then the top of the
+    // screen, keeps clear of them itself.
+    fresh();
+    reset('chrome');
+    {
+        const topPad = async (atTop) => {
+            const p = mount(h(M.ConnectionLine, { atTop }));
+            await act(async () => { await M.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+            const cls = p.host.querySelector('[data-connection-line]')?.className ?? '';
+            p.done();
+            return cls;
+        };
+        const atTop = await topPad(true);
+        const under = await topPad(false);
+        check('at the top of the screen (exam focus) the line keeps clear of the notch; under the header it does not',
+            /\bsafe-pt-\d/.test(atTop) && !/\bpy-/.test(atTop) && !/\bsafe-pt-/.test(under), `atTop: "${atTop}" | under the header: "${under}"`);
+    }
+
+    // Layout draws it on every screen: no condition around it, and in exam
+    // focus it is told it is at the top. Read from the parsed file, so a line
+    // moved inside `{!examFocus && ...}` fails however it is written.
+    {
+        const { parseTsx, forEachChild } = await import('./lib/tsxAst.mjs');
+        const { program, textOf } = parseTsx(readFileSync(join(ROOT, 'src/components/Layout.tsx'), 'utf8'), 'Layout.tsx');
+        const uses = [];
+        const visit = (n) => {
+            if (n.type === 'JSXElement' && n.openingElement.name.name === 'ConnectionLine') uses.push(n);
+            forEachChild(n, visit);
+        };
+        visit(program);
+        /** The nearest ancestor that makes it conditional, up to the JSX tree's root. */
+        const CONDITIONS = new Set(['JSXExpressionContainer', 'ConditionalExpression', 'LogicalExpression']);
+        const STOPS = new Set(['ReturnStatement', 'ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration']);
+        const condition = (n) => {
+            for (let p = n.parent; p; p = p.parent) {
+                if (CONDITIONS.has(p.type)) return textOf(p).slice(0, 60);
+                if (STOPS.has(p.type)) return null;
+            }
+            return null;
+        };
+        const conds = uses.map(condition);
+        check('every screen: Layout draws the line once, with no condition around it',
+            uses.length === 1 && conds[0] === null, `${uses.length} uses; ${conds.map(c => c ?? 'unconditional').join(' | ')}`);
+        const atTopAttr = uses[0]?.openingElement.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'atTop');
+        check('...and in exam focus it is drawn at the top', !!atTopAttr && /\bexamFocus\b/.test(atTopAttr.value ? textOf(atTopAttr.value) : ''),
+            atTopAttr ? textOf(atTopAttr) : 'no atTop on <ConnectionLine>');
+        // ...and while it shows there, the exam under it drops its own inset
+        // (ExamFrame's bar pads by --safe-top), or a notch-high band is left
+        // empty between them. Followed through one `const` if the condition
+        // is named.
+        let main = null;
+        const findMain = (n) => { if (!main && n.type === 'JSXElement' && n.openingElement.name.name === 'main') main = n; forEachChild(n, findMain); };
+        findMain(program);
+        const styleAttr = main?.openingElement.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'style');
+        const styleText = styleAttr?.value ? textOf(styleAttr.value) : '';
+        const decls = {};
+        const collect = (n) => { if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) decls[n.id.name] = textOf(n.init); forEachChild(n, collect); };
+        collect(program);
+        const expand = (s) => s.replace(/\b[A-Za-z_]\w*\b/g, (w) => (decls[w] && !/^use\w*\(/.test(decls[w]) ? `(${decls[w]})` : w));
+        const downName = Object.keys(decls).find(k => /^useServerDown\(\)$/.test(decls[k]));
+        const cond = expand(styleText);
+        check('...and the exam under it then drops its own top inset', /--safe-top['"]?\s*:\s*['"]0(px)?['"]/.test(styleText)
+            && /\bexamFocus\b/.test(cond) && !!downName && new RegExp(`\\b${downName}\\b`).test(cond),
+            `<main style>: ${styleText || 'none'}`);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -434,16 +550,23 @@ if (M.reach) {
     {
         const code = { type: 'code', language: 'javascript', question: 'Write add(a, b).', correct_answer: 'function add(a, b) { return a + b; }',
             tests: [{ call: 'add(1, 2)' }, { call: 'add(2, 3)' }, { call: 'add(0, 0)' }] };
-        const reasonShown = async (runner) => {
+        // A starting answer, so Check is pressable on its own merits.
+        const typed = { ...code, starter: 'function add(a, b) { return a + b; }' };
+        const seen = async (runner) => {
             globalThis.__st.state = { ...globalThis.__st.state, codeRunner: runner };
-            const cc = mount(h(M.InlineQuestion, { question: code, nodeId: 5, graded: null, onGraded() { } }));
+            const cc = mount(h(M.InlineQuestion, { question: typed, nodeId: 5, graded: null, onGraded() { } }));
             await settle();
-            const shown = UNCHECKED.test(cc.host.textContent) && /Write add/.test(cc.host.textContent);
+            const btn = anyButton(cc.host, 'Check answer');
+            const out = { reason: UNCHECKED.test(cc.host.textContent) && /Write add/.test(cc.host.textContent), check: btn ? (btn.disabled ? 'disabled' : 'enabled') : 'missing' };
             cc.done();
-            return shown;
+            return out;
         };
-        check('control: with the code runner off, a code question is greyed out like any checked answer', await reasonShown(false));
-        check('computer known gone: a code question the browser runs is greyed out too', await reasonShown(true));
+        const off = await seen(false);
+        const on = await seen(true);
+        check('control: with the code runner off, a code question is greyed out like any checked answer',
+            off.reason && off.check === 'disabled', JSON.stringify(off));
+        check('computer known gone: a code question the browser runs is greyed out too (the runner page comes from the computer)',
+            on.reason && on.check === 'disabled', JSON.stringify(on));
         globalThis.__st.state = { ...globalThis.__st.state, codeRunner: false };
     }
     reset('up');
@@ -555,8 +678,9 @@ if (M.reach) {
     await settle();
     const text = m.host.textContent;
     check('fixture: the save was sent once and lost', !!box && sent.length === 1, `box=${!!box} sent=${sent.length}`);
-    check('a lost SAVE of checked answers says they were not saved, not that they were not checked',
-        /weren'?t saved/.test(text) && !UNCHECKED.test(text), text.slice(0, 300));
+    // It may have been stored before the answer was lost: the note claims neither way.
+    check('a lost SAVE of checked answers says the save could not be confirmed, not that they were not saved or not checked',
+        /Couldn'?t confirm that your answers were saved/.test(text) && !/weren'?t saved|were not saved/.test(text) && !UNCHECKED.test(text), text.slice(0, 300));
     saveLost = false;
     reset('up', { ...net.routes });
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
@@ -565,6 +689,123 @@ if (M.reach) {
         sent.length === 2 && !!sent[0].attemptId && sent[0].attemptId === sent[1].attemptId && sent[0].score === sent[1].score,
         sent.map(s => `${s.attemptId} ${s.score}/${s.total}`).join(', '));
     check('...without asking the checker again', checks === 1, `checker asked ${checks} times`);
+    m.done();
+}
+// The server took the save but its answer never finished (our own timeout
+// ran out mid-body), or came back cut short (a 200 whose JSON ends early),
+// while the computer is there: it may be stored, so the note says so and
+// Submit again resends the same sitting.
+for (const [how, broken] of [
+    ['stalled mid-body', stall],
+    ['came back cut short', () => new Response('{"passed": tr', { status: 200, headers: { 'Content-Type': 'application/json' } })],
+]) {
+    fresh();
+    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a300000${i}-0000-4000-8000-000000000000` }))
+        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'a3000003-0000-4000-8000-000000000000' }]);
+    const sent = [];
+    let checks = 0;
+    let stalls = true;
+    reset('up', {
+        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
+        '/api/ai/check-answer': () => { checks++; return json({ correct: checks === 1, explanation: 'Fine.' }); },
+        '/api/projects/1/mastery/mastery-check': (init) => {
+            sent.push(JSON.parse(init.body));
+            return stalls ? broken(init) : json({ passed: true, pass_threshold: 0.8, completed: true });
+        },
+    });
+    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    await settle();
+    for (let i = 0; i < 3; i++) {
+        act(() => { buttons(m.host, '4')[0]?.click(); });
+        act(() => { buttons(m.host, 'Next')[0]?.click(); });
+    }
+    const box = m.host.querySelector('textarea');
+    if (box) act(() => typeInto(box, RIGHT));
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    const text = m.host.textContent;
+    check(`a save whose answer ${how}: the note says it could not be confirmed, not that it was not saved`,
+        !!box && sent.length === 1 && /Couldn'?t confirm that your answers were saved/.test(text) && !/were not saved|weren'?t saved/.test(text),
+        `sent=${sent.length}; ${text.slice(0, 300)}`);
+    stalls = false;
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    check(`...(${how}) Submit again resends the same sitting without asking the checker again`,
+        sent.length === 2 && sent[0].attemptId === sent[1].attemptId && sent[0].score === sent[1].score && checks === 1,
+        `checks=${checks}; ${sent.map(s => `${s.attemptId} ${s.score}/${s.total}`).join(', ')}`);
+    m.done();
+}
+{
+    // The server REFUSED the save: nothing was stored, so Submit again grades
+    // afresh (the checker may have changed since: a model reconnected).
+    fresh();
+    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a100000${i}-0000-4000-8000-000000000000` }))
+        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'a1000003-0000-4000-8000-000000000000' }]);
+    let checks = 0;
+    let refuse = true;
+    reset('up', {
+        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
+        '/api/ai/check-answer': () => { checks++; return json({ correct: true, explanation: 'Fine.' }); },
+        '/api/projects/1/mastery/mastery-check': () => (refuse ? json({ error: 'database is locked' }, 500) : json({ passed: true, pass_threshold: 0.8, completed: true })),
+    });
+    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    await settle();
+    for (let i = 0; i < 3; i++) {
+        act(() => { buttons(m.host, '4')[0]?.click(); });
+        act(() => { buttons(m.host, 'Next')[0]?.click(); });
+    }
+    const box = m.host.querySelector('textarea');
+    if (box) act(() => typeInto(box, RIGHT));
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    check('fixture: the refused save says so', /were not saved/.test(m.host.textContent) && checks === 1, `checks=${checks}; ${m.host.textContent.slice(0, 200)}`);
+    refuse = false;
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    check('a save the server refused is not resent from a kept grading: Submit again asks the checker again', checks === 2, `checker asked ${checks} times`);
+    m.done();
+}
+{
+    // A save that got no answer may be stored under its attempt id; a refusal
+    // after it must not let a fresh grading go out under that same id.
+    fresh();
+    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a200000${i}-0000-4000-8000-000000000000` }))
+        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'a2000003-0000-4000-8000-000000000000' }]);
+    let checks = 0;
+    const saves = ['lost', 'refused', 'ok'];
+    const sent = [];
+    reset('up', {
+        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
+        '/api/ai/check-answer': () => { checks++; return json({ correct: checks === 1, explanation: 'Fine.' }); },
+        '/api/projects/1/mastery/mastery-check': (init) => {
+            sent.push(JSON.parse(init.body));
+            const how = saves.shift();
+            if (how === 'lost') throw new TypeError('Failed to fetch');
+            if (how === 'refused') return json({ error: 'database is locked' }, 500);
+            return json({ passed: true, pass_threshold: 0.8, completed: true });
+        },
+    });
+    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    await settle();
+    for (let i = 0; i < 3; i++) {
+        act(() => { buttons(m.host, '4')[0]?.click(); });
+        act(() => { buttons(m.host, 'Next')[0]?.click(); });
+    }
+    const box = m.host.querySelector('textarea');
+    if (box) act(() => typeInto(box, RIGHT));
+    let afterRefused = null;
+    for (let n = 0; n < 3; n++) {
+        await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+        await settle();
+        if (n === 1) afterRefused = { note: m.host.querySelector('[data-unchecked-note]')?.textContent || '', text: m.host.textContent };
+    }
+    // The first send may be stored, so the refused retry cannot say "not saved".
+    check('a refused retry after an unconfirmed save still says the save could not be confirmed, never "not saved"',
+        /Couldn't confirm that your answers were saved/.test(afterRefused?.note || '') && !/were not saved/.test(afterRefused?.text || ''),
+        `note: ${JSON.stringify(afterRefused?.note)}`);
+    check('lost save, then a refused one, then sent: one grading, one id, one score throughout',
+        sent.length === 3 && checks === 1 && new Set(sent.map(s => `${s.attemptId} ${s.score}`)).size === 1,
+        `checks=${checks}; ${sent.map(s => `${s.attemptId} ${s.score}/${s.total}`).join(', ')}`);
     m.done();
 }
 {
@@ -751,6 +992,46 @@ console.log('--- loads and the Projects page with the computer gone ---');
         await p.act(async () => { await p.useStore.getState().loadProjects(); });
         await p.flush();
         check('...and with the computer there and no courses, it does', /No projects yet/.test(p.el.textContent), p.el.textContent.slice(0, 200));
+        p.close();
+    }
+    // The computer comes back: the list that failed is asked for again, so the
+    // page shows the courses, not "No projects yet" from the failed load;
+    // whether the Projects page was open while it was gone or is opened after.
+    for (const when of ['open while it was gone', 'opened after it came back']) {
+        let back = false;
+        const p = storePage((path) => {
+            if (!back) gone();
+            return path === '/api/projects' ? json([{ id: 1, uuid: 'p1', name: 'Dutch word order', kind: 'curriculum', status: 'active', topic_count: 3, completed_topic_count: 0 }]) : json({});
+        });
+        p.useStore.setState({ projects: [], _navigate: () => { } });
+        if (when === 'open while it was gone') p.mount(p.el);
+        await p.act(async () => { await p.useStore.getState().loadProjects(); });
+        await p.flush();
+        back = true;
+        await p.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
+        await p.flush(); await p.flush();
+        if (when !== 'open while it was gone') { p.mount(p.el); await p.flush(); }
+        check(`the computer comes back, Projects page ${when}: the course list is loaded again, no "No projects yet"`,
+            !/No projects yet/.test(p.el.textContent) && /Dutch word order/.test(p.el.textContent), p.el.textContent.slice(0, 200));
+        p.close();
+    }
+    {
+        // A feed load that failed while its probe was out is not this stream's
+        // news once a newer load has started: no toast over the newer stream.
+        let releaseProbe = () => { };
+        let feedCalls = 0;
+        const p = storePage((path) => {
+            if (path === '/api/build') return new Promise((r) => { releaseProbe = () => r(json({ build: 'x' })); });
+            if (path === '/api/feed') { feedCalls++; if (feedCalls === 1) gone(); return json({ items: [], header: null, exhausted: true }); }
+            return json({});
+        });
+        let first;
+        await p.act(async () => { first = p.useStore.getState().loadFeed(); await new Promise(r => p.w.setTimeout(r, 20)); });
+        await p.act(async () => { await p.useStore.getState().loadFeed(); });
+        await p.act(async () => { releaseProbe(); await first; });
+        await p.flush();
+        check('a feed load that failed while a newer one started adds no toast once its probe answers',
+            feedCalls === 2 && p.toasts().length === 0, `feed calls ${feedCalls}; toasts: ${p.toasts().join(' | ') || 'none'}`);
         p.close();
     }
 }

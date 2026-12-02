@@ -128,6 +128,9 @@ function page({ storage = {}, routes = {}, mode = 'up' } = {}) {
         if (net.mode === 'gone') gone();
         const route = net.routes[path];
         if (route) return route(init, body);
+        // The course list is asked for again when the computer answers after
+        // being gone: answer it as a server would, with the list the page holds.
+        if (path === '/api/projects') return json(w.__gate?.useStore.getState().projects ?? []);
         return json({});
     };
     w.eval(bundle);
