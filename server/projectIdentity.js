@@ -345,6 +345,7 @@ export async function decideProjectIdentity({
         let decision = null;
         try {
             const raw = await generate(user, system, [], {
+                callId: 'create.identity',
                 signal,
                 temperature: 0.2 + attempt * 0.1,
                 top_p: 0.8,

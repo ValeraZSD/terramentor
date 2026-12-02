@@ -304,7 +304,11 @@ function fakeRes() {
 }
 const fakeReq = (encoding) => ({ method: 'GET', headers: encoding ? { 'accept-encoding': encoding } : {}, path: '/' });
 
-const settle = () => new Promise((r) => setTimeout(r, 30));
+// Gzip runs off the main thread, so the answer is sent a moment after `json()`.
+// Waits for that send (up to 10 s), not a fixed 30 ms a loaded runner can miss.
+const settle = async (res) => {
+    for (let waited = 0; waited < 10_000 && res.sent === null; waited += 10) await new Promise((r) => setTimeout(r, 10));
+};
 
 {
     const big = { rows: Array.from({ length: 500 }, (_, i) => ({ i, title: `topic ${i}`, mastery: 0.5 })) };
@@ -312,7 +316,7 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
     let res = fakeRes();
     compressJson()(fakeReq('gzip, deflate, br'), res, () => { });
     res.json(big);
-    await settle();
+    await settle(res);
     ok('a large answer is gzipped', res.getHeader('Content-Encoding') === 'gzip');
     check('and round-trips to the same data', JSON.parse(gunzipSync(res.sent).toString('utf8')), big);
     ok('it says it varies by encoding', res.getHeader('vary') === 'Accept-Encoding');
@@ -321,14 +325,14 @@ const settle = () => new Promise((r) => setTimeout(r, 30));
     res = fakeRes();
     compressJson()(fakeReq(''), res, () => { });
     res.json(big);
-    await settle();
+    await settle(res);
     check('a client that takes no encoding gets plain JSON', res.getHeader('Content-Encoding'), undefined);
     check('...and the right content type', res.getHeader('content-type'), 'application/json; charset=utf-8');
 
     res = fakeRes();
     compressJson()(fakeReq('gzip'), res, () => { });
     res.json({ ok: true });
-    await settle();
+    await settle(res);
     check('a tiny answer is not compressed', res.getHeader('Content-Encoding'), undefined);
 
     // The SSE rule, from the other side: a handler that already started writing

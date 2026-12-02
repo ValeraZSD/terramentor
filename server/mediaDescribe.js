@@ -243,6 +243,7 @@ export async function describeMedia(hash, { force = false, model, signal, projec
     let text;
     try {
         text = await transcribeImageToText(bytes, {
+            callId: 'vision.describe',
             prompt: describePrompt(language),
             mime: row.mime,
             model,
