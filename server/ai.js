@@ -5257,13 +5257,14 @@ function codeTestList(tests) {
 
 /**
  * The answers a slash key names: "gold/au" and "colour/color" are two ways to
- * say one answer, so either is the whole of it. Only words split: "km/h",
- * "m/s" and "1/2" are one answer each.
+ * say one answer, so either is the whole of it. Only words split, and only a
+ * word of four letters or more stands for the key alone: "km/h", "mg/kg",
+ * "tcp/ip" and "1/2" are one answer each, and "au" goes to the checker.
  */
 function keyAlternatives(key) {
     const parts = key.split('/').map(s => s.trim());
-    const words = parts.length > 1 && parts.every(p => /\p{L}{2}/u.test(p) && !/\p{N}/u.test(p));
-    return words ? [key, ...parts] : [key];
+    if (parts.length < 2 || !parts.every(p => /^[\p{L}\p{M}\s]+$/u.test(p))) return [key];
+    return [key, ...parts.filter(p => p.replace(/[^\p{L}]/gu, '').length >= 4)];
 }
 
 /**

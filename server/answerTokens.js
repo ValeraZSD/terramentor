@@ -7,12 +7,13 @@
  * agreement on a closed question). Both read an answer as a list of tokens:
  * words in any script (letters with their combining marks, so a vowel sign or
  * an Arabic vowel mark is part of the word), numbers with their sign and
- * decimals, and the signs of an expression or a relation (`+`, `-`, `×`, `/`,
- * `=`, `<`, `≤`, an arrow). Everything else is spacing or punctuation.
+ * decimals, and every other sign as a token of its own (`+`, `-`, `×`, `<`,
+ * `≤`, brackets, a prime, `°`, `∪`, an arrow). Spacing and sentence
+ * punctuation (commas, quotes, a full stop, a closing question mark) are not.
  *
- * Two answers agree when their tokens are the same once FILLER is left out:
- * the articles and copulas that wrap a word without changing what it names
- * ("the axon" and "axon", "de hond" and "hond", "is oxygen" and "oxygen").
+ * Two answers agree when one is the other with FILLER added: the articles and
+ * copulas that wrap a word without changing what it names ("the axon" and
+ * "axon", "de hond" and "hond", "is oxygen" and "oxygen").
  * Nothing else is forgiven: a negator ("not", "no", "не", "geen"), a
  * quantifier ("only", "all") or any other word is a different answer, and the
  * caller hands it to the model or reads it as disagreement. The set needs no
@@ -20,7 +21,11 @@
  * every language that has them.
  */
 
-/** Articles: filler only when a word follows (a name like "vitamin a" ends on a letter). */
+/**
+ * Articles: filler only where an article stands, at the start of the answer
+ * (or after a copula) with a word after it. "vitamin a", "y = a sin x" and
+ * "je la vois" keep theirs.
+ */
 const ARTICLES = new Set([
     'the', 'a', 'an',
     'de', 'het', 'een',
@@ -31,13 +36,11 @@ const ARTICLES = new Set([
 ]);
 
 /** Copulas: filler anywhere. */
-const COPULAS = new Set(['is', 'are', 'was', 'were', 'ist', 'sind', 'zijn']);
+const COPULAS = new Set(['is', 'are', 'was', 'were', 'ist', 'sind']);
 
-const SIGNS = '+\\-×/=≠≈<>≤≥±^%√→←↔⇌';
-const TOKEN = new RegExp(
-    `[\\p{L}\\p{M}]+|(?:(?<![\\p{L}\\p{M}\\p{N}])-)?\\p{N}+(?:\\.\\p{N}+)*|[${SIGNS}]`,
-    'gu',
-);
+// A word, a number with its sign and decimals, or any other single sign: an
+// operator, a relation, a bracket, a prime, a degree, a set or logic symbol.
+const TOKEN = /[\p{L}\p{M}]+|(?:(?<![\p{L}\p{M}\p{N}])-)?\p{N}+(?:\.\p{N}+)*|[^\s\p{L}\p{M}\p{N}]/gu;
 
 /** The tokens of an answer, lowercased; see the module comment. */
 export function answerTokens(s) {
@@ -50,12 +53,18 @@ export function answerTokens(s) {
         // Two-character relations and arrows are the one-character signs.
         .replace(/<=/g, '≤').replace(/>=/g, '≥').replace(/!=/g, '≠').replace(/->/g, '→').replace(/<-/g, '←')
         .replace(/[*·⋅]/g, '×').replace(/÷/g, '/')
-        // A hyphen inside a word ("well-known") joins two words, it subtracts
-        // nothing.
-        .replace(/(?<=[\p{L}\p{M}])-(?=\p{L})/gu, ' ')
+        // A hyphen or an apostrophe inside a word ("well-known", "l'eau")
+        // joins two words; it subtracts nothing and marks no derivative.
+        .replace(/(?<=[\p{L}\p{M}])[-'’](?=\p{L})/gu, ' ')
         // Decimal comma is the norm in most of Europe, so "1,5" and "1.5" are
         // one number. Only between digits, so a list ("2, 3, 5") is untouched.
         .replace(/(\p{N}),(?=\p{N})/gu, '$1.')
+        // Sentence punctuation is no part of an answer: commas, quotes, a
+        // full stop that is not a decimal point, and a ? or ! closing a word
+        // (after a number or a bracket, "5!" is a factorial).
+        .replace(/(?<=[\p{L}\p{M}]\s*)[?!。]+\s*$/u, '')
+        .replace(/(?<!\p{N})\.|\.(?!\p{N})/gu, ' ')
+        .replace(/[,;"«»“”„¿¡、，]/g, ' ')
         // A minus belongs to the number only when it PREFIXES one: "x - 3" is
         // a subtraction, "-3" a negative quantity.
         .match(TOKEN) || [];
@@ -63,18 +72,28 @@ export function answerTokens(s) {
 
 const isWord = (t) => t != null && /^[\p{L}\p{M}]{2,}$/u.test(t);
 
-/** The tokens that carry the answer: filler left out. */
-function meaningTokens(tokens) {
-    return tokens.filter((t, i) => !(COPULAS.has(t) || (ARTICLES.has(t) && isWord(tokens[i + 1]))));
+/** Is token `i` of `tokens` filler where it stands? */
+function isFiller(tokens, i) {
+    const t = tokens[i];
+    if (COPULAS.has(t)) return true;
+    return ARTICLES.has(t) && isWord(tokens[i + 1]) && (i === 0 || COPULAS.has(tokens[i - 1]));
 }
 
 /**
- * True when `a` and `b` say the same thing: the same words, numbers and signs
- * in the same order, once articles and copulas are left out. An answer that is
- * all filler says nothing and agrees with nothing.
+ * True when `a` and `b` say the same thing: one is the other with articles or
+ * copulas added, and nothing else. Filler is forgiven where one side has it
+ * and the other does not, never swapped: "le tour" is not "la tour", "they
+ * are" is not "they is".
  */
 export function sameUpToFiller(a, b) {
-    const x = meaningTokens(answerTokens(a));
-    const y = meaningTokens(answerTokens(b));
-    return x.length > 0 && x.length === y.length && x.every((t, i) => t === y[i]);
+    const x = answerTokens(a);
+    const y = answerTokens(b);
+    if (!x.length || !y.length) return false;
+    const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+    let j = 0;
+    for (let i = 0; i < long.length; i++) {
+        if (j < short.length && long[i] === short[j]) j++;
+        else if (!isFiller(long, i)) return false;
+    }
+    return j === short.length;
 }

@@ -859,16 +859,21 @@ function parseObject(resp, key) {
  *
  * Containment on whole tokens then forgave too much: any extra word was packaging, so "not
  * oxygen" agreed with "oxygen", and the operators were not tokens at all, so
- * "2x+3" agreed with "2x-3" and "x<3" with "x>3". Now the packaging a
- * verifier writes around a copied option ("The answer is", the option's
- * number) is cut off first, and what is left must say the same thing up to
- * articles and copulas (answerTokens.js `sameUpToFiller`).
+ * "2x+3" agreed with "2x-3" and "x<3" with "x>3". Now the two must say the
+ * same thing up to articles and copulas (answerTokens.js `sameUpToFiller`),
+ * and failing that, the packaging the verifier writes around a copied option
+ * ("The answer is", "Option 3:", the option's number) is cut off one side
+ * and the two compared again, then the other side. Never both at once: a
+ * leading number cut off both would make "1. Weltkrieg" agree with
+ * "2. Weltkrieg".
  */
-const PACKAGING = /^\s*(?:(?:the\s+)?(?:correct\s+|right\s+)?answer\s*(?:is\b|:)|\(?\d{1,2}[.)]\s+(?=\S))\s*/i;
-const unpackaged = (s) => String(s ?? '').replace(PACKAGING, '');
+const PACKAGING = /^\s*(?:(?:the\s+)?(?:correct\s+|right\s+)?answer\s*(?:is\b|:)|option\s*\d{1,2}\s*[:.)]|\(?\d{1,2}[.)]\s+(?=\S))\s*/i;
 
 export function sameAnswer(a, b) {
-    return sameUpToFiller(unpackaged(a), unpackaged(b));
+    if (sameUpToFiller(a, b)) return true;
+    const unpack = (s) => { const t = String(s ?? ''); const u = t.replace(PACKAGING, ''); return u === t ? null : u; };
+    const ua = unpack(a), ub = unpack(b);
+    return (ua !== null && sameUpToFiller(ua, b)) || (ub !== null && sameUpToFiller(a, ub));
 }
 
 /**

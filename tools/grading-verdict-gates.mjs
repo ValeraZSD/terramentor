@@ -122,6 +122,16 @@ const MUST_ASK = [
     ['a minus sign dropped', '-3', '3'],
     ['a listed key answered with one item', 'red, blue', 'blue'],
     ['one side of a unit', 'km/h', 'km'],
+    ['one side of a two-word unit', 'mg/kg', 'mg'],
+    ['one side of a paired name', 'tcp/ip', 'tcp'],
+    ['a short alternative, which may be a unit', 'gold/au', 'au'],
+    ['the article swapped (gender)', 'la tour', 'le tour'],
+    ['the copula swapped', 'they are', 'they is'],
+    ['brackets dropped', '2(x+3)', '2x+3'],
+    ['a prime dropped', "f'(x)", 'f(x)'],
+    ['a factorial dropped', '5!', '5'],
+    ['a degree sign dropped', '90°', '90'],
+    ['union for intersection', 'A∪B', 'A∩B'],
 ];
 for (const [label, key, answer] of MUST_ASK) {
     const t = await asked(() => checkAnswerWithAI(Q, key, answer));
@@ -137,7 +147,9 @@ const QUICK = [
     ['a copula the answer adds', 'oxygen', 'is oxygen'],
     ['capitals and a full stop', 'Oxygen', 'oxygen.'],
     ['one of a slash key\'s alternatives', 'gold/au', 'gold'],
-    ['...the other one', 'gold/au', 'au'],
+    ['a spelling variant in a slash key', 'gray/grey', 'grey'],
+    ['a question mark after the answer', 'oxygen', 'oxygen?'],
+    ['an apostrophe joining an article', "l'eau", 'eau'],
     ['a Cyrillic answer equal to its key word for word', 'кот', 'Кот.'],
     ['an expression typed with spaces', '2x+3', '2x + 3'],
 ];
@@ -175,6 +187,19 @@ const SAME = [
     ['a longer Cyrillic word', 'котлета', 'кот', false],
     ['Arabic vowel marks are part of the word', 'كَتَبَ', 'كُتِبَ', false],
     ['an option number is no answer by itself', '3', '3. 525 Hz', false],
+    ['an article swapped', 'le livre', 'la livre', false],
+    ['a copula swapped', 'They is happy', 'They are happy', false],
+    ['brackets are part of an expression', '(a+b)^2', 'a+b^2', false],
+    ['an interval\'s brackets', '(1,3)', '[1,3]', false],
+    ['set membership negated', 'x∈A', 'x∉A', false],
+    ['an ion\'s charge', 'Cl⁻', 'Cl⁺', false],
+    ['an "a" inside a name is no article', 'vitamin A deficiency', 'vitamin deficiency', false],
+    ['two ordinals, the number cut off neither', '1. Weltkrieg', '2. Weltkrieg', false],
+    ['a letter after a copula, at the end, is the answer', 'Her blood type is A', 'Her blood type is', false],
+    // Same answers.
+    ['a one-word copula option agrees with itself', 'is', 'is', true],
+    ['"Option 3:" packaging', 'Option 3: 5', '5', true],
+    ['an ordinal agrees with itself', '1. Weltkrieg', '1. Weltkrieg', true],
 ];
 for (const [label, a, b, want] of SAME) {
     const got = sameAnswer(a, b);
