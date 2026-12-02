@@ -254,8 +254,10 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
 
     // A lone button floats on its own shadow: a bordered button inside a
     // bordered surface is a box in a box. A line of text beside it keeps the surface.
+    // It takes the surface's fill too: an outline alone lets the lesson's text
+    // show through it.
     const lone = phase === 'offer' && !refused && !chosen?.tooLong;
-    const chip = lone ? 'shadow-lg' : undefined;
+    const chip = lone ? 'shadow-lg bg-white dark:bg-slate-700' : undefined;
 
     const body = phase === 'offer' ? (
         <div className={`flex flex-wrap items-center gap-2 ${lone ? '' : 'p-1.5'}`}>

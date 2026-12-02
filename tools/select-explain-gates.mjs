@@ -346,6 +346,10 @@ if (C) {
     selectText(m.article, 'modal verbs');
     await fire();
     ok('a selection in the lesson offers Explain', !!button('Explain'), bar()?.outerHTML);
+    // Floating over the lesson, a button with no fill lets the text show through it.
+    const lonely = button('Explain')?.className.split(/\s+/) ?? [];
+    ok('…a button filled in both themes, so the lesson does not show through it',
+        lonely.some(c => /^bg-(white|slate-\d+)$/.test(c)) && lonely.some(c => /^dark:bg-slate-\d+$/.test(c)), lonely.join(' '));
     ok('…and asks NO model: the selection alone sends nothing', calls('explainSelection').length === 0 && calls('addAssistantCard').length === 0,
         JSON.stringify(globalThis.__calls.map(c => c[0])));
     // The selection grows and shrinks under a finger: still nothing asked.
