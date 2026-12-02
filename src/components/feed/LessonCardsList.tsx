@@ -51,9 +51,9 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
                 : t("{{count}} terms from this lesson are now cards", { count })}
         >
             <p className="mb-2">{t("They join your daily review.", { count })}</p>
-            {/* Words are short, so more fit a row; a term carries its question. */}
+            {/* Words are short, so more fit a row (two on a phone); a term carries its question. */}
             <ul className={`grid gap-2 ${words
-                ? '[grid-template-columns:repeat(auto-fill,minmax(min(100%,9rem),1fr))]'
+                ? '[grid-template-columns:repeat(auto-fill,minmax(min(calc(50%_-_0.25rem),8rem),1fr))]'
                 : '[grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr))]'}`}>
                 {cards.map(c => (
                     <li key={c.id} className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-800">
