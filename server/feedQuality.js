@@ -914,10 +914,14 @@ export function sameAnswer(a, b) {
  * passes it (tools/verifier-source-gates.mjs): without it, a question about
  * that text cannot be answered and is deleted as unsound. The key is still
  * never shown.
+ *
+ * `taught` is the lessons a mastery check bank was written from
+ * (studyMaterial.js `bankLessons`): a question they do not teach is then
+ * "broken" too, its reason starting "Not taught:".
  */
-export async function verifyQuestion(nodeTitle, question, { signal, source = '' } = {}) {
+export async function verifyQuestion(nodeTitle, question, { signal, source = '', taught = '' } = {}) {
     try {
-        const { system, user } = AI_PROMPTS.feed_question_verify(nodeTitle, question, { source });
+        const { system, user } = AI_PROMPTS.feed_question_verify(nodeTitle, question, { source, taught });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
         const parsed = parseObject(resp, 'verdict');
         if (!parsed || typeof parsed.verdict !== 'string') {

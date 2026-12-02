@@ -32,12 +32,13 @@
 // chat's raw MATCH would throw on it and fall back to a substring search that
 // finds nothing.
 
-import db from './database.js';
+import db, { NOT_REPORTED } from './database.js';
 import { chunkSpans, fetchPageContent } from './ai.js';
 import { getSetting } from './settingsStore.js';
 import { resolveCitations, promptTitle, SOURCES_TAIL, hasRuledSources } from './citations.js';
 import { semanticSearch } from './embeddings.js';
 import { pageAt, pageSpans } from './sourceMap.js';
+import { specFencesForReading } from './specFences.js';
 
 /** Passages offered to one lesson part. */
 export const LESSON_SOURCE_PASSAGES = 4;
@@ -606,4 +607,40 @@ export function resolveLessonCitations(markdown, sources = []) {
  */
 export function teachingText(markdown) {
     return String(markdown ?? '').replace(SOURCES_TAIL, '');
+}
+
+/**
+ * A topic's written lesson as a model reads it when it writes or checks
+ * something FROM that lesson (the mastery check and its answer check,
+ * studyMaterial.js `checkLessons`): every part in order under its plan title,
+ * a part the learner reported left out (it is hidden from them, so nothing in
+ * it was taught), built visuals as `[visual]` and drills as their pairs
+ * (specFences.js; a code block in a real language stays), the sources line stripped
+ * (`teachingText`). `maxChars` is shared out evenly over the parts, so a long
+ * first part cannot crowd out the last. Empty when no part is written.
+ */
+export function taughtLesson(nodeId, maxChars) {
+    const plan = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
+    let titles = [];
+    try { titles = JSON.parse(plan?.content || '{}')?.parts || []; } catch { /* a plan that does not parse names no part */ }
+    const parts = db.prepare(`
+        SELECT seq, content FROM feed_items
+        WHERE node_id = ? AND kind = 'lesson' AND ${NOT_REPORTED()}
+        ORDER BY seq
+    `).all(nodeId)
+        .map((r) => {
+            const i = (r.seq + 1) / 2;
+            const t = Array.isArray(titles) ? titles[i - 1] : null;
+            const title = (typeof t === 'string' ? t : t?.title) || `Part ${i}`;
+            return { head: `PART ${i}: ${title}\n`, text: specFencesForReading(teachingText(r.content)).trim() };
+        })
+        .filter(p => p.text);
+    if (!parts.length) return '';
+    // The whole reading stays within maxChars, part headings, the " …" of a
+    // cut part and the blank lines between parts included.
+    const room = maxChars - parts.reduce((n, p) => n + p.head.length + 2, 0) - 2 * (parts.length - 1);
+    const share = Math.max(0, Math.floor(room / parts.length));
+    return parts
+        .map((p) => `${p.head}${p.text.length > share ? `${p.text.slice(0, share).trim()} …` : p.text}`)
+        .join('\n\n');
 }
