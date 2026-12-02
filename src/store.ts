@@ -24,7 +24,7 @@ import i18n from './i18n';
 import { openCreationRunForTask } from './components/creation/creationRuns';
 import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
-import { confirmUnreachable, gotNoAnswer, serverDown } from './utils/serverReach';
+import { confirmUnreachable, gotNoAnswer, onServerReachChange, serverDown } from './utils/serverReach';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
@@ -2099,7 +2099,8 @@ export const useStore = create<AppState>((set, get) => ({
             // screen is already the message, and the feed loads once it opens.
             // Toasting it would show "Failed to load your feed" on the first
             // screen after a phone is connected by its code, which unlocks in a second.
-            if (e?.data?.authRequired || await lostWithServer(e)) return;
+            // The probe can take seconds: a newer load started meanwhile owns the stream.
+            if (e?.data?.authRequired || await lostWithServer(e) || seq !== feedSeq) return;
             get().addToast('error', i18n.t('Failed to load your feed'), e.message);
         }
     },
@@ -2139,7 +2140,7 @@ export const useStore = create<AppState>((set, get) => ({
         } catch (e: any) {
             if (seq !== feedSeq) return;
             set({ feedLoading: false });
-            if (await lostWithServer(e)) return;
+            if (await lostWithServer(e) || seq !== feedSeq) return;
             get().addToast('error', i18n.t('Failed to load more cards'), e.message);
         }
     },
@@ -3187,3 +3188,15 @@ export const useStore = create<AppState>((set, get) => ({
         return false;
     },
 }));
+
+// The course list a load lost while the computer was gone is asked for again
+// the moment it answers, whatever screen is open: otherwise the empty list from
+// the failed load (the app's first load, often) read "No projects yet" on the
+// Projects page until a reload.
+let reachLost = false;
+onServerReachChange(() => {
+    if (serverDown()) { reachLost = true; return; }
+    if (!reachLost) return;
+    reachLost = false;
+    void useStore.getState().loadProjects({ silent: true });
+});

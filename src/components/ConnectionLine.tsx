@@ -11,8 +11,12 @@ import { useServerDown } from '../hooks/useServerDown';
  *
  * In the page's flow rather than over it, so it covers nothing: the top of a
  * card or the first row of a list stays readable under it.
+ *
+ * `atTop`: nothing is drawn above it (an exam in focus mode hides the header,
+ * which otherwise keeps clear of a phone's notch and clock), so it keeps
+ * clear of them itself.
  */
-export function ConnectionLine() {
+export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
     const { t } = useTranslation();
     const down = useServerDown();
     return (
@@ -22,7 +26,7 @@ export function ConnectionLine() {
                 // The same strip as the other notices under the header (ExposedBanner).
                 <p
                     data-connection-line
-                    className="flex items-start gap-2 sm:gap-3 border-b safe-px-3 sm:safe-px-4 py-2 text-sm text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60"
+                    className={`flex items-start gap-2 sm:gap-3 border-b safe-px-3 sm:safe-px-4 ${atTop ? 'safe-pt-2 pb-2' : 'py-2'} text-sm text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60`}
                 >
                     <WifiOff className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                     <span className="min-w-0 self-center">{t("Can't reach Terramentor on your computer. Check that the computer is on and the app is open.")}</span>
@@ -34,7 +38,8 @@ export function ConnectionLine() {
 
 /** Why an answer has no verdict: the computer is known gone (`down`), one
  *  check got no answer (`lost`), one check timed out with the computer there
- *  (`slow`), or every answer was checked but the save got no answer (`unsaved`). */
+ *  (`slow`), or every answer was checked but the save got no answer in time,
+ *  so it may or may not be stored (`unsaved`). */
 export type Unchecked = 'down' | 'lost' | 'slow' | 'unsaved';
 
 /**
@@ -48,7 +53,7 @@ export function UncheckedNote({ why, many = false, className = '' }: { why: Unch
     const text = why === 'down'
         ? t("Answers can't be checked while your computer can't be reached.")
         : why === 'unsaved'
-            ? t("Couldn't reach your computer, so your answers weren't saved.")
+            ? t("Couldn't confirm that your answers were saved.")
             : why === 'slow'
                 ? (many ? t("The check took too long, so your answers weren't checked.") : t("The check took too long, so this answer wasn't checked."))
                 : (many ? t("Couldn't reach your computer, so your answers weren't checked.") : t("Couldn't reach your computer, so this answer wasn't checked."));

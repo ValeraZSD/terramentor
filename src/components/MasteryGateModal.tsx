@@ -544,14 +544,19 @@ export default function MasteryGateModal({
             // which re-reads the tree and the dashboard, tells the card that
             // opened the check and looks for a finished project.
         } catch (err: unknown) {
-            // A check or the save got no answer from the computer: no
-            // verdicts are shown and nothing was recorded. The note says which:
-            // after a lost save the answers WERE checked.
+            // A check got no answer from the computer: no verdicts are shown
+            // and nothing was recorded. A save that got no answer in time
+            // (none at all, or our own timeout, its body included) may be
+            // stored or not: the note says it could not be confirmed, never
+            // that it was not saved, and the answers WERE checked. So may a
+            // save the server accepted (200) whose body came back cut short
+            // and unreadable (`SyntaxError`).
             const noAnswer = await gotNoAnswer(err);
-            const mayBeStored = saving && (noAnswer || (err as { timedOut?: unknown } | null)?.timedOut === true);
+            const mayBeStored = saving && (noAnswer || (err as { timedOut?: unknown } | null)?.timedOut === true || err instanceof SyntaxError);
             if (mayBeStored && gradedRef.current) gradedRef.current.mayBeStored = true;
             else if (!gradedRef.current?.mayBeStored) gradedRef.current = null;
-            if (noAnswer) { setUnreached(saving ? 'unsaved' : 'lost'); return; }
+            if (mayBeStored) { setUnreached('unsaved'); return; }
+            if (noAnswer) { setUnreached('lost'); return; }
             if (!saving && isSlowCheck(err)) { setUnreached('slow'); return; }
             const reason = err instanceof Error ? err.message : String(err);
             setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason }));

@@ -158,7 +158,21 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             throw err;
         }
 
-        const body = await res.json();
+        let body: T;
+        try {
+            body = await res.json();
+        } catch (err) {
+            // The headers came, the body did not: our own timeout ran out
+            // while it streamed (the probe decides, as above), or the
+            // connection dropped mid-body. A body that came whole but is not
+            // JSON is the server's answer and stays an ordinary error.
+            if (!(err instanceof SyntaxError) && !userSignal?.aborted && err && typeof err === 'object') {
+                if (controller.signal.aborted) (err as { timedOut?: boolean }).timedOut = true;
+                else markUnreached(err);
+                noteNoAnswer();
+            }
+            throw err;
+        }
         noteEvidenceWrite(url, options?.method);
         return body;
     } finally {
