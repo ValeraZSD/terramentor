@@ -330,6 +330,22 @@ eq('…Enter adds the typed title at the top of the course', added?.asked, [{ ti
 eq('…then empties the field and keeps it for the next', added && [added.value, added.focused], ['', true]);
 const refused = await addThroughRow(topics, null);
 eq('…a refused add keeps what was typed', refused?.value, 'Rotation');
+{
+    // An Enter that confirms an input method's composition (Japanese, Chinese) is not an add.
+    const b = await mountBoard(topics);
+    const input = b.host.querySelector('input[data-add-topic]');
+    const setValue = Object.getOwnPropertyDescriptor(b.window.HTMLInputElement.prototype, 'value').set;
+    if (input) {
+        b.act(() => { input.focus(); setValue.call(input, '回転'); input.dispatchEvent(new b.window.Event('input', { bubbles: true })); });
+        await b.act(async () => {
+            input.dispatchEvent(new b.window.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+            await new Promise((r) => setTimeout(r, 0));
+        });
+    }
+    eq('…an Enter that ends a composition adds nothing and keeps the text',
+        input && [calls.filter((c) => c[0] === 'createNode').length, input.value], [0, '回転']);
+    b.unmount();
+}
 
 // ---- the next topic when none is under way ---------------------------------------------
 
