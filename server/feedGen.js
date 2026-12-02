@@ -1275,7 +1275,7 @@ async function generateOne(f, missing, signal) {
         // (`pendingMaterial`): recorded however it ends, unless the burst ends
         // before the bank is saved.
         const fromLessons = missing.kind === 'mastery_check' && !!checkLessons(f.nodeId);
-        const lastLessonBank = () => db.prepare("SELECT MAX(id) FROM quizzes WHERE node_id = ? AND origin = 'lesson'").pluck().get(f.nodeId) || 0;
+        const lastLessonBank = () => db.prepare("SELECT MAX(id) FROM live_quizzes quizzes WHERE node_id = ? AND origin = 'lesson'").pluck().get(f.nodeId) || 0;
         const banksBefore = fromLessons ? lastLessonBank() : 0;
         // Merged into the plan's meta as it is NOW: the model call may have
         // changed it meanwhile (`retireOutlineBanks` drops `bankParts`).
