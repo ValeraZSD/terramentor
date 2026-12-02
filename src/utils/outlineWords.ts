@@ -1,6 +1,6 @@
 import { k } from '../i18n';
 import type { TreeNode } from '../types';
-import { isOneLevelCourse } from './tree';
+import { isOneLevelCourse, isWrittenInPhases } from './tree';
 
 /**
  * What the Outline board calls the rows at the top of a course: its phases,
@@ -38,18 +38,19 @@ type CourseShape = Parameters<typeof isOneLevelCourse>[1];
 
 /**
  * The board's words for this course's top rows. A course with no rows at its
- * top yet is named by how it is written: a short course (`made_from`) as one
- * level of topics (server/shortCourses.js), any other in phases.
+ * top yet is named by what its first row will be: a phase while the model
+ * writes a full course (`isWrittenInPhases`), otherwise a topic, since a row
+ * added by hand to an empty course is a topic until something goes inside it.
+ * So the board does not rename the row its own Add button just made.
  */
 export function topLevelWords(tree: TreeNode[], project?: CourseShape): TopLevelWords {
-    if (!tree.some(n => !n.is_note)) return project?.made_from != null ? TOPIC_WORDS : PHASE_WORDS;
+    if (!tree.some(n => !n.is_note)) return isWrittenInPhases(project) ? PHASE_WORDS : TOPIC_WORDS;
     return isOneLevelCourse(tree, project) ? TOPIC_WORDS : PHASE_WORDS;
 }
 
 /**
  * The toast for a new row, read from the course as it was before the row went
- * in: a row at the top is named as the board's Add button named it, though the
- * first row of an empty course makes it one level on its own.
+ * in: a row at the top is named as the board's Add button named it.
  */
 export function createdToast(tree: TreeNode[], project: CourseShape, parentId: number | null | undefined): string {
     return parentId == null ? topLevelWords(tree, project).created : k('Item created');

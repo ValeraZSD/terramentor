@@ -357,13 +357,25 @@ await boardNames(short, 'phase', Array(4).fill('Delete phase'));
 
 // ---- an empty course -----------------------------------------------------------------
 
+// A row added by hand to an empty course is a topic until something goes
+// inside it, so the board asks for a topic: asking for a phase would rename
+// the row to a topic the moment it is saved.
+
 const empty = addProject('Nothing yet');
 r = read(empty);
 eq('an empty course has no Phase progress rows', r.rows, 0);
 eq('…and is not called one level', r.oneLevel, false);
-const emptySaid = await boardNames(empty, 'phase', []);
-check('…and the board says it has no phases yet', emptySaid.text.includes('No phases yet'), emptySaid.text);
-check('…and asks for the first phase', emptySaid.text.includes('Add your first phase to get started'), emptySaid.text);
+const emptySaid = await boardNames(empty, 'topic', []);
+check('…and the board says it has no topics yet', emptySaid.text.includes('No topics yet'), emptySaid.text);
+check('…and asks for the first topic', emptySaid.text.includes('Add your first topic to get started'), emptySaid.text);
+
+// ---- a full course the model is still writing, no rows yet: its rows will be phases ----
+
+const emptyWritten = addProject('Being written', { generating: 1 });
+const emptyWrittenSaid = await boardNames(emptyWritten, 'phase', []);
+check('a full course being written with no rows yet says it has no phases yet', emptyWrittenSaid.text.includes('No phases yet'), emptyWrittenSaid.text);
+const emptyStopped = addProject('Stopped before its phases', { finished: 0 });
+await boardNames(emptyStopped, 'phase', []);
 
 // ---- a short course with no topics yet: it is being written, one level ------------------
 
@@ -374,21 +386,21 @@ check('…and the board says it has no topics yet', emptyShortSaid.text.includes
 check('…and asks for the first topic', emptyShortSaid.text.includes('Add your first topic to get started'), emptyShortSaid.text);
 
 // ---- the add dialog keeps its words while the row is saved ----------------------------
-// The first row of an empty course makes it one level, so the board turns to
-// Topics before the dialog that added a phase has closed.
+// The first row of an empty course makes it one level: the board said Topics
+// before it, and still does while the dialog that added it closes.
 
 const fresh = addProject('Fresh course');
-const saving = await whileSaving(fresh, 'Phase 1');
-eq('while the first row of an empty course is saved, the board already says Topics', saving.heading, 'Topics');
-eq('…and the open dialog still says what it was opened to add', saving.dialogTitle, 'Create phase');
+const saving = await whileSaving(fresh, 'Beats');
+eq('while the first row of an empty course is saved, the board still says Topics', saving.heading, 'Topics');
+eq('…and the open dialog still says what it was opened to add', saving.dialogTitle, 'Create topic');
 
 // ---- the toast after an add names what was added ------------------------------------
-// Read from the course BEFORE the new row: the first row of an empty course is
-// a phase, though alone it makes the course one level.
+// Read from the course BEFORE the new row, as the board's Add button named it.
 
 const { createdToast } = await boardModule();
 const toastFor = (id, parentId = null) => createdToast(courseTree(id), courseRow(id), parentId);
-eq('a row added at the top of an empty course is a phase', toastFor(empty), 'Phase created');
+eq('a row added at the top of an empty course is a topic', toastFor(empty), 'Topic created');
+eq('…of a full course being written with no rows yet, a phase', toastFor(emptyWritten), 'Phase created');
 eq('…of a short course with no topics yet, a topic', toastFor(emptyShort), 'Topic created');
 eq('…of a course in phases, a phase', toastFor(phased), 'Phase created');
 eq('…of a course with no phases, a topic', toastFor(flat), 'Topic created');
@@ -419,8 +431,10 @@ const en = JSON.parse(src('src/locales/en.json'));
 const enLeft = Object.entries(en).filter(([key, value]) => /categor/i.test(shown(key)) || /categor/i.test(shown(value)));
 eq('…nor any English string', enLeft.map(([key]) => key).join(' | '), '');
 const { topLevelWords } = await boardModule();
-eq('an empty course\'s dashboard sends the learner to add a phase',
-    topLevelWords([], courseRow(empty)).start, 'Add your first phase in the Outline to start this course.');
+eq('an empty course\'s dashboard sends the learner to add a topic, as its "No topics yet" says',
+    topLevelWords([], courseRow(empty)).start, 'Add your first topic in the Outline to start this course.');
+eq('…a full course being written, a phase',
+    topLevelWords([], courseRow(emptyWritten)).start, 'Add your first phase in the Outline to start this course.');
 eq('…a short course\'s, a topic',
     topLevelWords([], courseRow(emptyShort)).start, 'Add your first topic in the Outline to start this course.');
 check('…as the dashboard asks for it', src('src/components/StudyDashboard.tsx').includes('tr(topLevelWords([], project).start)'));
