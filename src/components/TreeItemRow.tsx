@@ -4,6 +4,8 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useStore } from '../store';
 import { api } from '../api';
+import type { EmptiedRow } from '../types';
+import { failureText } from '../utils/failureText';
 import { isLeafNode, leafStatus, nextLeafStatus } from '../utils/tree';
 import { useCanHover } from '../utils/platform';
 import DropdownMenu from './DropdownMenu';
@@ -45,6 +47,7 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
     const toggleExpanded = useStore((s) => s.toggleExpanded);
     const openForNow = useStore((s) => s.openForNow);
     const showConfirm = useStore((s) => s.showConfirm);
+    const addToast = useStore((s) => s.addToast);
     const skipNode = useStore((s) => s.skipNode);
 
     const [showAddModal, setShowAddModal] = useState(false);
@@ -112,7 +115,15 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
     const handleDelete = async () => {
         // The last topic of a phase or section takes it along: the server says
         // which row would go, so the question names it before the press.
-        const removes = await api.deleteEffect(node.id).then(r => r.removes, () => null);
+        // Unanswered, the question could not say what goes: nothing is asked,
+        // and nothing deleted.
+        let removes: EmptiedRow | null;
+        try {
+            removes = (await api.deleteEffect(node.id)).removes;
+        } catch (e) {
+            addToast('error', t('Failed to delete item'), failureText(e, '') || undefined);
+            return;
+        }
         // When a phase goes too, the title names both rows: the body alone was
         // easy to skim past.
         const names = { title: node.title, container: removes?.title ?? '' };
