@@ -491,10 +491,11 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
     // course's topic and starts the writer's backoff before the section asks.
     const quietHooks = join(scratch, 'quiet-start.mjs');
     writeFileSync(quietHooks, 'export default { quietStart: true };\n');
+    const savedExtension = process.env.TERRAMENTOR_EXTENSION;
     process.env.TERRAMENTOR_EXTENSION = quietHooks;
     const { serverReady } = await import('../server/index.js');
     await serverReady;
-    delete process.env.TERRAMENTOR_EXTENSION;
+    if (savedExtension === undefined) delete process.env.TERRAMENTOR_EXTENSION; else process.env.TERRAMENTOR_EXTENSION = savedExtension;
     if (savedSha === undefined) delete process.env.GIT_SHA; else process.env.GIT_SHA = savedSha;
     const ai = await import('../server/ai.js');
     const tasks = await import('../server/tasks.js');
