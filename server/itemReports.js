@@ -998,6 +998,23 @@ export function setRewrite(id, rewrite) {
     return getReport(id);
 }
 
+/**
+ * The feed's generator wrote (`done`) or gave up on (`failed`) a slot a
+ * report asked to have written again: those reports stop asking, so a later
+ * write of the same slot is not handed an old report's fault
+ * (`learnerFaultForSlot`).
+ */
+export function settleSlotRewrites(nodeId, kind, seq, state) {
+    const rows = stmt(`
+        SELECT id, undo, rewrite FROM item_reports
+        WHERE node_id = ? AND kind = ? AND undone_at IS NULL AND rewrite IS NOT NULL
+    `).all(nodeId, kind);
+    for (const r of rows) {
+        if (safeParse(r.rewrite, {})?.state !== 'requested') continue;
+        if ((safeParse(r.undo, {}) || {}).feedRow?.seq === seq) setRewrite(r.id, { state, at: new Date().toISOString() });
+    }
+}
+
 /** The raw record a rewrite needs: the item as reported and the row's snapshot. */
 export function rewriteSource(id) {
     const row = reportById(id);

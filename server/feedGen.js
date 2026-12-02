@@ -20,7 +20,7 @@ import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText, SPEC_FENCES } from './lessonSources.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
-import { learnerFaultForSlot } from './itemReports.js';
+import { learnerFaultForSlot, settleSlotRewrites } from './itemReports.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
 import { rejected } from './failureFacts.js';
@@ -1334,12 +1334,14 @@ async function generateOne(f, missing, signal) {
             meta.skippedPractice = true;
             db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
             console.warn(`[FeedGen] Skipped paper exercise for "${f.title}" (no valid exercise authored)`);
+            if (priorFault) settleSlotRewrites(f.nodeId, 'paper', PRACTICE_SEQ, 'failed');
             return;
         }
         db.prepare(`
             INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
             VALUES (?, 'practice', ?, ?, ?, 'ready')
         `).run(f.nodeId, PRACTICE_SEQ, JSON.stringify(exercise), JSON.stringify({ mode: exercise.mode, ...aiProvenanceFields({ job: 'questions' }) }));
+        if (priorFault) settleSlotRewrites(f.nodeId, 'paper', PRACTICE_SEQ, 'done');
         return;
     }
 
