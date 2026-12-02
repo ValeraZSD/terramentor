@@ -8,15 +8,13 @@ import { Explain } from '../ui/Disclosure';
 
 type LessonCard = Awaited<ReturnType<typeof api.getLessonCards>>['cards'][number];
 
-const plain = (s: string | null | undefined) => String(s ?? '').trim().toLowerCase();
-
 /**
- * Under the term: what the card asks. A word card's front is the word itself,
- * so it shows the meaning; a term card's front is its question, and its answer
- * alone ("Water.") says nothing about which card it is.
+ * Under the word or term. A word: its meaning, the card's answer. A term: the
+ * card's question, since its answer alone ("Water.") does not say which card
+ * it is.
  */
-function secondLine(c: LessonCard): string {
-    return c.term && plain(c.front) !== plain(c.term) ? c.front : c.back;
+function secondLine(c: LessonCard, words: boolean): string {
+    return words || !c.term ? c.back : c.front;
 }
 
 /**
@@ -124,7 +122,7 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
                         <li key={c.id} className="flex items-center gap-3 py-1.5">
                             <div className={`min-w-0 flex-1 ${gone ? 'line-through text-slate-500 dark:text-slate-400' : ''}`}>
                                 <p className={`font-medium ${gone ? '' : 'text-slate-800 dark:text-slate-100'}`}>{c.term || c.front}</p>
-                                <p>{secondLine(c)}</p>
+                                <p>{secondLine(c, words)}</p>
                             </div>
                             {gone ? (
                                 <Button ref={keep(c.id)} size="sm" variant="quiet" className="shrink-0" busy={busy.has(c.id)}
