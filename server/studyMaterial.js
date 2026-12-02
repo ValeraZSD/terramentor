@@ -453,9 +453,10 @@ function writeVetVerdicts(nodeId, quizId, own, verdicts) {
  * the review queue worse than not running it.
  *
  * Every card is CHECKED first (`checkItemKeys`, the drill's cold check): the
- * verifier gets the fronts and the pool of backs, never the pairing (one card
- * alone, cold with no pool), and a card whose back it does not reproduce is
- * not saved. A card is reviewed for
+ * verifier gets the fronts and the pool of backs, never the pairing, and a
+ * card whose back it does not reproduce is not saved. One card alone (a
+ * reported card written again) is checked cold, since a pool of one is its
+ * back. A card is reviewed for
  * months on a schedule built to make it stick, so a wrong back is the most
  * durable mistake the app can teach. A
  * checker that cannot be asked keeps the cards — a card is practice, never
@@ -482,7 +483,7 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal } = {}) {
         const { gone, unchecked } = await checkItemKeys(title, {
             title: `${title} — flashcards`,
             items: usable.map(c => ({ prompt: c.front, answer: c.back, distractors: [] })),
-        }, { signal });
+        }, { signal, alone: usable.length === 1 });
         for (const [i, reason] of gone) {
             console.warn(`[Flashcards] Dropped a card on node ${nodeId}: "${usable[i].front.slice(0, 80)}" (${reason})`);
         }
