@@ -303,8 +303,13 @@ function requestedTargets() {
  */
 export function writeClosedLesson(nodeId) {
     if (!Number.isInteger(nodeId) || nodeId <= 0) return { newVersion: false, lessonWrite: null };
+    // Pressed again after a failed try: its backoff ends now, as Try again's
+    // does (`retryLessonWrite`).
+    if (lastFailure?.nodeId === nodeId) backoffUntil = 0;
     if (savedLessonParts(nodeId, { withText: false }).length) {
-        askNewVersion(nodeId);
+        // A version already asked for is picked up where it stopped, never
+        // asked again over the parts it has already replaced.
+        if (!newVersionPending(nodeId)) askNewVersion(nodeId);
         requestNode(nodeId);
         return { newVersion: true, lessonWrite: null };
     }
@@ -335,11 +340,11 @@ function kickWhenBackoffEnds() {
  * A finished topic's new version (`askNewVersion`), as its page shows it:
  * 'writing' while the writer is on it, 'failed' while the burst that failed
  * on it backs off, and null when none is asked or no writer is on it now (the
- * request ran out, or the app restarted): then the page offers the press
- * again, and pressing it picks the same new version up.
+ * request ran out, the app restarted, or AI is off): then the page offers the
+ * press again, and pressing it picks the same new version up.
  */
 export function newVersionState(nodeId) {
-    if (!newVersionPending(nodeId)) return null;
+    if (!aiEnabled() || !newVersionPending(nodeId)) return null;
     if (!(requested.get(nodeId) >= Date.now())) return null;
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) return 'failed';
     return 'writing';
@@ -1565,16 +1570,16 @@ async function generateOne(f, missing, signal) {
         };
         // `previous`: the part this one replaces, kept on it and never shown.
         // On a finished topic the new part takes the old one's place as read,
-        // stamped when it replaced it: the stream never serves it as new,
-        // and it stays part of the lesson the next topic's writer reads and
-        // a course update leaves alone.
+        // when the old one was read (not now: nothing was read today): the
+        // stream never serves it as new, and it stays part of the lesson the
+        // next topic's writer reads and a course update leaves alone.
         const insert = (previous) => {
-            const read = !!(f.closed && previous?.status === 'consumed');
+            const read = !!(f.closed && previous?.status === 'consumed' && previous.readAt);
             db.prepare(`
                 INSERT INTO feed_items (node_id, kind, seq, content, meta, status, consumed_at)
                 VALUES (?, 'lesson', ?, ?, ?, ?, ?)
             `).run(f.nodeId, missing.i * 2 - 1, stored, JSON.stringify({ ...rowMeta, ...(previous ? { previous } : {}) }),
-                read ? 'consumed' : 'ready', read ? previous.replacedAt : null);
+                read ? 'consumed' : 'ready', read ? previous.readAt : null);
         };
         if (!missing.replaces) {
             insert(null);

@@ -639,7 +639,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
                 DELETE FROM feed_items WHERE consumed_at IS NULL AND node_id IN (${stale.map(() => '?').join(',')})
                   AND NOT (kind = 'plan' AND EXISTS (SELECT 1 FROM feed_items part
                     WHERE part.node_id = feed_items.node_id AND part.kind = 'lesson' AND part.status = 'consumed'))
-                  AND NOT (kind IN ('lesson', 'plan') AND node_id IN (SELECT id FROM nodes WHERE status IN ('completed', 'skipped')))
+                  AND NOT (kind IN ('lesson', 'plan') AND node_id IN (SELECT id FROM live_nodes nodes WHERE status IN ('completed', 'skipped')))
             `).run(...stale);
         }
     })();

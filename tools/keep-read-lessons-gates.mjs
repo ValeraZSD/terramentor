@@ -482,7 +482,7 @@ ok('…and shown read-only on its page', lessonCards(eAfter, N.E).length === 2 &
     JSON.stringify(lessonCards(eAfter, N.E).map(c => [c.key, c.saved])));
 
 console.log('\n7b. a new version stays the finished topic\'s lesson');
-ok('its new parts take the old ones\' place as read', aNew.every(r => r.status === 'consumed' && typeof r.consumed_at === 'string' && r.consumed_at > READ_AT),
+ok('its new parts take the old ones\' place as read, on the day it was read (nothing counts as read today)', aNew.every(r => r.status === 'consumed' && r.consumed_at === READ_AT),
     JSON.stringify(aNew.map(r => [r.status, r.consumed_at])));
 const nbNew = courseNeighbourhood(N.B);
 ok('…so the next topic\'s writer is handed the new version as read', nbNew?.previous?.id === N.A && nbNew.previous.source === 'shown'
@@ -510,6 +510,20 @@ askNewVersion(N.B);
 const bStuck = revisitOf(await feedOf(N.B), N.B);
 ok('a new version asked with no writer on it: the press is offered again', bStuck?.writing === false && bStuck?.canWrite === true,
     JSON.stringify(bStuck));
+// The press after a failed try writes now, not after the failure's backoff.
+failLessonsFor = T.B;
+const bPress = await call('POST', `/api/feed/nodes/${N.B}/lesson/write`);
+let lastFeed = {};
+for (let i = 0; i < 60 && revisitOf(lastFeed, N.B)?.failed !== true; i++) { await sleep(250); lastFeed = await feedOf(N.B); }
+ok('pressed, and the write failed: the card says so and offers the press again', bPress.status === 200 && revisitOf(lastFeed, N.B)?.failed === true
+    && revisitOf(lastFeed, N.B)?.writing === false && JSON.stringify(lessonTexts(N.B)) === JSON.stringify([B1]), JSON.stringify(revisitOf(lastFeed, N.B)));
+failLessonsFor = null;
+await call('POST', `/api/feed/nodes/${N.B}/lesson/write`);
+// Well inside the 15 s the first failure's backoff would hold it for.
+await until(() => rows(N.B, 'lesson').some(r => r.content === STUB_LESSON), 8000);
+ok('…pressed again, it is written at once, in the old part\'s slot and as read', JSON.stringify(rows(N.B, 'lesson').map(r => [r.seq, r.content === STUB_LESSON, r.status])) === JSON.stringify([[1, true, 'consumed']]),
+    JSON.stringify(rows(N.B, 'lesson').map(r => [r.seq, r.content.slice(0, 12), r.status])));
+await settle();
 
 server.close();
 stub.close();

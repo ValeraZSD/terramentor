@@ -31,7 +31,7 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
                         {drawn > 0 ? t("More practice") : t("Practise this topic")}
                     </Button>
                 )}
-                {/* Stays mounted while it writes, so a keyboard press keeps its focus. */}
+                {/* Stays in place, busy, while it writes: the card does not jump. */}
                 <Button
                     icon={<PenLine className="w-4 h-4" aria-hidden="true" />}
                     busy={card.writing}
