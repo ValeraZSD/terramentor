@@ -19,12 +19,16 @@ const app = routeTable('assistantWrites');
 // disputes is not added, whatever the button said.
 app.post('/api/assistant/cards', async (req, res) => {
     const { nodeId, front, back, extra } = req.body || {};
+    // A back the learner typed is theirs to get wrong: no model checks it and
+    // no model's name goes on it (a card made from a lesson selection with no
+    // model in the app, src/components/feed/SelectionExplain.tsx).
+    const byLearner = req.body?.byLearner === true;
     try {
-        if (front && back) {
+        if (front && back && !byLearner) {
             const [check] = await checkCards([{ nodeId, front: String(front), back: String(back) }]);
             if (check?.verdict === 'disputed') return res.status(409).json({ ...keyed('Not added: {{reason}}.', { reason: check.reason }), check });
         }
-        res.json(addAssistantCard({ nodeId, front, back, extra }));
+        res.json(addAssistantCard({ nodeId, front, back, extra, byLearner }));
     } catch (e) {
         res.status(400).json(errorBody(e, 400));
     }
