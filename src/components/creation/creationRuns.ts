@@ -55,14 +55,9 @@ export interface CreationInput {
      *  the course is built from them, and the project keeps them. A run that
      *  fails before it made a project leaves them staged, so "Back" has them. */
     documents: StagedDocument[];
-    /** The material the dialog refused, and why (`refusedRows`): the run's
-     *  screen lists it, since the dialog that said so is gone after Create. */
-    notAdded?: NotAdded[];
     /** The form's Size row; absent = Auto. */
     size?: SizeChoice;
 }
-
-export interface NotAdded { key: string; name: string; reason: string }
 
 export interface CreationRun {
     key: string;

@@ -1,37 +1,32 @@
 #!/usr/bin/env node
 /**
- * tools/not-added-list-gates.mjs — the course's build screen names the files
- * and links the New course window refused, and why.
+ * tools/not-added-list-gates.mjs — the New course window shows the files and
+ * links it cannot use as problems, apart from the rest, and says why.
  *
  *   node tools/not-added-list-gates.mjs
  *
  * The New course window says, row by row, which material it cannot use: a
  * link it could not read, a file over the size limit, a file the server
- * refused. Pressing Create closes that window, and the run's screen that
- * replaces it said nothing about them, so which files had to be added again
- * was gone. Now Create hands the run `refusedRows(files)` (SourceFiles.tsx)
- * and the run's screen lists it, open, at the top of its scrolling body.
- * A file with no text is not in the list: Create sends it, and the course
- * keeps it in its Vault (server/stagedDocuments.js `claimStaged`).
+ * refused. Those rows are their own group at the top, under one red heading.
+ * They simply do not go on to the course: the build screen after Create does
+ * not list them again. A file with no text is not refused: Create sends it,
+ * and the course keeps it in its Vault (server/stagedDocuments.js `claimStaged`).
  *
  * Asserted:
- *   - `refusedRows` keeps exactly the refused rows of a table of every row
+ *   - `whyRefused` refuses exactly the refused rows of a table of every row
  *     kind (this gate's own answers: names and reason texts written here),
- *     with the name the row draws (a link's title once the reader found one);
+ *     and `rowName` names each as the row draws it (a link's title once the
+ *     reader found one);
  *   - the real SourceFiles list, mounted with the same rows, draws each of
- *     those reasons on that row: one text in both places;
- *   - the real CreationRunView with a run that carries the list: a "Not added"
- *     box, open, inside the scrolling body (not the fixed head), in both
- *     views; each name and reason, that the rest went in (not said when
- *     nothing did), and where files can go later; no list, or an empty one, no box;
+ *     those reasons on that row, the refused rows grouped first under one
+ *     warning mark, each with its plain file or link icon and plain reason;
  *   - a refused row read again stays where it is until the read ends;
- *   - only a refused video FILE is told to paste its YouTube link;
- *   - Create passes the list (the one line in NewProjectModal that wires it).
+ *   - only a refused video FILE is told to paste its YouTube link.
  *
  * Mounts the real components in jsdom; the store, `../api` and i18n are stubbed.
  */
 import { createRequire } from 'node:module';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -95,10 +90,7 @@ mkdirSync(cacheDir, { recursive: true });
 const out = join(mkdtempSync(join(cacheDir, 'not-added-list-gates-')), 'bundle.cjs');
 await esbuild.build({
     stdin: {
-        contents: `export { refusedRows, default as SourceFiles } from './src/components/creation/SourceFiles.tsx';
-            export { default as CreationRunView } from './src/components/creation/CreationRunView.tsx';
-            export { useCreationRuns } from './src/components/creation/creationRuns.ts';
-            export { MemoryRouter } from 'react-router-dom';`,
+        contents: `export { rowName, whyRefused, default as SourceFiles } from './src/components/creation/SourceFiles.tsx';`,
         resolveDir: repo, loader: 'tsx',
     },
     bundle: true, format: 'cjs', platform: 'node', outfile: out,
@@ -109,7 +101,7 @@ await esbuild.build({
 });
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { refusedRows, SourceFiles, CreationRunView, useCreationRuns, MemoryRouter } = require(out);
+const { rowName, whyRefused, SourceFiles } = require(out);
 rmSync(dirname(out), { recursive: true, force: true });
 const h = React.createElement;
 const t = (k, o) => (o ? k.replace(/{{(\w+)}}/g, (_, n) => String(o[n] ?? '')) : k);
@@ -148,9 +140,9 @@ const ROWS = [
         listed: ['Waves, part 2', null] },
     { row: { key: 'k', name: 'Waves, part 1', size: 0, status: 'done', url: 'https://youtube.com/watch?v=y', doc: { ...OK_DOC, id: '3', noText: false, source: { kind: 'video' } } }, listed: null },
 ];
-const got = refusedRows(ROWS.map(r => r.row), t);
+const got = ROWS.map(r => ({ key: r.row.key, name: rowName(r.row), reason: whyRefused(r.row, t) })).filter(g => g.reason != null);
 const want = ROWS.filter(r => r.listed);
-check('refusedRows lists exactly the refused rows, in their order (no usable, unread or no-text one)',
+check('whyRefused refuses exactly the refused rows (no usable, unread or no-text one)',
     JSON.stringify(got.map(g => g.key)) === JSON.stringify(want.map(w => w.row.key)), JSON.stringify(got.map(g => g.key)));
 for (const w of want) {
     const g = got.find(x => x.key === w.row.key);
@@ -237,77 +229,6 @@ await list.unmount();
 const clean = await mount(h(SourceFiles, { files: ROWS.filter(r => !r.listed).map(r => r.row), onAdd: noop, onRemove: noop, onLinks: noop, fixes: { onRetry: noop, onTranscript: noop, onUseTitle: noop } }));
 check('nothing refused: no group heading', clean.host.querySelectorAll('h3').length === 0 && clean.host.querySelectorAll('li').length === ROWS.length - got.length);
 await clean.unmount();
-
-// ---- the build screen -------------------------------------------------------
-globalThis.__setState({ openProject() { }, studyProject() { }, showConfirm: async () => false, aiTasks: [] });
-const STARTED = 1_764_576_000_000; // a fixed moment: nothing here reads the clock's answer
-
-function runWith(notAdded, tree = [], added = 0) {
-    const key = 'run-1';
-    const run = {
-        key, runId: 'r1', taskId: null, name: 'Physics', color: '#3b82f6', projectId: null, status: 'live',
-        input: { name: 'Physics', description: '', color: '#3b82f6', icon: 'brain', language: 'en', documents: Array.from({ length: added }, (_, i) => ({ ...OK_DOC, id: `in-${i}` })), ...(notAdded ? { notAdded } : {}) },
-        phase: 'planning', messageKey: null, params: null, currentCategory: null, currentElement: null, currentSubElement: null,
-        queuePosition: null, track: null, trackAt: 0, tree, shape: null, shapeBy: null, topicsWritten: null, log: [],
-        model: '', summary: '', thinking: '', totalResources: 0, error: null, errorKey: null, errorParams: null, failure: null,
-        startedAt: STARTED, finishedAt: null, attempt: 0, inputKnown: true,
-    };
-    useCreationRuns.setState({ runs: { [key]: run }, order: [key], viewing: key, draft: null });
-}
-const mountRun = () => mount(h(MemoryRouter, null, h(CreationRunView)));
-const box = () => [...document.querySelectorAll('section')].find(s => s.querySelector('h3')?.textContent.includes('Not added to the course'));
-const body = () => document.querySelector('[data-run-body]');
-
-// Twenty pieces of material: the refused ones, and the rest that went in.
-const ADDED = 20 - got.length;
-runWith(got, [], ADDED);
-let view = await mountRun();
-let details = box();
-check(`the build screen has a box headed "Not added to the course: ${got.length} of 20"`, details?.querySelector('h3')?.textContent.trim() === `Not added to the course: ${got.length} of 20`, details?.textContent.slice(0, 60));
-check('it cannot be folded away: no disclosure around it', !!details && !details.closest('details'));
-check('it sits in the scrolling body, not the fixed head', !!details && !!body()?.contains(details));
-check('the box is drawn as a problem: red tint and border, red heading', !!details && /\bbg-red-/.test(details.className) && /\bborder-red-/.test(details.className) && red(details.querySelector('h3')));
-if (details) {
-    const text = details.textContent;
-    const items = [...details.querySelectorAll('li')];
-    check('one item per refused row', items.length === got.length, items.length);
-    for (const g of got) {
-        const li = items.find(x => x.textContent.includes(g.name) && x.textContent.includes(g.reason));
-        const reasonEl = li && [...li.querySelectorAll('span')].find(s => s.textContent === g.reason);
-        check(`${g.name}: named, the reason in plain dark text`, !!li && plainReason(reasonEl), li?.innerHTML.slice(0, 120));
-    }
-    check('ONE warning mark in the box, on its heading; no mark per item',
-        warnings(details) === 1 && warnings(details.querySelector('h3')) === 1 && items.every(li => !li.querySelector('svg')), warnings(details));
-    check('it says the rest went in, then where files can go later',
-        text.includes("Everything else is added to the course. Files can be added later on the course's Vault tab."));
-    check('no box of its own scrolls inside the body', ![...details.querySelectorAll('*')].some(el => /overflow-(y-)?(auto|scroll)/.test(el.getAttribute('class') ?? '')));
-}
-// The other view: the Activity log.
-const logTab = [...document.querySelectorAll('button, [role=radio], [role=tab]')].find(b => b.textContent.trim() === 'Activity log');
-if (logTab) await React.act(async () => { logTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
-check('on the Activity log too', !!logTab && !!box() && !!body()?.contains(box()));
-await view.unmount();
-
-runWith(got);
-view = await mountRun();
-check(`all of it refused: "${got.length} of ${got.length}", no "Everything else", the Vault line kept`,
-    box()?.querySelector('h3')?.textContent.trim() === `Not added to the course: ${got.length} of ${got.length}`
-    && !box().textContent.includes('Everything else') && box().textContent.includes("Files can be added later on the course's Vault tab."), box()?.textContent.slice(0, 80));
-await view.unmount();
-
-for (const [label, items] of [['nothing left out', []], ['no list kept (a run picked up after a reload)', undefined]]) {
-    runWith(items);
-    view = await mountRun();
-    check(`${label}: no box`, !box() && !document.body.textContent.includes('Not added'));
-    await view.unmount();
-}
-
-// ---- Create hands the list over --------------------------------------------
-const modal = readFileSync(join(repo, 'src/components/NewProjectModal.tsx'), 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-const at = modal.indexOf('const handleCreateWithAI');
-const create = modal.slice(at, modal.indexOf('openCreationRun(key)', at));
-check('Create passes refusedRows(files) to the run', at >= 0 && /startCreationRun\(\{[^}]*\bnotAdded:\s*refusedRows\(files,\s*t\)/.test(create));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -73,13 +73,6 @@ const VIDEO_FILE = /\.(mp4|m4v|mov|webm|mkv|avi|wmv)$/i;
 /** A row's name as it is drawn: a link the reader could name, by its title. */
 export const rowName = (f: SourceFile) => f.fail?.title || f.name;
 
-/** What Create leaves out, by name and why, for the run's screen to list. */
-export const refusedRows = (files: SourceFile[], t: TFunction) =>
-    files.flatMap(f => {
-        const reason = whyRefused(f, t);
-        return reason == null ? [] : [{ key: f.key, name: rowName(f), reason }];
-    });
-
 /** The site of a link, for "Reading youtube.com"; the text itself when it is not one. */
 export function hostOf(raw: string): string {
     try {
