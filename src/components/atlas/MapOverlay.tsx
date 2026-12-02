@@ -35,12 +35,15 @@ const INSET_GAP_PX = 8;
  * course picked in the list is framed a frame later, by which time the player
  * it brought has been laid out and reported.
  */
-export default function MapOverlay({ top, player, controls, onInset }: {
+export default function MapOverlay({ top, player, controls, onInset, clearDock = false }: {
     top?: ReactNode;
     player?: ReactNode;
     /** Null while the phone's sheet is pulled open over the map. */
     controls?: MapControl[] | null;
     onInset?: (px: number) => void;
+    /** The map reaches the bottom of the screen, where the task dock floats
+     *  (`--task-dock-h`, 0px when it is not shown): the strip stands on it. */
+    clearDock?: boolean;
 }) {
     const ref = useRef<HTMLDivElement | null>(null);
     const playerRef = useRef<HTMLDivElement | null>(null);
@@ -63,8 +66,21 @@ export default function MapOverlay({ top, player, controls, onInset }: {
         watch.observe(strip);
         if (playerRef.current) watch.observe(playerRef.current);
         if (stage) watch.observe(stage);
-        return () => { watch.disconnect(); onInset(0); };
-    }, [onInset, stack, hasPlayer]);
+        // Standing on the dock, the strip moves when the dock comes or goes
+        // without changing size, which no ResizeObserver hears; the dock
+        // writes its height onto the root's style, which this does.
+        // Other root writes (the assistant's width mid-drag) are skipped.
+        const dockH = () => document.documentElement.style.getPropertyValue('--task-dock-h');
+        let lastDockH = dockH();
+        const dock = clearDock ? new MutationObserver(() => {
+            const h = dockH();
+            if (h === lastDockH) return;
+            lastDockH = h;
+            measure();
+        }) : null;
+        dock?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+        return () => { watch.disconnect(); dock?.disconnect(); onInset(0); };
+    }, [onInset, stack, hasPlayer, clearDock]);
     return (
         <>
             {top && (
@@ -76,6 +92,7 @@ export default function MapOverlay({ top, player, controls, onInset }: {
                 // layout (TracePanel's step line takes two lines only there).
                 data-stacked={stack ? 'true' : undefined}
                 className={`group/strip absolute bottom-3 start-3 end-3 z-10 pointer-events-none flex gap-2 ${stack ? 'flex-col items-end' : 'items-end'}`}
+                style={clearDock ? { bottom: 'calc(0.75rem + var(--task-dock-h, 0px))' } : undefined}
             >
                 {stack ? (
                     <>

@@ -197,11 +197,11 @@ const OLLAMA_DOWN = 'Ollama is not running at {{url}}. Please start Ollama first
         // A file the vault cannot read, then read back on a later visit.
         const notPdf = Buffer.from('plain words, not a PDF');
         const uploaded = await upload('/api/documents/upload', { projectId: project.id }, 'notes.pdf', notPdf);
-        STORED.push(['a file the vault could not read, as answered', 'body', uploaded.body?.documents?.[0] ?? uploaded.body,'File does not look like a valid PDF.']);
+        STORED.push(['a file the vault could not read, as answered', 'body', uploaded.body?.documents?.[0] ?? uploaded.body,'This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.']);
         const listed = (await call('GET', `/api/documents?projectId=${project.id}`)).body;
-        STORED.push(['…and on a later visit', 'body', (Array.isArray(listed) ? listed : listed?.documents || []).find((d) => d.status === 'failed'), 'File does not look like a valid PDF.']);
+        STORED.push(['…and on a later visit', 'body', (Array.isArray(listed) ? listed : listed?.documents || []).find((d) => d.status === 'failed'), 'This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.']);
         const staged = await upload('/api/documents/staged', {}, 'notes.pdf', notPdf);
-        STORED.push(['a file dropped into New course that cannot be read', 'body', staged.body?.documents?.[0] ?? staged.body,'File does not look like a valid PDF.']);
+        STORED.push(['a file dropped into New course that cannot be read', 'body', staged.body?.documents?.[0] ?? staged.body,'This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.']);
 
         // The last update check's failure, as the poll stores it.
         setSettingValue('update_last_error', 'GitHub responded 403');
