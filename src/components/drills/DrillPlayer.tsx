@@ -79,6 +79,9 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     const [answered, setAnswered] = useState<Answered[]>([]);
     // Whether this round is the full bank (recordable) or a missed-only retry.
     const [fullRound, setFullRound] = useState(true);
+    // An item left unmarked (Skip): the round answered only part of what it
+    // dealt, so it is not evidence for the topic, however the rest went.
+    const [skippedOne, setSkippedOne] = useState(false);
     const [startedAt, setStartedAt] = useState(0);
 
     // Per-item interaction state.
@@ -137,6 +140,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         if (closedSet) setRoundOptions(shuffle(closedSet));
         setOrder(indices);
         setFullRound(full);
+        setSkippedOne(false);
         setPos(0);
         setAnswered([]);
         setTyped('');
@@ -167,13 +171,16 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         });
     }, [clearTimers, onRoundComplete, startedAt, isOut, bank]);
 
-    /** On to the next item, or the results; `entry` is the answer, none for a reported item. */
-    const advance = useCallback((entry: Answered | null) => {
+    /** On to the next item, or the results; `entry` is the answer, none for a
+     *  reported item or one left unmarked (`skipped`). */
+    const advance = useCallback((entry: Answered | null, skipped = false) => {
         // A typed check still out is for the item being left (`gradeType`).
         checkSeq.current++;
         const next = entry ? [...answered, entry] : answered;
+        const partial = skippedOne || skipped;
+        if (skipped) setSkippedOne(true);
         if (pos + 1 >= order.length) {
-            finishRound(next, fullRound);
+            finishRound(next, fullRound && !partial);
             return;
         }
         setAnswered(next);
@@ -182,7 +189,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         setFeedback(null);
         setChecking(false);
         setAsking(false);
-    }, [answered, pos, order.length, fullRound, finishRound]);
+    }, [answered, pos, order.length, fullRound, skippedOne, finishRound]);
 
     const currentRef = currentItem ? refOf(currentItem) : null;
     const currentOut = !!(currentRef && reports[currentRef]);
@@ -413,7 +420,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                         <Trophy className="h-7 w-7" aria-hidden="true" />
                     </div>
                     <p className="text-3xl font-bold text-slate-900 dark:text-white tabular-nums">{correct}<span className="text-slate-500 dark:text-slate-400">/{total}</span></p>
-                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t("{{pct}}% correct", { pct })}{!fullRound ? ` ${t("· review round (not scored)")}` : ''}</p>
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t("{{pct}}% correct", { pct })}{!fullRound ? ` ${t("· review round (not scored)")}` : skippedOne ? ` ${t("· an answer was skipped (not scored)")}` : ''}</p>
                 </div>
 
                 <ul className="mt-5 max-h-52 overflow-y-auto space-y-1.5 pe-1">
@@ -635,7 +642,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                     may stay that way: the item can be left
                                     unscored, as a reported one is. */}
                                 {unmarked && !checking && (
-                                    <Button variant="neutral" onClick={() => advance(null)}>
+                                    <Button variant="neutral" onClick={() => advance(null, true)}>
                                         {t("Skip")}
                                     </Button>
                                 )}

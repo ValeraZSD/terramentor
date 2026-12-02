@@ -448,6 +448,7 @@ section('4b. a drill');
     await act(async () => { buttons(m.host, 'See results')[0]?.click(); });
     await settle();
     check('Try again marks it, and the round counts it right (no miss written)', rounds.length === 1 && rounds[0].correct === 1 && rounds[0].total === 1, JSON.stringify(rounds));
+    check('...and a round marked in full is still a full round', rounds[0]?.full === true, JSON.stringify(rounds));
     m.done();
 }
 {
@@ -490,6 +491,10 @@ section('4b. a drill');
     await act(async () => { buttons(m.host, 'See results')[0]?.click(); });
     await settle();
     check('...and the round scores only the item that was marked', rounds.length === 1 && rounds[0].correct === 1 && rounds[0].total === 1, JSON.stringify(rounds));
+    // Half the round answered is no evidence for the topic: 1 of 1 would read
+    // as the whole drill known. The container records only full rounds.
+    check('...but a round with a skipped item is not a full round (not recorded as mastery)', rounds[0]?.full === false, JSON.stringify(rounds));
+    check('...and the results say why it was not scored', /an answer was skipped \(not scored\)/.test(m.host.textContent), m.host.textContent.slice(0, 300));
     m.done();
 }
 {
