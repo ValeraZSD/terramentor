@@ -1272,8 +1272,18 @@ async function generateOne(f, missing, signal) {
 
     if (missing.type === 'material') {
         // A check written from the lessons is tried once per topic
-        // (`pendingMaterial`): recorded however it ends, unless the burst ends first.
+        // (`pendingMaterial`): recorded however it ends, unless the burst ends
+        // before the bank is saved.
         const fromLessons = missing.kind === 'mastery_check' && !!checkLessons(f.nodeId);
+        const lastLessonBank = () => db.prepare("SELECT MAX(id) FROM quizzes WHERE node_id = ? AND origin = 'lesson'").pluck().get(f.nodeId) || 0;
+        const banksBefore = fromLessons ? lastLessonBank() : 0;
+        // Merged into the plan's meta as it is NOW: the model call may have
+        // changed it meanwhile (`retireOutlineBanks` drops `bankParts`).
+        const markPlan = (patch) => {
+            const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
+            db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`)
+                .run(JSON.stringify({ ...(safeParse(row?.meta) || {}), ...patch }), missing.plan.id);
+        };
         try {
             const { count } = await generateMaterial(f.nodeId, missing.kind, {
                 questionCount: MATERIAL_QUESTIONS, cardCount: MATERIAL_CARDS, signal,
@@ -1285,25 +1295,30 @@ async function generateOne(f, missing, signal) {
                 ? !count
                 : ownedQuestions(f.nodeId) < MIN_GATE_QUESTIONS;
             if (short || fromLessons) {
-                const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
-                const meta = safeParse(row?.meta) || {};
-                if (short) meta[missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck'] = true;
-                if (fromLessons) meta.lessonCheck = true;
-                db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
+                markPlan({
+                    ...(short ? { [missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck']: true } : {}),
+                    ...(fromLessons ? { lessonCheck: true } : {}),
+                });
                 if (short) console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
             }
         } catch (err) {
             // A final refusal is no verdict on the topic either: it ends the burst, unrecorded.
-            if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
+            if (signal?.aborted || err?.final === true || isTransient(err, signal)) {
+                // Stopped while its questions were being checked: the bank is
+                // saved, its unchecked questions wait for the background
+                // re-check, and it is the topic's one try.
+                if (fromLessons && lastLessonBank() > banksBefore) markPlan({ lessonCheck: true });
+                throw err; // retried by generateStep
+            }
             // The model could not write usable material for this topic. Record
             // it and move on: the mastery check and the card panel both still
             // generate on demand, so the learner is no worse off than before
             // this tier existed — and a topic that fails every burst would
             // otherwise spend the whole background budget on itself.
-            const meta = safeParse(missing.plan.meta) || {};
-            meta[missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck'] = true;
-            if (fromLessons) meta.lessonCheck = true;
-            db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
+            markPlan({
+                [missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck']: true,
+                ...(fromLessons ? { lessonCheck: true } : {}),
+            });
             console.warn(`[FeedGen] Skipped ${missing.kind} for "${f.title}": ${err.message}`);
         }
         return;

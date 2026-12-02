@@ -22,8 +22,11 @@
 //      last part exists, stay written from the topic's scope;
 //   4. a taught topic holding only the app's older bank gets one written from
 //      its lessons the next time the feed prepares material, and from then on
-//      the draws ask the new one; the old bank and its answers stay stored;
-//      a person's bank is never replaced.
+//      the draws ask the new one: an unanswered older bank is withdrawn once
+//      the new one holds a check, an answered one stays with its answers, and
+//      a person's bank is never replaced. The feed asks once per topic: a
+//      short bank, one waiting for verdicts, or a run stopped after the bank
+//      was saved is that try; a run stopped before it was saved is not.
 //
 // The expected parts are the fixture's own literal texts, never the code's
 // query. `--server <dir>` runs the same assertions against another copy of
@@ -76,6 +79,10 @@ const verifyPrompts = [];
 const VERIFIER = /checking a question before it is shown|checking an ORDERING question|checking a BUILD-THE-ANSWER question|audit the MODEL ANSWER|audit the REFERENCE SOLUTION/;
 const stemOf = (user) => (/QUESTION:\n([^\n]*)/.exec(user)?.[1] || '').replace(/-(?:T\d+|SHORT)(?=:)/, '');
 let writerTag = '';
+// A request the stub never answers ('STOPW' writer, '-STOPV:' question in a
+// verify call): it calls `onHold` so the gate can stop the run mid-call.
+const held = [];
+let onHold = null;
 const stub = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -84,6 +91,11 @@ const stub = createServer((req, res) => {
         const system = msgs.find(m => m.role === 'system')?.content || '';
         const user = msgs.find(m => m.role === 'user')?.content || '';
         let content;
+        if ((/You are a quiz generator/.test(system) && writerTag === 'STOPW') || (VERIFIER.test(system) && /-STOPV:/.test(user))) {
+            held.push(res);
+            onHold?.();
+            return;
+        }
         if (/You are a quiz generator/.test(system)) {
             writerPrompts.push({ system, user });
             content = writerOutput(writerTag);
@@ -406,6 +418,40 @@ check('once the re-check confirms it, the older unanswered bank is withdrawn',
     retired && quizRow(away.quizId)?.deleted_by === 'app' && questionsOf(away.id).every(r => r.id === awayBank),
     JSON.stringify(quizRow(away.quizId)));
 check('...with the older bank\'s placement by part', !('bankParts' in planMeta(away.id)));
+
+// A run stopped mid-way (the task cancelled, the app closing). Stopped while
+// the bank's questions were being checked, the bank is saved and is the
+// topic's try; stopped while it was still being written, nothing is saved and
+// the topic is asked again.
+// The feed's own burst, cancelled the way the task dock does it.
+const tasks = await import(B + 'tasks.js');
+const feedTasks = () => tasks.listTasks().filter(t => t.kind === 'feed' && (t.status === 'running' || t.status === 'queued'));
+const stopRun = async (nodeId, tag) => {
+    let stopped = false;
+    onHold = () => { stopped = true; for (const t of feedTasks()) tasks.cancelTask(t.id); };
+    writerTag = tag;
+    feed.requestNode(nodeId);
+    await waitFor(() => stopped, 20000);
+    const ended = await waitFor(() => !feedTasks().length, 20000);
+    onHold = null;
+    writerTag = '';
+    for (const res of held.splice(0)) res.destroy();
+    return stopped && ended;
+};
+const lessonBanksOf = (nodeId) => db.prepare(`SELECT id FROM quizzes WHERE node_id = ?${hasOrigin ? " AND origin = 'lesson'" : ' AND 0'}`).all(nodeId);
+const stoppedVetting = fullyPlanned('Series circuits (stopped while checking)', APP);
+const stopVetting = await stopRun(stoppedVetting.id, 'STOPV');
+check('a run stopped while checking the questions leaves its bank from the lessons saved',
+    !!stopVetting && lessonBanksOf(stoppedVetting.id).length === 1, `stopped: ${stopVetting}, ${lessonBanksOf(stoppedVetting.id).length} bank(s)`);
+check('...and that bank is the topic\'s try: no second bank is due',
+    planMeta(stoppedVetting.id).lessonCheck === true && feed.pendingMaterial(stoppedVetting.id)?.kind !== 'mastery_check',
+    JSON.stringify(planMeta(stoppedVetting.id)));
+const stoppedWriting = fullyPlanned('Series circuits (stopped while writing)', APP);
+const stopWriting = await stopRun(stoppedWriting.id, 'STOPW');
+check('a run stopped while the bank was being written saves nothing and records no try',
+    !!stopWriting && !lessonBanksOf(stoppedWriting.id).length && !planMeta(stoppedWriting.id).lessonCheck,
+    `stopped: ${stopWriting}, ${JSON.stringify(planMeta(stoppedWriting.id))}`);
+check('...so the topic is asked again', feed.pendingMaterial(stoppedWriting.id)?.kind === 'mastery_check');
 
 console.warn = realWarn;
 console.log = realLog;
