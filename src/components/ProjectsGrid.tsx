@@ -91,6 +91,8 @@ export default function ProjectsGrid() {
 
     const [showCreate, setShowCreate] = useState(false);
     const [draft, setDraft] = useState<CreationInput | null>(null);
+    // Opened by Today's "Create a course": straight to the form.
+    const [toForm, setToForm] = useState(false);
     // A course link the app was opened with shows its course on a page of its
     // own (`linkPage`, `course` null while it is read). A link that cannot be
     // read opens the dialog on Import instead (`courseLink`), with the link in
@@ -176,7 +178,9 @@ export default function ProjectsGrid() {
     // The same request carries a run's "Back": a creation that failed before it
     // made a project hands the form back with what was typed in it.
     useEffect(() => {
-        if ((location.state as { create?: boolean } | null)?.create !== true) return;
+        const request = location.state as { create?: boolean; form?: boolean } | null;
+        if (request?.create !== true) return;
+        setToForm(request.form === true);
         const taken = takeDraft();
         if (taken) setDraft(taken);
         setShowCreate(true);
@@ -193,6 +197,7 @@ export default function ProjectsGrid() {
             pageLink.current = link;
             setShowCreate(false);
             setDraft(null);
+            setToForm(false);
             setCourseLink(null);
             setLinkPage({ link, course: null });
             readLinkedCourse(link).then(
@@ -230,6 +235,7 @@ export default function ProjectsGrid() {
     const closeCreate = () => {
         setShowCreate(false);
         setDraft(null);
+        setToForm(false);
         if (courseLink) forgetOpenedCourseLink();
         setCourseLink(null);
     };
@@ -495,7 +501,7 @@ export default function ProjectsGrid() {
                 </div>
 
                 {/* Keyed on the link: one opened while the dialog shows starts it afresh on that link. */}
-                <NewProjectModal key={courseLink ?? ''} isOpen={showCreate} draft={draft} courseLink={courseLink} onClose={closeCreate} />
+                <NewProjectModal key={courseLink ?? ''} isOpen={showCreate} draft={draft} courseLink={courseLink} toForm={toForm} onClose={closeCreate} />
                 {linkPage && <CourseLinkPage course={linkPage.course} busy={importing} onAct={actOnLink} onClose={closeLinkPage} />}
             </div>
         </>

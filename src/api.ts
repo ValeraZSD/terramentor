@@ -416,8 +416,12 @@ export interface LiveTreeNode {
     depth: number;
 }
 
-/** What decided a new course's size (server/courseShape.js). */
-export type ShapeBy = 'bounds' | 'model' | 'fallback';
+/** What decided a new course's size (server/courseShape.js); 'learner' = the
+ *  New course form's Size row. */
+export type ShapeBy = 'bounds' | 'model' | 'fallback' | 'learner';
+
+/** The New course form's Size row (server/courseSize.js SIZE_CHOICES). */
+export type SizeChoice = 'auto' | 'short' | 'medium' | 'full';
 
 export interface AIProjectProgress {
     phase: string;
@@ -512,6 +516,8 @@ export interface AIProjectProgress {
     shape?: 'short' | 'phased';
     /** On `sized`: what judged it; 'bounds' = the material's length alone. */
     by?: ShapeBy;
+    /** On `sized`: the size the learner picked in the form ('auto' = none). */
+    size?: SizeChoice;
     /** On `topics_written`: a short course's topics, written in one call. */
     topics?: Array<{ title: string; description: string }>;
     /** On `topics_written`: the short course's answer was unusable, and the
@@ -893,6 +899,7 @@ export const api = {
             /** Once judged: short (one level of topics) or in phases. */
             shape?: 'short' | 'phased' | null;
             shapeBy?: ShapeBy | null;
+            sizeChoice?: SizeChoice | null;
             /** How many topics a short course's write made. */
             topicsWritten?: number | null;
         }>;
@@ -2187,9 +2194,11 @@ export const api = {
         signal?: AbortSignal,
         contentLanguage = '',
         /** Staged files the course is built from (stageDocumentFiles). */
-        documentIds: string[] = []
+        documentIds: string[] = [],
+        /** The form's Size row; 'auto' leaves it to the model. */
+        size: SizeChoice = 'auto'
     ): AsyncGenerator<AIProjectProgress> =>
-        streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds }, signal),
+        streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds, size }, signal),
 
     /** Carry on a creation that stopped: the server writes only what is missing
      *  from the project (a phase's sections, a section's topics, a topic's link

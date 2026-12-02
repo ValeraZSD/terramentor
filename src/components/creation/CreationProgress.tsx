@@ -117,7 +117,7 @@ function useRunProgress(run: CreationRun) {
     const serverNow = track ? track.at + Math.max(0, now - run.trackAt) : now;
 
     // What the run made of the input, said once it has judged it.
-    const shapeLine = sizeLine(run.shape, run.shapeBy);
+    const shapeLine = sizeLine(run.shape, run.shapeBy, run.sizeChoice);
 
     return { t, fmt, live, track, span, stages, current, failed, label, buildCount, activeMs, eta, serverNow, short, shapeLine };
 }
