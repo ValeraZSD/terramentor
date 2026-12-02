@@ -16,14 +16,22 @@
  * `isOneLevelCourse` in src/utils/tree.ts (the sidebar). Each course below is
  * named one level or not by its SHAPE as written here, never by either rule.
  *
+ * The Outline board names a course's top rows by the same rule: Phases, or
+ * Topics in a course with no phases, on its heading, its Add button, the
+ * dialogs that add and delete one and the toast after an add. It called both
+ * "Categories". The real board is mounted in jsdom over the courses below,
+ * with the store, the API and i18n stubbed (a key renders as itself).
+ *
  * Deterministic: a scratch database, no model, no network.
  */
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundleTs } from './lib/bundleTs.mjs';
+import { collectAppKeys } from './lib/i18nKeys.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'one-level-course-gates-'));
 process.env.DB_PATH = join(scratch, 'gate.db');
@@ -73,6 +81,150 @@ function read(id) {
     };
 }
 
+// ---- the Outline board, mounted in jsdom ----------------------------------------------
+
+const repo = fileURLToPath(new URL('..', import.meta.url));
+const require = createRequire(import.meta.url);
+let boardCache = null;
+let boardOut = null;
+
+/** The real NodeTree, bundled once with the store, API and i18n stubbed, and a DOM to draw it in. */
+async function boardModule() {
+    if (boardCache) return boardCache;
+    const esbuild = require('esbuild');
+    const { JSDOM } = require('jsdom');
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
+    const { window } = dom;
+    globalThis.window = window;
+    globalThis.document = window.document;
+    Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+    for (const name of ['HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'SVGSVGElement', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+        if (window[name]) globalThis[name] = window[name];
+    }
+    globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+    window.matchMedia ??= () => ({ matches: false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+    const stubs = {
+        'react-i18next': `export const useTranslation = () => ({ t: (k) => k, i18n: { language: 'en' } });`,
+        'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
+        'store': `import { useSyncExternalStore } from 'react';
+            const g = globalThis;
+            g.__st = { state: {}, subs: new Set() };
+            g.__setState = (patch) => { g.__st.state = { ...g.__st.state, ...patch }; g.__st.subs.forEach(f => f()); };
+            export const useStore = (sel) => useSyncExternalStore(
+                (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
+                () => sel(g.__st.state));
+            useStore.getState = () => g.__st.state;
+            useStore.setState = g.__setState;
+            export const takeOpenedForNow = () => null;
+            export const isDarkTheme = () => false;`,
+        'api': `export const api = new Proxy({}, { get: () => () => new Promise(() => { }) }); export const newAttemptId = () => 'attempt';`,
+    };
+    const stubPlugin = {
+        name: 'stubs',
+        setup(b) {
+            b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
+            b.onResolve({ filter: /^(\.\.?\/)+store$/ }, () => ({ path: 'store', namespace: 'stub' }));
+            b.onResolve({ filter: /^(\.\.?\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
+            b.onResolve({ filter: /^(\.\.?\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({ contents: stubs[args.path], loader: 'js', resolveDir: repo }));
+        },
+    };
+    // Inside the repo, so the bundle's packages resolve from its node_modules.
+    const cacheDir = join(repo, 'node_modules', '.cache');
+    mkdirSync(cacheDir, { recursive: true });
+    boardOut = mkdtempSync(join(cacheDir, 'one-level-course-gates-'));
+    const out = join(boardOut, 'board.cjs');
+    await esbuild.build({
+        stdin: {
+            contents: `export { default as NodeTree } from './src/components/NodeTree.tsx';
+                export { topLevelWords } from './src/utils/outlineWords.ts';`,
+            resolveDir: repo, loader: 'tsx',
+        },
+        bundle: true, format: 'cjs', platform: 'node', outfile: out,
+        jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' },
+        packages: 'external',
+        define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
+        plugins: [stubPlugin], logLevel: 'silent',
+    });
+    const React = require('react');
+    const { createRoot } = require('react-dom/client');
+    const { NodeTree, topLevelWords } = require(out);
+    boardCache = { NodeTree, topLevelWords, React, createRoot };
+    return boardCache;
+}
+
+/**
+ * What the board says over one course: its heading, its Add button, the dialog
+ * that button opens (title and field label), the empty state, and the title of
+ * the delete question for each card in order.
+ */
+async function boardSays(id) {
+    const { NodeTree, React, createRoot } = await boardModule();
+    const act = (fn) => React.act(fn);
+    const project = db.prepare('SELECT id, name, ai_generating, creation_finished, made_from FROM projects WHERE id = ?').get(id);
+    const rows = db.prepare('SELECT * FROM live_nodes WHERE project_id = ? ORDER BY position').all(id);
+    const deleteTitles = [];
+    globalThis.__setState({
+        currentProjectId: id, projects: [{ ...project, color: '#3b82f6' }],
+        tree: treeTs.buildTree(rows), nodes: rows, expanded: {}, selectedNodeId: null,
+        loadProjects: async () => { }, createNode: async () => null, reorderNodes: async () => { }, moveNode: async () => { },
+        openForNow: () => { }, selectNode: () => { }, deleteNode: async () => { }, toggleExpanded: () => { },
+        showConfirm: async ({ title }) => { deleteTitles.push(title); return false; },
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(React.createElement(NodeTree)));
+    try {
+        // The header row: the heading first, the Add button last.
+        const header = host.firstElementChild.firstElementChild;
+        const heading = header.querySelector('h2')?.textContent ?? null;
+        const add = [...header.querySelectorAll('button')].at(-1);
+        act(() => add.click());
+        const dialog = document.querySelector('[role="dialog"]');
+        const said = {
+            heading, add: add?.textContent ?? null,
+            dialogTitle: dialog?.querySelector('h2')?.textContent ?? null,
+            dialogLabel: dialog?.querySelector('label')?.textContent ?? null,
+            text: host.textContent, deleteTitles,
+        };
+        const cancel = dialog && [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Cancel');
+        if (cancel) act(() => cancel.click());
+        // Each card's ⋮ menu, then its Delete.
+        for (const card of host.querySelectorAll('[data-category-id]')) {
+            const menu = card.querySelector('button[aria-label^="Actions for"]');
+            act(() => menu.click());
+            const remove = [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent === 'Delete');
+            if (!remove) { deleteTitles.push(null); continue; }
+            await act(async () => { remove.click(); await new Promise((r) => setTimeout(r, 0)); });
+        }
+        return said;
+    } finally {
+        act(() => root.unmount());
+        host.remove();
+    }
+}
+
+/** The words a course of this shape is owed, written out here rather than read from the app. */
+const OWED = {
+    phase: { heading: 'Phases', add: 'Add phase', create: 'Create phase', name: 'Phase name', remove: 'Delete phase' },
+    topic: { heading: 'Topics', add: 'Add topic', create: 'Create topic', name: 'Topic name', remove: 'Delete topic' },
+};
+
+/** Checks the board over course `id` names its top rows `word`; `cards` is what each card's delete question is titled. */
+async function boardNames(id, word, cards) {
+    const said = await boardSays(id);
+    const owed = OWED[word];
+    eq(`…the Outline board's heading says ${owed.heading}`, said.heading, owed.heading);
+    eq(`…its Add button says ${owed.add}`, said.add, owed.add);
+    eq(`…the dialog it opens says ${owed.create}`, said.dialogTitle, owed.create);
+    eq(`…over a field labelled ${owed.name}`, said.dialogLabel, owed.name);
+    eq('…and deleting a card asks to delete what it is', JSON.stringify(said.deleteTitles), JSON.stringify(cards));
+    return said;
+}
+
 // ---- a short course: four topics on one level --------------------------------
 
 const short = addProject('Standing Waves', { madeFrom: SHORT_FROM });
@@ -83,6 +235,7 @@ addNode(short, shortTopics[0], 'Reading', 0, 1);
 let r = read(short);
 eq('a short course shows no Phase progress', r.rows, 0);
 eq('…and the sidebar draws its top rows as topics', r.oneLevel, true);
+await boardNames(short, 'topic', Array(4).fill('Delete topic'));
 
 // ---- a course made by hand with every topic at the top ------------------------
 
@@ -91,6 +244,7 @@ const flat = addProject('Three topics');
 r = read(flat);
 eq('a hand-made course with only top-level topics shows no Phase progress', r.rows, 0);
 eq('…and its rows are topics in the sidebar', r.oneLevel, true);
+await boardNames(flat, 'topic', Array(3).fill('Delete topic'));
 
 // ---- a short course still being written ----------------------------------------
 
@@ -99,6 +253,7 @@ const writing = addProject('Being written short', { madeFrom: SHORT_FROM, genera
 r = read(writing);
 eq('a short course being written is one level too', r.rows, 0);
 eq('…on both sides', r.oneLevel, true);
+await boardNames(writing, 'topic', Array(3).fill('Delete topic'));
 
 // ---- a course in phases ----------------------------------------------------------
 
@@ -110,6 +265,7 @@ addNode(phased, section, 'Topic', 0);
 r = read(phased);
 eq('a course in phases lists each phase', r.rows, 2);
 eq('…and the sidebar draws them as phases', r.oneLevel, false);
+await boardNames(phased, 'phase', Array(2).fill('Delete phase'));
 
 // ---- a course being written in phases: its phases start out empty ---------------
 
@@ -118,6 +274,7 @@ const building = addProject('Being written in phases', { generating: 1 });
 r = read(building);
 eq('empty phases of a course being written still show as phases', r.rows, 3);
 eq('…on both sides', r.oneLevel, false);
+await boardNames(building, 'phase', Array(3).fill('Delete phase'));
 
 // ---- a run in phases that stopped before its sections ----------------------------
 // A cancel, a failure or a restart (which clears `ai_generating`) leaves empty
@@ -128,6 +285,7 @@ const stopped = addProject('Stopped in phases', { finished: 0 });
 r = read(stopped);
 eq('empty phases of a stopped creation still show as phases', r.rows, 2);
 eq('…on both sides', r.oneLevel, false);
+await boardNames(stopped, 'phase', Array(2).fill('Delete phase'));
 
 // ---- a note at the top, and a deleted row under a topic ------------------------------
 
@@ -139,6 +297,8 @@ db.prepare("UPDATE nodes SET deleted_at = '2026-11-24T00:00:00.000Z' WHERE id = 
 r = read(noted);
 eq('a note at the top and a deleted row do not make a phase', r.rows, 0);
 eq('…on both sides', r.oneLevel, true);
+// The note's card asks about a note, whichever the course's top rows are.
+await boardNames(noted, 'topic', ['Delete topic', 'Delete note']);
 
 // ---- a short course that grows a phase ----------------------------------------------
 
@@ -146,6 +306,7 @@ addNode(short, shortTopics[1], 'Fixed ends', 0);
 r = read(short);
 eq('a short course whose topic gains a topic under it shows its phases', r.rows, 4);
 eq('…and the sidebar draws them as phases again', r.oneLevel, false);
+await boardNames(short, 'phase', Array(4).fill('Delete phase'));
 
 // ---- an empty course -----------------------------------------------------------------
 
@@ -153,6 +314,28 @@ const empty = addProject('Nothing yet');
 r = read(empty);
 eq('an empty course has no Phase progress rows', r.rows, 0);
 eq('…and is not called one level', r.oneLevel, false);
+const emptySaid = await boardNames(empty, 'phase', []);
+check('…and the board says it has no phases yet', emptySaid.text.includes('No phases yet'), emptySaid.text);
+check('…and asks for the first phase', emptySaid.text.includes('Add your first phase to get started'), emptySaid.text);
+
+// ---- the toast after an add names what was added ------------------------------------
+// The store's createNode toasts what the board's Add button named, read from
+// the course BEFORE the new row: the first row of an empty course is a phase,
+// though alone it makes the course one level.
+
+const { topLevelWords } = await boardModule();
+const wordsFor = (id) => topLevelWords(
+    treeTs.buildTree(db.prepare('SELECT * FROM live_nodes WHERE project_id = ? ORDER BY position').all(id)),
+    db.prepare('SELECT ai_generating, creation_finished, made_from FROM projects WHERE id = ?').get(id));
+eq('a row added to an empty course is a phase', wordsFor(empty).created, 'Phase created');
+eq('…to a course in phases, a phase', wordsFor(phased).created, 'Phase created');
+eq('…to a course with no phases, a topic', wordsFor(flat).created, 'Topic created');
+const store = src('src/store.ts');
+const createNodeBody = store.slice(store.indexOf('createNode: async'), store.indexOf('updateNode: async'));
+check('the store names the row from the course as it was before the add',
+    /const top = nodeData\.parent_id == null\s*\?\s*topLevelWords\(get\(\)\.tree,/.test(createNodeBody)
+    && createNodeBody.indexOf('topLevelWords(') < createNodeBody.indexOf('api.createNode('));
+check('…and its toast says what was added', /addToast\('success', top \? i18n\.t\(top\.created\)/.test(createNodeBody));
 
 // ---- the sidebar uses the rule -----------------------------------------------------
 
@@ -162,9 +345,23 @@ check('the sidebar asks the rule for the course it shows',
 check('…and a top row of a one-level course is not drawn as a phase',
     /const isRoot = shownDepth === 0 && !oneLevel;/.test(sidebar));
 
+// ---- no screen says "category" ------------------------------------------------------
+// The board's old word for both. A placeholder's NAME is never shown, so
+// `{{category}}` inside a key is not a word on screen.
+
+const shown = (text) => String(text).replace(/\{\{[^}]*\}\}/g, '');
+const appKeys = [...collectAppKeys(repo).keys()].filter((key) => /categor/i.test(shown(key)));
+eq('no key the app shows says category', appKeys.join(' | '), '');
+const en = JSON.parse(src('src/locales/en.json'));
+const enLeft = Object.entries(en).filter(([key, value]) => /categor/i.test(shown(key)) || /categor/i.test(shown(value)));
+eq('…nor any English string', enLeft.map(([key]) => key).join(' | '), '');
+check('the empty dashboard sends the learner to add a phase',
+    src('src/components/StudyDashboard.tsx').includes('tr("Add your first phase in the Outline to start this course.")'));
+
 // ---- report -------------------------------------------------------------------------
 
 console.log(`\n${pass} passed, ${fail} failed`);
 try { db.close(); } catch { /* best effort */ }
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows file locks */ }
+if (boardOut) try { rmSync(boardOut, { recursive: true, force: true }); } catch { /* Windows file locks */ }
 process.exit(fail ? 1 : 0);
