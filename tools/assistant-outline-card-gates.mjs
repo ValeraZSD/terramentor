@@ -161,7 +161,11 @@ console.log('--- 1. the preview ---');
         && /Removed: right/.test(text) && /What you have read of its lesson stays; the rest is written again/.test(text), text.slice(text.indexOf('Directions'), text.indexOf('Directions') + 300));
     check('a remove of an untouched topic is a delete you can bring back, said once', /Deleted: Colours/.test(text) && (text.match(/Recently deleted/g) ?? []).length === 1);
     check('a remove of a studied topic is a skip, with what it holds', /Skipped: Greetings/.test(text) && /Started · 2 cards met · 5 answers given/.test(text), text);
-    check('...and says where a skipped topic stays', /It holds your progress, so it stays in the outline, marked as skipped/.test(text), text);
+    check('...and says where a skipped topic stays', /It holds your progress, so it stays in the outline and is no longer offered to study\./.test(text), text);
+    // Asked to delete, kept instead: said on the row, and the row is not greyed out like a hint.
+    check('...on its own row, in plain text: skipped instead of deleted', /Greetings · skipped instead of deleted/.test(row('skip')?.textContent ?? '')
+        && !/slate-500/.test(row('skip')?.querySelector('.font-medium')?.className ?? 'slate-500'), row('skip')?.innerHTML.slice(0, 300));
+    check('a refused row draws no icon that could read as "added"', !m.host.querySelector('[data-outline-refused] li svg'));
     check('one Apply, no Undo yet', !!button(m.host, 'Apply') && !button(m.host, 'Undo'));
     m.done();
 }
@@ -172,7 +176,7 @@ console.log('--- 1b. two skips ---');
     globalThis.__api = { previewAssistantOutline: async () => ({ ...PLAN, steps: [skip(3, 'Greetings'), skip(5, 'Colours')] }) };
     const m = await mount();
     const text = m.host.textContent;
-    check('what a skip does is said once, not on every skipped topic', stepsShown(m.host) === 'skip:yes skip:yes' && (text.match(/marked as skipped/g) ?? []).length === 1, text);
+    check('what a skip does is said once, not on every skipped topic', stepsShown(m.host) === 'skip:yes skip:yes' && (text.match(/no longer offered to study/g) ?? []).length === 1, text);
     m.done();
     // Drawn by section, a later skip can come first: the sentence goes on the first one drawn.
     const describe = { op: 'describe', ok: true, node: 8, title: 'Directions', parent: { id: 2, title: 'Getting around' }, was: 'A.', description: 'B.', clears: 0, facts: facts() };
@@ -180,7 +184,7 @@ console.log('--- 1b. two skips ---');
     globalThis.__api = { previewAssistantOutline: async () => ({ ...PLAN, steps: [describe, skip(3, 'Greetings'), inP] }) };
     const m2 = await mount();
     const li = (title) => [...m2.host.querySelectorAll('[data-outline-step="skip"]')].find(x => x.querySelector('.font-medium')?.textContent === title);
-    check('...on the skip drawn first', /marked as skipped/.test(li('Tickets')?.textContent ?? '') && !/marked as skipped/.test(li('Greetings')?.textContent ?? ''), m2.host.textContent);
+    check('...on the skip drawn first', /no longer offered to study/.test(li('Tickets')?.textContent ?? '') && !/no longer offered to study/.test(li('Greetings')?.textContent ?? ''), m2.host.textContent);
     m2.done();
 }
 

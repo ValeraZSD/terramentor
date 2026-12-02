@@ -934,7 +934,7 @@ function OutlineTreeRow({ step: s, applied, explained, group, children }: { step
     const { t } = useTranslation();
     const num = useNumberFormat();
     const Icon = ROW_ICON[s.op] ?? Pencil;
-    const tone = s.op === 'add' ? ADDED : s.op === 'remove' ? DELETED : s.op === 'skip' ? QUIET : 'text-slate-800 dark:text-slate-100';
+    const tone = s.op === 'add' ? ADDED : s.op === 'remove' ? DELETED : 'text-slate-800 dark:text-slate-100';
     const held = heldWords(t, num, s.facts);
     const where: string[] = [];
     if (s.op === 'move') {
@@ -944,6 +944,8 @@ function OutlineTreeRow({ step: s, applied, explained, group, children }: { step
         if (s.anchor) where.push(s.anchor.where === 'after' ? t("after “{{other}}”", { other: s.anchor.title }) : t("before “{{other}}”", { other: s.anchor.title }));
     }
     if (s.op === 'remove' && s.section) where.push(t("with everything in it"));
+    // Asked to delete, kept: the one surprise on the card, so it is said on the row itself.
+    if (s.op === 'skip') where.push(s.asked === 'remove' ? t("skipped instead of deleted") : t("skipped"));
     const topics = Array.isArray(s.topics) ? s.topics : [];
     // A skip of one topic names what it holds on its own line; a section's skip lists each topic.
     const alone = s.op === 'skip' && topics.length === 1 && topics[0].id === s.node;
@@ -979,8 +981,8 @@ function OutlineTreeRow({ step: s, applied, explained, group, children }: { step
                 )}
                 {s.op === 'skip' && explained.has(s) && (
                     <p className={MUTED}>{s.asked === 'remove'
-                        ? t("It holds your progress, so it stays in the outline, marked as skipped, and is no longer offered to study. Nothing in it is deleted.")
-                        : t("It stays in the outline, marked as skipped, and is no longer offered to study. Nothing in it is deleted.")}</p>
+                        ? t("It holds your progress, so it stays in the outline and is no longer offered to study.")
+                        : t("It stays in the outline and is no longer offered to study.")}</p>
                 )}
                 {s.op === 'skip' && (alone
                     ? heldWords(t, num, topics[0].facts) && <p className={MUTED}>{heldWords(t, num, topics[0].facts)}</p>
@@ -1030,11 +1032,9 @@ function OutlineRefused({ steps }: { steps: OutlineStep[] }) {
             </p>
             <ul className="mt-1 space-y-1 ps-[1.375rem]">
                 {steps.map((s, i) => {
-                    // The kind of step, quiet, so "It is already there." still says what was asked.
-                    const Icon = ROW_ICON[s.op] ?? Pencil;
+                    // The kind of step for a screen reader; no icon, since a grey + here would read as "added".
                     return (
-                        <li key={i} data-outline-step={s.op} data-ok="no" className="flex gap-2">
-                            <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', QUIET)} aria-hidden="true" />
+                        <li key={i} data-outline-step={s.op} data-ok="no">
                             <p dir="auto" className="min-w-0 break-words text-sm text-slate-700 dark:text-slate-200">
                                 {ROW_WORD[s.op] && <span className="sr-only">{t(ROW_WORD[s.op])}: </span>}
                                 {s.title && <span className="font-medium">{s.title}: </span>}
