@@ -102,7 +102,7 @@ export function cardKey(s) {
  * block its replacement. `?` = the topic.
  */
 const COURSE_CARDS = `
-    FROM flashcards f JOIN live_nodes n ON n.id = f.node_id
+    FROM flashcards /* with deleted */ f JOIN live_nodes n ON n.id = f.node_id
     WHERE n.project_id = (SELECT project_id FROM live_nodes WHERE id = ?)
       AND (f.deleted_at IS NULL OR (f.origin = 'lesson' AND f.deleted_by IS NULL))`;
 
