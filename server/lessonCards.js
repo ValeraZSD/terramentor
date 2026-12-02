@@ -100,7 +100,9 @@ export function cardKey(s) {
  * in the topic's course, and every lesson card the learner removed (a word
  * taken out of a lesson's list is not written back by the next lesson). A card
  * the app withdrew, as when a learner's report has it rewritten, does not
- * block its replacement. `?` = the topic.
+ * block its replacement, and neither does any card of a deleted topic: the
+ * learner no longer has those words, so a later lesson may card them again.
+ * `?` = the topic.
  */
 const COURSE_CARDS = `
     FROM flashcards /* with deleted */ f JOIN live_nodes n ON n.id = f.node_id
@@ -178,6 +180,18 @@ export function lessonCardsDue(meta, now = Date.now()) {
 
 export function lessonCardsWritten(meta, made, now = Date.now()) {
     return { ...meta, lessonCards: { done: true, made, at: new Date(now).toISOString() } };
+}
+
+/**
+ * The model could not be reached (busy, timed out, down): that says nothing
+ * about the lesson, so it uses none of its tries, but the cards wait the
+ * first wait before they are asked again. Without it the feed would ask on
+ * every pass, and the topic's check, which comes after its cards, would wait
+ * behind them for as long as the model stays unreachable.
+ */
+export function lessonCardsWait(meta, now = Date.now()) {
+    const tries = Number(meta?.lessonCards?.tries) || 0;
+    return { ...meta, lessonCards: { tries, retryAt: new Date(now + RETRY_FIRST_MS).toISOString() } };
 }
 
 export function lessonCardsFailed(meta, now = Date.now()) {

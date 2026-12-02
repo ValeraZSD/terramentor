@@ -68,6 +68,8 @@ const REPLIES = {
     'In de stad': [card('de bel', 'the bell'), card('de straat', 'the street')],
     'Veel woorden': Array.from({ length: 20 }, (_, i) => card(`woord${i + 1}`, `word ${i + 1}`)),
     'Eén woord': [card('de kat', 'the cat')],
+    // Thirteen words, the first of which the check disputes.
+    'Betwist': [card('betwist', 'disputed'), ...Array.from({ length: 12 }, (_, i) => card(`reserve${i + 1}`, `spare word ${i + 1}`))],
     'Veel woorden, met de hand': Array.from({ length: 20 }, (_, i) => card(`hand${i + 1}`, `hand word ${i + 1}`)),
     'Tweemaal': [card('de trein', 'the train'), card('het station', 'the station')],
     // "B-cell" is not "cell", however a key is normalised.
@@ -79,6 +81,7 @@ const REPLIES = {
     ],
 };
 const BACK_OF = new Map(Object.values(REPLIES).flat().map(c => [c.front, c.back]));
+BACK_OF.set('What does "betwist" mean?', 'AMBIGUOUS'); // the check disputes it
 const writerAsks = [];   // every prompt the card writer got
 const checked = [];      // every front the cold card check was asked about
 const stub = createServer((req, res) => {
@@ -91,6 +94,11 @@ const stub = createServer((req, res) => {
         if (/flashcard creator/i.test(all)) {
             writerAsks.push(all);
             const topic = (all.match(/Current Topic: (.+)/) || [])[1]?.trim();
+            if (topic === 'Onbereikbaar') { // the model cannot be reached
+                res.writeHead(503, { 'content-type': 'application/json' });
+                res.end('{"error":{"message":"stub: service unavailable"}}');
+                return;
+            }
             if (REPLIES[topic]) content = JSON.stringify(REPLIES[topic]);
         } else if (/checking a practice drill/i.test(all)) {
             const prompts = (all.split('PROMPTS:\n')[1] || '').split('\n\n')[0].split('\n')
@@ -281,6 +289,15 @@ const checkedBefore = checked.length;
 await generateMaterial(een, 'flashcards', { cardCount: 8 }).catch(e => console.log(`  (generateMaterial threw: ${e.message})`));
 ok('a lesson that yields ONE card still has it checked', checked.length > checkedBefore && checked.includes('What does "de kat" mean?'), true);
 
+// A card the check disputes is replaced by a spare the writer returned.
+const betwist = topic(dutch, 'Betwist');
+plan(betwist, { parts: 1, lessons: ['Thirteen words, each glossed.'] });
+await ahead(betwist).catch(e => console.log(`  (the look-ahead's write threw: ${e.message})`));
+const betwistTerms = cardsOf(betwist).map(c => c.term);
+ok('a disputed card is replaced by a spare draft, so the topic still gets its 12',
+    { count: betwistTerms.length, disputedKept: betwistTerms.includes('betwist'), lastSpare: betwistTerms.includes('reserve12') },
+    { count: 12, disputedKept: false, lastSpare: true });
+
 // ---------------------------------------------------------------------------
 console.log('\n--- written once the lesson is, never given up on for good ---');
 // ---------------------------------------------------------------------------
@@ -410,15 +427,33 @@ db.prepare(`INSERT INTO quizzes (node_id, title, questions) VALUES (?, 'bank', ?
     Array.from({ length: 6 }, (_, i) => ({ type: 'multiple_choice', question: `Q${i}?`, options: ['a', 'b', 'c', 'd'], correct_answer: 'a', explanation: 'x' })),
 ));
 ok('fixture: the topic wants its lesson cards', decide(broken), 'flashcards');
+// A model that cannot be reached says nothing about the lesson: the cards
+// wait, so the feed does not ask on every pass (and the topic's check, which
+// comes after them, is not held behind them), but no try is used up. Asked
+// in the same burst, after the topic above: a failure that throws ends it.
+const away = topic(dutch, 'Onbereikbaar');
+plan(away, { parts: 1, lessons: ['Onbereikbaar (out of reach).'] });
+db.prepare(`INSERT INTO quizzes (node_id, title, questions) VALUES (?, 'bank', ?)`).run(away, JSON.stringify(
+    Array.from({ length: 6 }, (_, i) => ({ type: 'multiple_choice', question: `Q${i}?`, options: ['a', 'b', 'c', 'd'], correct_answer: 'a', explanation: 'x' })),
+));
+ok('fixture: the unreachable topic wants its lesson cards', decide(away), 'flashcards');
 requestNode(broken);
+requestNode(away);
 const outcome = () => metaOf(broken);
 for (let waited = 0; waited < 8000 && !outcome().lessonCards && !outcome().skippedCards; waited += 100) await new Promise(r => setTimeout(r, 100));
 const after1 = outcome();
 ok('a failed write records a retry time, not a skip for good',
     { skipped: !!after1.skippedCards, retryLater: !!after1.lessonCards && !after1.lessonCards.done && Date.parse(after1.lessonCards.retryAt) > Date.now() },
     { skipped: false, retryLater: true });
+for (let waited = 0; waited < 12000 && !metaOf(away).lessonCards; waited += 100) await new Promise(r => setTimeout(r, 100));
+const awayState = metaOf(away).lessonCards;
+ok('an unreachable model leaves the cards waiting, with no try used up',
+    { waits: !!awayState && !awayState.done && Date.parse(awayState.retryAt) > Date.now(), tries: awayState?.tries ?? null },
+    { waits: true, tries: 0 });
+ok('…so the feed does not ask for them again meanwhile', decide(away), null);
 
 console.log(`\n${fail ? 'FAILED' : 'PASSED'} — ${pass} passed, ${fail} failed`);
 try { db.close(); } catch { /* already closed */ }
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* swept by the OS */ }
 process.exit(fail ? 1 : 0);
+

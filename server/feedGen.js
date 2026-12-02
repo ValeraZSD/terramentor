@@ -19,7 +19,7 @@ import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
 import { specFencesForReading } from './specFences.js';
-import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonPartsWritten } from './lessonCards.js';
+import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten } from './lessonCards.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, settleSlotRewrites } from './itemReports.js';
@@ -1296,7 +1296,13 @@ async function generateOne(f, missing, signal) {
             record(meta => lessonCardsWritten(meta, count));
             console.log(`[FeedGen] Wrote ${count} cards from the lesson of "${f.title}"`);
         } catch (err) {
-            if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
+            if (signal?.aborted || err?.final === true) throw err;
+            if (isTransient(err, signal)) {
+                // Retried once by generateStep; a second failure leaves this
+                // wait in place (a success overwrites it).
+                record(meta => lessonCardsWait(meta));
+                throw err;
+            }
             record(meta => lessonCardsFailed(meta));
             console.warn(`[FeedGen] Cards from the lesson of "${f.title}" failed, asked again later: ${err.message}`);
         }

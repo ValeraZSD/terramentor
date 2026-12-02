@@ -503,8 +503,12 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesso
     const known = courseCardKeys(nodeId);
     let duplicates = 0;
     const usable = [];
+    // Up to twice `max` go to the check, so a card it disputes is replaced
+    // by a spare draft when the writer returned more than may be kept;
+    // `max` is applied to what passes.
+    const toCheck = Number.isFinite(max) ? max * 2 : Infinity;
     for (const c of drafts) {
-        if (!c.front || !c.back || usable.length >= max) continue;
+        if (!c.front || !c.back || usable.length >= toCheck) continue;
         const keys = [cardKey(c.front), cardKey(c.term)].filter(Boolean);
         if (keys.some(k => known.has(k))) { duplicates++; continue; }
         keys.forEach(k => known.add(k));
@@ -525,6 +529,7 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesso
         rejected = gone.size;
         cards = usable.filter((_, i) => !gone.has(i));
     }
+    cards = cards.slice(0, max);
 
     const insertStmt = db.prepare('INSERT INTO flashcards (node_id, front, back, extra, generated_by, say, origin, term) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     const provenance = aiProvenance({ job: 'questions' });
