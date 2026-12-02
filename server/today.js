@@ -56,6 +56,22 @@ export const LEAF_NODE = `
 // that counts, plans, schedules or serves WORK uses this instead.
 export const WORK_LEAF = `${LEAF_NODE} AND ${TOPIC_NODE}`;
 
+// A phase or a section of a course the app is still writing in phases: it is
+// childless only because its children are not written yet. The creation writes
+// every phase, then a phase's sections, then their topics, so for minutes (and
+// for good after a run that stopped, until "Continue creating" ends it) a
+// course's phases and sections are leaves. Served as topics, "Next up" named
+// "Phase 2" and the lesson writer wrote lessons about a phase title. A topic of
+// such a course sits under a section under a phase, so a node with no
+// grandparent is a container here. A course from the short-course door
+// (`made_from` set) is one level and never in phases. Mirrors `buildingPhases`
+// in server/routes/studyDashboard.js. Expects the nodes table aliased as `n`.
+export const WAITING_CONTAINER = `(
+    (n.parent_id IS NULL OR (SELECT wp.parent_id FROM live_nodes wp WHERE wp.id = n.parent_id) IS NULL)
+    AND EXISTS (SELECT 1 FROM live_projects wpr WHERE wpr.id = n.project_id AND wpr.made_from IS NULL
+        AND (wpr.ai_generating = 1 OR wpr.creation_finished = 0))
+)`;
+
 // The same rule over an in-memory tree, for the callers that have already built
 // one and cannot run SQL against it. Mirrors `structuralChildren`/`isLeafNode`
 // in src/utils/tree.ts. Kept here so the SQL and the JS sit side by side: the
@@ -205,7 +221,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
         SELECT n.id, n.project_id, n.title, n.scheduled_start, n.scheduled_end, ${LEAF_STATUS} AS status
         FROM plan_nodes n
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${OPEN_WORK_LEAF}
+        WHERE ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER}
           AND n.scheduled_end < ?
         ORDER BY n.scheduled_end ASC
     `).all(today);
@@ -214,7 +230,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
         SELECT n.id, n.project_id, n.title, n.scheduled_start, n.scheduled_end, ${LEAF_STATUS} AS status
         FROM plan_nodes n
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${OPEN_WORK_LEAF}
+        WHERE ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER}
           AND n.scheduled_start <= ?
           AND n.scheduled_end >= ?
         ORDER BY n.position ASC
