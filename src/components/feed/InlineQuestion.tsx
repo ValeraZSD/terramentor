@@ -132,7 +132,9 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
         : said === 'partial' ? t("Partly right")
             : said === 'unsure' ? t("Not marked") : t("Not quite");
     const verdict = !arrived || !shown ? ''
-        : open ? `${said === 'partial' ? t("Partly right") : t("Not quite")}. ${tryHint}`
+        // The second try opens only on a form miss, never on a partial
+        // answer, and its block reads "Not quite": the words match it.
+        : open ? `${t("Not quite")}. ${tryHint}`
             : said === 'partial' ? `${headline}. ${t("Not right yet: answer every part of the question.")}`
                 : headline;
     const look = final ? VERDICT_LOOK[kind(final)] : null;
