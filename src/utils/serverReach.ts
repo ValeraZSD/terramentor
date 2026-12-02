@@ -47,6 +47,15 @@ export async function gotNoAnswer(err: unknown): Promise<boolean> {
 }
 
 /**
+ * No answer from the computer, and the probe agrees it is gone: the line under
+ * the header already says so, so a load or save that failed this way adds no
+ * error of its own.
+ */
+export async function lostWithServer(err: unknown): Promise<boolean> {
+    return await gotNoAnswer(err) && (serverDown() || await confirmUnreachable());
+}
+
+/**
  * A check the server is there for but did not finish in time (our own timeout,
  * the probe answered). The server gave no verdict, so there is none to show:
  * a letter-by-letter guess in its place marked right answers wrong.

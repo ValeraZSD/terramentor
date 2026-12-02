@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
 import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
-import { api } from './api';
+import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
 import type { ClientSettingKey } from './settingKeys';
@@ -24,7 +24,8 @@ import i18n from './i18n';
 import { openCreationRunForTask } from './components/creation/creationRuns';
 import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
-import { confirmUnreachable, gotNoAnswer, serverDown } from './utils/serverReach';
+import { isUnreached, lostWithServer, onServerReachChange, serverDown } from './utils/serverReach';
+import { feedCardUuid, forgetAnswer, keepAnswer, keptAnswers, keptFeedAnswer, MAX_TRIES, type KeptAnswer } from './utils/keptAnswers';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
@@ -39,10 +40,39 @@ import {
     AtlasSettings, ATLAS_SETTINGS_KEY, DEFAULT_ATLAS_SETTINGS, normalizeAtlasSettings,
 } from './components/atlas/atlasSettings';
 
-/** No answer from the computer, and the probe agrees: the line under the header
- *  already says so, so a load or save that failed this way adds no toast. */
-async function lostWithServer(err: unknown): Promise<boolean> {
-    return await gotNoAnswer(err) && (serverDown() || await confirmUnreachable());
+/** Refusals no resend can change (a bad request, a card or topic gone): a
+ *  kept answer the server answers with one of these is let go. */
+const REFUSED_FOR_GOOD = new Set([400, 404, 409, 413, 422]);
+/** The send of kept answers under way, so two triggers share one run. */
+let sendingKept: Promise<void> | null = null;
+/** Asked to send while a run was under way: it makes one more pass. */
+let sendAgain = false;
+
+/**
+ * A feed card's answer was saved (when given, or later from the kept list):
+ * its topic's numbers are read again, and when it was the topic's LAST
+ * teaching card in the stream and no checkpoint stands after it (a topic whose
+ * parts were not all written when the page was composed), the checkpoint is
+ * asked for now. A stream whose first page was all there was never asks again,
+ * so the chapter ended on "That's all of this topic" with no way to close it,
+ * and the topic stayed open. `nodeId` stands in when the card left the stream.
+ */
+function feedAnswerSaved(key: string, nodeId?: number) {
+    const { feedCards, feedDone, noteAnswerSaved, pullFeedUpdates, feedLoading } = useStore.getState();
+    const card = feedCards.find(c => c.key === key);
+    const topic = card && 'nodeId' in card ? card.nodeId : nodeId;
+    if (topic != null) noteAnswerSaved(topic);
+    if (card && (card.kind === 'lesson' || card.kind === 'question')) {
+        const teaching = (c: FeedCard) => (c.kind === 'lesson' || c.kind === 'question') && c.nodeId === card.nodeId;
+        const open = feedCards.some(c => teaching(c) && !feedDone[c.key]);
+        const closed = feedCards.some(c => c.kind === 'checkpoint' && c.nodeId === card.nodeId);
+        if (!open && !closed) {
+            const pull = () => useStore.getState().pullFeedUpdates({ force: true });
+            // A page already in flight was composed before this answer.
+            if (feedLoading) setTimeout(() => void pull(), 1500);
+            else void pullFeedUpdates({ force: true });
+        }
+    }
 }
 
 type View = 'today' | 'projects' | 'workspace' | 'settings' | 'atlas';
@@ -864,7 +894,10 @@ interface AppState {
     /**
      * Mark a card done locally + report to the server (lesson/question/recall).
      * Resolves false when the save failed — the card is then NOT done, and the
-     * caller retries with the same `attemptId`.
+     * caller retries with the same `attemptId`. A save the computer never
+     * answered (it is gone) resolves true: the answer is kept on this device
+     * (`utils/keptAnswers.ts`) with `shown`, what the card shows for it, and
+     * `sendKeptAnswers` sends it once the computer answers again.
      */
     consumeFeedCard: (key: string, payload: {
         kind: 'lesson' | 'question' | 'recall';
@@ -873,7 +906,9 @@ interface AppState {
         result?: { correct?: boolean; answer?: string; gradedBy?: 'local' | 'ai' | 'fallback' | 'run'; read?: boolean };
         attemptId?: string;
         uuid?: string;
-    }) => Promise<boolean>;
+    }, shown?: unknown) => Promise<boolean>;
+    /** Send the answers kept on this device while the computer was gone, oldest first. */
+    sendKeptAnswers: () => Promise<void>;
     /** Local-only done marker for cards that persist themselves (flashcard/checkpoint/notice). */
     markFeedCardDone: (key: string) => void;
     /** Takes a done mark back: a card its own report set aside, once that report no longer holds. */
@@ -2088,10 +2123,13 @@ export const useStore = create<AppState>((set, get) => ({
                 feedLessonWrites: pulledLessonWrites(res.lessonWrites, sameScope ? get().feedLessonWrites : {}, sameScope && retrySeq !== lessonRetrySeq),
                 feedReplacedKeys: [],
                 feedExhausted: res.exhausted,
-                feedDone: {},
+                // A card answered while the computer was gone is done on this
+                // device: the server does not know it yet, so it served it again.
+                feedDone: Object.fromEntries(res.items.filter(c => keptFeedAnswer(c.key, feedCardUuid(c))).map(c => [c.key, true])),
                 feedFocusItemId: null,
                 feedLoading: false,
             });
+            if (keptAnswers().length) void get().sendKeptAnswers();
         } catch (e: any) {
             if (seq !== feedSeq) return;
             set({ feedLoading: false });
@@ -2251,51 +2289,95 @@ export const useStore = create<AppState>((set, get) => ({
             : c)),
     })),
 
-    consumeFeedCard: async (key, payload) => {
+    consumeFeedCard: async (key, payload, shown) => {
         // Optimistic: collapse the card immediately; the server call settles stats.
         set(state => ({ feedDone: { ...state.feedDone, [key]: true } }));
+        const attemptId = payload.attemptId ?? newAttemptId();
         try {
-            const res = await api.consumeFeedCard({ key, ...payload });
+            const res = await api.consumeFeedCard({ key, ...payload, attemptId });
             if (res?.stats) get().updateFeedStats(res.stats);
-            const { feedCards, feedDone } = get();
-            const card = feedCards.find(c => c.key === key);
-            if (card && 'nodeId' in card) {
-                get().noteAnswerSaved(card.nodeId);
-            }
-            // The topic's LAST teaching card in the stream was just answered
-            // and no checkpoint stands after it (a topic whose parts were not
-            // all written when the page was composed): ask for it now. A
-            // stream whose first page was all there was never asks again, so
-            // the chapter ended on "That's all of this topic" with no way to
-            // close it, and the topic stayed open.
-            if (card && (card.kind === 'lesson' || card.kind === 'question')) {
-                const teaching = (c: FeedCard) => (c.kind === 'lesson' || c.kind === 'question') && c.nodeId === card.nodeId;
-                const open = feedCards.some(c => teaching(c) && !feedDone[c.key]);
-                const closed = feedCards.some(c => c.kind === 'checkpoint' && c.nodeId === card.nodeId);
-                if (!open && !closed) {
-                    const pull = () => get().pullFeedUpdates({ force: true });
-                    // A page already in flight was composed before this answer.
-                    if (get().feedLoading) setTimeout(() => void pull(), 1500);
-                    else void pull();
-                }
-            }
+            feedAnswerSaved(key);
             return true;
         } catch (e: unknown) {
+            // No answer from the computer, and the probe agrees it is gone: the
+            // answer is kept on this device and the card stays done, saying it
+            // is not saved yet; `sendKeptAnswers` sends it, with this attempt
+            // id, once the computer answers. The line under the header says
+            // why, once, rather than a toast for every card answered meanwhile.
+            // A device that cannot store it falls through to the toast.
+            if (await lostWithServer(e)
+                && keepAnswer({ kind: 'feed', id: attemptId, key, payload: { key, ...payload, attemptId }, ...(shown !== undefined ? { shown } : {}) })) {
+                return true;
+            }
             // A save that did not land is not done: the card opens again so the
             // same press sends it again (same attemptId, so a save that did land
-            // and only lost its answer is not counted twice).
+            // and only lost its answer is not counted twice). A request lost
+            // while the server is there keeps its toast.
             set(state => {
                 const feedDone = { ...state.feedDone };
                 delete feedDone[key];
                 return { feedDone };
             });
-            // No answer from the computer, and the probe agrees: the line under
-            // the header says why, once, rather than a toast for every card
-            // answered meanwhile. A request lost while the server is there keeps it.
-            if (await lostWithServer(e)) return false;
             get().addToast('error', i18n.t('Failed to save your progress'), messageOf(e));
             return false;
         }
+    },
+
+    sendKeptAnswers: () => {
+        // Asked again while a pass runs (the computer came back once more, a
+        // feed load landed): another pass follows this one, so an answer kept
+        // after this pass read the list is not left for the next start.
+        if (sendingKept) { sendAgain = true; return sendingKept; }
+        const letGo = (kept: KeptAnswer, e: unknown) => {
+            forgetAnswer(kept.id);
+            if (kept.kind === 'feed') {
+                set(state => {
+                    const feedDone = { ...state.feedDone };
+                    delete feedDone[kept.key];
+                    return { feedDone };
+                });
+            }
+            get().addToast('error', i18n.t('Failed to save your progress'), messageOf(e));
+        };
+        const pass = async () => {
+            for (const kept of keptAnswers()) {
+                if (serverDown()) return;
+                try {
+                    if (kept.kind === 'feed') {
+                        const res = await api.consumeFeedCard(kept.payload);
+                        forgetAnswer(kept.id);
+                        if (res?.stats) get().updateFeedStats(res.stats);
+                        feedAnswerSaved(kept.key, kept.payload.nodeId);
+                    } else {
+                        await api.recordDrillResult(kept.nodeId, kept.score, kept.total, kept.drillKey, kept.items, kept.id);
+                        forgetAnswer(kept.id);
+                        get().noteAnswerSaved(kept.nodeId);
+                    }
+                } catch (e: unknown) {
+                    // Gone again, or no reply: kept, and this pass stops; the
+                    // next one starts when the computer answers.
+                    if (isUnreached(e) || (e as { timedOut?: unknown } | null)?.timedOut === true) return;
+                    const status = (e as { status?: number } | null)?.status ?? 0;
+                    // Refused for good (the card or topic is gone): let go, and
+                    // said, since the card promised it would be saved.
+                    if (REFUSED_FOR_GOOD.has(status)) { letGo(kept, e); continue; }
+                    // Failed on the server (busy, or a topic deleted meanwhile):
+                    // tried again later, never holding up the answers behind it,
+                    // and let go after MAX_TRIES so it cannot fail forever.
+                    const tries = (kept.tries ?? 0) + 1;
+                    if (tries >= MAX_TRIES) letGo(kept, e);
+                    else keepAnswer({ ...kept, tries });
+                }
+            }
+        };
+        const run = async () => {
+            do {
+                sendAgain = false;
+                await pass();
+            } while (sendAgain && !serverDown());
+        };
+        sendingKept = run().finally(() => { sendingKept = null; });
+        return sendingKept;
     },
 
     setFeedFocusItem: (feedItemId) => {
@@ -3187,3 +3269,8 @@ export const useStore = create<AppState>((set, get) => ({
         return false;
     },
 }));
+
+// Answers kept on this device while the computer was gone go when it answers
+// again, and at start (a page reloaded, or the app opened the next day).
+onServerReachChange(() => { if (!serverDown()) void useStore.getState().sendKeptAnswers(); });
+if (typeof window !== 'undefined' && keptAnswers().length) setTimeout(() => void useStore.getState().sendKeptAnswers(), 0);

@@ -13,6 +13,8 @@ import ReportItem, { ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { useReportOn, useSetAside } from '../../utils/itemReportStore';
+import { useKeptFeedAnswer } from '../../utils/keptAnswers';
+import { KeptNote } from '../ConnectionLine';
 import { FeedLessonCard, FeedReadPart } from '../../types';
 import { uiLocale } from '../../utils/locale';
 import { ArrowDown, CheckCircle2, Info, Loader2 } from 'lucide-react';
@@ -198,7 +200,11 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     // this same button is the retry, with the same attempt id. The stream moves
     // on only once the save landed, as a question card's does: advancing first
     // scrolled the reader past a lesson that then reopened out of sight.
-    const [attemptId] = useState(newAttemptId);
+    // Read while the computer was gone, the save is kept on this device and
+    // sent by itself later (`utils/keptAnswers.ts`): the part is read, and
+    // says it is not saved yet.
+    const kept = useKeptFeedAnswer(card.key);
+    const [attemptId] = useState(() => kept?.id ?? newAttemptId());
     const [weakExplain, setWeakExplain] = useState(false);
     const handleContinue = async () => {
         if (read) return;
@@ -342,6 +348,8 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
 
             {reported ? (
                 <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
+            ) : read && kept ? (
+                <KeptNote className="mt-4" />
             ) : read ? (
                 <p className="mt-4 flex items-center gap-1.5 text-sm font-medium text-emerald-600 dark:text-emerald-400">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

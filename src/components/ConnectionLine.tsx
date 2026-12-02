@@ -1,4 +1,4 @@
-import { Hourglass, WifiOff } from 'lucide-react';
+import { CloudUpload, Hourglass, WifiOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
 
@@ -29,6 +29,21 @@ export function ConnectionLine() {
                 </p>
             )}
         </div>
+    );
+}
+
+/**
+ * Said on a feed card whose save got no answer because the computer is gone:
+ * the answer is kept on this device (`utils/keptAnswers.ts`) and sent by
+ * itself once the computer answers again, when this goes.
+ */
+export function KeptNote({ className = '' }: { className?: string }) {
+    const { t } = useTranslation();
+    return (
+        <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
+            <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">{t("Not saved yet. It will be saved when your computer can be reached again.")}</span>
+        </p>
     );
 }
 
