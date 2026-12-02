@@ -27,7 +27,7 @@
  * Deterministic: a scratch database, no model, no network.
  */
 
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -485,8 +485,17 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
     // The container case: the commit comes from the build argument.
     const savedSha = process.env.GIT_SHA;
     process.env.GIT_SHA = '0123abcd4567ef890123abcd4567ef890123abcd';
+    // A quiet start (server/extension.js): the feed's start-up kick would
+    // otherwise run a burst five seconds after boot. On a slow machine that
+    // lands mid-gate, takes the feed section's first failure on another
+    // course's topic and starts the writer's backoff before the section asks.
+    const quietHooks = join(scratch, 'quiet-start.mjs');
+    writeFileSync(quietHooks, 'export default { quietStart: true };\n');
+    const savedExtension = process.env.TERRAMENTOR_EXTENSION;
+    process.env.TERRAMENTOR_EXTENSION = quietHooks;
     const { serverReady } = await import('../server/index.js');
     await serverReady;
+    if (savedExtension === undefined) delete process.env.TERRAMENTOR_EXTENSION; else process.env.TERRAMENTOR_EXTENSION = savedExtension;
     if (savedSha === undefined) delete process.env.GIT_SHA; else process.env.GIT_SHA = savedSha;
     const ai = await import('../server/ai.js');
     const tasks = await import('../server/tasks.js');
