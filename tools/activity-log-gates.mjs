@@ -538,7 +538,9 @@ check('no call site puts an error\'s text in an event (only failureFacts reads a
     // status, then numbers and fixed words. Nothing here can hold a sentence.
     const NET = '(?:E[A-Z]{2,20}|UND_ERR_[A-Z_]+)';
     const WHY = `(?:(?:timeout|aborted|looped|emptyReply|unusableReply|vetoed|error|${NET})(?: · http \\d{3})?|http \\d{3})`
-        + `(?: · ${NET})?(?: · \\d+ attempts?)?(?: · finish [a-z_]+)?$`;
+        + `(?: · ${NET})?(?: · \\d+ attempts?)?(?: · finish [a-z_]+)?`
+        // what the prompt carried: piece names and sizes, never its text (promptContext.js manifestFacts)
+        + `(?: · context \\d+ chars in \\d+ pieces(?: · cut [a-z]+ \\d+>\\d+(?:, [a-z]+ \\d+>\\d+)*)?)?$`;
     const FACTS = new RegExp(`^(?:openai|ollama) · gate/model-1(?: · [a-z]+)? · (?:\\d+ chars(?: · thinking \\d+)? · )?${WHY}`);
     const TASK_FACTS = new RegExp(`^summary · ${WHY}`);
     const TASK_FACTS_FEED = new RegExp(`^feed · from feed · ${WHY}`);

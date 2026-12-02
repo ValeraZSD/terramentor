@@ -47,6 +47,13 @@
 // topic. `thinking` and `vision` calls get the larger answer room. A row the
 // context gate does not drive keeps the step its call needed before.
 //
+// `context` is what the call's topic context may take, in estimated tokens
+// (promptContext.js `nodeContext`): `numCtx`, less the answer room, the call's
+// own instructions and the taught lessons its prompt carries (each measured
+// at its largest), with room to spare. Over it, the pieces give way in a fixed
+// order and each cut is marked. The answer check's (`verify.question`) is at
+// least every question writer's, so it reads all the material they read.
+//
 // The code does not meet every row yet. KNOWN_GAPS lists each place it does
 // not, with the change that closes it; tools/context-contract-gates.mjs is
 // green while every difference is listed and fails when a listed one is gone,
@@ -65,8 +72,8 @@ const FAMILIES = {
 export const PIECE_NAMES = Object.freeze(Object.keys(FAMILIES.TEACH));
 export const FAMILY_NAMES = Object.freeze(Object.keys(FAMILIES));
 
-const row = (family, at, numCtx, { thinking = false, vision = false, verifiedBy = null, pieces = {}, open = {} } = {}) => Object.freeze({
-    family, at, numCtx, thinking, vision, verifiedBy,
+const row = (family, at, numCtx, { thinking = false, vision = false, verifiedBy = null, context = null, pieces = {}, open = {} } = {}) => Object.freeze({
+    family, at, numCtx, thinking, vision, verifiedBy, context,
     pieces: Object.freeze({ ...FAMILIES[family], ...pieces, ...Object.fromEntries(Object.keys(open).map(k => [k, null])) }),
     // A cell the family asks for that no planned change delivers yet: not
     // checked, and listed so it is decided rather than forgotten.
@@ -94,15 +101,15 @@ export const CONTRACT = Object.freeze({
     'wordlist.batch': row('CREATE', 'wordListDeck.js', 8192),
 
     // ---- the feed: plan, lessons, questions, and their checks ---------------
-    'feed.outline': row('TEACH', 'feedGen.js', 8192, {
+    'feed.outline': row('TEACH', 'feedGen.js', 8192, { context: 3000,
         pieces: { lessons: null, drills: null },
         open: { passages: NOT_PLANNED, completed: NOT_PLANNED },
     }),
     'feed.bank_map': row('UTILITY', 'feedGen.js', 8192),
-    'feed.lesson': row('TEACH', 'feedGen.js', 32768, { verifiedBy: 'verify.lesson' }),
-    'feed.question': row('WRITE-TEST', 'feedGen.js', 16384, { verifiedBy: 'verify.question' }),
+    'feed.lesson': row('TEACH', 'feedGen.js', 32768, { context: 12000, verifiedBy: 'verify.lesson' }),
+    'feed.question': row('WRITE-TEST', 'feedGen.js', 16384, { context: 5000, verifiedBy: 'verify.question' }),
     'feed.explain_back': row('GRADE', 'lessonPrompts.js', 16384, { pieces: { lessons: true, drills: true } }),
-    'verify.question': row('VERIFY', 'feedQuality.js verifyQuestion', 16384),
+    'verify.question': row('VERIFY', 'feedQuality.js verifyQuestion', 16384, { context: 5000 }),
     'verify.lesson': row('VERIFY', 'feedQuality.js auditLesson', 16384),
     // The visual check reads the prose around the block it checks, and only that.
     'verify.visual': row('VERIFY', 'feedQuality.js vetLessonVisuals', 8192, {
@@ -114,21 +121,21 @@ export const CONTRACT = Object.freeze({
     'verify.card_arbiter': row('VERIFY', 'assistantChecks.js', 8192),
 
     // ---- study material ------------------------------------------------------
-    'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { verifiedBy: 'verify.question', pieces: { profile: false } }),
-    'material.cards': row('WRITE-TEST', 'studyMaterial.js', 8192, { verifiedBy: 'verify.items' }),
-    'quiz.write': row('WRITE-TEST', 'routes/quizzes.js', 16384, { verifiedBy: 'verify.question', pieces: { profile: false } }),
-    'quiz.stream': row('WRITE-TEST', 'routes/quizzes.js', 32768, { thinking: true, verifiedBy: 'verify.question', pieces: { profile: false } }),
-    'cards.write': row('WRITE-TEST', 'routes/flashcards.js', 8192, { verifiedBy: 'verify.items' }),
-    'cards.stream': row('WRITE-TEST', 'routes/flashcards.js', 16384, { thinking: true, verifiedBy: 'verify.items' }),
-    'explain.question': row('TEACH', 'routes/quizzes.js', 16384, {
+    'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
+    'material.cards': row('WRITE-TEST', 'studyMaterial.js', 8192, { context: 3000, verifiedBy: 'verify.items' }),
+    'quiz.write': row('WRITE-TEST', 'routes/quizzes.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
+    'quiz.stream': row('WRITE-TEST', 'routes/quizzes.js', 32768, { context: 5000, thinking: true, verifiedBy: 'verify.question', pieces: { profile: false } }),
+    'cards.write': row('WRITE-TEST', 'routes/flashcards.js', 8192, { context: 3000, verifiedBy: 'verify.items' }),
+    'cards.stream': row('WRITE-TEST', 'routes/flashcards.js', 16384, { context: 3000, thinking: true, verifiedBy: 'verify.items' }),
+    'explain.question': row('TEACH', 'routes/quizzes.js', 16384, { context: 5000,
         open: { passages: NOT_PLANNED, completed: NOT_PLANNED, neighbours: NOT_PLANNED },
     }),
-    'explain.selection': row('TEACH', 'routes/quizzes.js', 16384, {
+    'explain.selection': row('TEACH', 'routes/quizzes.js', 16384, { context: 2000,
         open: { passages: NOT_PLANNED, neighbours: NOT_PLANNED },
     }),
     'grade.answer': row('GRADE', 'ai.js checkAnswerWithAI', 8192),
-    'placement.write': row('WRITE-TEST', 'placement.js', 16384, { verifiedBy: 'verify.question', pieces: { profile: false } }),
-    'paper.write': row('WRITE-TEST', 'paper.js', 8192, { verifiedBy: 'verify.question' }),
+    'placement.write': row('WRITE-TEST', 'placement.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
+    'paper.write': row('WRITE-TEST', 'paper.js', 8192, { context: 2000, verifiedBy: 'verify.question' }),
     'paper.read': row('UTILITY', 'paper.js readSheet', 16384, { vision: true }),
     'paper.grade_page': row('GRADE', 'paper.js gradePage', 16384, { vision: true }),
     'paper.grade_text': row('GRADE', 'paper.js gradeTranscription', 8192),
@@ -158,7 +165,6 @@ export const inContract = (id) => Object.hasOwn(CONTRACT, id);
 
 // The changes that close the known gaps, by the name a KNOWN_GAPS row gives.
 export const CHANGES = Object.freeze({
-    caps: 'each piece capped with its cut marked; private notes out of question writers and checkers; the profile out of the mastery check and placement',
     goal: 'the course goal reaches teaching and question writing, fenced as scope',
     lessons: 'one lesson reader for every call that should see the lessons',
     source: 'checkers read the text their writer read',
@@ -186,15 +192,6 @@ export const KNOWN_GAPS = Object.freeze([
     // of every writer above that reads no lessons.
     ...gaps('lessons', 'missing', 'lessons', ['feed.question', 'verify.question']),
     ...gaps('lessons', 'missing', 'drills', ['feed.question', 'verify.question']),
-    ...gaps('caps', 'must-go', 'notes', [
-        'feed.question', 'verify.question', 'material.check', 'material.cards',
-        'quiz.write', 'cards.write', 'placement.write', 'paper.write',
-    ]),
-    ...gaps('caps', 'must-go', 'profile', ['material.check', 'quiz.write', 'placement.write']),
-    ...gaps('caps', 'over-budget', null, [
-        'feed.lesson', 'feed.question', 'material.check', 'material.cards', 'quiz.write',
-        'cards.write', 'explain.question', 'placement.write', 'paper.write',
-    ]),
     ...gaps('language', 'missing', 'language', [
         'grade.answer', 'feed.explain_back', 'paper.grade_text', 'visual.caption', 'visual.revise', 'visual.repair',
         'verify.lesson', 'verify.items', 'verify.items_arbiter', 'verify.card', 'verify.card_arbiter',
@@ -204,8 +201,8 @@ export const KNOWN_GAPS = Object.freeze([
     ...gaps('source', 'missing', 'lessons', ['verify.items', 'verify.items_arbiter', 'verify.card', 'verify.card_arbiter']),
     ...gaps('source', 'missing', 'drills', ['verify.items', 'verify.items_arbiter', 'verify.card', 'verify.card_arbiter']),
     // The question checker does not read the lessons and drills the feed's
-    // writer read, and cuts a long Overview before the end the other writers read.
-    ...otherSource('verify.question', ['feed.question', 'material.check', 'quiz.write', 'placement.write', 'paper.write']),
+    // writer read.
+    ...otherSource('verify.question', ['feed.question']),
     ...otherSource('verify.items', ['material.cards', 'cards.write']),
     // The lesson check reads the part, not the Overview and passages it was written from.
     ...otherSource('verify.lesson', ['feed.lesson']),
