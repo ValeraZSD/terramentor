@@ -222,12 +222,14 @@ console.log('--- 4a. Undo when the course cannot be read again ---');
     globalThis.__api = {
         previewAssistantOutline: async () => { if (++previews > 1) { const e = new Error('gone'); e.status = 404; throw e; } return PLAN; },
         applyAssistantOutline: async () => ({ id: 81, steps: PLAN.steps.filter(s => s.ok), created: [] }),
-        undoAssistantEdit: async () => ({ restored: ['outline'], kept: ['Paying the bill'] }),
+        undoAssistantEdit: async () => ({ restored: ['outline'], kept: ['Paying the bill', 'Tickets'] }),
     };
     const m = await mount('520');
     await press(m.host, 'Apply');
     await press(m.host, 'Undo');
     check('the card stays and still names what Undo kept', /Kept as they are now: Paying the bill/.test(m.host.textContent), m.host.textContent.slice(-200));
+    // The interface language's own list words, not a comma typed in English.
+    check('...as a list in the interface\'s language ("A and B")', /Kept as they are now: Paying the bill and Tickets\./.test(m.host.textContent), m.host.textContent.slice(-200));
     check('...with no Apply, since there is no plan to apply', previews === 2 && (!button(m.host, 'Apply') || button(m.host, 'Apply').disabled), `previews ${previews}`);
     m.done();
 }

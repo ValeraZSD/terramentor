@@ -27,7 +27,7 @@ import { accentSolidTriplet } from '../utils/color';
 import { projectColourName } from '../../server/projectFields.js';
 import { useCreationRuns } from './creation/creationRuns';
 import { useNumberFormat } from '../hooks/useNumberFormat';
-import { uiLocale } from '../utils/locale';
+import { listFormat, uiLocale } from '../utils/locale';
 import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
@@ -1045,7 +1045,7 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
                 )}
                 {outcome?.state === 'undone' && !!outcome.kept?.length && (
                     <p className="text-sm text-slate-600 dark:text-slate-300">
-                        {t("Kept as they are now: {{titles}}. The rest is back as it was.", { titles: outcome.kept.join(", ") })}
+                        {t("Kept as they are now: {{titles}}. The rest is back as it was.", { titles: listFormat(outcome.kept) })}
                     </p>
                 )}
             </div>
