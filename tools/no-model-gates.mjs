@@ -396,7 +396,8 @@ try {
             && /!isAIUsable\(status\) && !\(noModelCard && !showList\) && !\(isAINotConnected\(status\) && status\.chatReady === true\) && \(\s*<AIUnavailableNotice/.test(drawer),
             JSON.stringify({ listAt, closedAt, cardAt, branchEnd }));
         check('the panel holds every way to send on the server\'s answer, not on the main model',
-            /const cannotAnswer = status\?\.chatReady === false;/.test(drawer)
+            // `|| down`: the computer known gone holds Send too (offline-answers-gates).
+            /const cannotAnswer = status\?\.chatReady === false( \|\| down)?;/.test(drawer)
             && /if \(!cannotAnswer\) send\(input\);/.test(drawer)
             && /<Chip key=\{p\} disabled=\{cannotAnswer\}/.test(drawer)
             && /disabled=\{cannotAnswer \|\| composer\.busy/.test(drawer)

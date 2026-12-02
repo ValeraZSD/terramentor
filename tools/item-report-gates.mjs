@@ -973,7 +973,7 @@ ok('…a report undone while it was on screen opens it to rate again, and a rati
     JSON.stringify([lock({ feedDone: true, setAsideHere: true }), lock({ feedDone: true, setAsideHere: true, rated: true })]));
 const feedCardSrc = src('src/components/feed/FlashcardFeedCard.tsx');
 ok('…and the card rates, flips and draws its buttons by that lock',
-    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving\) return;/.test(feedCardSrc) && /\{flipped && !locked && \(/.test(feedCardSrc),
+    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving( \|\| serverDown\(\))?\) return;/.test(feedCardSrc) && /\{flipped && !locked && \(/.test(feedCardSrc),
     'FlashcardFeedCard.tsx');
 
 // A reported lesson stays on screen (its Undo is there) but is not "Read".
