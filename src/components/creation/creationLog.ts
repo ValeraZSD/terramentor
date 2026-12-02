@@ -13,6 +13,9 @@ import type { ShapeBy, SizeChoice } from '../../api';
 export function shapeLine(shape: 'short' | 'phased' | null | undefined, by: ShapeBy | null | undefined, size?: SizeChoice | null): string | null {
     if (shape === 'short') return i18n.t("A short course: a few topics on one level");
     if (shape !== 'phased') return null;
+    // A learner who picked Short gets the smallest phased plan here (courseSize.js
+    // sizeFromChoice), so "a full course" would name a size the run is not making.
+    if (by === 'bounds' && size === 'short') return i18n.t("Your material is too long for a short course: a course in phases");
     if (by === 'bounds') return i18n.t("Your material is long: a full course, in phases");
     // No count here ("a few" read against the form's "2 or 3"): the form says it.
     if (by === 'learner' && size === 'medium') return i18n.t("A medium course, in phases");
