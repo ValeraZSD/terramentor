@@ -613,6 +613,63 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
         const dk = await get(`/api/projects/${wDeck}/pace`);
         check('…and a deck\'s cards met for the first time since Monday', dk.verdict?.unit === 'cards'
             && dk.weekSoFar?.count === 1, show({ unit: dk.verdict?.unit, band: dk.verdict?.band, open: dk.verdict?.open, week: dk.weekSoFar, unmet }));
+        // The whole course so far, in the same unit: the strip's fill and count.
+        check('/pace gives the course\'s work so far: 3 of its 4 topics closed',
+            wk.workSoFar?.done === 3 && wk.workSoFar?.total === 4, show(wk.workSoFar));
+        check('…and the deck\'s: 2 of its 3 cards met', dk.workSoFar?.done === 2 && dk.workSoFar?.total === 3, show(dk.workSoFar));
+
+        // The work over time from the course's start, the chart under the
+        // strip: each day's work on the learner's calendar, and what was
+        // closed before the start or has no day as the starting amount, so
+        // the series ends on the same count as the line under the strip.
+        const overTime = mkProject('Work over time', { deadline: ahead(60), start: ago(10) });
+        mkNode(overTime, 'closed before the start', null, { status: 'completed', completedAt: amsAt(ago(12), 10) });
+        // The start day's edges on the learner's calendar: 23:30 the evening
+        // before is before the start, 00:30 on it is on it.
+        mkNode(overTime, 'closed late the evening before the start', null, { status: 'completed', completedAt: amsAt(ago(11), 23.5) });
+        mkNode(overTime, 'closed just after midnight on the start day', null, { status: 'completed', completedAt: amsAt(ago(10), 0.5) });
+        mkNode(overTime, 'skipped, so closed with no day', null, { status: 'skipped' });
+        mkNode(overTime, 'closed five days ago, morning', null, { status: 'completed', completedAt: amsAt(ago(5), 9) });
+        mkNode(overTime, 'closed five days ago, evening', null, { status: 'completed', completedAt: amsAt(ago(5), 21) });
+        mkNode(overTime, 'closed just after midnight three days ago', null, { status: 'completed', completedAt: amsAt(ago(3), 0.5) });
+        mkNode(overTime, 'closed this morning', null, { status: 'completed', completedAt: amsAt(TODAY, 10) });
+        mkNode(overTime, 'still open', null);
+        mkNode(overTime, 'a note is no work', null, { isNote: true, status: 'completed', completedAt: amsAt(ago(4), 10) });
+        const ot = await get(`/api/projects/${overTime}/pace?series=1`);
+        const otPlain = await get(`/api/projects/${overTime}/pace`);
+        const otWant = { from: ago(10), to: TODAY, base: 3, days: [{ day: ago(10), count: 1 }, { day: ago(5), count: 2 }, { day: ago(3), count: 1 }, { day: TODAY, count: 1 }] };
+        check('/pace gives the work over time from the start: 3 before it, then 1, 2, 1 and 1 on their days',
+            isDeepStrictEqual(ot.workOverTime, otWant), show({ got: ot.workOverTime, want: otWant }));
+        check('…ending on the count under the strip (8 of 9)', ot.workSoFar?.done === 8
+            && ot.workOverTime && ot.workOverTime.base + ot.workOverTime.days.reduce((a, d) => a + d.count, 0) === 8, show(ot.workSoFar));
+        const dkWant = { from: ago(60), to: TODAY, base: 0, days: [{ day: ago(10, monday), count: 1 }, { day: TODAY, count: 1 }] };
+        check('…only when the dialog asks for it (?series=1): every other /pace call skips the query',
+            otPlain.verdict && otPlain.workSoFar?.done === 8 && !('workOverTime' in otPlain), show(Object.keys(otPlain)));
+        const dkS = await get(`/api/projects/${wDeck}/pace?series=1`);
+        check('…and a deck\'s: each card on the day it was first met', isDeepStrictEqual(dkS.workOverTime, dkWant), show({ got: dkS.workOverTime, want: dkWant }));
+        // Two cards met a second apart are a script, not a person (CARD_MET,
+        // the "this week" line's rule): no day for them, they start the line.
+        const burstDeck = mkProject('Deck met in a burst', { kind: 'deck', deadline: ahead(40), start: ago(30) });
+        const bStage = mkNode(burstDeck, 'Stage', mkNode(burstDeck, 'stages', null), { role: 'pagination' });
+        const bCard = () => Number(db.prepare(`INSERT INTO flashcards (node_id, front, back, review_count, last_reviewed, created_at) VALUES (?, 'q', 'a', 1, ?, ?)`)
+            .run(bStage, iso(NOW_MS - DAY_MS), iso(NOW_MS - 40 * DAY_MS).replace('T', ' ').slice(0, 19)).lastInsertRowid);
+        const [byHand, burst1, burst2] = [bCard(), bCard(), bCard()];
+        bCard(); // still to meet: the deck has work open
+        db.prepare('UPDATE flashcards SET review_count = 0, last_reviewed = NULL WHERE id = (SELECT MAX(id) FROM flashcards)').run();
+        review(byHand, Date.parse(amsAt(ago(5), 10)));
+        review(burst1, Date.parse(amsAt(ago(3), 10)));
+        review(burst2, Date.parse(amsAt(ago(3), 10)) + 500);
+        const bd = await get(`/api/projects/${burstDeck}/pace?series=1`);
+        const bdWant = { from: ago(30), to: TODAY, base: 2, days: [{ day: ago(5), count: 1 }] };
+        check('…cards met in a burst start the line instead of spiking a day', isDeepStrictEqual(bd.workOverTime, bdWant), show({ got: bd.workOverTime, want: bdWant, work: bd.workSoFar }));
+        const notYet = mkProject('Starts later', { deadline: ahead(60), start: ahead(5) });
+        mkNode(notYet, 'open', null);
+        const ny = await get(`/api/projects/${notYet}/pace?series=1`);
+        check('…none for a course that starts later (no history to draw)', ny.verdict && ny.workOverTime === null, show(ny.workOverTime));
+        const startsToday = mkProject('Starts today', { deadline: ahead(60), start: TODAY });
+        mkNode(startsToday, 'open', null);
+        const st = await get(`/api/projects/${startsToday}/pace?series=1`);
+        check('…nor for one that starts today (one day is not a line)', st.verdict && st.workOverTime === null, show(st.workOverTime));
 
         // The week's target is fixed from Monday: closing topics this week
         // leaves it where it was. Six open on Monday, two weeks to the date
@@ -630,8 +687,9 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
             after.weekSoFar?.target === 3 && after.weekSoFar?.count === 2 && after.verdict?.open === 4, show({ week: after.weekSoFar, open: after.verdict?.open }));
         const passedCourse = mkProject('Passed date', { deadline: ago(3), start: ago(60) });
         mkNode(passedCourse, 'open', null);
-        const gone = await get(`/api/projects/${passedCourse}/pace`);
-        check('a passed date counts no week (the strip is not drawn)', gone.verdict?.band === 'passed' && gone.weekSoFar === null, show({ band: gone.verdict?.band, week: gone.weekSoFar }));
+        const gone = await get(`/api/projects/${passedCourse}/pace?series=1`);
+        check('a passed date counts no week (the strip is not drawn)', gone.verdict?.band === 'passed' && gone.weekSoFar === null && gone.workSoFar === null
+            && gone.workOverTime === null, show({ band: gone.verdict?.band, week: gone.weekSoFar, work: gone.workSoFar, overTime: gone.workOverTime }));
         const finished = mkProject('Finished course', { deadline: ahead(20), start: ago(60) });
         mkNode(finished, 'closed this morning', null, { status: 'completed', completedAt: amsAt(TODAY, 10) });
         const doneCourse = await get(`/api/projects/${finished}/pace`);
@@ -816,7 +874,176 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
         check('marks far apart keep their first lanes: today and the date below, the range above',
             apart.today?.lane === 'below' && apart.date?.lane === 'below' && apart.range?.lane === 'above'
             && apart.today.left === 0 && apart.date.left === 265 && apart.range.left === 75, show(apart));
+
+        // A fourth label, the start's, is optional: wherever today, the date
+        // and the range land, it either finds a free lane or is left out.
+        let worst4 = null;
+        for (const todayX of [0, 30, 60, 120, 200]) {
+            for (const dateX of [20, 90, 180, 300, 360]) {
+                for (const rangeX of [0, 120, 200, 340]) {
+                    const asks = [
+                        { id: 'today', x: todayX, w: 40, start: false, lanes: ['below', 'above', 'under'] },
+                        { id: 'date', x: dateX, w: 70, start: false, lanes: ['below', 'above', 'under'] },
+                        { id: 'range', x: rangeX, w: 150, start: false, lanes: ['above', 'below', 'under'] },
+                        { id: 'start', x: 0, w: 95, start: true, optional: true, lanes: ['below', 'above', 'under'] },
+                    ];
+                    const got = panel.placeLabels(asks, W, GAP);
+                    const boxes = asks.filter(a => got[a.id]).map(a => ({ id: a.id, lane: got[a.id].lane, a: got[a.id].left, b: got[a.id].left + a.w }));
+                    const bad = !(got.today && got.date && got.range)
+                        || boxes.some(x => !ALL.includes(x.lane) || !(x.a >= 0 && x.b <= W))
+                        || boxes.some((x, i) => boxes.some((y, j) => i < j && x.lane === y.lane && x.a < y.b + GAP && y.a < x.b + GAP));
+                    if (bad && !worst4) worst4 = { todayX, dateX, rangeX, boxes };
+                }
+            }
+        }
+        check('with the start label too, no two labels overlap; only the start is ever left out', worst4 === null, show(worst4));
+        // Every lane taken at the strip's left: the start gives way.
+        const crowded = panel.placeLabels([
+            { id: 'today', x: 20, w: 40, start: false, lanes: ['below', 'above', 'under'] },
+            { id: 'date', x: 30, w: 70, start: false, lanes: ['below', 'above', 'under'] },
+            { id: 'range', x: 40, w: 150, start: false, lanes: ['above', 'below', 'under'] },
+            { id: 'start', x: 0, w: 95, start: true, optional: true, lanes: ['below', 'above', 'under'] },
+        ], W, GAP);
+        check('…and where all three lanes are taken at its place, the start label is the one left out',
+            !crowded.start && !!crowded.today && !!crowded.date && !!crowded.range, show(crowded));
+
+        // A start still ahead takes its lane before the range (it is the only
+        // mark that shows the start); labelsClear tells the strip when that
+        // left the range on top of another label, so it falls back.
+        if (typeof panel.labelsClear !== 'function') {
+            check('the strip can tell overlapping labels (labelsClear)', false, 'no labelsClear export');
+        } else {
+            const phone = panel.placeLabels([
+                { id: 'today', x: 0, w: 72, start: true, lanes: ['below', 'above', 'under'] },
+                { id: 'date', x: 570, w: 120, start: false, lanes: ['below', 'above', 'under'] },
+                { id: 'start', x: 40, w: 160, start: true, optional: true, lanes: ['above', 'below', 'under'] },
+                { id: 'range', x: 296, w: 417, start: false, lanes: ['above', 'below', 'under'] },
+            ], 620, GAP);
+            check('a start ahead begins at its mark above the track; the range moves to a free lane',
+                phone.start?.lane === 'above' && phone.start.left === 40 && phone.range?.lane === 'under'
+                && panel.labelsClear(phone, GAP), show(phone));
+            const forced = panel.placeLabels([
+                { id: 'a', x: 0, w: 300, start: true, lanes: ['above'] },
+                { id: 'b', x: 100, w: 100, start: true, lanes: ['above'] },
+            ], 620, GAP);
+            check('labelsClear: two labels drawn over each other in one lane are not clear; labels far apart are',
+                panel.labelsClear(forced, GAP) === false && panel.labelsClear(apart, GAP) === true
+                && panel.labelsClear({ a: { left: 0, lane: 'above', width: 92 }, b: { left: 100, lane: 'above', width: 50 } }, GAP) === true
+                && panel.labelsClear({ a: { left: 0, lane: 'above', width: 93 }, b: { left: 100, lane: 'above', width: 50 } }, GAP) === false,
+                show(forced));
+        }
     }
+
+    // The strip from the course's start: one time scale for the start, today,
+    // the fill and the date. 100 days in, 300 to go, a quarter done: the fill
+    // reaches exactly today (an even pace).
+    const histV = { ...base, band: 'under_pace', deadline: ahead(300), needed: 2, ranges: { recent: null, best: null } };
+    const START = ago(100);
+    const hist = strip(histV);
+    check('no start given: the strip begins today, with no start label and no fill',
+        hist?.startDay === 0 && hist.startLabel === null && hist.doneDay === null, show(hist && { startDay: hist.startDay, startLabel: hist.startLabel, doneDay: hist.doneDay }));
+    const sv = typeof panel.stripFacts === 'function' ? panel.stripFacts(histV, t, num, TODAY, { start: START, work: { done: 50, total: 200 } }) : undefined;
+    check(`a start 100 days back begins the strip there, named "Started ${md(START)}"`,
+        sv?.startDay === -100 && sv.startLabel === `Started ${md(START)}`, show(sv && { startDay: sv.startDay, startLabel: sv.startLabel }));
+    check('…a quarter done of the 400 days from the start to the date fills to today', sv?.doneDay === 0, show(sv?.doneDay));
+    check('…and a screen reader hears the start first', sv?.sentence?.startsWith(`Started ${md(START)}. `), show(sv?.sentence));
+    const behind = panel.stripFacts?.(histV, t, num, TODAY, { start: START, work: { done: 10, total: 200 } });
+    check('a twentieth done fills to day 20 of 400, short of today', behind?.doneDay === -80, show(behind?.doneDay));
+    const allDone = panel.stripFacts?.(histV, t, num, TODAY, { start: START, work: { done: 250, total: 200 } });
+    check('…and the fill never runs past the date', allDone?.doneDay === 300, show(allDone?.doneDay));
+    const later = panel.stripFacts?.(histV, t, num, TODAY, { start: ahead(10), work: { done: 50, total: 200 } });
+    check('a course that starts later begins the strip today, with no start label and no fill',
+        later?.startDay === 0 && later.startLabel === null && later.doneDay === null, show(later && { startDay: later.startDay, startLabel: later.startLabel, doneDay: later.doneDay }));
+    check(`…and marks its start 10 days on, "Starts ${md(ahead(10))}"`,
+        later?.startAhead?.day === 10 && later.startAhead.label === `Starts ${md(ahead(10))}`, show(later?.startAhead));
+    check('…which a screen reader hears first', later?.sentence?.startsWith(`Starts ${md(ahead(10))}. `), show(later?.sentence));
+    const farStart = panel.stripFacts?.({ ...histV, deadline: ahead(5) }, t, num, TODAY, { start: ahead(20) });
+    check('…and the strip reaches a start later than its end would be', farStart?.startAhead?.day === 20 && farStart.endDay >= 20, show(farStart && { startAhead: farStart.startAhead, endDay: farStart.endDay }));
+    const startedToday = panel.stripFacts?.(histV, t, num, TODAY, { start: TODAY, work: { done: 50, total: 200 } });
+    check('…and so does one that starts today', startedToday?.startDay === 0 && startedToday.startLabel === null, show(startedToday?.startLabel));
+    check('…with no start mark either: Today is the start', startedToday?.startAhead === null, show(startedToday?.startAhead));
+    check('a past start has no start mark ahead', sv?.startAhead === null, show(sv?.startAhead));
+
+    // The chart under the strip, a burn-up to the date: the work done day by
+    // day from the start, and from today a dashed line at the recent pace.
+    // The course above: 2 closed before its start, 2 on day 5, 1 on day 7,
+    // 1 today, 6 done; the date 60 days on, so 70 days from start to date.
+    const ph = (series, work, deadline, recent) => (typeof panel.paceHistory === 'function' ? panel.paceHistory(series, work, deadline, recent) : undefined);
+    const series = { from: ago(10), to: TODAY, base: 2, days: [{ day: ago(5), count: 2 }, { day: ago(3), count: 1 }, { day: TODAY, count: 1 }] };
+    const hp = ph(series, { done: 6, total: 7 }, ahead(60), 7);
+    const wantDone = [2, 2, 2, 2, 2, 4, 4, 5, 5, 5, 6];
+    check('the chart: one point a day from the start to today, the running count',
+        isDeepStrictEqual(hp?.points?.map(p => p.done), wantDone), show({ got: hp?.points?.map(p => p.done), want: wantDone }));
+    check('…dated from the start, 70 days wide (the start to the date)', hp?.points?.[0]?.day === ago(10) && hp.points.at(-1)?.day === TODAY && hp.span === 70,
+        show(hp && { first: hp.points?.[0]?.day, last: hp.points?.at(-1)?.day, span: hp.span }));
+    // The dashed line is the pace the headline judges by. 40 topics, 34 left,
+    // 60 days (8.57 weeks) to go: the date needs 3.97 a week.
+    const big = { done: 6, total: 40 };
+    const fast = ph(series, big, ahead(60), 7);
+    const slow = ph(series, big, ahead(60), 3.5);
+    check('…at 7 a week (more than the 3.97 the date needs) it reaches all 40 on day 44, before the date (day 70)',
+        isDeepStrictEqual(fast?.ahead, { day: 44, value: 40 }), show(fast?.ahead));
+    check('…at 3.5 a week (less than the date needs) it ends on the date at 36 of 40, short of the whole',
+        isDeepStrictEqual(slow?.ahead, { day: 70, value: 36 }), show(slow?.ahead));
+    check('…no dashed line without a recent pace, at a pace of 0, or with nothing left',
+        ph(series, big, ahead(60), null)?.ahead === null && ph(series, big, ahead(60), 0)?.ahead === null
+        && ph(series, { done: 6, total: 6 }, ahead(60), 7)?.ahead === null, show([ph(series, big, ahead(60), null)?.ahead, ph(series, { done: 6, total: 6 }, ahead(60), 7)?.ahead]));
+    check('…a date today: the chart ends today', ph(series, big, TODAY, 7)?.span === 10, show(ph(series, big, TODAY, 7)?.span));
+    check('…no chart without a series', ph(null, big, ahead(60), 7) === null, show(ph(null, big, ahead(60), 7)));
+    check('…nor without a date, or with the date passed',
+        ph(series, big, null, 7) === null && ph(series, big, ago(1), 7) === null && ph(series, big, ago(12), 7) === null,
+        show([ph(series, big, null, 7), ph(series, big, ago(1), 7)]));
+    check('…nor with nothing done yet (a flat line at nothing says what "0 of 7" says)',
+        ph({ from: ago(4), to: TODAY, base: 0, days: [] }, { done: 0, total: 7 }, ahead(60), 2) === null,
+        show(ph({ from: ago(4), to: TODAY, base: 0, days: [] }, { done: 0, total: 7 }, ahead(60), 2)));
+    check('…work with no day starts the line: 2 done before the start, none since, still drawn',
+        isDeepStrictEqual(ph({ from: ago(4), to: TODAY, base: 2, days: [] }, { done: 2, total: 7 }, ahead(60), 1)?.points?.map(p => p.done), [2, 2, 2, 2, 2]),
+        show(ph({ from: ago(4), to: TODAY, base: 2, days: [] }, { done: 2, total: 7 }, ahead(60), 1)));
+
+    // The chart draws on the strip's own scale, so a day sits at one pixel in
+    // both. A start 100 days back, a strip to day 300: 400 days, times 1.06 for
+    // the room past the end, over the whole 1000 px box: the start sits at its
+    // left edge, in line with the text above and below the strip.
+    const sc = typeof panel.stripScale === 'function' ? panel.stripScale({ startDay: -100, endDay: 300 }, 1000) : undefined;
+    const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-6;
+    check('the strip\'s scale: the start at the box\'s left edge (0 px, no inset), today 100/424 of the 1000 px on, day 300 at 400/424',
+        near(sc?.x(-100), 0) && near(sc?.x(0), (100 / 424) * 1000) && near(sc?.x(300), (400 / 424) * 1000),
+        show(sc && [sc.x(-100), sc.x(0), sc.x(300)]));
+    check('…and reads a position back as its day', near(sc?.dayAt((100 / 424) * 1000), 0) && near(sc?.dayAt(0), -100), show(sc && [sc.dayAt((100 / 424) * 1000), sc.dayAt(0)]));
+    // The chart's axis on it: a series from that start, a date on day 250. Its
+    // first day under the strip's start (0 px), its day 100 (today) under the
+    // dot, the date's line under the flag, the grid to the box's right edge
+    // as the strip's track.
+    const cs = typeof panel.chartScale === 'function' ? panel.chartScale({ startDay: -100, endDay: 300, dateDay: 250 }, ago(100), TODAY, 1000) : undefined;
+    check('the chart on the strip\'s scale: its first day at the start (0 px), today (day 100) at the strip\'s today, the date at the flag (350/424 on)',
+        near(cs?.xOf(0), 0) && near(cs?.left, 0) && near(cs?.xOf(100), (100 / 424) * 1000) && near(cs?.dateX, (350 / 424) * 1000),
+        show(cs && { first: cs.xOf(0), left: cs.left, today: cs.xOf(100), date: cs.dateX }));
+    check('…its grid ends where the strip\'s track does, at the box\'s right edge, and a position reads back as its day',
+        cs?.right === 1000 && near(cs?.dayOf(cs.xOf(37)), 37), show(cs && { right: cs.right, day37: cs.dayOf(cs.xOf(37)) }));
+    // Both components take their positions from it: no second scale, and no
+    // gutter in the chart that would shift its days off the strip's.
+    const plain = f => readFileSync(join(root, f), 'utf8').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
+    const chartSrc = plain('src/components/plan/PaceHistory.tsx');
+    const stripSrc = plain('src/components/plan/PlanStrip.tsx');
+    check('…the strip places days with stripScale and the chart with chartScale, and neither keeps a scale of its own',
+        /chartScale\(/.test(chartSrc) && /stripScale\(/.test(stripSrc) && !/\* 1\.06|scale\.x\(/.test(chartSrc + stripSrc) && !/gutter/.test(chartSrc),
+        show({ chart: /chartScale\(/.test(chartSrc), strip: /stripScale\(/.test(stripSrc) }));
+    // A round cap would push the line half its width left of the strip's start.
+    const seriesPath = chartSrc.match(/<path d=\{line\}[^>]*>/)?.[0] ?? '';
+    check('…the done line starts at the strip\'s start, not a cap\'s width before it (butt cap)',
+        /strokeLinecap="butt"/.test(seriesPath), show({ seriesPath }));
+
+    // The line under the strip that says what the fill is.
+    const wl = (v, work, studiedText) => (typeof panel.workLine === 'function' ? panel.workLine(v, work, studiedText, t, num) : undefined);
+    check('a deck: "Cards met: 116 of 1501 · Time studied: 6 h 20 min"',
+        wl({ ...histV, unit: 'cards' }, { done: 116, total: 1501 }, '6 h 20 min') === 'Cards met: 116 of 1501 · Time studied: 6 h 20 min', show(wl({ ...histV, unit: 'cards' }, { done: 116, total: 1501 }, '6 h 20 min')));
+    check('a course: "Topics done: 8 of 20", with no time when none was studied',
+        wl(histV, { done: 8, total: 20 }, null) === 'Topics done: 8 of 20', show(wl(histV, { done: 8, total: 20 }, null)));
+    check('…the time alone when the count is unknown', wl(histV, null, '45 min') === 'Time studied: 45 min', show(wl(histV, null, '45 min')));
+    const sinceLine = typeof panel.workLine === 'function' ? panel.workLine(histV, { done: 8, total: 20 }, '45 min', t, num, ago(20), TODAY) : undefined;
+    check(`…and the day it was counted from when the course is older than the clock: "Time studied since ${md(ago(20))}"`,
+        sinceLine === `Topics done: 8 of 20 · Time studied since ${md(ago(20))}: 45 min`, show(sinceLine));
+    check('…and no line for a band with no strip', wl({ ...histV, band: 'passed' }, { done: 8, total: 20 }, '45 min') === null, show(wl({ ...histV, band: 'passed' }, { done: 8, total: 20 }, '45 min')));
 }
 
 console.log(`\n${pass} passed, ${fail} failed\n`);
