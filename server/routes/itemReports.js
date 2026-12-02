@@ -156,11 +156,17 @@ app.post('/api/item-reports/:id/rewrite', (req, res) => {
                 if (old) db.prepare('DELETE FROM feed_items WHERE id = ? AND node_id = ? AND kind = ? AND seq = ?').run(old.id, old.node_id, old.kind, old.seq);
                 setRewrite(id, { state: 'requested', at: new Date().toISOString() });
                 logActivity({ area: 'feed', event: 'item.rewrite', detail: report.kind, projectId: info.projectId, nodeId: info.id });
-                // The question paired with a lesson part was written from its
-                // old text. One not answered yet goes with it, and the feed's
-                // generator writes it again from the new part.
-                if (old && report.kind === 'lesson') {
-                    db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind = 'question' AND seq = ? AND status = 'ready'").run(old.node_id, old.seq + 1);
+            }
+            // The question paired with a lesson part was written from its old
+            // text. One not answered yet goes with it, and the feed's generator
+            // writes it again from the new part. Only while the slot is still
+            // the reported part's (or empty for it): a newer part there, from a
+            // rewrite already written or a replaced outline, owns its question.
+            const reported = report.kind === 'lesson' ? undo.feedRow : null;
+            if (reported) {
+                const holder = db.prepare("SELECT id FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = ?").get(reported.node_id, reported.seq);
+                if (!holder || holder.id === reported.id) {
+                    db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind = 'question' AND seq = ? AND status = 'ready'").run(reported.node_id, reported.seq + 1);
                 }
             }
             requestNode(info.id);
