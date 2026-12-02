@@ -1,0 +1,523 @@
+// tools/context-contract-gates.mjs — what each model call is told, held to
+// server/promptContract.js.
+//
+// Run:  node tools/context-contract-gates.mjs [--server <dir>] [--strict] [--record <file>] [--list]
+//
+// The contract says, per call, which pieces of context its prompt must carry
+// and which it must not. This drives the calls through the real code, against
+// a stub model on loopback (nothing is billed, nothing leaves the machine),
+// over a scratch library in which every piece carries its own marker, and
+// reads each recorded prompt for the markers:
+//
+//   1. present and absent: a piece the call's row says `true` is in its
+//      prompt, one it says `false` is not. A difference passes only while
+//      KNOWN_GAPS lists it, and a listed difference that is gone fails, so the
+//      change that closes a gap deletes its row;
+//   2. size: with a 200,000-character Overview and a 20,000-character profile,
+//      every prompt plus the answer room its call gets fits the row's numCtx;
+//   3. same source: a checker reads the material its writer read, the end of
+//      a very long Overview included;
+//   4. piece(): the cut, its marker, the fence.
+//
+// The rows the gate does not drive are named in NOT_DRIVEN with the reason; a
+// row that is neither driven nor named fails, so none is skipped in silence.
+// Which pieces a prompt carries is read from the markers, never from the code
+// that builds the prompt: the gate's definition of a piece is the contract's.
+//
+// `--server <dir>` drives another copy of server/ (the contract and its known
+// gaps are always this tree's); `--strict` ignores KNOWN_GAPS; `--record <file>`
+// writes every request body in order, so two trees can be compared byte for
+// byte; `--list` prints each call's first system line.
+
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createServer } from 'node:http';
+import { CONTRACT, KNOWN_GAPS, CHANGES, PIECE_NAMES } from '../server/promptContract.js';
+
+const argv = process.argv.slice(2);
+const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
+const B = argOf('--server')
+    ? pathToFileURL(resolve(argOf('--server')) + '/').href
+    : new URL('../server/', import.meta.url).href;
+const STRICT = argv.includes('--strict');
+const RECORD = argOf('--record');
+const LIST = argv.includes('--list');
+
+// The checker shuffles a question's options; a seeded shuffle makes two runs
+// (two trees) send the same requests, so --record files compare byte for byte.
+let seed = 0x2f6b3a1d;
+Math.random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+const scratch = mkdtempSync(join(tmpdir(), 'context-contract-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+// ---- the markers: one per piece, in text no prompt writes by itself ------------
+const MARK = {
+    goal: 'ZQGOAL',
+    topic: 'ZQTOPIC',
+    path: 'ZQPHASE',
+    material: 'ZQOVERVIEW',
+    lessons: 'ZQLESSON',
+    passages: 'ZQPASSAGE',
+    profile: 'ZQPROFILE',
+    notes: 'ZQNOTES',
+    completed: 'ZQDONE',
+    neighbours: 'ZQNEXT',
+};
+const DRILL = { prompt: 'ZQDRILLQ', answer: 'ZQDRILLA' };
+// The course is explained in Swedish, a language no prompt names in its own text.
+const LANGUAGE = /\bSwedish\b|\bSvenska\b/;
+const TAIL = 'ZQTAIL';
+/** Which pieces a prompt carries, by the markers alone. */
+const piecesIn = (text) => {
+    const out = new Set(Object.entries(MARK).filter(([, m]) => text.includes(m)).map(([k]) => k));
+    // A drill is there when the learner's item is: its prompt and its answer.
+    if (text.includes(DRILL.prompt) && text.includes(DRILL.answer)) out.add('drills');
+    if (LANGUAGE.test(text)) out.add('language');
+    return out;
+};
+
+// ---- the stub model ------------------------------------------------------------------
+// It answers each kind of call with a reply the code accepts, so a run reaches
+// the calls after it. Every chat request is kept, with the scenario it ran in.
+const KEY = 'Its spin matches its orbit';
+const question = (stem, type = 'multiple_choice') => ({
+    question: stem, type,
+    options: [KEY, 'It does not spin', 'It spins twice per orbit', 'It spins backwards'],
+    correct_answer: KEY,
+    explanation: 'One turn per orbit keeps the same side facing the planet.',
+});
+const DRILL_FENCE = (items) => '```drill\n' + JSON.stringify({ title: 'Words', items }) + '\n```';
+const LESSON_TWO = 'A locked moon turns once on its axis for every trip around its planet, so the same face always points inward. '
+    + 'The time it takes to lock grows with distance and shrinks with the size of the planet. '
+    + 'Many moons in the outer system are locked, and some planets are locked to their stars.\n\n'
+    + DRILL_FENCE([{ prompt: 'locked', answer: 'one face inward' }, { prompt: 'unlocked', answer: 'every face in turn' }]);
+const PAPER = {
+    mode: 'document',
+    brief: 'Explain in a short paragraph why a locked moon shows one face.',
+    materials: '',
+    rubric: [
+        { id: 'r1', point: 'names the matching spin and orbit', weight: 2 },
+        { id: 'r2', point: 'says the near side stays inward', weight: 1 },
+        { id: 'r3', point: 'gives an example moon', weight: 1 },
+        { id: 'r4', point: 'is a full paragraph', weight: 1 },
+    ],
+    reference_solution: 'The moon spins once per orbit, so the same side always faces the planet, as our Moon does.',
+};
+const VERIFIER = /checking a question before it is shown|checking an ORDERING question|checking a BUILD-THE-ANSWER question|audit the MODEL ANSWER|audit the REFERENCE SOLUTION/;
+let scenario = '';
+const calls = [];
+const replyFor = (system, user) => {
+    if (system.includes('curriculum designer')) {
+        return JSON.stringify({ parts: [{ title: 'Why one face', focus: 'what locking means' }, { title: 'How long it takes', focus: 'what sets the time' }] });
+    }
+    if (system.includes('writing ONE segment')) return LESSON_TWO;
+    if (system.includes('You write ONE question that checks')) return JSON.stringify(question('Why does a locked moon show one face?'));
+    if (VERIFIER.test(system)) return JSON.stringify({ verdict: 'ok', answer: KEY, reason: 'agrees', eliminable: 0 });
+    if (system.includes('You are a quiz generator')) return JSON.stringify([question('What is locked?'), question('What keeps one side inward?')]);
+    if (/diagnostic question/.test(system)) return JSON.stringify(question('Which describes a locked moon?'));
+    if (/BY HAND/.test(system)) return JSON.stringify(PAPER);
+    if (/flashcard/i.test(system) && !/checking|check the/i.test(system)) {
+        return JSON.stringify([{ front: 'Locked moon', back: 'Spins once per orbit' }, { front: 'Near side', back: 'Always faces the planet' }]);
+    }
+    // A check that answers the items cold: an answer of its own, so the
+    // arbiter that settles a disagreement runs too.
+    if (/"answers"/.test(system) || /\banswers\b.*\bn\b/s.test(system) && /cold|without|your own answer/i.test(system)) {
+        const n = (user.match(/^\s*\d+[.)]/gm) || []).length || 2;
+        return JSON.stringify({ answers: Array.from({ length: n }, (_, i) => ({ n: i + 1, answer: `another answer ${i + 1}` })) });
+    }
+    if (/"verdicts"/.test(system)) {
+        const n = (user.match(/^\s*\d+[.)]/gm) || []).length || 2;
+        return JSON.stringify({ verdicts: Array.from({ length: n }, (_, i) => ({ n: i + 1, verdict: 'key', reason: 'the key is right' })) });
+    }
+    if (/"title"/.test(system) && /"caption"/.test(system)) return JSON.stringify({ title: 'Locking', caption: 'A moon that keeps one face inward.' });
+    if (/"correct"/.test(system)) return JSON.stringify({ correct: false, partial: false, explanation: 'Not the idea the key asks for.' });
+    return JSON.stringify({ verdict: 'ok', reason: 'fine', correct: false, explanation: 'fine' });
+};
+const stub = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+        const body = (() => { try { return JSON.parse(raw); } catch { return {}; } })();
+        if (req.url.endsWith('/embeddings')) {
+            res.writeHead(404, { 'content-type': 'application/json' });
+            res.end('{"error":{"message":"stub: no embeddings in this gate"}}');
+            return;
+        }
+        const msgs = Array.isArray(body.messages) ? body.messages : [];
+        const textOf = (m) => typeof m.content === 'string' ? m.content
+            : Array.isArray(m.content) ? m.content.map(p => p?.text || '').join('\n') : '';
+        const system = msgs.filter(m => m.role === 'system').map(textOf).join('\n');
+        const user = msgs.filter(m => m.role !== 'system').map(textOf).join('\n');
+        calls.push({ scenario, system, user, messages: msgs, raw });
+        const content = replyFor(system, user);
+        if (body.stream) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: { role: 'assistant', content }, finish_reason: null }] })}\n\n`);
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+            res.end('data: [DONE]\n\n');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 40 } }));
+    });
+});
+await new Promise(r => stub.listen(0, '127.0.0.1', r));
+process.env.AI_PROVIDER = 'openai';
+process.env.AI_BASE_URL = `http://127.0.0.1:${stub.address().port}/v1`;
+process.env.AI_MODEL = 'stub-model';
+process.env.AI_API_KEY = 'stub-key';
+
+const { default: db } = await import(B + 'database.js');
+const ai = await import(B + 'ai.js');
+const { generateForNode } = await import(B + 'feedGen.js');
+const { generateMaterial } = await import(B + 'studyMaterial.js');
+const { authorProbeQuestion } = await import(B + 'placement.js');
+const { generatePaperExercise, gradeTranscription } = await import(B + 'paper.js');
+const { checkCards } = await import(B + 'assistantChecks.js');
+const { markExplanation } = await import(B + 'lessonPrompts.js');
+const { estimatePromptTokens, ANSWER_ROOM, THINKING_ANSWER_ROOM } = await import(B + 'ollamaContext.js');
+const { createApp } = await import(B + 'app.js');
+
+let pass = 0, fail = 0;
+const check = (name, ok, detail = '') => {
+    ok ? pass++ : fail++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok || !detail ? '' : `  (${detail})`}`);
+};
+const setSetting = (k, v) => db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+).run(k, v);
+setSetting('ai_enabled', 'true');
+
+// ---- the library: one course, every piece marked ------------------------------------
+const GOAL = `${MARK.goal}: pass the spring astronomy exam; weakest on how long locking takes.`;
+const OVERVIEW = `${MARK.material}: why a moon ends up showing one face, and what sets how long that takes.`;
+const NOTES = `${MARK.notes}: my own reminder, possibly wrong: the far side is always dark.`;
+const PROFILE = `${MARK.profile}: studies in the evenings, has done school physics.`;
+const LESSON_ONE = `${MARK.lessons}: the planet raises a bulge on the moon, and the pull on that bulge slows the moon's spin until it matches its orbit.\n\n`
+    + DRILL_FENCE([{ prompt: `${DRILL.prompt} spin`, answer: `${DRILL.answer} once per orbit` }])
+    + '\n\nThat is why the near side stays the near side.';
+const PASSAGE = `${MARK.passages}: tidal locking of a moon, from the reading pack: the bulge lags the line to the planet, and the torque on it brakes the spin.`;
+
+const mkProject = (name) => db.prepare("INSERT INTO projects (name, description, content_language, status) VALUES (?, ?, 'sv', 'archived')")
+    .run(name, GOAL).lastInsertRowid;
+const mkNode = (pid, title, parent, position, extra = {}) => db.prepare(
+    'INSERT INTO nodes (project_id, parent_id, title, description, notes, position, status, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+).run(pid, parent, title, extra.description ?? null, extra.notes ?? null, position, extra.status ?? 'not_started', extra.completedAt ?? null).lastInsertRowid;
+const mkPlan = (nodeId) => db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'plan', 0, ?, '{}', 'ready')")
+    .run(nodeId, JSON.stringify({ parts: [{ title: 'Why one face', focus: 'what locking means' }, { title: 'How long it takes', focus: 'what sets the time' }] }));
+const mkLesson = (nodeId) => db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'lesson', 1, ?, ?, 'ready')")
+    .run(nodeId, LESSON_ONE, JSON.stringify({ partTitle: 'Why one face' })).lastInsertRowid;
+/**
+ * A course whose topic has every piece: the goal on the course, a phase and a
+ * section above it, an Overview and private notes, one finished topic far
+ * enough back not to be a neighbour, the next topic right after it, and a
+ * document on the course. `taught` adds a plan and its first lesson part.
+ */
+const mkCourse = (name, { overview = OVERVIEW, taught = true } = {}) => {
+    const pid = mkProject(name);
+    const phase = mkNode(pid, `${MARK.path} Orbits`, null, 0);
+    const section = mkNode(pid, 'Moons', phase, 0);
+    mkNode(pid, `${MARK.completed} Orbital resonance`, section, 0, { status: 'completed', completedAt: '2026-01-05T10:00:00.000Z' });
+    mkNode(pid, 'Kepler\'s laws', section, 1);
+    mkNode(pid, 'Escape velocity', section, 2);
+    mkNode(pid, 'Roche limit', section, 3);
+    const topic = mkNode(pid, `${MARK.topic} Tidal locking`, section, 4, { description: overview, notes: NOTES });
+    mkNode(pid, `${MARK.neighbours} Libration`, section, 5);
+    const doc = db.prepare("INSERT INTO documents (node_id, project_id, title, content, file_type, status) VALUES (NULL, ?, 'Reading pack', ?, 'text', 'ready')")
+        .run(pid, PASSAGE).lastInsertRowid;
+    db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, 0, ?)').run(doc, PASSAGE);
+    let lessonId = null;
+    if (taught) { mkPlan(topic); lessonId = mkLesson(topic); }
+    return { pid, topic, lessonId, title: `${MARK.topic} Tidal locking`, phaseTitle: `${MARK.path} Orbits` };
+};
+
+// ---- the runs ---------------------------------------------------------------------------
+/** Which call a request is, by the words of its system prompt: the code's own wording, so the same table reads an older tree. */
+const SIGNATURES = [
+    ['feed.outline', /curriculum designer/],
+    ['feed.lesson', /writing ONE segment/],
+    ['feed.question', /You write ONE question that checks/],
+    ['verify.lesson', /checking ONE segment of a lesson/],
+    ['verify.question', VERIFIER],
+    ['material.check', /You are a quiz generator/],
+    ['placement.write', /diagnostic question/],
+    ['paper.write', /BY HAND/],
+];
+const SCENARIO_CALLS = new Map();
+/** Run `fn` as scenario `name`; `classify(call, i)` names each of its calls. */
+const run = async (name, fn, classify) => {
+    scenario = name;
+    const from = calls.length;
+    try { await fn(); } catch (err) {
+        if (err?.name !== 'AbortError' && !/abort/i.test(String(err?.message))) console.log(`  (${name}: ${String(err?.message || err).slice(0, 160)})`);
+    }
+    const mine = calls.slice(from).map((c, i) => ({ ...c, callId: classify(c, i) }));
+    SCENARIO_CALLS.set(name, mine);
+    if (LIST) for (const c of mine) console.log(`  [${name}] ${c.callId || '?'}  ${c.system.split('\n').find(l => l.trim())?.slice(0, 110)}`);
+    return mine;
+};
+const bySignature = (overrides = {}) => (c) => {
+    for (const [re, id] of Object.entries(overrides)) if (new RegExp(re).test(c.system)) return id;
+    return SIGNATURES.find(([, re]) => re.test(c.system))?.[0] ?? null;
+};
+const feedRun = (nodeId, allowed) => async () => {
+    const ac = new AbortController();
+    let steps = 0;
+    await generateForNode(nodeId, {
+        signal: ac.signal,
+        onStep: (label) => { steps++; if (!allowed(label, steps)) ac.abort(); },
+    });
+};
+
+const A = mkCourse('Moons');
+const appServer = createServer(createApp());
+await new Promise(r => appServer.listen(0, '127.0.0.1', r));
+const APP = `http://127.0.0.1:${appServer.address().port}`;
+const post = async (path, body) => {
+    const r = await fetch(APP + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json().catch(() => null) };
+};
+
+/** Every scenario, run against one library: the normal one, or the oversized one. */
+const scenarios = (C, tag) => [
+    // The feed on a topic with its first part taught: the next part, its
+    // check, a question on the taught part and its check.
+    [`${tag}feed`, feedRun(C.topic, (label, n) => n <= 3 && /^(lesson|question) \d|question placement/.test(label)), (c) => {
+        if (/drill|items? (the|a) learner/i.test(c.system) && /"answers"/.test(c.system)) return 'verify.items';
+        if (/"verdicts"/.test(c.system)) return 'verify.items_arbiter';
+        if (/visual/i.test(c.system) && /check/i.test(c.system) && !SIGNATURES.some(([, re]) => re.test(c.system))) return 'verify.visual';
+        if (/place|bank/i.test(c.system) && /question/i.test(c.system) && !SIGNATURES.some(([, re]) => re.test(c.system))) return 'feed.bank_map';
+        return bySignature()(c);
+    }],
+    [`${tag}mastery check`, () => generateMaterial(C.topic, 'mastery_check', { questionCount: 2 }), bySignature()],
+    [`${tag}cards`, () => generateMaterial(C.topic, 'flashcards', { cardCount: 2 }), (c, i) => (i === 0 ? 'material.cards'
+        : /"verdicts"/.test(c.system) ? 'verify.items_arbiter' : 'verify.items')],
+    [`${tag}quiz route`, () => post('/api/ai/quiz', { nodeId: C.topic, questionCount: 2 }), (c) => (bySignature()(c) === 'material.check' ? 'quiz.write' : bySignature()(c))],
+    [`${tag}cards route`, () => post('/api/ai/flashcards', { nodeId: C.topic, count: 2 }), (c, i) => (i === 0 ? 'cards.write'
+        : /"verdicts"/.test(c.system) ? 'verify.items_arbiter' : 'verify.items')],
+    [`${tag}explain`, () => post('/api/ai/explain-question', {
+        nodeId: C.topic, question: 'Why does a locked moon show one face?', correctAnswer: KEY, userAnswer: 'It stopped spinning',
+    }), () => 'explain.question'],
+    [`${tag}placement`, () => authorProbeQuestion({ node_id: C.topic, title: C.title, phase_title: C.phaseTitle }), bySignature()],
+    [`${tag}paper`, () => generatePaperExercise(C.topic, C.title), bySignature()],
+];
+/** The calls that do not read a topic: an item, an answer, a picture. */
+const itemScenarios = (C) => [
+    ['grade', () => ai.checkAnswerWithAI('Why does a locked moon show one face?', KEY, 'Because it stopped spinning'), () => 'grade.answer'],
+    ['explain back', () => markExplanation(C.lessonId, 'The pull on the bulge slows the spin until it matches the orbit.'), () => 'feed.explain_back'],
+    ['paper grade', () => gradeTranscription(PAPER, 'The moon spins once per orbit, so one side faces in.'), () => 'paper.grade_text'],
+    ['card check', () => checkCards([
+        { nodeId: C.topic, front: 'Locked moon', back: 'Spins once per orbit' },
+        { nodeId: C.topic, front: 'Near side', back: 'Always faces the planet' },
+    ]), (c, i) => (i === 0 ? 'verify.card' : 'verify.card_arbiter')],
+    ['caption', () => ai.captionVisual('mermaid', 'graph TD; A[Bulge] --> B[Torque] --> C[Spin slows]', LESSON_TWO), () => 'visual.caption'],
+    ['revise', async () => { for await (const _ of ai.streamReviseVisualSpec('mermaid', 'graph TD; A-->B', 'label the torque')) { /* drained */ } }, () => 'visual.revise'],
+    ['repair', async () => { for await (const _ of ai.streamRepairVisualSpec('mermaid', 'graph TD; A-->', 'Parse error')) { /* drained */ } }, () => 'visual.repair'],
+];
+
+// The rows not driven here, and why. A new row is driven or named here.
+const NOT_DRIVEN = {
+    'create.identity': 'course creation: a run of its own, covered by the creation gates',
+    'create.shape': 'course creation',
+    'create.thinking': 'course creation',
+    'create.summary': 'course creation',
+    'create.phases': 'course creation',
+    'create.sections': 'course creation',
+    'create.topics_batch': 'course creation',
+    'create.topics_one': 'course creation',
+    'create.queries_section': 'course creation',
+    'create.queries_topic': 'course creation',
+    'create.links': 'course creation',
+    'create.search_words': 'course creation',
+    'short.write_now': 'course creation',
+    'short.build': 'course creation',
+    'wordlist.batch': 'a word-list deck: no topic context',
+    'feed.outline': 'driven on a new topic below, not in the per-library runs',
+    'feed.bank_map': 'runs only when a topic has a question bank to place',
+    'verify.visual': 'runs only on a lesson part with a finished visual, and reads only the prose around it',
+    'quiz.stream': 'the background-task form of quiz.write: the same prompt builder',
+    'cards.stream': 'the background-task form of cards.write: the same prompt builder',
+    'paper.read': 'reads a photographed page: a picture, no topic context',
+    'paper.grade_page': 'grades a photographed page: a picture',
+    'vision.pdf': 'a picture of a PDF page',
+    'vision.describe': 'a picture on a card',
+    'visual.author': 'draws from a self-contained brief, cached by the brief alone',
+    'widget.compile': 'compiles a widget from its spec',
+    'atlas.region_name': 'names a map region from its members: an embeddings run',
+    'connection.probe': 'a one-word reachability probe',
+    'assistant.answer': 'the assistant: a conversation, its own gates',
+    'assistant.native': 'the assistant',
+    'assistant.continue': 'the assistant',
+    'assistant.lookup_decision': 'the assistant',
+};
+
+console.log('--- the calls, on a library where every piece is marked ---');
+setSetting('user_profile', PROFILE);
+for (const [name, fn, classify] of scenarios(A, '')) await run(name, fn, classify);
+for (const [name, fn, classify] of itemScenarios(A)) await run(name, fn, classify);
+// A topic with no plan yet: the outline.
+const N = mkCourse('Moons, new', { taught: false });
+await run('outline', feedRun(N.topic, (label) => label === 'outline'), bySignature());
+
+const unnamed = [...SCENARIO_CALLS.values()].flat().filter(c => !c.callId);
+check('every recorded call is attributed to a row', unnamed.length === 0,
+    unnamed.map(c => `[${c.scenario}] ${c.system.split('\n').find(l => l.trim())?.slice(0, 80)}`).join(' | '));
+
+// ---- 1. present and absent ---------------------------------------------------------------
+console.log('\n--- 1. each driven call carries what its row asks for, and nothing it forbids ---');
+const driven = new Map(); // callId -> first call of the normal library
+for (const [name, list] of SCENARIO_CALLS) for (const c of list) if (c.callId && !driven.has(c.callId) && !name.startsWith('big ')) driven.set(c.callId, c);
+const differences = [];
+for (const [id, c] of driven) {
+    const row = CONTRACT[id];
+    if (!row) { check(`${id} is a row of the contract`, false); continue; }
+    const got = piecesIn(c.system + '\n' + c.user);
+    for (const p of PIECE_NAMES) {
+        const want = row.pieces[p];
+        if (want === true && !got.has(p)) differences.push({ call: id, piece: p, kind: 'missing' });
+        if (want === false && got.has(p)) differences.push({ call: id, piece: p, kind: 'must-go' });
+    }
+}
+
+// ---- 2. size, on a library with a very long topic ------------------------------------------
+console.log('--- the same calls, on a topic with a 200,000-character Overview and a 20,000-character profile ---');
+const BIG_OVERVIEW = `${OVERVIEW}\n` + 'The bulge lags the line to the planet; the torque on it brakes the spin. '.repeat(2700) + `\n${TAIL}: the last line of a long chapter.`;
+const BIG = mkCourse('Moons, long', { overview: BIG_OVERVIEW });
+setSetting('user_profile', `${PROFILE} ` + 'Likes worked examples. '.repeat(870));
+for (const [name, fn, classify] of scenarios(BIG, 'big ')) await run(name, fn, classify);
+setSetting('user_profile', PROFILE);
+const roomOf = (row) => (row.thinking || row.vision ? THINKING_ANSWER_ROOM : ANSWER_ROOM);
+const sizes = new Map(); // callId -> largest tokens + room
+for (const [name, list] of SCENARIO_CALLS) {
+    if (!name.startsWith('big ')) continue;
+    for (const c of list) {
+        const row = CONTRACT[c.callId];
+        if (!row) continue;
+        const need = estimatePromptTokens(c.messages) + roomOf(row);
+        if (need > (sizes.get(c.callId)?.need ?? 0)) sizes.set(c.callId, { need, row });
+    }
+}
+for (const [id, { need, row }] of sizes) {
+    if (need > row.numCtx) differences.push({ call: id, piece: null, kind: 'over-budget', detail: `${need} tokens with its answer room, over ${row.numCtx}` });
+}
+const bigText = [...SCENARIO_CALLS].filter(([n]) => n.startsWith('big ')).flatMap(([, l]) => l).map(c => c.system + c.user);
+check(`the long topic reached the prompts (the end of its Overview is in ${bigText.filter(t => t.includes(TAIL)).length} of ${bigText.length})`,
+    bigText.some(t => t.includes(TAIL)));
+
+// ---- 3. a checker reads what its writer read ------------------------------------------------
+console.log('--- 3. a checker reads the material its writer read ---');
+const SOURCE = ['material', 'lessons', 'drills', 'passages'];
+const sourceOf = (c) => {
+    const got = piecesIn(c.system + '\n' + c.user);
+    const s = SOURCE.filter(p => got.has(p));
+    if ((c.system + c.user).includes(TAIL)) s.push('overview end');
+    return s.join(',');
+};
+for (const [name, list] of SCENARIO_CALLS) {
+    const writer = list.find(c => CONTRACT[c.callId]?.verifiedBy);
+    if (!writer) continue;
+    const checkerId = CONTRACT[writer.callId].verifiedBy;
+    const checkers = list.filter(c => c.callId === checkerId);
+    for (const v of checkers) {
+        if (sourceOf(v) !== sourceOf(writer)) {
+            differences.push({ call: checkerId, piece: null, kind: 'other-source', writer: writer.callId,
+                detail: `${name}: the writer read [${sourceOf(writer)}], the checker [${sourceOf(v)}]` });
+            break;
+        }
+    }
+}
+
+// ---- the differences, against the known gaps ------------------------------------------------
+console.log('\n--- the differences from the contract, against KNOWN_GAPS ---');
+const keyOf = (d) => `${d.call} ${d.kind} ${d.piece ?? d.writer ?? ''}`.trim();
+const known = new Map(KNOWN_GAPS.map(g => [keyOf(g), g]));
+const seen = new Set();
+for (const d of differences) {
+    const k = keyOf(d);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const g = known.get(k);
+    const what = `${d.call}: ${d.kind}${d.piece ? ` ${d.piece}` : ''}${d.writer ? ` (writer ${d.writer})` : ''}${d.detail ? ` — ${d.detail}` : ''}`;
+    if (g && !STRICT) check(`known: ${what}, closed by "${g.change}"`, Object.hasOwn(CHANGES, g.change), `no change named ${g.change}`);
+    else check(what, false, g ? 'listed in KNOWN_GAPS; --strict' : 'not in KNOWN_GAPS');
+}
+{
+    const byChange = new Map();
+    for (const k of seen) {
+        const c = known.get(k)?.change ?? 'not listed';
+        byChange.set(c, (byChange.get(c) ?? 0) + 1);
+    }
+    console.log(`  differences by the change that closes them: ${[...byChange].map(([c, n]) => `${c} ${n}`).join(', ') || 'none'}`);
+}
+if (!STRICT) {
+    const stale = KNOWN_GAPS.filter(g => !seen.has(keyOf(g)) && (driven.has(g.call) || sizes.has(g.call)));
+    check('every KNOWN_GAPS row still describes a difference (a closed gap takes its row with it)', stale.length === 0, stale.map(keyOf).join(', '));
+    const loose = KNOWN_GAPS.filter(g => !driven.has(g.call) && !sizes.has(g.call));
+    check('every KNOWN_GAPS row names a call this gate drives', loose.length === 0, loose.map(keyOf).join(', '));
+}
+
+// ---- coverage --------------------------------------------------------------------------------
+console.log('\n--- which rows are driven ---');
+const drivenIds = new Set([...SCENARIO_CALLS.values()].flat().map(c => c.callId).filter(Boolean));
+const neither = Object.keys(CONTRACT).filter(id => !drivenIds.has(id) && !Object.hasOwn(NOT_DRIVEN, id));
+check(`every row is driven here (${drivenIds.size}) or named in NOT_DRIVEN (${Object.keys(NOT_DRIVEN).filter(id => !drivenIds.has(id)).length})`, neither.length === 0, neither.join(', '));
+const both = Object.keys(NOT_DRIVEN).filter(id => drivenIds.has(id) && id !== 'feed.outline');
+check('...and NOT_DRIVEN names no row that is driven', both.length === 0, both.join(', '));
+const strangers = Object.keys(NOT_DRIVEN).filter(id => !Object.hasOwn(CONTRACT, id));
+check('...nor a row the contract does not have', strangers.length === 0, strangers.join(', '));
+
+// ---- 4. piece() ------------------------------------------------------------------------------------
+console.log('\n--- 4. a piece says when it was cut ---');
+let pc = null;
+try { pc = await import(B + 'promptContext.js'); } catch { /* an older tree has no such module */ }
+if (pc) {
+    const cut = pc.piece('material', 'abcdefghij', { cap: 4 });
+    check('a cut piece keeps its first characters and says how much was cut', cut.text === 'abcd\n[cut: 4 of 10 chars]' && cut.cut && cut.chars === 10, JSON.stringify(cut));
+    const whole = pc.piece('material', 'abc', { cap: 4, fence: 'material' });
+    check('a piece under its cap is whole, inside its fence', whole.text === '<material>\nabc\n</material>' && !whole.cut, JSON.stringify(whole));
+    check('an empty piece stays empty, fence and all', pc.piece('notes', '', { fence: 'notes' }).text === '');
+    const asm = pc.assemble([pc.piece('a', 'x'), pc.piece('b', ''), pc.piece('c', 'yz', { cap: 1 })]);
+    check('the manifest names what went in, its size and whether it was cut, never its text',
+        JSON.stringify(asm.manifest) === JSON.stringify([{ name: 'a', chars: 1, cut: false }, { name: 'c', chars: 2, cut: true }]), JSON.stringify(asm.manifest));
+    let threw = false;
+    try { pc.contextFor(A.topic, ['nonsense']); } catch { threw = true; }
+    check('a recipe naming a piece that does not exist is an error, not an empty piece', threw);
+} else check('server/promptContext.js exists', false, 'module missing');
+
+if (RECORD) {
+    const lines = [...SCENARIO_CALLS].flatMap(([name, list]) => list.map((c, i) => JSON.stringify({ scenario: name, i, callId: c.callId, body: c.raw })));
+    // The topic context itself, every option, for topics the runs above do
+    // not reach with every option (the assistant's): a phase, a topic with no
+    // plan, one that is gone.
+    const phase = db.prepare('SELECT id FROM nodes WHERE project_id = ? AND parent_id IS NULL').get(A.pid).id;
+    for (const nodeId of [A.topic, N.topic, BIG.topic, phase, 987654]) {
+        for (const completedTopics of [false, true]) {
+            for (const curriculumPosition of [false, true]) {
+                for (const profile of [true, false]) {
+                    const options = { completedTopics, curriculumPosition, profile };
+                    lines.push(JSON.stringify({ scenario: 'buildNodeContext', nodeId, options, body: ai.buildNodeContext(nodeId, options) }));
+                }
+            }
+        }
+        lines.push(JSON.stringify({ scenario: 'questionSource', nodeId, body: ai.questionSource(nodeId) }));
+    }
+    writeFileSync(RECORD, lines.join('\n') + '\n');
+    console.log(`\nwrote ${lines.length} requests to ${RECORD}`);
+}
+
+stub.close();
+appServer.close();
+try { db.close(); } catch { /* already closed */ }
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the WAL a moment */ }
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
