@@ -17,7 +17,6 @@ const CLIENT_SENTENCES = new Set([
     'No response body received from server',
     'the connection went quiet — reconnecting.',
     'Generation was cancelled.',
-    'Insights stream ended without a result',
     'Failed to pull model',
     'The upload could not reach the app.',
     'The connection to the AI server closed before the quiz finished generating. Check that your model server is running and try again.',

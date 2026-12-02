@@ -330,6 +330,7 @@ export const SETTINGS = {
     // The zone the learner's page last sent (server/studyDay.js): which day
     // "today" is for work with no request. Kept from the request, never typed.
     time_zone: server('learning'),
+    // Cached the old daily briefing; deleted at startup (database.js), never written.
     today_briefing: server('internal'),
     app_version: server('internal'),
     // The migration code and the schema the last finished start left (database.js).
