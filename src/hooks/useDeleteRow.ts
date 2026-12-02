@@ -1,8 +1,9 @@
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../store';
 import { api } from '../api';
-import type { TreeNode } from '../types';
+import type { EmptiedRow, TreeNode } from '../types';
 import { isLeafNode } from '../utils/tree';
+import { failureText } from '../utils/failureText';
 
 /**
  * Ask, then delete one row of the Outline: a topic, a section or a note,
@@ -15,16 +16,29 @@ export function useDeleteRow() {
     const { t } = useTranslation();
     const showConfirm = useStore(s => s.showConfirm);
     const deleteNode = useStore(s => s.deleteNode);
+    const addToast = useStore(s => s.addToast);
     return async (node: TreeNode) => {
-        const removes = await api.deleteEffect(node.id).then(r => r.removes, () => null);
-        const message = !removes
-            ? t("Delete \"{{title}}\"? You can bring it back from Recently deleted in Settings.", { title: node.title })
-            : removes.parent_id == null
-                ? t("Delete \"{{title}}\"? The phase \"{{container}}\" holds nothing else, so it goes too. You can bring both back from Recently deleted in Settings.", { title: node.title, container: removes.title })
-                : t("Delete \"{{title}}\"? The section \"{{container}}\" holds nothing else, so it goes too. You can bring both back from Recently deleted in Settings.", { title: node.title, container: removes.title });
+        // Unanswered, the question could not say what goes: nothing is asked,
+        // and nothing deleted.
+        let removes: EmptiedRow | null;
+        try {
+            removes = (await api.deleteEffect(node.id)).removes;
+        } catch (e) {
+            addToast('error', t("Failed to delete \"{{title}}\"", { title: node.title }), failureText(e, '') || undefined);
+            return;
+        }
+        // When a phase or section goes too, the title names both rows: the
+        // body alone was easy to skim past.
+        const names = { title: node.title, container: removes?.title ?? '' };
         const confirmed = await showConfirm({
-            title: node.is_note ? t("Delete note") : isLeafNode(node) ? t("Delete topic") : t("Delete section"),
-            message,
+            title: !removes
+                ? (node.is_note ? t("Delete note") : isLeafNode(node) ? t("Delete topic") : t("Delete section"))
+                : removes.parent_id == null
+                    ? t("Delete \"{{title}}\" and the phase \"{{container}}\"?", names)
+                    : t("Delete \"{{title}}\" and the section \"{{container}}\"?", names),
+            message: !removes
+                ? t("Delete \"{{title}}\"? You can bring it back from Recently deleted in Settings.", names)
+                : t("\"{{container}}\" holds nothing else. You can bring both back from Recently deleted in Settings.", names),
             confirmLabel: t("Delete"),
             variant: 'danger',
         });
