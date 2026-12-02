@@ -5,8 +5,8 @@ import { isOneLevelCourse, isWrittenInPhases } from './tree';
 /**
  * What the Outline board calls the rows at the top of a course: its phases,
  * the name course creation, the plan and the dashboard give them, or its
- * topics in a course with no phases (`isOneLevelCourse`, the rule the sidebar
- * and the dashboard follow). Each entry is a key; the render site does `t()`.
+ * topics in a course with no phases (`isOneLevelCourse`, the rule the dashboard
+ * follows). Each entry is a key; the render site does `t()`.
  * The board's Add button always adds a phase: a topic is added by the list's
  * own last row.
  */

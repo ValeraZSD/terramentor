@@ -13,7 +13,7 @@
  *
  * Two places decide it and must agree: `oneLevel` in
  * server/routes/studyDashboard.js (no Phase progress rows) and
- * `isOneLevelCourse` in src/utils/tree.ts (the sidebar). Each course below is
+ * `isOneLevelCourse` in src/utils/tree.ts (the Outline's words). Each course below is
  * named one level or not by its SHAPE as written here, never by either rule.
  *
  * The Outline board names a course's top rows by the same rule: Phases, or
@@ -294,7 +294,7 @@ const shortTopics = ['Superposition', 'Harmonics on a string', 'Air columns', 'E
 addNode(short, shortTopics[0], 'Reading', 0, 1);
 let r = read(short);
 eq('a short course shows no Phase progress', r.rows, 0);
-eq('…and the sidebar draws its top rows as topics', r.oneLevel, true);
+eq('…and the client rule reads its top rows as topics', r.oneLevel, true);
 await boardNames(short, 'topic', Array(4).fill('Delete topic'));
 
 // ---- a course made by hand with every topic at the top ------------------------
@@ -303,7 +303,7 @@ const flat = addProject('Three topics');
 ['A', 'B', 'C'].forEach((t, i) => addNode(flat, null, t, i));
 r = read(flat);
 eq('a hand-made course with only top-level topics shows no Phase progress', r.rows, 0);
-eq('…and its rows are topics in the sidebar', r.oneLevel, true);
+eq('…and its rows are topics to the client rule', r.oneLevel, true);
 await boardNames(flat, 'topic', Array(3).fill('Delete topic'));
 
 // ---- a short course still being written ----------------------------------------
@@ -324,7 +324,7 @@ const section = addNode(phased, p1, 'Section', 0);
 addNode(phased, section, 'Topic', 0);
 r = read(phased);
 eq('a course in phases lists each phase', r.rows, 2);
-eq('…and the sidebar draws them as phases', r.oneLevel, false);
+eq('…and the client rule reads them as phases', r.oneLevel, false);
 // On the board, the empty "Phase 2" holds nothing, so it is a topic (the leaf
 // rule): a card for Phase 1, then a topic row.
 await boardNames(phased, 'both', ['Delete phase', 'Delete topic']);
@@ -367,7 +367,7 @@ await boardNames(noted, 'topic', ['Delete topic', 'Delete note']);
 addNode(short, shortTopics[1], 'Fixed ends', 0);
 r = read(short);
 eq('a short course whose topic gains a topic under it shows its phases', r.rows, 4);
-eq('…and the sidebar draws them as phases again', r.oneLevel, false);
+eq('…and the client rule reads them as phases again', r.oneLevel, false);
 // The board draws each row as what it holds: one phase between three topics.
 await boardNames(short, 'both', ['Delete topic', 'Delete phase', 'Delete topic', 'Delete topic']);
 
@@ -428,13 +428,16 @@ check('the store names the toast from what it was asked to add',
     !!toastVar && createNodeBody.indexOf('createdToast(') < createNodeBody.indexOf('api.createNode('), createNodeBody.slice(0, 400));
 check('…and shows it once the row is in', !!toastVar && createNodeBody.includes(`addToast('success', i18n.t(${toastVar}))`));
 
-// ---- the sidebar uses the rule -----------------------------------------------------
+// ---- the sidebar uses the Outline's rule -------------------------------------------
 
 const sidebar = src('src/components/Sidebar.tsx');
-check('the sidebar asks the rule for the course it shows',
-    /isOneLevelCourse\(tree, project\)/.test(sidebar));
-check('…and a top row of a one-level course is not drawn as a phase',
-    /const isRoot = shownDepth === 0 && !oneLevel;/.test(sidebar));
+// The Navigation column draws a top row as a phase only where the Outline does:
+// a topic at the top (a course with no phases, or a loose topic between phases)
+// is a topic in both.
+check('the sidebar asks the Outline\'s rule for the course it shows',
+    /outlineShape\(tree, project\)/.test(sidebar));
+check('…and a top row the Outline draws as a topic is not drawn as a phase',
+    /const isRoot = shownDepth === 0 && !drawnAsRow\(node, shape\);/.test(sidebar));
 
 // ---- no screen says "category" ------------------------------------------------------
 // The board's old word for both. A placeholder's NAME is never shown, so
