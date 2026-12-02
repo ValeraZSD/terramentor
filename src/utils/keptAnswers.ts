@@ -70,27 +70,49 @@ function isKept(v: unknown): v is KeptAnswer {
     return false;
 }
 
+/** What a card shows for its kept answer, only in the shape it is read in. */
+function shownOrNothing(a: KeptAnswer): KeptAnswer {
+    if (a.kind !== 'feed' || a.shown === undefined) return a;
+    const s = a.shown as { correct?: unknown; answer?: unknown } | null;
+    if (s && typeof s === 'object' && typeof s.correct === 'boolean' && typeof s.answer === 'string') return a;
+    const { shown: _dropped, ...rest } = a;
+    return rest;
+}
+
+/** Entries of a kind this build does not know (a newer tab kept them): never sent here, never dropped. */
+let foreign: unknown[] = [];
+
 function read(): KeptAnswer[] {
     if (cache) return cache;
     try {
         const raw = window.localStorage.getItem(STORAGE_KEY);
         const list: unknown = raw ? JSON.parse(raw) : [];
-        cache = Array.isArray(list) ? list.filter(isKept) : [];
+        const all = Array.isArray(list) ? list : [];
+        cache = all.filter(isKept).map(shownOrNothing);
+        foreign = all.filter(v => !isKept(v) && !!v && typeof v === 'object'
+            && typeof (v as { id?: unknown }).id === 'string' && !['feed', 'drill'].includes(String((v as { kind?: unknown }).kind)));
     } catch {
         cache = [];
+        foreign = [];
     }
     return cache;
 }
 
-/** Writes the list; false when storage refused it (private mode, full). */
-function write(next: KeptAnswer[]): boolean {
+/**
+ * Writes the list; false when storage refused it (private mode, full). A
+ * refused `keeping` write leaves the list as it was; a refused forget still
+ * drops the answer here (the server has it; a resend is written once).
+ */
+function write(next: KeptAnswer[], keeping = false): boolean {
     let stored = true;
     try {
-        if (next.length) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        if (next.length || foreign.length) window.localStorage.setItem(STORAGE_KEY, JSON.stringify([...foreign, ...next]));
         else window.localStorage.removeItem(STORAGE_KEY);
     } catch {
         stored = false;
     }
+    // A keep that was not stored changes nothing on screen, not even for a tick.
+    if (!stored && keeping) return false;
     cache = next;
     for (const l of listeners) l();
     return stored;
@@ -116,13 +138,9 @@ export function keptAnswers(): KeptAnswer[] {
  * the save failed rather than promising it for later.
  */
 export function keepAnswer(answer: KeptAnswer): boolean {
-    const before = read();
-    const rest = before.filter(a => a.id !== answer.id);
-    if (write([...rest, answer].slice(-MAX_KEPT))) return true;
+    const rest = read().filter(a => a.id !== answer.id);
     // Not stored: nothing on screen may say it was kept.
-    cache = before;
-    for (const l of listeners) l();
-    return false;
+    return write([...rest, answer].slice(-MAX_KEPT), true);
 }
 
 /** Forget an answer: it was saved, or the server refused it for good. */
@@ -137,8 +155,8 @@ export function forgetAnswer(id: string): void {
  * another question: with the card's `uuid` given, a kept save of another
  * question is not this card's.
  */
-export function keptFeedAnswer(key: string, uuid?: string): KeptFeedAnswer | null {
-    return read().find((a): a is KeptFeedAnswer => a.kind === 'feed' && a.key === key
+export function keptFeedAnswer(key: string, uuid?: string, from: KeptAnswer[] = read()): KeptFeedAnswer | null {
+    return from.find((a): a is KeptFeedAnswer => a.kind === 'feed' && a.key === key
         && (!uuid || !a.payload.uuid || a.payload.uuid === uuid)) ?? null;
 }
 

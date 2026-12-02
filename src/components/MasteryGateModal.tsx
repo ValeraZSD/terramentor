@@ -512,7 +512,8 @@ export default function MasteryGateModal({
             // after a failed send resends its id. A new draw (a retake) or an
             // answer changed since that send is a new one — the server answers a
             // replayed id with the outcome it stored, which would not be this score.
-            // A report since a failed send changes what is sent: a new one too.
+            // A resend after a send that got no reply replays what was sent
+            // (`sentRef`), so a report made meanwhile counts from the next draw.
             if (attemptRef.current?.questions !== questions || attemptRef.current.answers !== answerKey) {
                 attemptRef.current = { questions, answers: answerKey, id: newAttemptId() };
             }

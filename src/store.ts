@@ -2107,6 +2107,10 @@ export const useStore = create<AppState>((set, get) => ({
         set(sameScope
             ? { feedLoading: true, feedScope: scope }
             : { feedLoading: true, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedReplacedKeys: [] });
+        // Read before the load: a kept answer sent while it runs (the start's
+        // send, a reconnect) may have left the list by the time the stream
+        // the server composed before it lands.
+        const keptAtStart = keptAnswers();
         try {
             const res = await api.getFeed(undefined, 15, scope);
             // A slower load — for another scope, or an older load of this one —
@@ -2125,7 +2129,9 @@ export const useStore = create<AppState>((set, get) => ({
                 feedExhausted: res.exhausted,
                 // A card answered while the computer was gone is done on this
                 // device: the server does not know it yet, so it served it again.
-                feedDone: Object.fromEntries(res.items.filter(c => keptFeedAnswer(c.key, feedCardUuid(c))).map(c => [c.key, true])),
+                feedDone: Object.fromEntries(res.items
+                    .filter(c => keptFeedAnswer(c.key, feedCardUuid(c)) || keptFeedAnswer(c.key, feedCardUuid(c), keptAtStart))
+                    .map(c => [c.key, true])),
                 feedFocusItemId: null,
                 feedLoading: false,
             });
@@ -2342,22 +2348,20 @@ export const useStore = create<AppState>((set, get) => ({
         const pass = async () => {
             for (const kept of keptAnswers()) {
                 if (serverDown()) return;
+                let res: Awaited<ReturnType<typeof api.consumeFeedCard>> | undefined;
                 try {
-                    if (kept.kind === 'feed') {
-                        const res = await api.consumeFeedCard(kept.payload);
-                        forgetAnswer(kept.id);
-                        if (res?.stats) get().updateFeedStats(res.stats);
-                        feedAnswerSaved(kept.key, kept.payload.nodeId);
-                    } else {
-                        await api.recordDrillResult(kept.nodeId, kept.score, kept.total, kept.drillKey, kept.items, kept.id);
-                        forgetAnswer(kept.id);
-                        get().noteAnswerSaved(kept.nodeId);
-                    }
+                    if (kept.kind === 'feed') res = await api.consumeFeedCard(kept.payload);
+                    else await api.recordDrillResult(kept.nodeId, kept.score, kept.total, kept.drillKey, kept.items, kept.id);
                 } catch (e: unknown) {
                     // Gone again, or no reply: kept, and this pass stops; the
                     // next one starts when the computer answers.
                     if (isUnreached(e) || (e as { timedOut?: unknown } | null)?.timedOut === true) return;
                     const status = (e as { status?: number } | null)?.status ?? 0;
+                    // Locked (the app asks for its password first, a device's
+                    // sign-in lapsed) or asked to slow down: nothing is wrong
+                    // with the answer, so it costs no try; the pass stops, and
+                    // the feed load after the unlock starts the next one.
+                    if (status === 401 || status === 403 || status === 429) return;
                     // Refused for good (the card or topic is gone): let go, and
                     // said, since the card promised it would be saved.
                     if (REFUSED_FOR_GOOD.has(status)) { letGo(kept, e); continue; }
@@ -2367,6 +2371,16 @@ export const useStore = create<AppState>((set, get) => ({
                     const tries = (kept.tries ?? 0) + 1;
                     if (tries >= MAX_TRIES) letGo(kept, e);
                     else keepAnswer({ ...kept, tries });
+                    continue;
+                }
+                // Saved: outside the catch, so a slip in what follows can
+                // never keep (and later toast) an answer the server has.
+                forgetAnswer(kept.id);
+                if (kept.kind === 'feed') {
+                    if (res?.stats) get().updateFeedStats(res.stats);
+                    feedAnswerSaved(kept.key, kept.payload.nodeId);
+                } else {
+                    get().noteAnswerSaved(kept.nodeId);
                 }
             }
         };
