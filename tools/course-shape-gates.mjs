@@ -490,6 +490,19 @@ try {
     ok('undo-move of a phase that is live again is refused (409)',
         again.status === 409 && again.json?.code === 'not_undoable' && isLive(up) && rowOf(ut).parent_id === up,
         `${again.status} ${again.text.slice(0, 160)}`);
+    // A phase another topic's move removed is not this topic's to bring back,
+    // though it stands where that topic's own Undo would ask.
+    const otherP = node(c5, null, 'Removed by another move');
+    const otherT = node(c5, otherP, 'The topic that left it');
+    await call('PUT', `/api/nodes/${otherT}/move`, { parent_id: home, position: 0 });
+    const stranger = node(c5, home, 'A topic that never was in it');
+    const foreign = await call('POST', `/api/nodes/${stranger}/undo-move`, { parent_id: otherP, position: 0, restore: otherP, from: home });
+    ok('undo-move never brings back a phase another move removed (409)',
+        !isLive(otherP) && foreign.status === 409 && foreign.json?.code === 'not_undoable' && rowOf(stranger).parent_id === home,
+        `${foreign.status} ${foreign.text.slice(0, 160)}`);
+    const own = await call('POST', `/api/nodes/${otherT}/undo-move`, { parent_id: otherP, position: 0, restore: otherP, from: home });
+    ok('the move that removed it can still undo it (control)', own.status === 200 && isLive(otherP) && rowOf(otherT).parent_id === otherP,
+        `${own.status} ${own.text.slice(0, 160)}`);
     const learnerDeleted = node(c5, null, 'Deleted by the learner');
     await call('DELETE', `/api/nodes/${learnerDeleted}`);
     const notApp = await call('POST', `/api/nodes/${ut}/undo-move`, { parent_id: learnerDeleted, restore: learnerDeleted, from: up });
