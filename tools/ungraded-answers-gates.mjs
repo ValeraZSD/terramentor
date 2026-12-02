@@ -267,7 +267,8 @@ const out = join(bundleDir, 'bundle.cjs');
 const entry = (name, file) => `export { default as ${name} } from '${join(compRoot, file).replace(/\\/g, '/')}';`;
 await esbuild.build({
     stdin: {
-        contents: [entry('MasteryGateModal', 'MasteryGateModal.tsx'), entry('DrillPlayer', 'drills/DrillPlayer.tsx'), entry('PlacementModal', 'PlacementModal.tsx'), entry('AnswerReviewItem', 'answer/AnswerReviewItem.tsx')].join('\n'),
+        contents: [entry('MasteryGateModal', 'MasteryGateModal.tsx'), entry('DrillPlayer', 'drills/DrillPlayer.tsx'), entry('PlacementModal', 'PlacementModal.tsx'), entry('AnswerReviewItem', 'answer/AnswerReviewItem.tsx'),
+            `export { useItemReports } from '${join(ROOT, 'src', 'utils', 'itemReportStore.ts').replace(/\\/g, '/')}';`].join('\n'),
         resolveDir: repo, loader: 'tsx',
     },
     bundle: true, format: 'cjs', platform: 'node', outfile: out,
@@ -278,7 +279,7 @@ await esbuild.build({
 });
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { MasteryGateModal, DrillPlayer, PlacementModal, AnswerReviewItem } = require(out);
+const { MasteryGateModal, DrillPlayer, PlacementModal, AnswerReviewItem, useItemReports } = require(out);
 const h = React.createElement;
 const act = (fn) => React.act(fn);
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 40)); });
@@ -311,7 +312,7 @@ async function sit(answers, set, { failFirst = false } = {}) {
         checkAnswer,
         drawMasteryCheck: async () => ({ size: answers.length, bankSize: answers.length, unverified: 0, minQuestions: 4, status: 'in_progress', questions: answers.map((_, i) => saq(i, set)) }),
         submitMasteryCheck: async (_p, _n, score, total, kept, asked, attemptId) => {
-            if (failFirst && calls++ === 0) { sent.push({ failed: true, attemptId }); throw new Error('network'); }
+            if (failFirst && calls++ === 0) { sent.push({ failed: true, score, total, attemptId }); throw new Error('network'); }
             sent.push({ score, total, kept: kept?.length, asked, attemptId });
             return { passed: score / total >= 0.8, pass_threshold: 0.8, score, total, completed: false };
         },
@@ -359,28 +360,54 @@ async function sit(answers, set, { failFirst = false } = {}) {
     m.done();
 }
 {
-    // A send that failed with one answer unmarked, then sent again once the
-    // checker is back: a different score, so a different sitting. The server
-    // answers a replayed id with the outcome it stored (4 of 4, not 5 of 5).
+    // A send that failed may still have been recorded. Submit pressed again
+    // resends what was sent, under the same id, even when the checker is back
+    // and would now mark the answer it could not: graded again, the sitting
+    // could be recorded twice, or be shown with a score the server never stored.
     const m = await sit(['RIGHT a', 'RIGHT b', 'RIGHT c', 'RIGHT d', 'OUTAGE e'], 3, { failFirst: true });
     globalThis.__api.checkAnswer = async () => ({ correct: true, explanation: 'Right.' });
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
     await settle();
     const [first, second] = m.sent;
-    check('a resend after the unmarked answer is marked is a new sitting (new attempt id)', !!first?.failed && second?.total === 5 && !!second?.attemptId && second.attemptId !== first.attemptId,
-        JSON.stringify(m.sent.map(s => ({ failed: s.failed, total: s.total, id: s.attemptId }))));
+    check('a resend after a failed send is the same sitting: same id, same 4 of 4', !!first?.failed && first.total === 4 && second?.total === 4 && second.score === 4 && !!second.attemptId && second.attemptId === first.attemptId,
+        JSON.stringify(m.sent.map(s => ({ failed: s.failed, score: s.score, total: s.total, id: s.attemptId }))));
     m.done();
 }
 {
-    // The same, with nothing unmarked: a verdict that changes when the
-    // answers are graded again also makes a new sitting.
+    // The same with a verdict that would change if graded again.
     const m = await sit(['RIGHT a', 'RIGHT b', 'RIGHT c', 'RIGHT d', 'WRONG e'], 4, { failFirst: true });
     globalThis.__api.checkAnswer = async () => ({ correct: true, explanation: 'Right.' });
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
     await settle();
     const [first, second] = m.sent;
-    check('...and so is a resend whose score came out different', !!first?.failed && second?.score === 5 && !!second?.attemptId && second.attemptId !== first.attemptId,
+    check('...nor is a resend graded again (4 of 5 stays 4 of 5, same id)', !!first?.failed && first.score === 4 && second?.score === 4 && second.total === 5 && second.attemptId === first.attemptId,
         JSON.stringify(m.sent.map(s => ({ failed: s.failed, score: s.score, id: s.attemptId }))));
+    m.done();
+}
+{
+    // An answer changed after the failed send is a new sitting: graded afresh, new id.
+    const m = await sit(['RIGHT a', 'RIGHT b', 'RIGHT c', 'RIGHT d', 'WRONG e'], 5, { failFirst: true });
+    const box = m.host.querySelector('textarea');
+    if (box) await typeInto(box, 'RIGHT e');
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    const [first, second] = m.sent;
+    check('...but an answer changed since is a new sitting (graded again, new id)', !!first?.failed && second?.score === 5 && !!second.attemptId && second.attemptId !== first.attemptId,
+        JSON.stringify(m.sent.map(s => ({ failed: s.failed, score: s.score, id: s.attemptId }))));
+    m.done();
+}
+{
+    // ...and so is a question reported since: it leaves what is sent.
+    const m = await sit(['RIGHT a', 'RIGHT b', 'RIGHT c', 'RIGHT d', 'WRONG e'], 6, { failFirst: true });
+    const ref = `q:${saq(4, 6).uuid}`;
+    await act(async () => {
+        useItemReports.setState(s => ({ byRef: { ...s.byRef, [ref]: { id: 1, ref, kind: 'question', nodeId: 3, projectId: 1, reason: 'wrong_key', note: null, surface: 'check', createdAt: '2026-01-01T00:00:00.000Z', undoneAt: null } } }));
+    });
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    const [first, second] = m.sent;
+    check('...and so is a question reported since (4 of 4 sent, new id)', !!first?.failed && first.total === 5 && second?.total === 4 && second.kept === 4 && !!second.attemptId && second.attemptId !== first.attemptId,
+        JSON.stringify(m.sent.map(s => ({ failed: s.failed, total: s.total, kept: s.kept, id: s.attemptId }))));
     m.done();
 }
 
@@ -463,6 +490,32 @@ section('4b. a drill');
     await act(async () => { buttons(m.host, 'See results')[0]?.click(); });
     await settle();
     check('...and the round scores only the item that was marked', rounds.length === 1 && rounds[0].correct === 1 && rounds[0].total === 1, JSON.stringify(rounds));
+    m.done();
+}
+{
+    // The report dialog opened while the check runs: a check that comes back
+    // with no verdict leaves focus in the dialog, not in the answer box behind it.
+    let answer;
+    globalThis.__api = { checkAnswer: () => new Promise(r => { answer = r; }) };
+    const spec = { title: 'Stages', modes: ['type'], items: [{ prompt: 'First stage', answer: KEY, cardId: 5 }], target: { count: 1, secondsPerItem: null } };
+    const m = mount(h(DrillPlayer, { spec, onRoundComplete() { }, onDone() { } }));
+    await settle();
+    await act(async () => { buttons(m.host, 'Start drill')[0]?.click(); });
+    await settle();
+    const input = () => m.host.querySelector('input[aria-label="Your answer"]');
+    await typeInto(input(), 'in the stroma');
+    await act(async () => { const b = buttons(m.host, 'Check')[0]; b?.focus(); b?.click(); });
+    await act(async () => { const f = buttons(m.host, 'This is wrong')[0]; f?.focus(); f?.click(); });
+    await settle();
+    const opened = !!document.querySelector('[role="dialog"]');
+    await act(async () => { answer?.({ correct: false, graded: false, explanation: 'The AI grader could not be reached.' }); });
+    await settle();
+    check('a check with no verdict that returns under the report dialog leaves the caret out of the answer box', opened && document.activeElement !== input(),
+        `${opened} ${document.activeElement?.outerHTML?.slice(0, 120)}`);
+    await act(async () => { buttons(document.body, 'Cancel')[0]?.click(); });
+    await settle();
+    check('...nor takes it there when the dialog closes (focus goes back to the flag)', !document.querySelector('[role="dialog"]') && document.activeElement !== input(),
+        document.activeElement?.outerHTML?.slice(0, 120));
     m.done();
 }
 

@@ -293,8 +293,12 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
 
     // Focus the input on each new type item, and back in it after a check
     // that came back with no verdict (the input was disabled while it ran).
+    // Not while the report dialog is open: Enter there would act on the drill
+    // behind it. Closing the dialog is not a reason to move focus either; the
+    // dialog hands it back to the flag that opened it.
     useEffect(() => {
-        if (phase === 'playing' && itemMode === 'type' && !feedback && !checking) inputRef.current?.focus();
+        if (phase === 'playing' && itemMode === 'type' && !feedback && !checking && !asking) inputRef.current?.focus();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [phase, itemMode, pos, feedback, checking]);
 
     // ── Intro ────────────────────────────────────────────────────────────────

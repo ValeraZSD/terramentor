@@ -321,7 +321,8 @@ section('the switch offered after a near miss');
         /!final\.correct && !final\.unsure && <SpellingOffer question=\{question\} answer=\{final\.answer\} projectId=\{projectId\}/.test(feedQuestion));
     check('the quiz and check review offer it under a wrong answer, never on a mock exam (graded strictly)',
         // `missed`: wrong and marked (an answer the checker never judged gets no offer).
-        /(?:!correct|missed) && answer && surface !== 'mock' && <SpellingOffer question=\{question\} answer=\{answer\} projectId=\{projectId\}/.test(read('src/components/answer/AnswerReviewItem.tsx')));
+        /\bconst missed = !correct && !unmarked;/.test(read('src/components/answer/AnswerReviewItem.tsx'))
+        && /\bmissed && answer && surface !== 'mock' && <SpellingOffer question=\{question\} answer=\{answer\} projectId=\{projectId\}/.test(read('src/components/answer/AnswerReviewItem.tsx')));
     check('...and the mock exam grades without the setting, so the line above stays needed',
         /gradeLocally\(safeParse\(part\.item\) \|\| \{\}, text\)/.test(read('server/mockExams.js')));
     // Every review mount names its course: the offer stays silent without one.

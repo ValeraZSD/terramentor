@@ -130,8 +130,9 @@ export default function MasteryGateModal({
     runtimeRef.current = runtime;
 
     const lastTriggerRef = useRef<string | null>(null);
-    // The attempt id of the check on screen, tied to the draw it answers.
-    const attemptRef = useRef<{ questions: DrawnQuestion[]; answers: string; id: string } | null>(null);
+    // The last send of the check on screen: the draw it answers, its answers
+    // and reports, how they were graded, and its attempt id.
+    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string } | null>(null);
 
     useEffect(() => {
         if (!isOpen || !nodeId) {
@@ -442,9 +443,20 @@ export default function MasteryGateModal({
         setSubmitError(null);
         try {
             const out = new Set(questions.flatMap((_, i) => (isReported(i) ? [i] : [])));
-            let correct = 0;
-            const results: Record<number, CheckResult> = {};
-            for (let i = 0; i < questions.length; i++) {
+            // One draw with one set of answers is one sitting. A send that
+            // failed may still have been recorded, so Submit pressed again
+            // resends exactly what was sent, under its id: never a regrade,
+            // which could score differently and, under a new id, record the
+            // sitting twice; under the old one, show a score the server did
+            // not store. A new draw (a retake), an answer changed or a report
+            // since that send is a new sitting, graded afresh.
+            // Keyed on each answer as it is graded: an ordering left as served
+            // and one moved and put back are the same answer.
+            const answerKey = JSON.stringify([questions.map((q, i) => answers[i] || defaultAnswer(q)), [...out]]);
+            const resend = sentRef.current?.questions === questions && sentRef.current.answers === answerKey ? sentRef.current : null;
+            let correct = resend ? resend.correct : 0;
+            const results: Record<number, CheckResult> = resend ? resend.results : {};
+            for (let i = 0; i < questions.length && !resend; i++) {
                 if (out.has(i)) continue;
                 const q = questions[i];
                 // Every format grades the way the practice quiz and the feed
@@ -486,17 +498,8 @@ export default function MasteryGateModal({
             const asked = questions
                 .flatMap((q, i) => (left(i) ? [] : [askedEntry(q, !!results[i]?.correct)]))
                 .filter(a => a.quizId != null);
-            // One draw with one set of answers is one sitting: Submit pressed again
-            // after a failed send resends its id. A new draw (a retake) or an
-            // answer changed since that send is a new one — the server answers a
-            // replayed id with the outcome it stored, which would not be this score.
-            // A report since a failed send changes what is sent: a new one too,
-            // and so does a score that came out different when regraded (an
-            // answer marked now that had no verdict then, or a changed verdict).
-            const answerKey = JSON.stringify([answers, [...out], [...unmarked], correct, total]);
-            if (attemptRef.current?.questions !== questions || attemptRef.current.answers !== answerKey) {
-                attemptRef.current = { questions, answers: answerKey, id: newAttemptId() };
-            }
+            if (!resend) sentRef.current = { questions, answers: answerKey, results, correct, id: newAttemptId() };
+            const attemptId = sentRef.current!.id;
             // What this sitting showed and how each went, kept so it can be
             // opened again from the day's ledger (server/sittingReview.js).
             const review = questions.flatMap((q, i) => (left(i) ? [] : [{
@@ -506,7 +509,7 @@ export default function MasteryGateModal({
                 ...(results[i]?.partial ? { partial: true } : {}),
                 ...(results[i]?.explanation ? { explanation: results[i].explanation } : {}),
             }]));
-            const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptRef.current.id, review);
+            const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptId, review);
 
             // The server found too little checked among what was asked (fewer
             // than MIN_GATE_QUESTIONS, none at all included) and wrote no
