@@ -18,6 +18,7 @@
 //     or study is a topic again, and stays.
 
 import db from './database.js';
+import { hasExplainBack } from './lessonPrompts.js';
 import { k, keyed } from './clientError.js';
 import { MATERIAL_MIN_CHARS } from './curriculumSchema.js';
 
@@ -47,7 +48,6 @@ const WORK_SQL = `
         OR EXISTS (SELECT 1 FROM node_mastery WHERE node_id = @id AND (total_attempts > 0 OR placement_prior IS NOT NULL))
         OR EXISTS (SELECT 1 FROM study_time WHERE node_id = @id AND active_ms > 0)
         OR EXISTS (SELECT 1 FROM paper_attempts WHERE node_id = @id)
-        OR EXISTS (SELECT 1 FROM explain_backs WHERE node_id = @id)
     AS work`;
 
 /**
@@ -57,7 +57,9 @@ const WORK_SQL = `
  * @param {number} nodeId
  */
 export function hasTopicWork(nodeId) {
-    return !!prep(WORK_SQL).get({ id: nodeId })?.work;
+    // Explain-backs are read through lessonPrompts.js, the one module that
+    // owns that table.
+    return !!prep(WORK_SQL).get({ id: nodeId })?.work || hasExplainBack(nodeId);
 }
 
 // What a phase or section can hold besides the rows under it: material (note

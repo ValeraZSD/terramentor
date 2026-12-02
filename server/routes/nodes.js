@@ -125,6 +125,7 @@ const nodeProjectStmt = db.prepare('SELECT id, project_id FROM live_nodes nodes 
 const nodeRepositionStmt = db.prepare('UPDATE nodes SET position = ?, parent_id = ? WHERE id = ?');
 const nodePositionStmt = db.prepare('UPDATE nodes SET position = ? WHERE id = ?');
 const nodeParentStmt = db.prepare('SELECT parent_id, uuid, is_note FROM live_nodes nodes WHERE id = ?');
+const firstChildStmt = db.prepare('SELECT * FROM live_nodes nodes WHERE parent_id = ? ORDER BY position LIMIT 1');
 const nodeAuthoredStmt = db.prepare('SELECT title, description, is_note FROM live_nodes nodes WHERE id = ?');
 const siblingGroupStmt = db.prepare('SELECT id, position FROM live_nodes nodes WHERE project_id = ? AND parent_id IS ? ORDER BY position, id');
 const projectNodesStmt = db.prepare('SELECT * FROM live_nodes nodes WHERE project_id = ? ORDER BY position');
@@ -181,10 +182,6 @@ app.put('/api/nodes/reorder', (req, res) => {
         const bad = reparentError(nodeIds[i], parentId ?? null);
         if (bad) return res.status(400).json(keyed(bad));
     }
-    // Rows that are not notes may not go under a studied topic (server/topicWork.js).
-    const listedNotes = nodeIds.map(id => nodeNoteStmt.get(id)?.is_note);
-    const nesting = nestRefusal(parentId ?? null, listedNotes.every(Boolean));
-    if (nesting) return res.status(409).json(nesting);
     // reparentError only checks the parent against the node it is given, so a
     // null parentId (a move to the root) still needs the batch pinned to one
     // project — otherwise a mixed batch silently adopts rows from elsewhere.
@@ -195,6 +192,11 @@ app.put('/api/nodes/reorder', (req, res) => {
             return res.status(400).json(keyed('A node cannot be moved into another project'));
         }
     }
+    // Rows that are not notes may not go under a studied topic (server/topicWork.js);
+    // asked once the batch and its parent are known to be valid.
+    const listedNotes = nodeIds.map(id => nodeNoteStmt.get(id)?.is_note);
+    const nesting = nestRefusal(parentId ?? null, listedNotes.every(Boolean));
+    if (nesting) return res.status(409).json(nesting);
 
     if (nodeIds.length === 0) return res.json({ success: true });
     const projectId = rows[0].project_id;
@@ -370,7 +372,7 @@ app.post('/api/nodes', (req, res) => {
     // otherwise only a start, an import or a model change runs one.
     scheduleSearchWords();
     if (first_topic === undefined) return res.json(node);
-    res.json({ ...node, first_topic: db.prepare('SELECT * FROM live_nodes nodes WHERE parent_id = ? ORDER BY position LIMIT 1').get(id) });
+    res.json({ ...node, first_topic: firstChildStmt.get(id) });
 });
 
 // A topic made by the tree's own writes (a phase's first topic, the row added
