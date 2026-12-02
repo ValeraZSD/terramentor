@@ -445,5 +445,30 @@ section('the page stays usable when the library changes under it');
     pg.close();
 }
 
+{
+    section('a date range wraps after its separator in every locale');
+    // Polish, Swedish, Korean and Japanese write the separator with no space
+    // around it ("16 lis 2026–11 sty 2027"): with every space made no-break,
+    // the range would be one word that cannot wrap at all. A break is a
+    // normal space or a zero-width one; there must be exactly one, right after
+    // the separator.
+    const out = (await esbuild.build({
+        entryPoints: [resolve(root, 'src/utils/rangeWrap.ts')],
+        bundle: true, write: false, format: 'esm', logLevel: 'silent',
+    })).outputFiles[0].text;
+    const { wrapAfterSeparator } = await import(`data:text/javascript;base64,${Buffer.from(out).toString('base64')}`);
+    const ZWSP = String.fromCharCode(0x200B);
+    const from = new Date(Date.UTC(2026, 10, 16)), to = new Date(Date.UTC(2027, 0, 11));
+    for (const locale of ['en', 'de', 'pl', 'sv', 'fi', 'ko', 'ja']) {
+        const label = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).formatRange(from, to);
+        const wrapped = wrapAfterSeparator(label);
+        const breaks = [...wrapped].flatMap((c, i) => (c === ' ' || c === ZWSP ? [i] : []));
+        const before = [...wrapped][breaks[0] - 1];
+        const same = wrapped.replaceAll(ZWSP, '').replace(/\s+/g, ' ') === label.replace(/\s+/g, ' ');
+        check(`${locale}: "${label}" breaks once, after its separator`,
+            breaks.length === 1 && ['–', '—', '~', '～', '-'].includes(before) && same, JSON.stringify(wrapped));
+    }
+}
+
 console.log(`\n${pass} passed, ${fail} failed${BASE ? ` (the page and its cards at ${BASE})` : ''}`);
 process.exit(fail ? 1 : 0);
