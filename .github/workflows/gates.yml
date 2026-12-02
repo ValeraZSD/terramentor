@@ -33,7 +33,8 @@
 # Shards. `npm test` on one runner waits for its slowest suites in turn: on
 # Windows axe-gates alone takes five minutes. So each platform splits the
 # suites over runners of its own (`tools/run-gates.mjs --shard`: axe, the other
-# browser suites, the rest), and the steps around them go where they fit. A
+# browser suites, the rest; on Windows the browser suites over three runners
+# and the rest over two), and the steps around them go where they fit. A
 # job named `Node 24 on <platform>` then waits for that platform's shards and
 # passes only when every one of them passed; those two names are the checks a
 # merge needs, so they stay the same whatever the shards are.
@@ -147,7 +148,10 @@ jobs:
       fail-fast: false
       matrix:
         node: ['24']
-        shard: ['axe', 'browser', 'rest']
+        # The Windows runner is the slower one and nothing waits for a runner, so
+        # the browser suites are on three runners and the rest on two (the split
+        # is tools/run-gates.mjs's, by the suites' times there).
+        shard: ['axe', 'browser-scroll', 'browser-layout', 'browser-other', 'rest-1', 'rest-2']
 
     # Bash here too: under PowerShell the loop below is a parse error rather
     # than a result.
@@ -169,17 +173,17 @@ jobs:
         run: npm ci
 
       - name: Types
-        if: matrix.shard == 'rest'
+        if: matrix.shard == 'rest-1'
         # The frontend, then the server modules tsconfig.server.json lists.
         run: npx tsc --noEmit && npx tsc -p tsconfig.server.json
 
       - name: Server parses
-        if: matrix.shard == 'rest'
+        if: matrix.shard == 'rest-1'
         run: |
           for f in server/*.js server/routes/*.js; do node --check "$f"; done
 
       - name: Server links
-        if: matrix.shard == 'rest'
+        if: matrix.shard == 'rest-1'
         run: node -e "import('./server/index.js').then(() => process.exit(0))"
         env:
           DB_PATH: ${{ runner.temp }}/ci.db
@@ -189,11 +193,11 @@ jobs:
         run: npm test -- --shard "${{ matrix.shard }}"
 
       - name: Performance numbers
-        if: always() && matrix.shard == 'browser'
+        if: always() && matrix.shard == 'browser-other'
         run: cat "$RUNNER_TEMP/perf-budgets.md" 2>/dev/null || echo "the performance gate did not run"
 
       - name: Frontend builds
-        if: matrix.shard == 'browser'
+        if: matrix.shard == 'browser-other'
         run: npm run build
 
       # The README's pictures against the app just built: tools/docs-shots.mjs
@@ -203,7 +207,7 @@ jobs:
       # Windows leg only: the app draws in the system font, and Windows is where
       # the pictures are recorded, so the same font lays out the same lines.
       - name: README pictures match the app
-        if: matrix.shard == 'browser'
+        if: matrix.shard == 'browser-other'
         timeout-minutes: 15
         run: node tools/docs-shots.mjs
 

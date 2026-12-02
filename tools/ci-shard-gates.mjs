@@ -12,6 +12,8 @@
 //      list): every `*-gates.mjs` but the runner itself, and every `*harness`
 //      folder with a run.mjs. Each is listed by exactly one shard, the union is
 //      what a plain `npm test` runs, and the axe shard is axe-gates alone.
+//      `browser` and `rest` name the browser shards and the rest's two halves
+//      together, and neither half takes most of the rest.
 //   2. --shard runs what it lists: on the runner's own fixtures, a shard runs
 //      its suites and nothing else; an unknown shard and a shard with no suite
 //      in it are refused rather than passing by running nothing.
@@ -44,7 +46,10 @@ const check = (label, cond, extra = '') => {
 };
 
 /** The shard names CI uses; this gate's own copy, so a renamed shard fails here. */
-const SHARDS = ['axe', 'browser', 'rest'];
+const SHARDS = ['axe', 'browser-scroll', 'browser-layout', 'browser-other', 'rest-1', 'rest-2'];
+/** The names that stand for several shards, as a runner's matrix value may use them. */
+const GROUPS = { browser: ['browser-scroll', 'browser-layout', 'browser-other'], rest: ['rest-1', 'rest-2'] };
+const expand = (value) => value.split(',').flatMap((s) => GROUPS[s] ?? [s]);
 
 function runRunner(args, env = {}) {
     const r = spawnSync(process.execPath, [runner, ...args], { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60_000 });
@@ -82,7 +87,16 @@ check('the axe shard is axe-gates alone', JSON.stringify(byShard.axe) === JSON.s
 const whole = runRunner(['--list']);
 check('a plain run lists exactly the suites the shards share out',
     whole.status === 0 && JSON.stringify([...whole.lines].sort()) === JSON.stringify(ownSuites), `${whole.status}\n${whole.out}`);
-check('two shards together list both', runRunner(['--shard', 'axe,browser', '--list']).lines.length === byShard.axe.length + byShard.browser.length);
+check('two shards together list both', runRunner(['--shard', 'axe,browser-scroll', '--list']).lines.length === byShard.axe.length + byShard['browser-scroll'].length);
+for (const [group, members] of Object.entries(GROUPS)) {
+    const listed = runRunner(['--shard', group, '--list']);
+    const union = members.flatMap((s) => byShard[s]).sort();
+    check(`--shard ${group} lists exactly the suites of ${members.join(', ')}`,
+        listed.status === 0 && JSON.stringify([...listed.lines].sort()) === JSON.stringify(union), `${listed.status}\n${listed.out}`);
+}
+// The halves are split by a hash of the name, not by hand: a hash that put most suites on one side would bring back the wait.
+const [r1, r2] = [byShard['rest-1'].length, byShard['rest-2'].length];
+check(`neither half of the rest holds more than 60% of it (${r1} and ${r2})`, Math.max(r1, r2) <= 0.6 * (r1 + r2));
 
 // =============================================================================================
 console.log('\n2. --shard runs what it lists');
@@ -145,7 +159,7 @@ for (const p of PLATFORMS) {
     const job = jobs[p.job] || '';
     check(`a ${p.job} job runs on ${p.os}`, new RegExp(`\\n {4}runs-on: ${p.os}\\n`).test(job), job);
     const matrixShards = ((/\n {8}shard: \[([^\]]*)\]/.exec(job) || [])[1] || '').split(/,\s*(?=')/).map((v) => v.trim().replace(/^'|'$/g, '')).filter(Boolean);
-    const pieces = matrixShards.flatMap((v) => v.split(','));
+    const pieces = matrixShards.flatMap(expand);
     check(`${p.job}: every shard has a runner, once (${matrixShards.join(' | ')})`,
         JSON.stringify([...pieces].sort()) === JSON.stringify([...SHARDS].sort()), pieces.join(', '));
     check(`${p.job}: a failing shard does not cancel the others`, /\n {6}fail-fast: false\n/.test(job));
@@ -167,7 +181,7 @@ for (const p of PLATFORMS) {
         Boolean(types) && /\bnpx tsc --noEmit\b/.test(types.text) && /\bnpx tsc -p tsconfig\.server\.json\b/.test(types.text), types?.text || 'no such step');
     // The perf table is the file perf-budget-gates writes: it is on the runner that ran that suite or nowhere.
     const perfShard = Object.keys(byShard).find((s) => byShard[s].includes('tools/perf-budget-gates.mjs'));
-    const perfRunner = matrixShards.find((v) => v.split(',').includes(perfShard));
+    const perfRunner = matrixShards.find((v) => expand(v).includes(perfShard));
     check(`${p.job}: the performance table is printed on the runner that ran perf-budget-gates (${perfRunner})`,
         Boolean(perfRunner) && where['Performance numbers']?.shard === perfRunner, JSON.stringify(where['Performance numbers']));
     // What uses the build runs after it, on its runner.
