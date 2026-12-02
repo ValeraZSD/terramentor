@@ -207,7 +207,8 @@ export default {
             mutants: [
                 { name: 'two topics only', reply: course('Budgeting', 'Learn to budget.', [topic('Tracking spending', 'Record your expenses.'), topic('Saving money', 'Set aside part of your income.')]) },
                 { name: 'banned generic titles', reply: course('Budgeting', 'Learn to budget.', [topic('Introduction', 'What budgeting is.'), topic('Overview', 'The parts of a budget.'), topic('Summary', 'What you learned.'), topic('Conclusion', 'Final thoughts.')]) },
-                { name: 'twelve topics', reply: course('Budgeting', 'Learn to budget.', Array.from({ length: 12 }, (_, i) => topic(`Budgeting step ${i + 1}`, `How the step number ${i + 1} helps with spending and saving.`))) },
+                // Over SHORT_TOPICS' most (courseSize.js, 12): a short course holds 3 to 12.
+                { name: 'fifteen topics', reply: course('Budgeting', 'Learn to budget.', Array.from({ length: 15 },(_, i) => topic(`Budgeting step ${i + 1}`, `How the step number ${i + 1} helps with spending and saving.`))) },
                 { name: 'repeated title', reply: course('Budgeting', 'Learn to budget.', [topic('Tracking spending', 'Record your expenses and income.'), topic('Tracking spending', 'Record your expenses and savings.'), topic('Saving money', 'Set aside part of your income.')]) },
                 { name: 'answers in Dutch', reply: course('Budgetteren', 'Leer je geld plannen.', [topic('Uitgaven bijhouden', 'Hoe je inkomsten en uitgaven noteert voor een maand.'), topic('Een maandbudget maken', 'Hoe je je inkomen verdeelt over vaste lasten en sparen.'), topic('Sparen voor een doel', 'Hoe je een spaardoel bepaalt en het bedrag per maand.')]) },
                 { name: 'not JSON', reply: 'Sure! A good budgeting course would start with tracking spending, then building a budget, then saving.' },
