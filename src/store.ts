@@ -8,6 +8,7 @@ import { clientExtension } from './clientExtension';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
+import { createdToast } from './utils/outlineWords';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
@@ -2638,11 +2639,12 @@ export const useStore = create<AppState>((set, get) => ({
     createNode: async (nodeData) => {
         const projectId = get().currentProjectId;
         if (!projectId) return null;
+        // Read before the insert: the new row changes the course's shape.
+        const toast = createdToast(get().tree, get().projects.find(p => p.id === projectId), nodeData.parent_id);
         try {
             const created = await api.createNode({ ...nodeData, project_id: projectId });
             await get().refreshNodes();
-            // The tree's top level is what the page calls a category.
-            get().addToast('success', nodeData.parent_id == null ? i18n.t('Category created') : i18n.t('Item created'));
+            get().addToast('success', i18n.t(toast));
             return created;
         } catch (e: any) {
             get().addToast('error', i18n.t('Failed to create item'), e.message);
