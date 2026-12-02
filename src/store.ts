@@ -2532,6 +2532,8 @@ export const useStore = create<AppState>((set, get) => ({
         } catch (e: any) {
             if (superseded()) return;
             set({ loading: false });
+            // The line under the header already says the computer is gone.
+            if (await lostWithServer(e) || superseded()) return;
             get().addToast('error', i18n.t('Failed to open project'), e.message);
         }
     },

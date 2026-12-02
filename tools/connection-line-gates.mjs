@@ -722,6 +722,9 @@ console.log('--- loads and the Projects page with the computer gone ---');
         await p.act(async () => { await p.useStore.getState().extendFeed(); });
         await p.flush();
         check('...nor loading more cards', p.toasts().length === 0, p.toasts().join(' | '));
+        await p.act(async () => { await p.useStore.getState().loadProjectData(1); });
+        await p.flush();
+        check('...nor opening a course', p.toasts().length === 0, p.toasts().join(' | '));
         p.close();
     }
     {
