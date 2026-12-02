@@ -1165,7 +1165,11 @@ export interface PlacementAnswerResult {
     correct: boolean;
     explanation: string;
     correctAnswer: string;
-    seeding: { seeded: number; considered: number; answers: number };
+    /** No verdict (the AI model could not be reached): nothing was recorded,
+     *  the question is still unanswered, and the key is not sent. */
+    ungraded?: boolean;
+    /** Absent with `ungraded`: nothing was seeded. */
+    seeding?: { seeded: number; considered: number; answers: number };
     probe: PlacementProbe;
 }
 

@@ -178,6 +178,12 @@ setSetting.run('ui_language', 'en');
 const { createApp } = await import('../server/app.js');
 const { setLinkSearchForTest } = await import('../server/creationStages.js');
 const server = createServer(createApp());
+// fetch keeps a socket for the next request and lets it go a second before the
+// server's keep-alive ends (5 s). On a loaded runner its timer fires late, the
+// next request goes out on a socket the server has just closed, and the read
+// fails with ECONNRESET. A server that keeps idle sockets for 30 s is never
+// the one to close first. close() below still ends the idle ones at once.
+server.keepAliveTimeout = 30_000;
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 if (!/^127\.0\.0\.1$/.test(server.address().address)) throw new Error('the app must listen on loopback');
