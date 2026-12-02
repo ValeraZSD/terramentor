@@ -17,7 +17,7 @@
  * never guessed from the project row.
  */
 import { create } from 'zustand';
-import { api, type AIProjectProgress, type CreationTrack, type ShapeBy } from '../../api';
+import { api, type AIProjectProgress, type CreationTrack, type ShapeBy, type SizeChoice } from '../../api';
 import type { AITaskSummary, StagedDocument } from '../../types';
 import type { FailureFacts } from '../../utils/failureCause';
 import i18n from '../../i18n';
@@ -55,6 +55,8 @@ export interface CreationInput {
      *  the course is built from them, and the project keeps them. A run that
      *  fails before it made a project leaves them staged, so "Back" has them. */
     documents: StagedDocument[];
+    /** The form's Size row; absent = Auto. */
+    size?: SizeChoice;
 }
 
 export interface CreationRun {
@@ -85,6 +87,8 @@ export interface CreationRun {
     shape: 'short' | 'phased' | null;
     /** What judged it: 'bounds' = the material's length alone. */
     shapeBy: ShapeBy | null;
+    /** The size the learner picked in the form, as the run read it. */
+    sizeChoice: SizeChoice | null;
     /** How many topics a short course's write made; `tree` follows the
      *  database after a reload, which the learner may have added to since. */
     topicsWritten: number | null;
@@ -195,7 +199,7 @@ function newRun(key: string, input: CreationInput, over: Partial<CreationRun> = 
         status: 'starting', phase: '', messageKey: null, params: null,
         currentCategory: null, currentElement: null, currentSubElement: null,
         queuePosition: null, track: null, trackAt: Date.now(),
-        tree: [], shape: null, shapeBy: null, topicsWritten: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
+        tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
         error: null, errorKey: null, errorParams: null, failure: null, startedAt: Date.now(), finishedAt: null,
         attempt: 0, inputKnown: true,
         ...over,
@@ -231,6 +235,7 @@ function applyFrame(key: string, f: AIProjectProgress) {
             case 'sized':
                 if (f.shape === 'short' || f.shape === 'phased') next.shape = f.shape;
                 if (f.by) next.shapeBy = f.by;
+                if (f.size) next.sizeChoice = f.size;
                 break;
             case 'topics_written':
                 // A short course: its topics are the whole tree, one level.
@@ -347,7 +352,7 @@ type Stream = (signal: AbortSignal) => AsyncGenerator<AIProjectProgress>;
 // the moment it exists, so nothing is uploaded from here.
 const freshStream = (input: CreationInput): Stream => signal => api.createProjectWithAI(
     input.name, input.description, input.color, input.icon || 'brain', signal, input.language,
-    input.documents.flatMap(d => (d.ok ? [d.id] : [])),
+    input.documents.flatMap(d => (d.ok ? [d.id] : [])), input.size ?? 'auto',
 );
 
 async function consume(key: string, open: Stream) {
@@ -606,7 +611,7 @@ function reconcileShapeLog(log: LogEntry[], g: Snapshot): LogEntry[] {
         entry && rows.some(e => own(e, id) && !same(e, entry))
             ? rows.map(e => (own(e, id) ? { ...entry, id: e.id } : e))
             : rows;
-    let next = replace(log, 'size', eventToLogEntry({ phase: 'sized', shape: g.shape, by: g.shapeBy }));
+    let next = replace(log, 'size', eventToLogEntry({ phase: 'sized', shape: g.shape, by: g.shapeBy, size: g.sizeChoice ?? undefined }));
     const writing = next.some(e => own(e, 'short-topics') && e.status === 'running');
     if (writing && g.shape === 'phased') {
         next = replace(next, 'short-topics', eventToLogEntry({ phase: 'topics_written', failed: true }));
@@ -639,6 +644,7 @@ function applySnapshot(key: string, g: Snapshot) {
         failure: g.failure ?? run.failure,
         shape: g.shape ?? run.shape,
         shapeBy: g.shapeBy ?? run.shapeBy,
+        sizeChoice: g.sizeChoice ?? run.sizeChoice,
         topicsWritten: g.topicsWritten ?? run.topicsWritten,
         log: reconcileShapeLog(run.log, g),
     }));
