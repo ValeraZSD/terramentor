@@ -154,18 +154,27 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
     };
     // The part the selection sits in, so a pronoun or "this rule" in the
     // sentence can be read the way the lesson meant it.
-    const toStart = block.ownerDocument.createRange();
-    toStart.selectNodeContents(startHome);
-    toStart.setEnd(range.startContainer, range.startOffset);
+    const readPart = () => {
+        const toStart = startHome.ownerDocument.createRange();
+        toStart.selectNodeContents(startHome);
+        toStart.setEnd(range.startContainer, range.startOffset);
+        return windowAround(squash(readable(startHome)), squash(readable(toStart.cloneContents())).length, PART_MAX);
+    };
+    // Read late, the lesson may have changed under the selection since (a part
+    // streamed in, a drawing redrawn, a text node replaced): the range then
+    // holds other text, and the selection goes alone rather than with a
+    // sentence and part that are not the ones the learner saw.
+    let same: boolean | undefined;
+    const unchanged = () => (same ??= startHome.isConnected && squash(readable(range.cloneContents())) === text);
     let part: string | undefined;
     return {
         text, tooLong: text.length > SELECTION_MAX, term: isTerm(text),
         get sentence() {
-            sentence ??= readSentence();
+            sentence ??= unchanged() ? readSentence() : text;
             return sentence;
         },
         get part() {
-            part ??= windowAround(squash(readable(startHome)), squash(readable(toStart.cloneContents())).length, PART_MAX);
+            part ??= unchanged() ? readPart() : '';
             return part;
         },
     };

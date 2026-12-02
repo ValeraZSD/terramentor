@@ -199,6 +199,19 @@ if (S) {
         !!r && r !== 'visual' && r.text.startsWith('$E=mc^2$') && r.sentence === '$E=mc^2$ links mass and energy.', JSON.stringify(r && r !== 'visual' ? { text: r.text, sentence: r.sentence } : r));
     lead.remove();
 
+    // The lesson changes between the selection and the press (a text node
+    // rewritten as a part streams in): no sentence or part that is not the
+    // one the learner saw goes with the selection.
+    const moving = doc.createElement('article');
+    moving.innerHTML = `<div data-explainable=""><p>Alpha beta gamma. Delta epsilon zeta.</p></div>`;
+    doc.body.appendChild(moving);
+    const pMove = moving.querySelector('p');
+    r = S.readLessonSelection(selectText(pMove, 'Delta'), moving);
+    pMove.firstChild.data = 'Something else entirely is written here now.';
+    ok('a lesson changed under the selection before the press sends the selection alone',
+        !!r && r !== 'visual' && r.text === 'Delta' && r.sentence === 'Delta' && r.part === '', JSON.stringify(r && r !== 'visual' ? { sentence: r.sentence, part: r.part } : r));
+    moving.remove();
+
     // A part far longer than the limit: the window must follow the selection.
     // Each paragraph sits more than PART_MAX from the other two.
     const FILL = 'Filler words here. '.repeat(300);
@@ -692,7 +705,28 @@ if (C) {
     coarse = false;
 }
 
-section('5. where it is mounted');
+section('5. where it is mounted, and what SECURITY.md says it sends');
+{
+    const sec = read('SECURITY.md').replace(/\s+/g, ' ');
+    const says = /Text you select in a lesson goes there when you press Explain on it.*?the answer is not stored\./.exec(sec)?.[0] ?? '';
+    const routeSrc = read('server/routes/quizzes.js');
+    const capOf = name => Number(new RegExp(`${name} = (\\d+)`).exec(routeSrc)?.[1]).toLocaleString('en-US');
+    // Each listed item next to the line of buildNodeContext (server/ai.js) that sends it.
+    const aiSrc = read('server/ai.js');
+    const sent = [
+        ['your notes on it', "Learner's private notes on this topic"],
+        ['resource titles', 'Resources:'],
+        ['subtopics', 'Subtopics:'],
+        ['the descriptions of the pictures on its cards', 'mediaContextForNode(nodeId)'],
+        ['the titles of topics you completed', 'Topics the learner already completed'],
+        ['learner profile', 'About the learner'],
+    ];
+    ok('SECURITY.md names everything Explain sends: the sentence, the lesson part and the topic context with their caps, and each part of that context',
+        /sentence around it/.test(says) && says.includes(`up to ${capOf('EXPLAIN_PART_MAX')} characters of the lesson part`)
+        && says.includes(`at most ${capOf('EXPLAIN_CONTEXT_MAX')} characters`)
+        && /buildNodeContext\(nodeId, \{ completedTopics: true \}\)/.test(routeSrc)
+        && sent.every(([doc, code]) => says.includes(doc) && aiSrc.includes(code)), says);
+}
 const lesson = read('src/components/feed/LessonCard.tsx');
 ok('the lesson mounts it on the whole part', /<SelectionExplain nodeId=\{card\.nodeId\} nodeTitle=\{card\.nodeTitle\} rootRef=\{articleRef\} \/>/.test(lesson));
 ok('the lesson\'s text and the earlier parts\' text are marked explainable',
