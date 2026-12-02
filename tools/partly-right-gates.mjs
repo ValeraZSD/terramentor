@@ -193,7 +193,7 @@ check('a one-item key is still accepted on its word without the checker', !t.ask
 // reach (key under ten characters, the item at least four and found whole in
 // the key), so each was accepted outright before the list check.
 for (const [label, key, item] of [['Ukrainian та', 'один та 2', 'один'], ['Ukrainian і', 'лось і як', 'лось'], ['Turkish ve', 'dört ve 2', 'dört'],
-    ['Chinese 、', '氧气、水和氢气', '水和氢气'], ['Arabic ،', 'الماء،ملح', 'الماء']]) {
+    ['Chinese 、', '氧气、水和氢气', '水和氢气'], ['Arabic ،', 'الماء،ملح', 'الماء'], ['slash form', 'gold/red', 'gold']]) {
     replies.push(reply({ correct: false, partial: true, explanation: 'x' }));
     const r = await asked(() => checkAnswerWithAI('Name both.', key, item));
     check(`...a listed key in ${label} goes to the checker too`, r.asked && r.r?.correct === false, JSON.stringify(r.r));
