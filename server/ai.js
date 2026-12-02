@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { Ollama } from './ollamaClient.js';
+import { ollamaContextFor } from './ollamaContext.js';
 import db from './database.js';
 import { mediaContextForNode } from './mediaContext.js';
 import { safeFetch, localEndpointFetch } from './netSafety.js';
@@ -1284,12 +1285,23 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
         timeoutController.signal.addEventListener('abort', () => {
             try { ollama.abort(); } catch { /* already settled */ }
         }, { once: true });
+        const messages = [{ role: 'user', content: instruction, images: [base64] }];
+        // Reading a page is copying, not reasoning: a model that thinks by
+        // default is asked not to, or it spends the window on reasoning and
+        // returns an empty reading. A model without the capability is sent no
+        // `think` at all. The room after the prompt covers the whole num_predict.
+        const canThink = await modelSupportsThinking(visionModel, settings);
+        const numPredict = 8192;
         const response = await Promise.race([
             ollama.chat({
                 model: visionModel,
                 stream: false,
-                options: { temperature: 0.1, num_predict: 8192 },
-                messages: [{ role: 'user', content: instruction, images: [base64] }],
+                ...(canThink ? { think: false } : {}),
+                options: {
+                    temperature: 0.1, num_predict: numPredict,
+                    num_ctx: ollamaContextFor(settings.ollamaUrl, visionModel, messages, { answer: numPredict }),
+                },
+                messages,
             }),
             new Promise((_, reject) => timeoutController.signal.addEventListener('abort', () => reject(timeoutController.signal.reason))),
         ]);
@@ -1325,7 +1337,8 @@ export async function tinyReplyFor(settings, { signal } = {}) {
         return openAIChat({ ...settings, reasoningEffort: 'low' }, ask, { signal: signal ?? AbortSignal.timeout(60000), operation: 'default' });
     }
     const res = await new Ollama({ host: settings.ollamaUrl }).chat({
-        model: settings.model, messages: ask, stream: false, options: { num_predict: 16 },
+        model: settings.model, messages: ask, stream: false,
+        options: { num_predict: 16, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, ask) },
     });
     return res.message?.content?.trim() || '';
 }
@@ -1687,7 +1700,7 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
                 model: settings.model,
                 messages,
                 stream: false,
-                options: { temperature, top_p, num_predict: 32768 },
+                options: { temperature, top_p, num_predict: 32768, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, messages, { thinking: useThink }) },
                 think: useThink,
             };
 
@@ -2064,7 +2077,7 @@ async function* streamResponseRaw(
             model: settings.model,
             messages,
             stream: true,
-            options: { temperature, top_p: 0.9 },
+            options: { temperature, top_p: 0.9, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, messages, { thinking: useThink }) },
             think: useThink,
         });
 
