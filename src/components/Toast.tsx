@@ -137,8 +137,13 @@ export default function ToastContainer() {
                 do nothing at all. It stays below ConfirmDialog (`z-[100]`),
                 which is modal and must not be talked over. */}
             <div
-                className="fixed safe-top-4 z-[60] flex flex-col gap-2 max-w-sm"
-                style={{ insetInlineEnd: 'calc(1rem + var(--assistant-w, 0px) + var(--safe-end))' }}
+                className="fixed safe-top-4 z-[60] flex flex-col gap-2"
+                // At most 24rem, and never wider than the screen less a 1rem
+                // margin each side: on a phone a long toast ran off the left edge.
+                style={{
+                    insetInlineEnd: 'calc(1rem + var(--assistant-w, 0px) + var(--safe-end))',
+                    maxWidth: 'min(24rem, calc(100vw - 2rem - var(--safe-start) - var(--safe-end)))',
+                }}
             >
                 {toasts.map(toast => (
                     <ToastItem
