@@ -1018,7 +1018,7 @@ const REASON_WORDS = {
  */
 export function learnerFaultText(report) {
     if (!report) return null;
-    const what = report.kind === 'lesson' ? 'lesson' : report.kind === 'card' ? 'flashcard' : 'question';
+    const what = report.kind === 'lesson' ? 'lesson' : report.kind === 'card' ? 'flashcard' : report.kind === 'paper' ? 'paper exercise' : 'question';
     const note = report.note ? `"${String(report.note).replace(/\s+/g, ' ').slice(0, REPORT_NOTE_MAX)}"` : '';
     // From the assistant the note is its summary of what the learner said,
     // which they confirmed by pressing Report: not their own words.

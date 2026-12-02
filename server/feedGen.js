@@ -1322,7 +1322,10 @@ async function generateOne(f, missing, signal) {
     }
 
     if (missing.type === 'practice') {
-        const exercise = await generatePaperExercise(f.nodeId, f.title, { signal });
+        // An exercise written again because the learner reported the last one
+        // starts from what they said, as a reported lesson does.
+        const priorFault = learnerFaultForSlot(f.nodeId, 'paper', PRACTICE_SEQ);
+        const exercise = await generatePaperExercise(f.nodeId, f.title, { signal, priorFault });
         if (!exercise) {
             // Same contract as an ungradeable question: record the failure on the
             // plan and move on. No paper card is strictly better than one whose
