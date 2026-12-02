@@ -292,7 +292,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
     const projects = activeProjects.map(p => {
         const overdue = overdueByProject.get(p.id) || [];
         const todays = todayByProject.get(p.id) || [];
-        // Pace only exists for scheduled projects; guard like buildInsightContext.
+        // Pace only exists for scheduled projects.
         let pace = null;
         if (p.start_date && p.deadline) {
             try { pace = calculatePace(p.id); } catch { pace = null; }

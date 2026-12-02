@@ -248,8 +248,8 @@ ok('nine active projects: six listed and the other three named, with ids', activ
     && unlisted.length === 3 && unlisted.every(p => otherLine.includes(`${p.name} (projectId ${p.id})`)), otherLine || JSON.stringify(Object.keys(snap)));
 ok('...and never an archived one', !otherLine.includes('Shelved course'), otherLine);
 ok('...and the assistant turn carries that line', turnSys.includes(otherLine) && otherLine.length > 0);
-// A turn with no tool to read them with gets no such line.
-ok('a snapshot built for no tool gets no list of ids', !('otherActiveProjects' in buildTodayBriefingContext()));
+// Built with no `projectTool` (a turn that cannot read one of them), it gets no such line.
+ok('a snapshot built with no projectTool gets no list of ids', !('otherActiveProjects' in buildTodayBriefingContext()));
 ok('a listed project says how far behind in STUDY days, like the days it has left',
     snap.projects.every(p => 'studyDaysBehind' in p && !('daysBehind' in p)), JSON.stringify(snap.projects[0]));
 

@@ -267,10 +267,11 @@ eq('no surface wrote a mastery row for a placement-only topic', hasMasteryRow(CA
 {
     const src = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, '');
-    // Raw: ai.js holds prompt text with "/*" in it, which the comment strip eats.
-    const ai = readFileSync(new URL('../server/ai.js', import.meta.url), 'utf8');
-    const ruleUses = (ai.match(/\$\{READY_TO_PROVE_RULE\}/g) || []).length;
-    check('ai.js: the assistant prompt carries READY_TO_PROVE_RULE', ruleUses >= 1, `${ruleUses} uses`);
+    // The prompt as the assistant's turn builds it, not a count over the file.
+    const { AI_PROMPTS } = await import('../server/ai.js');
+    const assistantSystem = AI_PROMPTS.assistant({ projects: [] }, 'q').system;
+    check('the assistant prompt carries the ready-to-prove rule',
+        /marked readyToProve[\s\S]*call it ready to prove, never just overdue/.test(assistantSystem));
 
     const panel = src('src/components/DetailPanel.tsx');
     check('topic panel: isReadyToProve decides the chip', /isReadyToProve\(/.test(panel) && /t\("Ready to prove"\)/.test(panel));
