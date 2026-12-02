@@ -162,42 +162,94 @@ for (const [i, [label, opts, building]] of cases.entries()) {
     archive.run(id);
 }
 
+// Case 4 again for the hand-added topic alone: it must be served, not only
+// allowed (a subset check would pass with it hidden).
+{
+    const c = course('Hand', 10, { generating: false, finished: 1, handTopic: true });
+    const served = feed.getFocusNodes({ projectId: c.id, maxTotal: 50 }).focus.map(f => titleOf.get(f.nodeId));
+    ok('4c. a finished course: the topic added by hand under a phase is served', served.includes('Hand: added by hand'),
+        JSON.stringify(served));
+    archive.run(c.id);
+}
+
+// A dated course: its dates put every childless node, phases included, on
+// the calendar, and the course page's overdue and today lists are read from
+// the dates, not only from the undated fallback.
+{
+    console.log('5. a dated course from a run that stopped');
+    const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const c = course('Dated', 11, { generating: false, finished: 0 });
+    db.prepare('UPDATE projects SET start_date = ?, deadline = ? WHERE id = ?').run(day(-30), day(1), c.id);
+    const r = await fetch(`${base}/api/projects/${c.id}/study-dashboard`);
+    const dash = await r.json();
+    const phaseDated = db.prepare("SELECT scheduled_end FROM plan_nodes WHERE project_id = ? AND title = 'Dated: Phase 2'").pluck().get(c.id);
+    ok('5. the fixture: the empty phase got a date (else this case tests nothing)', !!phaseDated, String(phaseDated));
+    const listed = [...(dash.overdueTopics || []), ...(dash.todaySchedule || [])].map(t => t.title);
+    ok('5. the overdue and today lists hold topics only', listed.length > 0 && listed.every(t => c.titles.includes(t)),
+        JSON.stringify(listed));
+    ok('5. "Next up" is a topic', c.titles.includes(dash.heroTask?.title), JSON.stringify(dash.heroTask?.title));
+    archive.run(c.id);
+}
+
+// Courses the rule must leave alone while they are being written or never were.
+{
+    console.log('6. a short course being written, a course made by hand');
+    const addOther = db.prepare(`INSERT INTO projects (name, position, ai_generating, creation_finished, made_from)
+        VALUES (?, ?, ?, ?, ?)`);
+    const short = Number(addOther.run('Short', 12, 1, null, 'file').lastInsertRowid);
+    for (const [i, t] of ['Short: one', 'Short: two'].entries()) node(short, null, t, i);
+    let served = feed.getFocusNodes({ projectId: short }).focus.map(f => titleOf.get(f.nodeId));
+    ok('6. a short course: its topics (one level) are served while it is written', same(served, ['Short: one', 'Short: two']),
+        JSON.stringify(served));
+    archive.run(short);
+    const hand = Number(addOther.run('By hand', 13, 0, null, null).lastInsertRowid);
+    for (const [i, t] of ['By hand: one', 'By hand: two'].entries()) node(hand, null, t, i);
+    served = feed.getFocusNodes({ projectId: hand }).focus.map(f => titleOf.get(f.nodeId));
+    ok('6. a course made by hand: its top-level topics are served', same(served, ['By hand: one', 'By hand: two']),
+        JSON.stringify(served));
+    archive.run(hand);
+}
+
 // ---- the Size row ----------------------------------------------------------------
-console.log('5. the Size row');
+console.log('7. the Size row');
 let size = null, shape = null, ai = null;
 try {
     size = await import(`${B}courseSize.js`);
     shape = await import(`${B}courseShape.js`);
     ai = await import(`${B}ai.js`);
-} catch (err) { ok('5. the modules load', false, err.message); }
+} catch (err) { ok('7. the modules load', false, err.message); }
 if (size && typeof size.readSizeChoice === 'function' && typeof size.sizeFromChoice === 'function'
     && typeof shape?.shapeByChoice === 'function' && typeof ai?.courseSizeRule === 'function') {
-    ok('5. a request with no size, or one we do not know, is Auto',
+    ok('7. a request with no size, or one we do not know, is Auto',
         size.readSizeChoice(undefined) === 'auto' && size.readSizeChoice('huge') === 'auto' && size.readSizeChoice(' Medium ') === 'medium');
-    ok('5. the plan never chooses Medium itself', size.readCourseSize('medium') === size.DEFAULT_COURSE_SIZE);
-    ok('5. Auto leaves the shape to the model', shape.shapeByChoice('auto', [100]) === null);
-    ok('5. Short makes a short course', shape.shapeByChoice('short', [100])?.shape === 'short');
-    ok('5. Short with material too long for one level is phased, and says why',
+    ok('7. the plan never chooses Medium itself', size.readCourseSize('medium') === size.DEFAULT_COURSE_SIZE);
+    ok('7. Auto leaves the shape to the model', shape.shapeByChoice('auto', [100]) === null);
+    ok('7. Short makes a short course', shape.shapeByChoice('short', [100])?.shape === 'short');
+    ok('7. Short with material too long for one level is phased, and says why',
         shape.shapeByChoice('short', [10_000_000])?.by === 'bounds');
-    ok('5. Medium and Long are courses in phases, the learner\'s call',
+    ok('7. Medium and Long are courses in phases, the learner\'s call',
         ['medium', 'full'].every(c => shape.shapeByChoice(c, [])?.shape === 'phased' && shape.shapeByChoice(c, []).by === 'learner'));
-    ok('5. Medium holds the phases to medium, whatever the plan says',
+    ok('7. Medium holds the phases to medium, whatever the plan says',
         ['short', 'standard', 'full'].every(p => size.sizeFromChoice('medium', p) === 'medium'));
-    ok('5. Long raises a plan\'s short to standard and keeps standard and full',
+    ok('7. Long raises a plan\'s short to standard and keeps standard and full',
         size.sizeFromChoice('full', 'short') === 'standard' && size.sizeFromChoice('full', 'standard') === 'standard'
         && size.sizeFromChoice('full', 'full') === 'full');
-    ok('5. Auto keeps the plan\'s size', ['short', 'standard', 'full'].every(p => size.sizeFromChoice('auto', p) === p));
+    ok('7. Auto keeps the plan\'s size', ['short', 'standard', 'full'].every(p => size.sizeFromChoice('auto', p) === p));
     // Medium sits between a short course and the smallest course the plan sizes.
     const [mMin, mMax] = size.topicRange('medium');
-    ok('5. Medium is bigger than a short course and overlaps the plan\'s smallest',
+    ok('7. Medium is bigger than a short course and overlaps the plan\'s smallest',
         mMin > size.SHORT_TOPICS[1] && mMax >= size.topicRange('short')[0], `${mMin}-${mMax}`);
     const rule = (c) => ai.courseSizeRule(c);
-    ok('5. the phase plan is told the Medium range and to answer "medium"',
-        rule('medium').keys === 'medium' && rule('medium').rule.includes(`${size.COURSE_SIZES.medium.phases[0]} to ${size.COURSE_SIZES.medium.phases[1]} phases`));
-    ok('5. Long offers the plan standard or full only', rule('full').keys === 'standard or full' && !/\bshort\b/.test(rule('full').keys));
-    ok('5. Auto offers all three', rule('auto').keys === 'short, standard or full');
+    ok('7. the phase plan is told the Medium range and to answer "medium"',
+        rule('medium').keys === 'medium' && rule('medium').rule.includes('2 to 3 phases'));
+    ok('7. Short that reaches the phases is the smallest phased size, and the plan is told so',
+        ['short', 'standard', 'full'].every(p => size.sizeFromChoice('short', p) === 'short') && rule('short').keys === 'short' && rule('short').rule.includes('2 to 4 phases'));
+    const cols = db.prepare('SELECT name FROM pragma_table_info(?)').pluck().all('projects');
+    ok('7. a course keeps its Size row choice, for a continued creation', cols.includes('size_choice'));
+    ok('7. Long offers the plan standard or full only', rule('full').keys === 'standard or full' && !/\bshort\b/.test(rule('full').keys));
+    ok('7. Auto offers all three', rule('auto').keys === 'short, standard or full');
 } else if (size) {
-    ok('5. the server reads the Size row', false, 'readSizeChoice / sizeFromChoice / shapeByChoice / courseSizeRule missing');
+    ok('7. the server reads the Size row', false, 'readSizeChoice / sizeFromChoice / shapeByChoice / courseSizeRule missing');
 }
 
 server.close();
