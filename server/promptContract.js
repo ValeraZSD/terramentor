@@ -123,6 +123,9 @@ export const CONTRACT = Object.freeze({
     'explain.question': row('TEACH', 'routes/quizzes.js', 16384, {
         open: { passages: NOT_PLANNED, completed: NOT_PLANNED, neighbours: NOT_PLANNED },
     }),
+    'explain.selection': row('TEACH', 'routes/quizzes.js', 8192, {
+        open: { passages: NOT_PLANNED, neighbours: NOT_PLANNED },
+    }),
     'grade.answer': row('GRADE', 'ai.js checkAnswerWithAI', 8192),
     'placement.write': row('WRITE-TEST', 'placement.js', 16384, { verifiedBy: 'verify.question', pieces: { profile: false } }),
     'paper.write': row('WRITE-TEST', 'paper.js', 8192, { verifiedBy: 'verify.question' }),
@@ -157,7 +160,6 @@ export const inContract = (id) => Object.hasOwn(CONTRACT, id);
 export const CHANGES = Object.freeze({
     caps: 'each piece capped with its cut marked; private notes out of question writers and checkers; the profile out of the mastery check and placement',
     goal: 'the course goal reaches teaching and question writing, fenced as scope',
-    drills: 'drill items read as prompt and answer pairs',
     lessons: 'one lesson reader for every call that should see the lessons',
     source: 'checkers read the text their writer read',
     language: 'a language line on every call',
@@ -175,10 +177,8 @@ const otherSource = (call, writers) => writers.map(writer => Object.freeze({ cal
 export const KNOWN_GAPS = Object.freeze([
     ...gaps('goal', 'missing', 'goal', [
         'feed.outline', 'feed.lesson', 'feed.question', 'material.check', 'material.cards',
-        'quiz.write', 'cards.write', 'explain.question', 'placement.write', 'paper.write',
+        'quiz.write', 'cards.write', 'explain.question', 'explain.selection', 'placement.write', 'paper.write',
     ]),
-    // Calls that read the lessons but not the drill items in them.
-    ...gaps('drills', 'missing', 'drills', ['feed.lesson', 'material.check', 'quiz.write', 'feed.explain_back', 'verify.lesson']),
     // Calls that do not read the lessons at all.
     ...gaps('lessons', 'missing', 'lessons', ['material.cards', 'cards.write', 'explain.question', 'placement.write', 'paper.write']),
     ...gaps('lessons', 'missing', 'drills', ['material.cards', 'cards.write', 'explain.question', 'placement.write', 'paper.write']),

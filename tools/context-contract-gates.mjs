@@ -308,6 +308,9 @@ const scenarios = (C, tag) => [
     [`${tag}explain`, () => post('/api/ai/explain-question', {
         nodeId: C.topic, question: 'Why does a locked moon show one face?', correctAnswer: KEY, userAnswer: 'It stopped spinning',
     }), () => 'explain.question'],
+    [`${tag}explain selection`, () => post('/api/ai/explain-selection', {
+        nodeId: C.topic, text: 'bulge', sentence: 'the planet raises a bulge on the moon', part: LESSON_ONE,
+    }), () => 'explain.selection'],
     [`${tag}placement`, () => authorProbeQuestion({ node_id: C.topic, title: C.title, phase_title: C.phaseTitle }), bySignature()],
     [`${tag}paper`, () => generatePaperExercise(C.topic, C.title), bySignature()],
 ];

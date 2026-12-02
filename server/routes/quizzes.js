@@ -390,7 +390,7 @@ app.post('/api/ai/explain-selection', async (req, res) => {
     try {
         const context = buildNodeContext(nodeId, { completedTopics: true }).slice(0, EXPLAIN_CONTEXT_MAX);
         const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part });
-        const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation' });
+        const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation', callId: 'explain.selection' });
         if (!explanation || !explanation.trim()) {
             return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));
         }
