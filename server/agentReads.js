@@ -109,7 +109,7 @@ export function agentFind(query) {
 
 /**
  * What is due today across every active project: overdue and planned topics,
- * cards due, deadlines and pace — the snapshot the app's own daily briefing
+ * cards due, deadlines and pace — the snapshot the app's own assistant
  * reads, without the learner's profile. Structured, and the same as text.
  */
 export function agentDue() {

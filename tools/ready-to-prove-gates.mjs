@@ -197,14 +197,14 @@ if (clientRule) {
     eq('client rule: a closed topic is never ready', clientRule({ ...r, status: 'skipped' }, ANCHOR), false);
 }
 
-// ---- what the home page and the briefing read --------------------------------
+// ---- what the home page and the assistant's snapshot read ---------------------
 
 const { buildTodayData, buildTodayBriefingContext } = await import('../server/today.js');
 const today = buildTodayData({ today: ANCHOR }).projects.find(p => p.id === projectId);
 for (const key of OPEN_LATE) {
     const task = today?.overdueTasks.find(t => t.id === CASES[key]);
     const shown = !task ? '(absent)' : task.readyToProve ? 'ready' : 'overdue';
-    record('Today (home, briefing)', key, shown);
+    record('Today (home)', key, shown);
     eq(`today: ${key}`, shown, EXPECTED[key]);
 }
 eq('today: the overdue COUNT still includes the ready topic', today?.counts.overdue, OPEN_LATE.length);
@@ -215,7 +215,7 @@ const briefed = (briefing.projects || []).find(p => p.projectId === projectId);
 for (const key of OPEN_LATE.slice(0, 3)) {
     const task = briefed?.overdue.find(t => t.nodeId === CASES[key]);
     const shown = !task ? '(absent)' : task.readyToProve ? 'ready' : 'overdue';
-    record('Daily briefing context', key, shown);
+    record('Assistant snapshot', key, shown);
     eq(`briefing: ${key}`, shown, EXPECTED[key]);
 }
 eq('briefing: overdueCount unchanged', briefed?.overdueCount, OPEN_LATE.length);
@@ -267,11 +267,11 @@ eq('no surface wrote a mastery row for a placement-only topic', hasMasteryRow(CA
 {
     const src = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, '');
-    // Raw: ai.js holds prompt text with "/*" in it, which the comment strip eats.
-    const ai = readFileSync(new URL('../server/ai.js', import.meta.url), 'utf8');
-    const ruleUses = (ai.match(/\$\{READY_TO_PROVE_RULE\}/g) || []).length;
-    check('ai.js: the briefing, the insights and the assistant prompts carry READY_TO_PROVE_RULE', ruleUses >= 3, `${ruleUses} uses`);
-    check('insights context marks readyToProve', /isReadyToProve\(/.test(src('server/routes/insights.js')));
+    // The prompt as the assistant's turn builds it, not a count over the file.
+    const { AI_PROMPTS } = await import('../server/ai.js');
+    const assistantSystem = AI_PROMPTS.assistant({ projects: [] }, 'q').system;
+    check('the assistant prompt carries the ready-to-prove rule',
+        /marked readyToProve[\s\S]*call it ready to prove, never just overdue/.test(assistantSystem));
 
     const panel = src('src/components/DetailPanel.tsx');
     check('topic panel: isReadyToProve decides the chip', /isReadyToProve\(/.test(panel) && /t\("Ready to prove"\)/.test(panel));

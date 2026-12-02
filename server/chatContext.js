@@ -190,8 +190,6 @@ const KIND_WORDS = {
     visual: 'Drawing or repairing a visual',
     widget: 'Building an interactive widget',
     srs_optimize: 'Tuning spaced repetition',
-    insights: 'Writing project insights',
-    briefing: 'Writing the daily briefing',
     placement: 'Running a placement test',
     create_project: 'Creating a project with AI',
     short_course: 'Writing a short course',
