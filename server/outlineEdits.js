@@ -381,8 +381,9 @@ export function applyOutline({ projectId, ops, stamp, source = null }) {
                 const feed = prep('SELECT * FROM feed_items WHERE node_id = ? AND consumed_at IS NULL ORDER BY id').all(s.node);
                 before.described[s.node] = { description: row.description ?? '', generated_by: row.generated_by ?? null, feed };
                 prep(`UPDATE nodes SET description = ?, generated_by = ?, updated_at = ${NOW_ISO} WHERE id = ?`).run(s.description, provenance ?? row.generated_by ?? null, s.node);
-                // Lessons written from the old scope are stale: written again from the new one.
-                prep('DELETE FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').run(s.node);
+                // A topic's lessons written from the old scope are stale: written again from the
+                // new one. A section's are not (the preview counted none): they stay.
+                if (s.clears) prep('DELETE FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').run(s.node);
                 markLearnerEdit('node', row.uuid, ['description']);
                 after.described[s.node] = s.description;
             } else if (s.op === 'skip') {

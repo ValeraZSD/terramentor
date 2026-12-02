@@ -504,7 +504,7 @@ function parseOutlineLine(verb: OutlineOp['op'], rest: string): OutlineOp | null
     const node = asId((parts[0] ?? '').replace(/^#/, ''));
     if (node === null) return null;
     if (verb === 'move') {
-        const m = (parts[1] ?? '').match(/^(under|into|in|to|before|after)?\s*(.+)$/i);
+        const m = (parts[1] ?? '').match(/^(?:(under|inside|into|in|to|before|after)\b\s*)?(.+)$/i);
         if (!m) return null;
         const where = (m[1] ?? 'under').toLowerCase();
         if (where === 'before' || where === 'after') {

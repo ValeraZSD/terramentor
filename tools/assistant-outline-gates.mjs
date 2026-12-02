@@ -88,6 +88,11 @@ ok('each line becomes its step, in order, unknown and empty ones dropped', JSON.
     { op: 'remove', node: 45 },
     { op: 'skip', node: 46 },
 ]), JSON.stringify(o?.ops));
+const moveTo = (line) => splitWriteBlocks(`\`\`\`outline\ncourse: 7\n${line}\n\`\`\``).outlines?.[0]?.ops?.[0] ?? null;
+ok('a move target that starts like a verb is read whole ("top", "inside 12")',
+    JSON.stringify([moveTo('move: 5 | top'), moveTo('move: 5 | inside 12'), moveTo('move: 5 | to top'), moveTo('move: 5 | into 12')])
+    === JSON.stringify([{ op: 'move', node: 5, under: null }, { op: 'move', node: 5, under: 12 }, { op: 'move', node: 5, under: null }, { op: 'move', node: 5, under: 12 }]),
+    JSON.stringify([moveTo('move: 5 | top'), moveTo('move: 5 | inside 12'), moveTo('move: 5 | to top'), moveTo('move: 5 | into 12')]));
 ok('the prose stays, the block does not', parsed.body === 'I would add a speaking part:\n\nPress Apply when it looks right.', JSON.stringify(parsed.body));
 ok('a half-streamed block is hidden and proposes nothing',
     splitWriteBlocks('Here:\n\n```outline\ncourse: 7\nadd: 12 | Num', true).outlines?.length === 0
@@ -278,6 +283,15 @@ db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, status) VALUES 
 await undo(a4.json.id);
 ok('Undo brings back the scope and the very lesson items it cleared, by id', live(greet)?.description === 'Saying hello.'
     && JSON.stringify(feedRows(greet)) === JSON.stringify(feedBefore), JSON.stringify(feedRows(greet)));
+// A section's description changes no lesson: the preview says it clears none, and Apply keeps its items.
+const sectionItem = feed(travel, 1, null);
+const travelDesc = [{ op: 'describe', node: travel, description: 'Getting around by train and bus.' }];
+const p4s = await preview(travelDesc);
+ok('a section\'s new scope previews as clearing no lessons', p4s.json?.steps?.[0]?.ok && p4s.json.steps[0].clears === 0, JSON.stringify(p4s.json));
+const a4s = await apply(travelDesc, p4s.json.stamp);
+ok('...and Apply keeps the items it said it keeps', a4s.status === 200 && feedRows(travel).some(r => r.id === sectionItem), JSON.stringify(feedRows(travel)));
+await undo(a4s.json.id);
+db.prepare('DELETE FROM feed_items WHERE id = ?').run(sectionItem);
 
 // ---- 5. remove ---------------------------------------------------------------------------
 section('5. REMOVE an untouched topic; a studied one is skipped, never deleted');
