@@ -4,7 +4,8 @@
 // what, and that nothing the fixtures started is still running.
 
 import { spawn } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = process.env.RUN_GATES_FIXTURE_DIR;
@@ -17,6 +18,33 @@ export function note(name, value) {
 }
 
 export const noted = (name) => Boolean(dir) && existsSync(join(dir, name));
+
+/** What another fixture noted, or null. */
+export const readNote = (name) => (noted(name) ? readFileSync(join(dir, name), 'utf8') : null);
+
+/**
+ * Fill this fixture's temp folder the way suites fill theirs, and note where it
+ * is (`<name>.tmp`): a scratch folder from mkdtemp with a folder in a folder, a
+ * file and a read-only file, and links to the folder the gate keeps outside
+ * the run (RUN_GATES_SENTINEL), which must outlive the removal: a junction
+ * (a directory symlink on Linux and macOS) at the top and one deeper down, and,
+ * where the system allows one, a file symlink.
+ */
+export function fillTemp(name) {
+    const temp = tmpdir();
+    note(`${name}.tmp`, temp);
+    const scratch = mkdtempSync(join(temp, `${name}-gates-`));
+    mkdirSync(join(scratch, 'deep', 'er'), { recursive: true });
+    writeFileSync(join(scratch, 'deep', 'er', 'file.txt'), 'scratch');
+    const readOnly = join(scratch, 'read-only.txt');
+    writeFileSync(readOnly, 'scratch');
+    chmodSync(readOnly, 0o444);
+    const sentinel = process.env.RUN_GATES_SENTINEL;
+    if (!sentinel) return;
+    symlinkSync(sentinel, join(temp, 'to-sentinel'), 'junction');
+    symlinkSync(sentinel, join(scratch, 'deep', 'to-sentinel'), 'junction');
+    try { symlinkSync(join(sentinel, 'keep.txt'), join(scratch, 'keep-link.txt'), 'file'); } catch { /* Windows without the right to make one */ }
+}
 
 /** When this fixture ran, from its first line to now. */
 export const noteSpan = (name) => note(`${name}.span`, { start: startedAt, end: Date.now() });

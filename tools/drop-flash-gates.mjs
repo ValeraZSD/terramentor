@@ -569,7 +569,13 @@ check('the board\'s page is where the contrast model reads it', !!boardPage);
 const gridPage = src('src/components/ProjectsGrid.tsx');
 const dimmed = gridPage.match(/\bopacity-(\d+) hover:opacity-100\b/);
 // The page's colour, whatever its padding (a phone gets less than `p-8`).
-const page = gridPage.match(/"h-full overflow-auto [^"]*?\bbg-slate-(\d+) dark:bg-slate-(\d+)\b/);
+// A `page-canvas` takes its colour from that class in `index.css`.
+const canvasCss = src('src/index.css');
+const canvasRungs = [/^\.page-canvas\s*\{[^}]*?--c-slate-(\d+)\)/m, /^\.dark \.page-canvas\s*\{[^}]*?--c-slate-(\d+)\)/m]
+    .map((re) => re.exec(canvasCss)?.[1]);
+const page = gridPage.match(/"h-full overflow-auto [^"]*?\bbg-slate-(\d+) dark:bg-slate-(\d+)\b/)
+    ?? (/"h-full overflow-auto [^"]*?\bpage-canvas\b/.test(gridPage) && canvasRungs.every(Boolean)
+        ? ['page-canvas', ...canvasRungs] : null);
 const pageRung = (mode) => page?.[mode === 'dark' ? 2 : 1];
 check('the Projects page is where the contrast model reads it',
     ['light', 'dark'].every((mode) => themeRamp(mode, null)[pageRung(mode)] !== undefined), page?.[0] ?? 'no page class');
