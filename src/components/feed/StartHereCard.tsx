@@ -18,7 +18,11 @@ export default function StartHereCard({ writing }: { writing: string | null }) {
     return (
         <section aria-label={t("Start here")} className="rounded-2xl border border-accent/30 bg-accent/5 px-5 sm:px-8 py-8 text-center">
             <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/10 text-accent-fg" aria-hidden="true">
-                <Compass className="h-6 w-6" />
+                {/* While the course is written the spinner takes the icon's place: beside
+                    a centred line it hung apart from the text once the line wrapped. */}
+                {writing == null
+                    ? <Compass className="h-6 w-6" />
+                    : <Loader2 className="h-6 w-6 animate-spin" />}
             </span>
             <p className="mt-3 text-sm font-semibold text-accent-fg">{t("Start here")}</p>
             {writing == null ? (
@@ -36,8 +40,7 @@ export default function StartHereCard({ writing }: { writing: string | null }) {
             ) : (
                 <>
                     <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-white break-words">{writing || t("Your new course")}</p>
-                    <p role="status" className="mx-auto mt-2 flex max-w-md items-center justify-center gap-2 text-base text-slate-600 dark:text-slate-300">
-                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent-fg" aria-hidden="true" />
+                    <p role="status" className="mx-auto mt-2 max-w-md text-base text-slate-600 dark:text-slate-300">
                         {t("Writing your first lesson. It opens here when it is ready.")}
                     </p>
                 </>
