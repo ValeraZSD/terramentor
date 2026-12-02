@@ -19,6 +19,7 @@
 
 import db from './database.js';
 import { k, keyed } from './clientError.js';
+import { MATERIAL_MIN_CHARS } from './curriculumSchema.js';
 
 // Every statement here runs once per request, on a handful of rows.
 const statements = new Map();
@@ -60,13 +61,17 @@ export function hasTopicWork(nodeId) {
 }
 
 // What a phase or section can hold besides the rows under it: material (note
-// rows), saved links, attached files, a question bank, and study of its own
-// (`hasTopicWork`: cards, a deck's stage, a topic that was studied before rows
-// went under it). Any of these keeps it when its last topic goes, as the topic
-// the leaf rule then makes it.
+// rows, or an overview of reading length, as `TAUGHT_SQL` counts it), the
+// learner's own notes, saved links, attached files, a question bank, and study
+// of its own (`hasTopicWork`: cards, a deck's stage, a topic that was studied
+// before rows went under it). Any of these keeps it when its last topic goes,
+// as the topic the leaf rule then makes it.
 const OWN_SQL = `
     SELECT
-        EXISTS (SELECT 1 FROM live_nodes WHERE parent_id = @id AND is_note = 1)
+        (SELECT LENGTH(COALESCE(description, '')) >= ${MATERIAL_MIN_CHARS}
+             OR LENGTH(TRIM(COALESCE(notes, ''))) > 0
+         FROM live_nodes WHERE id = @id)
+        OR EXISTS (SELECT 1 FROM live_nodes WHERE parent_id = @id AND is_note = 1)
         OR EXISTS (SELECT 1 FROM live_resources WHERE node_id = @id)
         OR EXISTS (SELECT 1 FROM live_documents WHERE node_id = @id)
         OR EXISTS (SELECT 1 FROM live_quizzes WHERE node_id = @id)

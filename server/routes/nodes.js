@@ -457,7 +457,9 @@ app.put('/api/nodes/:id', (req, res) => {
     const moved = parent_id !== undefined && parent_id !== current.parent_id;
     db.transaction(() => {
         db.prepare(`UPDATE nodes SET ${setClauses.join(', ')} WHERE id = ?`).run(...values);
-        if (moved && !(note ?? before.is_note)) removeEmptied([current.parent_id]);
+        // The kind the row had when it left: a topic that leaves as a note
+        // still empties its phase, a note that leaves as a topic empties nothing.
+        if (moved && !before.is_note) removeEmptied([current.parent_id]);
     })();
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
     // The editor is a person's hand: a course update that also changes one of

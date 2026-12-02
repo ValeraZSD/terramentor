@@ -390,7 +390,15 @@ try {
         `${back.status} ${back.text.slice(0, 160)}`);
 
     // A phase with something of its own stays: it is then a topic of its own.
-    const OWN = [['its own cards', (p) => card(p)], ['material (a note)', (p) => node(c4, p, 'Phase notes', { note: 1 })], ['a saved link', (p) => link(p)]];
+    const OWN = [
+        ['its own cards', (p) => card(p)],
+        ['material (a note)', (p) => node(c4, p, 'Phase notes', { note: 1 })],
+        ['a saved link', (p) => link(p)],
+        ['an overview a reading long', (p) => db.prepare('UPDATE nodes SET description = ? WHERE id = ?').run('A long overview. '.repeat(100), p)],
+        ['the learner\'s own notes', (p) => db.prepare("UPDATE nodes SET notes = 'Remember the units' WHERE id = ?").run(p)],
+        ['an attached file', (p) => ins("INSERT INTO documents (node_id, project_id, title, content) VALUES (?, ?, 'a file', 'text')", p, c4)],
+        ['a question bank', (p) => quiz(p)],
+    ];
     for (const [what, add] of OWN) {
         const p = node(c4, null, `Phase with ${what}`);
         add(p);
@@ -401,6 +409,13 @@ try {
             e.status === 200 && e.json?.removes == null && d.status === 200 && !isLive(t) && isLive(p) && d.json?.removed == null,
             `${e.status} ${e.text.slice(0, 100)} / ${d.status} ${d.text.slice(0, 100)}`);
     }
+    // A two-line summary is not material: the phase still goes.
+    const summed = node(c4, null, 'Phase with a short summary');
+    db.prepare("UPDATE nodes SET description = 'Waves on strings and in pipes.' WHERE id = ?").run(summed);
+    const summedT = node(c4, summed, 'Its one topic');
+    const sd = await call('DELETE', `/api/nodes/${summedT}`);
+    ok('a phase with only a short summary goes with its last topic', sd.status === 200 && !isLive(summed) && sd.json?.removed?.id === summed,
+        `${sd.status} ${sd.text.slice(0, 160)}`);
     const pc = db.prepare("SELECT id FROM nodes WHERE title = 'Phase with its own cards'").pluck().get();
     ok('...and its cards stay live (control)', cardsOn(pc) === 1);
 
@@ -533,6 +548,22 @@ try {
         ok(`${door}: moving a topic's only note away keeps the topic (control)`, r.status === 200 && rowOf(n).parent_id === to && isLive(holder),
             `${r.status} ${r.text.slice(0, 160)}`);
     }
+    // The edit door can change a row's kind as it moves: what it was when it
+    // left decides. A note that leaves as a topic empties nothing...
+    const kindHolder = node(c5, home, 'Topic whose note leaves as a topic');
+    const kindNote = node(c5, kindHolder, 'Its note, now a topic', { note: 1 });
+    const asTopic = await call('PUT', `/api/nodes/${kindNote}`, { is_note: 0, parent_id: home });
+    ok('PUT /:id: a topic\'s only note that leaves as a topic keeps the topic',
+        asTopic.status === 200 && rowOf(kindNote).parent_id === home && rowOf(kindNote).is_note === 0 && isLive(kindHolder),
+        `${asTopic.status} ${asTopic.text.slice(0, 160)}`);
+    // ...and a phase's last topic that leaves as a note empties the phase.
+    const kindPhase = node(c5, null, 'Phase whose topic leaves as a note');
+    const kindTopic = node(c5, kindPhase, 'Its topic, now a note');
+    const kindTo = node(c5, home, 'Topic the note lands under');
+    const asNote = await call('PUT', `/api/nodes/${kindTopic}`, { is_note: 1, parent_id: kindTo });
+    ok('PUT /:id: a phase\'s last topic that leaves as a note removes the emptied phase',
+        asNote.status === 200 && rowOf(kindTopic).parent_id === kindTo && rowOf(kindTopic).is_note === 1 && !isLive(kindPhase),
+        `${asNote.status} ${asNote.text.slice(0, 160)}`);
     const ownCards = node(c5, null, 'Phase with cards, left');
     card(ownCards);
     const oc = node(c5, ownCards, 'Leaves it');
