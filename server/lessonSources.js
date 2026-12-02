@@ -38,6 +38,7 @@ import { getSetting } from './settingsStore.js';
 import { resolveCitations, promptTitle, SOURCES_TAIL, hasRuledSources } from './citations.js';
 import { semanticSearch } from './embeddings.js';
 import { pageAt, pageSpans } from './sourceMap.js';
+import { specFencesForReading } from './specFences.js';
 
 /** Passages offered to one lesson part. */
 export const LESSON_SOURCE_PASSAGES = 4;
@@ -598,13 +599,6 @@ export function resolveLessonCitations(markdown, sources = []) {
     return resolveCitations(markdown, sources);
 }
 
-// Fence languages that are a SPEC for the renderer rather than taught content.
-// Only these are stripped when a model reads a written part (the next part's
-// writer, the card writer); a code block in a real language IS the material
-// and must survive, or the next part cannot see the class it is supposed to
-// keep building on and simply declares its own.
-export const SPEC_FENCES = /^```(mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?^```/gm;
-
 /**
  * A stored lesson without its sources line: what the QUESTION writer and the
  * next part's writer are shown. A question about which document said what
@@ -620,7 +614,8 @@ export function teachingText(markdown) {
  * something FROM that lesson (the mastery check and its answer check,
  * studyMaterial.js `checkLessons`): every part in order under its plan title,
  * a part the learner reported left out (it is hidden from them, so nothing in
- * it was taught), built visuals as `[visual]`, the sources line stripped
+ * it was taught), built visuals as `[visual]` and drills as their pairs
+ * (specFences.js; a code block in a real language stays), the sources line stripped
  * (`teachingText`). `maxChars` is shared out evenly over the parts, so a long
  * first part cannot crowd out the last. Empty when no part is written.
  */
@@ -637,7 +632,7 @@ export function taughtLesson(nodeId, maxChars) {
             const i = (r.seq + 1) / 2;
             const t = Array.isArray(titles) ? titles[i - 1] : null;
             const title = (typeof t === 'string' ? t : t?.title) || `Part ${i}`;
-            return { head: `PART ${i}: ${title}\n`, text: teachingText(r.content).replace(SPEC_FENCES, '[visual]').trim() };
+            return { head: `PART ${i}: ${title}\n`, text: specFencesForReading(teachingText(r.content)).trim() };
         })
         .filter(p => p.text);
     if (!parts.length) return '';

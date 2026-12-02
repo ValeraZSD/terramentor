@@ -9,7 +9,8 @@
  * `generateMaterial` (server/studyMaterial.js); the timing is feedGen's.
  */
 import db, { NOT_REPORTED } from './database.js';
-import { teachingText, SPEC_FENCES } from './lessonSources.js';
+import { teachingText } from './lessonSources.js';
+import { specFencesForReading } from './specFences.js';
 
 const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
@@ -60,7 +61,7 @@ export function lessonCardSource(nodeId) {
         .map(r => {
             const i = (r.seq + 1) / 2;
             const t = titles[i - 1];
-            return { title: (typeof t === 'string' ? t : t?.title) || `Part ${i}`, text: teachingText(r.content).replace(SPEC_FENCES, '[visual]').trim() };
+            return { title: (typeof t === 'string' ? t : t?.title) || `Part ${i}`, text: specFencesForReading(teachingText(r.content)).trim() };
         })
         .filter(p => p.text);
     if (!parts.length) return '';
