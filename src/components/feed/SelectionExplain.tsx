@@ -39,19 +39,25 @@ import { readLessonSelection, SELECTION_MAX, type LessonSelection, type Selectio
  */
 
 /**
- * Whether the conversation job has a model: asked at most every 15 seconds, on
- * a selection. A status request that failed is not remembered, so one network
- * blip does not swap Explain for "Make a card".
+ * Whether the conversation job has a model: a "ready" is kept for 15 seconds,
+ * asked on a selection. Only a yes is kept: a "no model" is asked again on the
+ * next selection, so a model connected a moment ago offers Explain at once, and
+ * a status request that failed does not swap Explain for "Make a card".
  */
 let readyAt = 0;
 let readyAsk: Promise<boolean | null> | null = null;
 function aiReady(): Promise<boolean | null> {
     if (readyAsk && Date.now() - readyAt < 15_000) return readyAsk;
     readyAt = Date.now();
-    readyAsk = api.getAIStatus()
-        .then((s: AIStatus) => !!s && s.enabled && s.available !== false && (s.chatReady ?? isAIUsable(s)) === true)
-        .catch(() => { readyAsk = null; return null; });
-    return readyAsk;
+    const ask: Promise<boolean | null> = api.getAIStatus()
+        .then((s: AIStatus) => {
+            const ready = !!s && s.enabled && s.available !== false && (s.chatReady ?? isAIUsable(s)) === true;
+            if (!ready && readyAsk === ask) readyAsk = null;
+            return ready;
+        })
+        .catch(() => { if (readyAsk === ask) readyAsk = null; return null; });
+    readyAsk = ask;
+    return ask;
 }
 
 type Phase = 'offer' | 'explaining' | 'answer' | 'failed' | 'write';

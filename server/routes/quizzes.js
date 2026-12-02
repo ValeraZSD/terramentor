@@ -375,9 +375,12 @@ app.post('/api/ai/explain-selection', async (req, res) => {
         return res.status(400).json(keyed('Select at most {{max}} characters to explain.', { max: EXPLAIN_SELECTION_MAX }));
     }
     const sentence = squash(req.body?.sentence).slice(0, EXPLAIN_SENTENCE_MAX) || text;
-    // A part longer than the cap keeps the stretch around the sentence.
+    // A part longer than the cap keeps the stretch around the sentence, or
+    // around the selection itself when the sentence was cut and does not occur
+    // in the part word for word.
     const whole = squash(typeof req.body?.part === 'string' ? req.body.part.slice(0, EXPLAIN_PART_MAX * 4) : '');
-    const at = Math.max(0, whole.indexOf(sentence));
+    const found = whole.indexOf(sentence);
+    const at = Math.max(0, found >= 0 ? found : whole.indexOf(text));
     const from = Math.min(Math.max(0, at - Math.floor(EXPLAIN_PART_MAX / 2)), Math.max(0, whole.length - EXPLAIN_PART_MAX));
     const part = whole.slice(from, from + EXPLAIN_PART_MAX);
     const node = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);

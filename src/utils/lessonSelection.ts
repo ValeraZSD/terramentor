@@ -132,11 +132,17 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
     const text = squash(readable(range.cloneContents()));
     if (!text) return null;
 
-    const block = (startEl.closest(BLOCK) && startHome.contains(startEl.closest(BLOCK)) ? startEl.closest(BLOCK) : startHome) as Element;
-    const before = block.ownerDocument.createRange();
-    before.selectNodeContents(block);
-    let sentence = text;
-    if (block.contains(range.startContainer)) {
+    // The block holding BOTH ends: a selection running from one paragraph into
+    // the next reads its sentences across the two, not the first one's tail.
+    const common = elementOf(range.commonAncestorContainer)?.closest(BLOCK);
+    const block = common && startHome.contains(common) ? common : startHome;
+    // The sentence and the part are read on first use (the press), not on
+    // every selectionchange of a drag: across paragraphs `block` is the whole part.
+    let sentence: string | undefined;
+    const readSentence = () => {
+        if (!block.contains(range.startContainer)) return text;
+        const before = block.ownerDocument.createRange();
+        before.selectNodeContents(block);
         before.setEnd(range.startContainer, range.startOffset);
         const whole = readable(block);
         const lead = readable(before.cloneContents());
@@ -144,17 +150,20 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
         // counts as its TeX on both sides.
         const from = Math.min(lead.length, whole.length);
         const to = Math.min(whole.length, from + readable(range.cloneContents()).length);
-        sentence = sentenceAround(whole, from, to, lang) || text;
-    }
+        return sentenceAround(whole, from, to, lang) || text;
+    };
     // The part the selection sits in, so a pronoun or "this rule" in the
-    // sentence can be read the way the lesson meant it. Read on first use (the
-    // press), not on every selectionchange of a drag.
+    // sentence can be read the way the lesson meant it.
     const toStart = block.ownerDocument.createRange();
     toStart.selectNodeContents(startHome);
     toStart.setEnd(range.startContainer, range.startOffset);
     let part: string | undefined;
     return {
-        text, sentence, tooLong: text.length > SELECTION_MAX, term: isTerm(text),
+        text, tooLong: text.length > SELECTION_MAX, term: isTerm(text),
+        get sentence() {
+            sentence ??= readSentence();
+            return sentence;
+        },
         get part() {
             part ??= windowAround(squash(readable(startHome)), squash(readable(toStart.cloneContents())).length, PART_MAX);
             return part;

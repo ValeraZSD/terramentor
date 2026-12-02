@@ -167,6 +167,9 @@ if (S) {
     r = S.readLessonSelection(select(pMath.lastChild, 1, pLong.firstChild, 10), host);
     ok('a selection running across a drawing leaves its labels out of the text',
         !!r && r !== 'visual' && !/label in a drawing/.test(r.text) && /for a circle\./.test(r.text) && /Long words/.test(r.text) && !!fig, JSON.stringify(r));
+    r = S.readLessonSelection(select(p1.firstChild, p1.firstChild.data.indexOf('That is all'), pMath.firstChild, 8), host);
+    ok('a selection from one paragraph into the next reads the sentence across both',
+        !!r && r !== 'visual' && r.sentence.includes('That is all for now.') && r.sentence.includes('The area is'), JSON.stringify(r));
     ok('text outside the lesson\'s own text is not offered',
         S.readLessonSelection(selectText(host.querySelector('.outside'), 'not the lesson'), host) === null);
     ok('nothing selected is nothing', (() => { window.getSelection().removeAllRanges(); return S.readLessonSelection(window.getSelection(), host) === null; })());
@@ -301,6 +304,10 @@ modelCalls.length = 0;
 await call('POST', '/api/ai/explain-selection', { nodeId: topic, text: 'modal verbs', sentence: SENT, part: 'a'.repeat(6000) + ' ' + SENT + ' ' + 'b'.repeat(6000) });
 const partSent = /LESSON PART:\n(.*)\n/.exec(modelCalls[0]?.messages?.find(m => m.role === 'user')?.content ?? '')?.[1] ?? '';
 ok('a part is cut to 4000 characters on the server, around the sentence', partSent.length === 4000 && partSent.includes(SENT), partSent.length);
+modelCalls.length = 0;
+await call('POST', '/api/ai/explain-selection', { nodeId: topic, text: 'modal verbs', sentence: 'A cut sentence that is not in the part, about modal verbs', part: 'a'.repeat(6000) + ' ' + SENT + ' ' + 'b'.repeat(6000) });
+const partCut = /LESSON PART:\n(.*)\n/.exec(modelCalls[0]?.messages?.find(m => m.role === 'user')?.content ?? '')?.[1] ?? '';
+ok('…and around the selection when the sentence is not in the part word for word', partCut.length === 4000 && partCut.includes('modal verbs'), partCut.length);
 ok('a course explained in Russian is answered in Russian, the Dutch kept as Dutch',
     /explanation in Russian/.test(sys) && /teaches Dutch/.test(sys), sys.slice(-600));
 ok('nothing is written: no chat message, no conversation',
@@ -577,7 +584,7 @@ if (C) {
 
     // No model: no Explain; a term can still become a card the learner writes.
     status = statusOff;
-    // The readiness is cached for a minute per page; a fresh bundle reads it fresh.
+    // A "ready" is kept for 15 seconds per page; a fresh bundle reads it fresh.
     const C2 = await load('SelectionExplain (fresh)', `export { default } from './src/components/feed/SelectionExplain.tsx';`);
     if (C2) {
         Comp = C2.default;
@@ -614,6 +621,13 @@ if (C) {
         window.removeEventListener('keydown', listen);
         ok('…and an Escape passes through to the page, since nothing is drawn', heard === 1, `heard ${heard}`);
         await m.unmount();
+        // A model connected a moment later: the next selection offers Explain, no wait.
+        status = statusReady;
+        m = await mountLesson('<p>The modal verbs kunnen and moeten take an infinitive.</p>');
+        selectText(m.article, 'kunnen');
+        await fire();
+        ok('a model connected after a "no model" answer offers Explain on the next selection', !!button('Explain') && !button('Make a card'), bar()?.outerHTML ?? 'no bar');
+        await m.unmount();
     }
 
     // A status request that failed is asked again on the next selection, not remembered as "no model".
@@ -645,6 +659,19 @@ if (C) {
         ok('under a finger the offer is a bar at the bottom of the screen', !!bar() && /bottom/.test(bar().getAttribute('style') ?? '') && !/top:/.test(bar().getAttribute('style') ?? ''), bar()?.getAttribute('style'));
         ok('…with a 44 px button', /\bh-11\b/.test(button('Explain')?.className ?? ''), button('Explain')?.className);
         await m.unmount();
+        // A soft keyboard rising over the bottom 300 px of a layout viewport that does not shrink for it.
+        const vv = new window.EventTarget();
+        Object.assign(vv, { height: window.innerHeight, offsetTop: 0 });
+        Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+        m = await mountLesson('<p>The modal verbs kunnen and moeten take an infinitive.</p>');
+        selectText(m.article, 'kunnen');
+        await fire();
+        const down = bar()?.getAttribute('style') ?? '';
+        await act(async () => { vv.height = window.innerHeight - 300; vv.dispatchEvent(new window.Event('resize')); });
+        ok('…and with the soft keyboard up the bar sits above the keyboard, not behind it',
+            /--task-dock-h/.test(down) && /bottom: calc\((0\.75rem \+ 300px|300px \+ 0\.75rem)\)/.test(bar()?.getAttribute('style') ?? ''), `${down} | ${bar()?.getAttribute('style')}`);
+        await m.unmount();
+        delete window.visualViewport;
     }
     coarse = false;
 }

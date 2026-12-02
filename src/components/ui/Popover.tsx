@@ -610,6 +610,23 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
         setPlace(was => (was && was.left === p.left && was.top === p.top && was.maxHeight === p.maxHeight && was.away === away
             ? was : { left: p.left, top: p.top, maxHeight: p.maxHeight, away }));
     }, [rangeRef, surfaceRef, touch]);
+    // Under a finger: how far the soft keyboard covers the bottom of the
+    // layout viewport (where the layout does not shrink for it), so the bar
+    // and its card field sit above the keyboard, not behind it. Under 80 px it
+    // is a browser toolbar sliding, not a keyboard: the bar keeps its usual
+    // place over the dock and the safe area.
+    const [lift, setLift] = useState(0);
+    useEffect(() => {
+        if (!open || !touch) return;
+        const follow = () => {
+            const vv = window.visualViewport;
+            const covered = vv ? Math.round(window.innerHeight - vv.height - vv.offsetTop) : 0;
+            setLift(covered >= 80 ? covered : 0);
+        };
+        follow();
+        const unfollow = followVisualViewport(follow);
+        return () => { unfollow(); setLift(0); };
+    }, [open, touch]);
     // Every render: what it holds changes its size (offer, answer, card line).
     useLayoutEffect(() => { if (open) measure(); });
     useEffect(() => {
@@ -628,7 +645,7 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
     }, [open, touch, measure, surfaceRef]);
     if (!open) return <span ref={accentAnchor} className="hidden" aria-hidden="true" />;
     const style = touch
-        ? { ...accent, bottom: 'calc(0.75rem + var(--task-dock-h, 0px) + var(--safe-bottom))' }
+        ? { ...accent, bottom: lift > 0 ? `calc(0.75rem + ${lift}px)` : 'calc(0.75rem + var(--task-dock-h, 0px) + var(--safe-bottom))' }
         : {
             ...accent,
             left: place?.left ?? -9999,
