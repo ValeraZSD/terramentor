@@ -575,8 +575,8 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
 
 /**
  * Start a course's build; if starting it throws, the course is left as one
- * whose writing failed (not "being written" forever), so the strip offers
- * Retry, and the error goes on to the caller.
+ * whose writing failed (not "being written" forever), so its card offers
+ * Try again, and the error goes on to the caller.
  */
 function buildOrFail(projectId, start) {
     try {
@@ -809,54 +809,6 @@ export function retryShortCourse(projectId, { origin = { surface: 'projects' } }
         projectId: p.id, name: p.name, keepName, title, proposed: proposedTopics(madeFrom.topics), src, documentIdOf,
         fromTopic: madeFrom.kind === 'topic', lang, origin, words,
     }));
-}
-
-// ---- the strip ------------------------------------------------------------------------
-
-/**
- * Every short course for the strip on Projects: a course with a `made_from`
- * that is still one level (it leaves the strip when it grows a phase), not
- * archived. `state`: building | failed (no topics, not being written) |
- * ready | studying | finished.
- */
-export function listShortCourses() {
-    const rows = db.prepare(`
-        SELECT p.id, p.name, p.icon, p.color, p.status, p.made_from, p.ai_generating, p.created_at,
-          (SELECT COUNT(*) FROM live_nodes n WHERE n.project_id = p.id AND n.is_note = 0) AS topics,
-          (SELECT COUNT(*) FROM live_nodes n WHERE n.project_id = p.id AND n.is_note = 0 AND n.status = 'completed') AS done,
-          (SELECT COUNT(*) FROM live_nodes n WHERE n.project_id = p.id AND n.is_note = 0 AND n.status IN ('in_progress', 'completed')) AS started,
-          EXISTS (SELECT 1 FROM live_nodes c JOIN live_nodes par ON par.id = c.parent_id
-                  WHERE c.project_id = p.id AND c.is_note = 0 AND par.is_note = 0) AS deep
-        FROM live_projects p
-        WHERE p.made_from IS NOT NULL AND p.status != 'archived'
-        ORDER BY p.id DESC`).all();
-    const out = [];
-    for (const r of rows) {
-        if (r.deep) continue;
-        const from = parseJson(r.made_from) || {};
-        const task = tasks.findActive({ kind: 'short_course', projectId: r.id });
-        const state = r.ai_generating || task ? 'building'
-            : !r.topics ? 'failed'
-                : r.status === 'completed' || r.done >= r.topics ? 'finished'
-                    : r.started ? 'studying' : 'ready';
-        out.push({
-            id: r.id,
-            name: r.name,
-            icon: r.icon,
-            color: r.color,
-            kind: from.kind || 'file',
-            from: from.kind === 'topic' ? null : (from.host || from.file || from.title || null),
-            // Made from several sources: how many besides the one named.
-            more: Number.isInteger(from.sources) && from.sources > 1 ? from.sources - 1 : 0,
-            url: from.url || null,
-            minutes: from.minutes || null,
-            topics: r.topics,
-            done: r.done,
-            state,
-            taskId: task?.id || null,
-        });
-    }
-    return out;
 }
 
 /** Drop a source Read staged and the learner did not use. */
