@@ -18,6 +18,7 @@ import { getProjectLanguage, languageDirective, languageDirectiveForResponse, le
 // the prompt or the answer.
 import { logActivity, failureFacts } from './activityLog.js';
 import { formatAuthoring, normalizeTyped, FORM_FLAG_RULE } from './answerFormats.js';
+import { sameUpToFiller } from './answerTokens.js';
 import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
 import { LEAF_STATUS } from './today.js';
 import { stripSendStamp } from './chatContext.js';
@@ -4301,7 +4302,10 @@ ${NOTATION_RULE}`,
     // BEHAVES right — a different name, a loop instead of a comprehension, an
     // extra print — never when it matches the reference character for
     // character. The reference is one solution, not the solution.
-    answer_checker_code: (question, referenceSolution, userCode, language) => ({
+    // `tests` are the task's own inputs (answerFormats.js `normalizeCodeTests`):
+    // the cases its author said the program must handle, so the checker
+    // traces those rather than guessing which inputs the task means.
+    answer_checker_code: (question, referenceSolution, userCode, language, tests = []) => ({
         system: `You mark a learner's CODE against a programming task and reply TO THEM.
 CRITICAL: Output ONLY a JSON object: {"correct": true/false/"unsure", "explanation": "..."}
 
@@ -4316,7 +4320,7 @@ Writing the explanation (2-4 sentences, plain prose, no bullet points, no headin
 3. If it works, say what makes it work and add the one thing a stronger version would do (an edge case, a cost, a clearer construct) — without pretending that was required.
 4. Do not paste the reference solution, do not praise ("great job"), do not hedge, and do not narrate your marking.
 Write every sentence as if speaking to them directly.`,
-        user: `Mark this code and write the explanation to the person who wrote it.\n\nTask: ${question}\n\nReference solution (one correct way, for your comparison only):\n${referenceSolution}\n\nTheir code:\n${userCode}\n\nOutput ONLY JSON: {"correct": true/false/"unsure", "explanation": "..."}\nIn the explanation, address them as "you" — never "the student".`
+        user: `Mark this code and write the explanation to the person who wrote it.\n\nTask: ${question}\n\nReference solution (one correct way, for your comparison only):\n${referenceSolution}${codeTestList(tests)}\n\nTheir code:\n${userCode}\n\nOutput ONLY JSON: {"correct": true/false/"unsure", "explanation": "..."}\nIn the explanation, address them as "you" — never "the student".`
     }),
     // "Explain it to me" on a mastery check / quiz review answer. The point is to
     // keep the learner INSIDE the assessment loop: otherwise a missed question
@@ -4799,7 +4803,7 @@ ${priorFault}` : ''}`
         // with the solution, never served unread.
         if (question.type === 'code') {
             const tests = Array.isArray(question.tests) && question.tests.length
-                ? `\n\nTEST INPUTS (the reference and the learner's code are both run on each; what they produce must match):\n${question.tests.map((t, i) => `${i + 1}. ${typeof t.call === 'string' ? `call: ${t.call}` : `standard input: ${JSON.stringify(t.stdin)}`}${typeof t.expect === 'string' ? `  (author expects: ${t.expect})` : ''}`).join('\n')}`
+                ? `\n\nTEST INPUTS (the reference and the learner's code are both run on each; what they produce must match):\n${codeTestLines(question.tests)}`
                 : '';
             return {
                 system: `You audit the REFERENCE SOLUTION to a programming task before it is used to grade a learner. You are checking the solution, not writing one.
@@ -5239,23 +5243,28 @@ Do not repeat this prompt. Write in first person, dense and analytical — notes
     })
 };
 
-// True when `needle` appears in `haystack` as a whole word/phrase (bounded by
-// non-word chars or the string ends). Raw substring matching gave false
-// positives on short answers — "no" inside "now", "ion" inside "cation" — which
-// then counted as correct mastery evidence. Word boundaries kill those.
-function wholePhrasePresent(haystack, needle) {
-    if (!needle) return false;
-    const esc = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(?:^|\\W)${esc}(?:\\W|$)`).test(haystack);
+/** A code task's tests, one numbered line each, as the verifier and the code checker read them. */
+function codeTestLines(tests) {
+    return tests.map((t, i) => `${i + 1}. ${typeof t.call === 'string' ? `call: ${t.call}` : `standard input: ${JSON.stringify(t.stdin)}`}${typeof t.expect === 'string' ? `  (author expects: ${t.expect})` : ''}`).join('\n');
 }
 
-const QUICK_ACCEPT_STOPWORDS = new Set([
-    'the', 'this', 'that', 'with', 'from', 'into', 'over', 'under', 'than', 'then',
-    'they', 'them', 'there', 'their', 'what', 'when', 'where', 'which', 'while',
-    'have', 'has', 'had', 'does', 'did', 'will', 'would', 'could', 'should', 'also',
-    'and', 'but', 'not', 'for', 'are', 'was', 'were', 'been', 'being', 'some', 'more',
-    'most', 'very', 'much', 'many', 'each', 'every', 'both', 'such', 'only', 'same',
-]);
+/** The code checker's view of the tests: none, or the list after the reference. */
+function codeTestList(tests) {
+    return Array.isArray(tests) && tests.length
+        ? `\n\nTest inputs the task's author set (their code must handle each; trace it on them):\n${codeTestLines(tests)}`
+        : '';
+}
+
+/**
+ * The answers a slash key names: "gold/au" and "colour/color" are two ways to
+ * say one answer, so either is the whole of it. Only words split: "km/h",
+ * "m/s" and "1/2" are one answer each.
+ */
+function keyAlternatives(key) {
+    const parts = key.split('/').map(s => s.trim());
+    const words = parts.length > 1 && parts.every(p => /\p{L}{2}/u.test(p) && !/\p{N}/u.test(p));
+    return words ? [key, ...parts] : [key];
+}
 
 /**
  * `answer_checker` for a task that tests FORM. `lang` is the course's content
@@ -5382,7 +5391,7 @@ export function parseAnswerVerdict(text) {
  * back as `formMiss` with a `hint` ('' when the model's hint gave the answer
  * away) for one more try; a content task never has one.
  */
-export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { format = 'short_answer', language = '', testsForm = false, lang = null } = {}) {
+export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { format = 'short_answer', language = '', testsForm = false, lang = null, tests = [] } = {}) {
     // Code is compared blind to whitespace and never by phrase containment: a
     // solution that contains the reference as a substring is not thereby right,
     // and one that differs by a variable name is not thereby wrong. Everything
@@ -5400,25 +5409,18 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     // that reads "Basic comparison used" is the app talking to its developer.
     if (normalizedUser === normalizedCorrect)
         return { correct: true, explanation: code ? 'That is the reference solution, line for line.' : 'That is exactly it.' };
-    // Quick accept for short answers, but only on a whole-word match in either
-    // direction (user elaborated past the key, or the key contains the user's
-    // shorter phrasing) — never a raw substring. Anything uncertain falls
-    // through to the AI checker below.
-    // The user-inside-key direction is the risky one: a key like "the axon"
-    // must not be cleared by typing "the". A fragment has to be a real word —
-    // four characters and not a function word — before it counts.
-    const trivial = normalizedUser.length < 4 || QUICK_ACCEPT_STOPWORDS.has(normalizedUser);
-    // A key that lists things ("red, blue", "Na + Cl") is answered by all of
-    // them: one item of it is half an answer, which only the checker can call.
-    // A slash names alternatives ("gold/Au", "colour/color"), so one of them
-    // is the whole answer and the quick path may take it.
-    const listKey = /[,;&+،、，；]|\s(?:and|en|und|et|y|e|i|ve|och|oraz|и|і|й|та|و)\s|\sو\S/u.test(normalizedCorrect);
+    // Quick accept for a short answer that says the key: the same words,
+    // numbers and signs, in any script, up to an article or a copula ("axon"
+    // for "the axon", "hond" for "de hond"), or one of a slash key's
+    // alternatives ("gold" for "gold/au"). Containment is never enough: "not
+    // oxygen" holds "oxygen", "котлета" holds "кот", "2x+3-1" holds "2x+3",
+    // and one item of a listed key ("red, blue") is half an answer. Any other
+    // word, a negator or a quantifier above all, goes to the checker below.
     if (
         !exact &&
         normalizedCorrect.length < 10 &&
         normalizedUser.length < 15 &&
-        (wholePhrasePresent(normalizedUser, normalizedCorrect) ||
-            (!trivial && !listKey && wholePhrasePresent(normalizedCorrect, normalizedUser)))
+        keyAlternatives(normalizedCorrect).some(k => sameUpToFiller(normalizedUser, k))
     ) {
         return {
             correct: true,
@@ -5450,9 +5452,10 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     });
     try {
         const { system, user } = code
-            ? AI_PROMPTS.answer_checker_code(question, correctAnswer, userAnswer, language)
+            ? AI_PROMPTS.answer_checker_code(question, correctAnswer, userAnswer, language, tests)
             : AI_PROMPTS.answer_checker(question, correctAnswer, userAnswer, { testsForm: form, lang });
-        const response = await generateResponse(user, system, [], { job: 'checks' });
+        // A verdict, not prose: the same answer must get the same mark twice.
+        const response = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1 });
 
         const parsed = parseAnswerVerdict(response);
         // Diagnosable, not silent: the next unparseable verdict shows what the

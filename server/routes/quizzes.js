@@ -13,6 +13,7 @@ import {
     ATTEMPT_ID_ERROR, AttemptReusedError, MIN_GATE_QUESTIONS, readAttemptId, recordOnce, updateMasteryFromAttempt,
 } from '../mastery.js';
 import { masteryCheckTarget } from '../today.js';
+import { normalizeCodeTests } from '../answerFormats.js';
 import {
     drawFromNode, drawFromQuiz, logAsked, MAX_CHECK_SIZE, PRACTICE_SESSION_SIZE,
 } from '../questionLog.js';
@@ -352,7 +353,7 @@ app.post('/api/ai/explain-question', async (req, res) => {
 });
 
 app.post('/api/ai/check-answer', async (req, res) => {
-    const { question, correctAnswer, userAnswer, format, language, testsForm, nodeId } = req.body;
+    const { question, correctAnswer, userAnswer, format, language, testsForm, nodeId, tests } = req.body;
     if (!question || !correctAnswer || !userAnswer) {
         return res.status(400).json(apiError('Missing required fields'));
     }
@@ -361,10 +362,14 @@ app.post('/api/ai/check-answer', async (req, res) => {
         // behaviour, prose on meaning. Anything else is graded as prose.
         // `testsForm` (the client's `formTested`) makes the form count too,
         // judged in the language of the topic's course; only the boolean.
+        // `tests` (a code task's own inputs) are read through the limits a
+        // stored question's are, so a request cannot grow the prompt.
         const form = testsForm === true;
         const topic = Number(nodeId);
+        const code = format === 'code';
         const result = await checkAnswerWithAI(question, correctAnswer, userAnswer, {
-            format: format === 'code' ? 'code' : 'short_answer',
+            format: code ? 'code' : 'short_answer',
+            tests: code ? normalizeCodeTests(tests) : [],
             language: typeof language === 'string' ? language.slice(0, 24) : '',
             testsForm: form,
             lang: form && Number.isInteger(topic) && topic > 0 ? getNodeLanguage(topic) : null,

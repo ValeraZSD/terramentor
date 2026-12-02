@@ -11,6 +11,7 @@ import {
     SCRIPTS, getNodeLanguage, closerPatterns, nativeScripts, driftedToEnglish,
 } from './language.js';
 import { linearCombinationFaults } from './arithmetic.js';
+import { sameUpToFiller } from './answerTokens.js';
 import { findDrills, parseDrillBody, drillDefects, answerPool, rewriteDrill, replaceDrill } from './drillCheck.js';
 
 /**
@@ -854,35 +855,20 @@ function parseObject(resp, key) {
  *    multiple-choice question whose answer is written in its own script.
  *
  * So: tokenize instead of squashing (Unicode letters, and numbers WITH their
- * sign and decimals intact), and allow containment only on whole-token
- * boundaries so packaging is forgiven while a different number never is.
+ * sign and decimals intact).
+ *
+ * Containment on whole tokens then forgave too much: any extra word was packaging, so "not
+ * oxygen" agreed with "oxygen", and the operators were not tokens at all, so
+ * "2x+3" agreed with "2x-3" and "x<3" with "x>3". Now the packaging a
+ * verifier writes around a copied option ("The answer is", the option's
+ * number) is cut off first, and what is left must say the same thing up to
+ * articles and copulas (answerTokens.js `sameUpToFiller`).
  */
-function tokenizeAnswer(s) {
-    return String(s ?? '')
-        .toLowerCase()
-        .replace(/\$/g, '')
-        // Unicode minus / en-dash / figure-dash all mean "negative" here.
-        .replace(/[−‒–]/g, '-')
-        // Decimal comma is the norm in most of Europe, and the verifier writes its answer free-hand while the key
-        // is an authored option — so "1,5" and "1.5" must not read as different
-        // numbers. Only between digits, so a list ("2, 3, 5") is untouched.
-        .replace(/(\p{N}),(?=\p{N})/gu, '$1.')
-        // A minus only belongs to the number when it PREFIXES one: "x - 3" is a
-        // subtraction, "-3" is a negative quantity.
-        .match(/\p{L}+|(?<![\p{L}\p{N}])-?\p{N}+(?:[.,]\p{N}+)*/gu) || [];
-}
+const PACKAGING = /^\s*(?:(?:the\s+)?(?:correct\s+|right\s+)?answer\s*(?:is\b|:)|\(?\d{1,2}[.)]\s+(?=\S))\s*/i;
+const unpackaged = (s) => String(s ?? '').replace(PACKAGING, '');
 
 export function sameAnswer(a, b) {
-    const x = tokenizeAnswer(a);
-    const y = tokenizeAnswer(b);
-    if (!x.length || !y.length) return false;
-    const [short, long] = x.length <= y.length ? [x, y] : [y, x];
-    // Contiguous token-subsequence containment: "525 hz" is found inside
-    // "the answer is 525 hz", but "5 hz" is not inside "525 hz".
-    for (let i = 0; i + short.length <= long.length; i++) {
-        if (short.every((tok, j) => tok === long[i + j])) return true;
-    }
-    return false;
+    return sameUpToFiller(unpackaged(a), unpackaged(b));
 }
 
 /**
