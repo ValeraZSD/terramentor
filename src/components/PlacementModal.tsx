@@ -430,7 +430,7 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
                                     {unmarked && !verdict && !questionReport && (
                                         <p role="status" className="flex items-start gap-1.5 text-sm text-slate-600 dark:text-slate-300">
                                             <Info size={16} className="mt-0.5 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-                                            <span><span className="font-semibold">{t("Not marked")}</span> · {t("The AI model could not be reached, so this answer was not marked and counts for nothing. Try again, or skip it.")}</span>
+                                            <span><span className="font-semibold">{t("Not marked")}</span> · {t("The AI model could not be reached, so this answer was not marked and does not count either way. Try again, or skip it.")}</span>
                                         </p>
                                     )}
                                     {!verdict && !questionReport && (

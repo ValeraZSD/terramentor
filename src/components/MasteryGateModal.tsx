@@ -473,7 +473,8 @@ export default function MasteryGateModal({
             // judges none): nothing is sent, so nothing is recorded, and the
             // answers stay for Submit to grade again.
             if (unmarked.size > 0 && total < minQ) {
-                setSubmitError(`${t("The AI model could not be reached, so too few answers could be marked to count as a mastery check. Nothing was recorded.")} ${t("Your answers are still here: submit them again to try once more.")}`);
+                const tooFew = t("The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.", { marked: total, total: questions.length - out.size, min: minQ });
+                setSubmitError(`${tooFew} ${t("Your answers are still here: submit them again to try once more.")}`);
                 return;
             }
 
@@ -489,8 +490,9 @@ export default function MasteryGateModal({
             // after a failed send resends its id. A new draw (a retake) or an
             // answer changed since that send is a new one — the server answers a
             // replayed id with the outcome it stored, which would not be this score.
-            // A report since a failed send changes what is sent: a new one too.
-            const answerKey = JSON.stringify([answers, [...out]]);
+            // A report since a failed send changes what is sent: a new one too,
+            // and so does an answer marked now that had no verdict then.
+            const answerKey = JSON.stringify([answers, [...out], [...unmarked]]);
             if (attemptRef.current?.questions !== questions || attemptRef.current.answers !== answerKey) {
                 attemptRef.current = { questions, answers: answerKey, id: newAttemptId() };
             }
@@ -553,6 +555,8 @@ export default function MasteryGateModal({
         const ref = questions[currentQ] ? questionRef(questions[currentQ]) : null;
         return ref ? reports[ref] ?? null : null;
     })();
+    // Answers the checker gave no verdict on, left out of the score.
+    const unmarkedCount = Object.values(answerResults).filter(r => r.unmarked).length;
     // The result as it stands now: a question reported on the results screen
     // is taken out of the check on the server (re-scored, and below the
     // minimum no check at all), so the score here follows it.
@@ -849,9 +853,9 @@ export default function MasteryGateModal({
                                     </>
                                 )}
                                 {/* The score counts fewer than were answered: why, once. */}
-                                {!result.tooFew && Object.values(answerResults).some(r => r.unmarked) && (
+                                {!result.tooFew && unmarkedCount > 0 && (
                                     <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
-                                        {t("Some answers could not be marked because the AI model could not be reached. They are left out of the score.")}
+                                        {t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
                                     </p>
                                 )}
                             </div>

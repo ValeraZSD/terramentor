@@ -36,8 +36,8 @@ const CHECK_STRINGS = [
     'Move up', 'Move down', 'Your order', 'Pieces', 'Gap {{n}}, empty', 'Gap {{n}}: {{piece}}. Press to take it out',
     "Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later.",
     'None of these questions could be checked yet, so they cannot count as a mastery check. They will be checked again in the background. Try again later.',
-    'The AI model could not be reached, so too few answers could be marked to count as a mastery check. Nothing was recorded.',
-    'Some answers could not be marked because the AI model could not be reached. They are left out of the score.',
+    'The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.',
+    '{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.',
     'The AI model could not be reached, so this answer is left out of the score.', 'Not marked',
 ];
 const REVIEW_STRINGS = [

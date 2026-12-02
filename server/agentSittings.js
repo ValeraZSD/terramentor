@@ -178,8 +178,9 @@ const defaultAnswer = (q) => (q.type === 'sequence' ? JSON.stringify(Array.isArr
 /**
  * One answer graded the way every question surface grades it
  * (`gradeAnswer` in src/utils/grading.ts): closed formats here by local match,
- * open ones through the checker, with the bare comparison when the checker
- * cannot be reached. Unanswered is wrong. A view's untouched ordering is the
+ * open ones through the checker. When the checker gives no verdict, a bare
+ * match is still right and anything else is `unmarked` (left out of the
+ * check). Unanswered is wrong. A view's untouched ordering is the
  * order it shows; a form has no such order, so an ordering left blank there
  * is blank, and the agent is told so rather than shown an order nobody gave.
  */
@@ -381,7 +382,10 @@ export async function submitCheck(token, answers) {
                 passed: !!outcome.passed,
                 unproven: !!outcome.unproven,
                 // How many answers the checker gave no verdict on (left out above).
-                ...(unmarked ? { unmarked, unmarkedText: UNMARKED_TEXT(unmarked) } : {}),
+                // `tooFewMarked`: the unmarked answers are why it could not
+                // count; an unproven check with enough marked answers is
+                // unproven for its unconfirmed questions instead.
+                ...(unmarked ? { unmarked, unmarkedText: UNMARKED_TEXT(unmarked), minimum: MIN_GATE_QUESTIONS, tooFewMarked: total < MIN_GATE_QUESTIONS } : {}),
                 ...(outcome.unproven ? { proven: Number(outcome.proven_total) || 0 } : {}),
                 passPct: Math.round((outcome.pass_threshold ?? getGateConfig().checkPass) * 100),
                 items,

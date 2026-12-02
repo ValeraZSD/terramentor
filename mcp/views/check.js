@@ -223,7 +223,7 @@
             const title = (state.topic && state.topic.title) || '';
             state.phase = 'result';
             if (r.unproven) {
-                tellModel(`The mastery check on "${title}" could not count: ${r.unmarked
+                tellModel(`The mastery check on "${title}" could not count: ${r.tooFewMarked
                     ? `too few answers could be marked. ${r.unmarkedText} `
                     : 'too few of its questions are confirmed yet. '}`
                     + 'Terramentor recorded no result; the learner can try again later.', { counted: false });
@@ -276,8 +276,9 @@
         // Too little of what was asked is confirmed to judge (the app says the
         // same): no evidence was written, so it is neither a pass nor a fail.
         if (r.unproven) {
-            return [header(), h('p', { class: 'notice', role: 'status' }, r.unmarked
-                ? t('The AI model could not be reached, so too few answers could be marked to count as a mastery check. Nothing was recorded.')
+            return [header(), h('p', { class: 'notice', role: 'status' }, r.tooFewMarked
+                ? t('The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.',
+                    { marked: r.total, total: r.total + r.unmarked, min: r.minimum })
                 : r.proven > 0
                     ? t("Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later.")
                     : t('None of these questions could be checked yet, so they cannot count as a mastery check. They will be checked again in the background. Try again later.'))];
@@ -296,7 +297,7 @@
                     h('h2', { class: 'outcome-title' }, r.passed ? t('Mastery check passed') : t('Not Yet Mastered')),
                     h('p', {}, t('You scored {{score}}/{{total}} ({{round}}%)', { score: r.score, total: r.total, round: pct })),
                     h('p', { class: 'muted' }, line),
-                    r.unmarked ? h('p', { class: 'muted' }, t('Some answers could not be marked because the AI model could not be reached. They are left out of the score.')) : null)),
+                    r.unmarked ? h('p', { class: 'muted' }, t('{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.', { count: r.unmarked })) : null)),
             h('footer', { class: 'actions' },
                 h('button', { type: 'button', class: 'button', 'aria-expanded': state.showReview ? 'true' : 'false', 'data-focus': 'review', onClick: () => { state.showReview = !state.showReview; render(); } }, t('Review Answers')),
                 canComplete ? h('button', { type: 'button', class: 'button primary', 'data-focus': 'continue', disabled: state.busy, onClick: complete }, t('Continue')) : null),
