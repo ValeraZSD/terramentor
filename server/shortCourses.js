@@ -1,9 +1,10 @@
-// server/shortCourses.js — a small course: one level of 3–8 topics.
+// server/shortCourses.js — a small course: one level of topics, as many as
+// courseSize.js SHORT_TOPICS allows.
 //
 // The New course window has one Create form, and its material is any mix of
 // files and links (a web page, a PDF, a YouTube video). When the run judges
-// the input small (courseShape.js), the course is short: one level of 3–8
-// topics, sized by the material, each topic taught from its own part of it
+// the input small (courseShape.js), the course is short: one level of topics,
+// sized by the material, each topic taught from its own part of it
 // (`node_sources`), no dates, and a standing place in the feed (feed.js
 // `isStanding`). The assistant's short-course cards create one directly.
 //
@@ -18,8 +19,9 @@
 // Writing one is ONE model call (`AI_PROMPTS.short_course`) with the material
 // inside the SOURCES boundary (sourceMaterial.js `shortBlock`), inside the
 // creation run (`writeShortCourseNow`). `projects.made_from` says where a
-// course came from and marks it as short; it stays listed among short
-// courses until it grows a phase.
+// course came from; the Projects page lists such a course among the short
+// courses until it grows a phase. Whether a run is still writing a course is
+// `creation_finished` (creationState.js), never `made_from`.
 
 import db from './database.js';
 import { AI_PROMPTS, aiProvenance, getAISettings } from './ai.js';
@@ -321,8 +323,9 @@ export async function readSource({ url, transcript, title, buffer, filename } = 
 
 const cleanLine = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-/** The topics the assistant showed the learner, kept as shown: 3–8 distinct
- *  titles. Fewer are no proposal, and the model plans the course itself. */
+/** The topics the assistant showed the learner, kept as shown: as many
+ *  distinct titles as a short course holds (SHORT). Fewer are no proposal, and
+ *  the model plans the course itself. */
 function proposedTopics(raw) {
     if (!Array.isArray(raw)) return [];
     const out = [];
@@ -681,7 +684,7 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
     return task.id;
 }
 
-/** The topics from the model's answer: titles clean of § marks, cut to eight,
+/** The topics from the model's answer: titles clean of § marks, cut to SHORT.maxTopics,
  *  each citing parts of the source (in order, when the model cited none).
  *  `shown`: the § ids the model was shown, when the source was cut short. */
 function topicsFrom(parsed, { src, proposed, shown }) {
@@ -749,6 +752,10 @@ function writeCourse({ projectId, items, parsed, keepName, startName, src, docum
         }
         const stamp = addProvenanceFields(prev?.generated_by, fields);
         if (stamp) db.prepare('UPDATE projects SET generated_by = ? WHERE id = ?').run(stamp, projectId);
+        // Written whole, so finished (server/creationState.js): no run in
+        // phases is waiting to fill these topics in. Every door comes here,
+        // a Retry included.
+        db.prepare('UPDATE projects SET creation_finished = 1 WHERE id = ?').run(projectId);
     })();
     scheduleNodeSync();
     scheduleSearchWords();

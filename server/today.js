@@ -9,6 +9,7 @@ import { IN_DAY, dayBounds, studyToday } from './studyDay.js';
 import { RECALL_TOPIC, SLIPPED_TOPIC, recallCutoffs, slipParams } from './fading.js';
 import { refreshTopicDates } from './topicDates.js';
 import { k } from './clientError.js';
+import { writtenInPhasesSql } from './creationState.js';
 
 /**
  * Cross-project "Today" aggregation.
@@ -63,13 +64,14 @@ export const WORK_LEAF = `${LEAF_NODE} AND ${TOPIC_NODE}`;
 // course's phases and sections are leaves. Served as topics, "Next up" named
 // "Phase 2" and the lesson writer wrote lessons about a phase title. A topic of
 // such a course sits under a section under a phase, so a node with no
-// grandparent is a container here. A course from the short-course door
-// (`made_from` set) is one level and never in phases. Mirrors `buildingPhases`
-// in server/routes/studyDashboard.js. Expects the nodes table aliased as `n`.
+// grandparent is a container here. Which courses: those whose run in phases
+// has not finished (server/creationState.js). A course written in one call is
+// one level and never in phases, whatever it was made from. Mirrors
+// `buildingPhases` in server/routes/studyDashboard.js. Expects the nodes table
+// aliased as `n`.
 export const WAITING_CONTAINER = `(
     (n.parent_id IS NULL OR (SELECT wp.parent_id FROM live_nodes wp WHERE wp.id = n.parent_id) IS NULL)
-    AND EXISTS (SELECT 1 FROM live_projects wpr WHERE wpr.id = n.project_id AND wpr.made_from IS NULL
-        AND (wpr.ai_generating = 1 OR wpr.creation_finished = 0))
+    AND EXISTS (SELECT 1 FROM live_projects wpr WHERE wpr.id = n.project_id AND ${writtenInPhasesSql('wpr')})
 )`;
 
 // The same rule over an in-memory tree, for the callers that have already built
