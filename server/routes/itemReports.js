@@ -156,6 +156,12 @@ app.post('/api/item-reports/:id/rewrite', (req, res) => {
                 if (old) db.prepare('DELETE FROM feed_items WHERE id = ? AND node_id = ? AND kind = ? AND seq = ?').run(old.id, old.node_id, old.kind, old.seq);
                 setRewrite(id, { state: 'requested', at: new Date().toISOString() });
                 logActivity({ area: 'feed', event: 'item.rewrite', detail: report.kind, projectId: info.projectId, nodeId: info.id });
+                // The question paired with a lesson part was written from its
+                // old text. One not answered yet goes with it, and the feed's
+                // generator writes it again from the new part.
+                if (old && report.kind === 'lesson') {
+                    db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind = 'question' AND seq = ? AND status = 'ready'").run(old.node_id, old.seq + 1);
+                }
             }
             requestNode(info.id);
             return res.json({ report: getReport(id) });
