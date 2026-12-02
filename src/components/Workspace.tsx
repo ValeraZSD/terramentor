@@ -103,7 +103,11 @@ export default function Workspace() {
     // A course with no phases is one list of topics, which the Outline draws
     // whole: a Navigation column beside it would list the same titles again.
     // Such a course starts without dates, so Set Schedule is not urged on it.
-    const topicsOnly = useStore(s => outlineShape(s.tree, project) === 'topics');
+    const shape = useStore(s => outlineShape(s.tree, project));
+    const topicsOnly = shape === 'topics';
+    // An Outline that draws topic rows gives one of them the screen's filled
+    // Study button, so Set Schedule beside it is not filled too.
+    const studyIsPrimary = shape !== 'phases' && workspaceView === 'tree';
     const nothingToNavigate = (cardsOnly && oneRowTree) || (topicsOnly && workspaceView === 'tree');
 
     // The columns are drawn in the room the row HAS, which is the window less a
@@ -372,7 +376,7 @@ export default function Workspace() {
                         // end to schedule towards, so the accent-filled "you
                         // have not done this yet" treatment is a nudge in the
                         // wrong direction.
-                        variant={hasSchedule || cardsOnly || topicsOnly ? 'quiet' : 'primary'}
+                        variant={hasSchedule || cardsOnly || topicsOnly || studyIsPrimary ? 'quiet' : 'primary'}
                         icon={<CalendarClock className="w-4 h-4" aria-hidden="true" />}
                         className="relative shrink-0"
                         title={dotVerdict ? tr(VERDICT_LABEL[dotVerdict.band]) : undefined}
