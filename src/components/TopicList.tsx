@@ -22,6 +22,12 @@ import { Button, IconButton } from './ui/Button';
 import { TextInput } from './ui/Field';
 import { MenuItem } from './ui/Popover';
 import { FOCUS_RING } from './ui/vocabulary';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
+
+/** Below this width (in rem) a worded Study leaves the title too little room
+ *  (a phone): the button is drawn as its book, its name unchanged. */
+const NARROW_LIST_REM = 30;
+export const isNarrowList = (px: number, rootPx: number) => px > 0 && px < NARROW_LIST_REM * rootPx;
 
 /**
  * The topics at the top of a course, drawn as what they are: one list, each
@@ -34,13 +40,8 @@ import { FOCUS_RING } from './ui/vocabulary';
  * down the list: the status marks, the titles, and Study buttons of one width
  * whether they say Study or Continue.
  */
-/** Below this width (in rem) a worded Study leaves the title too little room
- *  (a phone): the button is drawn as its book, its name unchanged. */
-const NARROW_LIST_REM = 30;
-export const isNarrowList = (px: number, rootPx: number) => px > 0 && px < NARROW_LIST_REM * rootPx;
-
 export const TOPIC_GRID = 'grid grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] gap-x-3';
-const ROW = 'relative col-span-5 grid grid-cols-subgrid items-center ps-2 pe-2 py-2 min-h-[3.25rem] first:rounded-t-xl last:rounded-b-xl';
+const ROW = 'relative col-span-5 grid grid-cols-subgrid items-center ps-2 pe-4 py-2 min-h-[3.25rem] first:rounded-t-xl last:rounded-b-xl';
 const LIST = `${TOPIC_GRID} rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm divide-y divide-slate-100 dark:divide-slate-700`;
 
 /** Where a dragged top row would land: before or after the row `id`. */
@@ -88,8 +89,10 @@ function AddTopicRow() {
         // A failed write keeps what was typed; the toast says why.
         if (!created) return;
         setTitle('');
-        // The field moved down by the new row: keep it in sight for the next.
-        inputRef.current?.scrollIntoView?.({ block: 'nearest' });
+        // The field moved down by the new row: keep it in sight for the next,
+        // scrolling the Outline only, never the page around it.
+        const input = inputRef.current;
+        scrollIntoViewWithin(input, { boundary: input?.closest<HTMLElement>('[data-outline-scroll]') ?? null, padding: 8 });
     };
     return (
         <li className={ROW}>
@@ -103,6 +106,9 @@ function AddTopicRow() {
                     value={title}
                     onChange={e => setTitle(e.target.value)}
                     onKeyDown={e => {
+                        // Enter that ends an input method's composition (Japanese,
+                        // Chinese) confirms the text, it does not add the topic.
+                        if (e.nativeEvent.isComposing) return;
                         if (e.key === 'Enter') { e.preventDefault(); void add(); }
                         else if (e.key === 'Escape' && title) { e.preventDefault(); setTitle(''); }
                     }}
@@ -170,9 +176,14 @@ function TopicRow({ node, isNext, narrow, dropSide }: { node: TreeNode; isNext: 
         renameRef.current?.focus();
         renameRef.current?.select();
     }, [renaming]);
-    const startRename = () => { setDraft(node.title); setRenaming(true); };
+    // Enter, Escape and the blur that removing the field can fire all end one
+    // rename: the first of them decides (save or not), the rest do nothing.
+    const renameOpen = useRef(false);
+    const startRename = () => { setDraft(node.title); renameOpen.current = true; setRenaming(true); };
+    const cancelRename = () => { renameOpen.current = false; setRenaming(false); };
     const commitRename = async () => {
-        if (!renaming) return;
+        if (!renameOpen.current) return;
+        renameOpen.current = false;
         setRenaming(false);
         const next = draft.trim();
         if (next && next !== node.title) await updateNode(node.id, { title: next });
@@ -235,8 +246,9 @@ function TopicRow({ node, isNext, narrow, dropSide }: { node: TreeNode; isNext: 
                         onClick={e => e.stopPropagation()}
                         onBlur={() => void commitRename()}
                         onKeyDown={e => {
+                            if (e.nativeEvent.isComposing) return;
                             if (e.key === 'Enter') { e.preventDefault(); void commitRename(); }
-                            else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setRenaming(false); }
+                            else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelRename(); }
                         }}
                         aria-label={isNote ? t("Title") : t("Topic title")}
                     />
@@ -305,7 +317,7 @@ export function TopicRowCopy({ node, isNext, columns, width }: { node: TreeNode;
             data-topic-copy=""
             inert
             style={{ width, gridTemplateColumns: columns }}
-            className="grid gap-x-3 items-center ps-2 pe-2 py-2 min-h-[3.25rem] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-2xl drag-ring cursor-grabbing"
+            className="grid gap-x-3 items-center ps-2 pe-4 py-2 min-h-[3.25rem] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-2xl drag-ring cursor-grabbing"
         >
             <span className="self-stretch flex items-center text-slate-500 dark:text-slate-400"><GripVertical className="w-4 h-4" aria-hidden="true" /></span>
             <span className="flex"><StatusMark node={node} /></span>

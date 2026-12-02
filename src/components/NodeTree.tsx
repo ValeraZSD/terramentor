@@ -26,14 +26,16 @@ import TopicList, { TopicRowCopy, type TopicDrop } from './TopicList';
  * The dragged row copy's columns. A row is a subgrid of its list, so the
  * list's first and last tracks hold the row's own inline padding too; the
  * copy pads itself, so those tracks lose it again, or every cell after the
- * grip would sit a padding further along than in the row.
+ * grip would sit a padding further along than in the row. The copy also
+ * draws a 1px border the row does not have (`COPY_BORDER_PX`).
  */
+const COPY_BORDER_PX = 1;
 function copyColumns(template: string, row: CSSStyleDeclaration): string {
     const tracks = template.trim().split(/\s+/);
     if (tracks.length < 2 || !tracks.every(t => /^[\d.]+px$/.test(t))) return template;
     const px = tracks.map(parseFloat);
-    px[0] -= parseFloat(row.paddingInlineStart) || 0;
-    px[px.length - 1] -= parseFloat(row.paddingInlineEnd) || 0;
+    px[0] -= (parseFloat(row.paddingInlineStart) || 0) + COPY_BORDER_PX;
+    px[px.length - 1] -= (parseFloat(row.paddingInlineEnd) || 0) + COPY_BORDER_PX;
     return px.map(v => `${Math.max(0, v)}px`).join(' ');
 }
 
@@ -367,7 +369,7 @@ export default function NodeTree() {
             </div>
             </div>
 
-            <div ref={scrollRef} className={`flex-1 overflow-auto p-6 ${listed ? '[scrollbar-gutter:stable_both-edges]' : ''}`}>
+            <div ref={scrollRef} data-outline-scroll="" className={`flex-1 overflow-auto p-6 ${listed ? '[scrollbar-gutter:stable_both-edges]' : ''}`}>
                 <DndContext
                     sensors={sensors}
                     accessibility={dragA11y}
@@ -388,15 +390,18 @@ export default function NodeTree() {
                                position order. The last list ends with the row
                                that adds a topic; when cards end the column, a
                                list of that row alone follows them. Keyed
-                               `tail` either way, so the field keeps focus when
-                               the topic it adds starts a run of its own. */
+                               `tail` either way, in the same array, so the
+                               field keeps focus when the topic it adds starts
+                               a run of its own. The other runs are keyed by
+                               place, so a move that changes a run's first row
+                               does not remount the run. */
                             <div data-outline-column="" className="max-w-2xl mx-auto space-y-4">
-                                {runs.map((run, i) => {
-                                    const last = i === runs.length - 1;
+                                {(runs[runs.length - 1]?.kind === 'rows' ? runs : [...runs, { kind: 'rows' as const, nodes: [] }]).map((run, i, all) => {
+                                    const last = i === all.length - 1;
                                     if (run.kind === 'rows') {
                                         return (
                                             <TopicList
-                                                key={last ? 'tail' : `rows-${run.nodes[0].id}`}
+                                                key={last ? 'tail' : `rows-${i}`}
                                                 nodes={run.nodes}
                                                 nextId={nextId}
                                                 addRow={last}
@@ -405,12 +410,11 @@ export default function NodeTree() {
                                         );
                                     }
                                     return (
-                                        <div key={`cards-${run.nodes[0].id}`} className="grid gap-4 grid-cols-1 items-start" data-card-grid="">
+                                        <div key={`cards-${i}`} className="grid gap-4 grid-cols-1 items-start" data-card-grid="">
                                             {run.nodes.map(node => card(node))}
                                         </div>
                                     );
                                 })}
-                                {runs[runs.length - 1]?.kind !== 'rows' && <TopicList key="tail" nodes={[]} nextId={nextId} addRow drop={null} />}
                             </div>
                         ) : (
                             /* items-start: a grid row stretches every card to its

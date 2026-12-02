@@ -387,9 +387,40 @@ try {
     board.unmount();
 }
 
+// The course ends on a card, so the adding row stands alone after it; the first topic added
+// there starts a run of rows, and the field the learner is typing in must be the same field.
+board = await mountBoard(mixed, {
+    createNode: async (data) => {
+        const id = addNode(mixed, null, data.title, 5);
+        const rows = courseRows(mixed);
+        globalThis.__setState({ tree: treeTs.buildTree(rows), nodes: rows });
+        return { id, ...data };
+    },
+});
+try {
+    const { host, act, window: w } = board;
+    const input = host.querySelector('input[data-add-topic]');
+    const setValue = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set;
+    act(() => { input.focus(); setValue.call(input, 'Rotation'); input.dispatchEvent(new w.Event('input', { bubbles: true })); });
+    await act(async () => {
+        input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await new Promise((r) => setTimeout(r, 0));
+    });
+    eq('…a topic added after the last card joins a run of rows before the adding row', columnSequence(host).at(-1), ['rows', ['Rotation', '+add']]);
+    eq('…and the field typed in stays in the page, empty and focused, for the next',
+        [input.isConnected, input.value, document.activeElement === input], [true, '', true]);
+} finally {
+    board.unmount();
+    db.prepare('DELETE FROM nodes WHERE project_id = ? AND parent_id IS NULL AND title = ?').run(mixed, 'Rotation');
+}
+
 // ---- a narrow list draws Study as its book ---------------------------------------------
 
 // jsdom lays nothing out: the list reports the width a phone or a desk would give it.
+// Its default sheet pads a list 40 px at the start, which the app's base styles take off.
+const preflight = document.createElement('style');
+preflight.textContent = 'ul, ol { margin: 0; padding: 0; }';
+document.head.append(preflight);
 Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', {
     configurable: true,
     get() { return this.matches?.('[data-topic-list]') ? (globalThis.__listPx ?? 0) : 0; },
@@ -404,6 +435,9 @@ for (const [what, px, rootPx, words] of [
     ['a desk-wide list (672 px)', 672, 16, true],
     ['560 px at the default text size', 560, 16, true],
     ['560 px with larger text (20 px root)', 560, 20, false],
+    // 30rem is the line: one pixel under it is a phone's list, on it a desk's.
+    ['479 px', 479, 16, false],
+    ['480 px (30 rem)', 480, 16, true],
 ]) {
     globalThis.__listPx = px;
     document.documentElement.style.fontSize = rootPx === 16 ? '' : `${rootPx}px`;
