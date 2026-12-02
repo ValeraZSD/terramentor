@@ -5410,7 +5410,9 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     const trivial = normalizedUser.length < 4 || QUICK_ACCEPT_STOPWORDS.has(normalizedUser);
     // A key that lists things ("red, blue", "Na + Cl") is answered by all of
     // them: one item of it is half an answer, which only the checker can call.
-    const listKey = /[,;&+/،、，；]|\s(?:and|en|und|et|y|e|i|ve|och|oraz|и|і|й|та|و)\s|\sو\S/u.test(normalizedCorrect);
+    // A slash names alternatives ("gold/Au", "colour/color"), so one of them
+    // is the whole answer and the quick path may take it.
+    const listKey = /[,;&+،、，；]|\s(?:and|en|und|et|y|e|i|ve|och|oraz|и|і|й|та|و)\s|\sو\S/u.test(normalizedCorrect);
     if (
         !exact &&
         normalizedCorrect.length < 10 &&

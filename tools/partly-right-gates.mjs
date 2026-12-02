@@ -172,9 +172,11 @@ for (const g of GOLDEN) {
 replies.push(reply({ correct: false, partial: true, explanation: 'Half.' }));
 let t = await asked(() => checkAnswerWithAI('Write add(a, b).', 'def add(a, b): return a + b', 'def add(a, b): return a', { format: 'code', language: 'python' }));
 check('a code task never comes back partial: a reply that says so is wrong', t.asked && t.r?.correct === false && !t.r?.partial, JSON.stringify(t.r));
-replies.push(reply({ correct: false, partial: true, form_error: false, hint: '', explanation: 'Half.' }));
+const FORM_HINT = 'Look again at the ending of the verb after "hij".';
+replies.push(reply({ correct: false, partial: true, form_error: true, hint: FORM_HINT, explanation: 'Half.' }));
 t = await asked(() => checkAnswerWithAI('Vervoeg "lopen" bij "hij".', 'loopt', 'lopen', { testsForm: true, lang: getLanguage('nl') }));
-check('a form task never comes back partial either', t.asked && t.r?.correct === false && !t.r?.partial, JSON.stringify(t.r));
+check('a form task never comes back partial either, and its form miss and hint stay',
+    t.asked && t.r?.correct === false && !t.r?.partial && t.r?.formMiss === true && t.r?.hint === FORM_HINT, JSON.stringify(t.r));
 replies.push(reply({ correct: 'unsure', partial: true, explanation: 'Two readings.' }));
 t = await asked(() => checkAnswerWithAI(GOLDEN[0].q, GOLDEN[0].key, 'gas'));
 check('"unsure" stays "Not marked", ungraded', t.r?.unsure === true && t.r?.graded === false && !t.r?.partial, JSON.stringify(t.r));
@@ -188,12 +190,15 @@ t = await asked(() => checkAnswerWithAI('Назовите двух животн�
 check('...a key joined by a word for "and" too (Russian)', t.asked && t.r?.correct === false, JSON.stringify(t.r));
 t = await asked(() => checkAnswerWithAI('Which part of a neuron carries the signal away?', 'the axon', 'axon'));
 check('a one-item key is still accepted on its word without the checker', !t.asked && t.r?.correct === true);
+// A slash names alternatives, not a list: one of them is the whole answer.
+t = await asked(() => checkAnswerWithAI('Name the metal with the symbol Au.', 'gold/au', 'gold'));
+check('a key of alternatives ("gold/au") is accepted on one of them without the checker', !t.asked && t.r?.correct === true, JSON.stringify(t.r));
 // More list words the quick path knows, each named here: the language, a
 // listed key, and one item of it typed. Each pair is inside the quick path's
 // reach (key under ten characters, the item at least four and found whole in
 // the key), so each was accepted outright before the list check.
 for (const [label, key, item] of [['Ukrainian та', 'один та 2', 'один'], ['Ukrainian і', 'лось і як', 'лось'], ['Turkish ve', 'dört ve 2', 'dört'],
-    ['Chinese 、', '氧气、水和氢气', '水和氢气'], ['Arabic ،', 'الماء،ملح', 'الماء'], ['slash form', 'gold/red', 'gold'], ['Arabic و joined to the next word', 'حليب وماء', 'حليب']]) {
+    ['Chinese 、', '氧气、水和氢气', '水和氢气'], ['Arabic ،', 'الماء،ملح', 'الماء'], ['Arabic و joined to the next word', 'حليب وماء', 'حليب']]) {
     replies.push(reply({ correct: false, partial: true, explanation: 'x' }));
     const r = await asked(() => checkAnswerWithAI('Name both.', key, item));
     check(`...a listed key in ${label} goes to the checker too`, r.asked && r.r?.correct === false, JSON.stringify(r.r));
@@ -220,7 +225,9 @@ const kept = normalizeSittingReview([
     { question: q, answer: 'C', correct: false, partial: 'yes' },
 ]) || [];
 check('a kept sitting stores partial beside a wrong answer', kept[0]?.partial === true && kept[0]?.correct === false, JSON.stringify(kept[0]));
-check('...never beside a right one, and only as the boolean', kept[1]?.correct === true && !('partial' in (kept[1] || {})) && !('partial' in (kept[2] || {})), JSON.stringify(kept.slice(1)));
+check('...never beside a right one', kept[1]?.correct === true && kept[1]?.answer === 'A and B' && !('partial' in kept[1]), JSON.stringify(kept[1]));
+check('...and only as the boolean: a row with any other flag is kept, without the flag',
+    kept.length === 3 && kept[2]?.answer === 'C' && kept[2]?.correct === false && !('partial' in kept[2]), JSON.stringify(kept[2]));
 
 // ---------------------------------------------------------------------------
 section('5. scoring stays binary');
@@ -229,7 +236,9 @@ section('5. scoring stays binary');
 const SCORERS = ['server/feed.js', 'server/mastery.js', 'server/mockExams.js', 'server/placement.js', 'server/agentSittings.js', 'server/routes/mastery.js'];
 const absent = SCORERS.filter(f => !read(f));
 check('every scorer this check reads exists (a moved file must be named here again)', absent.length === 0, absent.join(', '));
-const readers = SCORERS.filter(f => /\.partial\b|partial\s*[:?]/.test(read(f).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')));
+// Any way to read it: `.partial`, `x['partial']`, `x?.["partial"]`,
+// `{ partial }` or `partial:` in a pattern, and `partial ?` in a test.
+const readers = SCORERS.filter(f => /\.partial\b|\[\s*['"`]partial['"`]\s*\]|\{[^}]*\bpartial\b[^}]*\}\s*=|partial\s*[:?]/.test(read(f).replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')));
 check('no file that scores reads the flag', readers.length === 0, readers.join(', '));
 const feedSrc = read('server/feed.js');
 check('the feed still writes 1 or 0 from `correct` alone', /const correct = !!\(result && result\.correct\);/.test(feedSrc) && /updateMasteryFromAttempt\(row\?\.node_id \?\? nodeId, correct \? 1 : 0, 1, 'quiz', metadata\)/.test(feedSrc));
