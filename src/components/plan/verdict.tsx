@@ -190,11 +190,35 @@ export interface StripFacts {
     rangeLabel: string | null;
     /** The strip in one sentence, for a screen reader. */
     sentence: string;
+    /**
+     * Where the strip begins, in days from today: the course's start when it
+     * lies in the past (then negative), else 0 and the strip begins today.
+     */
+    startDay: number;
+    /** "Started Nov 1", or null when the strip begins today. */
+    startLabel: string | null;
+    /**
+     * How far the work done reaches, in days from today: the share done laid
+     * on the span from the start to the date, so a fill that stops short of
+     * Today is behind an even pace and one past it is ahead. Null without a
+     * start in the past or without a count.
+     */
+    doneDay: number | null;
 }
 
-export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string): StripFacts | null {
+/** The course's start (when the strip begins with it) and its work so far. */
+export interface StripHistory { start?: string | null; work?: { done: number; total: number } | null }
+
+export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string, history: StripHistory = {}): StripFacts | null {
     if (!STRIP_BANDS.has(v.band) || !v.deadline) return null;
     const dateDay = Math.max(0, dayNum(v.deadline) - dayNum(today));
+    // A start today or later adds nothing behind today: the strip begins today.
+    const started = history.start && dayNum(history.start) < dayNum(today) ? history.start : null;
+    const startDay = started ? dayNum(started) - dayNum(today) : 0;
+    const startLabel = started ? t("Started {{date}}", { date: shortDay(started, today) }) : null;
+    const work = history.work;
+    const share = work && work.total > 0 ? Math.min(1, Math.max(0, work.done / work.total)) : null;
+    const doneDay = started && share != null ? startDay + share * (dateDay - startDay) : null;
     const r = v.ranges.recent;
     const range = r ? { from: r.from, to: r.to, fromDay: dayNum(r.from) - dayNum(today), toDay: dayNum(r.to) - dayNum(today) } : null;
     const place: DatePlace | null = !range ? null
@@ -217,7 +241,27 @@ export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string
     } else {
         sentence = t("{{n}} days from today to your date.", { count: dateDay, n: num(dateDay) });
     }
-    return { dateDay, range, place, endDay, rangeLabel, sentence: oneStop(sentence) };
+    if (startLabel) sentence = `${oneStop(`${startLabel}.`)} ${sentence}`;
+    return { dateDay, range, place, endDay, rangeLabel, sentence: oneStop(sentence), startDay, startLabel, doneDay };
+}
+
+/**
+ * The line under the strip that says what the fill is: the work done of the
+ * whole, and the time studied on the course when there is any. Null when
+ * neither is known.
+ */
+export function workLine(v: PaceVerdict, work: { done: number; total: number } | null | undefined, studied: string | null, t: TFunction, num: Num): string | null {
+    if (!STRIP_BANDS.has(v.band)) return null;
+    // "Cards met: 116 of 1,501", the noun before the numbers: no plural form
+    // to choose in any language.
+    const count = work && work.total > 0
+        ? v.unit === 'cards'
+            ? t("Cards met: {{n}} of {{m}}", { n: num(work.done), m: num(work.total) })
+            : t("Topics done: {{n}} of {{m}}", { n: num(work.done), m: num(work.total) })
+        : null;
+    const time = studied ? t("Time studied: {{time}}", { time: studied }) : null;
+    if (count && time) return `${count} · ${time}`;
+    return count ?? time;
 }
 
 /**
@@ -248,7 +292,7 @@ export function weekLine(v: PaceVerdict, week: WeekSoFar | null | undefined, t: 
     };
 }
 
-export type StripLabel = 'today' | 'date' | 'range';
+export type StripLabel = 'start' | 'today' | 'date' | 'range';
 export type StripLane = 'above' | 'below' | 'under';
 export interface LabelAsk {
     id: StripLabel;
@@ -260,6 +304,8 @@ export interface LabelAsk {
     start: boolean;
     /** The lanes it may take, best first. */
     lanes: StripLane[];
+    /** Left out when no lane is free, rather than drawn over another label. */
+    optional?: boolean;
 }
 
 /** Where a label goes, and its width: its own, or the strip's when it is wider. */
@@ -268,7 +314,8 @@ export interface PlacedLabel { left: number; lane: StripLane; width: number }
 /**
  * Places the strip's labels: each, in the order given, takes the first of its
  * lanes where it stays `gap` clear of every label already there, kept inside
- * the strip. Three labels that each accept all three lanes never overlap.
+ * the strip. Three labels that each accept all three lanes never overlap; a
+ * fourth is `optional` and left out when it would.
  */
 export function placeLabels(asks: LabelAsk[], width: number, gap: number): Partial<Record<StripLabel, PlacedLabel>> {
     const out: Partial<Record<StripLabel, PlacedLabel>> = {};
@@ -279,7 +326,9 @@ export function placeLabels(asks: LabelAsk[], width: number, gap: number): Parti
         const want = ask.start ? ask.x : ask.x - w / 2;
         const left = Math.max(0, Math.min(want, width - w));
         const free = (lane: StripLane) => taken.every(s => s.lane !== lane || left + w + gap <= s.a || s.b + gap <= left);
-        const lane = ask.lanes.find(free) ?? ask.lanes[ask.lanes.length - 1];
+        const found = ask.lanes.find(free);
+        if (!found && ask.optional) continue;
+        const lane = found ?? ask.lanes[ask.lanes.length - 1];
         taken.push({ lane, a: left, b: left + w });
         out[ask.id] = { left, lane, width: w };
     }

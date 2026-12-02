@@ -98,6 +98,9 @@ function statements() {
         firstReview: db.prepare(`SELECT ${AS_ISO('MIN(julianday(reviewed_at))')} AS at FROM review_log`),
         project: db.prepare('SELECT id, deadline, deadline_fixed, status FROM live_projects projects WHERE id = ?'),
         openTopics: db.prepare(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id = ? AND ${OPEN_WORK_LEAF}`),
+        // Every unit of the course, open or not: the plan strip's "N of M".
+        allTopics: db.prepare(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id = ? AND ${WORK_LEAF}`),
+        allCards: db.prepare('SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ?'),
         unmetCards: db.prepare(`
             SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
             WHERE n.project_id = ? AND NOT (COALESCE(f.review_count, 0) > 0 AND f.last_reviewed IS NOT NULL)
@@ -237,4 +240,21 @@ export function weekSoFar(projectId, verdict, { today = null, now = Date.now(), 
     const row = verdict.unit === 'cards' ? s.cardsMetIn.get(projectId, from, to) : s.topicsClosedIn.get(projectId, from, to);
     const target = weeklyTarget({ open: verdict.open, doneThisWeek: row.c, deadline: verdict.deadline, weekStart: since });
     return { since, count: row.c, target };
+}
+
+/**
+ * The course's work so far in the verdict's unit: what is done and how much
+ * there is, the plan strip's fill and its "116 of 1,501 cards met". Done is
+ * the whole minus the verdict's own open count, so the two never disagree.
+ * Null where the strip is not drawn.
+ *
+ * @param {{ band: string, unit: string, open: number }} verdict
+ * @returns {{ done: number, total: number } | null}
+ */
+export function workSoFar(projectId, verdict) {
+    if (!verdict || !STRIP_BANDS.includes(verdict.band)) return null;
+    const s = statements();
+    const total = (verdict.unit === 'cards' ? s.allCards : s.allTopics).get(projectId).c;
+    if (!(total > 0)) return null;
+    return { done: Math.max(0, total - verdict.open), total };
 }

@@ -1,38 +1,51 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2 } from 'lucide-react';
-import type { PaceVerdict, WeekSoFar } from '../../types';
+import type { PaceVerdict, WeekSoFar, WorkSoFar } from '../../types';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
-import { TONE_TEXT, placeLabels, stripFacts, weekLine, type StripFacts, type StripLabel, type StripLane } from './verdict';
+import { PROGRESS_FILL, PROGRESS_TRACK } from '../ui/ProgressBar';
+import { TONE_TEXT, placeLabels, stripFacts, weekLine, workLine, type StripFacts, type StripLabel, type StripLane } from './verdict';
 
 /** Where each lane's labels sit, from the strip's top. */
 const LANE_TOP: Record<StripLane, string> = { above: '0', below: '3.4rem', under: '4.75rem' };
 
 /**
- * The plan's look forward: one strip from today to a little past the later of
- * the learner's date and the likely finish, with the "likely done" range the
- * recent pace gives and a flag on the date; under it, this week's work against
- * what the date needs a week.
+ * The plan at one glance, on one time scale: the strip runs from the course's
+ * start (or today, when it starts later) to a little past the later of the
+ * learner's date and the likely finish. The fill is the work done, laid on the
+ * span from the start to the date, so where it stops against Today shows the
+ * pace so far; the "likely done" range the recent pace gives and a flag on the
+ * date sit on the same scale. Under it, the count the fill stands for with the
+ * time studied, then this week's work against what the date needs a week.
  */
-export default function PlanStrip({ verdict, week, today }: {
+export default function PlanStrip({ verdict, week, work, start, studied, today }: {
     verdict: PaceVerdict;
     week: WeekSoFar | null | undefined;
+    work?: WorkSoFar | null;
+    /** The course's saved start date. */
+    start?: string | null;
+    /** The time studied on the course, formatted, or null when none. */
+    studied?: string | null;
     today: string;
 }) {
     const { t } = useTranslation();
     const num = useNumberFormat();
-    const facts = stripFacts(verdict, t, num, today);
+    const facts = stripFacts(verdict, t, num, today, { start, work });
     const line = weekLine(verdict, week, t, num);
+    const so = workLine(verdict, work, studied ?? null, t, num);
     if (!facts && !line) return null;
     return (
         <figure className="m-0">
             {/* Its own component, mounted with the strip: it measures its box
                 on mount, and a panel that opens on a passed date gets one later. */}
             {facts && <Strip facts={facts} band={verdict.band} />}
+            {facts && so && (
+                <p data-strip="work" className="mt-2 text-sm text-slate-700 dark:text-slate-200">{so}</p>
+            )}
             {line && (
-                <p data-strip="week" className={`${facts ? 'mt-2' : ''} flex items-center gap-1.5 text-sm text-slate-700 dark:text-slate-200`}>
+                <p data-strip="week" className={`${facts ? 'mt-1' : ''} flex items-center gap-1.5 text-sm text-slate-700 dark:text-slate-200`}>
                     {line.met && <CheckCircle2 className={`h-4 w-4 shrink-0 ${TONE_TEXT.on_pace}`} aria-hidden="true" />}
                     <span>{line.text}</span>
                 </p>
@@ -53,27 +66,39 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
     const width = useElementWidth(box);
     const rem = useRootFontSize();
 
-    const refs = { today: useRef<HTMLSpanElement>(null), date: useRef<HTMLSpanElement>(null), range: useRef<HTMLSpanElement>(null) };
-    const [widths, setWidths] = useState<Record<StripLabel, number>>({ today: 0, date: 0, range: 0 });
-    const texts = `${t("Today")}|${t("Your date")}|${facts.rangeLabel ?? ''}`;
+    const refs = { start: useRef<HTMLSpanElement>(null), today: useRef<HTMLSpanElement>(null), date: useRef<HTMLSpanElement>(null), range: useRef<HTMLSpanElement>(null) };
+    const [widths, setWidths] = useState<Record<StripLabel, number>>({ start: 0, today: 0, date: 0, range: 0 });
+    const texts = `${facts.startLabel ?? ''}|${t("Today")}|${t("Your date")}|${facts.rangeLabel ?? ''}`;
     // Each label's own width, read from its text (an inner span that is never
     // cut), rounded up: the box a label is cut to would read back as its width
     // and never grow again once the strip or the text does.
     useLayoutEffect(() => {
         const w = (id: StripLabel) => Math.ceil(refs[id].current?.getBoundingClientRect().width ?? 0);
-        const next = { today: w('today'), date: w('date'), range: w('range') };
-        setWidths(cur => (cur.today === next.today && cur.date === next.date && cur.range === next.range ? cur : next));
+        const next = { start: w('start'), today: w('today'), date: w('date'), range: w('range') };
+        setWidths(cur => (cur.start === next.start && cur.today === next.today && cur.date === next.date && cur.range === next.range ? cur : next));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [texts, rem, width]);
 
+    // One scale for every mark: days from the start (or today) to a little
+    // past the strip's end, so the gaps between them are the real gaps in time.
     const pad = Math.round(0.5 * rem);
-    const span = facts.endDay * 1.06;
-    const xOf = (day: number) => pad + (Math.max(0, day) / span) * Math.max(0, width - 2 * pad);
+    const from = facts.startDay;
+    const span = (facts.endDay - from) * 1.06;
+    const xOf = (day: number) => pad + (Math.max(0, day - from) / span) * Math.max(0, width - 2 * pad);
     const range = facts.range;
+    const started = facts.startLabel !== null;
+    const done = facts.doneDay;
+    // Work begun shows at least a sliver, as on the app's other bars.
+    const fillEnd = done == null ? null : Math.max(done > from ? xOf(from) + 0.4 * rem : xOf(from), xOf(done));
     const placed = width > 0 && widths.today > 0 ? placeLabels([
-        { id: 'today', x: 0, w: widths.today, start: true, lanes: ['below', 'above', 'under'] },
+        // Today starts the strip when the course starts today or later, and
+        // sits centred on its dot when the strip begins before it.
+        { id: 'today', x: started ? xOf(0) : 0, w: widths.today, start: !started, lanes: ['below', 'above', 'under'] },
         { id: 'date', x: xOf(facts.dateDay), w: widths.date, start: false, lanes: ['below', 'above', 'under'] },
         ...(range ? [{ id: 'range' as const, x: (xOf(range.fromDay) + xOf(range.toDay)) / 2, w: widths.range, start: false, lanes: ['above', 'below', 'under'] as StripLane[] }] : []),
+        // The start last: the strip's left end already says where it begins,
+        // so its date is the one left out when every lane is taken.
+        ...(started ? [{ id: 'start' as const, x: xOf(from), w: widths.start, start: true, optional: true, lanes: ['below', 'above', 'under'] as StripLane[] }] : []),
     ], width, Math.round(0.5 * rem)) : {};
     const deep = Object.values(placed).some(p => p?.lane === 'under');
     // No label above the track (no range, or each label fitted below): the
@@ -92,9 +117,14 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
         <div ref={box} role="img" aria-label={facts.sentence} dir="ltr" className="relative" style={{ height: deep ? '6rem' : '4.75rem', marginTop: lift ? '-1.25rem' : undefined }}>
             {width > 0 && (
                 <>
-                    {/* The track from today on. */}
-                    <div aria-hidden="true" className="absolute rounded-full bg-slate-200 dark:bg-slate-700"
-                        style={{ left: xOf(0), right: 0, top: '2.3rem', height: '0.4rem' }} />
+                    {/* The track from the start (or today) on, and the work
+                        done along it from the start. */}
+                    <div aria-hidden="true" className={`absolute rounded-full ${PROGRESS_TRACK}`}
+                        style={{ left: xOf(from), right: 0, top: '2.3rem', height: '0.4rem' }} />
+                    {fillEnd != null && fillEnd > xOf(from) && (
+                        <div aria-hidden="true" data-strip="done" className={`absolute rounded-full ${PROGRESS_FILL.accent}`}
+                            style={{ left: xOf(from), width: fillEnd - xOf(from), top: '2.3rem', height: '0.4rem' }} />
+                    )}
                     {range && (
                         <div aria-hidden="true" data-strip="range"
                             className="absolute rounded-md border border-slate-500 bg-slate-400/40 dark:border-slate-300 dark:bg-slate-400/45"
@@ -118,6 +148,11 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
                         </svg>
                     </span>
                 </>
+            )}
+            {facts.startLabel && (
+                <span aria-hidden="true" dir="auto" title={facts.startLabel} className={`${label} text-slate-600 dark:text-slate-300`} style={labelStyle('start')}>
+                    <span ref={refs.start}>{facts.startLabel}</span>
+                </span>
             )}
             <span aria-hidden="true" dir="auto" title={t("Today")} className={`${label} text-slate-600 dark:text-slate-300`} style={labelStyle('today')}>
                 <span ref={refs.today}>{t("Today")}</span>

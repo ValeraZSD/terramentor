@@ -14,6 +14,8 @@ import { TextInput } from './ui/Field';
 import { DIALOG_BODY, DIALOG_SHELL } from './ui/Dialog';
 import Checkbox from './Checkbox';
 import PlanStrip from './plan/PlanStrip';
+import { useDuration } from './studyTime/StudyTime';
+import { flushStudyTime } from '../hooks/useStudyClock';
 import { VerdictIcon, oneStop, shortDay, verdictHeadline, verdictSentences } from './plan/verdict';
 
 /**
@@ -35,6 +37,7 @@ import { VerdictIcon, oneStop, shortDay, verdictHeadline, verdictSentences } fro
 export default function ScheduleModal() {
     const { t } = useTranslation();
     const num = useNumberFormat();
+    const duration = useDuration();
     const open = useStore(s => s.showScheduleModal);
     const projectId = useStore(s => s.scheduleModalProjectId);
     const setOpen = useStore(s => s.setShowScheduleModal);
@@ -114,6 +117,20 @@ export default function ScheduleModal() {
         setPaceFailed(false);
         if (open) loadPace();
         // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, projectId]);
+
+    // The time studied on the course, for the line under the strip. The
+    // panel goes on without it: a failed read only leaves the time out.
+    const [studiedMs, setStudiedMs] = useState<number | null>(null);
+    useEffect(() => {
+        setStudiedMs(null);
+        if (!open || !projectId) return;
+        let cancelled = false;
+        flushStudyTime()
+            .then(() => api.getProjectStudyTime(projectId))
+            .then(d => { if (!cancelled) setStudiedMs(d.totalMs); })
+            .catch(() => { /* no time line */ });
+        return () => { cancelled = true; };
     }, [open, projectId]);
 
     if (!open || !project) return null;
@@ -322,7 +339,10 @@ export default function ScheduleModal() {
                         </p>
                     )}
 
-                    {verdict && <PlanStrip verdict={verdict} week={pace?.weekSoFar} today={today} />}
+                    {verdict && (
+                        <PlanStrip verdict={verdict} week={pace?.weekSoFar} work={pace?.workSoFar}
+                            start={project.start_date} studied={studiedMs && studiedMs > 0 ? duration(studiedMs) : null} today={today} />
+                    )}
 
                     {offers.length > 0 && (
                         <section aria-labelledby={`${titleId}-offers`}>
