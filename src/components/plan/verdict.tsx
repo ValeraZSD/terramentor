@@ -254,6 +254,17 @@ export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string
     return { dateDay, range, place, endDay, rangeLabel, sentence: oneStop(sentence), startDay, startLabel, doneDay, startAhead };
 }
 
+/**
+ * The chart's axis top: the smallest round number at or above the highest
+ * value (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 times a power of ten), so the
+ * lines fill most of the height: 54 tops at 60, not 100.
+ */
+export function niceCeiling(x: number): number {
+    if (!(x > 1)) return 1;
+    const p = 10 ** Math.floor(Math.log10(x));
+    return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map(m => Math.round(m * p)).find(v => v >= x) ?? 10 * p;
+}
+
 /** One day of the chart under the strip: the work done by its end, and an even pace's. */
 export interface HistoryPoint { day: string; done: number; even: number }
 
@@ -287,7 +298,7 @@ export function paceHistory(series: WorkSeries | null | undefined, work: { done:
  * whole, and the time studied on the course when there is any. Null when
  * neither is known.
  */
-export function workLine(v: PaceVerdict, work: { done: number; total: number } | null | undefined, studied: string | null, t: TFunction, num: Num): string | null {
+export function workLine(v: PaceVerdict, work: { done: number; total: number } | null | undefined, studied: string | null, t: TFunction, num: Num, since: string | null = null, today = ''): string | null {
     if (!STRIP_BANDS.has(v.band)) return null;
     // "Cards met: 116 of 1,501", the noun before the numbers: no plural form
     // to choose in any language.
@@ -296,7 +307,11 @@ export function workLine(v: PaceVerdict, work: { done: number; total: number } |
             ? t("Cards met: {{n}} of {{m}}", { n: num(work.done), m: num(work.total) })
             : t("Topics done: {{n}} of {{m}}", { n: num(work.done), m: num(work.total) })
         : null;
-    const time = studied ? t("Time studied: {{time}}", { time: studied }) : null;
+    // A clock that began after the course has only part of its time: the
+    // line names the day it was counted from.
+    const time = !studied ? null
+        : since ? t("Time studied since {{date}}: {{time}}", { date: shortDay(since, today || since), time: studied })
+            : t("Time studied: {{time}}", { time: studied });
     if (count && time) return `${count} · ${time}`;
     return count ?? time;
 }

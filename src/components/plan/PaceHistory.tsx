@@ -4,7 +4,7 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { MENU_SURFACE } from '../ui/Popover';
-import { shortDay, type HistoryPoint } from './verdict';
+import { niceCeiling, shortDay, type HistoryPoint } from './verdict';
 
 /**
  * The chart under the plan's strip: the course's work done day by day from
@@ -18,13 +18,6 @@ import { shortDay, type HistoryPoint } from './verdict';
  * (evidence/EstimateChart); every label is HTML, so the text size reaches it.
  */
 
-/** The axis top: the smallest 1, 2 or 5 times a power of ten at or above the highest value. */
-export function niceCeiling(x: number): number {
-    if (!(x > 1)) return 1;
-    const p = 10 ** Math.floor(Math.log10(x));
-    return [1, 2, 5, 10].map(m => m * p).find(v => v >= x) ?? 10 * p;
-}
-
 export default function PaceHistory({ points, unit, total, today }: {
     points: HistoryPoint[];
     unit: 'cards' | 'topics';
@@ -37,19 +30,23 @@ export default function PaceHistory({ points, unit, total, today }: {
     const width = useElementWidth(box);
     const rem = useRootFontSize();
     const [active, setActive] = useState<number | null>(null);
+    // Read out only when the keyboard moved it: a mouse crossing the chart
+    // would otherwise talk over every day it passes.
+    const [byKey, setByKey] = useState(false);
 
     // A gutter on the left for the axis's two numbers, room above and below
     // so the line at 0 or at the top is not cut.
     const height = Math.round(6 * rem);
-    const gutter = Math.round(2.75 * rem);
+    const first = points[0];
+    const last = points[points.length - 1];
+    const max = niceCeiling(Math.max(last.done, last.even, ...points.map(p => p.done)));
+    // Wide enough for the axis top's digits ("20,000"), at least 2.75rem.
+    const gutter = Math.round(Math.max(2.75, 0.6 * num(max).length + 0.5) * rem);
     const pad = Math.round(0.5 * rem);
     const left = gutter + pad;
     const right = Math.max(left + 1, width - pad);
     const top = pad;
     const bottom = height - pad;
-    const first = points[0];
-    const last = points[points.length - 1];
-    const max = niceCeiling(Math.max(last.done, last.even, ...points.map(p => p.done)));
     const xOf = (i: number) => left + (points.length > 1 ? i / (points.length - 1) : 0.5) * (right - left);
     const yOf = (v: number) => bottom - (v / max) * (bottom - top);
 
@@ -64,10 +61,12 @@ export default function PaceHistory({ points, unit, total, today }: {
         const f = (clientX - rect.left - left) / Math.max(1, right - left);
         return Math.min(points.length - 1, Math.max(0, Math.round(f * (points.length - 1))));
     };
-    const onMove = (e: PointerEvent) => setActive(nearest(e.clientX));
+    const onMove = (e: PointerEvent) => { setByKey(false); setActive(nearest(e.clientX)); };
     const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape' && active != null) { e.preventDefault(); e.stopPropagation(); setActive(null); return; }
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
         e.preventDefault();
+        setByKey(true);
         const end = points.length - 1;
         setActive(cur => {
             if (e.key === 'Home') return 0;
@@ -78,6 +77,7 @@ export default function PaceHistory({ points, unit, total, today }: {
     };
 
     const cards = unit === 'cards';
+    const title = cards ? t("Cards met over time") : t("Topics done over time");
     const count = (n: number) => (cards
         ? t("Cards met: {{n}} of {{m}}", { n: num(n), m: num(total) })
         : t("Topics done: {{n}} of {{m}}", { n: num(n), m: num(total) }));
@@ -100,7 +100,7 @@ export default function PaceHistory({ points, unit, total, today }: {
             <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
                 <span className="inline-flex items-center gap-1.5">
                     <span aria-hidden="true" className="h-0.5 w-4 rounded-full bg-accent-fg" />
-                    {cards ? t("Cards met over time") : t("Topics done over time")}
+                    {title}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                     <svg aria-hidden="true" width="16" height="2" className="overflow-visible">
@@ -118,13 +118,13 @@ export default function PaceHistory({ points, unit, total, today }: {
                 style={{ height }}
                 role="group"
                 tabIndex={0}
-                aria-label={t("From {{start}} to today: {{from}} to {{to}}. An even pace to your date would be at {{even}} today.", {
+                aria-label={`${title}. ${t("From {{start}} to today: {{from}} to {{to}}. An even pace to your date would be at {{even}} today.", {
                     start: shortDay(first.day, today), from: num(first.done), to: num(last.done), even: num(Math.round(last.even)),
-                })}
+                })} ${t("Arrow keys step through the days.")}`}
                 onPointerMove={onMove}
                 onPointerDown={onMove}
                 onPointerLeave={e => { if (e.pointerType === 'mouse') setActive(null); }}
-                onBlur={() => setActive(null)}
+                onBlur={() => { setActive(null); setByKey(false); }}
                 onKeyDown={onKey}
             >
                 {width > 0 && (
@@ -164,7 +164,7 @@ export default function PaceHistory({ points, unit, total, today }: {
                 )}
             </div>
             {/* The day the keyboard is on, read out once (the tooltip is hidden from screen readers). */}
-            <p className="sr-only" aria-live="polite">{shown ? tipLines(shown).join('. ') : ''}</p>
+            <p className="sr-only" aria-live="polite">{shown && byKey ? tipLines(shown).join('. ') : ''}</p>
             <div aria-hidden="true" dir="ltr" className="mt-1 flex justify-between text-xs tabular-nums text-slate-600 dark:text-slate-300"
                 style={{ paddingLeft: left - pad, paddingRight: 0 }}>
                 <span>{shortDay(first.day, today)}</span>

@@ -98,17 +98,18 @@ function statements() {
         firstReview: db.prepare(`SELECT ${AS_ISO('MIN(julianday(reviewed_at))')} AS at FROM review_log`),
         project: db.prepare('SELECT id, deadline, deadline_fixed, status FROM live_projects projects WHERE id = ?'),
         projectStart: db.prepare('SELECT start_date FROM live_projects projects WHERE id = ?'),
-        // When each unit of one course was done: its closed topics, and the
-        // first review of each card it counts as met (unmetCards' rule).
+        // When each unit of one course was done: its closed topics, and its
+        // cards met by CARD_MET's rule (the "this week" line's), among the
+        // cards unmetCards counts as met. A card met in a burst or imported
+        // with its history has no day here and joins the starting amount.
         courseTopicsClosed: db.prepare(`
             SELECT ${AS_ISO('n.completed_at')} AS at FROM live_nodes n
             WHERE n.project_id = ? AND n.status = 'completed' AND n.completed_at IS NOT NULL AND ${WORK_LEAF}
         `),
-        courseCardsMet: db.prepare(`
-            SELECT ${AS_ISO('MIN(julianday(rl.reviewed_at))')} AS at FROM review_log rl
-            JOIN live_flashcards f ON f.id = rl.card_id JOIN live_nodes n ON n.id = f.node_id
-            WHERE n.project_id = ? AND COALESCE(f.review_count, 0) > 0 AND f.last_reviewed IS NOT NULL
-            GROUP BY rl.card_id
+        courseCardsMet: db.prepare(`${FIRST_REVIEWS}
+            SELECT ${AS_ISO('r.reviewed_at')} AS at FROM r
+            JOIN live_flashcards f ON f.id = r.card_id JOIN live_nodes n ON n.id = f.node_id
+            WHERE ${CARD_MET} AND n.project_id = ? AND COALESCE(f.review_count, 0) > 0 AND f.last_reviewed IS NOT NULL
         `),
         openTopics: db.prepare(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id = ? AND ${OPEN_WORK_LEAF}`),
         // Every unit of the course, open or not: the plan strip's "N of M".
@@ -281,11 +282,12 @@ export function workSoFar(projectId, verdict) {
  * course with no start before today: it has no history to draw.
  *
  * @param {{ band: string, unit: string, open: number }} verdict
- * @param {{ today?: string, now?: number, timeZone?: string }} [opts]
+ * @param {{ work?: { done: number, total: number } | null, today?: string, now?: number, timeZone?: string }} [opts]
+ *   `work`: `workSoFar`'s answer when the caller already has it.
  * @returns {{ from: string, to: string, base: number, days: { day: string, count: number }[] } | null}
  */
-export function workOverTime(projectId, verdict, { today = null, now = Date.now(), timeZone = learnerTimeZone() } = {}) {
-    const work = workSoFar(projectId, verdict);
+export function workOverTime(projectId, verdict, { work: known, today = null, now = Date.now(), timeZone = learnerTimeZone() } = {}) {
+    const work = known === undefined ? workSoFar(projectId, verdict) : known;
     if (!work) return null;
     const s = statements();
     today ??= studyToday({ now, timeZone });

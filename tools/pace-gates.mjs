@@ -624,6 +624,10 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
         // the series ends on the same count as the line under the strip.
         const overTime = mkProject('Work over time', { deadline: ahead(60), start: ago(10) });
         mkNode(overTime, 'closed before the start', null, { status: 'completed', completedAt: amsAt(ago(12), 10) });
+        // The start day's edges on the learner's calendar: 23:30 the evening
+        // before is before the start, 00:30 on it is on it.
+        mkNode(overTime, 'closed late the evening before the start', null, { status: 'completed', completedAt: amsAt(ago(11), 23.5) });
+        mkNode(overTime, 'closed just after midnight on the start day', null, { status: 'completed', completedAt: amsAt(ago(10), 0.5) });
         mkNode(overTime, 'skipped, so closed with no day', null, { status: 'skipped' });
         mkNode(overTime, 'closed five days ago, morning', null, { status: 'completed', completedAt: amsAt(ago(5), 9) });
         mkNode(overTime, 'closed five days ago, evening', null, { status: 'completed', completedAt: amsAt(ago(5), 21) });
@@ -632,13 +636,28 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
         mkNode(overTime, 'still open', null);
         mkNode(overTime, 'a note is no work', null, { isNote: true, status: 'completed', completedAt: amsAt(ago(4), 10) });
         const ot = await get(`/api/projects/${overTime}/pace`);
-        const otWant = { from: ago(10), to: TODAY, base: 2, days: [{ day: ago(5), count: 2 }, { day: ago(3), count: 1 }, { day: TODAY, count: 1 }] };
-        check('/pace gives the work over time from the start: 2 before it, then 2, 1 and 1 on their days',
+        const otWant = { from: ago(10), to: TODAY, base: 3, days: [{ day: ago(10), count: 1 }, { day: ago(5), count: 2 }, { day: ago(3), count: 1 }, { day: TODAY, count: 1 }] };
+        check('/pace gives the work over time from the start: 3 before it, then 1, 2, 1 and 1 on their days',
             isDeepStrictEqual(ot.workOverTime, otWant), show({ got: ot.workOverTime, want: otWant }));
-        check('…ending on the count under the strip (6 of 7)', ot.workSoFar?.done === 6
-            && ot.workOverTime && ot.workOverTime.base + ot.workOverTime.days.reduce((a, d) => a + d.count, 0) === 6, show(ot.workSoFar));
+        check('…ending on the count under the strip (8 of 9)', ot.workSoFar?.done === 8
+            && ot.workOverTime && ot.workOverTime.base + ot.workOverTime.days.reduce((a, d) => a + d.count, 0) === 8, show(ot.workSoFar));
         const dkWant = { from: ago(60), to: TODAY, base: 0, days: [{ day: ago(10, monday), count: 1 }, { day: TODAY, count: 1 }] };
         check('…and a deck\'s: each card on the day it was first met', isDeepStrictEqual(dk.workOverTime, dkWant), show({ got: dk.workOverTime, want: dkWant }));
+        // Two cards met a second apart are a script, not a person (CARD_MET,
+        // the "this week" line's rule): no day for them, they start the line.
+        const burstDeck = mkProject('Deck met in a burst', { kind: 'deck', deadline: ahead(40), start: ago(30) });
+        const bStage = mkNode(burstDeck, 'Stage', mkNode(burstDeck, 'stages', null), { role: 'pagination' });
+        const bCard = () => Number(db.prepare(`INSERT INTO flashcards (node_id, front, back, review_count, last_reviewed, created_at) VALUES (?, 'q', 'a', 1, ?, ?)`)
+            .run(bStage, iso(NOW_MS - DAY_MS), iso(NOW_MS - 40 * DAY_MS).replace('T', ' ').slice(0, 19)).lastInsertRowid);
+        const [byHand, burst1, burst2] = [bCard(), bCard(), bCard()];
+        bCard(); // still to meet: the deck has work open
+        db.prepare('UPDATE flashcards SET review_count = 0, last_reviewed = NULL WHERE id = (SELECT MAX(id) FROM flashcards)').run();
+        review(byHand, Date.parse(amsAt(ago(5), 10)));
+        review(burst1, Date.parse(amsAt(ago(3), 10)));
+        review(burst2, Date.parse(amsAt(ago(3), 10)) + 500);
+        const bd = await get(`/api/projects/${burstDeck}/pace`);
+        const bdWant = { from: ago(30), to: TODAY, base: 2, days: [{ day: ago(5), count: 1 }] };
+        check('…cards met in a burst start the line instead of spiking a day', isDeepStrictEqual(bd.workOverTime, bdWant), show({ got: bd.workOverTime, want: bdWant, work: bd.workSoFar }));
         const notYet = mkProject('Starts later', { deadline: ahead(60), start: ahead(5) });
         mkNode(notYet, 'open', null);
         const ny = await get(`/api/projects/${notYet}/pace`);
@@ -925,6 +944,12 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
     check('…the even pace 0 at the start and 1 of 7 today (10 of the 70 days)',
         hp?.points?.[0]?.even === 0 && hp.points.at(-1)?.even === 1, show(hp?.points && [hp.points[0]?.even, hp.points.at(-1)?.even]));
     check('…no chart without a series', ph(null, { done: 6, total: 7 }, ahead(60)) === null, show(ph(null, { done: 6, total: 7 }, ahead(60))));
+    // The axis top: the next round number up, close enough that the lines
+    // fill most of the chart (54 under 60, not under 100).
+    const tops = [[54, 60], [36, 40], [96, 100], [101, 120], [1501, 2000], [7, 8], [0, 1], [0.4, 1]];
+    const nc = (x) => (typeof panel.niceCeiling === 'function' ? panel.niceCeiling(x) : undefined);
+    check('the chart\'s axis top: 54→60, 36→40, 96→100, 101→120, 1501→2000, 7→8, nothing→1',
+        tops.every(([x, want]) => nc(x) === want), show(tops.map(([x, want]) => ({ x, want, got: nc(x) }))));
     const empty = ph({ from: ago(4), to: TODAY, base: 0, days: [] }, { done: 0, total: 7 }, ahead(60));
     check('…nothing done yet: a flat line at 0 over the 5 days', isDeepStrictEqual(empty?.points?.map(p => p.done), [0, 0, 0, 0, 0]), show(empty?.points?.map(p => p.done)));
 
@@ -935,6 +960,9 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
     check('a course: "Topics done: 8 of 20", with no time when none was studied',
         wl(histV, { done: 8, total: 20 }, null) === 'Topics done: 8 of 20', show(wl(histV, { done: 8, total: 20 }, null)));
     check('…the time alone when the count is unknown', wl(histV, null, '45 min') === 'Time studied: 45 min', show(wl(histV, null, '45 min')));
+    const sinceLine = typeof panel.workLine === 'function' ? panel.workLine(histV, { done: 8, total: 20 }, '45 min', t, num, ago(20), TODAY) : undefined;
+    check(`…and the day it was counted from when the course is older than the clock: "Time studied since ${md(ago(20))}"`,
+        sinceLine === `Topics done: 8 of 20 · Time studied since ${md(ago(20))}: 45 min`, show(sinceLine));
     check('…and no line for a band with no strip', wl({ ...histV, band: 'passed' }, { done: 8, total: 20 }, '45 min') === null, show(wl({ ...histV, band: 'passed' }, { done: 8, total: 20 }, '45 min')));
 }
 

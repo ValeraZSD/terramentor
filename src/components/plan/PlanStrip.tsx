@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2 } from 'lucide-react';
 import type { PaceVerdict, WeekSoFar, WorkSeries, WorkSoFar } from '../../types';
@@ -22,7 +22,7 @@ const LANE_TOP: Record<StripLane, string> = { above: '0', below: '3.4rem', under
  * time studied, then this week's work against what the date needs a week,
  * and the chart of the work done day by day since the start.
  */
-export default function PlanStrip({ verdict, week, work, series, start, studied, today }: {
+export default function PlanStrip({ verdict, week, work, series, start, studied, studiedSince, today }: {
     verdict: PaceVerdict;
     week: WeekSoFar | null | undefined;
     work?: WorkSoFar | null;
@@ -32,18 +32,20 @@ export default function PlanStrip({ verdict, week, work, series, start, studied,
     start?: string | null;
     /** The time studied on the course, formatted, or null when none. */
     studied?: string | null;
+    /** The day the time was counted from, when the course is older than the app's clock. */
+    studiedSince?: string | null;
     today: string;
 }) {
     const { t } = useTranslation();
     const num = useNumberFormat();
     const facts = stripFacts(verdict, t, num, today, { start, work });
     const line = weekLine(verdict, week, t, num);
-    const so = workLine(verdict, work, studied ?? null, t, num);
-    // A chart needs two days at least: one point is not a line.
-    const history = facts ? paceHistory(series, work, verdict.deadline) : null;
+    const so = workLine(verdict, work, studied ?? null, t, num, studiedSince ?? null, today);
+    // Built once per series, not on every keystroke in the dialog's date fields.
+    const history = useMemo(() => paceHistory(series, work, verdict.deadline), [series, work, verdict.deadline]);
     if (!facts && !line) return null;
     return (
-        <figure className="m-0">
+        <div>
             {/* Its own component, mounted with the strip: it measures its box
                 on mount, and a panel that opens on a passed date gets one later. */}
             {facts && <Strip facts={facts} band={verdict.band} />}
@@ -56,10 +58,11 @@ export default function PlanStrip({ verdict, week, work, series, start, studied,
                     <span>{line.text}</span>
                 </p>
             )}
-            {history && work && history.points.length > 1 && (
+            {/* A chart needs two days at least: one point is not a line. */}
+            {facts && history && work && history.points.length > 1 && (
                 <PaceHistory points={history.points} unit={verdict.unit === 'cards' ? 'cards' : 'topics'} total={work.total} today={today} />
             )}
-        </figure>
+        </div>
     );
 }
 
@@ -148,8 +151,9 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
                                 top: '2.05rem', height: '0.9rem',
                             }} />
                     )}
-                    {/* A start still ahead: a stem through the track where the course begins. */}
-                    {ahead && (
+                    {/* A start still ahead: a stem through the track where the
+                        course begins, only with its label (an unnamed tick says nothing). */}
+                    {ahead && placed.start && (
                         <span aria-hidden="true" data-strip="start"
                             className="absolute rounded-full bg-slate-600 dark:bg-slate-300"
                             style={{ left: xOf(ahead.day) - 1, top: '1.85rem', width: 2, height: '1.3rem' }} />

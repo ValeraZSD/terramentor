@@ -68,9 +68,10 @@ interface TextInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'si
 /**
  * The last day a date field takes. Without a `max`, Chromium's date field lets
  * the year run to six digits (275760), so "01.01.222225" could be typed; a
- * four-digit last year keeps the year segment to four digits.
+ * four-digit last year keeps the year segment to four digits. The year is the
+ * last the server saves (`isScheduleDate`, server/scheduling.js: 1900 to 2199).
  */
-export const LAST_DATE = '9999-12-31';
+export const LAST_DATE = '2199-12-31';
 
 /**
  * A text field on the app's field scale. It goes DOWN the surface ladder
@@ -81,7 +82,8 @@ export const LAST_DATE = '9999-12-31';
 export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(
     { size = 'md', icon, className, max, ...rest }, ref,
 ) {
-    const last = max ?? (rest.type === 'date' ? LAST_DATE : undefined);
+    // `||`: an empty `max=""` (no end date yet) still gets the cap.
+    const last = max || (rest.type === 'date' ? LAST_DATE : undefined);
     const field = <input ref={ref} className={cx('w-full', FIELD_BASE, FIELD_SIZE[size], icon ? 'ps-9' : '', className)} max={last} {...rest} />;
     if (!icon) return field;
     return (

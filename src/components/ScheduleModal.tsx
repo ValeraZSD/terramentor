@@ -121,14 +121,16 @@ export default function ScheduleModal() {
 
     // The time studied on the course, for the line under the strip. The
     // panel goes on without it: a failed read only leaves the time out.
-    const [studiedMs, setStudiedMs] = useState<number | null>(null);
+    // A course older than the app's clock has only the time since the clock
+    // began, and the line says so ("Time studied since Oct 3").
+    const [studied, setStudied] = useState<{ ms: number; since: string | null } | null>(null);
     useEffect(() => {
-        setStudiedMs(null);
+        setStudied(null);
         if (!open || !projectId) return;
         let cancelled = false;
         flushStudyTime()
             .then(() => api.getProjectStudyTime(projectId))
-            .then(d => { if (!cancelled) setStudiedMs(d.totalMs); })
+            .then(d => { if (!cancelled) setStudied({ ms: d.totalMs, since: d.predates ? d.countedSince : null }); })
             .catch(() => { /* no time line */ });
         return () => { cancelled = true; };
     }, [open, projectId]);
@@ -341,7 +343,8 @@ export default function ScheduleModal() {
 
                     {verdict && (
                         <PlanStrip verdict={verdict} week={pace?.weekSoFar} work={pace?.workSoFar} series={pace?.workOverTime}
-                            start={project.start_date} studied={studiedMs && studiedMs > 0 ? duration(studiedMs) : null} today={today} />
+                            start={project.start_date} studied={studied && studied.ms > 0 ? duration(studied.ms) : null}
+                            studiedSince={studied?.since ?? null} today={today} />
                     )}
 
                     {offers.length > 0 && (

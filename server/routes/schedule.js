@@ -283,7 +283,7 @@ app.get('/api/projects/:id/pace', (req, res) => {
         // The whole course so far, for the strip's fill and its count.
         pace.workSoFar = workSoFar(id, pace.verdict);
         // And day by day since the start, for the chart under the strip.
-        pace.workOverTime = workOverTime(id, pace.verdict, { today: library.today });
+        pace.workOverTime = workOverTime(id, pace.verdict, { work: pace.workSoFar, today: library.today });
         res.json(pace);
     } catch (err) {
         console.error('[Pace] Error:', err);

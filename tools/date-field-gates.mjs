@@ -33,8 +33,14 @@ const check = (name, ok, detail = '') => {
 const field = readFileSync(path.join(ROOT, 'src/components/ui/Field.tsx'), 'utf8');
 const last = field.match(/export const LAST_DATE = '(\d+)-(\d{2})-(\d{2})'/);
 check('ui/Field.tsx exports LAST_DATE with a four-digit year', !!last && last[1].length === 4, last ? last[0] : 'no LAST_DATE export');
-check('TextInput gives a date field without its own max LAST_DATE',
-    /max \?\? \(rest\.type === 'date' \? LAST_DATE : undefined\)/.test(field) && /max=\{last\}/.test(field),
+// The server saves schedule dates from 1900 to 2199 (isScheduleDate's
+// `(19|20|21)\d{2}`): a field that goes further lets a learner pick a date
+// the save then refuses.
+const server = readFileSync(path.join(ROOT, 'server/scheduling.js'), 'utf8');
+check('…and it is the last year the server saves, 2199', !!last && last[1] === '2199' && server.includes('(19|20|21)\\d{2}-'),
+    last ? last[0] : 'no LAST_DATE export');
+check('TextInput gives a date field without its own max LAST_DATE (an empty max too)',
+    /max \|\| \(rest\.type === 'date' \? LAST_DATE : undefined\)/.test(field) && /max=\{last\}/.test(field),
     'TextInput must default max to LAST_DATE for type="date"');
 
 // 2. Raw date inputs: the tag around each `type="date"` on a lowercase <input>.
