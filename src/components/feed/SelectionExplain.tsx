@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, RefObject } from 'react';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Layers, Loader2, MessageCircleQuestion } from 'lucide-react';
 import { api } from '../../api';
@@ -9,7 +8,8 @@ import Markdown from '../Markdown';
 import AiDisclosure from '../AiDisclosure';
 import { Button } from '../ui/Button';
 import { TextArea } from '../ui/Field';
-import { FLOAT_LAYER, MENU_SURFACE, placePopover, popoverBounds } from '../ui/Popover';
+import { SelectionSurface } from '../ui/Popover';
+import { useBackClose } from '../../hooks/dialogHistory';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { failureText } from '../../utils/failureText';
 import { isAIUsable } from '../../utils/aiStatus';
@@ -73,7 +73,6 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
     const [error, setError] = useState('');
     const [meaning, setMeaning] = useState('');
     const [card, setCard] = useState<CardState>({ kind: 'idle' });
-    const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
     const boxRef = useRef<HTMLDivElement>(null);
     const rangeRef = useRef<Range | null>(null);
     const pressing = useRef(false);
@@ -141,32 +140,6 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         };
     }, [phase, rootRef]);
 
-    // Desktop: under the selection, kept on the screen, following a scroll.
-    const reposition = useCallback(() => {
-        const box = boxRef.current, range = rangeRef.current;
-        if (touch || !box || !range) return;
-        const rects = range.getClientRects();
-        const r = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
-        const anchor = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-        const rtl = getComputedStyle(box).direction === 'rtl';
-        const p = placePopover(anchor, { width: box.offsetWidth, height: box.offsetHeight }, popoverBounds(), { gap: 8, rtl });
-        setPlace({ left: p.left, top: p.top });
-    }, [touch]);
-    useLayoutEffect(() => { if (open) reposition(); }, [open, phase, answer, card, sel, reposition]);
-    useEffect(() => {
-        if (!open || touch) return;
-        window.addEventListener('scroll', reposition, true);
-        window.addEventListener('resize', reposition);
-        // The answer can grow after it first draws (a formula typesets late).
-        const grows = typeof ResizeObserver === 'undefined' || !boxRef.current ? null : new ResizeObserver(() => reposition());
-        if (grows && boxRef.current) grows.observe(boxRef.current);
-        return () => {
-            window.removeEventListener('scroll', reposition, true);
-            window.removeEventListener('resize', reposition);
-            grows?.disconnect();
-        };
-    }, [open, touch, reposition]);
-
     // After a press the panel takes the focus, so a keyboard or screen reader
     // follows the answer instead of being left on a button that is gone.
     // Only on leaving the offer: an answer that lands later never pulls the
@@ -191,7 +164,9 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
             if (!box || [...document.querySelectorAll('[aria-modal="true"]')].some(d => !box.contains(d))) return;
             const inside = box.contains(document.activeElement);
             if (e.key === 'Escape') {
-                // One Escape closes the topmost thing only: this, not a dialog under it.
+                // One Escape closes the topmost thing only: this, not a dialog
+                // under it; claimed, so a page's own Escape does not also act.
+                e.preventDefault();
                 e.stopPropagation();
                 dismiss();
             } else if (e.key === 'Tab' && !e.shiftKey && !inside) {
@@ -207,6 +182,10 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         document.addEventListener('pointerdown', onDown, true);
         return () => { document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', onDown, true); };
     }, [open, phase, close, dismiss]);
+
+    // The phone's Back closes an opened panel, as Escape does; the offer alone
+    // holds no history entry.
+    useBackClose(open && phase !== 'offer', dismiss);
 
     if (!open || !sel) return null;
     const refused = sel === 'visual';
@@ -262,13 +241,6 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
             if ((e.target as HTMLElement).closest('button')) e.preventDefault();
         },
     };
-
-    const frame = touch
-        ? 'fixed inset-x-3 mx-auto max-w-md'
-        : 'fixed max-w-[min(24rem,calc(100vw-1rem))]';
-    const style = touch
-        ? { bottom: 'calc(0.75rem + var(--task-dock-h, 0px) + var(--safe-bottom))' }
-        : { left: place?.left ?? -9999, top: place?.top ?? -9999 };
 
     const cardLine = card.kind === 'added'
         ? (card.existed ? t("This topic already has that card.") : t("Card added to {{topic}}.", { topic: nodeTitle }))
@@ -368,19 +340,19 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         </div>
     );
 
-    return createPortal(
-        <div
-            ref={boxRef}
+    return (
+        <SelectionSurface
+            open
+            rangeRef={rangeRef}
+            surfaceRef={boxRef}
+            touch={touch}
+            framed={!lone}
+            label={t("Selected text")}
             role={phase === 'offer' ? 'toolbar' : 'dialog'}
-            aria-label={t("Selected text")}
-            tabIndex={-1}
-            data-selection-explain=""
-            className={`${frame} ${FLOAT_LAYER} ${lone ? 'rounded-lg' : MENU_SURFACE} outline-none ${phase === 'offer' ? (touch ? 'w-fit' : 'w-max') : touch ? '' : 'w-[24rem]'}`}
-            style={style}
+            className={phase === 'offer' ? (touch ? 'w-fit' : 'w-max') : touch ? '' : 'w-[24rem]'}
             {...hold}
         >
             {body}
-        </div>,
-        document.body,
+        </SelectionSurface>
     );
 }

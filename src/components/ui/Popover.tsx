@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useEffect } from 'react';
-import type { ReactNode, RefObject, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, SyntheticEvent } from 'react';
+import type { ReactNode, RefObject, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { usePortalAccent } from '../../hooks/usePortalAccent';
@@ -560,3 +560,88 @@ export const MENU_PANEL = `p-1 ${MENU_SURFACE}`;
  *  open underneath, out of reach. Only the desktop quit screen sits higher,
  *  as the last thing the page shows. */
 export const FLOAT_LAYER = 'z-[110]';
+
+/**
+ * A surface that floats from a piece of SELECTED TEXT rather than a button
+ * (Explain on a lesson's selection). With a pointer it sits under the
+ * selection's last line, placed by `placePopover` inside `popoverBounds()` and
+ * following the page's scroll, the visual viewport and its own growth (an
+ * answer that typesets late). Under a finger it is a bar along the bottom of
+ * the screen instead: the phone draws its own Copy / Look Up menu at the
+ * selection, a page cannot add a button to that menu, and anything placed
+ * there would sit under it. Focus, keys and closing stay with the caller: the
+ * offer must not take focus from the selection it was made for.
+ */
+export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, label, role, className, onPointerDown, onMouseDown, children }: {
+    open: boolean;
+    /** The selection it floats from, cloned when it was made. */
+    rangeRef: RefObject<Range | null>;
+    surfaceRef: RefObject<HTMLDivElement | null>;
+    touch: boolean;
+    /** The menu surface's border; off for a lone control carrying its own edge and shadow. */
+    framed: boolean;
+    label: string;
+    role: 'toolbar' | 'dialog';
+    /** Width and the like. */
+    className?: string;
+    onPointerDown?: (e: ReactPointerEvent) => void;
+    onMouseDown?: (e: ReactMouseEvent) => void;
+    children: ReactNode;
+}) {
+    const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+    const measure = useCallback(() => {
+        const box = surfaceRef.current, range = rangeRef.current;
+        if (touch || !box || !range) return;
+        const rects = range.getClientRects();
+        const r = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
+        const p = placePopover(
+            { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+            { width: box.offsetWidth, height: box.offsetHeight },
+            popoverBounds(),
+            { gap: 8, rtl: isRtl(box) },
+        );
+        setPlace(was => (was && was.left === p.left && was.top === p.top ? was : { left: p.left, top: p.top }));
+    }, [rangeRef, surfaceRef, touch]);
+    // Every render: what it holds changes its size (offer, answer, card line).
+    useLayoutEffect(() => { if (open) measure(); });
+    useEffect(() => {
+        if (!open || touch) return;
+        window.addEventListener('scroll', measure, true);
+        window.addEventListener('resize', measure);
+        const unfollow = followVisualViewport(measure);
+        const grows = typeof ResizeObserver === 'undefined' || !surfaceRef.current ? null : new ResizeObserver(() => measure());
+        if (grows && surfaceRef.current) grows.observe(surfaceRef.current);
+        return () => {
+            window.removeEventListener('scroll', measure, true);
+            window.removeEventListener('resize', measure);
+            unfollow();
+            grows?.disconnect();
+        };
+    }, [open, touch, measure, surfaceRef]);
+    if (!open) return null;
+    const style = touch
+        ? { bottom: 'calc(0.75rem + var(--task-dock-h, 0px) + var(--safe-bottom))' }
+        : { left: place?.left ?? -9999, top: place?.top ?? -9999 };
+    return createPortal(
+        <div
+            ref={surfaceRef}
+            role={role}
+            aria-label={label}
+            tabIndex={-1}
+            data-selection-explain=""
+            className={cx(
+                touch ? 'fixed inset-x-3 mx-auto max-w-md' : 'fixed max-w-[min(24rem,calc(100vw-1rem))]',
+                FLOAT_LAYER,
+                framed ? MENU_SURFACE : 'rounded-lg',
+                'outline-none',
+                className,
+            )}
+            style={style}
+            onPointerDown={onPointerDown}
+            onMouseDown={onMouseDown}
+        >
+            {children}
+        </div>,
+        document.body,
+    );
+}
