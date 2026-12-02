@@ -18,6 +18,7 @@ import { getProjectLanguage, languageDirective, languageDirectiveForResponse, le
 // the prompt or the answer.
 import { logActivity, failureFacts } from './activityLog.js';
 import { formatAuthoring, normalizeTyped, FORM_FLAG_RULE } from './answerFormats.js';
+import { sameUpToFiller } from './answerTokens.js';
 import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
 import { LEAF_STATUS } from './today.js';
 import { stripSendStamp } from './chatContext.js';
@@ -3897,12 +3898,44 @@ function curriculumLanguageRule(lang) {
 // the code keeps at most the top of it (creationStages.js).
 const sizeOf = (size) => COURSE_SIZES[size] || COURSE_SIZES[DEFAULT_COURSE_SIZE];
 
-const COURSE_SIZE_RULE = `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":
-- "short": one chapter or one topic of a subject, one unit of an exam, a single method or skill: ${rangeText(COURSE_SIZES.short.phases)} phases;
-- "standard": several connected topics, about a term's worth of study: ${rangeText(COURSE_SIZES.standard.phases)} phases;
-- "full": a whole subject, a complete syllabus or a long book: ${rangeText(COURSE_SIZES.full.phases)} phases.
-Teach what was asked for and leave out what was not. Background the learner needs first is a short review inside the first phase, never a phase of its own, unless the description says they lack it. No two phases teach the same thing: a later phase USES what an earlier one taught and moves on.
+const SIZE_LINES = {
+    short: `- "short": one chapter or one topic of a subject, one unit of an exam, a single method or skill: ${rangeText(COURSE_SIZES.short.phases)} phases;`,
+    standard: `- "standard": several connected topics, about a term's worth of study: ${rangeText(COURSE_SIZES.standard.phases)} phases;`,
+    full: `- "full": a whole subject, a complete syllabus or a long book: ${rangeText(COURSE_SIZES.full.phases)} phases.`,
+};
+const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. Background the learner needs first is a short review inside the first phase, never a phase of its own, unless the description says they lack it. No two phases teach the same thing: a later phase USES what an earlier one taught and moves on.
 `;
+
+/**
+ * The phase plan's size rule for the learner's Size choice (courseSize.js
+ * SIZE_CHOICES): with Auto the plan judges among all three sizes; Medium is
+ * the learner's and fixes the count; Long ('full') leaves the plan standard or full.
+ * The size key it must put in "size" goes with it, for the format line.
+ */
+export function courseSizeRule(choice) {
+    if (choice === 'short') {
+        return {
+            keys: 'short',
+            rule: `SIZE: the learner asked for a short course: write ${rangeText(COURSE_SIZES.short.phases)} phases, and put "short" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+        };
+    }
+    if (choice === 'medium') {
+        return {
+            keys: 'medium',
+            rule: `SIZE: the learner asked for a medium course, smaller than a whole subject: write ${rangeText(COURSE_SIZES.medium.phases)} phases, and put "medium" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+        };
+    }
+    if (choice === 'full') {
+        return {
+            keys: 'standard or full',
+            rule: `SIZE: the learner asked for a long course. Judge how much the subject needs, from the name, the description and the notes above, and put your judgement in "size":\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+        };
+    }
+    return {
+        keys: 'short, standard or full',
+        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${SIZE_LINES.short}\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+    };
+}
 
 // Every level of the outline (phases, sections, topics) is shown the
 // project's Description, what the learner asked to learn, and held to it. A
@@ -4300,7 +4333,10 @@ ${NOTATION_RULE}`,
     // BEHAVES right — a different name, a loop instead of a comprehension, an
     // extra print — never when it matches the reference character for
     // character. The reference is one solution, not the solution.
-    answer_checker_code: (question, referenceSolution, userCode, language) => ({
+    // `tests` are the task's own inputs (answerFormats.js `normalizeCodeTests`):
+    // the cases its author said the program must handle, so the checker
+    // traces those rather than guessing which inputs the task means.
+    answer_checker_code: (question, referenceSolution, userCode, language, tests = []) => ({
         system: `You mark a learner's CODE against a programming task and reply TO THEM.
 CRITICAL: Output ONLY a JSON object: {"correct": true/false/"unsure", "explanation": "..."}
 
@@ -4315,7 +4351,7 @@ Writing the explanation (2-4 sentences, plain prose, no bullet points, no headin
 3. If it works, say what makes it work and add the one thing a stronger version would do (an edge case, a cost, a clearer construct) — without pretending that was required.
 4. Do not paste the reference solution, do not praise ("great job"), do not hedge, and do not narrate your marking.
 Write every sentence as if speaking to them directly.`,
-        user: `Mark this code and write the explanation to the person who wrote it.\n\nTask: ${question}\n\nReference solution (one correct way, for your comparison only):\n${referenceSolution}\n\nTheir code:\n${userCode}\n\nOutput ONLY JSON: {"correct": true/false/"unsure", "explanation": "..."}\nIn the explanation, address them as "you" — never "the student".`
+        user: `Mark this code and write the explanation to the person who wrote it.\n\nTask: ${question}\n\nReference solution (one correct way, for your comparison only):\n${referenceSolution}${codeTestList(tests)}\n\nTheir code:\n${userCode}\n\nOutput ONLY JSON: {"correct": true/false/"unsure", "explanation": "..."}\nIn the explanation, address them as "you" — never "the student".`
     }),
     // "Explain it to me" on a mastery check / quiz review answer. The point is to
     // keep the learner INSIDE the assessment loop: otherwise a missed question
@@ -4776,7 +4812,7 @@ ${priorFault}` : ''}`
         // with the solution, never served unread.
         if (question.type === 'code') {
             const tests = Array.isArray(question.tests) && question.tests.length
-                ? `\n\nTEST INPUTS (the reference and the learner's code are both run on each; what they produce must match):\n${question.tests.map((t, i) => `${i + 1}. ${typeof t.call === 'string' ? `call: ${t.call}` : `standard input: ${JSON.stringify(t.stdin)}`}${typeof t.expect === 'string' ? `  (author expects: ${t.expect})` : ''}`).join('\n')}`
+                ? `\n\nTEST INPUTS (the reference and the learner's code are both run on each; what they produce must match):\n${codeTestLines(question.tests)}`
                 : '';
             return {
                 system: `You audit the REFERENCE SOLUTION to a programming task before it is used to grade a learner. You are checking the solution, not writing one.
@@ -5099,10 +5135,15 @@ Rules:
     // project is being built from some: `{system, user}` appended to each half,
     // or '' for both — so a creation without files sends the prompts with no
     // files block at all.
-    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null } = {}) => ({
-        system: `Create the top-level categories (phases) for a learning project.\nCRITICAL: Output ONLY a JSON object with a "size" and a "categories" array.\nGenerate chronological learning phases that align with the strategic planning notes above.\n${COURSE_SIZE_RULE}${GOAL_SCOPE_RULE}Format:\n{\n  "size": "<short, standard or full>",\n  "categories": [\n    { "title": "Phase 1: Foundations", "description": "What this covers" }\n  ]\n}\n${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
+    // `sizeChoice` is the learner's pick in the New course form (courseSize.js
+    // SIZE_CHOICES); 'auto' or none leaves the size to the plan.
+    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null, sizeChoice = 'auto' } = {}) => {
+        const sizeRule = courseSizeRule(sizeChoice);
+        return {
+        system: `Create the top-level categories (phases) for a learning project.\nCRITICAL: Output ONLY a JSON object with a "size" and a "categories" array.\nGenerate chronological learning phases that align with the strategic planning notes above.\n${sizeRule.rule}${GOAL_SCOPE_RULE}Format:\n{\n  "size": "<${sizeRule.keys}>",\n  "categories": [\n    { "title": "Phase 1: Foundations", "description": "What this covers" }\n  ]\n}\n${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `PROJECT CONTEXT:\n  Project Name: ${projectName}\n  Description: ${projectDescription}\n  Your previous thoughts: ${thinkingContext}\n  Summary: ${projectSummary}${sources?.user || ''}`
-    }),
+        };
+    },
     // `size` is the plan's (server/courseSize.js); `plan` every phase in
     // order and `earlier` the sections the phases before this one already
     // have, so a phase does not write again what another teaches.
@@ -5216,23 +5257,29 @@ Do not repeat this prompt. Write in first person, dense and analytical — notes
     })
 };
 
-// True when `needle` appears in `haystack` as a whole word/phrase (bounded by
-// non-word chars or the string ends). Raw substring matching gave false
-// positives on short answers — "no" inside "now", "ion" inside "cation" — which
-// then counted as correct mastery evidence. Word boundaries kill those.
-function wholePhrasePresent(haystack, needle) {
-    if (!needle) return false;
-    const esc = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(?:^|\\W)${esc}(?:\\W|$)`).test(haystack);
+/** A code task's tests, one numbered line each, as the verifier and the code checker read them. */
+function codeTestLines(tests) {
+    return tests.map((t, i) => `${i + 1}. ${typeof t.call === 'string' ? `call: ${t.call}` : `standard input: ${JSON.stringify(t.stdin)}`}${typeof t.expect === 'string' ? `  (author expects: ${t.expect})` : ''}`).join('\n');
 }
 
-const QUICK_ACCEPT_STOPWORDS = new Set([
-    'the', 'this', 'that', 'with', 'from', 'into', 'over', 'under', 'than', 'then',
-    'they', 'them', 'there', 'their', 'what', 'when', 'where', 'which', 'while',
-    'have', 'has', 'had', 'does', 'did', 'will', 'would', 'could', 'should', 'also',
-    'and', 'but', 'not', 'for', 'are', 'was', 'were', 'been', 'being', 'some', 'more',
-    'most', 'very', 'much', 'many', 'each', 'every', 'both', 'such', 'only', 'same',
-]);
+/** The code checker's view of the tests: none, or the list after the reference. */
+function codeTestList(tests) {
+    return Array.isArray(tests) && tests.length
+        ? `\n\nTest inputs the task's author set (their code must handle each; trace it on them):\n${codeTestLines(tests)}`
+        : '';
+}
+
+/**
+ * The answers a slash key names: "gold/au" and "colour/color" are two ways to
+ * say one answer, so either is the whole of it. Only words split, and only a
+ * word of four letters or more stands for the key alone: "km/h", "mg/kg",
+ * "tcp/ip" and "1/2" are one answer each, and "au" goes to the checker.
+ */
+function keyAlternatives(key) {
+    const parts = key.split('/').map(s => s.trim());
+    if (parts.length < 2 || !parts.every(p => /^[\p{L}\p{M}\s]+$/u.test(p))) return [key];
+    return [key, ...parts.filter(p => p.replace(/[^\p{L}]/gu, '').length >= 4)];
+}
 
 /**
  * `answer_checker` for a task that tests FORM. `lang` is the course's content
@@ -5359,7 +5406,7 @@ export function parseAnswerVerdict(text) {
  * back as `formMiss` with a `hint` ('' when the model's hint gave the answer
  * away) for one more try; a content task never has one.
  */
-export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { format = 'short_answer', language = '', testsForm = false, lang = null } = {}) {
+export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { format = 'short_answer', language = '', testsForm = false, lang = null, tests = [] } = {}) {
     // Code is compared blind to whitespace and never by phrase containment: a
     // solution that contains the reference as a substring is not thereby right,
     // and one that differs by a variable name is not thereby wrong. Everything
@@ -5377,25 +5424,18 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     // that reads "Basic comparison used" is the app talking to its developer.
     if (normalizedUser === normalizedCorrect)
         return { correct: true, explanation: code ? 'That is the reference solution, line for line.' : 'That is exactly it.' };
-    // Quick accept for short answers, but only on a whole-word match in either
-    // direction (user elaborated past the key, or the key contains the user's
-    // shorter phrasing) — never a raw substring. Anything uncertain falls
-    // through to the AI checker below.
-    // The user-inside-key direction is the risky one: a key like "the axon"
-    // must not be cleared by typing "the". A fragment has to be a real word —
-    // four characters and not a function word — before it counts.
-    const trivial = normalizedUser.length < 4 || QUICK_ACCEPT_STOPWORDS.has(normalizedUser);
-    // A key that lists things ("red, blue", "Na + Cl") is answered by all of
-    // them: one item of it is half an answer, which only the checker can call.
-    // A slash names alternatives ("gold/Au", "colour/color"), so one of them
-    // is the whole answer and the quick path may take it.
-    const listKey = /[,;&+،、，；]|\s(?:and|en|und|et|y|e|i|ve|och|oraz|и|і|й|та|و)\s|\sو\S/u.test(normalizedCorrect);
+    // Quick accept for a short answer that says the key: the same words,
+    // numbers and signs, in any script, up to an article or a copula ("axon"
+    // for "the axon", "hond" for "de hond"), or one of a slash key's
+    // alternatives ("gold" for "gold/au"). Containment is never enough: "not
+    // oxygen" holds "oxygen", "котлета" holds "кот", "2x+3-1" holds "2x+3",
+    // and one item of a listed key ("red, blue") is half an answer. Any other
+    // word, a negator or a quantifier above all, goes to the checker below.
     if (
         !exact &&
         normalizedCorrect.length < 10 &&
         normalizedUser.length < 15 &&
-        (wholePhrasePresent(normalizedUser, normalizedCorrect) ||
-            (!trivial && !listKey && wholePhrasePresent(normalizedCorrect, normalizedUser)))
+        keyAlternatives(normalizedCorrect).some(k => sameUpToFiller(normalizedUser, k))
     ) {
         return {
             correct: true,
@@ -5427,9 +5467,10 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     });
     try {
         const { system, user } = code
-            ? AI_PROMPTS.answer_checker_code(question, correctAnswer, userAnswer, language)
+            ? AI_PROMPTS.answer_checker_code(question, correctAnswer, userAnswer, language, tests)
             : AI_PROMPTS.answer_checker(question, correctAnswer, userAnswer, { testsForm: form, lang });
-        const response = await generateResponse(user, system, [], { job: 'checks' });
+        // A verdict, not prose: the same answer must get the same mark twice.
+        const response = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1 });
 
         const parsed = parseAnswerVerdict(response);
         // Diagnosable, not silent: the next unparseable verdict shows what the

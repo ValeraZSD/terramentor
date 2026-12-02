@@ -125,6 +125,7 @@ const nodeProjectStmt = db.prepare('SELECT id, project_id FROM live_nodes nodes 
 const nodeRepositionStmt = db.prepare('UPDATE nodes SET position = ?, parent_id = ? WHERE id = ?');
 const nodePositionStmt = db.prepare('UPDATE nodes SET position = ? WHERE id = ?');
 const nodeParentStmt = db.prepare('SELECT parent_id, uuid, is_note FROM live_nodes nodes WHERE id = ?');
+const firstChildStmt = db.prepare('SELECT * FROM live_nodes nodes WHERE parent_id = ? ORDER BY position LIMIT 1');
 const nodeAuthoredStmt = db.prepare('SELECT title, description, is_note FROM live_nodes nodes WHERE id = ?');
 const siblingGroupStmt = db.prepare('SELECT id, position FROM live_nodes nodes WHERE project_id = ? AND parent_id IS ? ORDER BY position, id');
 const projectNodesStmt = db.prepare('SELECT * FROM live_nodes nodes WHERE project_id = ? ORDER BY position');
@@ -137,18 +138,27 @@ const nodeNoteStmt = db.prepare('SELECT is_note FROM live_nodes nodes WHERE id =
 // (`POST /api/nodes/:id/undo-move`) brings it back with its id, place and name.
 // `parents` are the rows that topics or sections left: a note leaving its topic
 // empties nothing, as the topic was never a phase. Runs inside the move's
-// transaction, after the move. Returns what it removed.
-function removeEmptied(parents) {
+// transaction, after the move. `movedFrom(parentId)` names the rows that left
+// that parent, so the Undo of THEIR move is the only one that may bring the
+// removed row back. Returns what it removed.
+function removeEmptied(parents, movedFrom) {
     const removed = [];
     for (const parentId of parents) {
         if (parentId == null) continue;
         const top = emptiedAbove(parentId, null);
         if (!top) continue;
         softDelete('nodes', top.id, { by: BY_APP });
+        removedByMove.set(top.id, new Set(movedFrom(parentId)));
+        if (removedByMove.size > 500) removedByMove.delete(removedByMove.keys().next().value);
         removed.push(top);
     }
     return removed;
 }
+
+// A row a move removed -> the rows whose move removed it. In memory: the Undo
+// lives in a toast for seconds, and after a restart it is refused, never
+// pointed at a row another move removed.
+const removedByMove = new Map();
 
 app.put('/api/nodes/reorder', (req, res) => {
     const { nodeIds, parentId } = req.body;
@@ -172,10 +182,6 @@ app.put('/api/nodes/reorder', (req, res) => {
         const bad = reparentError(nodeIds[i], parentId ?? null);
         if (bad) return res.status(400).json(keyed(bad));
     }
-    // Rows that are not notes may not go under a studied topic (server/topicWork.js).
-    const listedNotes = nodeIds.map(id => nodeNoteStmt.get(id)?.is_note);
-    const nesting = nestRefusal(parentId ?? null, listedNotes.every(Boolean));
-    if (nesting) return res.status(409).json(nesting);
     // reparentError only checks the parent against the node it is given, so a
     // null parentId (a move to the root) still needs the batch pinned to one
     // project — otherwise a mixed batch silently adopts rows from elsewhere.
@@ -186,11 +192,16 @@ app.put('/api/nodes/reorder', (req, res) => {
             return res.status(400).json(keyed('A node cannot be moved into another project'));
         }
     }
+    // Rows that are not notes may not go under a studied topic (server/topicWork.js);
+    // asked once the batch and its parent are known to be valid.
+    const listedNotes = nodeIds.map(id => nodeNoteStmt.get(id)?.is_note);
+    const nesting = nestRefusal(parentId ?? null, listedNotes.every(Boolean));
+    if (nesting) return res.status(409).json(nesting);
 
     if (nodeIds.length === 0) return res.json({ success: true });
     const projectId = rows[0].project_id;
     const listed = new Set(nodeIds);
-    const movedOut = nodeIds.map(id => nodeParentStmt.get(id)).filter(n => n.parent_id !== (parentId ?? null));
+    const movedOut = nodeIds.map(id => ({ id, ...nodeParentStmt.get(id) })).filter(n => n.parent_id !== (parentId ?? null));
     const removed = db.transaction(() => {
         nodeIds.forEach((id, index) => nodeRepositionStmt.run(index, parentId, id));
         // A list that is not the whole group (a tab that loaded before another
@@ -200,7 +211,9 @@ app.put('/api/nodes/reorder', (req, res) => {
         const group = siblingGroupStmt.all(projectId, parentId)
             .sort((a, b) => a.position - b.position || Number(!listed.has(a.id)) - Number(!listed.has(b.id)));
         group.forEach((n, index) => { if (n.position !== index) nodePositionStmt.run(index, n.id); });
-        return removeEmptied([...new Set(movedOut.filter(n => !n.is_note).map(n => n.parent_id))]);
+        const topics = movedOut.filter(n => !n.is_note);
+        return removeEmptied([...new Set(topics.map(n => n.parent_id))],
+            (p) => topics.filter(n => n.parent_id === p).map(n => n.id));
     })();
     for (const n of movedOut) markLearnerEdit('node', n.uuid, ['parent']);
     if (removed.length) scheduleNodeSync();
@@ -359,7 +372,7 @@ app.post('/api/nodes', (req, res) => {
     // otherwise only a start, an import or a model change runs one.
     scheduleSearchWords();
     if (first_topic === undefined) return res.json(node);
-    res.json({ ...node, first_topic: db.prepare('SELECT * FROM live_nodes nodes WHERE parent_id = ? ORDER BY position LIMIT 1').get(id) });
+    res.json({ ...node, first_topic: firstChildStmt.get(id) });
 });
 
 // A topic made by the tree's own writes (a phase's first topic, the row added
@@ -455,11 +468,11 @@ app.put('/api/nodes/:id', (req, res) => {
 
     const before = nodeAuthoredStmt.get(req.params.id);
     const moved = parent_id !== undefined && parent_id !== current.parent_id;
-    db.transaction(() => {
+    const removed = db.transaction(() => {
         db.prepare(`UPDATE nodes SET ${setClauses.join(', ')} WHERE id = ?`).run(...values);
         // The kind the row had when it left: a topic that leaves as a note
         // still empties its phase, a note that leaves as a topic empties nothing.
-        if (moved && !before.is_note) removeEmptied([current.parent_id]);
+        return moved && !before.is_note ? removeEmptied([current.parent_id], () => [current.id]) : [];
     })();
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
     // The editor is a person's hand: a course update that also changes one of
@@ -478,7 +491,10 @@ app.put('/api/nodes/:id', (req, res) => {
     if (title !== undefined || description !== undefined || is_note !== undefined || parent_id !== undefined) {
         scheduleNodeSync();
     }
-    res.json(node);
+    // A phase the move emptied went with it, hidden from Recently deleted as
+    // the app's own removal: the answer names it, as /move does, so the
+    // caller can offer undo-move.
+    res.json(removed.length ? { ...node, removed } : node);
 });
 
 // The phase or section a delete of this node would leave with nothing in it
@@ -563,7 +579,7 @@ app.put('/api/nodes/:id/move', (req, res) => {
     }
     db.transaction(() => {
         placeNode(node, parent_id, position);
-        if (parent_id !== node.parent_id && !node.is_note) removeEmptied([node.parent_id]);
+        if (parent_id !== node.parent_id && !node.is_note) removeEmptied([node.parent_id], () => [node.id]);
     })();
     if (parent_id !== node.parent_id) {
         markLearnerEdit('node', node.uuid, ['parent']);
@@ -631,7 +647,7 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
             // there, and the wrap's own group lost the wrapped topic too.
             siblingGroupStmt.all(node.project_id, moving.parent_id)
                 .forEach((s, idx) => { if (s.position !== idx) nodePositionStmt.run(idx, s.id); });
-            if (!moving.is_note) removed = removeEmptied([moving.parent_id]);
+            if (!moving.is_note) removed = removeEmptied([moving.parent_id], () => [moving.id]);
         }
         return { container: db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(id), removed };
     })();
@@ -663,7 +679,10 @@ app.post('/api/nodes/:id/undo-move', (req, res) => {
     if (position !== undefined && !isPosition(position)) return res.status(400).json(keyed('Position must be a whole number, 0 or more.'));
     const notUndoable = { ...keyed('That can no longer be undone.'), code: 'not_undoable' };
     const removedRow = db.prepare('SELECT project_id, deleted_by FROM nodes WHERE id = ? /* with deleted */').get(removedId);
-    if (!removedRow || removedRow.project_id !== node.project_id || removedRow.deleted_by !== BY_APP || node.parent_id !== from) {
+    // Only the row THIS node's move removed: a phase another move emptied is
+    // not this Undo's to bring back.
+    if (!removedRow || removedRow.project_id !== node.project_id || removedRow.deleted_by !== BY_APP || node.parent_id !== from
+        || !removedByMove.get(removedId)?.has(node.id)) {
         return res.status(409).json(notUndoable);
     }
     const failed = db.transaction(() => {
@@ -684,6 +703,7 @@ app.post('/api/nodes/:id/undo-move', (req, res) => {
         refusal = err.refusal;
     }
     if (refusal) return res.status(409).json({ ...refusal, code: 'not_undoable' });
+    removedByMove.delete(removedId);
     markLearnerEdit('node', node.uuid, ['parent']);
     scheduleNodeSync();
     res.json(projectNodesStmt.all(node.project_id));
