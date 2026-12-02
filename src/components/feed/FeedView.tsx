@@ -320,7 +320,10 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const blocks = useMemo(() => courseBlocks(groups), [groups]);
     // The topic's first lesson, still being written or failed to be: the page
     // shows that and nothing else until it lands.
-    const pending = studying && lessonPending(feedCards, lessonWrite);
+    // Not on a finished topic's page: its Overview stays, and the card under
+    // it says the lesson is being written (RevisitCard).
+    const revisiting = lessonWrite != null && feedCards.some(c => c.kind === 'revisit' && c.nodeId === lessonWrite.nodeId);
+    const pending = studying && !revisiting && lessonPending(feedCards, lessonWrite);
     const revisitWriting = feedCards.some(c => c.kind === 'revisit' && c.writing);
 
     // The header of a TOPIC stream, and only a topic stream.

@@ -39,7 +39,7 @@
 // server/ (the pre-change code, e.g. `git archive origin/main server | tar -x
 // -C temp/main`); it is expected to FAIL.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -561,6 +561,13 @@ console.log('\n8. on the page, a new version lands where the old text was');
     } finally {
         rmSync(bundleDir, { recursive: true, force: true });
     }
+    // "Write the lesson" on a finished topic: the page keeps its Overview and
+    // checkpoint (the card under it says it is writing), never the whole-page
+    // wait an open topic's first lesson gets.
+    const view = readFileSync(new URL('../src/components/feed/FeedView.tsx', import.meta.url), 'utf8');
+    ok('a finished topic\'s page stays in place while its lesson is written',
+        /const revisiting = lessonWrite != null && feedCards\.some\(c => c\.kind === 'revisit' && c\.nodeId === lessonWrite\.nodeId\)/.test(view)
+        && /const pending = studying && !revisiting && lessonPending\(/.test(view));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
