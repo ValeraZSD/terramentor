@@ -182,6 +182,10 @@ export const KNOWN_GAPS = Object.freeze([
     // Calls that do not read the lessons at all.
     ...gaps('lessons', 'missing', 'lessons', ['material.cards', 'cards.write', 'explain.question', 'placement.write', 'paper.write']),
     ...gaps('lessons', 'missing', 'drills', ['material.cards', 'cards.write', 'explain.question', 'placement.write', 'paper.write']),
+    // The feed's question on a part with no lesson read yet, and the checker
+    // of every writer above that reads no lessons.
+    ...gaps('lessons', 'missing', 'lessons', ['feed.question', 'verify.question']),
+    ...gaps('lessons', 'missing', 'drills', ['feed.question', 'verify.question']),
     ...gaps('caps', 'must-go', 'notes', [
         'feed.question', 'verify.question', 'material.check', 'material.cards',
         'quiz.write', 'cards.write', 'placement.write', 'paper.write',
@@ -203,4 +207,6 @@ export const KNOWN_GAPS = Object.freeze([
     // writer read, and cuts a long Overview before the end the other writers read.
     ...otherSource('verify.question', ['feed.question', 'material.check', 'quiz.write', 'placement.write', 'paper.write']),
     ...otherSource('verify.items', ['material.cards', 'cards.write']),
+    // The lesson check reads the part, not the Overview and passages it was written from.
+    ...otherSource('verify.lesson', ['feed.lesson']),
 ]);

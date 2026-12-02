@@ -342,7 +342,6 @@ const NOT_DRIVEN = {
     'short.write_now': 'course creation',
     'short.build': 'course creation',
     'wordlist.batch': 'a word-list deck: no topic context',
-    'feed.outline': 'driven on a new topic below, not in the per-library runs',
     'feed.bank_map': 'runs only when a topic has a question bank to place',
     'verify.visual': 'runs only on a lesson part with a finished visual, and reads only the prose around it',
     'quiz.stream': 'the background-task form of quiz.write: the same prompt builder',
@@ -376,9 +375,13 @@ check('every recorded call is attributed to a row', unnamed.length === 0,
 // ---- 1. present and absent ---------------------------------------------------------------
 console.log('\n--- 1. each driven call carries what its row asks for, and nothing it forbids ---');
 const driven = new Map(); // callId -> first call of the normal library
-for (const [name, list] of SCENARIO_CALLS) for (const c of list) if (c.callId && !driven.has(c.callId) && !name.startsWith('big ')) driven.set(c.callId, c);
+const normalCalls = [...SCENARIO_CALLS].filter(([name]) => !name.startsWith('big ')).flatMap(([, list]) => list).filter(c => c.callId);
+for (const c of normalCalls) if (!driven.has(c.callId)) driven.set(c.callId, c);
 const differences = [];
-for (const [id, c] of driven) {
+// Every call, not the first of each row: one checker serves several writers,
+// and a later scenario's prompt can differ from the first one's.
+for (const c of normalCalls) {
+    const id = c.callId;
     const row = CONTRACT[id];
     if (!row) { check(`${id} is a row of the contract`, false); continue; }
     const got = piecesIn(c.system + '\n' + c.user);
@@ -424,15 +427,16 @@ const sourceOf = (c) => {
     return s.join(',');
 };
 for (const [name, list] of SCENARIO_CALLS) {
-    const writer = list.find(c => CONTRACT[c.callId]?.verifiedBy);
-    if (!writer) continue;
-    const checkerId = CONTRACT[writer.callId].verifiedBy;
-    const checkers = list.filter(c => c.callId === checkerId);
-    for (const v of checkers) {
-        if (sourceOf(v) !== sourceOf(writer)) {
-            differences.push({ call: checkerId, piece: null, kind: 'other-source', writer: writer.callId,
-                detail: `${name}: the writer read [${sourceOf(writer)}], the checker [${sourceOf(v)}]` });
-            break;
+    // Every writer in the scenario: the feed writes a lesson and a question,
+    // each with its own checker.
+    const writerIds = [...new Set(list.filter(c => CONTRACT[c.callId]?.verifiedBy).map(c => c.callId))];
+    for (const writerId of writerIds) {
+        const writer = list.find(c => c.callId === writerId);
+        const checkerId = CONTRACT[writerId].verifiedBy;
+        const checker = list.find(c => c.callId === checkerId && sourceOf(c) !== sourceOf(writer));
+        if (checker) {
+            differences.push({ call: checkerId, piece: null, kind: 'other-source', writer: writerId,
+                detail: `${name}: the writer read [${sourceOf(writer)}], the checker [${sourceOf(checker)}]` });
         }
     }
 }
@@ -471,7 +475,7 @@ console.log('\n--- which rows are driven ---');
 const drivenIds = new Set([...SCENARIO_CALLS.values()].flat().map(c => c.callId).filter(Boolean));
 const neither = Object.keys(CONTRACT).filter(id => !drivenIds.has(id) && !Object.hasOwn(NOT_DRIVEN, id));
 check(`every row is driven here (${drivenIds.size}) or named in NOT_DRIVEN (${Object.keys(NOT_DRIVEN).filter(id => !drivenIds.has(id)).length})`, neither.length === 0, neither.join(', '));
-const both = Object.keys(NOT_DRIVEN).filter(id => drivenIds.has(id) && id !== 'feed.outline');
+const both = Object.keys(NOT_DRIVEN).filter(id => drivenIds.has(id));
 check('...and NOT_DRIVEN names no row that is driven', both.length === 0, both.join(', '));
 const strangers = Object.keys(NOT_DRIVEN).filter(id => !Object.hasOwn(CONTRACT, id));
 check('...nor a row the contract does not have', strangers.length === 0, strangers.join(', '));
