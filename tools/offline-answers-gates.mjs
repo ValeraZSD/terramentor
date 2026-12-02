@@ -308,6 +308,34 @@ const keptList = (p) => JSON.parse(p.w.localStorage.getItem(KEPT_KEY) || '[]');
     p.close();
 }
 {
+    // The app is locked (it asks for its password first): every send gets a
+    // 401 until the learner unlocks it, however many starts that takes.
+    const storage = { [KEPT_KEY]: JSON.stringify([keptFeed('locked1', 'question:24')]) };
+    const p = page({ storage, routes: { [CONSUME]: () => json({ error: 'Sign in first', authRequired: true }, 401) } });
+    await p.wait(300);
+    for (let i = 0; i < 6; i++) await p.g.act(async () => { await p.g.useStore.getState().sendKeptAnswers?.(); });
+    const left = keptList(p);
+    check('a locked app\'s refusal costs no try: after seven sends the answer is still kept, with no toast',
+        p.sent(CONSUME).length >= 7 && left.length === 1 && !left[0].tries && p.toasts().length === 0,
+        `${p.sent(CONSUME).length} sent; left ${JSON.stringify(left.map(a => [a.id, a.tries]))}; ${p.toasts().join(' | ')}`);
+    p.close();
+}
+{
+    // A kept entry whose card text was damaged in storage (or written by a
+    // build that stored it differently) still sends, and the card still draws.
+    const bad = { ...keptFeed('odd1', QCARD.key), shown: { correct: true, answer: { text: 'Paris' } } };
+    const p = page({ storage: { [KEPT_KEY]: JSON.stringify([bad]) }, mode: 'gone' });
+    await p.goAway();
+    let drew = true;
+    try {
+        const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+        await p.wait();
+        drew = KEPT.test(c.host.textContent);
+    } catch { drew = false; }
+    check('a kept answer with a damaged "shown" still draws its card as not saved yet', drew);
+    p.close();
+}
+{
     // A question card's key names a place in its bank; a report on the
     // computer can put another question there.
     const kept = { ...keptFeed('moved1', QCARD.key), payload: { ...keptFeed('moved1', QCARD.key).payload, uuid: MCQ(0).uuid } };
@@ -388,6 +416,28 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait(200);
     check('...and a rating key sends nothing, toasts nothing', p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.toasts().length === 0,
         `${p.sent('/api/ai/flashcards/9', 'PUT').length} sent; ${p.toasts().join(' | ')}`);
+    p.close();
+}
+{
+    // One card rated with the computer there; then it goes. Undo writes the
+    // old schedule back, so it is greyed out like the ratings.
+    const FC2 = { ...FC, id: 10, front: 'de stoel', back: 'the chair' };
+    const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC), '/api/ai/flashcards/10': () => json(FC2) } });
+    p.mount(p.h(p.g.M.GlobalFlashcardReview, { fetchCards: async () => [FC, FC2], onClose() { } }));
+    await p.wait(300);
+    await p.click(p.buttons(p.w.document.body, 'Reveal answer')[0]);
+    await p.wait();
+    await p.click(ratingButtons(p.w.document.body)[2]);
+    await p.wait(300);
+    const undo = () => p.buttons(p.w.document.body, 'Undo the last rating')[0];
+    check('fixture: after a rating with the computer there, Undo is offered', !!undo() && !undo().disabled, `undo=${!!undo()} disabled=${undo()?.disabled}`);
+    await p.goAway();
+    check('computer gone: Undo is greyed out too', !!undo()?.disabled, `disabled=${undo()?.disabled}`);
+    const before = p.sent('/api/ai/flashcards/9', 'PUT').length;
+    await p.click(undo());
+    await p.wait(200);
+    check('...and pressing it sends nothing, toasts nothing', p.sent('/api/ai/flashcards/9', 'PUT').length === before && p.toasts().length === 0,
+        `${p.sent('/api/ai/flashcards/9', 'PUT').length - before} sent; ${p.toasts().join(' | ')}`);
     p.close();
 }
 
@@ -671,6 +721,8 @@ console.log('--- the drill route writes a round once, however often it is sent -
     check('a malformed id is refused, nothing written', bad === 400 && rounds(a) === 2, `${bad}, ${rounds(a)} rounds`);
     const reused = await post(b, round);
     check('the same id for another topic is refused, nothing written', reused === 409 && rounds(b) === 0, `${reused}, ${rounds(b)} rounds`);
+    const gone = await post(999999, { score: 1, total: 2, attemptId: 'round0002' });
+    check('a round for a topic that is gone is refused for good (404), not failed as a 500 the phone would retry', gone === 404, `${gone}`);
     server.closeAllConnections?.();
     await new Promise(r => server.close(r));
     db.close();
