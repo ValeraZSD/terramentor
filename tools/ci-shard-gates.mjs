@@ -94,6 +94,16 @@ for (const [group, members] of Object.entries(GROUPS)) {
     check(`--shard ${group} lists exactly the suites of ${members.join(', ')}`,
         listed.status === 0 && JSON.stringify([...listed.lines].sort()) === JSON.stringify(union), `${listed.status}\n${listed.out}`);
 }
+// The browser shards are placed by hand, by their times on CI's Windows runner: this gate's own
+// copy, so a suite moved or a browser suite left out of them fails here until both agree.
+const BROWSER_PLACES = {
+    'browser-scroll': ['tools/page-scroll-gates.mjs'],
+    'browser-layout': ['tools/larger-ui-gates.mjs', 'tools/panel-fit-gates.mjs'],
+    'browser-other': ['tools/assistant-scroll-gates.mjs', 'tools/perf-budget-gates.mjs', 'tools/plan-views-gates.mjs'],
+};
+for (const [shard, want] of Object.entries(BROWSER_PLACES)) {
+    check(`${shard} holds exactly ${want.map((s) => s.slice(6)).join(', ')}`, JSON.stringify([...byShard[shard]].sort()) === JSON.stringify(want), byShard[shard].join('\n'));
+}
 // The halves are split by a hash of the name, not by hand: a hash that put most suites on one side would bring back the wait.
 const [r1, r2] = [byShard['rest-1'].length, byShard['rest-2'].length];
 check(`neither half of the rest holds more than 60% of it (${r1} and ${r2})`, Math.max(r1, r2) <= 0.6 * (r1 + r2));

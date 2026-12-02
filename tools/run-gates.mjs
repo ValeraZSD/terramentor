@@ -71,8 +71,7 @@
  * Shards. CI splits the suites over several runners so no one of them waits for
  * the slowest suites in turn. Every suite is in exactly one shard:
  *   axe             tools/axe-gates.mjs, on a runner of its own;
- *   browser-scroll  page-scroll-gates, the slowest browser suite after axe
- *                   (about six minutes on CI's Windows runner, December 2026);
+ *   browser-scroll  page-scroll-gates, the slowest browser suite after axe;
  *   browser-layout  panel-fit-gates and larger-ui-gates;
  *   browser-other   the other browser suites (BROWSER_SHARD_OF names each one);
  *   rest-1, rest-2  everything else, the jsdom harnesses included, split by a
@@ -100,8 +99,9 @@ const HARNESSES = ['harness', 'anki-harness', 'vault-harness', 'dock-harness'];
 /**
  * Suites that build dist/ and open screens in a browser: minutes, not seconds.
  * Each names the CI shard it runs on (see Shards above), placed by hand so the
- * three browser shards take about as long as each other on CI's Windows runner
- * (about six, six and four minutes, December 2026).
+ * three browser shards take about as long as each other on CI's Windows runner.
+ * Each suite's time is on its PASS line in a Gates job log; re-place them from
+ * those when one shard's job runs well past the others.
  */
 const BROWSER_SHARD_OF = {
     'axe-gates.mjs': 'axe',
@@ -156,7 +156,7 @@ function fnv1a(text) {
  * one-letter rename would move a suite to the other half.
  */
 const shardOf = (name, harness, key) => {
-    if (!harness && BROWSER_SHARD_OF[name]) return BROWSER_SHARD_OF[name];
+    if (!harness && Object.hasOwn(BROWSER_SHARD_OF, name)) return BROWSER_SHARD_OF[name];
     return (fnv1a(key) >>> 16) & 1 ? 'rest-2' : 'rest-1';
 };
 
