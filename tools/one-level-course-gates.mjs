@@ -395,6 +395,9 @@ const fresh = addProject('Fresh course');
 const saving = await whileSaving(fresh, 'Beats');
 eq('while the first row of an empty course is saved, the board still says Topics', saving.heading, 'Topics');
 eq('…and the open dialog still says what it was opened to add', saving.dialogTitle, 'Create topic');
+const boardSrc = src('src/components/NodeTree.tsx');
+check('…since the dialog is open exactly while it holds the words it opened with, never a first render\'s',
+    /useState<TopLevelWords \| null>\(null\)/.test(boardSrc) && boardSrc.includes('isOpen={createWords !== null}'));
 
 // ---- the toast after an add names what was added ------------------------------------
 // Read from the course BEFORE the new row, as the board's Add button named it.

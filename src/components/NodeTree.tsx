@@ -17,7 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { TextInput } from './ui/Field';
 import { inlineDelta } from '../utils/direction';
-import { topLevelWords } from '../utils/outlineWords';
+import { topLevelWords, type TopLevelWords } from '../utils/outlineWords';
 
 export default function NodeTree() {
     const { t } = useTranslation();
@@ -64,16 +64,18 @@ export default function NodeTree() {
         }, 3000);
         return () => clearInterval(interval);
     }, [loadProjects]);
-    const [showCreate, setShowCreate] = useState(false);
     const [newTitle, setNewTitle] = useState('');
     const expanded = useStore(s => s.expanded);
     // Phases, or topics in a course with no phases: the sidebar and the
     // dashboard decide it by the same rule.
     const project = projects.find(p => p.id === currentProjectId);
     const words = useMemo(() => topLevelWords(tree, project), [tree, project]);
-    // The add dialog keeps the words it opened with: the row it saves can
-    // change the course's shape while the dialog is still on screen.
-    const [createWords, setCreateWords] = useState(words);
+    // The add dialog is open while it holds the words it opened with (null:
+    // closed). Opening it is the only way to set them, so it never shows words
+    // from an older render, and the row it saves can change the course's shape
+    // while it is still on screen without renaming it.
+    const [createWords, setCreateWords] = useState<TopLevelWords | null>(null);
+    const dialogWords = createWords ?? words;
 
     // ONE drag context for the whole board, so a row can be carried from one
     // category card into another (a context per card would keep a row inside
@@ -133,7 +135,7 @@ export default function NodeTree() {
     const handleCreate = async () => {
         if (!newTitle.trim()) return;
         await createNode({ title: newTitle, parent_id: null });
-        setShowCreate(false);
+        setCreateWords(null);
         setNewTitle('');
     };
 
@@ -284,7 +286,7 @@ export default function NodeTree() {
                 <Button
                     size="sm"
                     variant="primary"
-                    onClick={() => { setCreateWords(words); setShowCreate(true); }}
+                    onClick={() => setCreateWords(words)}
                     icon={<Plus className="w-4 h-4" aria-hidden="true" />}
                     className="shrink-0 whitespace-nowrap"
                 >
@@ -358,8 +360,8 @@ export default function NodeTree() {
                 )}
             </div>
 
-            <Modal isOpen={showCreate} onClose={() => setShowCreate(false)} title={t(createWords.create)} footer={<>
-                <Button variant="quiet" onClick={() => setShowCreate(false)}>
+            <Modal isOpen={createWords !== null} onClose={() => setCreateWords(null)} title={t(dialogWords.create)} footer={<>
+                <Button variant="quiet" onClick={() => setCreateWords(null)}>
                     {t("Cancel")}
                 </Button>
                 <Button variant="primary" onClick={handleCreate} disabled={!newTitle.trim()}>
@@ -367,11 +369,11 @@ export default function NodeTree() {
                 </Button>
             </>}>
                 <div>
-                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">{t(createWords.name)}</label>
+                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">{t(dialogWords.name)}</label>
                     <TextInput
                         value={newTitle}
                         onChange={e => setNewTitle(e.target.value)}
-                        placeholder={t(createWords.example)}
+                        placeholder={t(dialogWords.example)}
                         autoFocus
                         onKeyDown={e => e.key === 'Enter' && handleCreate()}
                     />
