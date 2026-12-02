@@ -81,6 +81,7 @@ export default function NodeTree() {
     const [firstTopic, setFirstTopic] = useState('');
     const firstTopicRef = useRef<HTMLInputElement>(null);
     const canCreate = !!newTitle.trim() && (!withFirstTopic || !!firstTopic.trim());
+    const [creating, setCreating] = useState(false);
 
     // ONE drag context for the whole board, so a row can be carried from one
     // category card into another (a context per card would keep a row inside
@@ -138,10 +139,14 @@ export default function NodeTree() {
     };
 
     const handleCreate = async () => {
-        if (!canCreate) return;
-        await createNode(withFirstTopic
+        if (!canCreate || creating) return;
+        setCreating(true);
+        const created = await createNode(withFirstTopic
             ? { title: newTitle, parent_id: null, first_topic: firstTopic }
             : { title: newTitle, parent_id: null });
+        setCreating(false);
+        // Refused: the dialog stays open with what was typed (the toast says why).
+        if (!created) return;
         setCreateWords(null);
         setNewTitle('');
         setFirstTopic('');
@@ -372,7 +377,7 @@ export default function NodeTree() {
                 <Button variant="quiet" onClick={() => setCreateWords(null)}>
                     {t("Cancel")}
                 </Button>
-                <Button variant="primary" onClick={handleCreate} disabled={!canCreate}>
+                <Button variant="primary" onClick={handleCreate} busy={creating} disabled={!canCreate}>
                     {t("Create")}
                 </Button>
             </>}>
