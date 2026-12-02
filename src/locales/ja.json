@@ -3589,6 +3589,7 @@
   "The time allowed must be a whole number of minutes, at least 1": "制限時間は 1 以上の整数の分数で指定します",
   "The time away must be a whole number of seconds, from 1 to a day": "離席時間は1秒から1日までの整数の秒数でなければなりません",
   "The topic belongs to another project": "そのトピックは別のプロジェクトに属しています",
+  "The topic changed since this lesson was written.": "このレッスンが書かれた後にトピックが変更されました。",
   "The topic of question {{question}} is not in this course": "問題 {{question}} のトピックは、このコースにありません",
   "The topic stays completed.": "このトピックは完了のままです。",
   "The topic stays completed. This score goes into its mastery estimate.": "このトピックは完了のままです。このスコアは習熟度の推定に反映されます。",

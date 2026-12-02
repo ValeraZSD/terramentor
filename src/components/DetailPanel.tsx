@@ -12,6 +12,7 @@ import MarkdownNotes from './MarkdownNotes';
 import StudyTools from './StudyTools';
 import { TopicStudyTime } from './studyTime/StudyTime';
 import TopicEvidence from './evidence/TopicEvidence';
+import TopicLesson from './TopicLesson';
 import StatusBadge from './StatusBadge';
 import ExternalSearchButton from './ExternalSearchButton';
 import { FileText, Circle, Clock, CheckCircle, MinusCircle, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck } from 'lucide-react';
@@ -432,6 +433,13 @@ export default function DetailPanel() {
                             has taken, by the study clock. A note is material
                             read as part of its topic, so its time is the topic's. */}
                         {!isNote && selectedNodeId != null && <TopicStudyTime nodeId={selectedNodeId} />}
+
+                        {/* A closed topic's kept lesson, to read again. An open
+                            topic's Study page shows its parts in the stream. */}
+                        {isLeaf && !isNote && selectedNodeId != null && currentProjectId != null
+                            && (node.status === 'completed' || node.status === 'skipped') && (
+                            <TopicLesson nodeId={selectedNodeId} projectId={currentProjectId} refreshKey={`${node.status}:${node.description ?? ''}`} />
+                        )}
 
                         {/* What the app thinks you know about this topic, and
                             the answers that say so. Work leaves only: a section's

@@ -4053,6 +4053,7 @@
   "The time allowed must be a whole number of minutes, at least 1": "Il tempo concesso deve essere un numero intero di minuti, almeno 1",
   "The time away must be a whole number of seconds, from 1 to a day": "Il tempo di assenza deve essere un numero intero di secondi, da 1 a un giorno",
   "The topic belongs to another project": "L'argomento appartiene a un altro progetto",
+  "The topic changed since this lesson was written.": "L'argomento è cambiato da quando è stata scritta questa lezione.",
   "The topic of question {{question}} is not in this course": "L'argomento della domanda {{question}} non è in questo corso",
   "The topic stays completed.": "L'argomento resta completato.",
   "The topic stays completed. This score goes into its mastery estimate.": "L'argomento resta completato. Questo punteggio entra nella stima della tua padronanza.",

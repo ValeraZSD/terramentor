@@ -3821,6 +3821,7 @@
   "The time allowed must be a whole number of minutes, at least 1": "De toegestane tijd moet een geheel aantal minuten zijn, minstens 1",
   "The time away must be a whole number of seconds, from 1 to a day": "De afwezige tijd moet een heel aantal seconden zijn, van 1 tot een dag",
   "The topic belongs to another project": "Het onderwerp hoort bij een ander project",
+  "The topic changed since this lesson was written.": "Het onderwerp is gewijzigd sinds deze les is geschreven.",
   "The topic of question {{question}} is not in this course": "Het onderwerp van vraag {{question}} zit niet in deze cursus",
   "The topic stays completed.": "Het onderwerp blijft afgerond.",
   "The topic stays completed. This score goes into its mastery estimate.": "Het onderwerp blijft afgerond. Deze score telt mee in de schatting van je beheersing.",

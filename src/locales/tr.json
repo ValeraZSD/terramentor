@@ -3821,6 +3821,7 @@
   "The time allowed must be a whole number of minutes, at least 1": "Tanınan süre, en az 1 olan bir tam sayıda dakika olmalı",
   "The time away must be a whole number of seconds, from 1 to a day": "Uzakta geçen süre 1 saniye ile bir gün arasında tam sayı olmalı",
   "The topic belongs to another project": "Konu başka bir projeye ait",
+  "The topic changed since this lesson was written.": "Bu ders yazıldıktan sonra konu değişti.",
   "The topic of question {{question}} is not in this course": "{{question}}. sorunun konusu bu kursta yok",
   "The topic stays completed.": "Konu tamamlanmış olarak kalıyor.",
   "The topic stays completed. This score goes into its mastery estimate.": "Konu tamamlanmış olarak kalıyor. Bu puan, konunun ustalık tahminine katılır.",

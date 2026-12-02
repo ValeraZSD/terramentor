@@ -963,6 +963,18 @@ export interface FeedRevisitCard extends FeedCardCommon {
     writing: boolean;
     /** The last try at writing it failed; the press is offered again. */
     failed?: boolean;
+    /** The topic's Overview or Material was edited after its lesson was written. */
+    changed?: boolean;
+}
+
+/** A topic's saved lesson in brief (`lessonSummary`, server/savedLessons.js). */
+export interface LessonSummary {
+    /** Parts kept, a reported one not counted. */
+    parts: number;
+    /** Of those, parts read. */
+    read: number;
+    /** The topic was edited after its lesson was written. */
+    changed: boolean;
 }
 
 /** A lesson part already read (`readLessonParts`, server/feed.js); the text

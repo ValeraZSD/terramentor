@@ -3589,6 +3589,7 @@
   "The time allowed must be a whole number of minutes, at least 1": "限时必须是不少于 1 的整数分钟",
   "The time away must be a whole number of seconds, from 1 to a day": "离开的时间必须是整数秒，从 1 秒到一天",
   "The topic belongs to another project": "该主题属于另一个项目",
+  "The topic changed since this lesson was written.": "编写本课后，该主题已有更改。",
   "The topic of question {{question}} is not in this course": "第 {{question}} 题的主题不在本课程中",
   "The topic stays completed.": "该主题仍为已完成。",
   "The topic stays completed. This score goes into its mastery estimate.": "该主题仍为已完成。这次得分会计入它的掌握度估计。",

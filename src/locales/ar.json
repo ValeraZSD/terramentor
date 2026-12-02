@@ -4749,6 +4749,7 @@
   "The time allowed must be a whole number of minutes, at least 1": "يجب أن يكون الوقت المسموح به عددا صحيحا من الدقائق، لا يقل عن 1",
   "The time away must be a whole number of seconds, from 1 to a day": "يجب أن يكون وقت الغياب عددا صحيحا من الثواني، من 1 إلى يوم كامل",
   "The topic belongs to another project": "الموضوع ينتمي إلى دورة أخرى",
+  "The topic changed since this lesson was written.": "تغيّر الموضوع منذ كتابة هذا الدرس.",
   "The topic of question {{question}} is not in this course": "موضوع السؤال {{question}} ليس في هذه الدورة",
   "The topic stays completed.": "يبقى الموضوع مكتملا.",
   "The topic stays completed. This score goes into its mastery estimate.": "يبقى الموضوع مكتملا. تدخل هذه النتيجة في تقدير إتقانه.",

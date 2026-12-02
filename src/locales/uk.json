@@ -4285,6 +4285,7 @@
   "The time allowed must be a whole number of minutes, at least 1": "Відведений час має бути цілою кількістю хвилин, не менше 1",
   "The time away must be a whole number of seconds, from 1 to a day": "Час відсутності має бути цілим числом секунд, від 1 до однієї доби",
   "The topic belongs to another project": "Тема належить до іншого проєкту",
+  "The topic changed since this lesson was written.": "Тема змінилася відтоді, як цей урок було написано.",
   "The topic of question {{question}} is not in this course": "Теми запитання {{question}} немає в цьому курсі",
   "The topic stays completed.": "Тема залишається завершеною.",
   "The topic stays completed. This score goes into its mastery estimate.": "Тема залишається завершеною. Цей результат враховується в оцінці вашої майстерності.",

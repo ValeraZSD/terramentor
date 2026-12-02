@@ -51,10 +51,20 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
                 <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
                     {t("Could not write it")}
                 </p>
-            ) : !card.canWrite && (
-                <p className="text-sm text-slate-600 dark:text-slate-300">
-                    {t("Connect an AI model in Settings to write a lesson.")}
-                </p>
+            ) : (
+                <>
+                    {/* The Overview or Material edited since: the reason to press. */}
+                    {card.changed && (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                            {t("The topic changed since this lesson was written.")}
+                        </p>
+                    )}
+                    {!card.canWrite && (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">
+                            {t("Connect an AI model in Settings to write a lesson.")}
+                        </p>
+                    )}
+                </>
             )}
         </div>
     );

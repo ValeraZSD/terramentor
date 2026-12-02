@@ -3821,6 +3821,7 @@
   "The time allowed must be a whole number of minutes, at least 1": "The time allowed must be a whole number of minutes, at least 1",
   "The time away must be a whole number of seconds, from 1 to a day": "The time away must be a whole number of seconds, from 1 to a day",
   "The topic belongs to another project": "The topic belongs to another project",
+  "The topic changed since this lesson was written.": "The topic changed since this lesson was written.",
   "The topic of question {{question}} is not in this course": "The topic of question {{question}} is not in this course",
   "The topic stays completed.": "The topic stays completed.",
   "The topic stays completed. This score goes into its mastery estimate.": "The topic stays completed. This score goes into its mastery estimate.",
