@@ -1100,7 +1100,7 @@ interface AppState {
      * `first_topic` makes a phase with its first topic in one write.
      */
     createNode: (nodeData: Partial<Node> & { first_topic?: string }) => Promise<Node | null>;
-    /** Open the wrap dialog on a topic, asked from its menu ("Put in a phase", "Put in a section"). */
+    /** Open the wrap dialog on a topic, asked from its menu ("Put it in a phase", "Put it in a section"). */
     askWrap: (topic: Pick<Node, 'id' | 'title' | 'parent_id'>) => void;
     /** Put the wrap dialog's topic in a new phase or section named `title`; false when it failed (a toast says so). */
     wrapTopic: (title: string) => Promise<boolean>;

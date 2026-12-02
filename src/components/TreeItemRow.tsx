@@ -265,7 +265,7 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
                         )}
                         {isLeaf && (
                             <MenuItem onSelect={() => askWrap(node)} icon={<FolderPlus className="w-4 h-4" />}>
-                                {t("Put in a section")}
+                                {t("Put it in a section")}
                             </MenuItem>
                         )}
                         {isLeaf && node.status !== 'skipped' && (

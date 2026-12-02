@@ -261,7 +261,7 @@ function TopicRow({ node, isNext, dropSide }: { node: TreeNode; isNext: boolean;
                     )}
                     {!isNote && (
                         <MenuItem onSelect={() => askWrap(node)} icon={<FolderPlus className="w-4 h-4" />}>
-                            {t("Put in a phase")}
+                            {t("Put it in a phase")}
                         </MenuItem>
                     )}
                     <MenuItem tone="danger" onSelect={() => deleteRow(node)} icon={<Trash2 className="w-4 h-4" />}>
