@@ -187,6 +187,18 @@ if (S) {
         && /EXPLAIN_PART_MAX = (\d+)/.exec(read('server/routes/quizzes.js'))?.[1] === String(S.PART_MAX));
     host.remove();
 
+    // A selection starting inside a formula that opens a paragraph: the range
+    // now starts on the paragraph element, and the sentence is still read.
+    const lead = doc.createElement('article');
+    lead.innerHTML = `<div data-explainable=""><p>Intro line here.</p><p><span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>E</mi></mrow><annotation encoding="application/x-tex">E=mc^2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">E=mc2</span></span> links mass and energy. Next one.</p></div>`;
+    doc.body.appendChild(lead);
+    const pLead = lead.querySelectorAll('p')[1];
+    const glyph = pLead.querySelector('.katex-html').firstChild;
+    r = S.readLessonSelection(select(glyph, 1, pLead.lastChild, 10), lead);
+    ok('a selection starting inside a formula that opens a paragraph reads that paragraph\'s sentence',
+        !!r && r !== 'visual' && r.text.startsWith('$E=mc^2$') && r.sentence === '$E=mc^2$ links mass and energy.', JSON.stringify(r && r !== 'visual' ? { text: r.text, sentence: r.sentence } : r));
+    lead.remove();
+
     // A part far longer than the limit: the window must follow the selection.
     // Each paragraph sits more than PART_MAX from the other two.
     const FILL = 'Filler words here. '.repeat(300);
@@ -308,6 +320,10 @@ modelCalls.length = 0;
 await call('POST', '/api/ai/explain-selection', { nodeId: topic, text: 'modal verbs', sentence: 'A cut sentence that is not in the part, about modal verbs', part: 'a'.repeat(6000) + ' ' + SENT + ' ' + 'b'.repeat(6000) });
 const partCut = /LESSON PART:\n(.*)\n/.exec(modelCalls[0]?.messages?.find(m => m.role === 'user')?.content ?? '')?.[1] ?? '';
 ok('…and around the selection when the sentence is not in the part word for word', partCut.length === 4000 && partCut.includes('modal verbs'), partCut.length);
+modelCalls.length = 0;
+await call('POST', '/api/ai/explain-selection', { nodeId: topic, text: 'modal verbs', sentence: SENT, part: 'a'.repeat(3000) + ' '.repeat(20000) + SENT + ' ' + 'b'.repeat(3000) });
+const partFar = /LESSON PART:\n(.*)\n/.exec(modelCalls[0]?.messages?.find(m => m.role === 'user')?.content ?? '')?.[1] ?? '';
+ok('…and found past the first 16,000 characters of a part padded with whitespace', partFar.length === 4000 && partFar.includes(SENT), partFar.length);
 ok('a course explained in Russian is answered in Russian, the Dutch kept as Dutch',
     /explanation in Russian/.test(sys) && /teaches Dutch/.test(sys), sys.slice(-600));
 ok('nothing is written: no chat message, no conversation',

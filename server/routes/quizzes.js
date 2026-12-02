@@ -374,17 +374,19 @@ app.post('/api/ai/explain-selection', async (req, res) => {
     if (text.length > EXPLAIN_SELECTION_MAX) {
         return res.status(400).json(keyed('Select at most {{max}} characters to explain.', { max: EXPLAIN_SELECTION_MAX }));
     }
+    const node = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    if (!node) return res.status(404).json(keyed('That topic does not exist.'));
     const sentence = squash(req.body?.sentence).slice(0, EXPLAIN_SENTENCE_MAX) || text;
     // A part longer than the cap keeps the stretch around the sentence, or
     // around the selection itself when the sentence was cut and does not occur
-    // in the part word for word.
-    const whole = squash(typeof req.body?.part === 'string' ? req.body.part.slice(0, EXPLAIN_PART_MAX * 4) : '');
+    // in the part word for word. Searched in the squashed part, cut only at a
+    // megabyte (far past any lesson part; squashing a 25 MB body would hold the
+    // server for a second), so a selection far down a long part is found.
+    const whole = squash(typeof req.body?.part === 'string' ? req.body.part.slice(0, EXPLAIN_PART_MAX * 256) : '');
     const found = whole.indexOf(sentence);
     const at = Math.max(0, found >= 0 ? found : whole.indexOf(text));
     const from = Math.min(Math.max(0, at - Math.floor(EXPLAIN_PART_MAX / 2)), Math.max(0, whole.length - EXPLAIN_PART_MAX));
     const part = whole.slice(from, from + EXPLAIN_PART_MAX);
-    const node = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
-    if (!node) return res.status(404).json(keyed('That topic does not exist.'));
     try {
         const context = buildNodeContext(nodeId, { completedTopics: true }).slice(0, EXPLAIN_CONTEXT_MAX);
         const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part });
