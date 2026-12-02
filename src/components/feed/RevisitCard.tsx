@@ -25,6 +25,11 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
 
     return (
         <div className="space-y-3">
+            {card.saved === 0 && !card.writing && (
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                    {t("No lesson is saved for this topic.")}
+                </p>
+            )}
             <div className="flex flex-wrap gap-2">
                 {morePractice && (
                     <Button icon={<Dumbbell className="w-4 h-4" aria-hidden="true" />} onClick={() => practiseTopic(card.nodeId)}>
@@ -44,7 +49,7 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
             {card.writing ? (
                 <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
                     {card.saved > 0
-                        ? t("Writing a new version. Each part replaces the old one when it is ready.")
+                        ? t("Writing a new version. The one above stays until each new part is ready.")
                         : t("Writing the lesson")}
                 </p>
             ) : card.failed ? (
