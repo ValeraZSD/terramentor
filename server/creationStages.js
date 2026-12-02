@@ -18,7 +18,7 @@ import { parseCreationJson } from './agentic.js';
 import { learnerError } from './clientError.js';
 import { structureCall } from './creationCalls.js';
 import { BATCH_MAX, BATCH_MIN } from './creationEta.js';
-import { COURSE_SIZES, DEFAULT_COURSE_SIZE, keepNew, readCourseSize, titleKey } from './courseSize.js';
+import { COURSE_SIZES, DEFAULT_COURSE_SIZE, keepNew, readCourseSize, sizeFromChoice, titleKey } from './courseSize.js';
 import { findResourcesForSubElement, planSectionQueries } from './resourceSearch.js';
 import { buildSourceMap } from './sourceMap.js';
 import { askFirstLessons, FIRST_LESSON_TOPICS, requestNode } from './feedGen.js';
@@ -413,7 +413,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     ctx.startCall('phases');
     const answered = {};
     let categories = await generateStructure(
-        AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src) }),
+        AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src), sizeChoice: ctx.sizeChoice }),
         validateCategories,
         { signal: ctx.signal, minItems: 1, label: 'Phases', answered }
     );
@@ -429,8 +429,9 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     ctx.provenance = aiProvenance({ job: 'courses', answered });
     // The size the plan judged holds for the whole run; a plan over its own
     // range keeps its first phases (with files, coverTopLevel below places the
-    // parts the dropped ones claimed beside their neighbours).
-    ctx.size = readCourseSize(categories.size);
+    // parts the dropped ones claimed beside their neighbours). A size the
+    // learner picked in the form holds over the plan's (courseSize.js).
+    ctx.size = sizeFromChoice(ctx.sizeChoice, readCourseSize(categories.size));
     const skipped = categories.skip;
     // Titles lose their part numbers first, so "X §3" and "X §4" are one title.
     cleanSourceRefs(categories, src);

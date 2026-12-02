@@ -6,7 +6,7 @@ import { libraryCapacity, paceStatusOf, severityOf } from './capacity.js';
 const HELD = new Set(['paused', 'waiting']);
 import { getGhostQuestions } from './dailyPlan.js';
 import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt, recordOnce } from './mastery.js';
-import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN } from './today.js';
+import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER } from './today.js';
 import { sanitizeQuestionMedia } from './agentic.js';
 import { normalizeQuestionFormat } from './answerFormats.js';
 import { getAISettings } from './ai.js';
@@ -286,16 +286,24 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
         ORDER BY p.position ASC, p.created_at ASC
     `).all(...(onlyProject ? [onlyProject] : []));
 
+    // A course still being written in phases has phases and sections whose
+    // children are not written yet: childless, so OPEN_LEAF takes them for
+    // topics, and in id order an undated course's Study opened on the second
+    // phase's title and a lesson was written for it. WAITING_CONTAINER
+    // (server/today.js) leaves them out by what a topic of such a course is,
+    // not by how deep the run has got: before any topic exists, and after a
+    // run that stopped, an empty phase is still no topic. A topic added by
+    // hand right under a phase is served once the creation is finished.
     const overdueStmt = db.prepare(`
         SELECT n.id, n.title, n.description, n.notes, n.scheduled_end, n.role
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${OPEN_LEAF} AND n.scheduled_end < ?
+        WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER} AND n.scheduled_end < ?
         ORDER BY n.scheduled_end ASC, n.id ASC
     `);
     const todayStmt = db.prepare(`
         SELECT n.id, n.title, n.description, n.notes, n.scheduled_end, n.role
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${OPEN_LEAF}
+        WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER}
           AND n.scheduled_start <= ? AND n.scheduled_end >= ?
         ORDER BY n.position ASC, n.id ASC
     `);
@@ -304,42 +312,13 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     const aheadStmt = db.prepare(`
         SELECT n.id, n.title, n.description, n.notes, n.scheduled_end, n.role
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${OPEN_LEAF}
+        WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER}
           AND (n.scheduled_start IS NULL OR n.scheduled_start > ?)
         ORDER BY CASE WHEN n.scheduled_start IS NULL THEN 1 ELSE 0 END,
                  n.scheduled_start ASC, n.id ASC
         LIMIT ?
     `);
-    // A course still being written has phases and sections whose children are
-    // not written yet: childless, so LEAF_NODE takes them for topics. The
-    // creation writes every phase, then a phase's sections, then their topics,
-    // so in id order an undated course's Study opened on the second phase's
-    // title, and a lesson was written for it. While the course is being
-    // written, a childless node above the deepest level written so far is a
-    // container waiting for its children, not a topic. It reads depth only:
-    // before any topic exists the containers are the deepest level and still
-    // show, and a topic added by hand right under a phase while a continuation
-    // runs is hidden until the run ends.
-    let waitingStmt = null;
-    const waitingIn = (p) => {
-        if (!p.ai_generating) return null;
-        waitingStmt ??= db.prepare(`
-            WITH RECURSIVE tree(id, depth) AS (
-                SELECT id, 0 FROM live_nodes WHERE project_id = ? AND parent_id IS NULL AND is_note = 0
-                UNION ALL
-                SELECT n.id, tree.depth + 1 FROM live_nodes n JOIN tree ON n.parent_id = tree.id WHERE n.is_note = 0
-            )
-            SELECT t.id FROM tree t
-            WHERE t.depth < (SELECT MAX(depth) FROM tree)
-              AND NOT EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = t.id AND c.is_note = 0)
-        `);
-        const ids = new Set(waitingStmt.all(p.id).map(r => r.id));
-        return ids.size ? ids : null;
-    };
-    const topicsOnly = (rows, waiting) => (waiting ? rows.filter(n => !waiting.has(n.id)) : rows);
-    const aheadOf = (info, limit) => (info.waiting
-        ? topicsOnly(aheadStmt.all(info.project.id, today, limit + info.waiting.size), info.waiting).slice(0, limit)
-        : aheadStmt.all(info.project.id, today, limit));
+    const aheadOf = (info, limit) => aheadStmt.all(info.project.id, today, limit);
 
     const infos = projects.map(p => {
         let pace = null;
@@ -348,13 +327,11 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
             // lay the shared plan for the real today under them.
             try { pace = calculatePace(p.id, { today }); } catch { pace = null; }
         }
-        const waiting = waitingIn(p);
         return {
             project: p,
             pace,
-            waiting,
-            overdue: topicsOnly(overdueStmt.all(p.id, today), waiting),
-            todays: topicsOnly(todayStmt.all(p.id, today, today), waiting),
+            overdue: overdueStmt.all(p.id, today),
+            todays: todayStmt.all(p.id, today, today),
         };
     });
 
@@ -639,8 +616,14 @@ function explainEmpty(projectIds) {
     const count = (sql, ids = projectIds) => (ids.length
         ? db.prepare(sql.replace('%IDS%', ids.map(() => '?').join(','))).get(...ids).c
         : 0);
-    const topics = count(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${WORK_LEAF}`);
-    const openSql = `SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${OPEN_WORK_LEAF}`;
+    // A course being written in phases has no topics until its first ones are
+    // written: its empty phases are not topics (WAITING_CONTAINER).
+    const topics = count(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${WORK_LEAF} AND NOT ${WAITING_CONTAINER}`);
+    const openSql = `SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER}`;
+    // A course the app is writing right now: its topics are on their way.
+    const building = db.prepare(
+        `SELECT EXISTS (SELECT 1 FROM live_projects p WHERE p.id IN (${marks}) AND p.ai_generating = 1)`,
+    ).pluck().get(...projectIds) === 1;
     const open = count(openSql);
     const openTaught = count(openSql, projectIds.filter((id) => projectTeaches(id)));
     const cards = db.prepare(
@@ -650,7 +633,7 @@ function explainEmpty(projectIds) {
         SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         WHERE n.project_id IN (${marks}) AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO})
     `).get(...projectIds).c : 0;
-    return { topics, cards, open, openTaught, cardsLeft };
+    return { topics, cards, open, openTaught, cardsLeft, building };
 }
 
 /**
@@ -1487,12 +1470,16 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // nothing else is there (all but "nothing left", which the offer belies).
     const offers = items.filter(i => i.kind === 'lookback');
     if (!scoped && items.length === offers.length && projectInfos.length > 0) {
-        const { topics, cards, open, openTaught, cardsLeft } = explainEmpty(projectInfos.map(i => i.project.id));
+        const { topics, cards, open, openTaught, cardsLeft, building } = explainEmpty(projectInfos.map(i => i.project.id));
         // A first page: the learner holds nothing yet. Later, an empty draw just
         // means they hold everything there is, and the stream's own end says so.
         const firstPage = excludeKeys.size === 0;
         if (topics === 0 && cards === 0) {
-            if (!excluded('notice-empty')) {
+            // A course the app is writing has no topics only until its first
+            // ones land: "add some from its Outline tab" told a learner who had
+            // just asked for a course to write it themselves. Today draws its
+            // "Start here" card and a course's stream its own empty state.
+            if (!building && !excluded('notice-empty')) {
                 items.push({
                     key: 'notice-empty', kind: 'notice',
                     message: projectScope
@@ -1512,7 +1499,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 });
             } else if (!aiModelChosen) {
                 items.push({ key: 'notice-ai', kind: 'notice', message: 'Choose a model in Settings → AI & Models.' });
-            } else if (firstPage) {
+            } else if (firstPage && !building) {
+                // While a course is written, Today's "Start here" card already
+                // says its first lesson is on the way; this beside it said it
+                // twice and drew "That's everything for now" under both.
                 items.push({
                     key: 'notice-ai', kind: 'notice',
                     message: "Personalized lessons are being prepared in the background — meanwhile the feed serves each topic's overview and saved questions.",
@@ -1656,7 +1646,7 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
         SELECT n.project_id AS pid, p.name AS name, COUNT(*) AS c
         FROM plan_nodes n
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${OPEN_WORK_LEAF} AND n.scheduled_end < ?
+        WHERE ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER} AND n.scheduled_end < ?
         GROUP BY n.project_id
     `).all(today).filter(r => !HELD.has(weekOf().courses.get(r.pid)?.status));
     const catchUp = {

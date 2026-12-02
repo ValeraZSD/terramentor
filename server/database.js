@@ -2528,6 +2528,10 @@ addColumnIfMissing('documents', 'error_params', 'TEXT DEFAULT NULL');
 // NULL on rows from before, and on imported history.
 addColumnIfMissing('review_log', 'stability_fast_before', 'REAL DEFAULT NULL');
 addColumnIfMissing('review_log', 'stability_fast_after', 'REAL DEFAULT NULL');
+// The New course form's Size row (courseSize.js SIZE_CHOICES), kept so a
+// continued creation writes its remaining phases at the size the learner
+// asked for. NULL on courses from before the row, and on hand-made ones: Auto.
+addColumnIfMissing('projects', 'size_choice', 'TEXT DEFAULT NULL');
 // A topic's misses and right answers in time order, read per topic by the slip
 // rule (fading.js SLIPPED_TOPIC) on every recall round and by recallOrder's
 // "right since"; surface last, since the "right since" reads name none.

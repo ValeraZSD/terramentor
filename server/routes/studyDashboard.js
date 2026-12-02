@@ -1,7 +1,7 @@
 // /api/projects/:projectId/study-dashboard.
 import db from '../database.js';
 import { calculatePace, daysBetween } from '../scheduling.js';
-import { structuralChildren, workLeaves } from '../today.js';
+import { structuralChildren, workLeaves, WAITING_CONTAINER } from '../today.js';
 import { deckCounts, reviewDue } from '../decks.js';
 import { isPagination, TOPIC_NODE } from '../nodeRole.js';
 import { projectProgress, topicFraction, topicWeight, TAUGHT_SQL } from '../progress.js';
@@ -27,10 +27,12 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         const gate = getGateConfig();
         refreshTopicDates({ today: todayDate });
         const allNodes = db.prepare(`
-            SELECT id, parent_id, title, status, is_note,
-                   scheduled_start, scheduled_end
-            FROM plan_nodes WHERE project_id = ? AND is_note = 0
-            ORDER BY position, id
+            SELECT n.id, n.parent_id, n.title, n.status, n.is_note,
+                   n.scheduled_start, n.scheduled_end,
+                   -- a phase or section still waiting for its topics (today.js)
+                   (${WAITING_CONTAINER}) AS waiting
+            FROM plan_nodes n WHERE n.project_id = ? AND n.is_note = 0
+            ORDER BY n.position, n.id
         `).all(projectId);
 
         const todaySchedule = [];
@@ -44,7 +46,7 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         for (const node of allNodes) {
             if (node.status === 'completed' || node.status === 'skipped') continue;
             if (!node.scheduled_start || !node.scheduled_end) continue;
-            if (scheduleParentIds.has(node.id)) continue;
+            if (scheduleParentIds.has(node.id) || node.waiting) continue;
 
             if (node.scheduled_end < todayDate) {
                 const daysOverdue = daysBetween(node.scheduled_end, todayDate);
@@ -240,6 +242,9 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         FROM plan_nodes n
         WHERE n.project_id = ? AND n.is_note = 0 AND ${TOPIC_NODE}
           AND n.status NOT IN ('completed', 'skipped')
+          -- A phase still waiting for its sections is childless too: "Next
+          -- up" named "Phase 2" while the course was written (today.js).
+          AND NOT ${WAITING_CONTAINER}
         ORDER BY CASE WHEN n.scheduled_start IS NULL THEN 1 ELSE 0 END,
                  n.scheduled_start ASC, n.id ASC
     `).all(projectId);

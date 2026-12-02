@@ -738,6 +738,8 @@ interface AppState {
     /** The rest of `/api/auth/status`: fields an extension adds (server/extension.js `authenticate`). */
     authExtra: Record<string, unknown>;
     projects: Project[];
+    /** True once a project list has arrived: an empty `projects` before it is "not known yet", not "no courses". */
+    projectsLoaded: boolean;
     /** Search-provider manifests (server/searchProviders.js). Declarative data only. */
     searchProviders: SearchProvider[];
     /**
@@ -1225,6 +1227,7 @@ export const useStore = create<AppState>((set, get) => ({
     authElsewhere: false,
     authExtra: {},
     projects: [],
+    projectsLoaded: false,
     searchProviders: [],
     appVersion: null,
     updateStatus: null,
@@ -2049,7 +2052,7 @@ export const useStore = create<AppState>((set, get) => ({
                 if (projectsRequest) await projectsRequest.catch(() => undefined);
                 return;
             }
-            set({ projects, loading: false });
+            set({ projects, projectsLoaded: true, loading: false });
             const currentId = get().currentProjectId;
             if (currentId) {
                 const current = projects.find(p => p.id === currentId);
