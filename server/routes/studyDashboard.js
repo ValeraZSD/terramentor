@@ -1,7 +1,7 @@
 // /api/projects/:projectId/study-dashboard.
 import db from '../database.js';
 import { calculatePace, daysBetween } from '../scheduling.js';
-import { structuralChildren, workLeaves } from '../today.js';
+import { structuralChildren, workLeaves, WAITING_CONTAINER } from '../today.js';
 import { deckCounts, reviewDue } from '../decks.js';
 import { isPagination, TOPIC_NODE } from '../nodeRole.js';
 import { projectProgress, topicFraction, topicWeight, TAUGHT_SQL } from '../progress.js';
@@ -240,6 +240,9 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         FROM plan_nodes n
         WHERE n.project_id = ? AND n.is_note = 0 AND ${TOPIC_NODE}
           AND n.status NOT IN ('completed', 'skipped')
+          -- A phase still waiting for its sections is childless too: "Next
+          -- up" named "Phase 2" while the course was written (today.js).
+          AND NOT ${WAITING_CONTAINER}
         ORDER BY CASE WHEN n.scheduled_start IS NULL THEN 1 ELSE 0 END,
                  n.scheduled_start ASC, n.id ASC
     `).all(projectId);
