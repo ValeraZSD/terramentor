@@ -232,6 +232,22 @@ for (const name of names(c => !c.leftByRun && !c.phases)) {
     ok(`A. ${name}: pressing Continue anyway is refused, with its reason`,
         r.status === 400 && r.json?.messageKey === 'This course has nothing left to write', `${r.status} ${r.text.slice(0, 200)}`);
 }
+// An imported course has no `made_from`, so the migration cannot mark it: a
+// one-level course a model wrote, read from its outline, looks like phases
+// waiting for sections. The import marks it finished.
+const imported = await api('POST', '/api/import', {
+    project: { name: 'Imported: tides' },
+    nodes: ['Spring tides', 'Neap tides', 'Tide tables'].map(title => ({ title, generated_by: BY_MODEL })),
+});
+const importedId = imported.json?.projectId ?? imported.json?.id;
+ok('A. an imported one-level course a model wrote is finished',
+    !!importedId && row(importedId).creation_finished === 1 && appDb.prepare('SELECT COUNT(*) c FROM live_nodes WHERE project_id = ? AND generated_by IS NOT NULL').get(importedId).c === 3,
+    `${imported.status} ${JSON.stringify(importedId && row(importedId))}`);
+const importedOffer = await api('GET', `/api/ai/continue-creation/${importedId}`);
+const importedPress = await api('POST', '/api/ai/continue-creation', { projectId: importedId });
+ok('A. imported: "Continue creating" is not offered, and pressing it anyway is refused',
+    importedOffer.json?.canContinue === false && importedPress.status === 400, `${JSON.stringify(importedOffer.json)} ${importedPress.status}`);
+if (importedId) trash.softDelete('projects', importedId); // out of B and C's library
 
 // ---- B. the course page, the client and the feed agree ---------------------------
 console.log('\nB. phases or topics: the course page, the client and the feed');

@@ -4,7 +4,8 @@
 // A creation in phases writes `projects.creation_finished` 0 when it starts (a
 // new run with its INSERT, a continued one as it resumes) and 1 when it
 // completes (routes/createProject.js). A course written in one call
-// (shortCourses.js `writeCourse`) gets 1 with its topics. So 0, and nothing
+// (shortCourses.js `writeCourse`) gets 1 with its topics, and so does an
+// imported course (no run of this library writes it). So 0, and nothing
 // else, means a run in phases started on this course and has not finished: it
 // is being written now, or it stopped (failed, cancelled, the app closed) and
 // "Continue creating" can finish it. Its phases and sections are childless
