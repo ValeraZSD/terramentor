@@ -203,11 +203,6 @@ function TopicRow({ node, isNext, narrow, dropSide }: { node: TreeNode; isNext: 
             style={style}
             data-topic-row={node.id}
             data-node-id={node.id}
-            // The whole row drags under a pointer (a mouse once it has moved,
-            // a finger after the press-and-hold); the grip is the keyboard's.
-            onMouseDown={renaming ? undefined : ownPress(listeners?.onMouseDown as React.MouseEventHandler | undefined)}
-            onTouchStart={renaming ? undefined : ownPress(listeners?.onTouchStart as React.TouchEventHandler | undefined)}
-            onClick={() => { if (!renaming) selectNode(node.id); }}
             className={`${ROW} ${hoverCapable ? '' : 'select-none [-webkit-touch-callout:none]'} ${flash?.className ?? ''} ${isDragging
                 ? 'opacity-40'
                 : `cursor-pointer transition-colors ${selected ? 'bg-accent/20' : 'can-hover:hover:bg-slate-50 dark:can-hover:hover:bg-slate-700/50'}`}`}
@@ -222,7 +217,7 @@ function TopicRow({ node, isNext, narrow, dropSide }: { node: TreeNode; isNext: 
                 {...listeners}
                 onClick={e => e.stopPropagation()}
                 aria-label={t("Drag to reorder")}
-                className={`self-stretch flex items-center rounded cursor-grab active:cursor-grabbing touch-pan-y text-slate-500 dark:text-slate-400 ${FOCUS_RING}`}
+                className={`relative z-[1] self-stretch flex items-center rounded cursor-grab active:cursor-grabbing touch-pan-y text-slate-500 dark:text-slate-400 ${FOCUS_RING}`}
             >
                 <GripVertical className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -232,7 +227,7 @@ function TopicRow({ node, isNext, narrow, dropSide }: { node: TreeNode; isNext: 
                 disabled={isNote}
                 aria-label={isNote ? t("Note") : t("Cycle status of {{title}}", { title: node.title })}
                 title={!isNote && hoverCapable ? t("Click to cycle status · Shift-click to skip") : undefined}
-                className={`-m-1 p-1 rounded-lg ${isNote ? '' : 'can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700'} ${FOCUS_RING}`}
+                className={`relative z-[1] -m-1 p-1 rounded-lg ${isNote ? '' : 'can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700'} ${FOCUS_RING}`}
             >
                 <StatusMark node={node} />
             </button>
@@ -254,12 +249,19 @@ function TopicRow({ node, isNext, narrow, dropSide }: { node: TreeNode; isNext: 
                     />
                 ) : (
                     <>
+                        {/* The title is the row's select control, and its overlay
+                            spreads it over the whole row under the row's other
+                            controls: a press on the row selects it, and drags it
+                            under a pointer (a mouse once it has moved, a finger
+                            after the press-and-hold); the grip is the keyboard's. */}
                         <button data-row="title"
                             type="button"
-                            onClick={(e) => { e.stopPropagation(); selectNode(node.id); }}
+                            onClick={() => selectNode(node.id)}
+                            onMouseDown={ownPress(listeners?.onMouseDown as React.MouseEventHandler | undefined)}
+                            onTouchStart={ownPress(listeners?.onTouchStart as React.TouchEventHandler | undefined)}
                             data-larger-wraps
                             aria-current={selected ? 'true' : undefined}
-                            className={`max-w-full text-start text-base leading-snug line-clamp-2 break-words rounded ${FOCUS_RING} ${selected ? 'font-medium text-accent-fg' : 'text-slate-900 dark:text-white'}`}
+                            className={`after:absolute after:inset-0 max-w-full text-start text-base leading-snug line-clamp-2 break-words rounded ${FOCUS_RING} ${selected ? 'font-medium text-accent-fg' : 'text-slate-900 dark:text-white'}`}
                         >
                             <span dir="auto">{node.title}</span>
                             {!isNote && <span className="inline-block align-middle ms-1.5"><HeadStartMark node={node} /></span>}
@@ -270,9 +272,11 @@ function TopicRow({ node, isNext, narrow, dropSide }: { node: TreeNode; isNext: 
                 )}
             </div>
             {!isNote && currentProjectId != null && status !== 'skipped' ? (
-                <StudyButton node={node} isNext={isNext} narrow={narrow} onClick={e => { e.stopPropagation(); studyNode(currentProjectId, node.id); }} />
+                <div className="relative z-[1]">
+                    <StudyButton node={node} isNext={isNext} narrow={narrow} onClick={() => studyNode(currentProjectId, node.id)} />
+                </div>
             ) : <span aria-hidden="true" />}
-            <div onClick={e => e.stopPropagation()}>
+            <div className="relative z-[1]">
                 <DropdownMenu
                     trigger={<IconButton size="sm" tooltip={false} label={t("Actions for {{title}}", { title: node.title })} icon={<MoreVertical className="w-4 h-4" />} />}
                 >

@@ -251,6 +251,18 @@ try {
         ['Vectors', 'Energy', 'Momentum', 'Formula sheet'].map(studyOf), ['Study', 'Study', null, null]);
 
     const row = (title) => topicRows(host).find((r) => rowTitle(r) === title);
+    {
+        // A press anywhere on the row selects it through the title button,
+        // whose overlay covers the row; the row's other controls sit above it.
+        const li = row('Energy');
+        const title = li?.querySelector('[data-row="title"]');
+        const tt = tokens(title);
+        check('…a row\'s title button covers the row (after:absolute after:inset-0 inside a relative row)',
+            tt.includes('after:absolute') && tt.includes('after:inset-0') && tokens(li).includes('relative'), tt.join(' '));
+        const others = [...(li?.querySelectorAll('button') ?? [])].filter((b) => b !== title);
+        const above = (b) => { for (let el = b; el && el !== li; el = el.parentElement) if (tokens(el).includes('z-[1]')) return true; return false; };
+        eq('…grip, status, Study and menu all sit above that overlay', others.map(above), [true, true, true, true]);
+    }
     eq('…a topic\'s menu: rename, move either way, skip, put it in a phase, delete',
         await menuOf(board, row('Energy')), ['Rename', 'Move earlier', 'Move later', 'Skip topic', 'Put it in a phase', 'Delete']);
     eq('…the first row cannot move earlier', await menuOf(board, row('Vectors')), ['Rename', 'Move later', 'Skip topic', 'Put it in a phase', 'Delete']);
