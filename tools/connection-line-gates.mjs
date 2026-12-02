@@ -427,9 +427,10 @@ if (M.reach) {
     const btn = anyButton(card.host, 'Check answer', 'Try again');
     check('computer known gone: Check is greyed out, the reason beside it', !!btn?.disabled && UNCHECKED.test(card.host.textContent),
         `disabled=${btn?.disabled}; ${card.host.textContent.slice(0, 200)}`);
-    // A code question the runner grades here, in the browser, needs no computer.
-    // Its editor is not a plain box here, so the sign read is the reason line,
-    // shown only when the check is greyed out.
+    // A code question the runner grades in the browser still needs the
+    // computer: the runner's page (`/runner.html`) is served by it and never
+    // cached. Its editor is not a plain box here, so the sign read is the
+    // reason line, shown only when the check is greyed out.
     {
         const code = { type: 'code', language: 'javascript', question: 'Write add(a, b).', correct_answer: 'function add(a, b) { return a + b; }',
             tests: [{ call: 'add(1, 2)' }, { call: 'add(2, 3)' }, { call: 'add(0, 0)' }] };
@@ -442,7 +443,7 @@ if (M.reach) {
             return shown;
         };
         check('control: with the code runner off, a code question is greyed out like any checked answer', await reasonShown(false));
-        check('computer known gone: a code question the browser runs is NOT greyed out', !(await reasonShown(true)));
+        check('computer known gone: a code question the browser runs is greyed out too', await reasonShown(true));
         globalThis.__st.state = { ...globalThis.__st.state, codeRunner: false };
     }
     reset('up');
