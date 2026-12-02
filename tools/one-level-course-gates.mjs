@@ -18,9 +18,11 @@
  *
  * The Outline board names a course's top rows by the same rule: Phases, or
  * Topics in a course with no phases, on its heading, its Add button, the
- * dialogs that add and delete one and the toast after an add. It called both
- * "Categories". The real board is mounted in jsdom over the courses below,
- * with the store, the API and i18n stubbed (a key renders as itself).
+ * dialogs that add and delete one, its empty state and the toast after an add.
+ * It called both "Categories". A course with no rows yet is named by how it is
+ * written: a short course in topics, any other in phases. The real board is
+ * mounted in jsdom over the courses below, with the store, the API and i18n
+ * stubbed (a key renders as itself).
  *
  * Deterministic: a scratch database, no model, no network.
  */
@@ -36,6 +38,11 @@ import { collectAppKeys } from './lib/i18nKeys.mjs';
 const scratch = mkdtempSync(join(tmpdir(), 'one-level-course-gates-'));
 process.env.DB_PATH = join(scratch, 'gate.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
+// The board's bundle folder, made later. Both go however the run ends, a throw included.
+let boardOut = null;
+process.on('exit', () => {
+    for (const dir of [scratch, boardOut]) if (dir) try { rmSync(dir, { recursive: true, force: true }); } catch { /* Windows file locks */ }
+});
 
 const treeTs = await bundleTs('src/utils/tree.ts', scratch, {
     what: 'one-level course rule', platform: 'node', needs: ['buildTree', 'isOneLevelCourse'],
@@ -86,7 +93,6 @@ function read(id) {
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const require = createRequire(import.meta.url);
 let boardCache = null;
-let boardOut = null;
 
 /** The real NodeTree, bundled once with the store, API and i18n stubbed, and a DOM to draw it in. */
 async function boardModule() {
@@ -139,7 +145,7 @@ async function boardModule() {
     await esbuild.build({
         stdin: {
             contents: `export { default as NodeTree } from './src/components/NodeTree.tsx';
-                export { topLevelWords } from './src/utils/outlineWords.ts';`,
+                export { topLevelWords, createdToast } from './src/utils/outlineWords.ts';`,
             resolveDir: repo, loader: 'tsx',
         },
         bundle: true, format: 'cjs', platform: 'node', outfile: out,
@@ -150,9 +156,40 @@ async function boardModule() {
     });
     const React = require('react');
     const { createRoot } = require('react-dom/client');
-    const { NodeTree, topLevelWords } = require(out);
-    boardCache = { NodeTree, topLevelWords, React, createRoot };
+    const { NodeTree, topLevelWords, createdToast } = require(out);
+    boardCache = { NodeTree, topLevelWords, createdToast, React, createRoot };
     return boardCache;
+}
+
+const courseRow = (id) => db.prepare('SELECT id, name, ai_generating, creation_finished, made_from FROM projects WHERE id = ?').get(id);
+const courseRows = (id) => db.prepare('SELECT * FROM live_nodes WHERE project_id = ? ORDER BY position').all(id);
+const courseTree = (id) => treeTs.buildTree(courseRows(id));
+
+/** The real board over course `id`, the store holding that course; `store` adds to or replaces its actions. */
+async function mountBoard(id, store = {}) {
+    const { NodeTree, React, createRoot } = await boardModule();
+    globalThis.__setState({
+        currentProjectId: id, projects: [{ ...courseRow(id), color: '#3b82f6' }],
+        tree: courseTree(id), nodes: courseRows(id), expanded: {}, selectedNodeId: null,
+        loadProjects: async () => { }, createNode: async () => null, reorderNodes: async () => { }, moveNode: async () => { },
+        openForNow: () => { }, selectNode: () => { }, deleteNode: async () => { }, toggleExpanded: () => { },
+        showConfirm: async () => false,
+        ...store,
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const act = (fn) => React.act(fn);
+    act(() => root.render(React.createElement(NodeTree)));
+    // The header row: the heading first, the Add button last.
+    const header = host.firstElementChild.firstElementChild;
+    return {
+        host, act,
+        heading: () => header.querySelector('h2')?.textContent ?? null,
+        add: [...header.querySelectorAll('button')].at(-1),
+        dialog: () => document.querySelector('[role="dialog"]'),
+        unmount: () => { act(() => root.unmount()); host.remove(); },
+    };
 }
 
 /**
@@ -161,29 +198,13 @@ async function boardModule() {
  * the delete question for each card in order.
  */
 async function boardSays(id) {
-    const { NodeTree, React, createRoot } = await boardModule();
-    const act = (fn) => React.act(fn);
-    const project = db.prepare('SELECT id, name, ai_generating, creation_finished, made_from FROM projects WHERE id = ?').get(id);
-    const rows = db.prepare('SELECT * FROM live_nodes WHERE project_id = ? ORDER BY position').all(id);
     const deleteTitles = [];
-    globalThis.__setState({
-        currentProjectId: id, projects: [{ ...project, color: '#3b82f6' }],
-        tree: treeTs.buildTree(rows), nodes: rows, expanded: {}, selectedNodeId: null,
-        loadProjects: async () => { }, createNode: async () => null, reorderNodes: async () => { }, moveNode: async () => { },
-        openForNow: () => { }, selectNode: () => { }, deleteNode: async () => { }, toggleExpanded: () => { },
-        showConfirm: async ({ title }) => { deleteTitles.push(title); return false; },
-    });
-    const host = document.createElement('div');
-    document.body.append(host);
-    const root = createRoot(host);
-    act(() => root.render(React.createElement(NodeTree)));
+    const board = await mountBoard(id, { showConfirm: async ({ title }) => { deleteTitles.push(title); return false; } });
+    const { host, act, add } = board;
     try {
-        // The header row: the heading first, the Add button last.
-        const header = host.firstElementChild.firstElementChild;
-        const heading = header.querySelector('h2')?.textContent ?? null;
-        const add = [...header.querySelectorAll('button')].at(-1);
+        const heading = board.heading();
         act(() => add.click());
-        const dialog = document.querySelector('[role="dialog"]');
+        const dialog = board.dialog();
         const said = {
             heading, add: add?.textContent ?? null,
             dialogTitle: dialog?.querySelector('h2')?.textContent ?? null,
@@ -202,8 +223,34 @@ async function boardSays(id) {
         }
         return said;
     } finally {
-        act(() => root.unmount());
-        host.remove();
+        board.unmount();
+    }
+}
+
+/**
+ * The add dialog over course `id` while its save is on the way: the store's
+ * course already holds the new row (as `refreshNodes` leaves it), the dialog
+ * is not closed yet. Returns the board's heading then, and the dialog's title.
+ */
+async function whileSaving(id, title) {
+    const board = await mountBoard(id, {
+        createNode: async () => {
+            addNode(id, null, title, 0);
+            globalThis.__setState({ tree: courseTree(id), nodes: courseRows(id) });
+            await new Promise(() => { }); // the save never ends here
+        },
+    });
+    const { act } = board;
+    try {
+        act(() => board.add.click());
+        const input = board.dialog().querySelector('input');
+        const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        act(() => { setValue.call(input, title); input.dispatchEvent(new window.Event('input', { bubbles: true })); });
+        const create = [...board.dialog().querySelectorAll('button')].find((b) => b.textContent === 'Create');
+        await act(async () => { create.click(); await new Promise((r) => setTimeout(r, 0)); });
+        return { heading: board.heading(), dialogTitle: board.dialog()?.querySelector('h2')?.textContent ?? null };
+    } finally {
+        board.unmount();
     }
 }
 
@@ -318,24 +365,40 @@ const emptySaid = await boardNames(empty, 'phase', []);
 check('…and the board says it has no phases yet', emptySaid.text.includes('No phases yet'), emptySaid.text);
 check('…and asks for the first phase', emptySaid.text.includes('Add your first phase to get started'), emptySaid.text);
 
-// ---- the toast after an add names what was added ------------------------------------
-// The store's createNode toasts what the board's Add button named, read from
-// the course BEFORE the new row: the first row of an empty course is a phase,
-// though alone it makes the course one level.
+// ---- a short course with no topics yet: it is being written, one level ------------------
 
-const { topLevelWords } = await boardModule();
-const wordsFor = (id) => topLevelWords(
-    treeTs.buildTree(db.prepare('SELECT * FROM live_nodes WHERE project_id = ? ORDER BY position').all(id)),
-    db.prepare('SELECT ai_generating, creation_finished, made_from FROM projects WHERE id = ?').get(id));
-eq('a row added to an empty course is a phase', wordsFor(empty).created, 'Phase created');
-eq('…to a course in phases, a phase', wordsFor(phased).created, 'Phase created');
-eq('…to a course with no phases, a topic', wordsFor(flat).created, 'Topic created');
+const emptyShort = addProject('Short, not written yet', { madeFrom: SHORT_FROM, generating: 1 });
+eq('a short course with no topics yet has no Phase progress rows', read(emptyShort).rows, 0);
+const emptyShortSaid = await boardNames(emptyShort, 'topic', []);
+check('…and the board says it has no topics yet', emptyShortSaid.text.includes('No topics yet'), emptyShortSaid.text);
+check('…and asks for the first topic', emptyShortSaid.text.includes('Add your first topic to get started'), emptyShortSaid.text);
+
+// ---- the add dialog keeps its words while the row is saved ----------------------------
+// The first row of an empty course makes it one level, so the board turns to
+// Topics before the dialog that added a phase has closed.
+
+const fresh = addProject('Fresh course');
+const saving = await whileSaving(fresh, 'Phase 1');
+eq('while the first row of an empty course is saved, the board already says Topics', saving.heading, 'Topics');
+eq('…and the open dialog still says what it was opened to add', saving.dialogTitle, 'Create phase');
+
+// ---- the toast after an add names what was added ------------------------------------
+// Read from the course BEFORE the new row: the first row of an empty course is
+// a phase, though alone it makes the course one level.
+
+const { createdToast } = await boardModule();
+const toastFor = (id, parentId = null) => createdToast(courseTree(id), courseRow(id), parentId);
+eq('a row added at the top of an empty course is a phase', toastFor(empty), 'Phase created');
+eq('…of a short course with no topics yet, a topic', toastFor(emptyShort), 'Topic created');
+eq('…of a course in phases, a phase', toastFor(phased), 'Phase created');
+eq('…of a course with no phases, a topic', toastFor(flat), 'Topic created');
+eq('a row added inside another is an item', toastFor(flat, courseTree(flat)[0].id), 'Item created');
 const store = src('src/store.ts');
 const createNodeBody = store.slice(store.indexOf('createNode: async'), store.indexOf('updateNode: async'));
-check('the store names the row from the course as it was before the add',
-    /const top = nodeData\.parent_id == null\s*\?\s*topLevelWords\(get\(\)\.tree,/.test(createNodeBody)
-    && createNodeBody.indexOf('topLevelWords(') < createNodeBody.indexOf('api.createNode('));
-check('…and its toast says what was added', /addToast\('success', top \? i18n\.t\(top\.created\)/.test(createNodeBody));
+const toastVar = createNodeBody.match(/const (\w+) = createdToast\(get\(\)\.tree, [^;]*, nodeData\.parent_id\);/)?.[1];
+check('the store asks for the toast from the course as it was before the add',
+    !!toastVar && createNodeBody.indexOf('createdToast(') < createNodeBody.indexOf('api.createNode('), createNodeBody.slice(0, 400));
+check('…and shows it once the row is in', !!toastVar && createNodeBody.includes(`addToast('success', i18n.t(${toastVar}))`));
 
 // ---- the sidebar uses the rule -----------------------------------------------------
 
@@ -355,13 +418,15 @@ eq('no key the app shows says category', appKeys.join(' | '), '');
 const en = JSON.parse(src('src/locales/en.json'));
 const enLeft = Object.entries(en).filter(([key, value]) => /categor/i.test(shown(key)) || /categor/i.test(shown(value)));
 eq('…nor any English string', enLeft.map(([key]) => key).join(' | '), '');
-check('the empty dashboard sends the learner to add a phase',
-    src('src/components/StudyDashboard.tsx').includes('tr("Add your first phase in the Outline to start this course.")'));
+const { topLevelWords } = await boardModule();
+eq('an empty course\'s dashboard sends the learner to add a phase',
+    topLevelWords([], courseRow(empty)).start, 'Add your first phase in the Outline to start this course.');
+eq('…a short course\'s, a topic',
+    topLevelWords([], courseRow(emptyShort)).start, 'Add your first topic in the Outline to start this course.');
+check('…as the dashboard asks for it', src('src/components/StudyDashboard.tsx').includes('tr(topLevelWords([], project).start)'));
 
 // ---- report -------------------------------------------------------------------------
 
 console.log(`\n${pass} passed, ${fail} failed`);
 try { db.close(); } catch { /* best effort */ }
-try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows file locks */ }
-if (boardOut) try { rmSync(boardOut, { recursive: true, force: true }); } catch { /* Windows file locks */ }
 process.exit(fail ? 1 : 0);
