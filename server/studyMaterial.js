@@ -20,6 +20,7 @@ import { normalizeQuestionFormat } from './answerFormats.js';
 import { questionDefects, verifyQuestion, checkItemKeys } from './feedQuality.js';
 import { getGhostQuestions } from './dailyPlan.js';
 import { taughtLesson } from './lessonSources.js';
+import { sourceFor, languagePiece } from './promptContext.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import {
     isUnverified, isPending, markUnverified, markPending, markConfirmed, settleFormFlag, REVERIFY_BASE_WAIT_MS,
@@ -187,8 +188,18 @@ export function taughtLanguage(nodeId) {
     return lang && scriptsOf(lang.code) ? { code: lang.code, name: lang.name } : null;
 }
 
+/**
+ * The card writer's prompt, and as `check` what the cards' check reads
+ * (`finalizeFlashcards`): the material the writer is handed, built at the same
+ * moment, so the two read one topic.
+ */
 export function buildFlashcardPrompt(nodeId, count) {
-    return AI_PROMPTS.flashcard_generator(buildNodeContext(nodeId), count, taughtLanguage(nodeId));
+    return { ...AI_PROMPTS.flashcard_generator(buildNodeContext(nodeId), count, taughtLanguage(nodeId)), check: cardCheckSource(nodeId) };
+}
+
+/** What a topic's card check reads: its material and the course's language line (promptContext.js). */
+export function cardCheckSource(nodeId) {
+    return { source: sourceFor(nodeId).text, language: languagePiece(nodeId).text };
 }
 
 /**
@@ -462,7 +473,7 @@ function writeVetVerdicts(nodeId, quizId, own, verdicts) {
  * checker that cannot be asked keeps the cards — a card is practice, never
  * proof (cardEvidence.js keeps it out of the gate) — and says so in the log.
  */
-export async function finalizeFlashcards(nodeId, aiResponse, { signal } = {}) {
+export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = null } = {}) {
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
     if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
 
@@ -483,7 +494,7 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal } = {}) {
         const { gone, unchecked } = await checkItemKeys(title, {
             title: `${title} — flashcards`,
             items: usable.map(c => ({ prompt: c.front, answer: c.back, distractors: [] })),
-        }, { signal, alone: usable.length === 1 });
+        }, { signal, alone: usable.length === 1, ...(check || cardCheckSource(nodeId)) });
         for (const [i, reason] of gone) {
             console.warn(`[Flashcards] Dropped a card on node ${nodeId}: "${usable[i].front.slice(0, 80)}" (${reason})`);
         }
@@ -575,9 +586,9 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
         return { kind, count, replaced: taught ? retireOutlineBanks(nodeId) : 0 };
     }
     if (kind === 'flashcards') {
-        const { system, user } = buildFlashcardPrompt(nodeId, cardCount);
+        const { system, user, check } = buildFlashcardPrompt(nodeId, cardCount);
         const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.cards' });
-        return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal })).count };
+        return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, check })).count };
     }
     throw new Error(`Unknown material kind: ${kind}`);
 }

@@ -48,9 +48,9 @@ app.post('/api/ai/flashcards', async (req, res) => {
     const { nodeId, count = 10 } = req.body;
     let aiResponse = null;
     try {
-        const { system, user } = buildFlashcardPrompt(nodeId, count);
+        const { system, user, check } = buildFlashcardPrompt(nodeId, count);
         aiResponse = await generateResponse(user, system, [], { job: 'questions', callId: 'cards.write' });
-        res.json(await finalizeFlashcards(nodeId, aiResponse));
+        res.json(await finalizeFlashcards(nodeId, aiResponse, { check }));
     } catch (error) {
         console.error('Flashcard generation error:', error);
         res.status(500).json({
@@ -68,7 +68,7 @@ async function runFlashcardGeneration({ nodeId, count, emit, signal }) {
     let aiResponse = '';
     let thinkingChars = 0;
     try {
-        const { system, user } = buildFlashcardPrompt(nodeId, count);
+        const { system, user, check } = buildFlashcardPrompt(nodeId, count);
         for await (const part of streamResponse(user, system, [], { signal, temperature: 0.5, think: true, job: 'questions', callId: 'cards.stream' })) {
             if (part && part.type === 'content' && part.content) {
                 aiResponse += part.content;
@@ -78,7 +78,7 @@ async function runFlashcardGeneration({ nodeId, count, emit, signal }) {
                 emit({ thinking: thinkingChars });
             }
         }
-        return await finalizeFlashcards(nodeId, aiResponse, { signal });
+        return await finalizeFlashcards(nodeId, aiResponse, { signal, check });
     } catch (error) {
         if (signal.aborted) return { cancelled: true };
         console.error('Flashcard generation error:', error);

@@ -434,20 +434,25 @@ const sourceOf = (c) => {
     if ((c.system + c.user).includes(TAIL)) s.push('overview end');
     return s.join(',');
 };
+let pairs = 0;
 for (const [name, list] of SCENARIO_CALLS) {
-    // Every writer in the scenario: the feed writes a lesson and a question,
-    // each with its own checker.
-    const writerIds = [...new Set(list.filter(c => CONTRACT[c.callId]?.verifiedBy).map(c => c.callId))];
-    for (const writerId of writerIds) {
-        const writer = list.find(c => c.callId === writerId);
-        const checkerId = CONTRACT[writerId].verifiedBy;
-        const checker = list.find(c => c.callId === checkerId && sourceOf(c) !== sourceOf(writer));
+    // Every writer call in the scenario, with the checks of what IT wrote:
+    // the checker's calls after it and before that writer's next call. The
+    // feed writes a lesson and two questions, each part from its own text.
+    list.forEach((writer, at) => {
+        const checkerId = CONTRACT[writer.callId]?.verifiedBy;
+        if (!checkerId) return;
+        const next = list.findIndex((c, k) => k > at && c.callId === writer.callId);
+        const mine = list.slice(at + 1, next < 0 ? list.length : next).filter(c => c.callId === checkerId);
+        pairs += mine.length;
+        const checker = mine.find(c => sourceOf(c) !== sourceOf(writer));
         if (checker) {
-            differences.push({ call: checkerId, piece: null, kind: 'other-source', writer: writerId,
+            differences.push({ call: checkerId, piece: null, kind: 'other-source', writer: writer.callId,
                 detail: `${name}: the writer read [${sourceOf(writer)}], the checker [${sourceOf(checker)}]` });
         }
-    }
+    });
 }
+check(`writers and their checkers were paired in the runs (${pairs})`, pairs >= 10, String(pairs));
 
 // ---- the differences, against the known gaps ------------------------------------------------
 console.log('\n--- the differences from the contract, against KNOWN_GAPS ---');

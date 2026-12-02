@@ -26,7 +26,9 @@
  */
 import crypto from 'node:crypto';
 import db from './database.js';
-import { generateResponse, AI_PROMPTS } from './ai.js';
+import { generateResponse, AI_PROMPTS, TAUGHT_TEXT_CHARS } from './ai.js';
+import { lessonSourcesFor, passagesForReading, taughtLesson } from './lessonSources.js';
+import { sourceFor, languagePiece } from './promptContext.js';
 import { parseObjectResponse } from './agentic.js';
 import { sameAnswer } from './feedQuality.js';
 import { sameOption } from './questionOptions.js';
@@ -43,7 +45,11 @@ export const LINK_CHECK_TIMEOUT_MS = 10_000;
 const LINK_READ_BYTES = 64 * 1024;
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-export const cardCheckKey = (nodeId, front, back) => sha(`card\u0000${Number(nodeId)}\u0000${String(front).trim()}\u0000${String(back).trim()}`);
+// Which card check a stored verdict came from: 2 reads the topic's material,
+// lessons and files. A verdict the check before it gave (on the title alone)
+// is not reused, so a right card it disputed is checked again.
+const CARD_CHECK_GENERATION = 2;
+export const cardCheckKey = (nodeId, front, back) => sha(`card\u0000${CARD_CHECK_GENERATION}\u0000${Number(nodeId)}\u0000${String(front).trim()}\u0000${String(back).trim()}`);
 export const linkCheckKey = (url) => sha(`link\u0000${String(url).trim()}`);
 
 const readStmt = () => db.prepare('SELECT verdict, reason, detail FROM assistant_checks WHERE key = ?');
@@ -100,17 +106,36 @@ export async function checkCards(cards, { signal } = {}) {
     }
     for (const [nodeId, group] of byTopic) {
         const groupKey = group.map(c => c.key).join(',');
-        const verdicts = await once(groupKey, () => checkTopicCards(bankTitle(nodeId), group, { signal }));
+        const verdicts = await once(groupKey, async () => checkTopicCards(bankTitle(nodeId), group, { signal, ...await cardCheckReading(nodeId, group) }));
         group.forEach((c, k) => { out[c.i] = remember(c.key, 'card', verdicts[k]); });
     }
     return out;
 }
 
-async function checkTopicCards(title, group, { signal }) {
+/**
+ * What the card check reads beside the cards (promptContext.js `sourceFor`):
+ * the topic's material, the lessons taught on it, and the passages of the
+ * learner's files the cards' fronts match, never a linked page (nothing is
+ * opened before a press). A card about the learner's own file ("When does
+ * Tuesday training start?") has no answer from the subject alone, and the
+ * check without the file disputed its right back. Never the backs: the check
+ * answers cold.
+ */
+async function cardCheckReading(nodeId, group) {
+    const grounding = await lessonSourcesFor(nodeId, {
+        topicTitle: bankTitle(nodeId), partTitle: group.map(c => c.front).join(' '), links: false,
+    });
+    return {
+        source: sourceFor(nodeId, { lessons: taughtLesson(nodeId, TAUGHT_TEXT_CHARS), passages: passagesForReading(grounding.passages) }).text,
+        language: languagePiece(nodeId).text,
+    };
+}
+
+async function checkTopicCards(title, group, { signal, source = '', language = '' }) {
     const set = { title: `${title} — flashcards`, items: group.map(c => ({ prompt: c.front, answer: c.back, distractors: [] })) };
     let cold = null;
     try {
-        const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null);
+        const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null, { source, language });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card' });
         const answers = parseObject(resp, 'answers')?.answers;
         if (Array.isArray(answers)) {
@@ -146,7 +171,7 @@ async function checkTopicCards(title, group, { signal }) {
     });
     let looks = null;
     try {
-        const { system, user } = AI_PROMPTS.feed_drill_arbiter(title, set, rows);
+        const { system, user } = AI_PROMPTS.feed_drill_arbiter(title, set, rows, { source, language });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' });
         const list = parseObject(resp, 'verdicts')?.verdicts;
         if (Array.isArray(list)) looks = new Map(list.map((x, k) => [Number.isInteger(x?.n) ? x.n : k + 1, String(x?.correct || '').trim().toLowerCase()]));

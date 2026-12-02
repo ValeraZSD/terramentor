@@ -14,9 +14,10 @@
 //
 // Asserted here, with a stub model on loopback (nothing billed):
 //   1. the verify prompt carries a source when one is given, in every mode
-//      (closed, open, ordering, assembly, code), keeps the key out of it, caps
-//      it, and tells the verifier to answer a question about the text from the
-//      text; with no source the prompt is exactly what it was;
+//      (closed, open, ordering, assembly, code), keeps the key out of it, sends
+//      it whole (says "cut short" only where a piece of it was cut), and tells
+//      the verifier to answer a question about the text from the text; with no
+//      source the prompt is exactly what it was;
 //   2. each caller that gave its writer a text hands the verifier that text:
 //      the mastery check and practice quiz (vetQuiz), the placement probe,
 //      the paper exercise, and the feed (its lesson part as well, on the first
@@ -166,9 +167,15 @@ for (const [name, q] of Object.entries(otherKey)) {
 const closed = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: LETTER }); } catch { return null; } })();
 check('"eliminable" counts what a learner throws away without reading the text', !!closed && /without (having )?read(ing)? the (source )?text/i.test(closed.system));
 const huge = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: 'word '.repeat(10000) + 'TAIL-MARK' }); } catch { return null; } })();
-check('a long source is capped, not sent whole', !!huge && huge.user.length < 20000 && !huge.user.includes('TAIL-MARK'), String(huge?.user.length));
-check('...and a question the cut text does not settle is judged by the subject, not called broken for that',
-    !!huge && /cut short/.test(huge.user) && /cut short[^.]*judge it by the subject/i.test(huge.system));
+// The source is the text the writer read, and the writer's pieces are capped
+// where they are built (promptContext.js): the verifier gets it whole, so it
+// never reads less than the question was written from.
+check('a long source is sent whole, the same text the writer read', !!huge && huge.user.includes('TAIL-MARK'), String(huge?.user.length));
+check('...and with no cut in it the text decides, nothing is "cut short"',
+    !!huge && !/cut short/.test(huge.user) && !/cut short/i.test(huge.system));
+const piecewise = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: `${LETTER}\n[cut: 400 of 9000 chars]` }); } catch { return null; } })();
+check('a source a piece was cut from says so, and a question the cut text does not settle is judged by the subject, not called broken for that',
+    !!piecewise && /cut short/.test(piecewise.user) && /cut short[^.]*judge it by the subject/i.test(piecewise.system));
 // The text is fenced, read after the question, and its rule is a numbered
 // rule like the others, before the closing "LAST" one.
 for (const [name, q] of Object.entries(shapes)) {
