@@ -541,7 +541,7 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
     const prompt = AI_PROMPTS.short_course(promptTitle(title), {
         topics: withText ? topicCountFor(words) : 4, proposed: [], fromTopic: !withText, lang: language.lang, sources, goal,
     });
-    const text = await structureCall(prompt, { signal, label: 'Short course', answered });
+    const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.write_now' });
     if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
     const parsed = parseCreationJson(text);
     const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown });
@@ -650,7 +650,7 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
                     topics: count, proposed, fromTopic, lang, sources,
                 });
                 const answered = {};
-                const text = await structureCall(prompt, { signal, label: 'Short course', answered });
+                const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.build' });
                 // Deleted while its one call ran: there is nothing to write
                 // into, and nothing went wrong.
                 if (!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) {

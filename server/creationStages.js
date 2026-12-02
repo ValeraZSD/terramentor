@@ -251,13 +251,13 @@ const STRUCTURE_ATTEMPTS = 3;
 // with the model that answered (ai.js), for the stamp on the nodes this call
 // writes: with backups on the courses job, one run can be answered by more
 // than one model.
-async function generateStructure(promptPair, validate, { signal, minItems = 1, label, answered } = {}) {
+async function generateStructure(promptPair, validate, { signal, minItems = 1, label, answered, callId } = {}) {
     let best = [];
     let lastAnswer = '';
     for (let attempt = 0; attempt < STRUCTURE_ATTEMPTS; attempt++) {
         if (signal?.aborted) throw new Error('Cancelled');
         const resp = await structureCall(promptPair, {
-            signal, temperature: 0.2 + attempt * 0.15, label, answered,
+            signal, temperature: 0.2 + attempt * 0.15, label, answered, callId,
         });
         lastAnswer = resp;
         const data = validate(parseCreationJson(resp));
@@ -415,7 +415,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     let categories = await generateStructure(
         AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src) }),
         validateCategories,
-        { signal: ctx.signal, minItems: 1, label: 'Phases', answered }
+        { signal: ctx.signal, minItems: 1, label: 'Phases', answered, callId: 'create.phases' }
     );
     if (categories.length === 0) {
         throw outlineError(
@@ -473,7 +473,7 @@ export async function writeSections(ctx, catIdx, category) {
             size: ctx.size, plan: ctx.plan, earlier: earlierSections(ctx, catIdx), goal: ctx.description,
         }),
         validateElements,
-        { signal: ctx.signal, minItems: 1, label: 'Sections', answered }
+        { signal: ctx.signal, minItems: 1, label: 'Sections', answered, callId: 'create.sections' }
     );
     ctx.endCall('sections');
     if (answer.length === 0) ctx.gaps.push({ what: `sections for "${category.title}"`, lastAnswer: answer.lastAnswer });
@@ -541,7 +541,7 @@ export async function batchTopics(ctx, catIdx, category, elements) {
         // per topic is several times the wait, and one slow answer is no
         // reason to pay it.
         const answered = {};
-        const raw = await structureCall(batchPrompt, { signal, label: 'Batched sub-elements', answered });
+        const raw = await structureCall(batchPrompt, { signal, label: 'Batched sub-elements', answered, callId: 'create.topics_batch' });
         ctx.endCall('topics_batch');
         batchedSubs = validateSubElementBatch(parseCreationJson(raw), elements);
         // Each group carries who wrote it to `writeTopics`, which stamps it
@@ -602,7 +602,7 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
                 lang: ctx.lang, sources: topicsBlock(src, [element]), size: ctx.size, earlier: earlierSections(ctx, catIdx),
             }),
             validateSubElements,
-            { signal: ctx.signal, minItems: 1, label: 'Sub-elements', answered }
+            { signal: ctx.signal, minItems: 1, label: 'Sub-elements', answered, callId: 'create.topics_one' }
         );
         ctx.endCall('topics');
         if (subElements.length === 0) ctx.gaps.push({ what: `topics for "${element.title}"`, lastAnswer: subElements.lastAnswer });

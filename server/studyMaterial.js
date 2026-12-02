@@ -567,14 +567,14 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
         : user;
     if (kind === 'mastery_check') {
         const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, 'both');
-        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions' });
+        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.check' });
         const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays, fromLessons: !!taught }), { signal });
         const count = vetted.questions.filter(q => !q.isGhost).length;
         return { kind, count, replaced: taught ? retireOutlineBanks(nodeId) : 0 };
     }
     if (kind === 'flashcards') {
         const { system, user } = buildFlashcardPrompt(nodeId, cardCount);
-        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions' });
+        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.cards' });
         return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal })).count };
     }
     throw new Error(`Unknown material kind: ${kind}`);

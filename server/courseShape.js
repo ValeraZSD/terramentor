@@ -84,7 +84,7 @@ export async function decideCourseShape({ name = '', goal = '', src = null, word
     const { system, user } = coursePrompt({ name, goal, block: shapeBlock(src, words), words: total });
     try {
         const raw = await generate(user, system, [], {
-            signal, temperature: 0.1, top_p: 0.8, operation: 'course_shape', job: 'courses', timeout: 60_000,
+            signal, temperature: 0.1, top_p: 0.8, operation: 'course_shape', job: 'courses', timeout: 60_000, callId: 'create.shape',
         });
         const shape = readShapeReply(raw);
         return shape ? { shape, by: 'model', words: total } : { shape: 'phased', by: 'fallback', words: total };
