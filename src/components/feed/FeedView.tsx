@@ -94,7 +94,11 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const firstCourseWriting = writingCourse != null && feedCards.every(c => c.kind === 'notice');
     // "Create your first course" only to a library with no course at all: one
     // whose courses are all finished or archived has an empty Today too.
-    const startHere = writingCourse != null || projects.length === 0;
+    // Before the list arrives an empty `projects` says nothing, so neither
+    // message shows until it does.
+    const projectsLoaded = useStore(s => s.projectsLoaded);
+    const startHere = writingCourse != null || (projectsLoaded && projects.length === 0);
+    const noActiveCourse = !startHere && projectsLoaded;
     const feedHeader = useStore(s => s.feedHeader);
     const feedLoading = useStore(s => s.feedLoading);
     const feedExhausted = useStore(s => s.feedExhausted);
@@ -522,7 +526,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                             <div className="flex-[3]" aria-hidden="true" />
                         </>
                     )}
-                    {(scoped || !startHere) && <div className="text-center max-w-sm mx-auto px-6 py-8">
+                    {(scoped || noActiveCourse) && <div className="text-center max-w-sm mx-auto px-6 py-8">
                         <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
                         <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active projects yet")}</p>
                         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">
