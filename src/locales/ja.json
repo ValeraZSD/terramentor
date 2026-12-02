@@ -438,6 +438,7 @@
   "A second check could not confirm every statement in this part. Check anything you rely on against another source.": "2 回目のチェックで、このパートのすべての記述を確認できませんでした。頼りにする内容は別の資料でも確かめてください。",
   "A second check found the text disagreeing with its diagram here. Where they differ, go by the diagram.": "2 回目のチェックで、ここの本文と図が食い違っていることが分かりました。違う部分は図に従ってください。",
   "A second, independent read of every answer key and lesson before you see it.": "表示される前に、すべての答えとレッスンをもう一度、独立して確認します。",
+  "A section needs a name.": "セクションには名前が必要です。",
   "A self-hosted SearXNG instance. Its results are added on top of the built-in Wikipedia, DuckDuckGo and GitHub sources — both when the AI curates learning resources and when it answers with the web.": "セルフホストの SearXNG インスタンスです。その結果は、内蔵の Wikipedia・DuckDuckGo・GitHub ソースに追加されます。AIが学習リソースを選定するときも、ウェブを使って回答するときも同様です。",
   "a semester course": "学期コース",
   "A sentence or two — or leave it and skip.": "1〜2文の解説 — または空欄にしてスキップ。",

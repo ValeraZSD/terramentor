@@ -722,6 +722,28 @@ console.log('\n--- the tree routes take only what they can store ---');
     check('a topic re-parented with no position goes last among its new siblings', r.status === 200
         && afterReparent.at(-1)?.id === b1 && new Set(afterReparent.map(n => n.position)).size === afterReparent.length, JSON.stringify(afterReparent));
 
+    // Wrap and undo-move answer a 400 for a body they cannot use, never a 500,
+    // and write nothing.
+    const nodeCount = () => db.prepare('SELECT COUNT(*) FROM nodes').pluck().get();
+    const rowsBefore = nodeCount();
+    for (const [label, body] of [
+        ['a number for a name', { title: 5 }], ['a row to move in sent as text', { title: 'P', move: 'x' }],
+        ['a row to move in sent as an object', { title: 'P', move: {} }], ['a topic to add sent as a number', { title: 'P', add: 5 }],
+    ]) {
+        r = await api(`/api/nodes/${a2}/wrap`, json('POST', body));
+        check(`a wrap with ${label} is a 400 and writes nothing`, r.status === 400 && nodeCount() === rowsBefore && row(a2).parent_id === a,
+            `${r.status} ${JSON.stringify(r.body)}`);
+    }
+    for (const [label, body] of [
+        ['the row to bring back sent as an object', { parent_id: a, restore: {}, from: a }],
+        ['a parent sent as true', { parent_id: true, restore: a, from: a }],
+        ['no from', { parent_id: a, restore: a }],
+        ['a from sent as text', { parent_id: a, restore: a, from: 'top' }],
+    ]) {
+        r = await api(`/api/nodes/${a2}/undo-move`, json('POST', body));
+        check(`an undo-move with ${label} is a 400`, r.status === 400 && row(a2).parent_id === a, `${r.status} ${JSON.stringify(r.body)}`);
+    }
+
     const res = Number(db.prepare(`INSERT INTO resources (node_id, title, url, type, position) VALUES (?, 'Link', 'https://example.com', 'article', 0)`)
         .run(a2).lastInsertRowid);
     r = await api('/api/resources/987654', json('PUT', { completed: 1 }));

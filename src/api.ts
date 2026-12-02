@@ -927,7 +927,7 @@ export const api = {
     wrapNode: (id: number, body: { title: string; add?: string; move?: number }) =>
         request<{ container: Node; nodes: Node[]; removed: EmptiedRow[] }>(`/nodes/${id}/wrap`, { method: 'POST', body: JSON.stringify(body) }),
     // Takes back a move that removed an emptied phase or section (`restore`).
-    undoMove: (id: number, body: { parent_id: number; position: number; restore: number }) =>
+    undoMove: (id: number, body: { parent_id: number; position: number; restore: number; from: number | null }) =>
         request<Node[]>(`/nodes/${id}/undo-move`, { method: 'POST', body: JSON.stringify(body) }),
 
     // Resources

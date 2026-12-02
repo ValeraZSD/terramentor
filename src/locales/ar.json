@@ -1138,6 +1138,7 @@
   "A second check could not confirm every statement in this part. Check anything you rely on against another source.": "تعذر على فحص ثان تأكيد كل العبارات في هذا الجزء. يستحسن التحقق من أي معلومة مهمة في مصدر آخر.",
   "A second check found the text disagreeing with its diagram here. Where they differ, go by the diagram.": "وجد فحص ثان تعارضا بين النص ومخططه هنا. وعند الاختلاف، المعتمد هو المخطط.",
   "A second, independent read of every answer key and lesson before you see it.": "قراءة ثانية مستقلة لكل مفتاح إجابة ودرس قبل عرضه عليك.",
+  "A section needs a name.": "يحتاج القسم إلى اسم.",
   "A self-hosted SearXNG instance. Its results are added on top of the built-in Wikipedia, DuckDuckGo and GitHub sources — both when the AI curates learning resources and when it answers with the web.": "نسخة SearXNG مستضافة ذاتيا. تضاف نتائجها فوق المصادر المدمجة Wikipedia وDuckDuckGo وGitHub، سواء عند انتقاء الذكاء الاصطناعي لمصادر التعلم أو عند إجابته من الويب.",
   "a semester course": "دورة لفصل دراسي",
   "A sentence or two — or leave it and skip.": "جملة أو جملتان، أو تركه فارغا والتخطي",
