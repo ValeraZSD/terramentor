@@ -24,8 +24,9 @@
 //   • **Reviews are rows, cards seen are distinct card ids.**
 //
 // And its own: **only PERMANENT records.** Not `feed_items` (lessons read):
-// `server/database.js` deletes the teaching cache of every closed node at startup,
-// so a finished project's totals would shrink. The series is built from
+// a part written again replaces the row the learner read, and the startup sweep
+// in `server/database.js` takes a closed node's questions, so a finished
+// project's totals would shrink. The series is built from
 // `review_log`, `mastery_evidence` and `nodes.completed_at`; `study_time` adds
 // the DAYS the clock counted time on, with nothing done on them.
 //

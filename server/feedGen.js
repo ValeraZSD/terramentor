@@ -20,7 +20,8 @@ import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
-import { learnerFaultForSlot } from './itemReports.js';
+import { learnerFaultForSlot, rewriteAskedFor, setRewrite } from './itemReports.js';
+import { askNewVersion, newVersionPending, replaceLessonPart, savedLessonParts } from './savedLessons.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
 import { rejected } from './failureFacts.js';
@@ -246,30 +247,70 @@ export function requestNode(nodeId) {
     ensureBuffer();
 }
 
+// Finished topics with nothing saved whose learner pressed "Write the lesson"
+// (`writeClosedLesson`). A finished topic is written for only when asked.
+const closedAsked = new Set();
+
+/**
+ * Has the learner asked for a part of this topic's lesson to be written again:
+ * a new version (`askNewVersion`), or a part they reported with a rewrite
+ * asked (server/itemReports.js)?
+ */
+function lessonAskedAgain(nodeId) {
+    if (newVersionPending(nodeId)) return true;
+    return db.prepare(`SELECT * FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND NOT (${NOT_REPORTED()})`)
+        .all(nodeId).some(row => rewriteAskedFor(row) != null);
+}
+
 /** The requested topics still worth generating for, in request order, as focus-shaped targets. */
 function requestedTargets() {
     const now = Date.now();
     const out = [];
     for (const [nodeId, until] of requested) {
-        if (until < now) { requested.delete(nodeId); continue; }
+        if (until < now) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
         const row = db.prepare(`
-            SELECT n.id, n.title, n.description, n.notes, n.is_note, n.project_id,
+            SELECT n.id, n.title, n.description, n.notes, n.is_note, n.project_id, n.status,
                    p.name AS project_name, p.color AS project_color
             FROM live_nodes n LEFT JOIN live_projects p ON p.id = n.project_id WHERE n.id = ?
         `).get(nodeId);
         // Not a note, not a slice of card order, and in a project whose topics
         // may be taught at all — `nodeIsTeachable` is both halves (nodeRole.js).
-        if (!row || row.is_note || !nodeIsTeachable(row.id)) { requested.delete(nodeId); continue; }
+        if (!row || row.is_note || !nodeIsTeachable(row.id)) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
+        // A finished topic is written for only when the learner asked for its
+        // lesson (Study on it shows the one it was taught), and then only the
+        // lesson: `nextMissing(…, { lessonsOnly })`.
+        const closed = row.status === 'completed' || row.status === 'skipped';
+        if (closed && !closedAsked.has(nodeId) && !lessonAskedAgain(nodeId)) { requested.delete(nodeId); continue; }
         // The project travels with the target like it does on a focus target,
         // or the dock's chip loses its course colour (and its record the way
         // back) for exactly the topic the learner is waiting on.
         out.push({
             nodeId: row.id, title: row.title, description: row.description, notes: row.notes,
             projectId: row.project_id, projectName: row.project_name, projectColor: row.project_color,
-            teachable: true, requested: true,
+            teachable: true, requested: true, closed,
         });
     }
     return out;
+}
+
+/**
+ * The learner pressed "Write a new version" on a finished topic's page, or
+ * "Write the lesson" on one with nothing saved. Each saved part is marked and
+ * written again in its slot; with none, the outline and the parts are written.
+ * Only the lesson either way. Answers what the page shows next:
+ * `{ newVersion: true, lessonWrite: null }` while saved parts are written
+ * again, `{ newVersion: false, lessonWrite }` for a lesson written new.
+ */
+export function writeClosedLesson(nodeId) {
+    if (!Number.isInteger(nodeId) || nodeId <= 0) return { newVersion: false, lessonWrite: null };
+    if (savedLessonParts(nodeId, { withText: false }).length) {
+        askNewVersion(nodeId);
+        requestNode(nodeId);
+        return { newVersion: true, lessonWrite: null };
+    }
+    closedAsked.add(nodeId);
+    requestNode(nodeId);
+    return { newVersion: false, lessonWrite: lessonWriteState(nodeId) };
 }
 let consecutiveFailures = 0;
 let backoffUntil = 0;
@@ -775,17 +816,14 @@ const SPEC_FENCES = /^```(mermaid|vega-lite|vega|plot|animation|p5|widget|drill|
 function collectPriorParts(nodeId, parts, curIndex) {
     // Gather every earlier part that actually has taught text.
     const collected = [];
-    for (let j = 1; j < curIndex; j++) {
-        // A part the learner reported is not taught text the next part builds on.
-        const row = db.prepare(
-            `SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = ? AND ${NOT_REPORTED()}`
-        ).get(nodeId, j * 2 - 1);
-        if (!row) continue;
+    // A part the learner reported is not taught text the next part builds on
+    // (`savedLessonParts` leaves it out).
+    for (const part of savedLessonParts(nodeId, { before: curIndex })) {
         // Without its sources line: a later part shown a finished source list
         // writes one of its own instead of leaving it to the app.
-        const content = teachingText(row.content).replace(SPEC_FENCES, '[visual]').trim();
+        const content = teachingText(part.markdown || '').replace(SPEC_FENCES, '[visual]').trim();
         if (!content) continue;
-        collected.push({ title: parts[j - 1]?.title || `Part ${j}`, content });
+        collected.push({ title: parts[part.partIndex - 1]?.title || `Part ${part.partIndex}`, content });
     }
     if (collected.length === 0) return [];
     // Even split: each part gets total / n, truncated (never dropped).
@@ -887,8 +925,14 @@ export function planIsStale(nodeId, plan) {
  * Exported for `tools/head-start-gates.mjs`: it is the whole decision about
  * what a head start does to the ORDER of a topic's writing, and asking it
  * directly is the only way to assert that without a model in the room.
+ *
+ * A part the learner asked to have written again (a new version, or a report
+ * with a rewrite asked) is a lesson step with `replaces: { id, reportId? }`:
+ * the new text goes into the old one's slot only once it is written
+ * (`replaceLessonPart`). `lessonsOnly` (a finished topic, written for only
+ * when asked) asks for the outline and the parts and nothing else.
  */
-export function nextMissing(nodeId) {
+export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
     const plan = db.prepare(`SELECT * FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
     if (!plan) return { type: 'plan' };
     if (planIsStale(nodeId, plan)) return { type: 'plan', replace: true };
@@ -899,7 +943,7 @@ export function nextMissing(nodeId) {
     const planMeta = safeParse(plan.meta) || {};
     const skippedQ = planMeta.skippedQ || [];
     const rows = db.prepare(`
-        SELECT seq, id, content, status, result FROM feed_items WHERE node_id = ? AND kind IN ('lesson', 'question')
+        SELECT seq, id, node_id, kind, content, status, result, meta FROM feed_items WHERE node_id = ? AND kind IN ('lesson', 'question')
     `).all(nodeId);
     const bySeq = new Map(rows.map(r => [r.seq, r]));
     // A topic that already OWNS a bank — an imported course's questions, or a
@@ -946,10 +990,16 @@ export function nextMissing(nodeId) {
     for (let i = 1; i <= parts.length; i++) {
         const lesson = bySeq.get(i * 2 - 1);
         if (!lesson) return { type: 'lesson', i, parts, plan };
-        if (checkFirst && !bankWritten) return { type: 'material', kind: 'mastery_check', plan };
         // A part the learner reported as wrong is not taught text: no
-        // question is written from it (a rewrite writes the part again).
-        if (safeParse(lesson.result)?.reported) continue;
+        // question is written from it. A rewrite asked writes it again.
+        if (safeParse(lesson.result)?.reported) {
+            const reportId = rewriteAskedFor(lesson);
+            if (reportId != null) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id, reportId } };
+            continue;
+        }
+        if (safeParse(lesson.meta)?.newVersionAsked) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id } };
+        if (lessonsOnly) continue;
+        if (checkFirst && !bankWritten) return { type: 'material', kind: 'mastery_check', plan };
         const read = lesson.status === 'consumed';
         const unasked = !bySeq.has(i * 2) && !skippedQ.includes(i);
         // The map is made only when it decides something: whether an unread
@@ -960,6 +1010,7 @@ export function nextMissing(nodeId) {
         const askedFromBank = banked && (i === parts.length || read || perPart[i] > 0);
         if (!askedFromBank && unasked) return { type: 'question', i, parts, plan, lesson };
     }
+    if (lessonsOnly) return null;
 
     // Once the topic has been taught, author ONE paper exercise for it — the
     // "now do it by hand" step. Deliberately last: an exercise is only worth
@@ -1465,10 +1516,7 @@ async function generateOne(f, missing, signal) {
         // chat answer's do; one naming a passage that was not offered is
         // dropped. A lesson written without passages is stored as written.
         const { text: stored, cited } = resolveLessonCitations(vetted ? vetted.markdown : md, grounding.sources);
-        db.prepare(`
-            INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
-            VALUES (?, 'lesson', ?, ?, ?, 'ready')
-        `).run(f.nodeId, missing.i * 2 - 1, stored, JSON.stringify({
+        const rowMeta = {
             ...JSON.parse(partMeta),
             ...aiProvenanceFields({ job: 'courses', answered: writer }),
             // What the writer was offered and what it cited — by document id
@@ -1499,7 +1547,25 @@ async function generateOne(f, missing, signal) {
             ...(unresolved || unaudited || vetted?.unchecked?.length || drills.unchecked.length ? {} : { audited: true }),
             ...(auditRead ? { factChecked: true } : {}),
             ...(drills.unchecked.length ? {} : { drillsChecked: DRILL_CHECK_GENERATION }),
-        }));
+        };
+        // `previous`: the part this one replaces, kept on it and never shown.
+        const insert = (previous) => db.prepare(`
+            INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
+            VALUES (?, 'lesson', ?, ?, ?, 'ready')
+        `).run(f.nodeId, missing.i * 2 - 1, stored, JSON.stringify({ ...rowMeta, ...(previous ? { previous } : {}) }));
+        if (!missing.replaces) {
+            insert(null);
+            return;
+        }
+        // Written again on request: the new part takes the old one's slot now
+        // that it exists, unless the request went meanwhile (the report was
+        // undone, or the topic's new version was already written).
+        const { id: oldId, reportId = null } = missing.replaces;
+        const swapped = replaceLessonPart(oldId,
+            (row) => (reportId != null ? rewriteAskedFor(row) === reportId : !!safeParse(row.meta)?.newVersionAsked),
+            insert);
+        if (swapped && reportId != null) setRewrite(reportId, { state: 'done', at: new Date().toISOString() });
+        if (!swapped) console.log(`[FeedGen] "${f.title}" part ${missing.i}: written again, but no longer asked for; the part stays as it was`);
         return;
     }
 
@@ -1694,10 +1760,17 @@ async function runBurst() {
             // on the list, until the creation is done.
             const wanted = requestedTargets();
             const creating = interactiveWorkActive();
+            // A finished topic is on the list only for the lesson the learner
+            // asked for, and drops off once it is written: no questions, no
+            // material, no re-checks.
             let hit = pickTarget(wanted, f => {
-                const step = nextMissing(f.nodeId);
+                const step = nextMissing(f.nodeId, { lessonsOnly: f.closed });
                 return creating && step && !TEACHING_STEPS.has(step.type) ? null : step;
-            }, f => { if (!creating && !pendingMaterial(f.nodeId)) requested.delete(f.nodeId); });
+            }, f => {
+                if (f.closed) { requested.delete(f.nodeId); closedAsked.delete(f.nodeId); }
+                else if (!creating && !pendingMaterial(f.nodeId)) requested.delete(f.nodeId);
+            });
+            const wantedOpen = wanted.filter(f => !f.closed);
             if (!hit && creating) {
                 setTimeout(ensureBuffer, YIELD_RETRY_MS).unref();
                 break;
@@ -1730,7 +1803,7 @@ async function runBurst() {
             // they go before anything that only adds to the stream, and they
             // run whatever the buffer says.
             if (!hit) {
-                hit = pickTarget([...wanted, ...teachable], f => pendingLessonCheck(f.nodeId));
+                hit = pickTarget([...wantedOpen, ...teachable], f => pendingLessonCheck(f.nodeId));
             }
             // The check (and the cards) of a topic the learner opened on
             // purpose. The focus window's topics wait for the last tier, because
@@ -1740,7 +1813,7 @@ async function runBurst() {
             // "Take the mastery check" was pressed, and the learner sat on the
             // model there.
             if (!hit) {
-                hit = pickTarget(wanted, f => pendingMaterial(f.nodeId), f => requested.delete(f.nodeId));
+                hit = pickTarget(wantedOpen, f => pendingMaterial(f.nodeId), f => requested.delete(f.nodeId));
             }
             // Paper exercises run even when the lesson buffer is full — for the
             // same reason widget pre-builds do, and for a sharper one. A node

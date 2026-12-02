@@ -1,4 +1,5 @@
-import db, { NOT_REPORTED } from './database.js';
+import db from './database.js';
+import { savedLessonParts } from './savedLessons.js';
 import { WORK_LEAF } from './today.js';
 import { teachingText } from './lessonSources.js';
 
@@ -242,11 +243,7 @@ function lastStudiedAt(nodeId) {
  * never given. `teachingText` takes it off, as it does for the question writer.
  */
 function previousTopicText(nodeId) {
-    const shown = db.prepare(`
-        SELECT content FROM feed_items
-        WHERE node_id = ? AND kind = 'lesson' AND status = 'consumed' AND ${NOT_REPORTED()}
-        ORDER BY seq
-    `).all(nodeId).map(r => teachingText(r.content));
+    const shown = savedLessonParts(nodeId, { read: true }).map(p => teachingText(p.markdown || ''));
     const lessons = shownLessonText(shown);
     if (lessons) return { source: 'shown', text: lessons };
 

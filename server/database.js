@@ -1244,8 +1244,8 @@ try {
     if (fixed > 0) console.log(`[Migration] Rewrote ${fixed} feed_items.consumed_at stamp(s) to ISO`);
   }
 
-  // Growth control, idempotent: consumed cards older than 30 days, and the
-  // whole teaching cache of closed nodes (checkpoint history lives in
+  // Growth control, idempotent: consumed cards older than 30 days, and what a
+  // closed node will not ask again (checkpoint history lives in
   // mastery_evidence, not here).
   //
   // The cutoff is computed in JS and BOUND rather than written as
@@ -1256,15 +1256,14 @@ try {
   // stream offers it again above the part that follows it ("Show parts 1–2
   // again"), and a part missing from the sequence is one `nextMissing`
   // (feedGen.js) writes again and serves as new — a topic left for a month
-  // came back as "Part 1 of 3" after part 3. The closed-node sweep below still
-  // takes the whole cache when the topic is done.
+  // came back as "Part 1 of 3" after part 3.
   db.prepare(`DELETE FROM feed_items WHERE status = 'consumed' AND consumed_at < ? AND kind <> 'lesson'`)
     .run(new Date(Date.now() - 30 * 86400_000).toISOString());
   // The first-run checklist's "Read a lesson" is a fact about the learner,
-  // and the sweep below is about to delete the rows that were its only
-  // record: read a lesson, finish the topic, restart, and the step unticked
-  // itself. Keep the fact before the cache goes (`applyConsume` keeps it
-  // for every read from now on; this carries reads made before it did).
+  // and the lesson rows were once its only record: the sweep below took them
+  // when the topic was done, and the step unticked itself. Keep the fact
+  // (`applyConsume` keeps it for every read from now on; this carries reads
+  // made before it did).
   // Its own try: a failure here must not skip the sweep and the slot index.
   try {
     db.prepare(`
@@ -1276,7 +1275,18 @@ try {
   } catch (err) {
     console.error('[DB] keeping the first lesson read failed:', err.message);
   }
-  db.prepare(`DELETE FROM feed_items WHERE node_id IN (SELECT id FROM nodes WHERE status IN ('completed', 'skipped'))`).run();
+  // A closed topic asks nothing more, so its unanswered questions and its
+  // paper exercise go. Its LESSON stays, and the outline its parts were
+  // written from: Study on a finished topic shows the parts the learner read,
+  // the next topic's writer reads them, and a part missing from its slot is
+  // one the writer would write again (server/savedLessons.js).
+  db.prepare(`
+    DELETE FROM feed_items
+    WHERE node_id IN (SELECT id FROM nodes WHERE status IN ('completed', 'skipped'))
+      AND kind <> 'lesson'
+      AND NOT (kind = 'plan' AND EXISTS (
+        SELECT 1 FROM feed_items part WHERE part.node_id = feed_items.node_id AND part.kind = 'lesson'))
+  `).run();
 
   // One slot per (node, kind, seq) — enforced by the database rather than by
   // the generator checking first and inserting after.

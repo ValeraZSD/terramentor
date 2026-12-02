@@ -21,6 +21,8 @@ import { feedAnswerIsProof, feedBankQuestion, bankRefOfFeedKey } from './questio
 import { getGateConfig } from './settingsStore.js';
 import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
+import { newVersionPending, savedLessonParts } from './savedLessons.js';
+import { courseLeaves } from './courseContext.js';
 
 /**
  * Learning-feed composition — the home page's algorithm.
@@ -537,6 +539,9 @@ export function getFocusForNode(nodeId, { maxTotal } = {}) {
         // make a slice of card order into something a model can teach.
         teachable: n.role !== 'pagination' && projectTeaches(node.pid),
         pace,
+        // Finished or skipped: its page shows the lesson it was taught, and
+        // writes nothing unless asked (`composeFeed`).
+        closed: isClosed(n.status),
     }));
     return { focus, projectInfos: [], catchUpActive: false };
 }
@@ -648,33 +653,40 @@ function explainEmpty(projectIds) {
     return { topics, cards, open, openTaught, cardsLeft };
 }
 
-let readPartsStmt = null;
 /**
  * The lesson parts of a topic the learner has already READ, before part
  * `beforePart`, in order: what "Show parts 1–2 again" opens above a part that
  * begins mid-topic. Read-only — nothing here is re-served or re-counted, and
- * a part whose row is gone (the topic was closed, or it was swept before
- * read parts were kept) is simply not listed.
+ * a part swept before read parts were kept is simply not listed.
  */
 export function readLessonParts(nodeId, beforePart, { withText = true } = {}) {
-    readPartsStmt ??= db.prepare(`
-        SELECT seq, content, meta, consumed_at FROM feed_items
-        WHERE node_id = ? AND kind = 'lesson' AND status = 'consumed' AND ${NOT_REPORTED()}
-        ORDER BY seq
-    `);
-    return readPartsStmt.all(nodeId)
-        .map(r => {
-            const meta = safeParse(r.meta) || {};
-            return {
-                partIndex: meta.partIndex ?? Math.ceil(r.seq / 2),
-                partCount: meta.partCount ?? null,
-                partTitle: meta.partTitle || null,
-                readAt: r.consumed_at || null,
-                ...(withText ? { markdown: r.content } : {}),
-            };
-        })
-        .filter(p => p.partIndex < beforePart);
+    return savedLessonParts(nodeId, { read: true, before: beforePart, withText })
+        .map(({ partIndex, partCount, partTitle, readAt, markdown }) => ({
+            partIndex, partCount, partTitle, readAt, ...(withText ? { markdown } : {}),
+        }));
 }
+
+const isClosed = (status) => status === 'completed' || status === 'skipped';
+
+/**
+ * The topic before this one in course order, as the link at the start of
+ * this topic's first part ("Previous topic: <title>"): `{ nodeId, title }`
+ * when that topic has a lesson to open again — parts the learner read, or,
+ * once it is finished, any parts saved — and null otherwise (the first topic
+ * of a course, or one before it with nothing to show but its Overview).
+ * `leavesOf(projectId)` is the course order, asked once per page.
+ */
+function previousTopicOf(nodeId, projectId, leavesOf) {
+    const leaves = leavesOf(projectId);
+    const at = leaves.findIndex(l => l.id === nodeId);
+    const prev = at > 0 ? leaves[at - 1] : null;
+    if (!prev) return null;
+    const parts = savedLessonParts(prev.id, { read: !isClosed(prev.status), withText: false });
+    return parts.length ? { nodeId: prev.id, title: prev.title } : null;
+}
+
+// How many of a finished topic's bank questions one press of Practice asks.
+const PRACTICE_ROUND = 5;
 
 /**
  * Compose the next batch of feed cards.
@@ -691,8 +703,11 @@ export function readLessonParts(nodeId, beforePart, { withText = true } = {}) {
  *   "Writing the lesson" in that stand-in's place.
  * now: the instant the recall round reads (which topics are fading, how many
  *   days ago); gates pin it, everyone else gets the real one.
+ * practice: on a finished topic's page, `{ nodeId, rounds }` after the learner
+ *   pressed Practice `rounds` times: that many rounds of the topic's own bank,
+ *   less what the page already holds of it.
  */
-export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, now = new Date(), courses = [] } = {}) {
+export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, now = new Date(), courses = [], practice = null } = {}) {
     // The learner's day as the instants it spans: every "today" counter below
     // counts what was stamped inside it (server/studyDay.js).
     const day = studyDay();
@@ -776,6 +791,115 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         aiModelChosen = !!ai.model;
     } catch { aiEnabled = false; }
 
+    // Course order, once per course per page, for the previous-topic link.
+    const leavesBy = new Map();
+    const leavesOf = (pid) => {
+        if (!leavesBy.has(pid)) leavesBy.set(pid, courseLeaves(pid));
+        return leavesBy.get(pid);
+    };
+    const quizIdsStmt = db.prepare('SELECT id FROM live_quizzes quizzes WHERE node_id = ?');
+
+    // The topic's own material as one reading: its Overview, the learner's
+    // notes and its note children. Composed live, never stored.
+    const overviewOf = (f) => {
+        const sections = [];
+        if (f.description?.trim()) sections.push(f.description.trim());
+        if (f.notes?.trim()) sections.push(`### Your notes\n\n${f.notes.trim()}`);
+        for (const note of notesStmt.all(f.nodeId)) {
+            const body = [note.description, note.notes]
+                .map(s => s?.trim())
+                .filter(Boolean)
+                .join('\n\n');
+            if (body) sections.push(`### ${note.title}\n\n${body}`);
+        }
+        return sections.join('\n\n');
+    };
+
+    // A FINISHED (or skipped) topic opened again. Its page shows the lesson the
+    // learner was taught, as it was, read-only: the saved parts in order
+    // (server/savedLessons.js), or its Overview when nothing was saved. Then
+    // one card that offers Practice from the topic's own bank and a new
+    // version of the lesson, then the checkpoint as before. Nothing is asked
+    // of the writer and nothing is counted: a part shown here is not read
+    // again, and only an answer to a Practice question writes anything. A new
+    // version is written only when the learner presses for it (POST
+    // /api/feed/nodes/:id/lesson/write); until each part's new text exists the
+    // old one stays on screen.
+    const revisitQueue = (f) => {
+        const cards = [];
+        const parts = savedLessonParts(f.nodeId);
+        const previousTopic = previousTopicOf(f.nodeId, f.projectId, leavesOf);
+        parts.forEach((p, i) => {
+            const key = `saved-${p.feedItemId}`;
+            if (excluded(key)) return;
+            cards.push({
+                key, kind: 'lesson', feedItemId: p.feedItemId, ...cardBase(f),
+                partIndex: p.partIndex,
+                partCount: p.partCount ?? parts.length,
+                partTitle: p.partTitle,
+                markdown: p.markdown,
+                degraded: false,
+                source: 'generated',
+                saved: true,
+                readAt: p.readAt,
+                ...(p.checkFault ? { checkFault: p.checkFault } : {}),
+                ...(i === 0 && previousTopic ? { previousTopic } : {}),
+            });
+        });
+        if (!parts.length) {
+            const readingMd = overviewOf(f);
+            const readKey = `read-${f.nodeId}`;
+            if (readingMd && !excluded(readKey)) {
+                cards.push({
+                    key: readKey, kind: 'lesson', feedItemId: null, ...cardBase(f),
+                    partIndex: 1, partCount: 1, partTitle: null,
+                    markdown: readingMd,
+                    degraded: true,
+                    source: 'authored',
+                    saved: true,
+                    readAt: null,
+                    ...(previousTopic ? { previousTopic } : {}),
+                });
+            }
+        }
+
+        // What the page already holds of this topic's bank.
+        const heldSaved = new Set();
+        const quizIds = new Set(quizIdsStmt.all(f.nodeId).map(r => r.id));
+        let heldHere = 0;
+        for (const k of excludeKeys) {
+            const s = parseSavedKey(k);
+            if (!s) continue;
+            heldSaved.add(`${s.quizId}:${s.index}`);
+            if (quizIds.has(s.quizId)) heldHere++;
+        }
+        // Only what a draw may hand out (questionLog.js): never a question no
+        // verifier confirmed, and never one written for this page.
+        const bank = drawFromNode(f.nodeId, BANK_DRAW_MAX, { exclude: heldSaved }).questions;
+        const writing = newVersionPending(f.nodeId) || (write?.nodeId === f.nodeId && write.state === 'writing');
+        const revisitKey = `revisit-${f.nodeId}${writing ? '-new' : ''}`;
+        if (!excluded(revisitKey)) {
+            cards.push({
+                key: revisitKey, kind: 'revisit', ...cardBase(f),
+                saved: parts.length,
+                practice: bank.length + heldHere,
+                canWrite: aiEnabled && aiModelChosen,
+                writing,
+            });
+        }
+        const rounds = practice?.nodeId === f.nodeId ? Math.max(0, Math.min(1000, Math.floor(practice.rounds) || 0)) : 0;
+        const asked = Math.max(0, Math.min(bank.length, rounds * PRACTICE_ROUND - heldHere));
+        for (const pick of bank.slice(0, asked)) {
+            cards.push({
+                key: `savedq-${pick.quizId}-${pick.index}`, kind: 'question', feedItemId: null, ...cardBase(f),
+                question: pick.question,
+                source: 'saved',
+                practice: true,
+            });
+        }
+        return { f, cards, taughtOut: true };
+    };
+
     // --- Per-focus-node teaching queues -----------------------------------
     const nodeQueues = focus.map(f => {
         // A NODE WITH NOTHING TO TEACH IS NOT TAUGHT — a slice the importer cut
@@ -794,6 +918,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         // and a stage is proven by its cards maturing, which the scheduler
         // already tracks and the deck dashboard already draws.
         if (!f.teachable) return { f, cards: [], taughtOut: false, untaught: true };
+        if (scoped && f.closed) return revisitQueue(f);
         const plan = planStmt.get(f.nodeId);
         const ready = readyStmt.all(f.nodeId);
 
@@ -896,6 +1021,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                         const preQuestions = opensTopic && partIndex === 1 && consumedLessons === 0
                             ? preQuestionsFor(f.nodeId, ready, { exclude: heldSaved })
                             : null;
+                        const previousTopic = partIndex === 1 ? previousTopicOf(f.nodeId, f.projectId, leavesOf) : null;
                         cards.push({
                             key, kind: 'lesson', feedItemId: row.id, ...cardBase(f),
                             partIndex,
@@ -906,6 +1032,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                             source: 'generated',
                             ...(readBefore.length ? { readBefore } : {}),
                             ...(preQuestions ? { preQuestions } : {}),
+                            ...(previousTopic ? { previousTopic } : {}),
                             // The learner may put the part in their own words
                             // and have it marked: only with a model to mark it.
                             ...(aiEnabled && aiModelChosen ? { explainBack: true } : {}),
@@ -942,26 +1069,17 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             // Degraded path (AI off, or content not generated yet): the node's
             // own material (description + the learner's `notes` column + child
             // note-nodes) + saved quiz questions, composed live, never stored.
-            const noteChildren = notesStmt.all(f.nodeId);
-            const sections = [];
-            if (f.description?.trim()) sections.push(f.description.trim());
-            if (f.notes?.trim()) sections.push(`### Your notes\n\n${f.notes.trim()}`);
-            for (const note of noteChildren) {
-                const body = [note.description, note.notes]
-                    .map(s => s?.trim())
-                    .filter(Boolean)
-                    .join('\n\n');
-                if (body) sections.push(`### ${note.title}\n\n${body}`);
-            }
-            let readingMd = sections.join('\n\n');
+            const readingMd = overviewOf(f);
             const readKey = `read-${f.nodeId}`;
             if (readingMd && !excluded(readKey)) {
+                const previousTopic = previousTopicOf(f.nodeId, f.projectId, leavesOf);
                 cards.push({
                     key: readKey, kind: 'lesson', feedItemId: null, ...cardBase(f),
                     partIndex: 1, partCount: 1, partTitle: null,
                     markdown: readingMd,
                     degraded: true,
                     source: 'authored',
+                    ...(previousTopic ? { previousTopic } : {}),
                 });
                 anyDegradedServed = true;
                 if (aiEnabled) streamWriteOf(f.nodeId);

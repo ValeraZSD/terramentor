@@ -477,11 +477,13 @@ setSetting.run('ai_enabled', 'false');
 // call comes: the model stays refused until the slot has been checked and
 // given back, so nothing can write into it in between.
 for (let i = 0, seen = -1; i < 50 && seen !== modelCalls.length; i++) { seen = modelCalls.length; await wait(120); }
-ok('Write a new one takes it out of its slot, for the feed\'s generator to write again', rw.status === 200 && rw.json.report.rewrite?.state === 'requested'
-    && !db.prepare('SELECT 1 FROM feed_items WHERE id = ?').get(L1), JSON.stringify(rw.json));
+// The old part keeps its row until the new text exists: the writer swaps
+// the two in one step, so a refused or failed write leaves it where it was.
+ok('Write a new one asks the feed\'s generator for it, and the old part stays until the new one exists', rw.status === 200 && rw.json.report.rewrite?.state === 'requested'
+    && db.prepare('SELECT content FROM feed_items WHERE id = ?').get(L1)?.content === LESSON, JSON.stringify(rw.json));
 ok('the new lesson starts from what the learner said', /skips a step/.test(IR.learnerFaultForSlot?.(t1, 'lesson', 1) || ''));
 await undo(rl.json.report.id);
-ok('Undo brings the lesson back into its free slot, word for word', db.prepare('SELECT content FROM feed_items WHERE id = ?').get(L1)?.content === LESSON);
+ok('Undo leaves the lesson in its slot, word for word', db.prepare('SELECT content FROM feed_items WHERE id = ?').get(L1)?.content === LESSON);
 refuseModel = false;
 
 // A lesson part the learner already read and then reported, with no new one
@@ -509,7 +511,8 @@ const feedSrc = readFileSync(join(ROOT, 'server/feed.js'), 'utf8');
 const feedGenSrc = readFileSync(join(ROOT, 'server/feedGen.js'), 'utf8');
 ok('…nor a lesson done today in the feed\'s header, nor a part the generator builds the next one on',
     /lessonsDone[\s\S]{0,400}?NOT_REPORTED\('fi\.result'\)/.test(feedSrc)
-    && /function collectPriorParts[\s\S]{0,1500}?kind = 'lesson' AND seq = \? AND \$\{NOT_REPORTED\(\)\}/.test(feedGenSrc));
+    && /function collectPriorParts[\s\S]{0,1500}?savedLessonParts\(/.test(feedGenSrc)
+    && /export function savedLessonParts[\s\S]{0,400}?kind = 'lesson' AND \$\{NOT_REPORTED\(\)\}/.test(readFileSync(join(ROOT, 'server/savedLessons.js'), 'utf8')));
 await undo(rl2.json?.report?.id);
 ok('Undo: it is taught text again', same(taughtText(), taughtBefore), JSON.stringify(taughtText()));
 // The checklist's "Read a lesson", answered from the rows when no stamp is kept.
@@ -979,7 +982,7 @@ ok('…and the card rates, flips and draws its buttons by that lock',
 // A reported lesson stays on screen (its Undo is there) but is not "Read".
 const lessonSrc = src('src/components/feed/LessonCard.tsx');
 ok('a reported lesson says what the report did where it would say "Read"',
-    /useReportOn\(reportRef\)/.test(lessonSrc) && /reported \? \([\s\S]{0,300}?reportedLine\(t, reported\)[\s\S]{0,200}?\) : read \?/.test(lessonSrc),
+    /useReportOn\(reportRef\)/.test(lessonSrc) && /reported \? \([\s\S]{0,300}?reportedLine\(t, reported\)[\s\S]{0,200}?\) : (card\.saved \?[\s\S]{0,600}?\) : )?read \?/.test(lessonSrc),
     'LessonCard.tsx');
 
 // The assistant's prepared report: the press files what the server previewed,

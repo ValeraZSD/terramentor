@@ -300,7 +300,7 @@ console.log('\n--- a topic the learner jumped to gets its check written while th
     // for its own feed, and that request is what enrols the topic; and a topic
     // picked in the outline while studying opens in the study view, not beside
     // it (selectNode keeps the workspace view the learner is in).
-    ok('GET /api/feed?nodeId= enrols the opened topic', /if \(scopedNode\) feedGen\.requestNode\(scopedNode\)/.test(src('routes/feed.js')), true);
+    ok('GET /api/feed?nodeId= enrols the opened topic', /if \(scopedNode && !topicClosed\(scopedNode\)\) feedGen\.requestNode\(scopedNode\)/.test(src('routes/feed.js')), true);
     const store = readFileSync(new URL('../src/store.ts', import.meta.url), 'utf8');
     const selectNodeBody = store.slice(store.indexOf('selectNode: async'), store.indexOf('loadProjectData: async'));
     ok('…and an outline pick while studying stays in the study view',

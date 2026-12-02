@@ -324,7 +324,7 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
         && /retryFirst \? <>\{setUpAI\}\{tryAgain\}<\/> : <>\{tryAgain\}\{setUpAI\}<\/>/.test(pageSrc));
     const storeSrc = readFileSync(fileURLToPath(new URL('../src/store.ts', import.meta.url)), 'utf8');
     check('the pull replaces the stand-in only when the page was showing "Writing the lesson"',
-        /pullSlots\(state\.feedCards, state\.feedLessonWrite, state\.feedLessonWrites, state\.feedReplacedKeys\);\s*const placed = placeCheckpoints\(state\.feedCards, fresh, slots, replace\)/.test(storeSrc)
+        /const saved = placeSaved\(state\.feedCards, fresh\);\s*const \{ slots, replace \} = pullSlots\(saved\.cards, state\.feedLessonWrite, state\.feedLessonWrites, state\.feedReplacedKeys\);\s*const placed = placeCheckpoints\(saved\.cards, saved\.rest, slots, replace\)/.test(storeSrc)
         && /if \(write\) return \{ slots: \[write\.nodeId\], replace: lessonPending\(cards, write\) \? \[write\.nodeId\] : \[\] \};/
             .test(readFileSync(fileURLToPath(new URL('../src/utils/feedPlacement.ts', import.meta.url)), 'utf8')));
     const retrySrc = storeSrc.slice(storeSrc.indexOf('retryLessonWrite: async'), storeSrc.indexOf('repairFeedVisual:', storeSrc.indexOf('retryLessonWrite: async')));
@@ -345,7 +345,7 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     // The store's two pulls are the ones the replay below stands in for.
     check('both pulls send the replaced stand-in as held, and the merge records it',
         (storeSrc.match(/const exclude = heldKeys\(get\(\)\.feedCards, get\(\)\.feedReplacedKeys\);/g) || []).length === 2
-        && /feedReplacedKeys: \[\.\.\.state\.feedReplacedKeys, \.\.\.replacedKeys\(state\.feedCards, placed\)\]/.test(storeSrc)
+        && /feedReplacedKeys: \[\.\.\.state\.feedReplacedKeys, \.\.\.replacedKeys\(saved\.cards, placed\)\]/.test(storeSrc)
         && /feedReplacedKeys: \[\]/.test(storeSrc.slice(storeSrc.indexOf('loadFeed: async'), storeSrc.indexOf('extendFeed: async'))));
 }
 

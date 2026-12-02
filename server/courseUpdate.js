@@ -629,9 +629,15 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
 
         // Practice written from the old text is stale: unconsumed feed rows on a
         // topic whose Overview or questions changed are dropped and written again.
+        // Not the outline of a lesson the learner has started reading: its next
+        // parts are written from it, so they follow on from the parts read.
         const stale = [...touched].filter(id => id != null);
         if (stale.length) {
-            db.prepare(`DELETE FROM feed_items WHERE consumed_at IS NULL AND node_id IN (${stale.map(() => '?').join(',')})`).run(...stale);
+            db.prepare(`
+                DELETE FROM feed_items WHERE consumed_at IS NULL AND node_id IN (${stale.map(() => '?').join(',')})
+                  AND NOT (kind = 'plan' AND EXISTS (SELECT 1 FROM feed_items part
+                    WHERE part.node_id = feed_items.node_id AND part.kind = 'lesson' AND part.status = 'consumed'))
+            `).run(...stale);
         }
     })();
     return { touchedNodes: [...touched].filter(id => id != null) };
