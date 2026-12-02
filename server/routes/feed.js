@@ -70,6 +70,7 @@ app.get('/api/feed', (req, res) => {
             lessonWriteOf: scopedNode ? null : feedGen.streamLessonWriter(),
             courses,
             practice,
+            newVersionOf: feedGen.newVersionState,
         });
         const header = buildFeedHeader({ capacity });
         res.json({

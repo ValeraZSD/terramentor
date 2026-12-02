@@ -28,7 +28,9 @@
 //      previous version, never shown;
 //   7. "Write a new version" on a finished topic writes its parts again, and
 //      nothing else (no questions); "Write the lesson" on one with none saved
-//      writes it;
+//      writes it; the new parts stay the topic's lesson (read, handed to the
+//      next topic's writer, kept by a later course update), and a version
+//      asked with no writer left on it offers the press again;
 //   8. on the page, each new part replaces the old one in place, and a first
 //      lesson replaces the Overview (`placeSaved`, src/utils/feedPlacement.ts).
 //
@@ -459,8 +461,9 @@ ok('both parts written again, in their slots', JSON.stringify(aNew.map(r => [r.s
     JSON.stringify(aNew.map(r => [r.seq, r.content.slice(0, 12)])));
 ok('…each keeping the text the learner read as its previous version', JSON.stringify(aNew.map(r => json(r.meta)?.previous?.content)) === JSON.stringify([A1, A2]));
 const aCalls = calls.slice(callsBefore).filter(c => c.user.includes(T.A));
-ok('…and nothing else was written for it (no question, no exercise)', !aCalls.some(c => c.stage === 'question' || c.stage === 'practice'),
-    JSON.stringify(aCalls.map(c => c.stage)));
+ok('…and nothing else was written for it (no question, no exercise)', !aCalls.some(c => c.stage === 'question' || c.stage === 'practice')
+    && !rows(N.A, 'question').some(r => r.status === 'ready') && rows(N.A, 'practice').length === 0,
+    JSON.stringify([aCalls.map(c => c.stage), rows(N.A, 'question').map(r => r.status), rows(N.A, 'practice').length]));
 const aAfter = await feedOf(N.A);
 ok('the page shows the new version, read-only', JSON.stringify(lessonCards(aAfter, N.A).map(c => [c.markdown === STUB_LESSON, c.saved])) === JSON.stringify([[true, true], [true, true]])
     && revisitOf(aAfter, N.A)?.writing === false, JSON.stringify(lessonCards(aAfter, N.A).map(c => c.key)));
@@ -477,6 +480,36 @@ ok('…its outline and parts are written, and nothing else', rows(N.E, 'plan').l
 const eAfter = await feedOf(N.E);
 ok('…and shown read-only on its page', lessonCards(eAfter, N.E).length === 2 && lessonCards(eAfter, N.E).every(c => c.saved === true && !c.degraded),
     JSON.stringify(lessonCards(eAfter, N.E).map(c => [c.key, c.saved])));
+
+console.log('\n7b. a new version stays the finished topic\'s lesson');
+ok('its new parts take the old ones\' place as read', aNew.every(r => r.status === 'consumed' && typeof r.consumed_at === 'string' && r.consumed_at > READ_AT),
+    JSON.stringify(aNew.map(r => [r.status, r.consumed_at])));
+const nbNew = courseNeighbourhood(N.B);
+ok('…so the next topic\'s writer is handed the new version as read', nbNew?.previous?.id === N.A && nbNew.previous.source === 'shown'
+    && nbNew.previous.text.includes(STUB_LESSON.slice(0, 40)), JSON.stringify(nbNew?.previous)?.slice(0, 300));
+const edition3 = {
+    ...edition2,
+    exported_at: '2026-11-26T09:00:00.000Z',
+    project: { ...edition2.project, version: '3' },
+    nodes: [{ ...edition2.nodes[0], children: edition2.nodes[0].children.map(c => (c.title === T.A || c.title === T.E)
+        ? { ...c, description: `A newer Overview of ${c.title}.` } : c) }],
+};
+await upload('/api/course-updates/inspect', edition3);
+const committed3 = await upload('/api/course-updates/commit', edition3, { projectId: String(pid), choices: '{}' });
+ok('fixture: a later update changed the Overview of both finished topics', committed3.status === 200
+    && db.prepare('SELECT description FROM nodes WHERE id = ?').get(N.E)?.description === `A newer Overview of ${T.E}.`,
+    JSON.stringify([committed3.status, committed3.json]));
+ok('…and kept the finished topic\'s new version and its outline', rows(N.A, 'lesson').length === 2 && rows(N.A, 'lesson').every(r => r.content === STUB_LESSON)
+    && rows(N.A, 'plan').length === 1, JSON.stringify(rows(N.A, 'lesson').map(r => r.seq)));
+ok('…and the parts written for the other, not read yet', rows(N.E, 'lesson').length === 2 && rows(N.E, 'plan').length === 1,
+    JSON.stringify(rows(N.E, 'lesson').map(r => [r.seq, r.status])));
+// A new version asked for with no writer on it any more (the request ran
+// out, the app restarted): the press is offered again, not a spinner.
+const { askNewVersion } = await import(`${B}savedLessons.js`);
+askNewVersion(N.B);
+const bStuck = revisitOf(await feedOf(N.B), N.B);
+ok('a new version asked with no writer on it: the press is offered again', bStuck?.writing === false && bStuck?.canWrite === true,
+    JSON.stringify(bStuck));
 
 server.close();
 stub.close();

@@ -66,11 +66,6 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
     return out;
 }
 
-/** Has the learner read a part of this topic's lesson that is still saved? */
-export function hasReadLesson(nodeId) {
-    return savedLessonParts(nodeId, { read: true, withText: false }).length > 0;
-}
-
 /**
  * Ask for a new version of a topic's saved lesson: every part is marked, and
  * the writer writes each one again in its slot (`nextMissing` in feedGen.js),
@@ -80,13 +75,14 @@ export function hasReadLesson(nodeId) {
  */
 export function askNewVersion(nodeId) {
     const at = new Date().toISOString();
+    const metaOf = db.prepare('SELECT meta FROM feed_items WHERE id = ?');
+    const setMeta = db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?');
     return db.transaction(() => {
         let marked = 0;
         for (const p of savedLessonParts(nodeId, { withText: false })) {
             if (p.newVersionAsked) continue;
-            const row = db.prepare('SELECT meta FROM feed_items WHERE id = ?').get(p.feedItemId);
-            const meta = parse(row?.meta) || {};
-            db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?').run(JSON.stringify({ ...meta, newVersionAsked: at }), p.feedItemId);
+            const meta = parse(metaOf.get(p.feedItemId)?.meta) || {};
+            setMeta.run(JSON.stringify({ ...meta, newVersionAsked: at }), p.feedItemId);
             marked++;
         }
         return marked;

@@ -706,8 +706,11 @@ const PRACTICE_ROUND = 5;
  * practice: on a finished topic's page, `{ nodeId, rounds }` after the learner
  *   pressed Practice `rounds` times: that many rounds of the topic's own bank,
  *   less what the page already holds of it.
+ * newVersionOf: `(nodeId) => 'writing' | 'failed' | null` for a finished
+ *   topic's new version (`feedGen.newVersionState`); without it, a version
+ *   asked for counts as being written.
  */
-export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, now = new Date(), courses = [], practice = null } = {}) {
+export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, now = new Date(), courses = [], practice = null, newVersionOf = null } = {}) {
     // The learner's day as the instants it spans: every "today" counter below
     // counts what was stamped inside it (server/studyDay.js).
     const day = studyDay();
@@ -876,8 +879,12 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         // Only what a draw may hand out (questionLog.js): never a question no
         // verifier confirmed, and never one written for this page.
         const bank = drawFromNode(f.nodeId, BANK_DRAW_MAX, { exclude: heldSaved }).questions;
-        const writing = newVersionPending(f.nodeId) || (write?.nodeId === f.nodeId && write.state === 'writing');
-        const revisitKey = `revisit-${f.nodeId}${writing ? '-new' : ''}`;
+        const version = typeof newVersionOf === 'function' ? newVersionOf(f.nodeId)
+            : newVersionPending(f.nodeId) ? 'writing' : null;
+        const ownWrite = write?.nodeId === f.nodeId ? write.state : null;
+        const writing = version === 'writing' || ownWrite === 'writing';
+        const failed = !writing && (version === 'failed' || ownWrite === 'failed');
+        const revisitKey = `revisit-${f.nodeId}${writing ? '-new' : failed ? '-failed' : ''}`;
         if (!excluded(revisitKey)) {
             cards.push({
                 key: revisitKey, kind: 'revisit', ...cardBase(f),
@@ -885,6 +892,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 practice: bank.length + heldHere,
                 canWrite: aiEnabled && aiModelChosen,
                 writing,
+                ...(failed ? { failed: true } : {}),
             });
         }
         const rounds = practice?.nodeId === f.nodeId ? Math.max(0, Math.min(1000, Math.floor(practice.rounds) || 0)) : 0;

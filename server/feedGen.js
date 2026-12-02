@@ -332,6 +332,20 @@ function kickWhenBackoffEnds() {
 }
 
 /**
+ * A finished topic's new version (`askNewVersion`), as its page shows it:
+ * 'writing' while the writer is on it, 'failed' while the burst that failed
+ * on it backs off, and null when none is asked or no writer is on it now (the
+ * request ran out, or the app restarted): then the page offers the press
+ * again, and pressing it picks the same new version up.
+ */
+export function newVersionState(nodeId) {
+    if (!newVersionPending(nodeId)) return null;
+    if (!(requested.get(nodeId) >= Date.now())) return null;
+    if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) return 'failed';
+    return 'writing';
+}
+
+/**
  * Is the writer on this topic's FIRST lesson right now? What the topic's own
  * page shows in the lesson's slot (`composeFeed`'s `lessonWrite`):
  * `{ nodeId, state: 'writing' }` while it is asked for and nothing stops it
@@ -935,7 +949,9 @@ export function planIsStale(nodeId, plan) {
 export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
     const plan = db.prepare(`SELECT * FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
     if (!plan) return { type: 'plan' };
-    if (planIsStale(nodeId, plan)) return { type: 'plan', replace: true };
+    // A finished topic's outline is never planned over: its parts are the
+    // lesson the learner was taught, and a new version follows the same outline.
+    if (!lessonsOnly && planIsStale(nodeId, plan)) return { type: 'plan', replace: true };
     const rawParts = safeParse(plan.content)?.parts;
     // Normalise to [{title, focus}] (tolerates legacy bare-string plans).
     const parts = Array.isArray(rawParts) ? rawParts.map(normalizePart).filter(Boolean) : [];
@@ -992,14 +1008,13 @@ export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
         if (!lesson) return { type: 'lesson', i, parts, plan };
         // A part the learner reported as wrong is not taught text: no
         // question is written from it. A rewrite asked writes it again.
-        if (safeParse(lesson.result)?.reported) {
-            const reportId = rewriteAskedFor(lesson);
-            if (reportId != null) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id, reportId } };
-            continue;
-        }
-        if (safeParse(lesson.meta)?.newVersionAsked) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id } };
+        const reported = !!safeParse(lesson.result)?.reported;
+        const reportId = reported ? rewriteAskedFor(lesson) : null;
+        if (reportId != null) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id, reportId } };
+        if (!reported && safeParse(lesson.meta)?.newVersionAsked) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id } };
         if (lessonsOnly) continue;
         if (checkFirst && !bankWritten) return { type: 'material', kind: 'mastery_check', plan };
+        if (reported) continue;
         const read = lesson.status === 'consumed';
         const unasked = !bySeq.has(i * 2) && !skippedQ.includes(i);
         // The map is made only when it decides something: whether an unread
@@ -1549,10 +1564,18 @@ async function generateOne(f, missing, signal) {
             ...(drills.unchecked.length ? {} : { drillsChecked: DRILL_CHECK_GENERATION }),
         };
         // `previous`: the part this one replaces, kept on it and never shown.
-        const insert = (previous) => db.prepare(`
-            INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
-            VALUES (?, 'lesson', ?, ?, ?, 'ready')
-        `).run(f.nodeId, missing.i * 2 - 1, stored, JSON.stringify({ ...rowMeta, ...(previous ? { previous } : {}) }));
+        // On a finished topic the new part takes the old one's place as read,
+        // stamped when it replaced it: the stream never serves it as new,
+        // and it stays part of the lesson the next topic's writer reads and
+        // a course update leaves alone.
+        const insert = (previous) => {
+            const read = !!(f.closed && previous?.status === 'consumed');
+            db.prepare(`
+                INSERT INTO feed_items (node_id, kind, seq, content, meta, status, consumed_at)
+                VALUES (?, 'lesson', ?, ?, ?, ?, ?)
+            `).run(f.nodeId, missing.i * 2 - 1, stored, JSON.stringify({ ...rowMeta, ...(previous ? { previous } : {}) }),
+                read ? 'consumed' : 'ready', read ? previous.replacedAt : null);
+        };
         if (!missing.replaces) {
             insert(null);
             return;
