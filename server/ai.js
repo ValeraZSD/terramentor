@@ -4236,8 +4236,8 @@ Each card:
 - "extra": the lesson's own sentence that uses the word, copied exactly, with its translation if the lesson gave one; "" when it has none.`
             : `WHAT BECOMES A CARD: the key terms and facts this lesson taught: a term it defined, a fact, rule or formula it stated, a distinction it drew. One card per term or fact. Only what the lesson's text teaches; nothing from general knowledge it did not cover.
 Each card:
-- "term": the term, or a short name for the fact (2-6 words), in the lesson's wording.
-- "front": a clear question or instruction about it, in the lesson's language.
+- "term": the term itself as the lesson named it ("Stomata"); for a fact with no name, the thing it is about in 2-5 words ("Products of photosynthesis"), never a heading such as "Role of …".
+- "front": one clear question or instruction in the lesson's language, asking ONE thing; two things the lesson taught are two cards.
 - "back": the concise, complete answer the lesson gives.
 - "extra": the lesson's own sentence that teaches it, copied exactly; "" when there is none.`;
         const shape = speech
