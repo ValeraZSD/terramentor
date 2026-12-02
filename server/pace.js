@@ -97,6 +97,19 @@ function statements() {
         `),
         firstReview: db.prepare(`SELECT ${AS_ISO('MIN(julianday(reviewed_at))')} AS at FROM review_log`),
         project: db.prepare('SELECT id, deadline, deadline_fixed, status FROM live_projects projects WHERE id = ?'),
+        projectStart: db.prepare('SELECT start_date FROM live_projects projects WHERE id = ?'),
+        // When each unit of one course was done: its closed topics, and the
+        // first review of each card it counts as met (unmetCards' rule).
+        courseTopicsClosed: db.prepare(`
+            SELECT ${AS_ISO('n.completed_at')} AS at FROM live_nodes n
+            WHERE n.project_id = ? AND n.status = 'completed' AND n.completed_at IS NOT NULL AND ${WORK_LEAF}
+        `),
+        courseCardsMet: db.prepare(`
+            SELECT ${AS_ISO('MIN(julianday(rl.reviewed_at))')} AS at FROM review_log rl
+            JOIN live_flashcards f ON f.id = rl.card_id JOIN live_nodes n ON n.id = f.node_id
+            WHERE n.project_id = ? AND COALESCE(f.review_count, 0) > 0 AND f.last_reviewed IS NOT NULL
+            GROUP BY rl.card_id
+        `),
         openTopics: db.prepare(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id = ? AND ${OPEN_WORK_LEAF}`),
         // Every unit of the course, open or not: the plan strip's "N of M".
         allTopics: db.prepare(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id = ? AND ${WORK_LEAF}`),
@@ -257,4 +270,33 @@ export function workSoFar(projectId, verdict) {
     const total = (verdict.unit === 'cards' ? s.allCards : s.allTopics).get(projectId).c;
     if (!(total > 0)) return null;
     return { done: Math.max(0, total - verdict.open), total };
+}
+
+/**
+ * The course's work day by day since its start, in the verdict's unit: the
+ * chart under the plan's strip. `days` holds each day with work on the
+ * learner's calendar; `base` is what was done before the start or has no day
+ * (a skipped topic, a card met with no review kept), so `base` plus the days
+ * ends on `workSoFar`'s count. Null where the strip is not drawn, and for a
+ * course with no start before today: it has no history to draw.
+ *
+ * @param {{ band: string, unit: string, open: number }} verdict
+ * @param {{ today?: string, now?: number, timeZone?: string }} [opts]
+ * @returns {{ from: string, to: string, base: number, days: { day: string, count: number }[] } | null}
+ */
+export function workOverTime(projectId, verdict, { today = null, now = Date.now(), timeZone = learnerTimeZone() } = {}) {
+    const work = workSoFar(projectId, verdict);
+    if (!work) return null;
+    const s = statements();
+    today ??= studyToday({ now, timeZone });
+    const from = s.projectStart.get(projectId)?.start_date;
+    if (!from || !(from < today)) return null;
+    const rows = (verdict.unit === 'cards' ? s.courseCardsMet : s.courseTopicsClosed).all(projectId);
+    const perDay = new Map();
+    for (const day of toDays(rows, timeZone)) {
+        if (day >= from && day <= today) perDay.set(day, (perDay.get(day) ?? 0) + 1);
+    }
+    const days = [...perDay].sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, count]) => ({ day, count }));
+    const dated = days.reduce((sum, d) => sum + d.count, 0);
+    return { from, to: today, base: Math.max(0, work.done - dated), days };
 }

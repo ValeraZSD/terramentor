@@ -340,7 +340,7 @@ export default function ScheduleModal() {
                     )}
 
                     {verdict && (
-                        <PlanStrip verdict={verdict} week={pace?.weekSoFar} work={pace?.workSoFar}
+                        <PlanStrip verdict={verdict} week={pace?.weekSoFar} work={pace?.workSoFar} series={pace?.workOverTime}
                             start={project.start_date} studied={studiedMs && studiedMs > 0 ? duration(studiedMs) : null} today={today} />
                     )}
 

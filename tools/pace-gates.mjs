@@ -618,6 +618,32 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
             wk.workSoFar?.done === 3 && wk.workSoFar?.total === 4, show(wk.workSoFar));
         check('…and the deck\'s: 2 of its 3 cards met', dk.workSoFar?.done === 2 && dk.workSoFar?.total === 3, show(dk.workSoFar));
 
+        // The work over time from the course's start, the chart under the
+        // strip: each day's work on the learner's calendar, and what was
+        // closed before the start or has no day as the starting amount, so
+        // the series ends on the same count as the line under the strip.
+        const overTime = mkProject('Work over time', { deadline: ahead(60), start: ago(10) });
+        mkNode(overTime, 'closed before the start', null, { status: 'completed', completedAt: amsAt(ago(12), 10) });
+        mkNode(overTime, 'skipped, so closed with no day', null, { status: 'skipped' });
+        mkNode(overTime, 'closed five days ago, morning', null, { status: 'completed', completedAt: amsAt(ago(5), 9) });
+        mkNode(overTime, 'closed five days ago, evening', null, { status: 'completed', completedAt: amsAt(ago(5), 21) });
+        mkNode(overTime, 'closed just after midnight three days ago', null, { status: 'completed', completedAt: amsAt(ago(3), 0.5) });
+        mkNode(overTime, 'closed this morning', null, { status: 'completed', completedAt: amsAt(TODAY, 10) });
+        mkNode(overTime, 'still open', null);
+        mkNode(overTime, 'a note is no work', null, { isNote: true, status: 'completed', completedAt: amsAt(ago(4), 10) });
+        const ot = await get(`/api/projects/${overTime}/pace`);
+        const otWant = { from: ago(10), to: TODAY, base: 2, days: [{ day: ago(5), count: 2 }, { day: ago(3), count: 1 }, { day: TODAY, count: 1 }] };
+        check('/pace gives the work over time from the start: 2 before it, then 2, 1 and 1 on their days',
+            isDeepStrictEqual(ot.workOverTime, otWant), show({ got: ot.workOverTime, want: otWant }));
+        check('…ending on the count under the strip (6 of 7)', ot.workSoFar?.done === 6
+            && ot.workOverTime && ot.workOverTime.base + ot.workOverTime.days.reduce((a, d) => a + d.count, 0) === 6, show(ot.workSoFar));
+        const dkWant = { from: ago(60), to: TODAY, base: 0, days: [{ day: ago(10, monday), count: 1 }, { day: TODAY, count: 1 }] };
+        check('…and a deck\'s: each card on the day it was first met', isDeepStrictEqual(dk.workOverTime, dkWant), show({ got: dk.workOverTime, want: dkWant }));
+        const notYet = mkProject('Starts later', { deadline: ahead(60), start: ahead(5) });
+        mkNode(notYet, 'open', null);
+        const ny = await get(`/api/projects/${notYet}/pace`);
+        check('…none for a course that starts later (no history to draw)', ny.verdict && ny.workOverTime === null, show(ny.workOverTime));
+
         // The week's target is fixed from Monday: closing topics this week
         // leaves it where it was. Six open on Monday, two weeks to the date
         // from Monday: three a week, before and after two of them close.
@@ -635,7 +661,8 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
         const passedCourse = mkProject('Passed date', { deadline: ago(3), start: ago(60) });
         mkNode(passedCourse, 'open', null);
         const gone = await get(`/api/projects/${passedCourse}/pace`);
-        check('a passed date counts no week (the strip is not drawn)', gone.verdict?.band === 'passed' && gone.weekSoFar === null && gone.workSoFar === null, show({ band: gone.verdict?.band, week: gone.weekSoFar, work: gone.workSoFar }));
+        check('a passed date counts no week (the strip is not drawn)', gone.verdict?.band === 'passed' && gone.weekSoFar === null && gone.workSoFar === null
+            && gone.workOverTime === null, show({ band: gone.verdict?.band, week: gone.weekSoFar, work: gone.workSoFar, overTime: gone.workOverTime }));
         const finished = mkProject('Finished course', { deadline: ahead(20), start: ago(60) });
         mkNode(finished, 'closed this morning', null, { status: 'completed', completedAt: amsAt(TODAY, 10) });
         const doneCourse = await get(`/api/projects/${finished}/pace`);
@@ -874,8 +901,32 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
     const later = panel.stripFacts?.(histV, t, num, TODAY, { start: ahead(10), work: { done: 50, total: 200 } });
     check('a course that starts later begins the strip today, with no start label and no fill',
         later?.startDay === 0 && later.startLabel === null && later.doneDay === null, show(later && { startDay: later.startDay, startLabel: later.startLabel, doneDay: later.doneDay }));
+    check(`…and marks its start 10 days on, "Starts ${md(ahead(10))}"`,
+        later?.startAhead?.day === 10 && later.startAhead.label === `Starts ${md(ahead(10))}`, show(later?.startAhead));
+    check('…which a screen reader hears first', later?.sentence?.startsWith(`Starts ${md(ahead(10))}. `), show(later?.sentence));
+    const farStart = panel.stripFacts?.({ ...histV, deadline: ahead(5) }, t, num, TODAY, { start: ahead(20) });
+    check('…and the strip reaches a start later than its end would be', farStart?.startAhead?.day === 20 && farStart.endDay >= 20, show(farStart && { startAhead: farStart.startAhead, endDay: farStart.endDay }));
     const startedToday = panel.stripFacts?.(histV, t, num, TODAY, { start: TODAY, work: { done: 50, total: 200 } });
     check('…and so does one that starts today', startedToday?.startDay === 0 && startedToday.startLabel === null, show(startedToday?.startLabel));
+    check('…with no start mark either: Today is the start', startedToday?.startAhead === null, show(startedToday?.startAhead));
+    check('a past start has no start mark ahead', sv?.startAhead === null, show(sv?.startAhead));
+
+    // The chart under the strip: the work done day by day from the start,
+    // and the even pace from nothing at the start to everything on the date.
+    // The course above: 2 closed before its start, 2 on day 5, 1 on day 7,
+    // 1 today; 7 in all, the date 60 days on, so 70 days from start to date.
+    const ph = (series, work, deadline) => (typeof panel.paceHistory === 'function' ? panel.paceHistory(series, work, deadline) : undefined);
+    const series = { from: ago(10), to: TODAY, base: 2, days: [{ day: ago(5), count: 2 }, { day: ago(3), count: 1 }, { day: TODAY, count: 1 }] };
+    const hp = ph(series, { done: 6, total: 7 }, ahead(60));
+    const wantDone = [2, 2, 2, 2, 2, 4, 4, 5, 5, 5, 6];
+    check('the chart: one point a day from the start to today, the running count',
+        isDeepStrictEqual(hp?.points?.map(p => p.done), wantDone), show({ got: hp?.points?.map(p => p.done), want: wantDone }));
+    check('…dated from the start', hp?.points?.[0]?.day === ago(10) && hp.points.at(-1)?.day === TODAY, show(hp?.points && [hp.points[0]?.day, hp.points.at(-1)?.day]));
+    check('…the even pace 0 at the start and 1 of 7 today (10 of the 70 days)',
+        hp?.points?.[0]?.even === 0 && hp.points.at(-1)?.even === 1, show(hp?.points && [hp.points[0]?.even, hp.points.at(-1)?.even]));
+    check('…no chart without a series', ph(null, { done: 6, total: 7 }, ahead(60)) === null, show(ph(null, { done: 6, total: 7 }, ahead(60))));
+    const empty = ph({ from: ago(4), to: TODAY, base: 0, days: [] }, { done: 0, total: 7 }, ahead(60));
+    check('…nothing done yet: a flat line at 0 over the 5 days', isDeepStrictEqual(empty?.points?.map(p => p.done), [0, 0, 0, 0, 0]), show(empty?.points?.map(p => p.done)));
 
     // The line under the strip that says what the fill is.
     const wl = (v, work, studiedText) => (typeof panel.workLine === 'function' ? panel.workLine(v, work, studiedText, t, num) : undefined);

@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import { AlertTriangle, CalendarX, CheckCircle2, Hourglass, TrendingDown, XCircle } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { k } from '../../i18n';
-import type { PaceVerdict, VerdictBand, WeekSoFar } from '../../types';
+import type { PaceVerdict, VerdictBand, WeekSoFar, WorkSeries } from '../../types';
 import { parseDate } from '../../utils/tree';
 import { dateRangeLabel, uiLocale } from '../../utils/locale';
 
@@ -204,6 +204,11 @@ export interface StripFacts {
      * start in the past or without a count.
      */
     doneDay: number | null;
+    /**
+     * A start still ahead, in days from today, with its "Starts Dec 9": the
+     * strip begins today and marks where the course begins. Null otherwise.
+     */
+    startAhead: { day: number; label: string } | null;
 }
 
 /** The course's start (when the strip begins with it) and its work so far. */
@@ -216,6 +221,9 @@ export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string
     const started = history.start && dayNum(history.start) < dayNum(today) ? history.start : null;
     const startDay = started ? dayNum(started) - dayNum(today) : 0;
     const startLabel = started ? t("Started {{date}}", { date: shortDay(started, today) }) : null;
+    const startAhead = history.start && dayNum(history.start) > dayNum(today)
+        ? { day: dayNum(history.start) - dayNum(today), label: t("Starts {{date}}", { date: shortDay(history.start, today) }) }
+        : null;
     const work = history.work;
     const share = work && work.total > 0 ? Math.min(1, Math.max(0, work.done / work.total)) : null;
     const doneDay = started && share != null ? startDay + share * (dateDay - startDay) : null;
@@ -224,7 +232,7 @@ export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string
     const place: DatePlace | null = !range ? null
         : dateDay < range.fromDay ? 'before' : dateDay > range.toDay ? 'after' : 'inside';
     // A week at least, so a date due today still has a strip to sit on.
-    const endDay = Math.max(7, dateDay, range?.toDay ?? 0);
+    const endDay = Math.max(7, dateDay, range?.toDay ?? 0, startAhead?.day ?? 0);
     let rangeLabel: string | null = null;
     let sentence: string;
     if (range) {
@@ -241,8 +249,37 @@ export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string
     } else {
         sentence = t("{{n}} days from today to your date.", { count: dateDay, n: num(dateDay) });
     }
-    if (startLabel) sentence = `${oneStop(`${startLabel}.`)} ${sentence}`;
-    return { dateDay, range, place, endDay, rangeLabel, sentence: oneStop(sentence), startDay, startLabel, doneDay };
+    const said = startLabel ?? startAhead?.label;
+    if (said) sentence = `${oneStop(`${said}.`)} ${sentence}`;
+    return { dateDay, range, place, endDay, rangeLabel, sentence: oneStop(sentence), startDay, startLabel, doneDay, startAhead };
+}
+
+/** One day of the chart under the strip: the work done by its end, and an even pace's. */
+export interface HistoryPoint { day: string; done: number; even: number }
+
+/**
+ * The chart under the strip: one point a day from the start to today, the
+ * running count of work done, and where an even pace from nothing at the
+ * start to everything on the date would stand that day. A change of pace is
+ * a change of slope. Null without a series.
+ */
+export function paceHistory(series: WorkSeries | null | undefined, work: { done: number; total: number } | null | undefined, deadline: string | null): { points: HistoryPoint[] } | null {
+    if (!series || !work || !(work.total > 0)) return null;
+    const from = dayNum(series.from);
+    const days = dayNum(series.to) - from;
+    if (!(days >= 0)) return null;
+    // Days from the start to the date: an even pace closes total / span a day.
+    const span = deadline ? dayNum(deadline) - from : 0;
+    const byDay = new Map(series.days.map(d => [d.day, d.count]));
+    const points: HistoryPoint[] = [];
+    let done = series.base;
+    for (let i = 0; i <= days; i++) {
+        const day = new Date((from + i) * DAY_MS).toISOString().slice(0, 10);
+        done += byDay.get(day) ?? 0;
+        const even = span > 0 ? Math.min(work.total, (work.total * i) / span) : work.total;
+        points.push({ day, done, even });
+    }
+    return { points };
 }
 
 /**

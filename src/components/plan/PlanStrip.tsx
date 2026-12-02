@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2 } from 'lucide-react';
-import type { PaceVerdict, WeekSoFar, WorkSoFar } from '../../types';
+import type { PaceVerdict, WeekSoFar, WorkSeries, WorkSoFar } from '../../types';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { PROGRESS_FILL, PROGRESS_TRACK } from '../ui/ProgressBar';
-import { TONE_TEXT, placeLabels, stripFacts, weekLine, workLine, type StripFacts, type StripLabel, type StripLane } from './verdict';
+import { TONE_TEXT, paceHistory, placeLabels, stripFacts, weekLine, workLine, type StripFacts, type StripLabel, type StripLane } from './verdict';
+import PaceHistory from './PaceHistory';
 
 /** Where each lane's labels sit, from the strip's top. */
 const LANE_TOP: Record<StripLane, string> = { above: '0', below: '3.4rem', under: '4.75rem' };
@@ -18,12 +19,15 @@ const LANE_TOP: Record<StripLane, string> = { above: '0', below: '3.4rem', under
  * span from the start to the date, so where it stops against Today shows the
  * pace so far; the "likely done" range the recent pace gives and a flag on the
  * date sit on the same scale. Under it, the count the fill stands for with the
- * time studied, then this week's work against what the date needs a week.
+ * time studied, then this week's work against what the date needs a week,
+ * and the chart of the work done day by day since the start.
  */
-export default function PlanStrip({ verdict, week, work, start, studied, today }: {
+export default function PlanStrip({ verdict, week, work, series, start, studied, today }: {
     verdict: PaceVerdict;
     week: WeekSoFar | null | undefined;
     work?: WorkSoFar | null;
+    /** The work day by day since the start, for the chart under the lines. */
+    series?: WorkSeries | null;
     /** The course's saved start date. */
     start?: string | null;
     /** The time studied on the course, formatted, or null when none. */
@@ -35,6 +39,8 @@ export default function PlanStrip({ verdict, week, work, start, studied, today }
     const facts = stripFacts(verdict, t, num, today, { start, work });
     const line = weekLine(verdict, week, t, num);
     const so = workLine(verdict, work, studied ?? null, t, num);
+    // A chart needs two days at least: one point is not a line.
+    const history = facts ? paceHistory(series, work, verdict.deadline) : null;
     if (!facts && !line) return null;
     return (
         <figure className="m-0">
@@ -49,6 +55,9 @@ export default function PlanStrip({ verdict, week, work, start, studied, today }
                     {line.met && <CheckCircle2 className={`h-4 w-4 shrink-0 ${TONE_TEXT.on_pace}`} aria-hidden="true" />}
                     <span>{line.text}</span>
                 </p>
+            )}
+            {history && work && history.points.length > 1 && (
+                <PaceHistory points={history.points} unit={verdict.unit === 'cards' ? 'cards' : 'topics'} total={work.total} today={today} />
             )}
         </figure>
     );
@@ -68,7 +77,10 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
 
     const refs = { start: useRef<HTMLSpanElement>(null), today: useRef<HTMLSpanElement>(null), date: useRef<HTMLSpanElement>(null), range: useRef<HTMLSpanElement>(null) };
     const [widths, setWidths] = useState<Record<StripLabel, number>>({ start: 0, today: 0, date: 0, range: 0 });
-    const texts = `${facts.startLabel ?? ''}|${t("Today")}|${t("Your date")}|${facts.rangeLabel ?? ''}`;
+    // The start's label: "Started Nov 1" at the strip's left end, or
+    // "Starts Dec 9" on its mark when the course begins later.
+    const startText = facts.startLabel ?? facts.startAhead?.label ?? null;
+    const texts = `${startText ?? ''}|${t("Today")}|${t("Your date")}|${facts.rangeLabel ?? ''}`;
     // Each label's own width, read from its text (an inner span that is never
     // cut), rounded up: the box a label is cut to would read back as its width
     // and never grow again once the strip or the text does.
@@ -88,6 +100,7 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
     const range = facts.range;
     const started = facts.startLabel !== null;
     const done = facts.doneDay;
+    const ahead = facts.startAhead;
     // Work begun shows at least a sliver, as on the app's other bars.
     const fillEnd = done == null ? null : Math.max(done > from ? xOf(from) + 0.4 * rem : xOf(from), xOf(done));
     const placed = width > 0 && widths.today > 0 ? placeLabels([
@@ -99,6 +112,7 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
         // The start last: the strip's left end already says where it begins,
         // so its date is the one left out when every lane is taken.
         ...(started ? [{ id: 'start' as const, x: xOf(from), w: widths.start, start: true, optional: true, lanes: ['below', 'above', 'under'] as StripLane[] }] : []),
+        ...(ahead ? [{ id: 'start' as const, x: xOf(ahead.day), w: widths.start, start: false, optional: true, lanes: ['below', 'above', 'under'] as StripLane[] }] : []),
     ], width, Math.round(0.5 * rem)) : {};
     const deep = Object.values(placed).some(p => p?.lane === 'under');
     // No label above the track (no range, or each label fitted below): the
@@ -134,6 +148,12 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
                                 top: '2.05rem', height: '0.9rem',
                             }} />
                     )}
+                    {/* A start still ahead: a stem through the track where the course begins. */}
+                    {ahead && (
+                        <span aria-hidden="true" data-strip="start"
+                            className="absolute rounded-full bg-slate-600 dark:bg-slate-300"
+                            style={{ left: xOf(ahead.day) - 1, top: '1.85rem', width: 2, height: '1.3rem' }} />
+                    )}
                     <span aria-hidden="true" data-strip="today"
                         className="absolute rounded-full bg-slate-700 ring-2 ring-white dark:bg-slate-200 dark:ring-slate-800"
                         style={{ left: xOf(0) - 0.375 * rem, top: '2.125rem', width: '0.75rem', height: '0.75rem' }} />
@@ -149,9 +169,9 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
                     </span>
                 </>
             )}
-            {facts.startLabel && (
-                <span aria-hidden="true" dir="auto" title={facts.startLabel} className={`${label} text-slate-600 dark:text-slate-300`} style={labelStyle('start')}>
-                    <span ref={refs.start}>{facts.startLabel}</span>
+            {startText && (
+                <span aria-hidden="true" dir="auto" title={startText} className={`${label} text-slate-600 dark:text-slate-300`} style={labelStyle('start')}>
+                    <span ref={refs.start}>{startText}</span>
                 </span>
             )}
             <span aria-hidden="true" dir="auto" title={t("Today")} className={`${label} text-slate-600 dark:text-slate-300`} style={labelStyle('today')}>

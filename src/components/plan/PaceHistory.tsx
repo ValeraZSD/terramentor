@@ -1,0 +1,175 @@
+import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useElementWidth } from '../../hooks/useElementWidth';
+import { useRootFontSize } from '../../hooks/useRootFontSize';
+import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { MENU_SURFACE } from '../ui/Popover';
+import { shortDay, type HistoryPoint } from './verdict';
+
+/**
+ * The chart under the plan's strip: the course's work done day by day from
+ * its start to today, and the even pace from nothing at the start to
+ * everything on the date. Where the solid line runs steeper than the dashed
+ * one the learner was going faster than the date needs; a flat stretch is a
+ * pause. Its own time scale (the start to today): on the strip's, a month of
+ * history before a year-long date would be a sliver.
+ *
+ * Drawn in pixels from the measured width, as the app's other line chart
+ * (evidence/EstimateChart); every label is HTML, so the text size reaches it.
+ */
+
+/** The axis top: the smallest 1, 2 or 5 times a power of ten at or above the highest value. */
+export function niceCeiling(x: number): number {
+    if (!(x > 1)) return 1;
+    const p = 10 ** Math.floor(Math.log10(x));
+    return [1, 2, 5, 10].map(m => m * p).find(v => v >= x) ?? 10 * p;
+}
+
+export default function PaceHistory({ points, unit, total, today }: {
+    points: HistoryPoint[];
+    unit: 'cards' | 'topics';
+    total: number;
+    today: string;
+}) {
+    const { t } = useTranslation();
+    const num = useNumberFormat();
+    const box = useRef<HTMLDivElement>(null);
+    const width = useElementWidth(box);
+    const rem = useRootFontSize();
+    const [active, setActive] = useState<number | null>(null);
+
+    // A gutter on the left for the axis's two numbers, room above and below
+    // so the line at 0 or at the top is not cut.
+    const height = Math.round(6 * rem);
+    const gutter = Math.round(2.75 * rem);
+    const pad = Math.round(0.5 * rem);
+    const left = gutter + pad;
+    const right = Math.max(left + 1, width - pad);
+    const top = pad;
+    const bottom = height - pad;
+    const first = points[0];
+    const last = points[points.length - 1];
+    const max = niceCeiling(Math.max(last.done, last.even, ...points.map(p => p.done)));
+    const xOf = (i: number) => left + (points.length > 1 ? i / (points.length - 1) : 0.5) * (right - left);
+    const yOf = (v: number) => bottom - (v / max) * (bottom - top);
+
+    const line = useMemo(() => (width === 0 ? '' : points
+        .map((p, i) => `${i ? 'L' : 'M'}${xOf(i).toFixed(1)},${yOf(p.done).toFixed(1)}`).join(' ')),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [points, width, rem, max]);
+
+    const nearest = (clientX: number) => {
+        const rect = box.current?.getBoundingClientRect();
+        if (!rect || points.length === 0) return null;
+        const f = (clientX - rect.left - left) / Math.max(1, right - left);
+        return Math.min(points.length - 1, Math.max(0, Math.round(f * (points.length - 1))));
+    };
+    const onMove = (e: PointerEvent) => setActive(nearest(e.clientX));
+    const onKey = (e: KeyboardEvent) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+        e.preventDefault();
+        const end = points.length - 1;
+        setActive(cur => {
+            if (e.key === 'Home') return 0;
+            if (e.key === 'End') return end;
+            if (cur == null) return end;
+            return Math.min(end, Math.max(0, cur + (e.key === 'ArrowRight' ? 1 : -1)));
+        });
+    };
+
+    const cards = unit === 'cards';
+    const count = (n: number) => (cards
+        ? t("Cards met: {{n}} of {{m}}", { n: num(n), m: num(total) })
+        : t("Topics done: {{n}} of {{m}}", { n: num(n), m: num(total) }));
+    const day = (d: string) => (d === today ? t("Today") : shortDay(d, today));
+    const shown = active != null ? points[active] : null;
+    const at = shown && active != null ? { x: xOf(active), y: yOf(shown.done) } : null;
+    // The tooltip beside its point, flipped left in the right half, and below
+    // a high point / above a low one, as on the app's other line chart.
+    const tipLeft = at && at.x <= width / 2 ? at.x + 12 : undefined;
+    const tipRight = at && at.x > width / 2 ? width - at.x + 12 : undefined;
+    const tipMax = at ? Math.min(16 * rem, Math.max(0, (tipRight != null ? at.x : width - at.x) - 12)) : undefined;
+    const high = at != null && at.y < (top + bottom) / 2;
+    const tipTop = at && high ? at.y + 10 : undefined;
+    const tipBottom = at && !high ? height - at.y + 10 : undefined;
+    const tipLines = (p: HistoryPoint) => [day(p.day), count(p.done), t("Even pace: {{n}}", { n: num(Math.round(p.even)) })];
+
+    return (
+        <figure className="m-0 mt-3">
+            {/* The title is the legend: what the solid line counts, and the dashed one. */}
+            <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+                <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className="h-0.5 w-4 rounded-full bg-accent-fg" />
+                    {cards ? t("Cards met over time") : t("Topics done over time")}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                    <svg aria-hidden="true" width="16" height="2" className="overflow-visible">
+                        <line x1="0" x2="16" y1="1" y2="1" className="stroke-slate-500 dark:stroke-slate-400" strokeWidth={1.5} strokeDasharray="4 3" />
+                    </svg>
+                    {t("Even pace to your date")}
+                </span>
+            </figcaption>
+            <div
+                ref={box}
+                data-chart="history"
+                // Time runs left to right in every interface language, as on the strip.
+                dir="ltr"
+                className="relative mt-1.5 touch-pan-y rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
+                style={{ height }}
+                role="group"
+                tabIndex={0}
+                aria-label={t("From {{start}} to today: {{from}} to {{to}}. An even pace to your date would be at {{even}} today.", {
+                    start: shortDay(first.day, today), from: num(first.done), to: num(last.done), even: num(Math.round(last.even)),
+                })}
+                onPointerMove={onMove}
+                onPointerDown={onMove}
+                onPointerLeave={e => { if (e.pointerType === 'mouse') setActive(null); }}
+                onBlur={() => setActive(null)}
+                onKeyDown={onKey}
+            >
+                {width > 0 && (
+                    <svg width={width} height={height} className="absolute inset-0 overflow-visible" aria-hidden="true">
+                        {/* Recessive grid: 0 and the axis top only. */}
+                        {[0, max].map(v => (
+                            <line key={v} x1={left} x2={right} y1={yOf(v)} y2={yOf(v)}
+                                className="stroke-slate-200 dark:stroke-slate-700" strokeWidth={1} />
+                        ))}
+                        <line x1={xOf(0)} x2={xOf(points.length - 1)} y1={yOf(first.even)} y2={yOf(last.even)}
+                            className="stroke-slate-500 dark:stroke-slate-400" strokeWidth={1.5} strokeDasharray="4 3" />
+                        {at && (
+                            <line x1={at.x} x2={at.x} y1={top} y2={bottom}
+                                className="stroke-slate-400 dark:stroke-slate-500" strokeWidth={1} />
+                        )}
+                        <path d={line} fill="none" className="stroke-accent-fg" strokeWidth={2}
+                            strokeLinejoin="round" strokeLinecap="round" />
+                        <circle cx={at ? at.x : xOf(points.length - 1)} cy={at ? at.y : yOf(last.done)} r={4}
+                            className="fill-accent-fg stroke-white dark:stroke-slate-800" strokeWidth={2} />
+                    </svg>
+                )}
+                {[max, 0].map(v => (
+                    <span key={v} aria-hidden="true"
+                        className="absolute -translate-y-1/2 text-end text-xs tabular-nums text-slate-600 dark:text-slate-300"
+                        style={{ top: yOf(v), left: 0, width: gutter }}>
+                        {num(v)}
+                    </span>
+                ))}
+                {shown && at && (
+                    <div aria-hidden="true" dir="auto"
+                        className={`pointer-events-none absolute z-10 w-max px-2.5 py-1.5 text-xs ${MENU_SURFACE}`}
+                        style={{ top: tipTop, bottom: tipBottom, left: tipLeft, right: tipRight, maxWidth: tipMax }}>
+                        {tipLines(shown).map((s, i) => (
+                            <p key={i} className={i === 1 ? 'font-medium tabular-nums text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-300'}>{s}</p>
+                        ))}
+                    </div>
+                )}
+            </div>
+            {/* The day the keyboard is on, read out once (the tooltip is hidden from screen readers). */}
+            <p className="sr-only" aria-live="polite">{shown ? tipLines(shown).join('. ') : ''}</p>
+            <div aria-hidden="true" dir="ltr" className="mt-1 flex justify-between text-xs tabular-nums text-slate-600 dark:text-slate-300"
+                style={{ paddingLeft: left - pad, paddingRight: 0 }}>
+                <span>{shortDay(first.day, today)}</span>
+                <span>{t("Today")}</span>
+            </div>
+        </figure>
+    );
+}
