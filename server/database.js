@@ -2527,6 +2527,8 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_question_log_node_correct ON question_lo
 // course, under the name the learner knows, with every topic and answer in it;
 // only the row that marked it goes, so nothing treats it as special again.
 db.prepare("DELETE FROM settings WHERE key = 'inbox_project_id'").run();
+// The daily briefing is gone, and with it the only reader of its cached copy.
+db.prepare("DELETE FROM settings WHERE key = 'today_briefing'").run();
 
 // A per-project setting names its project by uuid (`deck_new_per_day_<uuid>`):
 // an integer id means a different project in another copy of the library.

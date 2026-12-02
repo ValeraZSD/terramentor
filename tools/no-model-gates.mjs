@@ -436,7 +436,7 @@ try {
     console.log('\n--- the checks the server runs before a call ---');
     const ai = await import('../server/ai.js');
     const reach = await ai.probeAiReachable({ job: 'conversation' });
-    check('probeAiReachable (quiz, insights): not ok, the no-model sentence', reach.ok === false && saysNoModel(reach), words(reach));
+    check('probeAiReachable (conversation): not ok, the no-model sentence', reach.ok === false && saysNoModel(reach), words(reach));
     const reachMain = await ai.probeAiReachable();
     check('…and for the main model', reachMain.ok === false && saysNoModel(reachMain), words(reachMain));
     check('visionAvailability: no', (await ai.visionAvailability('llava', ai.getAISettings())) === 'no');

@@ -50,7 +50,6 @@ import * as visualsApi from './routes/visuals.js';
 import * as flashcardsApi from './routes/flashcards.js';
 import * as bulkGenerationApi from './routes/bulkGeneration.js';
 import * as optimizersApi from './routes/optimizers.js';
-import * as insightsApi from './routes/insights.js';
 import * as todayApi from './routes/today.js';
 import * as createProjectApi from './routes/createProject.js';
 import * as searchApi from './routes/search.js';
@@ -521,8 +520,6 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(bulkGenerationApi.routes);
     mount(flashcardsApi.cardRoutes);
     mount(optimizersApi.routes);
-    mount(insightsApi.routes);
-    mount(todayApi.briefingRoutes);
     mount(createProjectApi.routes);
     mount(searchApi.routes);
     mount(documentsApi.routes);
