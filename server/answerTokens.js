@@ -42,6 +42,14 @@ const COPULAS = new Set(['is', 'are', 'were', 'ist', 'sind']);
 // operator, a relation, a bracket, a prime, a degree, a set or logic symbol.
 const TOKEN = /[\p{L}\p{M}]+|(?:(?<![\p{L}\p{M}\p{N}])-)?\p{N}+(?:\.\p{N}+)*|[^\s\p{L}\p{M}\p{N}]/gu;
 
+/** Does the dot at `i` stand between two digits or between two letters? */
+function dotJoins(s, i) {
+    const before = s[i - 1] ?? '';
+    const after = s[i + 1] ?? '';
+    return (/\p{N}/u.test(before) && /\p{N}/u.test(after))
+        || (/[\p{L}\p{M}]/u.test(before) && /\p{L}/u.test(after));
+}
+
 /** The tokens of an answer, lowercased; see the module comment. */
 export function answerTokens(s) {
     return String(s ?? '')
@@ -76,11 +84,12 @@ export function answerTokens(s) {
         // one number. Only between digits, so a list ("2, 3, 5") is untouched.
         .replace(/(\p{N}),(?=\p{N})/gu, '$1.')
         // Sentence punctuation is no part of an answer, in any script: commas,
-        // quotes, a full stop that is not a decimal point, and a ? or …
-        // closing a word. A closing ! or : stays: "n!" is a factorial, "else:"
-        // is code.
+        // quotes, a full stop, and a ? or … closing a word. A closing ! or :
+        // stays: "n!" is a factorial, "else:" is code. A dot between two
+        // digits is a decimal point and a dot between two letters joins a name
+        // ("file.txt", "os.path"): both stay.
         .replace(/(?<=[\p{L}\p{M}]\s*)[?…。？؟।॥]+\s*$/u, '')
-        .replace(/(?<!\p{N})\.|\.(?!\p{N})/gu, ' ')
+        .replace(/\./g, (dot, i, s) => (dotJoins(s, i) ? dot : ' '))
         .replace(/[,;"«»“”„¿¡、，；「」『』،؛।॥]/g, ' ')
         // A minus belongs to the number only when it PREFIXES one: "x - 3" is
         // a subtraction, "-3" a negative quantity.

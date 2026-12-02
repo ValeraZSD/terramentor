@@ -865,15 +865,32 @@ function parseObject(resp, key) {
  * ("The answer is", "Option 3:", the option's number) is cut off one side
  * and the two compared again, then the other side. Never both at once: a
  * leading number cut off both would make "1. Weltkrieg" agree with
- * "2. Weltkrieg".
+ * "2. Weltkrieg". A one-letter symbol in brackets closing the answer ("The
+ * ohm (Ω)", "nitrogen (N₂)") restates it and is cut the same way, one side
+ * at a time; a Roman numeral is not ("copper (I)" names an oxidation state).
  */
 const PACKAGING = /^\s*(?:(?:the\s+)?(?:correct\s+|right\s+)?answer\s*(?:is\b|:)|option\s*\d{1,2}\s*[:.)]|\(?\d{1,2}[.)]\s+(?=\S))\s*/i;
+const SYMBOL_GLOSS = /(?<=[\p{L}\p{M}])\s+\(\s*([^()\s]{1,4})\s*\)\s*$/u;
+
+/** `s` without a closing symbol gloss, or null when it has none. */
+function withoutGloss(s) {
+    const m = SYMBOL_GLOSS.exec(s);
+    if (!m) return null;
+    const letters = m[1].match(/\p{L}/gu) || [];
+    return letters.length === 1 && !/^[ivxlcdm]$/i.test(letters[0]) ? s.slice(0, m.index) : null;
+}
+
+/** Each reading of `s` with its packaging, its symbol gloss or both cut off. */
+function unwrapped(s) {
+    const t = String(s ?? '');
+    const u = t.replace(PACKAGING, '');
+    const unpacked = u === t ? null : u;
+    return [unpacked, withoutGloss(t), unpacked === null ? null : withoutGloss(unpacked)].filter(x => x !== null);
+}
 
 export function sameAnswer(a, b) {
     if (sameUpToFiller(a, b)) return true;
-    const unpack = (s) => { const t = String(s ?? ''); const u = t.replace(PACKAGING, ''); return u === t ? null : u; };
-    const ua = unpack(a), ub = unpack(b);
-    return (ua !== null && sameUpToFiller(ua, b)) || (ub !== null && sameUpToFiller(a, ub));
+    return unwrapped(a).some(x => sameUpToFiller(x, b)) || unwrapped(b).some(x => sameUpToFiller(a, x));
 }
 
 /**
