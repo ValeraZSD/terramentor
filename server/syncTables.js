@@ -47,6 +47,10 @@ const TABLE_LIST = [
     ['resources', { class: 'content', uuid: true }],
     ['flashcards', { class: 'content', uuid: true }],
     ['quizzes', { class: 'content', uuid: true, derive: D([['node_id', 'nodes']], 'created_at') }],
+    // A topic's lesson as the learner was taught it, part by part, and each
+    // part's one earlier version (server/savedLessons.js). The stream's copy of
+    // the same parts is `feed_items`, a cache.
+    ['lessons', { class: 'content', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['part_index']) }],
     ['documents', { class: 'content', uuid: true, derive: D([['node_id', 'nodes'], ['project_id', 'projects']], 'created_at', ['file_hash']) }],
     ['chat_conversations', { class: 'content', uuid: true, derive: D([['node_id', 'nodes']], 'created_at') }],
     ['media_files', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at', ['hash']) }],
