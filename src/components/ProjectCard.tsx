@@ -56,10 +56,11 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
     // A course made from a link, a file or a title is written in one call
     // (`creation_state`, server/projectSummary.js): while it is, the card
     // shows "Writing the topics…" in place of its dates and Study; if it
-    // ended with no topics, it shows that and offers Try again. A run in phases keeps its own button
-    // to the run's screen.
+    // ended with no topics, it shows that and offers Try again. A run in
+    // phases keeps its own button to the run's screen.
     const building = project.creation_state === 'building';
     const failed = project.creation_state === 'failed';
+    const unwritten = building || failed;
     const isGenerating = !building && isProjectGenerating(project.id);
     // Where it was made from (a site, a file), named under the name.
     const source = sourceOf(project);
@@ -351,8 +352,9 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                                         {t("Export")}
                                     </MenuItem>
                                     {/* A deck has no phases and no topics to write
-                                        readings for — its material is its cards. */}
-                                    {!isDeck && (
+                                        readings for — its material is its cards. Nor
+                                        has a course whose topics are not written. */}
+                                    {!isDeck && !unwritten && (
                                         <MenuItem onSelect={handleAddMaterial} icon={<BookPlus className="w-4 h-4" />}>
                                             {t("Add material")}
                                         </MenuItem>
@@ -379,7 +381,9 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
 
                                     <div className="my-1 h-px bg-slate-100 dark:bg-slate-600" />
 
-                                    {status !== 'completed' && (
+                                    {/* Nothing to complete before its topics are written:
+                                        a build landing later would fill a finished course. */}
+                                    {status !== 'completed' && !unwritten && (
                                         <MenuItem onSelect={e => changeStatus(e, 'completed')} icon={<CheckCircle2 className="w-4 h-4 text-emerald-500" />}>
                                             {t("Mark completed")}
                                         </MenuItem>
@@ -458,11 +462,11 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                             beside Study and away from the numbers it sums up. */}
                         <div className="flex items-center gap-3 pt-4 mt-4 border-t border-slate-100 dark:border-slate-700 min-h-14">
                             {building ? (
-                                <span data-row="state" className="flex-1 inline-flex items-center gap-2 text-sm text-accent-fg">
+                                <span data-row="state" role="status" className="flex-1 inline-flex items-center gap-2 text-sm text-accent-fg min-w-0">
                                     <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" /> {t("Writing the topics…")}
                                 </span>
                             ) : failed ? (
-                                <span data-row="state" className="flex-1 inline-flex items-center gap-2 text-sm text-amber-700 dark:text-amber-300 min-w-0">
+                                <span data-row="state" role="status" className="flex-1 inline-flex items-center gap-2 text-sm text-amber-700 dark:text-amber-300 min-w-0">
                                     <CircleAlert className="w-4 h-4 shrink-0" aria-hidden="true" /> {t("Its topics could not be written.")}
                                 </span>
                             ) : (<>
@@ -500,6 +504,7 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                                     variant="neutral"
                                     className="shrink-0"
                                     busy={retrying}
+                                    title={t("Try again: {{name}}", { name: project.name })}
                                     onClick={e => { void retry(e); }}
                                     icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
                                 >

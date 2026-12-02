@@ -59,7 +59,8 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
     // What it was, then how it ended, a line each: a record needs no ring and
     // no button (every ring in Finished would read 100%), so the card stays
     // short. One shared line cut most sites to "howtomechatr…" beside the date.
-    const KindIcon = source ? source.Icon : from?.kind === 'topic' ? SOURCE_ICON.topic : isDeck ? Layers : BookOpen;
+    // A source with no name to show still has its kind's icon (an older import).
+    const KindIcon = source ? source.Icon : (from?.kind && SOURCE_ICON[from.kind]) || (isDeck ? Layers : BookOpen);
     const what = source?.name ?? (from?.kind === 'topic' ? t("Written from its title") : isDeck ? t("Deck") : t("Course"));
     // Finished: when, if every topic was done; how far, if it was filed early
     // or put away.

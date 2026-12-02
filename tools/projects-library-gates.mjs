@@ -115,7 +115,7 @@ const P = (id, name, extra = {}) => ({
 const made = (from, extra = {}) => ({ made_from: JSON.stringify(from), topic_count: 3, node_count: 3, phase_count: 0, ...extra });
 const LIB = [
     // Courses in phases.
-    P(1, 'Organic chemistry'),
+    P(1, 'Organic chemistry', { start_date: '2026-11-16', deadline: '2027-01-11' }),
     P(2, 'Linear algebra'),
     P(3, 'Dutch grammar'),
     P(4, 'World history', { status: 'completed', completed_topic_count: 6, last_done_at: '2026-09-01T09:00:00.000Z' }),
@@ -240,6 +240,11 @@ section('the card says what the course holds, and where it came from');
     check('a course in phases: "2 / 6 topics · 3 phases"', /2 \/ 6 topics · 3 phases/.test(say('Organic chemistry')), say('Organic chemistry'));
     check('a course with no phases: its topics, and no phase count', /0 \/ 3 topics/.test(say('Bread baking')) && !/phase/i.test(say('Bread baking')), say('Bread baking'));
     check('…made by hand too', /2 \/ 5 topics/.test(say('Knife skills')) && !/phase/i.test(say('Knife skills')), say('Knife skills'));
+    // A narrow card wraps the range after its dash, never inside a date ("Jan" over "11, 2027").
+    const strip = [...(pg.card('Organic chemistry')?.querySelectorAll('button') ?? [])].map(b => b.textContent ?? '').find(s => /2027/.test(s)) ?? '';
+    const ends = strip.replace(/^.*?:\s*/, '').split(/[–—]/).map(s => s.trim());
+    check('a course\'s dates wrap only at the dash, never inside a date',
+        ends.length === 2 && ends.every(e => /\d/.test(e) && !/[ \t\n]/.test(e)), JSON.stringify(strip));
     check('no card counts "items"', !ACTIVE.some(n => /\bitems?\b/.test(say(n))), ACTIVE.map(say).find(t => /\bitems?\b/.test(t)) ?? '');
     const sourceOf = (name) => pg.card(name)?.querySelector('[data-row="source"]')?.textContent?.trim() ?? null;
     check('a course made from a page names its site under its name', sourceOf('Bread baking') === 'example.org', String(sourceOf('Bread baking')));
@@ -277,9 +282,32 @@ section('writing and failed sit on the card itself');
     check('a course whose topics could not be written says so on its card', /Its topics could not be written\./.test(coral?.textContent ?? ''), coral?.textContent ?? 'not on the grid');
     const again = coral && [...coral.querySelectorAll('button')].find(b => /Try again/.test(b.textContent));
     check('…and offers Try again instead of Study', !!again && !coral.querySelector('button[title="Study Coral reefs"]'), coral?.textContent ?? '');
+    check('…a Try again that names its course, as Study does', again?.getAttribute('title') === 'Try again: Coral reefs', String(again?.getAttribute('title')));
+    check('both states are read out as a status', ['Volcanoes', 'Coral reefs'].every(n => pg.card(n)?.querySelector('[data-row="state"]')?.getAttribute('role') === 'status'));
+    // The menu: nothing to complete or add material to before the topics exist.
+    const menuItems = async (name) => {
+        const btn = pg.card(name)?.querySelector('button[aria-haspopup="menu"]');
+        if (!btn) return [];
+        await pg.press(btn);
+        const items = [...pg.doc.querySelectorAll('[role="menuitem"]')].map(i => i.textContent.trim());
+        await pg.press(btn);
+        return items;
+    };
+    const shut = ['Mark completed', 'Add material'];
+    const volcanoMenu = await menuItems('Volcanoes'), coralMenu = await menuItems('Coral reefs'), breadMenu = await menuItems('Bread baking');
+    check('a course with no topics written offers no Mark completed and no Add material',
+        volcanoMenu.length > 0 && coralMenu.length > 0 && !shut.some(s => volcanoMenu.includes(s) || coralMenu.includes(s)),
+        `${volcanoMenu.join(', ')} | ${coralMenu.join(', ')}`);
+    check('…a course with its topics still offers both', shut.every(s => breadMenu.includes(s)), breadMenu.join(', '));
+    const before = pg.asked.length;
     if (again) await pg.press(again);
-    check('Try again asks the server to write it again', pg.asked.includes('POST /api/short-courses/18/retry'), pg.asked.filter(a => /retry/.test(a)).join(' | ') || 'nothing sent');
+    const after = pg.asked.slice(before);
+    check('Try again asks the server to write it again', after.includes('POST /api/short-courses/18/retry'), after.join(' | ') || 'nothing sent');
+    check('…then reads the list again, so the card turns to Writing', after.indexOf('GET /api/projects') > after.indexOf('POST /api/short-courses/18/retry') && after.includes('POST /api/short-courses/18/retry'), after.join(' | '));
     check('a course with its topics keeps Study', !!pg.card('Bread baking')?.querySelector('button[title="Study Bread baking"]'));
+    // Rows take their own height: a row of courses still being written is not
+    // as tall as the tallest card on the page (a tall empty box on a phone).
+    check('the grid does not make every row as tall as the tallest', !!pg.grid() && !/\bauto-rows-fr\b/.test(pg.grid().className), pg.grid()?.className);
     pg.close();
 }
 
@@ -324,6 +352,9 @@ section('Finished and Archived hold every course, newest first');
     check('…most recently put away first', same(shown, ARCHIVED), shown.join(' · '));
     check('a record whose source has no name says "Course", never "Short course"',
         /Chess openings/.test(pg.text()) && !/Short course/.test(pg.text()) && /Chess openings.*Course/.test(pg.text()), pg.text().slice(0, 240));
+    const chess = [...pg.el.querySelectorAll('[data-compact]')].find(c => c.textContent.includes('Chess openings'));
+    check('…with the icon of the kind it was made from, a video', !!chess?.querySelector('svg.lucide-square-play'),
+        [...(chess?.querySelectorAll('svg') ?? [])].map(s => s.getAttribute('class')).join(' | ') || 'no record');
     pg.close();
 }
 

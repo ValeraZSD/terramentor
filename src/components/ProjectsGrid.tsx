@@ -65,10 +65,13 @@ import { endDropFlash, endDropFlashIf, flashAfterDrop } from '../utils/dropFlash
  * its own year, and wide enough for Remove schedule under the start. `min(100%,
  * …)` lets a phone narrower than that have one full-width column.
  *
- * `auto-rows-fr` makes every card in a section equally tall; with the dates
- * and the footer pinned to the bottom (`mt-auto`), the rows stay level.
+ * The cards of one row stretch to its tallest (the grid's default); with the
+ * dates and the footer pinned to the bottom (`mt-auto`), each row stays level.
+ * Rows are not all made as tall as the tallest card on the page: a course
+ * still being written has no description or dates, and on a phone's single
+ * column it would be a tall empty box.
  */
-const GRID = 'grid auto-rows-fr gap-6 [grid-template-columns:repeat(auto-fill,minmax(min(100%,21.25rem),1fr))]';
+const GRID = 'grid gap-6 [grid-template-columns:repeat(auto-fill,minmax(min(100%,21.25rem),1fr))]';
 
 /**
  * How wide the page's column may be with `cards` courses on Active: one
@@ -79,7 +82,7 @@ const GRID = 'grid auto-rows-fr gap-6 [grid-template-columns:repeat(auto-fill,mi
  * Counted on Active alone, so the switch does not move under the pointer when
  * Finished or Archived is opened.
  */
-export function columnWidth(cards: number): string {
+function columnWidth(cards: number): string {
     return `${columnRem(cards)}rem`;
 }
 function columnRem(cards: number): number {
