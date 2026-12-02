@@ -132,7 +132,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
         : said === 'partial' ? t("Partly right")
             : said === 'unsure' ? t("Not marked") : t("Not quite");
     const verdict = !arrived || !shown ? ''
-        : open ? `${t("Not quite")}. ${tryHint}`
+        : open ? `${said === 'partial' ? t("Partly right") : t("Not quite")}. ${tryHint}`
             : said === 'partial' ? `${headline}. ${t("Not right yet: answer every part of the question.")}`
                 : headline;
     const look = final ? VERDICT_LOOK[kind(final)] : null;
