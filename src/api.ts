@@ -372,6 +372,8 @@ export interface AnswerCheckResult {
     graded?: boolean;
     /** The checker could not tell either way; `graded` is false alongside it. */
     unsure?: boolean;
+    /** Half right (a required part right, another missing, nothing false); `correct` is false beside it. */
+    partial?: boolean;
     correct: boolean;
     explanation: string;
     /** Wrong on form alone, on a task sent with `testsForm`; never on a content task. */

@@ -9,6 +9,7 @@ import DropdownMenu from './DropdownMenu';
 import Modal from './Modal';
 import { TreeNode } from '../types';
 import type { FlatItem } from '../utils/treeDnd';
+import type { TopLevelWords } from '../utils/outlineWords';
 import {
   ChevronDown,
   ChevronRight,
@@ -44,6 +45,8 @@ export interface CardRowDrag {
 
 interface Props {
   node: TreeNode;
+  /** What the board calls its top rows: phases, or topics in a course with no phases. */
+  words: TopLevelWords;
   /** This card's visible rows, worked out by the board: during a drag, a row carried in from another card is among them. */
   rows: FlatItem[];
   /** Set on the card drawing the dragged row. */
@@ -54,7 +57,7 @@ interface Props {
   dropIndicator?: 'before' | 'after' | null;
 }
 
-export default function CategoryCard({ node, rows, rowDrag, rowTarget, dropIndicator }: Props) {
+export default function CategoryCard({ node, words, rows, rowDrag, rowTarget, dropIndicator }: Props) {
   const { t } = useTranslation();
   const move = useSiblingMove(node);
   const selectNode = useStore((s) => s.selectNode);
@@ -142,7 +145,7 @@ export default function CategoryCard({ node, rows, rowDrag, rowTarget, dropIndic
 
   const handleDelete = async () => {
     const confirmed = await showConfirm({
-      title: t("Delete Category"),
+      title: isNote ? t("Delete note") : t(words.remove),
       message: t("Delete \"{{title}}\" and all its contents? You can bring it back from Recently deleted in Settings.", { title: node.title }),
       confirmLabel: t("Delete"),
       variant: 'danger',
