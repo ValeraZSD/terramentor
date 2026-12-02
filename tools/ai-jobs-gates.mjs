@@ -786,7 +786,7 @@ section('the settings screen reads and writes the lists through the API');
 section('what a job\'s own model did is what is said and stored');
 {
     const stampOf = (model) => JSON.stringify({ provider: 'openai', model });
-    // The check before a quiz or a briefing is written asks the job's first
+    // The check before a quiz is written asks the job's first
     // model, the way a course run's does.
     jobs.setJobRoute('questions', [{ connectionId: idB, model: 'model-b' }]);
     reset();
