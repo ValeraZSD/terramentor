@@ -448,6 +448,7 @@ export async function nameRegion(region, { fallback, signal, model = null } = {}
     const answered = {};
     try {
         raw = await generateResponse(user, system, [], {
+            callId: 'atlas.region_name',
             temperature: 0.2,
             operation: 'summary',
             signal,

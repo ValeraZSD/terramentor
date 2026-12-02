@@ -711,13 +711,13 @@ section('5. where it is mounted, and what SECURITY.md says it sends');
     const says = /Text you select in a lesson goes there when you press Explain on it.*?the answer is not stored\./.exec(sec)?.[0] ?? '';
     const routeSrc = read('server/routes/quizzes.js');
     const capOf = name => Number(new RegExp(`${name} = (\\d+)`).exec(routeSrc)?.[1]).toLocaleString('en-US');
-    // Each listed item next to the line of buildNodeContext (server/ai.js) that sends it.
-    const aiSrc = read('server/ai.js');
+    // Each listed item next to the line of buildNodeContext (server/promptContext.js) that sends it.
+    const aiSrc = read('server/promptContext.js');
     const sent = [
         ['your notes on it', "Learner's private notes on this topic"],
         ['resource titles', 'Resources:'],
         ['subtopics', 'Subtopics:'],
-        ['the descriptions of the pictures on its cards', 'mediaContextForNode(nodeId)'],
+        ['the descriptions of the pictures on its cards', 'mediaContextForNode(f.nodeId)'],
         ['the titles of topics you completed', 'Topics the learner already completed'],
         ['learner profile', 'About the learner'],
     ];
@@ -725,7 +725,10 @@ section('5. where it is mounted, and what SECURITY.md says it sends');
         /sentence around it/.test(says) && says.includes(`up to ${capOf('EXPLAIN_PART_MAX')} characters of the lesson part`)
         && says.includes(`at most ${capOf('EXPLAIN_CONTEXT_MAX')} characters`)
         && /buildNodeContext\(nodeId, \{ completedTopics: true \}\)/.test(routeSrc)
-        && sent.every(([doc, code]) => says.includes(doc) && aiSrc.includes(code)), says);
+        && sent.every(([doc, code]) => says.includes(doc) && aiSrc.includes(code))
+        // ...and the recipe buildNodeContext reads names each of those pieces.
+        && /'overview', 'notes', 'subtopics', 'resources', 'media'/.test(aiSrc)
+        && /completedTopics \? \['completed'\]/.test(aiSrc) && /profile \? \['profile'\]/.test(aiSrc), says);
 }
 const lesson = read('src/components/feed/LessonCard.tsx');
 ok('the lesson mounts it on the whole part', /<SelectionExplain nodeId=\{card\.nodeId\} nodeTitle=\{card\.nodeTitle\} rootRef=\{articleRef\} \/>/.test(lesson));
