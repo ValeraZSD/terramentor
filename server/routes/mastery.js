@@ -1,7 +1,7 @@
 // Mastery: per-topic state, quiz and drill evidence, the mastery check, the daily plan.
 import db from '../database.js';
 import {
-    ATTEMPT_ID_ERROR, AttemptReusedError, getNodeMasteryDetail, getProjectMasteryStats, readAttemptId, updateMasteryFromAttempt,
+    ATTEMPT_ID_ERROR, AttemptReusedError, getNodeMasteryDetail, getProjectMasteryStats, readAttemptId, recordOnce, updateMasteryFromAttempt,
 } from '../mastery.js';
 import { recordMasteryCheck } from '../masteryCheck.js';
 import { getEvidenceTrail } from '../evidenceTrail.js';
@@ -104,12 +104,17 @@ app.post('/api/nodes/:nodeId/mastery/drill', (req, res) => {
     const { score, total } = attempt;
     const drillKey = typeof req.body?.drillKey === 'string' && DRILL_KEY.test(req.body.drillKey) ? req.body.drillKey : null;
     const items = drillKey ? readDrillItems(req.body?.items, score, total) : null;
+    // A round kept on a phone while the computer was gone is sent again with
+    // the id it first carried: written once (`recordOnce`), however often sent.
+    const attemptId = readAttemptId(req.body?.attemptId);
+    if (attemptId === undefined) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));
     try {
-        const result = updateMasteryFromAttempt(req.params.nodeId, score, total, 'drill', {
+        const { outcome } = recordOnce('drill', attemptId, () => updateMasteryFromAttempt(req.params.nodeId, score, total, 'drill', {
             source: 'drill', ...(drillKey ? { drillKey } : {}), ...(items ? { items } : {}),
-        });
-        res.json(result);
+        }), req.params.nodeId);
+        res.json(outcome);
     } catch (err) {
+        if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         res.status(500).json(errorBody(err));
     }
 });

@@ -14,7 +14,8 @@ import { usePointerVerb } from '../../utils/platform';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { Button } from '../ui/Button';
 import { UncheckedNote } from '../ConnectionLine';
-import { gotNoAnswer } from '../../utils/serverReach';
+import { gotNoAnswer, serverDown } from '../../utils/serverReach';
+import { useServerDown } from '../../hooks/useServerDown';
 import ProgressBar from '../ui/ProgressBar';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import CardMedia, { CardAudioProvider, parseCardMedia } from '../CardMedia';
@@ -93,7 +94,11 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     const [asking, setAsking] = useState(false);
     // A typed check got no answer from the computer: unmarked, the clock holds
     // and Check reads Try again, until a check is answered or the item changes.
-    const [unreached, setUnreached] = useState<false | 'lost' | 'slow'>(false);
+    // `down`: pressed while the computer was known gone, so nothing was sent.
+    // A lost or greyed check clears when the computer answers again.
+    const [unreached, setUnreached] = useState<false | 'down' | 'lost' | 'slow'>(false);
+    const down = useServerDown();
+    useEffect(() => { if (!down) setUnreached(u => (u === 'slow' ? u : false)); }, [down]);
     const remainingRef = useRef<number | null>(null);
 
     const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -224,6 +229,9 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         const given = typed.trim();
         if (!given || feedback || checking || !currentItem) return;
         if (answersMatch(given, currentItem.answer)) { grade(given, true); return; }
+        // The computer is known gone: nothing is sent, the note says why, and
+        // the answer stays typed (the key's own words still check here).
+        if (serverDown()) { setUnreached('down'); return; }
         // Not an exact match — let the AI grader judge meaning (a drill is retrieval
         // practice, not spelling). A check the computer never answered gives no
         // verdict; a refusal from the server falls back to the local one.
@@ -624,7 +632,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                         {!feedback && (
                             <div className="mt-3 flex justify-center">
                                 <Button variant="primary" onClick={gradeType} disabled={!typed.trim()} busy={checking}>
-                                    {unreached ? t("Try again") : t("Check")}
+                                    {unreached && unreached !== 'down' ? t("Try again") : t("Check")}
                                 </Button>
                             </div>
                         )}
