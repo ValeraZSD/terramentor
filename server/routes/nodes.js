@@ -455,11 +455,11 @@ app.put('/api/nodes/:id', (req, res) => {
 
     const before = nodeAuthoredStmt.get(req.params.id);
     const moved = parent_id !== undefined && parent_id !== current.parent_id;
-    db.transaction(() => {
+    const removed = db.transaction(() => {
         db.prepare(`UPDATE nodes SET ${setClauses.join(', ')} WHERE id = ?`).run(...values);
         // The kind the row had when it left: a topic that leaves as a note
         // still empties its phase, a note that leaves as a topic empties nothing.
-        if (moved && !before.is_note) removeEmptied([current.parent_id]);
+        return moved && !before.is_note ? removeEmptied([current.parent_id]) : [];
     })();
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
     // The editor is a person's hand: a course update that also changes one of
@@ -478,7 +478,10 @@ app.put('/api/nodes/:id', (req, res) => {
     if (title !== undefined || description !== undefined || is_note !== undefined || parent_id !== undefined) {
         scheduleNodeSync();
     }
-    res.json(node);
+    // A phase the move emptied went with it, hidden from Recently deleted as
+    // the app's own removal: the answer names it, as /move does, so the
+    // caller can offer undo-move.
+    res.json(removed.length ? { ...node, removed } : node);
 });
 
 // The phase or section a delete of this node would leave with nothing in it

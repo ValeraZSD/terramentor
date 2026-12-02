@@ -465,6 +465,13 @@ try {
         ok(`${door}: moving the phase's last topic out removes the phase`,
             r.status === 200 && rowOf(t).parent_id === home && !isLive(p),
             `${r.status} ${r.text.slice(0, 160)}`);
+        // The only way a caller learns which row to offer Undo for: /move
+        // answers the course's rows without it, the others name it.
+        ok(`${door}: the answer tells which phase went`,
+            door === '/move'
+                ? Array.isArray(r.json) && r.json.length > 0 && !r.json.some(x => x.id === p)
+                : Array.isArray(r.json?.removed) && r.json.removed.some(x => x.id === p),
+            r.text.slice(0, 160));
         ok(`${door}: the removed phase is not offered in Recently deleted`,
             !isLive(p) && !(await deletedList()).some(i => i.table === 'nodes' && i.id === p));
         // Undo, as the toast offers it right after the move.
@@ -477,8 +484,12 @@ try {
         undoCases.push({ door, p, t });
     }
     const { p: up, t: ut } = undoCases[0];
+    // The topic is still in `up`, so `from: up` holds and only the live phase
+    // can refuse.
     const again = await call('POST', `/api/nodes/${ut}/undo-move`, { parent_id: up, position: 0, restore: up, from: up });
-    ok('undo-move of a phase that is live again is refused (409)', again.status === 409, `${again.status} ${again.text.slice(0, 160)}`);
+    ok('undo-move of a phase that is live again is refused (409)',
+        again.status === 409 && again.json?.code === 'not_undoable' && isLive(up) && rowOf(ut).parent_id === up,
+        `${again.status} ${again.text.slice(0, 160)}`);
     const learnerDeleted = node(c5, null, 'Deleted by the learner');
     await call('DELETE', `/api/nodes/${learnerDeleted}`);
     const notApp = await call('POST', `/api/nodes/${ut}/undo-move`, { parent_id: learnerDeleted, restore: learnerDeleted, from: up });
