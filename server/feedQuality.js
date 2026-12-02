@@ -1095,6 +1095,8 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
  * it answers Q. A free answer can only be compared with
  * a SHORT key (a letter, a number, a word or two: `isShortKey`), so on a
  * long key — a definition, a card's explanation — only the pool pass decides.
+ * One card checked `alone` is the exception: a pool of one is its key, so it
+ * gets one free pass, any key length, and the second look on a disagreement.
  *
  * Two answers are read as no verdict rather than a dispute, both seen on one
  * mixed-direction drill (shape → kana beside kana → romaji): the item's own
@@ -1141,7 +1143,7 @@ export function isShortKey(key) {
     return s.length > 0 && s.length <= 32 && s.split(/\s+/).length <= 4;
 }
 
-export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit = false } = {}) {
+export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit = false, alone = false } = {}) {
     const items = set.items;
     const askFit = fit && Boolean(set.promptLabel);
     const gone = new Map(drillDefects(items).map(d => [d.i, d.reason]));
@@ -1154,8 +1156,15 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
     // The value each prompt is paired with elsewhere in the set, both ways:
     // answering a key's partner is a direction mix-up, not a different answer.
     const partners = (v) => items.flatMap(o => (sameOption(o.prompt, v) ? [o.answer] : sameOption(o.answer, v) ? [o.prompt] : []));
-    for (let pass = 0; pass < ITEM_CHECK_PASSES; pass++) {
-        const free = pass > 0;
+    // `alone`: one card checked on its own (a reported card written again). A
+    // pool of its one answer hands the checker the key, so it gets ONE cold
+    // pass, and a cold answer to a long key is not skipped but goes to the
+    // second look, as the assistant's card check does (assistantChecks.js).
+    // A word list's batch of one is not `alone`: it keeps both passes.
+    const single = alone && items.length === 1;
+    const passes = single ? 1 : ITEM_CHECK_PASSES;
+    for (let pass = 0; pass < passes; pass++) {
+        const free = single || pass > 0;
         let verdicts = null;
         try {
             const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items), { fit: askFit });
@@ -1186,11 +1195,11 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
             if (echo) { echoed.add(i); return; }
             // A free answer says nothing about a long key, nor about whether
             // the drill's own values are ambiguous: only the pool pass shows them.
-            if (free && (!isShortKey(it.answer) || /^ambiguous$/i.test(theirs))) return;
+            if (free && !single && (!isShortKey(it.answer) || /^ambiguous$/i.test(theirs))) return;
             judged.add(i);
             passJudged.add(i);
             if (gone.has(i) || agrees || contested.has(i)) return;
-            if (/^ambiguous$/i.test(theirs)) gone.set(i, 'more than one value in the set answers it');
+            if (/^ambiguous$/i.test(theirs)) gone.set(i, single ? 'the prompt has no single right answer' : 'more than one value in the set answers it');
             else contested.set(i, { theirs, free });
         });
     }
@@ -1228,7 +1237,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
     // A prompt that does not ask the set's question counts only when EVERY
     // pass says so: one MISFIT beside a real answer is a checker's slip, and
     // the other pass has judged the key.
-    const misfit = new Set([...misfitVotes].filter(([i, v]) => v === ITEM_CHECK_PASSES && !gone.has(i)).map(([i]) => i));
+    const misfit = new Set([...misfitVotes].filter(([i, v]) => v === passes && !gone.has(i)).map(([i]) => i));
     const unjudged = items.filter((_, i) => !judged.has(i) && !gone.has(i) && !echoed.has(i) && !misfit.has(i)).length;
     const unchecked = failures.length ? failures[0]
         : arbiterFailed ? arbiterFailed
@@ -1237,7 +1246,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
     // closed per item (a word list) keeps only items in `judgedEveryPass` and
     // not gone: one pass's verdict alone is not the two-pass check, even when
     // both passes ran and each answered a different part of the set.
-    const judgedEveryPass = new Set(judgedIn.length < ITEM_CHECK_PASSES ? []
+    const judgedEveryPass = new Set(judgedIn.length < passes ? []
         : [...judged].filter(i => judgedIn.every(s => s.has(i))));
     return { gone, misfit, unchecked, judged, judgedEveryPass, failedPasses: failures.length };
 }
