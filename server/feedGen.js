@@ -17,7 +17,7 @@ import { isUnavailable } from './embeddings.js';
 import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
-import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
+import { lessonSourcesFor, resolveLessonCitations, teachingText, SPEC_FENCES } from './lessonSources.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot } from './itemReports.js';
@@ -761,12 +761,6 @@ function normalizePart(p) {
     return null;
 }
 
-// Fence languages that are a SPEC for the renderer rather than taught content.
-// Only these are stripped from the prior-part context; a code block in a real
-// language IS the material and must survive, or the next part cannot see the
-// class it is supposed to keep building on and simply declares its own.
-const SPEC_FENCES = /^```(mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?^```/gm;
-
 /**
  * Text of the parts written BEFORE `curIndex`, so the next part continues the
  * sequence instead of re-teaching. Fenced visual SPECS are stripped (the next
@@ -1315,8 +1309,11 @@ async function generateOne(f, missing, signal) {
             // generate on demand, so the learner is no worse off than before
             // this tier existed — and a topic that fails every burst would
             // otherwise spend the whole background budget on itself.
+            // A failed check from the lessons on a topic that still holds a bank
+            // closes only that ask: `skippedCheck` is for a topic left with none.
+            const holdsBank = missing.kind === 'mastery_check' && ownedQuestions(f.nodeId) >= MIN_GATE_QUESTIONS;
             markPlan({
-                [missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck']: true,
+                ...(holdsBank ? {} : { [missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck']: true }),
                 ...(fromLessons ? { lessonCheck: true } : {}),
             });
             console.warn(`[FeedGen] Skipped ${missing.kind} for "${f.title}": ${err.message}`);

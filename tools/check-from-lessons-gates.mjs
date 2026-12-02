@@ -72,6 +72,8 @@ const writerOutput = (tag) => JSON.stringify((tag === 'SHORT' ? QUESTIONS.slice(
     type: 'multiple_choice', options, correct_answer: correct, explanation: `Because: ${correct}.`,
 })));
 const UNTAUGHT_REASON = 'Not taught: the lessons never cover resistors in parallel';
+// Any instant before the server's own clock: a stamp due for its re-check, an answer given.
+const PAST = '2000-01-01T00:00:00.000Z';
 
 // ---- the stub model: loopback only, set BEFORE any module can call out ------
 const writerPrompts = [];
@@ -98,7 +100,8 @@ const stub = createServer((req, res) => {
         }
         if (/You are a quiz generator/.test(system)) {
             writerPrompts.push({ system, user });
-            content = writerOutput(writerTag);
+            // 'BAD' is a writer whose reply holds no questions at all.
+            content = writerTag === 'BAD' ? 'I cannot write these questions.' : writerOutput(writerTag);
         } else if (VERIFIER.test(system)) {
             verifyPrompts.push({ system, user });
             const stem = stemOf(user);
@@ -250,8 +253,7 @@ check('closed questions: source rule 6, lessons rule 7, the closing rule after t
 // The background re-check: a stamped question in the lessons' bank.
 if (bank.length === 1) {
     const qs = bank[0].questions;
-    const past = new Date(Date.now() - 3600_000).toISOString();
-    qs.push({ ...qs[0], uuid: undefined, question: 'RECHECK: How does the current compare across components in series?', unverified: { reason: 'verifier returned nothing usable', tries: 1, at: past, next: past } });
+    qs.push({ ...qs[0], uuid: undefined, question: 'RECHECK: How does the current compare across components in series?', unverified: { reason: 'verifier returned nothing usable', tries: 1, at: PAST, next: PAST } });
     db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify(qs), bank[0].id);
 }
 drawFromNode(taught, 10);
@@ -332,7 +334,7 @@ const answered = fullyPlanned('Series circuits (answered older bank)', APP);
 // A learner answered one of its questions: the bank is theirs now.
 const oldUuid = JSON.parse(db.prepare('SELECT questions FROM quizzes WHERE id = ?').get(answered.quizId).questions)[0].uuid;
 db.prepare("INSERT INTO question_log (quiz_id, question_index, question_uuid, node_id, surface, correct, asked_at) VALUES (?, 0, ?, ?, 'feed', 1, ?)")
-    .run(answered.quizId, oldUuid, answered.id, new Date().toISOString());
+    .run(answered.quizId, oldUuid, answered.id, PAST);
 const person = fullyPlanned('Series circuits (a person\'s bank)', null);
 // A bank whose only trace of a learner is a finished sitting.
 const sat = fullyPlanned('Series circuits (older bank with a sitting)', APP);
@@ -402,10 +404,9 @@ check('a bank from the lessons whose questions all wait for a verdict leaves the
 // still waiting for a verdict), or left behind by a stopped run: it is not
 // written again, and it takes over once the background re-check confirms it.
 const away = fullyPlanned('Series circuits (verifier was away)', APP, { bankParts: { map: {}, job: 'courses' }, lessonCheck: true });
-const past = new Date(Date.now() - 3600_000).toISOString();
 const waiting = QUESTIONS.slice(0, 5).map(([question, options, correct]) => ({
     question, type: 'multiple_choice', options, correct_answer: correct, explanation: 'x',
-    unverified: { reason: 'verifier returned nothing usable', tries: 1, at: past, next: past },
+    unverified: { reason: 'verifier returned nothing usable', tries: 1, at: PAST, next: PAST },
 }));
 const awayBank = db.prepare(`INSERT INTO quizzes (node_id, title, questions, generated_by${hasOrigin ? ', origin' : ''}) VALUES (?, 'waiting', ?, ?${hasOrigin ? ", 'lesson'" : ''})`)
     .run(away.id, JSON.stringify(waiting), JSON.stringify({ provider: 'openai', model: 'stub-model' })).lastInsertRowid;
@@ -452,6 +453,25 @@ check('a run stopped while the bank was being written saves nothing and records 
     !!stopWriting && !lessonBanksOf(stoppedWriting.id).length && !planMeta(stoppedWriting.id).lessonCheck,
     `stopped: ${stopWriting}, ${JSON.stringify(planMeta(stoppedWriting.id))}`);
 check('...so the topic is asked again', feed.pendingMaterial(stoppedWriting.id)?.kind === 'mastery_check');
+
+// The check from the lessons fails outright (a reply with no questions). A
+// topic that still holds its older bank closes only that ask; a topic left
+// with no bank at all is recorded as skipped, so no burst asks for it again.
+const failedWithBank = fullyPlanned('Series circuits (lesson check failed, bank left)', APP);
+const failedBare = fullyPlanned('Series circuits (lesson check failed, no bank)', APP);
+db.prepare('DELETE FROM quizzes WHERE id = ?').run(failedBare.quizId);
+writerTag = 'BAD';
+for (const t of [failedWithBank, failedBare]) {
+    feed.requestNode(t.id);
+    await waitFor(() => planMeta(t.id).lessonCheck === true, 20000);
+}
+writerTag = '';
+check('a failed check from the lessons on a topic holding a bank records the try, not a skipped check',
+    planMeta(failedWithBank.id).lessonCheck === true && !planMeta(failedWithBank.id).skippedCheck && !quizRow(failedWithBank.quizId)?.deleted_at,
+    JSON.stringify(planMeta(failedWithBank.id)));
+check('...and a topic it leaves with no bank is recorded as skipped',
+    planMeta(failedBare.id).lessonCheck === true && planMeta(failedBare.id).skippedCheck === true
+    && feed.pendingMaterial(failedBare.id)?.kind !== 'mastery_check', JSON.stringify(planMeta(failedBare.id)));
 
 console.warn = realWarn;
 console.log = realLog;
