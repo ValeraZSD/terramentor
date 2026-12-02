@@ -1126,8 +1126,9 @@ export const api = {
             }),
         }),
 
-    getProjectPace: (projectId: number) =>
-        request<PaceData>(`/projects/${projectId}/pace`),
+    /** `series`: also the work day by day since the start (the plan dialog's chart). */
+    getProjectPace: (projectId: number, { series = false }: { series?: boolean } = {}) =>
+        request<PaceData>(`/projects/${projectId}/pace${series ? '?series=1' : ''}`),
 
     removeSchedule: (projectId: number) =>
         request<{ success: boolean }>(`/projects/${projectId}/schedule`, { method: 'DELETE' }),

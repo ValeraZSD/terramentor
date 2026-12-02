@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
@@ -50,10 +50,8 @@ export default function PaceHistory({ points, unit, total, today }: {
     const xOf = (i: number) => left + (points.length > 1 ? i / (points.length - 1) : 0.5) * (right - left);
     const yOf = (v: number) => bottom - (v / max) * (bottom - top);
 
-    const line = useMemo(() => (width === 0 ? '' : points
-        .map((p, i) => `${i ? 'L' : 'M'}${xOf(i).toFixed(1)},${yOf(p.done).toFixed(1)}`).join(' ')),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [points, width, rem, max]);
+    const line = width === 0 ? '' : points
+        .map((p, i) => `${i ? 'L' : 'M'}${xOf(i).toFixed(1)},${yOf(p.done).toFixed(1)}`).join(' ');
 
     const nearest = (clientX: number) => {
         const rect = box.current?.getBoundingClientRect();
@@ -64,7 +62,10 @@ export default function PaceHistory({ points, unit, total, today }: {
     const onMove = (e: PointerEvent) => { setByKey(false); setActive(nearest(e.clientX)); };
     const onKey = (e: KeyboardEvent) => {
         if (e.key === 'Escape' && active != null) { e.preventDefault(); e.stopPropagation(); setActive(null); return; }
-        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+        // A day at a time, a week with Page Up / Page Down (a long course has
+        // hundreds of days), Home and End for the start and today.
+        const step = { ArrowLeft: -1, ArrowRight: 1, PageUp: -7, PageDown: 7 }[e.key];
+        if (step == null && e.key !== 'Home' && e.key !== 'End') return;
         e.preventDefault();
         setByKey(true);
         const end = points.length - 1;
@@ -72,7 +73,7 @@ export default function PaceHistory({ points, unit, total, today }: {
             if (e.key === 'Home') return 0;
             if (e.key === 'End') return end;
             if (cur == null) return end;
-            return Math.min(end, Math.max(0, cur + (e.key === 'ArrowRight' ? 1 : -1)));
+            return Math.min(end, Math.max(0, cur + (step ?? 0)));
         });
     };
 
@@ -93,6 +94,8 @@ export default function PaceHistory({ points, unit, total, today }: {
     const tipTop = at && high ? at.y + 10 : undefined;
     const tipBottom = at && !high ? height - at.y + 10 : undefined;
     const tipLines = (p: HistoryPoint) => [day(p.day), count(p.done), t("Even pace: {{n}}", { n: num(Math.round(p.even)) })];
+    // The day a screen reader hears: where the keyboard is, else today.
+    const spoken = byKey && active != null ? active : points.length - 1;
 
     return (
         <figure className="m-0 mt-3">
@@ -116,8 +119,17 @@ export default function PaceHistory({ points, unit, total, today }: {
                 dir="ltr"
                 className="relative mt-1.5 touch-pan-y rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
                 style={{ height }}
-                role="group"
+                // A slider over the days: its keys are the slider's own, and a
+                // screen reader speaks the day it lands on (the tooltip is hidden
+                // from it). A mouse crossing the chart moves no value, so it does
+                // not talk over every day it passes.
+                role="slider"
                 tabIndex={0}
+                aria-orientation="horizontal"
+                aria-valuemin={0}
+                aria-valuemax={points.length - 1}
+                aria-valuenow={spoken}
+                aria-valuetext={tipLines(points[spoken]).join('. ')}
                 aria-label={`${title}. ${t("From {{start}} to today: {{from}} to {{to}}. An even pace to your date would be at {{even}} today.", {
                     start: shortDay(first.day, today), from: num(first.done), to: num(last.done), even: num(Math.round(last.even)),
                 })} ${t("Arrow keys step through the days.")}`}
@@ -163,12 +175,11 @@ export default function PaceHistory({ points, unit, total, today }: {
                     </div>
                 )}
             </div>
-            {/* The day the keyboard is on, read out once (the tooltip is hidden from screen readers). */}
-            <p className="sr-only" aria-live="polite">{shown && byKey ? tipLines(shown).join('. ') : ''}</p>
             <div aria-hidden="true" dir="ltr" className="mt-1 flex justify-between text-xs tabular-nums text-slate-600 dark:text-slate-300"
                 style={{ paddingLeft: left - pad, paddingRight: 0 }}>
                 <span>{shortDay(first.day, today)}</span>
-                <span>{t("Today")}</span>
+                {/* The series' own last day: "Today" while the dialog's day is still its day. */}
+                <span>{day(last.day)}</span>
             </div>
         </figure>
     );

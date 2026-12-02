@@ -281,13 +281,15 @@ export function paceHistory(series: WorkSeries | null | undefined, work: { done:
     if (!(days >= 0)) return null;
     // Days from the start to the date: an even pace closes total / span a day.
     const span = deadline ? dayNum(deadline) - from : 0;
+    // No date after the start: there is no even pace to draw against.
+    if (!(span > 0)) return null;
     const byDay = new Map(series.days.map(d => [d.day, d.count]));
     const points: HistoryPoint[] = [];
     let done = series.base;
     for (let i = 0; i <= days; i++) {
         const day = new Date((from + i) * DAY_MS).toISOString().slice(0, 10);
         done += byDay.get(day) ?? 0;
-        const even = span > 0 ? Math.min(work.total, (work.total * i) / span) : work.total;
+        const even = Math.min(work.total, (work.total * i) / span);
         points.push({ day, done, even });
     }
     return { points };
@@ -385,6 +387,13 @@ export function placeLabels(asks: LabelAsk[], width: number, gap: number): Parti
         out[ask.id] = { left, lane, width: w };
     }
     return out;
+}
+
+/** True when no two placed labels in one lane come closer than `gap`. */
+export function labelsClear(placed: Partial<Record<StripLabel, PlacedLabel>>, gap: number): boolean {
+    const all = Object.values(placed).filter((p): p is PlacedLabel => p != null);
+    return all.every((p, i) => all.every((q, j) => j <= i || p.lane !== q.lane
+        || p.left + p.width + gap <= q.left || q.left + q.width + gap <= p.left));
 }
 
 /** The panel's headline: the date and the verdict in one line. */

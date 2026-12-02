@@ -6,7 +6,7 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { PROGRESS_FILL, PROGRESS_TRACK } from '../ui/ProgressBar';
-import { TONE_TEXT, paceHistory, placeLabels, stripFacts, weekLine, workLine, type StripFacts, type StripLabel, type StripLane } from './verdict';
+import { TONE_TEXT, labelsClear, paceHistory, placeLabels, stripFacts, weekLine, workLine, type StripFacts, type StripLabel, type StripLane } from './verdict';
 import PaceHistory from './PaceHistory';
 
 /** Where each lane's labels sit, from the strip's top. */
@@ -58,8 +58,10 @@ export default function PlanStrip({ verdict, week, work, series, start, studied,
                     <span>{line.text}</span>
                 </p>
             )}
-            {/* A chart needs two days at least: one point is not a line. */}
-            {facts && history && work && history.points.length > 1 && (
+            {/* A chart needs two days at least: one point is not a line. Drawn
+                only from the start the strip shows: just after a save moved
+                it, the series is still the old one until the new one lands. */}
+            {facts && history && work && history.points.length > 1 && (!start || series?.from === start) && (
                 <PaceHistory points={history.points} unit={verdict.unit === 'cards' ? 'cards' : 'topics'} total={work.total} today={today} />
             )}
         </div>
@@ -106,17 +108,24 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
     const ahead = facts.startAhead;
     // Work begun shows at least a sliver, as on the app's other bars.
     const fillEnd = done == null ? null : Math.max(done > from ? xOf(from) + 0.4 * rem : xOf(from), xOf(done));
-    const placed = width > 0 && widths.today > 0 ? placeLabels([
+    const gap = Math.round(0.5 * rem);
+    const placed = width > 0 && widths.today > 0 ? (() => {
         // Today starts the strip when the course starts today or later, and
         // sits centred on its dot when the strip begins before it.
-        { id: 'today', x: started ? xOf(0) : 0, w: widths.today, start: !started, lanes: ['below', 'above', 'under'] },
-        { id: 'date', x: xOf(facts.dateDay), w: widths.date, start: false, lanes: ['below', 'above', 'under'] },
-        ...(range ? [{ id: 'range' as const, x: (xOf(range.fromDay) + xOf(range.toDay)) / 2, w: widths.range, start: false, lanes: ['above', 'below', 'under'] as StripLane[] }] : []),
-        // The start last: the strip's left end already says where it begins,
-        // so its date is the one left out when every lane is taken.
-        ...(started ? [{ id: 'start' as const, x: xOf(from), w: widths.start, start: true, optional: true, lanes: ['below', 'above', 'under'] as StripLane[] }] : []),
-        ...(ahead ? [{ id: 'start' as const, x: xOf(ahead.day), w: widths.start, start: false, optional: true, lanes: ['below', 'above', 'under'] as StripLane[] }] : []),
-    ], width, Math.round(0.5 * rem)) : {};
+        const todayAsk = { id: 'today' as const, x: started ? xOf(0) : 0, w: widths.today, start: !started, lanes: ['below', 'above', 'under'] as StripLane[] };
+        const dateAsk = { id: 'date' as const, x: xOf(facts.dateDay), w: widths.date, start: false, lanes: ['below', 'above', 'under'] as StripLane[] };
+        const rangeAsks = range ? [{ id: 'range' as const, x: (xOf(range.fromDay) + xOf(range.toDay)) / 2, w: widths.range, start: false, lanes: ['above', 'below', 'under'] as StripLane[] }] : [];
+        // A start already passed goes last: the strip's left end says where
+        // it begins, so its date is the one left out when every lane is taken.
+        if (started) return placeLabels([todayAsk, dateAsk, ...rangeAsks, { id: 'start', x: xOf(from), w: widths.start, start: true, optional: true, lanes: ['below', 'above', 'under'] }], width, gap);
+        if (!ahead) return placeLabels([todayAsk, dateAsk, ...rangeAsks], width, gap);
+        // A start still ahead is the only thing that shows it: its label
+        // begins at its mark, above the track, ahead of the "likely done"
+        // range, unless that leaves the range no lane of its own.
+        const aheadAsk = { id: 'start' as const, x: xOf(ahead.day), w: widths.start, start: true, optional: true, lanes: ['above', 'below', 'under'] as StripLane[] };
+        const first = placeLabels([todayAsk, dateAsk, aheadAsk, ...rangeAsks], width, gap);
+        return labelsClear(first, gap) ? first : placeLabels([todayAsk, dateAsk, ...rangeAsks, { ...aheadAsk, start: false }], width, gap);
+    })() : {};
     const deep = Object.values(placed).some(p => p?.lane === 'under');
     // No label above the track (no range, or each label fitted below): the
     // empty lane is taken back, so the strip does not hang a gap under the text.

@@ -106,7 +106,7 @@ export default function ScheduleModal() {
         if (!projectId) return;
         const n = ++paceRequest.current;
         setPaceFailed(false);
-        api.getProjectPace(projectId).then(
+        api.getProjectPace(projectId, { series: true }).then(
             d => { if (paceRequest.current === n) setPace(d); },
             () => { if (paceRequest.current === n) { setPace(null); setPaceFailed(true); } },
         );

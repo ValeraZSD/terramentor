@@ -635,14 +635,18 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
         mkNode(overTime, 'closed this morning', null, { status: 'completed', completedAt: amsAt(TODAY, 10) });
         mkNode(overTime, 'still open', null);
         mkNode(overTime, 'a note is no work', null, { isNote: true, status: 'completed', completedAt: amsAt(ago(4), 10) });
-        const ot = await get(`/api/projects/${overTime}/pace`);
+        const ot = await get(`/api/projects/${overTime}/pace?series=1`);
+        const otPlain = await get(`/api/projects/${overTime}/pace`);
         const otWant = { from: ago(10), to: TODAY, base: 3, days: [{ day: ago(10), count: 1 }, { day: ago(5), count: 2 }, { day: ago(3), count: 1 }, { day: TODAY, count: 1 }] };
         check('/pace gives the work over time from the start: 3 before it, then 1, 2, 1 and 1 on their days',
             isDeepStrictEqual(ot.workOverTime, otWant), show({ got: ot.workOverTime, want: otWant }));
         check('…ending on the count under the strip (8 of 9)', ot.workSoFar?.done === 8
             && ot.workOverTime && ot.workOverTime.base + ot.workOverTime.days.reduce((a, d) => a + d.count, 0) === 8, show(ot.workSoFar));
         const dkWant = { from: ago(60), to: TODAY, base: 0, days: [{ day: ago(10, monday), count: 1 }, { day: TODAY, count: 1 }] };
-        check('…and a deck\'s: each card on the day it was first met', isDeepStrictEqual(dk.workOverTime, dkWant), show({ got: dk.workOverTime, want: dkWant }));
+        check('…only when the dialog asks for it (?series=1): every other /pace call skips the query',
+            otPlain.verdict && otPlain.workSoFar?.done === 8 && !('workOverTime' in otPlain), show(Object.keys(otPlain)));
+        const dkS = await get(`/api/projects/${wDeck}/pace?series=1`);
+        check('…and a deck\'s: each card on the day it was first met', isDeepStrictEqual(dkS.workOverTime, dkWant), show({ got: dkS.workOverTime, want: dkWant }));
         // Two cards met a second apart are a script, not a person (CARD_MET,
         // the "this week" line's rule): no day for them, they start the line.
         const burstDeck = mkProject('Deck met in a burst', { kind: 'deck', deadline: ahead(40), start: ago(30) });
@@ -655,13 +659,17 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
         review(byHand, Date.parse(amsAt(ago(5), 10)));
         review(burst1, Date.parse(amsAt(ago(3), 10)));
         review(burst2, Date.parse(amsAt(ago(3), 10)) + 500);
-        const bd = await get(`/api/projects/${burstDeck}/pace`);
+        const bd = await get(`/api/projects/${burstDeck}/pace?series=1`);
         const bdWant = { from: ago(30), to: TODAY, base: 2, days: [{ day: ago(5), count: 1 }] };
         check('…cards met in a burst start the line instead of spiking a day', isDeepStrictEqual(bd.workOverTime, bdWant), show({ got: bd.workOverTime, want: bdWant, work: bd.workSoFar }));
         const notYet = mkProject('Starts later', { deadline: ahead(60), start: ahead(5) });
         mkNode(notYet, 'open', null);
-        const ny = await get(`/api/projects/${notYet}/pace`);
+        const ny = await get(`/api/projects/${notYet}/pace?series=1`);
         check('…none for a course that starts later (no history to draw)', ny.verdict && ny.workOverTime === null, show(ny.workOverTime));
+        const startsToday = mkProject('Starts today', { deadline: ahead(60), start: TODAY });
+        mkNode(startsToday, 'open', null);
+        const st = await get(`/api/projects/${startsToday}/pace?series=1`);
+        check('…nor for one that starts today (one day is not a line)', st.verdict && st.workOverTime === null, show(st.workOverTime));
 
         // The week's target is fixed from Monday: closing topics this week
         // leaves it where it was. Six open on Monday, two weeks to the date
@@ -679,7 +687,7 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
             after.weekSoFar?.target === 3 && after.weekSoFar?.count === 2 && after.verdict?.open === 4, show({ week: after.weekSoFar, open: after.verdict?.open }));
         const passedCourse = mkProject('Passed date', { deadline: ago(3), start: ago(60) });
         mkNode(passedCourse, 'open', null);
-        const gone = await get(`/api/projects/${passedCourse}/pace`);
+        const gone = await get(`/api/projects/${passedCourse}/pace?series=1`);
         check('a passed date counts no week (the strip is not drawn)', gone.verdict?.band === 'passed' && gone.weekSoFar === null && gone.workSoFar === null
             && gone.workOverTime === null, show({ band: gone.verdict?.band, week: gone.weekSoFar, work: gone.workSoFar, overTime: gone.workOverTime }));
         const finished = mkProject('Finished course', { deadline: ahead(20), start: ago(60) });
@@ -898,6 +906,32 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
         ], W, GAP);
         check('…and where all three lanes are taken at its place, the start label is the one left out',
             !crowded.start && !!crowded.today && !!crowded.date && !!crowded.range, show(crowded));
+
+        // A start still ahead takes its lane before the range (it is the only
+        // mark that shows the start); labelsClear tells the strip when that
+        // left the range on top of another label, so it falls back.
+        if (typeof panel.labelsClear !== 'function') {
+            check('the strip can tell overlapping labels (labelsClear)', false, 'no labelsClear export');
+        } else {
+            const phone = panel.placeLabels([
+                { id: 'today', x: 0, w: 72, start: true, lanes: ['below', 'above', 'under'] },
+                { id: 'date', x: 570, w: 120, start: false, lanes: ['below', 'above', 'under'] },
+                { id: 'start', x: 40, w: 160, start: true, optional: true, lanes: ['above', 'below', 'under'] },
+                { id: 'range', x: 296, w: 417, start: false, lanes: ['above', 'below', 'under'] },
+            ], 620, GAP);
+            check('a start ahead begins at its mark above the track; the range moves to a free lane',
+                phone.start?.lane === 'above' && phone.start.left === 40 && phone.range?.lane === 'under'
+                && panel.labelsClear(phone, GAP), show(phone));
+            const forced = panel.placeLabels([
+                { id: 'a', x: 0, w: 300, start: true, lanes: ['above'] },
+                { id: 'b', x: 100, w: 100, start: true, lanes: ['above'] },
+            ], 620, GAP);
+            check('labelsClear: two labels drawn over each other in one lane are not clear; labels far apart are',
+                panel.labelsClear(forced, GAP) === false && panel.labelsClear(apart, GAP) === true
+                && panel.labelsClear({ a: { left: 0, lane: 'above', width: 92 }, b: { left: 100, lane: 'above', width: 50 } }, GAP) === true
+                && panel.labelsClear({ a: { left: 0, lane: 'above', width: 93 }, b: { left: 100, lane: 'above', width: 50 } }, GAP) === false,
+                show(forced));
+        }
     }
 
     // The strip from the course's start: one time scale for the start, today,
@@ -944,6 +978,9 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
     check('…the even pace 0 at the start and 1 of 7 today (10 of the 70 days)',
         hp?.points?.[0]?.even === 0 && hp.points.at(-1)?.even === 1, show(hp?.points && [hp.points[0]?.even, hp.points.at(-1)?.even]));
     check('…no chart without a series', ph(null, { done: 6, total: 7 }, ahead(60)) === null, show(ph(null, { done: 6, total: 7 }, ahead(60))));
+    check('…nor without a date after the start (no even pace to draw against)',
+        ph(series, { done: 6, total: 7 }, ago(10)) === null && ph(series, { done: 6, total: 7 }, ago(12)) === null && ph(series, { done: 6, total: 7 }, null) === null,
+        show([ph(series, { done: 6, total: 7 }, ago(10)), ph(series, { done: 6, total: 7 }, null)]));
     // The axis top: the next round number up, close enough that the lines
     // fill most of the chart (54 under 60, not under 100).
     const tops = [[54, 60], [36, 40], [96, 100], [101, 120], [1501, 2000], [7, 8], [0, 1], [0.4, 1]];
