@@ -792,10 +792,16 @@ for (const [how, broken] of [
     }
     const box = m.host.querySelector('textarea');
     if (box) act(() => typeInto(box, RIGHT));
+    let afterRefused = null;
     for (let n = 0; n < 3; n++) {
         await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
         await settle();
+        if (n === 1) afterRefused = { note: m.host.querySelector('[data-unchecked-note]')?.textContent || '', text: m.host.textContent };
     }
+    // The first send may be stored, so the refused retry cannot say "not saved".
+    check('a refused retry after an unconfirmed save still says the save could not be confirmed, never "not saved"',
+        /Couldn't confirm that your answers were saved/.test(afterRefused?.note || '') && !/were not saved/.test(afterRefused?.text || ''),
+        `note: ${JSON.stringify(afterRefused?.note)}`);
     check('lost save, then a refused one, then sent: one grading, one id, one score throughout',
         sent.length === 3 && checks === 1 && new Set(sent.map(s => `${s.attemptId} ${s.score}`)).size === 1,
         `checks=${checks}; ${sent.map(s => `${s.attemptId} ${s.score}/${s.total}`).join(', ')}`);

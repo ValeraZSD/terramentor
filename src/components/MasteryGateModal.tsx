@@ -555,7 +555,9 @@ export default function MasteryGateModal({
             const mayBeStored = saving && (noAnswer || (err as { timedOut?: unknown } | null)?.timedOut === true || err instanceof SyntaxError);
             if (mayBeStored && gradedRef.current) gradedRef.current.mayBeStored = true;
             else if (!gradedRef.current?.mayBeStored) gradedRef.current = null;
-            if (mayBeStored) { setUnreached('unsaved'); return; }
+            // A retry the server refused after an uncertain save: the first
+            // send may still be stored, so "not saved" could be false.
+            if (mayBeStored || (saving && gradedRef.current?.mayBeStored)) { setUnreached('unsaved'); return; }
             if (noAnswer) { setUnreached('lost'); return; }
             if (!saving && isSlowCheck(err)) { setUnreached('slow'); return; }
             const reason = err instanceof Error ? err.message : String(err);
