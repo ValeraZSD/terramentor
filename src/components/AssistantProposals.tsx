@@ -961,7 +961,14 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
     const steps = applied || !current ? outcome!.steps : current.steps;
     const course = courseName ?? current?.course ?? '';
 
-    const reload = () => { void loadProjects({ silent: true }); void refreshNodes(); };
+    // The course's hub too, when it is the one open: a skip, a move or a delete
+    // changes its "Next up" and its progress.
+    const reload = () => {
+        void loadProjects({ silent: true });
+        void refreshNodes();
+        const s = useStore.getState();
+        if (s.currentProjectId === proposal.projectId && s.dashboardData) void s.loadDashboard(proposal.projectId);
+    };
     const apply = async () => {
         if (!current) return;
         setBusy(true);
@@ -1000,9 +1007,10 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
 
     return (
         <div data-outline-preview className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
-                <ListTree className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 truncate">{applied
+            <div className="flex items-start gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
+                <ListTree className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                {/* The course's name in full: on a phone it is most of the line. */}
+                <span dir="auto" className="min-w-0 break-words">{applied
                     ? t("Changed the outline of “{{course}}”", { course })
                     : t("Suggested changes to the outline of “{{course}}”", { course })}</span>
             </div>
