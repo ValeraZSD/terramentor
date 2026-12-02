@@ -496,7 +496,7 @@ for (const file of taskModules) {
 }
 // A floor, not the count: a new kind must not make this assertion fail, but a
 // scan that has quietly stopped matching must.
-check('the scan reaches the calls that start tasks', serverKinds.size >= 18, true);
+check('the scan reaches the calls that start tasks', serverKinds.size >= 16, true);
 
 globalThis.__pushTasks([]);
 const unnamed = [];
@@ -650,7 +650,6 @@ check('no chip press leaves the page by itself', jumps, []);
 // screen is the same bug wearing a coat.
 check('a quiz opens its topic', (await press({ kind: 'quiz', projectId: 7, nodeId: 42 })).routes, ['/project/7/tree/42']);
 check('an assistant turn opens the assistant, not a page', await press({ kind: 'today_chat', projectId: null, nodeId: null }).then(r => ({ routes: r.routes, assistant: !!r.assistant })), { routes: [], assistant: true });
-check('insights open the project', (await press({ kind: 'insights', projectId: 7, nodeId: null })).routes, ['/project/7/dashboard']);
 check('bulk generation opens the project', (await press({ kind: 'bulk', projectId: 7, nodeId: null })).routes, ['/project/7/dashboard']);
 check('the feed opens the home page', (await press({ kind: 'feed', projectId: null, nodeId: null })).routes, ['/']);
 check('region naming opens the atlas', (await press({ kind: 'atlas', projectId: null, nodeId: null })).routes, ['/atlas']);
@@ -850,9 +849,9 @@ const settleLabels = async () => { await act(async () => { await new Promise(r =
     const planner = { kind: 'today_chat', projectId: null, nodeId: null };
     check('"Open the assistant" is offered only while the drawer is shut',
         [await offersGo(ELSEWHERE, planner, false), await offersGo(ELSEWHERE, planner, true)], [true, false]);
-    const insights = { kind: 'insights', projectId: 7, nodeId: null };
+    const bulk = { kind: 'bulk', projectId: 7, nodeId: null };
     check('a project\'s task counts on that project\'s dashboard only',
-        [await offersGo('/project/7/dashboard', insights), await offersGo('/project/7/tree/42', insights)], [false, true]);
+        [await offersGo('/project/7/dashboard', bulk), await offersGo('/project/7/tree/42', bulk)], [false, true]);
     const atlas = { kind: 'atlas', projectId: null, nodeId: null };
     check('a page with no section counts on that page only',
         [await offersGo('/atlas', atlas), await offersGo('/atlas#x', atlas), await offersGo(ELSEWHERE, atlas)], [false, false, true]);

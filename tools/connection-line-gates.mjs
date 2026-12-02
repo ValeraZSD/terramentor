@@ -36,6 +36,8 @@ const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i +
 const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const ROOT = resolve(argOf('--root') || repo);
 const src = (p) => join(ROOT, 'src', p).replace(/\\/g, '/');
+/** A source file as a complete JS string literal, quotes included (a checkout path may hold a quote). */
+const spec = (p) => JSON.stringify(src(p));
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -143,13 +145,13 @@ mkdirSync(cacheDir, { recursive: true });
 const outDir = mkdtempSync(join(cacheDir, 'connection-line-gates-'));
 const out = join(outDir, 'bundle.cjs');
 const exportsOf = [
-    `export { api } from '${src('api.ts')}';`,
-    `export { gradeAnswer } from '${src('utils/grading.ts')}';`,
-    `export { default as InlineQuestion } from '${src('components/feed/InlineQuestion.tsx')}';`,
-    `export { default as MasteryGateModal } from '${src('components/MasteryGateModal.tsx')}';`,
-    `export { default as DrillPlayer } from '${src('components/drills/DrillPlayer.tsx')}';`,
-    has('components/ConnectionLine.tsx') ? `export { ConnectionLine } from '${src('components/ConnectionLine.tsx')}';` : '',
-    has('utils/serverReach.ts') ? `export * as reach from '${src('utils/serverReach.ts')}';` : '',
+    `export { api } from ${spec('api.ts')};`,
+    `export { gradeAnswer } from ${spec('utils/grading.ts')};`,
+    `export { default as InlineQuestion } from ${spec('components/feed/InlineQuestion.tsx')};`,
+    `export { default as MasteryGateModal } from ${spec('components/MasteryGateModal.tsx')};`,
+    `export { default as DrillPlayer } from ${spec('components/drills/DrillPlayer.tsx')};`,
+    has('components/ConnectionLine.tsx') ? `export { ConnectionLine } from ${spec('components/ConnectionLine.tsx')};` : '',
+    has('utils/serverReach.ts') ? `export * as reach from ${spec('utils/serverReach.ts')};` : '',
 ].join('\n');
 await esbuild.build({
     stdin: { contents: exportsOf, resolveDir: ROOT, loader: 'tsx' },
@@ -285,6 +287,14 @@ for (const [label, mode] of NO_ANSWER) {
     check('the connection dropped mid-answer: no verdict, told as no answer from the computer',
         !cut.verdict && M.reach?.isUnreached?.(cut.error) === true,
         cut.verdict ? `returned ${JSON.stringify({ correct: cut.verdict.correct, gradedBy: cut.verdict.gradedBy })}` : String(cut.error));
+    // A 200 whose JSON ends early and whose connection then closes cleanly:
+    // the verdict never came whole, so no letter compare stands in for it.
+    fresh();
+    reset('up', { '/api/ai/check-answer': () => new Response('{"correct": tr', { status: 200, headers: { 'Content-Type': 'application/json' } }) });
+    const short = await act(() => M.gradeAnswer(OPEN_Q, RIGHT).then(v => ({ verdict: v }), e => ({ error: e })));
+    check('the checker\'s answer came back cut short: no verdict, told as no answer from the computer',
+        !short.verdict && M.reach?.isUnreached?.(short.error) === true,
+        short.verdict ? `returned ${JSON.stringify({ correct: short.verdict.correct, gradedBy: short.verdict.gradedBy })}` : String(short.error));
 }
 if (M.reach) {
     // A probe sent before a reset publishes nothing after it.
@@ -455,7 +465,8 @@ if (!M.ConnectionLine || !M.reach) {
         check('every screen: Layout draws the line once, with no condition around it',
             uses.length === 1 && conds[0] === null, `${uses.length} uses; ${conds.map(c => c ?? 'unconditional').join(' | ')}`);
         const atTopAttr = uses[0]?.openingElement.attributes.find(a => a.type === 'JSXAttribute' && a.name.name === 'atTop');
-        check('...and in exam focus it is drawn at the top', !!atTopAttr && /\bexamFocus\b/.test(atTopAttr.value ? textOf(atTopAttr.value) : ''),
+        // The value itself, not a mention: `atTop={!examFocus}` names it too.
+        check('...and in exam focus it is drawn at the top, otherwise under the header', !!atTopAttr && /^\{\s*(!!\s*)?examFocus\s*\}$/.test(atTopAttr.value ? textOf(atTopAttr.value) : ''),
             atTopAttr ? textOf(atTopAttr) : 'no atTop on <ConnectionLine>');
         // ...and while it shows there, the exam under it drops its own inset
         // (ExamFrame's bar pads by --safe-top), or a notch-high band is left
@@ -471,10 +482,19 @@ if (!M.ConnectionLine || !M.reach) {
         collect(program);
         const expand = (s) => s.replace(/\b[A-Za-z_]\w*\b/g, (w) => (decls[w] && !/^use\w*\(/.test(decls[w]) ? `(${decls[w]})` : w));
         const downName = Object.keys(decls).find(k => /^useServerDown\(\)$/.test(decls[k]));
-        const cond = expand(styleText);
-        check('...and the exam under it then drops its own top inset', /--safe-top['"]?\s*:\s*['"]0(px)?['"]/.test(styleText)
-            && /\bexamFocus\b/.test(cond) && !!downName && new RegExp(`\\b${downName}\\b`).test(cond),
-            `<main style>: ${styleText || 'none'}`);
+        // The condition is run for all four states, so a flipped flag
+        // (`examFocus && !down`) fails though it names both.
+        const styleExpr = styleAttr?.value?.expression;
+        const test = styleExpr?.type === 'ConditionalExpression' ? expand(textOf(styleExpr.test)) : null;
+        const zeroWhen = (focus, gone) => {
+            try { return !!new Function('examFocus', downName, `return (${test});`)(focus, gone); } catch { return null; }
+        };
+        const table = test && downName ? [[true, true], [true, false], [false, true], [false, false]].map(([f, g]) => zeroWhen(f, g)) : [];
+        const ZERO = /--safe-top['"]?\s*:\s*['"]0(px)?['"]/;
+        check('...and the exam under it drops its own top inset only while the line shows there',
+            !!test && ZERO.test(textOf(styleExpr.consequent)) && !/--safe-top/.test(textOf(styleExpr.alternate))
+                && JSON.stringify(table) === '[true,false,false,false]',
+            `<main style>: ${styleText || 'none'}; zero inset for [focus+gone, focus, gone, neither]: ${JSON.stringify(table)}`);
     }
 }
 
@@ -572,8 +592,9 @@ if (M.reach) {
     reset('up');
     await act(() => M.api.getProjects().catch(() => { }));
     await settle();
+    const control = anyButton(card.host, 'Check answer', 'Try again');
     check('...and it comes back by itself when the computer does, the answer kept',
-        !anyButton(card.host, 'Check answer', 'Try again')?.disabled && card.host.querySelector('textarea')?.value === RIGHT && !UNCHECKED.test(card.host.textContent),
+        !!control && !control.disabled && card.host.querySelector('textarea')?.value === RIGHT && !UNCHECKED.test(card.host.textContent),
         card.host.textContent.slice(0, 200));
     card.done();
 }
@@ -644,7 +665,9 @@ if (M.reach) {
     check('computer known gone: Submit is greyed out, the reason beside it', !!submit?.disabled && UNCHECKED.test(m.host.textContent),
         `disabled=${submit?.disabled}; ${m.host.textContent.slice(0, 300)}`);
     await act(async () => { submit?.click(); });
-    check('...and nothing is sent', submitted.length === 0);
+    // The outage drops the route that counts saves, so read every request
+    // sent since it began (reset('chrome') started a fresh log).
+    check('...and nothing is sent', submitted.length === 0 && !net.log.includes('/api/projects/1/mastery/mastery-check'), net.log.join(' '));
     m.done();
 }
 {
@@ -681,6 +704,19 @@ if (M.reach) {
     // It may have been stored before the answer was lost: the note claims neither way.
     check('a lost SAVE of checked answers says the save could not be confirmed, not that they were not saved or not checked',
         /Couldn'?t confirm that your answers were saved/.test(text) && !/weren'?t saved|were not saved/.test(text) && !UNCHECKED.test(text), text.slice(0, 300));
+    // The computer then goes and comes back: that says nothing about the save,
+    // so the note stays, and Submit is pressable again.
+    const routes = { ...net.routes };
+    reset('chrome');
+    await act(async () => { await M.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+    await settle();
+    reset('up', routes);
+    await act(async () => { await M.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+    await settle();
+    const backText = m.host.textContent;
+    const again = buttons(m.host, 'Submit mastery check')[0];
+    check('...the computer goes and comes back: the note still says the save could not be confirmed, Submit pressable',
+        /Couldn'?t confirm that your answers were saved/.test(backText) && !!again && !again.disabled, `disabled=${again?.disabled}; ${backText.slice(0, 300)}`);
     saveLost = false;
     reset('up', { ...net.routes });
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
@@ -882,6 +918,25 @@ console.log('--- the drill ---');
     check('...it says it took too long and offers to try again', /took too long/.test(text) && buttons(d.host, 'Try again').length === 1, text.slice(0, 200));
     d.done();
 }
+{
+    // The checker's 200 came back cut short (JSON ends early, the connection
+    // closed cleanly): no verdict, the answer kept for Try again.
+    fresh();
+    reset('up', { '/api/ai/check-answer': () => new Response('{"correct": tr', { status: 200, headers: { 'Content-Type': 'application/json' } }) });
+    const spec = { modes: ['type'], items: [{ prompt: 'Wavelength gets longer', answer: 'Receding' }, { prompt: 'Siren pitch rises', answer: 'Approaching' }] };
+    const d = mount(h(M.DrillPlayer, { spec }));
+    await settle();
+    await act(async () => { [...d.host.querySelectorAll('button')].find(b => b.textContent.includes('Start drill'))?.click(); });
+    await settle();
+    const input = d.host.querySelector('input');
+    if (input) act(() => typeInto(input, 'it moves away'));
+    await act(async () => { buttons(d.host, 'Check')[0]?.click(); });
+    await settle();
+    const text = d.host.textContent;
+    check('a drill check whose answer came back cut short is not marked wrong, the answer kept for Try again',
+        !!input && !/Not quite/.test(text) && d.host.querySelector('input')?.value === 'it moves away' && buttons(d.host, 'Try again').length === 1, text.slice(0, 200));
+    d.done();
+}
 
 // ---------------------------------------------------------------------------
 // Every door to the checker, found by what it calls, not by a list the code
@@ -906,6 +961,15 @@ console.log('--- every surface that asks the checker ---');
         const text = readFileSync(f, 'utf8');
         check(`${relative(join(ROOT, 'src'), f).replace(/\\/g, '/')} tells a lost computer apart`, /\b(isUnreached|gotNoAnswer)\(/.test(text));
     }
+    // Each door's calls are counted too: a second call added inside a file
+    // already on the list is reached by none of the cases above, so it shows
+    // up here to be given its own case.
+    const callCounts = Object.fromEntries(callers.map(f => [
+        relative(join(ROOT, 'src'), f).replace(/\\/g, '/'),
+        (readFileSync(f, 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '').match(/\bapi\.checkAnswer\(|(?<!function\s+)\bgradeAnswer\(/g) ?? []).length,
+    ]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    const expectedCalls = { 'components/MasteryGateModal.tsx': 1, 'components/drills/DrillPlayer.tsx': 1, 'components/feed/InlineQuestion.tsx': 1, 'utils/grading.ts': 1 };
+    check('each door calls the checker as many times as the cases above reach', JSON.stringify(callCounts) === JSON.stringify(expectedCalls), JSON.stringify(callCounts));
 }
 
 // ---------------------------------------------------------------------------
@@ -921,10 +985,11 @@ console.log('--- loads and the Projects page with the computer gone ---');
             contents: `
                 import { useStore } from './src/store';
                 import ProjectsGrid from './src/components/ProjectsGrid';
+                import { serverDown } from './src/utils/serverReach';
                 import { MemoryRouter } from 'react-router-dom';
                 import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
                 const mount = (el) => { const root = createRoot(el); act(() => root.render(createElement(MemoryRouter, null, createElement(ProjectsGrid)))); return root; };
-                window.__gate = { useStore, mount, act };`,
+                window.__gate = { useStore, mount, act, serverDown };`,
             resolveDir: ROOT, loader: 'tsx',
         },
         bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -1013,6 +1078,72 @@ console.log('--- loads and the Projects page with the computer gone ---');
         if (when !== 'open while it was gone') { p.mount(p.el); await p.flush(); }
         check(`the computer comes back, Projects page ${when}: the course list is loaded again, no "No projects yet"`,
             !/No projects yet/.test(p.el.textContent) && /Dutch word order/.test(p.el.textContent), p.el.textContent.slice(0, 200));
+        p.close();
+    }
+    const COURSE = { id: 1, uuid: 'p1', name: 'Dutch word order', kind: 'curriculum', status: 'active', topic_count: 3, completed_topic_count: 0 };
+    // ...and while that reload is on its way, or if the server refuses it,
+    // the list is still unknown: no "No projects yet" with the line gone.
+    for (const how of ['is still on its way', 'is refused']) {
+        let back = false;
+        const p = storePage((path) => {
+            if (!back) gone();
+            if (path === '/api/projects') return how === 'is refused' ? json({ error: 'database is locked' }, 500) : new Promise(() => { });
+            return json({});
+        });
+        p.useStore.setState({ projects: [], _navigate: () => { } });
+        p.mount(p.el);
+        await p.act(async () => { await p.useStore.getState().loadProjects(); });
+        await p.flush();
+        const wentDown = p.serverDown();
+        back = true;
+        await p.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
+        await p.flush(); await p.flush();
+        check(`the computer comes back and the course-list reload ${how}: no "No projects yet" for a list never loaded`,
+            wentDown && !p.serverDown() && !/No projects yet/.test(p.el.textContent), `went down: ${wentDown}; down now: ${p.serverDown()}; ${p.el.textContent.slice(0, 200)}`);
+        p.close();
+    }
+    {
+        // The first answer after the outage is a course-list load's own: the
+        // reload that answer sets off must not drop that list, even when the
+        // reload itself is refused.
+        let back = false;
+        let lists = 0;
+        const p = storePage((path) => {
+            if (!back) gone();
+            if (path === '/api/projects') return ++lists === 1 ? json([COURSE]) : json({ error: 'database is locked' }, 500);
+            return json({});
+        });
+        p.useStore.setState({ projects: [], _navigate: () => { } });
+        p.mount(p.el);
+        await p.act(async () => { await p.useStore.getState().loadProjects({ silent: true }); });
+        await p.flush();
+        const wentDown = p.serverDown();
+        back = true;
+        await p.act(async () => { await p.useStore.getState().loadProjects({ silent: true }); });
+        await p.flush(); await p.flush();
+        check('the first answer after the outage is the course list itself: that list is shown, not dropped for a reload',
+            wentDown && p.useStore.getState().projects.length === 1 && /Dutch word order/.test(p.el.textContent),
+            `went down: ${wentDown}; list requests after: ${lists}; ${p.el.textContent.slice(0, 200)}`);
+        p.close();
+    }
+    {
+        // A course-list load that failed while its probe was out is not news
+        // once a newer load has brought the list: no toast over it.
+        let releaseProbe = () => { };
+        let lists = 0;
+        const p = storePage((path) => {
+            if (path === '/api/build') return new Promise((r) => { releaseProbe = () => r(json({ build: 'x' })); });
+            if (path === '/api/projects') { if (++lists === 1) gone(); return json([COURSE]); }
+            return json({});
+        });
+        let first;
+        await p.act(async () => { first = p.useStore.getState().loadProjects(); await new Promise(r => p.w.setTimeout(r, 20)); });
+        await p.act(async () => { await p.useStore.getState().loadProjects(); });
+        await p.act(async () => { releaseProbe(); await first; });
+        await p.flush();
+        check('a course-list load that failed while a newer one brought the list adds no toast once its probe answers',
+            lists === 2 && p.useStore.getState().projects.length === 1 && p.toasts().length === 0,
+            `list calls ${lists}; toasts: ${p.toasts().join(' | ') || 'none'}`);
         p.close();
     }
     {

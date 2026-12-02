@@ -11,6 +11,8 @@ import {
     SCRIPTS, getNodeLanguage, closerPatterns, nativeScripts, driftedToEnglish,
 } from './language.js';
 import { linearCombinationFaults } from './arithmetic.js';
+import { sameUpToFiller } from './answerTokens.js';
+import { isVisualBrief } from './visualAuthor.js';
 import { findDrills, parseDrillBody, drillDefects, answerPool, rewriteDrill, replaceDrill } from './drillCheck.js';
 
 /**
@@ -854,35 +856,42 @@ function parseObject(resp, key) {
  *    multiple-choice question whose answer is written in its own script.
  *
  * So: tokenize instead of squashing (Unicode letters, and numbers WITH their
- * sign and decimals intact), and allow containment only on whole-token
- * boundaries so packaging is forgiven while a different number never is.
+ * sign and decimals intact).
+ *
+ * Containment on whole tokens then forgave too much: any extra word was packaging, so "not
+ * oxygen" agreed with "oxygen", and the operators were not tokens at all, so
+ * "2x+3" agreed with "2x-3" and "x<3" with "x>3". Now the two must say the
+ * same thing up to articles and copulas (answerTokens.js `sameUpToFiller`),
+ * and failing that, the packaging the verifier writes around a copied option
+ * ("The answer is", "Option 3:", the option's number) is cut off one side
+ * and the two compared again, then the other side. Never both at once: a
+ * leading number cut off both would make "1. Weltkrieg" agree with
+ * "2. Weltkrieg". A one-letter symbol in brackets closing the answer ("The
+ * ohm (Ω)", "nitrogen (N₂)") restates it and is cut the same way, one side
+ * at a time; a Roman numeral is not ("copper (I)" names an oxidation state).
  */
-function tokenizeAnswer(s) {
-    return String(s ?? '')
-        .toLowerCase()
-        .replace(/\$/g, '')
-        // Unicode minus / en-dash / figure-dash all mean "negative" here.
-        .replace(/[−‒–]/g, '-')
-        // Decimal comma is the norm in most of Europe, and the verifier writes its answer free-hand while the key
-        // is an authored option — so "1,5" and "1.5" must not read as different
-        // numbers. Only between digits, so a list ("2, 3, 5") is untouched.
-        .replace(/(\p{N}),(?=\p{N})/gu, '$1.')
-        // A minus only belongs to the number when it PREFIXES one: "x - 3" is a
-        // subtraction, "-3" is a negative quantity.
-        .match(/\p{L}+|(?<![\p{L}\p{N}])-?\p{N}+(?:[.,]\p{N}+)*/gu) || [];
+const PACKAGING = /^\s*(?:(?:the\s+)?(?:correct\s+|right\s+)?answer\s*(?:is\b|:)|option\s*\d{1,2}\s*[:.)]|\(?\d{1,2}[.)]\s+(?=\S))\s*/i;
+const SYMBOL_GLOSS = /(?<=[\p{L}\p{M}])\s+\(\s*([^()\s]{1,4})\s*\)\s*$/u;
+
+/** `s` without a closing symbol gloss, or null when it has none. */
+function withoutGloss(s) {
+    const m = SYMBOL_GLOSS.exec(s);
+    if (!m) return null;
+    const letters = m[1].match(/\p{L}/gu) || [];
+    return letters.length === 1 && !/^[ivxlcdm]$/i.test(letters[0]) ? s.slice(0, m.index) : null;
+}
+
+/** Each reading of `s` with its packaging, its symbol gloss or both cut off. */
+function unwrapped(s) {
+    const t = String(s ?? '');
+    const u = t.replace(PACKAGING, '');
+    const unpacked = u === t ? null : u;
+    return [unpacked, withoutGloss(t), unpacked === null ? null : withoutGloss(unpacked)].filter(x => x !== null);
 }
 
 export function sameAnswer(a, b) {
-    const x = tokenizeAnswer(a);
-    const y = tokenizeAnswer(b);
-    if (!x.length || !y.length) return false;
-    const [short, long] = x.length <= y.length ? [x, y] : [y, x];
-    // Contiguous token-subsequence containment: "525 hz" is found inside
-    // "the answer is 525 hz", but "5 hz" is not inside "525 hz".
-    for (let i = 0; i + short.length <= long.length; i++) {
-        if (short.every((tok, j) => tok === long[i + j])) return true;
-    }
-    return false;
+    if (sameUpToFiller(a, b)) return true;
+    return unwrapped(a).some(x => sameUpToFiller(x, b)) || unwrapped(b).some(x => sameUpToFiller(a, x));
 }
 
 /**
@@ -1031,6 +1040,12 @@ export const MAX_ELIMINABLE_OPTIONS = 1;
  * come back as `disputes`, the visual is left alone, and the caller rewrites the
  * prose instead. An unrecognised verdict counts as ok, so a smaller model that
  * ignores the third option degrades to removing the visual.
+ *
+ * A SCENE BRIEF (an ```animation in plain words, `isVisualBrief`) is the form
+ * the lesson prompt asks for, and the specialist pass draws it when the card
+ * is shown. Nothing here can judge it: it has no markup for the still-scene
+ * test to find, and the judge compares a finished drawing with its prose. So
+ * a brief is passed over and stays in the lesson as written.
  */
 export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
     let text = String(markdown || '');
@@ -1040,6 +1055,7 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
     // not checked, and reported so the row does not claim otherwise.
     const unchecked = [];
     for (const v of extractCheckableVisuals(text)) {
+        if (isVisualBrief(v.kind, v.spec)) continue;
         let reason = null;
         if (isStaticAnimation(v.kind, v.spec)) {
             reason = 'nothing in the scene actually moves';
@@ -1095,6 +1111,8 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
  * it answers Q. A free answer can only be compared with
  * a SHORT key (a letter, a number, a word or two: `isShortKey`), so on a
  * long key — a definition, a card's explanation — only the pool pass decides.
+ * One card checked `alone` is the exception: a pool of one is its key, so it
+ * gets one free pass, any key length, and the second look on a disagreement.
  *
  * Two answers are read as no verdict rather than a dispute, both seen on one
  * mixed-direction drill (shape → kana beside kana → romaji): the item's own
@@ -1141,7 +1159,7 @@ export function isShortKey(key) {
     return s.length > 0 && s.length <= 32 && s.split(/\s+/).length <= 4;
 }
 
-export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit = false } = {}) {
+export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit = false, alone = false } = {}) {
     const items = set.items;
     const askFit = fit && Boolean(set.promptLabel);
     const gone = new Map(drillDefects(items).map(d => [d.i, d.reason]));
@@ -1154,8 +1172,15 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
     // The value each prompt is paired with elsewhere in the set, both ways:
     // answering a key's partner is a direction mix-up, not a different answer.
     const partners = (v) => items.flatMap(o => (sameOption(o.prompt, v) ? [o.answer] : sameOption(o.answer, v) ? [o.prompt] : []));
-    for (let pass = 0; pass < ITEM_CHECK_PASSES; pass++) {
-        const free = pass > 0;
+    // `alone`: one card checked on its own (a reported card written again). A
+    // pool of its one answer hands the checker the key, so it gets ONE cold
+    // pass, and a cold answer to a long key is not skipped but goes to the
+    // second look, as the assistant's card check does (assistantChecks.js).
+    // A word list's batch of one is not `alone`: it keeps both passes.
+    const single = alone && items.length === 1;
+    const passes = single ? 1 : ITEM_CHECK_PASSES;
+    for (let pass = 0; pass < passes; pass++) {
+        const free = single || pass > 0;
         let verdicts = null;
         try {
             const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items), { fit: askFit });
@@ -1186,11 +1211,11 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
             if (echo) { echoed.add(i); return; }
             // A free answer says nothing about a long key, nor about whether
             // the drill's own values are ambiguous: only the pool pass shows them.
-            if (free && (!isShortKey(it.answer) || /^ambiguous$/i.test(theirs))) return;
+            if (free && !single && (!isShortKey(it.answer) || /^ambiguous$/i.test(theirs))) return;
             judged.add(i);
             passJudged.add(i);
             if (gone.has(i) || agrees || contested.has(i)) return;
-            if (/^ambiguous$/i.test(theirs)) gone.set(i, 'more than one value in the set answers it');
+            if (/^ambiguous$/i.test(theirs)) gone.set(i, single ? 'the prompt has no single right answer' : 'more than one value in the set answers it');
             else contested.set(i, { theirs, free });
         });
     }
@@ -1228,7 +1253,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
     // A prompt that does not ask the set's question counts only when EVERY
     // pass says so: one MISFIT beside a real answer is a checker's slip, and
     // the other pass has judged the key.
-    const misfit = new Set([...misfitVotes].filter(([i, v]) => v === ITEM_CHECK_PASSES && !gone.has(i)).map(([i]) => i));
+    const misfit = new Set([...misfitVotes].filter(([i, v]) => v === passes && !gone.has(i)).map(([i]) => i));
     const unjudged = items.filter((_, i) => !judged.has(i) && !gone.has(i) && !echoed.has(i) && !misfit.has(i)).length;
     const unchecked = failures.length ? failures[0]
         : arbiterFailed ? arbiterFailed
@@ -1237,7 +1262,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
     // closed per item (a word list) keeps only items in `judgedEveryPass` and
     // not gone: one pass's verdict alone is not the two-pass check, even when
     // both passes ran and each answered a different part of the set.
-    const judgedEveryPass = new Set(judgedIn.length < ITEM_CHECK_PASSES ? []
+    const judgedEveryPass = new Set(judgedIn.length < passes ? []
         : [...judged].filter(i => judgedIn.every(s => s.has(i))));
     return { gone, misfit, unchecked, judged, judgedEveryPass, failedPasses: failures.length };
 }

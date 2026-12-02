@@ -252,7 +252,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             // stays typed and the clock held until Try again (`unreached`).
             const lost = await gotNoAnswer(err);
             if (checkSeq.current !== mine) return;
-            if (lost) { setUnreached('lost'); return; }
+            // So is a 200 whose JSON ends early: its verdict never came whole.
+            if (lost || err instanceof SyntaxError) { setUnreached('lost'); return; }
             if ((err as { timedOut?: unknown } | null)?.timedOut === true) { setUnreached('slow'); return; }
             grade(given, false);
         } finally {

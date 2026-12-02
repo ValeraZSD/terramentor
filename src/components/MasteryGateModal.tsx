@@ -93,7 +93,9 @@ export default function MasteryGateModal({
     // (`unsaved`); the answers stay, unmarked, and Submit sends them again.
     const down = useServerDown();
     const [unreached, setUnreached] = useState<false | 'lost' | 'slow' | 'unsaved'>(false);
-    useEffect(() => { if (!down) setUnreached(false); }, [down]);
+    // The computer answering again says nothing about a save that got no
+    // answer: that note stays until a send settles it.
+    useEffect(() => { if (!down) setUnreached(u => (u === 'unsaved' ? u : false)); }, [down]);
     // Answers given and not yet recorded live only in this dialog: an update's
     // reload waits for them (`utils/freshness.ts`), or the computer coming
     // back with a new build would wipe them.

@@ -13,6 +13,7 @@ import {
     ATTEMPT_ID_ERROR, AttemptReusedError, MIN_GATE_QUESTIONS, readAttemptId, recordOnce, updateMasteryFromAttempt,
 } from '../mastery.js';
 import { masteryCheckTarget } from '../today.js';
+import { normalizeCodeTests } from '../answerFormats.js';
 import {
     drawFromNode, drawFromQuiz, logAsked, MAX_CHECK_SIZE, PRACTICE_SESSION_SIZE,
 } from '../questionLog.js';
@@ -351,8 +352,58 @@ app.post('/api/ai/explain-question', async (req, res) => {
     }
 });
 
+// What a piece of a lesson means, on the learner's press after selecting it
+// (src/components/feed/SelectionExplain.tsx). Blocking and stored nowhere, for
+// the same reasons as explain-question: one short answer, never a chat turn.
+// The client sends the selection, the sentence around it and the lesson part
+// it sits in, each bounded here as they are there (src/utils/lessonSelection.ts).
+// The course, its languages, the learner's profile and the topic's place come
+// from the library (buildNodeContext), so the answer fits this learner and
+// this lesson rather than the sentence alone.
+export const EXPLAIN_SELECTION_MAX = 300;
+export const EXPLAIN_SENTENCE_MAX = 600;
+export const EXPLAIN_PART_MAX = 4000;
+// The course block (buildNodeContext) carries the learner's notes and the
+// overview uncapped; a one-to-three-sentence answer reads at most this much.
+export const EXPLAIN_CONTEXT_MAX = 6000;
+app.post('/api/ai/explain-selection', async (req, res) => {
+    const squash = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+    const text = squash(req.body?.text);
+    const nodeId = Number(req.body?.nodeId);
+    if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('nodeId is required'));
+    if (!text) return res.status(400).json(keyed('Select some text to explain.'));
+    if (text.length > EXPLAIN_SELECTION_MAX) {
+        return res.status(400).json(keyed('Select at most {{max}} characters to explain.', { max: EXPLAIN_SELECTION_MAX }));
+    }
+    const node = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    if (!node) return res.status(404).json(keyed('That topic does not exist.'));
+    const sentence = squash(req.body?.sentence).slice(0, EXPLAIN_SENTENCE_MAX) || text;
+    // A part longer than the cap keeps the stretch around the sentence, or
+    // around the selection itself when the sentence was cut and does not occur
+    // in the part word for word. Searched in the squashed part, cut only at a
+    // megabyte (far past any lesson part; squashing a 25 MB body would hold the
+    // server for a second), so a selection far down a long part is found.
+    const whole = squash(typeof req.body?.part === 'string' ? req.body.part.slice(0, EXPLAIN_PART_MAX * 256) : '');
+    const found = whole.indexOf(sentence);
+    const at = Math.max(0, found >= 0 ? found : whole.indexOf(text));
+    const from = Math.min(Math.max(0, at - Math.floor(EXPLAIN_PART_MAX / 2)), Math.max(0, whole.length - EXPLAIN_PART_MAX));
+    const part = whole.slice(from, from + EXPLAIN_PART_MAX);
+    try {
+        const context = buildNodeContext(nodeId, { completedTopics: true }).slice(0, EXPLAIN_CONTEXT_MAX);
+        const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part });
+        const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation' });
+        if (!explanation || !explanation.trim()) {
+            return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));
+        }
+        res.json({ explanation: explanation.trim() });
+    } catch (error) {
+        console.error('Explain selection error:', error);
+        res.status(500).json(errorBody(error));
+    }
+});
+
 app.post('/api/ai/check-answer', async (req, res) => {
-    const { question, correctAnswer, userAnswer, format, language, testsForm, nodeId } = req.body;
+    const { question, correctAnswer, userAnswer, format, language, testsForm, nodeId, tests } = req.body;
     if (!question || !correctAnswer || !userAnswer) {
         return res.status(400).json(apiError('Missing required fields'));
     }
@@ -361,10 +412,14 @@ app.post('/api/ai/check-answer', async (req, res) => {
         // behaviour, prose on meaning. Anything else is graded as prose.
         // `testsForm` (the client's `formTested`) makes the form count too,
         // judged in the language of the topic's course; only the boolean.
+        // `tests` (a code task's own inputs) are read through the limits a
+        // stored question's are, so a request cannot grow the prompt.
         const form = testsForm === true;
         const topic = Number(nodeId);
+        const code = format === 'code';
         const result = await checkAnswerWithAI(question, correctAnswer, userAnswer, {
-            format: format === 'code' ? 'code' : 'short_answer',
+            format: code ? 'code' : 'short_answer',
+            tests: code ? normalizeCodeTests(tests) : [],
             language: typeof language === 'string' ? language.slice(0, 24) : '',
             testsForm: form,
             lang: form && Number.isInteger(topic) && topic > 0 ? getNodeLanguage(topic) : null,

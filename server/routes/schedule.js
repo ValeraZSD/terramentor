@@ -17,7 +17,7 @@ import { routeTable } from './routeTable.js';
 import { apiError, errorBody, errorFields, keyed } from '../clientError.js';
 import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
-import { libraryPace, projectVerdict, weekSoFar } from '../pace.js';
+import { libraryPace, projectVerdict, weekSoFar, workOverTime, workSoFar } from '../pace.js';
 import { libraryCapacity } from '../capacity.js';
 
 let openTopic = null;
@@ -280,6 +280,12 @@ app.get('/api/projects/:id/pace', (req, res) => {
         pace.learnerPace = pace.verdict ? library[pace.verdict.unit] : null;
         // This course's work so far this week, for the line under the strip.
         pace.weekSoFar = weekSoFar(id, pace.verdict, { today: library.today });
+        // The whole course so far, for the strip's fill and its count.
+        pace.workSoFar = workSoFar(id, pace.verdict);
+        // And day by day since the start, for the chart under the strip: only
+        // when the plan dialog asks (?series=1), as every project load reads
+        // this route and a deck's series scans the whole review log.
+        if (req.query.series === '1') pace.workOverTime = workOverTime(id, pace.verdict, { work: pace.workSoFar, today: library.today });
         res.json(pace);
     } catch (err) {
         console.error('[Pace] Error:', err);
