@@ -810,7 +810,7 @@ function heldWords(t: TFunction, num: (n: number) => string, f: OutlineFacts | u
     if (!f?.hasState) return null;
     const out: string[] = [];
     if (HELD_STATUS[f.status]) out.push(t(HELD_STATUS[f.status]));
-    if (f.cardsSeen) out.push(t("{{cards}} cards met", { count: f.cardsSeen, cards: num(f.cardsSeen) }));
+    if (f.cardsSeen) out.push(t("{{count}} cards met", { count: f.cardsSeen }));
     if (f.answers) out.push(t("{{answers}} answers given", { count: f.answers, answers: num(f.answers) }));
     if (f.chats) out.push(t("{{chats}} chats", { count: f.chats, chats: num(f.chats) }));
     if (f.notes) out.push(t("Your notes"));
