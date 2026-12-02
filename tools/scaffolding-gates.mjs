@@ -220,6 +220,46 @@ check('…and a single option that happens to read "skipped"',
     !fires(q('A for-loop reaches a `continue` statement. What happens to the rest of that iteration?',
         ['skipped', 'executed once more', 'the loop ends', 'an exception is raised']), linuxFs));
 
+// The question writers also get the course goal the learner wrote, as scope.
+// Asked about, it is a question on the learner's plans; subjects still talk
+// about goals, aims and courses of their own.
+console.log('\n--- questions about the learner\'s own goal for the course ---');
+
+check('the goal cited as the source of truth',
+    fires(q('According to your goal, which exam are you preparing for?',
+        ['The spring astronomy exam', 'A driving test', 'A piano grade', 'None']), waves));
+
+check('…the course description cited the same way',
+    fires(q('True or False: per the course description, the learner is weakest on locking times.'), waves));
+
+check('the aim of this course',
+    fires(q('What is the main aim of this course?',
+        ['Pass the resit', 'Learn to drive', 'Read for pleasure', 'Nothing']), waves));
+
+check('…and the learner\'s goal for this course',
+    fires(q('Which chapters does your goal for this course name?',
+        ['Calculus applications', 'Optics', 'Waves', 'Nuclear physics']), waves));
+
+check('the goal of a balance sheet is the subject',
+    !fires(q('What is the main goal of a balance sheet?',
+        ['To show what a business owns and owes', 'To show profit over a year', 'To list employees', 'To set prices']), pmFloat));
+
+check('…and a saving goal in a finance word problem',
+    !fires(q('According to your goal of saving 5,000 in two years, how much must you set aside each month?',
+        ['About 208', 'About 100', 'About 500', 'About 2,500']), pmFloat));
+
+check('…and the aim of a study in a research-methods question',
+    !fires(q('According to the aim of the study, which variable is measured?',
+        ['Reaction time', 'Age', 'Height', 'Shoe size']), waves));
+
+check('…and the purpose of this course of antibiotics',
+    !fires(q('What is the purpose of this course of antibiotics?',
+        ['To clear the infection', 'To relieve pain', 'To lower fever only', 'To prevent allergy']), waves));
+
+check('…and a reading question about "the description"',
+    !fires(q('According to the description, what colour is the house?',
+        ['Red', 'Blue', 'Green', 'White']), waves));
+
 // ---- it is a DEFECT, not a weakness -----------------------------------------
 
 console.log('\n--- wired into the gate the generators already run ---');
