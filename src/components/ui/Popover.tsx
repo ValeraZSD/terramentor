@@ -588,19 +588,27 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
     onMouseDown?: (e: ReactMouseEvent) => void;
     children: ReactNode;
 }) {
-    const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+    const [place, setPlace] = useState<{ left: number; top: number; maxHeight?: number; away: boolean } | null>(null);
+    const { anchor: accentAnchor, accent } = usePortalAccent(open);
     const measure = useCallback(() => {
         const box = surfaceRef.current, range = rangeRef.current;
         if (touch || !box || !range) return;
         const rects = range.getClientRects();
         const r = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
+        const bounds = popoverBounds();
+        // The full height, not the capped one: a cap measured as the size
+        // would never let the panel grow back.
         const p = placePopover(
             { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
-            { width: box.offsetWidth, height: box.offsetHeight },
-            popoverBounds(),
+            { width: box.offsetWidth, height: box.scrollHeight },
+            bounds,
             { gap: 8, rtl: isRtl(box) },
         );
-        setPlace(was => (was && was.left === p.left && was.top === p.top ? was : { left: p.left, top: p.top }));
+        // Scrolled out of sight, the selection takes its offer with it rather
+        // than leaving it pinned to the screen's edge over other text.
+        const away = r.bottom < bounds.top || r.top > bounds.bottom;
+        setPlace(was => (was && was.left === p.left && was.top === p.top && was.maxHeight === p.maxHeight && was.away === away
+            ? was : { left: p.left, top: p.top, maxHeight: p.maxHeight, away }));
     }, [rangeRef, surfaceRef, touch]);
     // Every render: what it holds changes its size (offer, answer, card line).
     useLayoutEffect(() => { if (open) measure(); });
@@ -618,11 +626,19 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
             grows?.disconnect();
         };
     }, [open, touch, measure, surfaceRef]);
-    if (!open) return null;
+    if (!open) return <span ref={accentAnchor} className="hidden" aria-hidden="true" />;
     const style = touch
-        ? { bottom: 'calc(0.75rem + var(--task-dock-h, 0px) + var(--safe-bottom))' }
-        : { left: place?.left ?? -9999, top: place?.top ?? -9999 };
-    return createPortal(
+        ? { ...accent, bottom: 'calc(0.75rem + var(--task-dock-h, 0px) + var(--safe-bottom))' }
+        : {
+            ...accent,
+            left: place?.left ?? -9999,
+            top: place?.top ?? -9999,
+            ...(place?.maxHeight != null ? { maxHeight: place.maxHeight, overflowY: 'auto' as const } : {}),
+            ...(place?.away && role === 'toolbar' ? { visibility: 'hidden' as const } : {}),
+        };
+    return <>
+        <span ref={accentAnchor} className="hidden" aria-hidden="true" />
+        {createPortal(
         <div
             ref={surfaceRef}
             role={role}
@@ -643,5 +659,6 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
             {children}
         </div>,
         document.body,
-    );
+        )}
+    </>;
 }

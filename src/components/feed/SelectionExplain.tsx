@@ -12,6 +12,7 @@ import { SelectionSurface } from '../ui/Popover';
 import { useBackClose } from '../../hooks/dialogHistory';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { failureText } from '../../utils/failureText';
+import { isTextEntry } from '../../utils/escapeKey';
 import { isAIUsable } from '../../utils/aiStatus';
 import { readLessonSelection, SELECTION_MAX, type LessonSelection, type SelectionRefusal } from '../../utils/lessonSelection';
 
@@ -163,13 +164,18 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
             // over it: the key is not this surface's.
             if (!box || [...document.querySelectorAll('[aria-modal="true"]')].some(d => !box.contains(d))) return;
             const inside = box.contains(document.activeElement);
+            // A key pressed in the lesson, or with focus nowhere; one in a field
+            // or panel elsewhere on the page is that field's.
+            const fromLesson = !e.defaultPrevented && !e.isComposing && !isTextEntry(e.target)
+                && (document.activeElement === document.body || !!rootRef.current?.contains(document.activeElement));
             if (e.key === 'Escape') {
+                if (e.isComposing || (!inside && !fromLesson)) return;
                 // One Escape closes the topmost thing only: this, not a dialog
                 // under it; claimed, so a page's own Escape does not also act.
                 e.preventDefault();
                 e.stopPropagation();
                 dismiss();
-            } else if (e.key === 'Tab' && !e.shiftKey && !inside) {
+            } else if (e.key === 'Tab' && !e.shiftKey && !inside && fromLesson) {
                 const first = boxRef.current?.querySelector<HTMLElement>('button:not([disabled]), textarea');
                 if (first) { e.preventDefault(); first.focus(); }
             }
@@ -181,7 +187,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         document.addEventListener('keydown', onKey, true);
         document.addEventListener('pointerdown', onDown, true);
         return () => { document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', onDown, true); };
-    }, [open, phase, close, dismiss]);
+    }, [open, phase, close, dismiss, rootRef]);
 
     // The phone's Back closes an opened panel, as Escape does; the offer alone
     // holds no history entry.

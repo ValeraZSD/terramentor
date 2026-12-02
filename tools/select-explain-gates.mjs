@@ -470,6 +470,19 @@ if (C) {
     window.removeEventListener('keydown', toDialog);
     dlg.remove();
     ok('with a dialog over it, Escape goes to the dialog and the answer stays', dialogHeard === 1 && !!bar(), `heard ${dialogHeard}, bar ${!!bar()}`);
+    // A field elsewhere on the page keeps its own Escape and Tab.
+    const field = doc.createElement('input');
+    doc.body.appendChild(field);
+    field.focus();
+    let fieldHeard = 0;
+    const toField = (e) => { if (e.target === field && !e.defaultPrevented) fieldHeard++; };
+    window.addEventListener('keydown', toField);
+    await act(async () => { field.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    await act(async () => { field.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })); });
+    window.removeEventListener('keydown', toField);
+    ok('Escape and Tab in a field outside the lesson stay the field\'s, and the answer stays',
+        fieldHeard === 2 && !!bar() && doc.activeElement === field, `heard ${fieldHeard}, bar ${!!bar()}, focus ${doc.activeElement?.tagName}`);
+    field.remove();
     await act(async () => { button('Close')?.click(); });
     await m.unmount();
 
