@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Check, X } from 'lucide-react';
+import { verdictKind, VERDICT_LOOK } from './verdict';
 import { useTranslation } from 'react-i18next';
 import type { QuizQuestion } from '../../types';
 import MathText from '../MathText';
@@ -22,11 +22,13 @@ import type { RunResult } from '../../runner/protocol';
  * few classes apart; the day's ledger now opens a finished sitting and needs the
  * same row a third time, so it is drawn here once.
  */
-export default function AnswerReviewItem({ question, answer, correct, explanation, run, nodeId, nodeTitle, projectName, projectId, surface, badge, report }: {
+export default function AnswerReviewItem({ question, answer, correct, partial = false, explanation, run, nodeId, nodeTitle, projectName, projectId, surface, badge, report }: {
     question: QuizQuestion;
     /** What the learner answered — for an unanswered ordering, the order served. */
     answer: string;
     correct: boolean;
+    /** Half right (`GradedAnswer.partial`): drawn apart from a wrong answer, scored as one. */
+    partial?: boolean;
     /** The grader's explanation; the question's own is the fallback. */
     explanation?: string;
     /** A code answer graded by running it: the test rows behind the verdict. */
@@ -45,24 +47,33 @@ export default function AnswerReviewItem({ question, answer, correct, explanatio
 }) {
     const { t } = useTranslation();
     const said = explanation || question.explanation;
+    const kind = verdictKind({ correct, partial });
+    const look = VERDICT_LOOK[kind];
+    const Mark = look.icon;
     return (
         // One row is one item: its flag and the line under a wrong answer open
         // the same dialog. A row with no flag (the day's ledger) has no line.
         <ReportScope>
             <div className="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700">
                 <div className="flex items-start gap-3">
-                    <div className={`p-1 rounded-full shrink-0 ${correct
-                        ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400'
-                        : 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'}`}
-                    >
-                        {correct
-                            ? <Check className="w-4 h-4" aria-label={t("Correct")} />
-                            : <X className="w-4 h-4" aria-label={t("Wrong")} />}
+                    <div className={`p-1 rounded-full shrink-0 ${look.badge}`}>
+                        {/* Half right says so in words beside it; the icon is not read twice. */}
+                        {kind === 'partial'
+                            ? <Mark className="w-4 h-4" aria-hidden="true" />
+                            : <Mark className="w-4 h-4" aria-label={kind === 'correct' ? t("Correct") : t("Wrong")} />}
                     </div>
                     <div className="flex-1 min-w-0">
                         <div className="flex items-start gap-2">
                             <div className="min-w-0 flex-1">
                                 {badge}
+                                {/* A row says right or wrong by its badge alone; half
+                                    right needs its words, or it reads as either. */}
+                                {kind === 'partial' && (
+                                    <p className={`text-sm font-semibold mb-1 ${look.text}`}>
+                                        {t("Partly right")}
+                                        <span className="font-normal text-slate-600 dark:text-slate-300"> · {t("Not right yet: answer every part of the question.")}</span>
+                                    </p>
+                                )}
                                 <div className="font-medium text-slate-700 dark:text-slate-200">
                                     <QuestionStem content={question.question} nodeId={nodeId} surface={surface} media={question.media} />
                                 </div>
@@ -79,7 +90,7 @@ export default function AnswerReviewItem({ question, answer, correct, explanatio
                         ) : (
                             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                                 {t("Your answer:")}{' '}
-                                <span className={correct ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>
+                                <span className={kind === 'correct' ? 'text-emerald-600 dark:text-emerald-400' : kind === 'partial' ? look.text : 'text-red-600 dark:text-red-400'}>
                                     {answer ? <MathText content={answer} /> : t("(no answer)")}
                                 </span>
                             </p>

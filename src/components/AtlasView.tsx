@@ -84,6 +84,13 @@ let lastAtlas: AtlasData | null = null;
 const SHEET_BELOW_REM = 44;
 
 /**
+ * What the phone's sheet keeps clear for the floating task dock: its published
+ * height (`--task-dock-h`, 0px when it is not shown) and the 0.75rem it stands
+ * off the bottom edge, which `min` counts only while the dock is there.
+ */
+const DOCK_RESERVE = 'calc(var(--task-dock-h, 0px) + min(var(--task-dock-h, 0px), 0.75rem))';
+
+/**
  * Which ladder the index's swatches and bars are painted in. Both surfaces are
  * the planet (the Map is it unrolled), so land stands on sea on both and both
  * paint Terra's ladder; the index has to show the colours the map uses.
@@ -854,14 +861,6 @@ export default function AtlasView() {
 
     const list = (narrow: boolean) => (
         <>
-            {/* One quiet line, because the one thing a map of meaning cannot
-                show by itself is which of its features mean anything. At the
-                TOP of the list and scrolling with it: pinned under the list it
-                took a row from every screen, and at the end of the list nobody
-                reached it (three readers of round 3 took it for deleted). */}
-            <p className="px-1.5 pb-2 text-xs text-slate-500 dark:text-slate-400">
-                {tr("Closer means more alike; the directions mean nothing.")}
-            </p>
             {tab === 'regions' ? (
                 <section aria-label={tr("Regions")}>
                     {/* A search is asking for regions, and the hint would push
@@ -893,6 +892,9 @@ export default function AtlasView() {
                     />
                 </section>
             )}
+            {/* Side by side the list runs under the floating task dock, so its
+                last row can still scroll clear of it. */}
+            {!narrow && <div aria-hidden="true" style={{ height: 'var(--task-dock-h, 0px)' }} />}
         </>
     );
 
@@ -1054,7 +1056,7 @@ export default function AtlasView() {
             // Full screen on a phone it pads clear of the status bar and the
             // home indicator, on the map's own colour.
             className={fullscreen ? 'fixed inset-0 z-30 safe-pt-0 safe-px-0 bg-slate-50 dark:bg-slate-900' : `relative flex-1 min-w-0 ${narrow ? 'min-h-[9rem]' : 'min-h-0'}`}
-            style={fullscreen ? { paddingBottom: 'calc(var(--task-dock-h, 0px) + var(--safe-bottom))' } : undefined}
+            style={fullscreen ? { paddingBottom: 'var(--safe-bottom)' } : undefined}
         >
             {/* One renderer for both surfaces: the Map is the same planet
                 unrolled (`flat`). Keyed on the surface, so a switch opens the
@@ -1079,6 +1081,7 @@ export default function AtlasView() {
                 regionNames={viewer.regionNames}
                 fullscreen={fullscreen}
                 onToggleFullscreen={() => setFullscreen(f => !f)}
+                clearDock={fullscreen || !narrow}
                 controls={!sheetCovers(narrow)}
                 player={player(narrow)}
             >
@@ -1096,19 +1099,23 @@ export default function AtlasView() {
             {/* The top bar already names the page; the heading is for the
                 outline a screen reader walks, not for the eye. */}
             <h1 className="sr-only">{tr("Atlas")}</h1>
-            {/* The dock floats over the bottom of the page and publishes its
-                real height (0px when it is not on screen): reserving it keeps
-                the map's control cluster and the sheet out from under it. */}
-            <Measured
-                belowRem={SHEET_BELOW_REM}
-                className="h-full"
-                style={{ paddingBottom: 'var(--task-dock-h, 0px)' }}
-            >
+            <Measured belowRem={SHEET_BELOW_REM} className="h-full">
                 {narrow => {
                     // For the Escape handler, which runs outside any render.
                     narrowRef.current = narrow;
                     return (
-                        <div className={`h-full flex ${narrow ? 'flex-col' : 'flex-row'}`}>
+                        // The task dock floats over the bottom of the page and
+                        // publishes its real height (0px when it is not on
+                        // screen). On a phone the sheet's tabs sit right where
+                        // it floats, so the page ends above it. Side by side the
+                        // map runs to the bottom edge: only what floats on the
+                        // map, and the end of the list, keep clear of the dock.
+                        // The dock stands 0.75rem off the edge, so that gap is
+                        // reserved too, and only while it is shown (`min`).
+                        <div
+                            className={`h-full flex ${narrow ? 'flex-col' : 'flex-row'}`}
+                            style={narrow ? { paddingBottom: DOCK_RESERVE } : undefined}
+                        >
                             {/* Keyed, so crossing the width MOVES the map and index
                                 rather than remounting them: a rotation must keep the
                                 camera, the pinned card and the search box's focus. */}
