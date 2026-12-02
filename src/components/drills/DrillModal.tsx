@@ -87,7 +87,9 @@ export default function DrillModal({ spec, onClose, onRound }: Props) {
                 {/* The sheet covers the header and its line: it says itself
                     that the computer cannot be reached, which is why a typed
                     answer cannot be checked. */}
-                <ConnectionLine />
+                {/* Only as a sheet: the dialog over a wide screen leaves the
+                    header's own line in view. */}
+                <div className="sm:hidden"><ConnectionLine /></div>
                 {/* The close button is a ROW, not an overlay.
 
                     Absolutely positioned at the top right, it lands where the
