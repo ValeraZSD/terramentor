@@ -291,10 +291,11 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [phase, pos, feedback, checking, seconds, asking, currentOut, unmarked]);
 
-    // Focus the input on each new type item.
+    // Focus the input on each new type item, and back in it after a check
+    // that came back with no verdict (the input was disabled while it ran).
     useEffect(() => {
-        if (phase === 'playing' && itemMode === 'type' && !feedback) inputRef.current?.focus();
-    }, [phase, itemMode, pos, feedback]);
+        if (phase === 'playing' && itemMode === 'type' && !feedback && !checking) inputRef.current?.focus();
+    }, [phase, itemMode, pos, feedback, checking]);
 
     // ── Intro ────────────────────────────────────────────────────────────────
     if (phase === 'intro') {
@@ -625,7 +626,14 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                             </p>
                         )}
                         {!feedback && (
-                            <div className="mt-3 flex justify-center">
+                            <div className="mt-3 flex justify-center gap-2">
+                                {/* No verdict, and the checker may stay out: the
+                                    item can be left unscored, as a reported one is. */}
+                                {unmarked && !checking && (
+                                    <Button variant="neutral" onClick={() => advance(null)}>
+                                        {t("Skip")}
+                                    </Button>
+                                )}
                                 <Button variant="primary" onClick={gradeType} disabled={!typed.trim()} busy={checking}>
                                     {unmarked ? t("Try again") : t("Check")}
                                 </Button>
