@@ -13,7 +13,9 @@
  * seeded from it, a check taken in an MCP host's view scored it, and a drill
  * showed it as a miss. Now each of them leaves it out the way a reported
  * question is left out, says so, and records nothing for it. An `unsure`
- * reply is a verdict the checker gave, and stays strict: not correct.
+ * reply is a verdict the checker gave, and stays strict on the checks: not
+ * correct. A drill follows the feed instead: practice writes no miss for an
+ * answer the checker could not judge either way, unsure included.
  *
  * Asserted here, with a stub model on loopback (nothing billed):
  *   1. checkAnswerWithAI and `graderUnreached`: an outage is not marked, an
@@ -26,7 +28,7 @@
  *   4. the screens, rendered in jsdom with the real components: the mastery
  *      check submits a total without the outage, lists it as "Not marked",
  *      and below the minimum submits nothing and keeps the answers; a drill
- *      writes no miss and offers Try again; placement shows no verdict.
+ *      writes no miss and offers Try again or Skip; placement shows no verdict.
  *
  * `--root DIR` runs the same cases against another checkout (the code before
  * the change) to prove they fail there.
@@ -194,6 +196,10 @@ section('3. a check in an MCP host\'s view');
     check('too few marked answers make no result (unproven)', t2?.unproven === true && t2?.passed === false, JSON.stringify({ unproven: t2?.unproven, passed: t2?.passed }));
     check('...write no evidence', evidenceOn(thin) === 0, `${evidenceOn(thin)} rows`);
     check('...and say the model could not be reached', t2?.unmarked === 3 && /could not be reached/.test(t2?.unmarkedText ?? ''), JSON.stringify({ unmarked: t2?.unmarked }));
+    // Only too few MARKED answers is the model's fault: the host's view
+    // words the unproven check by this, not by any answer being unmarked.
+    check('...naming the unmarked answers as the cause only when they left too few', t2?.tooFewMarked === true && r?.tooFewMarked === false,
+        JSON.stringify({ thin: t2?.tooFewMarked, full: r?.tooFewMarked }));
 }
 
 // ---------------------------------------------------------------------------
@@ -296,13 +302,15 @@ const mount = (el) => {
 
 section('4a. the mastery check');
 const saq = (i, set) => ({ type: 'short_answer', question: `Where does stage ${i} happen?`, correct_answer: KEY, explanation: 'Because.', quizId: 7, index: i, uuid: `${set}000000${i}-0000-4000-8000-000000000000` });
-async function sit(answers, set) {
+async function sit(answers, set, { failFirst = false } = {}) {
     const sent = [];
+    let calls = 0;
     globalThis.__api = {
         checkAnswer,
         drawMasteryCheck: async () => ({ size: answers.length, bankSize: answers.length, unverified: 0, minQuestions: 4, status: 'in_progress', questions: answers.map((_, i) => saq(i, set)) }),
-        submitMasteryCheck: async (_p, _n, score, total, kept, asked) => {
-            sent.push({ score, total, kept: kept?.length, asked });
+        submitMasteryCheck: async (_p, _n, score, total, kept, asked, attemptId) => {
+            if (failFirst && calls++ === 0) { sent.push({ failed: true, attemptId }); throw new Error('network'); }
+            sent.push({ score, total, kept: kept?.length, asked, attemptId });
             return { passed: score / total >= 0.8, pass_threshold: 0.8, score, total, completed: false };
         },
     };
@@ -325,16 +333,40 @@ async function sit(answers, set) {
         JSON.stringify(s?.asked?.map(a => a.index)));
     check('...the unsure answer is sent as not correct', s?.asked?.some(a => a.index === 4 && a.correct === false), JSON.stringify(s?.asked));
     const text = m.host.textContent;
-    check('the result says some answers were left out because the model could not be reached', /could not be marked because the AI model could not be reached/.test(text), text.slice(0, 300));
+    check('the screen scores it the same: 3 of 4', /You scored 3\/4 \(75%\)/.test(text), text.slice(0, 300));
+    check('the result says how many answers were left out and why', /1 answers? could not be marked because the AI model could not be reached/.test(text), text.slice(0, 300));
     check('...and the row says why it is not marked', /Not marked/.test(text) && /this answer is left out of the score/.test(text), text.slice(0, 400));
+    // The unmarked row is not a miss: no key, no "this is wrong" help under it.
+    const rows = [...m.host.querySelectorAll('div')].filter(d => d.textContent.includes('Where does stage 3 happen?') && d.textContent.includes('Your answer:') && !d.textContent.includes('Where does stage 2 happen?'));
+    const row = rows[rows.length - 1];
+    check('...and shows no answer key, as a missed one does', !!row && !row.textContent.includes(KEY), row?.textContent.slice(0, 300));
     m.done();
 }
 {
     const m = await sit(['RIGHT a', 'RIGHT b', 'OUTAGE c', 'OUTAGE d', 'RIGHT e'], 2);
     check('too few marked answers submit nothing', m.sent.length === 0, JSON.stringify(m.sent));
     const text = m.host.textContent;
-    check('...say the model could not be reached and nothing was recorded', /too few answers could be marked/.test(text) && /Nothing was recorded/.test(text), text.slice(0, 300));
-    check('...and keep the answers to submit again', buttons(m.host, 'Submit mastery check').length === 1, text.slice(0, 200));
+    check('...say how many could be marked against the minimum, and that nothing was recorded', /only 3 of 5 answers could be marked, and a mastery check needs at least 4/.test(text) && /Nothing was recorded/.test(text), text.slice(0, 300));
+    check('...and keep the answers to submit again', buttons(m.host, 'Submit mastery check').length === 1 && m.host.querySelector('textarea')?.value === 'RIGHT e', text.slice(0, 200));
+    // The checker is back: the same answers go once, all five marked, as a
+    // new sitting (the first send never happened).
+    globalThis.__api.checkAnswer = async () => ({ correct: true, explanation: 'Right.' });
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    check('submitted again with the checker back, all five are marked and sent once', m.sent.length === 1 && m.sent[0].total === 5 && m.sent[0].score === 5, JSON.stringify(m.sent));
+    m.done();
+}
+{
+    // A send that failed with one answer unmarked, then sent again once the
+    // checker is back: a different score, so a different sitting. The server
+    // answers a replayed id with the outcome it stored (4 of 4, not 5 of 5).
+    const m = await sit(['RIGHT a', 'RIGHT b', 'RIGHT c', 'RIGHT d', 'OUTAGE e'], 3, { failFirst: true });
+    globalThis.__api.checkAnswer = async () => ({ correct: true, explanation: 'Right.' });
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    const [first, second] = m.sent;
+    check('a resend after the unmarked answer is marked is a new sitting (new attempt id)', !!first?.failed && second?.total === 5 && !!second?.attemptId && second.attemptId !== first.attemptId,
+        JSON.stringify(m.sent.map(s => ({ failed: s.failed, total: s.total, id: s.attemptId }))));
     m.done();
 }
 
@@ -350,11 +382,13 @@ section('4b. a drill');
     await settle();
     const input = () => m.host.querySelector('input[aria-label="Your answer"]');
     await typeInto(input(), 'in the stroma');
-    await act(async () => { buttons(m.host, 'Check')[0]?.click(); });
+    // A real press moves focus to the button; jsdom's click() does not.
+    await act(async () => { const b = buttons(m.host, 'Check')[0]; b?.focus(); b?.click(); });
     await settle();
     check('an outage shows no verdict and offers Try again', buttons(m.host, 'Try again').length === 1 && buttons(m.host, 'See results').length === 0,
         m.host.textContent.slice(0, 300));
     check('...says it was not marked', /Not marked/.test(m.host.textContent), m.host.textContent.slice(0, 300));
+    check('...and puts the caret back in the answer box', document.activeElement === input(), document.activeElement?.outerHTML?.slice(0, 120));
     reply = { correct: true, explanation: 'Right.' };
     await act(async () => { buttons(m.host, 'Try again')[0]?.click(); });
     await settle();
@@ -378,6 +412,33 @@ section('4b. a drill');
         m.host.textContent.slice(0, 300));
     m.done();
 }
+{
+    // The checker stays out: the item can be skipped, unscored, and the round
+    // goes on to the next one.
+    const rounds = [];
+    let reply = { correct: false, graded: false, explanation: 'The AI grader could not be reached.' };
+    globalThis.__api = { checkAnswer: async () => reply };
+    const spec = { title: 'Stages', modes: ['type'], items: [{ prompt: 'First stage', answer: KEY }, { prompt: 'Second stage', answer: KEY }], target: { count: 2, secondsPerItem: null } };
+    const m = mount(h(DrillPlayer, { spec, onRoundComplete: (r) => rounds.push(r), onDone() { } }));
+    await settle();
+    await act(async () => { buttons(m.host, 'Start drill')[0]?.click(); });
+    await settle();
+    const input = () => m.host.querySelector('input[aria-label="Your answer"]');
+    await typeInto(input(), 'in the stroma');
+    await act(async () => { buttons(m.host, 'Check')[0]?.click(); });
+    await settle();
+    check('a drill item with no verdict can be skipped', buttons(m.host, 'Skip').length === 1, m.host.textContent.slice(0, 300));
+    await act(async () => { buttons(m.host, 'Skip')[0]?.click(); });
+    await settle();
+    reply = { correct: true, explanation: 'Right.' };
+    await typeInto(input(), 'in the thylakoids');
+    await act(async () => { buttons(m.host, 'Check')[0]?.click(); });
+    await settle();
+    await act(async () => { buttons(m.host, 'See results')[0]?.click(); });
+    await settle();
+    check('...and the round scores only the item that was marked', rounds.length === 1 && rounds[0].correct === 1 && rounds[0].total === 1, JSON.stringify(rounds));
+    m.done();
+}
 
 section('4c. placement');
 {
@@ -395,9 +456,9 @@ section('4c. placement');
     await act(async () => { buttons(m.host, 'Answer')[0]?.click(); });
     await settle();
     const text = m.host.textContent;
-    check('an outage shows no verdict and keeps the answer box', !/Not quite|Correct!|Not right/.test(text) && !!m.host.querySelector('textarea') && buttons(m.host, 'Try again').length === 1,
+    check('an outage shows no verdict and keeps the answer box', !/You already have this one\.|We'll cover this one\./.test(text) && !!m.host.querySelector('textarea') && buttons(m.host, 'Try again').length === 1,
         text.slice(0, 400));
-    check('...and says it counts for nothing', /Not marked/.test(text) && /counts for nothing/.test(text), text.slice(0, 400));
+    check('...and says it does not count either way', /Not marked/.test(text) && /does not count either way/.test(text), text.slice(0, 400));
     reply = { correct: true, explanation: 'Right.', correctAnswer: KEY, probe: { ...probe, answeredCount: 1, questions: [{ ...question, answered: true, correct: true }, probe.questions[1]] } };
     await act(async () => { buttons(m.host, 'Try again')[0]?.click(); });
     await settle();
