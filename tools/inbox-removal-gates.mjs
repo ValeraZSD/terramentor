@@ -116,8 +116,8 @@ try {
     const home = getFocusNodes({ now: NOW }).focus;
     const fromInbox = home.filter(f => f.projectId === ids.inbox).length;
     const fromDeck = home.filter(f => f.projectId === ids.deck).length;
-    check('the card collection keeps its standing slot; the old Inbox, with no cards and no dates, holds none (cards would give it one, as they give any undated course)',
-        fromDeck >= 1 && fromInbox === 0 && home.some(f => f.projectId === ids.course),
+    check('the card collection keeps its standing slot, and so does the old Inbox, a course with no phases and no dates like any other; the dated work is served too',
+        fromDeck >= 1 && fromInbox >= 1 && home.some(f => f.projectId === ids.course),
         JSON.stringify(home.map(f => [f.projectId, f.nodeId])));
 
     console.log('\n4. the assistant offers no Inbox');
