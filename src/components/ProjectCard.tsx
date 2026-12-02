@@ -316,7 +316,7 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                             {source && (
                                 <p data-row="source" className="mt-0.5 flex items-center gap-1.5 min-w-0 text-sm text-slate-500 dark:text-slate-400">
                                     <source.Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                    <bdi className="truncate" title={source.name}>{source.name}</bdi>
+                                    <bdi dir="auto" className="truncate" title={source.name}>{source.name}</bdi>
                                     {/* Made from several sources: the first, and how many more. */}
                                     {source.more > 0 && <span className="shrink-0">{t("+{{n}} more", { n: num(source.more) })}</span>}
                                 </p>

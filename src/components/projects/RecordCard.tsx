@@ -74,7 +74,7 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
         <span className="flex flex-col min-w-0">
             <span className="flex items-center gap-1.5 min-w-0">
                 <KindIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate" title={what}>{what}</span>
+                <span dir="auto" className="truncate" title={what}>{what}</span>
             </span>
             <span className="truncate">{when}</span>
         </span>
