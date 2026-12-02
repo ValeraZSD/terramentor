@@ -21,7 +21,7 @@ import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lesson
 import { specFencesForReading } from './specFences.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
-import { learnerFaultForSlot, rewriteAskedFor, setRewrite } from './itemReports.js';
+import { learnerFaultForSlot, rewriteAskedFor, setRewrite, settleSlotRewrites } from './itemReports.js';
 import { askNewVersion, newVersionPending, replaceLessonPart, savedLessonParts } from './savedLessons.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
@@ -1396,7 +1396,10 @@ async function generateOne(f, missing, signal) {
     }
 
     if (missing.type === 'practice') {
-        const exercise = await generatePaperExercise(f.nodeId, f.title, { signal });
+        // An exercise written again because the learner reported the last one
+        // starts from what they said, as a reported lesson does.
+        const priorFault = learnerFaultForSlot(f.nodeId, 'paper', PRACTICE_SEQ);
+        const exercise = await generatePaperExercise(f.nodeId, f.title, { signal, priorFault });
         if (!exercise) {
             // Same contract as an ungradeable question: record the failure on the
             // plan and move on. No paper card is strictly better than one whose
@@ -1405,12 +1408,14 @@ async function generateOne(f, missing, signal) {
             meta.skippedPractice = true;
             db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
             console.warn(`[FeedGen] Skipped paper exercise for "${f.title}" (no valid exercise authored)`);
+            if (priorFault) settleSlotRewrites(f.nodeId, 'paper', PRACTICE_SEQ, 'failed');
             return;
         }
         db.prepare(`
             INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
             VALUES (?, 'practice', ?, ?, ?, 'ready')
         `).run(f.nodeId, PRACTICE_SEQ, JSON.stringify(exercise), JSON.stringify({ mode: exercise.mode, ...aiProvenanceFields({ job: 'questions' }) }));
+        if (priorFault) settleSlotRewrites(f.nodeId, 'paper', PRACTICE_SEQ, 'done');
         return;
     }
 
