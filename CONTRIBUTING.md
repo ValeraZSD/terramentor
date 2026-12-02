@@ -164,6 +164,9 @@ one shard runs. `npm test -- security dns-pinning` runs only `tools/security-gat
 `tools/dns-pinning-gates.mjs`; a name that matches no suite is refused.
 A suite therefore must not take a fixed port, a fixed temp folder or a fixed file in the repo
 that another suite also uses: take a free port (`listen(0)`) and an `mkdtemp` folder.
+Under `npm test` each suite gets a temp folder of its own (`TMP`, `TEMP` and `TMPDIR`), so its
+`tmpdir()` folders and the temp files of any browser it starts land there; the folder is removed
+when the suite ends, and links in it are removed as links, never followed.
 
 The suite asks a little more of Node than the app does: the app runs on the `engines` floor in
 `package.json` (24, which `ts-fsrs` requires), while `jsdom`, which only the tests load,

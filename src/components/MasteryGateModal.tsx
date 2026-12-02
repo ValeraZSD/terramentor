@@ -23,7 +23,7 @@ import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
 
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
-type CheckResult = { correct: boolean; explanation?: string; run?: GradedAnswer['run'] };
+type CheckResult = { correct: boolean; partial?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -458,7 +458,7 @@ export default function MasteryGateModal({
                 if (!userAnswer.trim()) { results[i] = { correct: false, explanation: q.explanation }; continue; }
                 const graded = await gradeAnswer(q, userAnswer, { nodeId: q.ghostNodeId ?? nodeId });
                 if (graded.correct) correct++;
-                results[i] = { correct: graded.correct, explanation: graded.explanation, run: graded.run };
+                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), explanation: graded.explanation, run: graded.run };
             }
             setAnswerResults(results);
 
@@ -488,6 +488,7 @@ export default function MasteryGateModal({
                 question: q,
                 answer: answers[i] || defaultAnswer(q),
                 correct: !!results[i]?.correct,
+                ...(results[i]?.partial ? { partial: true } : {}),
                 ...(results[i]?.explanation ? { explanation: results[i].explanation } : {}),
             }]));
             const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptRef.current.id, review);
@@ -861,6 +862,7 @@ export default function MasteryGateModal({
                                                     question={q}
                                                     answer={answers[i] || defaultAnswer(q)}
                                                     correct={answerResults[i]?.correct ?? false}
+                                                    partial={answerResults[i]?.partial}
                                                     explanation={answerResults[i]?.explanation}
                                                     run={answerResults[i]?.run}
                                                     nodeId={nodeId}

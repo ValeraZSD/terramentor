@@ -36,9 +36,9 @@ app.post('/api/ai/quiz', async (req, res) => {
     const { nodeId, questionCount = 5, questionType = 'both', includeGhosts = false } = req.body;
     let aiResponse = null;
     try {
-        const { system, user } = buildQuizPrompt(nodeId, questionCount, questionType);
+        const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, questionType);
         aiResponse = await generateResponse(user, system, [], { operation: 'questions' });
-        const quiz = finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays: getGateConfig().decayDays, questionType });
+        const quiz = finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays: getGateConfig().decayDays, questionType, fromLessons: !!taught });
         res.json(await vetQuiz(nodeId, quiz));
     } catch (error) {
         console.error('Quiz generation error:', error);
@@ -78,7 +78,7 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
             }
         }, 2000);
 
-        const { system, user } = buildQuizPrompt(nodeId, questionCount, questionType);
+        const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, questionType);
         for await (const part of streamResponse(user, system, [], { signal, temperature: 0.35, think: true, job: 'questions' })) {
             if (part && (part.type === 'content' || part.type === 'thinking') && part.content) {
                 // First token of either channel means the model is loaded and
@@ -107,7 +107,7 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
         // The quiz row is saved here, server-side — so a generation whose
         // subscriber went away (modal closed, page reloaded) still lands, and
         // reopening the mastery check finds the saved questions.
-        const quiz = finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays: getGateConfig().decayDays, questionType });
+        const quiz = finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays: getGateConfig().decayDays, questionType, fromLessons: !!taught });
         // Each question now gets solved cold by a second pass. It is the most
         // expensive thing this endpoint does after the generation itself, so it
         // reports progress on the same phase channel the "warming up" heartbeat

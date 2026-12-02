@@ -189,7 +189,7 @@ check('...an exact answer plain "Correct"', clientFormats.correctVerdict(fill('p
 const feedQuestion = read('src/components/feed/InlineQuestion.tsx');
 check('the feed verdict and its spoken line both take that headline',
     /const correctLine = retry === 'tried' \? t\("Right this time"\) : t\(correctVerdict\(question, final\?\.answer/.test(feedQuestion)
-    && /final\.correct \? correctLine/.test(feedQuestion) && /said === 'correct' \? correctLine/.test(feedQuestion));
+    && /const headline = said === 'correct' \? correctLine/.test(feedQuestion) && /\{headline\}/.test(feedQuestion));
 check('...and the note under it then gives only the spelling', /<SpellingNote [^>]*headed/.test(feedQuestion));
 
 // The real SpellingOffer and SpellingNote, mounted with React in jsdom; the
