@@ -22,6 +22,21 @@ import { addsPhases, topLevelWords, MIXED_HEADING, PHASE_WORDS, type TopLevelWor
 import { drawnAsRow, nextTopicId, outlineRuns, outlineShape } from '../utils/outlineShape';
 import TopicList, { TopicRowCopy, type TopicDrop } from './TopicList';
 
+/**
+ * The dragged row copy's columns. A row is a subgrid of its list, so the
+ * list's first and last tracks hold the row's own inline padding too; the
+ * copy pads itself, so those tracks lose it again, or every cell after the
+ * grip would sit a padding further along than in the row.
+ */
+function copyColumns(template: string, row: CSSStyleDeclaration): string {
+    const tracks = template.trim().split(/\s+/);
+    if (tracks.length < 2 || !tracks.every(t => /^[\d.]+px$/.test(t))) return template;
+    const px = tracks.map(parseFloat);
+    px[0] -= parseFloat(row.paddingInlineStart) || 0;
+    px[px.length - 1] -= parseFloat(row.paddingInlineEnd) || 0;
+    return px.map(v => `${Math.max(0, v)}px`).join(' ');
+}
+
 export default function NodeTree() {
     const { t } = useTranslation();
     const tree = useStore(s => s.tree);
@@ -191,7 +206,7 @@ export default function NodeTree() {
         const topicRow = kind === 'card' ? document.querySelector<HTMLElement>(`[data-topic-row="${id}"]`) : null;
         const list = topicRow?.parentElement;
         setCopyFrame(topicRow && list
-            ? { columns: getComputedStyle(list).gridTemplateColumns, width: topicRow.getBoundingClientRect().width }
+            ? { columns: copyColumns(getComputedStyle(list).gridTemplateColumns, getComputedStyle(topicRow)), width: topicRow.getBoundingClientRect().width }
             : null);
         endDropFlash(`node:${id}`);
         setOver(null);

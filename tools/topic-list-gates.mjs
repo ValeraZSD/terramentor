@@ -89,7 +89,7 @@ async function boardModule() {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
     const stubs = {
-        'react-i18next': `export const useTranslation = () => ({ t: (k) => k, i18n: { language: 'en' } });`,
+        'react-i18next': `export const useTranslation = () => ({ t: (k, p) => k.replace(/{{(\\w+)}}/g, (m, n) => p?.[n] ?? m), i18n: { language: 'en' } });`,
         'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
         'store': `import { useSyncExternalStore } from 'react';
             const g = globalThis;
@@ -358,6 +358,42 @@ try {
 } finally {
     board.unmount();
 }
+
+// ---- a narrow list draws Study as its book ---------------------------------------------
+
+// jsdom lays nothing out: the list reports the width a phone or a desk would give it.
+Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get() { return this.matches?.('[data-topic-list]') ? (globalThis.__listPx ?? 0) : 0; },
+});
+const studyButtons = (host) => topicRows(host).map((li) => {
+    const b = [...li.querySelectorAll('button')].find((x) => /^(Study|Continue) /.test(x.getAttribute('aria-label') ?? ''));
+    return b ? [b.textContent, b.getAttribute('aria-label'), isPrimary(b)] : null;
+});
+console.log('the list\'s width');
+for (const [what, px, rootPx, words] of [
+    ['a phone-wide list (320 px)', 320, 16, false],
+    ['a desk-wide list (672 px)', 672, 16, true],
+    ['560 px at the default text size', 560, 16, true],
+    ['560 px with larger text (20 px root)', 560, 20, false],
+]) {
+    globalThis.__listPx = px;
+    document.documentElement.style.fontSize = rootPx === 16 ? '' : `${rootPx}px`;
+    board = await mountBoard(topics);
+    try {
+        const want = [
+            [words ? 'Study' : '', 'Study Vectors', false],
+            [words ? 'Continue' : '', 'Continue Forces', true],
+            [words ? 'Study' : '', 'Study Energy', false],
+            null, null,
+        ];
+        eq(`…${what}: Study ${words ? 'worded' : 'as its book, named for its topic'}`, studyButtons(board.host), want);
+    } finally {
+        board.unmount();
+    }
+}
+globalThis.__listPx = 0;
+document.documentElement.style.fontSize = '';
 
 // ---- a course of phases keeps its board ------------------------------------------------
 

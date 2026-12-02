@@ -14,6 +14,8 @@ import { ownPress } from '../utils/treeDnd';
 import { useSiblingMove } from '../hooks/useDragA11y';
 import { useDropFlash } from '../hooks/useDropFlash';
 import { useDeleteRow } from '../hooks/useDeleteRow';
+import { useElementWidth } from '../hooks/useElementWidth';
+import { useRootFontSize } from '../hooks/useRootFontSize';
 import DropdownMenu from './DropdownMenu';
 import HeadStartMark from './HeadStartMark';
 import { Button, IconButton } from './ui/Button';
@@ -32,6 +34,11 @@ import { FOCUS_RING } from './ui/vocabulary';
  * down the list: the status marks, the titles, and Study buttons of one width
  * whether they say Study or Continue.
  */
+/** Below this width (in rem) a worded Study leaves the title too little room
+ *  (a phone): the button is drawn as its book, its name unchanged. */
+const NARROW_LIST_REM = 30;
+export const isNarrowList = (px: number, rootPx: number) => px > 0 && px < NARROW_LIST_REM * rootPx;
+
 export const TOPIC_GRID = 'grid grid-cols-[auto_auto_minmax(0,1fr)_auto_auto] gap-x-3';
 const ROW = 'relative col-span-5 grid grid-cols-subgrid items-center ps-2 pe-2 py-2 min-h-[3.25rem] first:rounded-t-xl last:rounded-b-xl';
 const LIST = `${TOPIC_GRID} rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm divide-y divide-slate-100 dark:divide-slate-700`;
@@ -53,10 +60,12 @@ interface Props {
 }
 
 export default function TopicList({ nodes, nextId, addRow, drop }: Props) {
+    const ref = useRef<HTMLUListElement>(null);
+    const narrow = isNarrowList(useElementWidth(ref), useRootFontSize());
     return (
-        <ul data-topic-list="" className={LIST}>
+        <ul ref={ref} data-topic-list="" className={LIST}>
             {nodes.map(node => (
-                <TopicRow key={node.id} node={node} isNext={node.id === nextId} dropSide={drop?.id === node.id ? drop.side : null} />
+                <TopicRow key={node.id} node={node} isNext={node.id === nextId} narrow={narrow} dropSide={drop?.id === node.id ? drop.side : null} />
             ))}
             {addRow && <AddTopicRow />}
         </ul>
@@ -100,7 +109,7 @@ function AddTopicRow() {
                     aria-label={t("Add a topic")}
                     placeholder={t("Add a topic")}
                     enterKeyHint="done"
-                    className={`col-span-3 min-w-0 -my-1 px-1 py-1 -ms-1 bg-transparent border-0 text-base text-slate-900 dark:text-white placeholder:text-accent-fg rounded ${FOCUS_RING}`}
+                    className={`col-span-3 min-w-0 -my-1 px-2 py-1 -ms-2 bg-transparent border-0 text-base text-slate-900 dark:text-white placeholder:text-accent-fg rounded ${FOCUS_RING}`}
                 />
             </label>
         </li>
@@ -117,7 +126,22 @@ function StatusMark({ node }: { node: TreeNode }) {
     }
 }
 
-function TopicRow({ node, isNext, dropSide }: { node: TreeNode; isNext: boolean; dropSide: 'before' | 'after' | null }) {
+/** Study or Continue, the row's way in: worded, or its book alone on a narrow list. */
+function StudyButton({ node, isNext, narrow, onClick }: { node: TreeNode; isNext: boolean; narrow: boolean; onClick?: (e: React.MouseEvent) => void }) {
+    const { t } = useTranslation();
+    const goOn = isNext && leafStatus(node) === 'in_progress';
+    const label = goOn ? t("Continue {{title}}", { title: node.title }) : t("Study {{title}}", { title: node.title });
+    const variant = isNext ? 'primary' : 'neutral';
+    const icon = <BookOpen className="w-4 h-4" aria-hidden="true" />;
+    if (narrow) return <IconButton data-study="icon" size="sm" variant={variant} tooltip={false} label={label} icon={icon} onClick={onClick} />;
+    return (
+        <Button size="sm" block variant={variant} onClick={onClick} icon={icon} aria-label={label}>
+            {goOn ? t("Continue") : t("Study")}
+        </Button>
+    );
+}
+
+function TopicRow({ node, isNext, narrow, dropSide }: { node: TreeNode; isNext: boolean; narrow: boolean; dropSide: 'before' | 'after' | null }) {
     const { t } = useTranslation();
     const selectNode = useStore(s => s.selectNode);
     const selected = useStore(s => s.selectedNodeId === node.id);
@@ -234,16 +258,7 @@ function TopicRow({ node, isNext, dropSide }: { node: TreeNode; isNext: boolean;
                 )}
             </div>
             {!isNote && currentProjectId != null && status !== 'skipped' ? (
-                <Button
-                    size="sm"
-                    block
-                    variant={isNext ? 'primary' : 'neutral'}
-                    onClick={e => { e.stopPropagation(); studyNode(currentProjectId, node.id); }}
-                    icon={<BookOpen className="w-4 h-4" aria-hidden="true" />}
-                    aria-label={isNext && status === 'in_progress' ? t("Continue {{title}}", { title: node.title }) : t("Study {{title}}", { title: node.title })}
-                >
-                    {isNext && status === 'in_progress' ? t("Continue") : t("Study")}
-                </Button>
+                <StudyButton node={node} isNext={isNext} narrow={narrow} onClick={e => { e.stopPropagation(); studyNode(currentProjectId, node.id); }} />
             ) : <span aria-hidden="true" />}
             <div onClick={e => e.stopPropagation()}>
                 <DropdownMenu
@@ -280,6 +295,8 @@ function TopicRow({ node, isNext, dropSide }: { node: TreeNode; isNext: boolean;
  */
 export function TopicRowCopy({ node, isNext, columns, width }: { node: TreeNode; isNext: boolean; columns: string; width: number }) {
     const { t } = useTranslation();
+    // The row is as wide as its list, so the list's own rule gives the same button.
+    const narrow = isNarrowList(width, useRootFontSize());
     const isNote = !!node.is_note;
     const status = leafStatus(node);
     const cards = node.cards ?? 0;
@@ -299,11 +316,7 @@ export function TopicRowCopy({ node, isNext, columns, width }: { node: TreeNode;
                 </p>
                 {!isNote && cards > 0 && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{t("{{count}} cards", { count: cards })}</p>}
             </div>
-            {!isNote && status !== 'skipped' ? (
-                <Button size="sm" block variant={isNext ? 'primary' : 'neutral'} icon={<BookOpen className="w-4 h-4" aria-hidden="true" />}>
-                    {isNext && status === 'in_progress' ? t("Continue") : t("Study")}
-                </Button>
-            ) : <span />}
+            {!isNote && status !== 'skipped' ? <StudyButton node={node} isNext={isNext} narrow={narrow} /> : <span />}
             <IconButton size="sm" tooltip={false} label={t("Actions for {{title}}", { title: node.title })} icon={<MoreVertical className="w-4 h-4" />} />
         </div>
     );
