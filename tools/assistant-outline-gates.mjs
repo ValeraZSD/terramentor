@@ -302,6 +302,15 @@ const ticketRow = db.prepare('SELECT deleted_at, deleted_by FROM nodes WHERE id 
 ok('Apply deletes it as the learner\'s own delete (Recently deleted lists it)', a5.status === 200 && !!ticketRow.deleted_at && ticketRow.deleted_by === null);
 await undo(a5.json.id);
 ok('Undo brings it back in its place', !!live(tickets) && titlesUnder(travel).join('|') === 'Noted|Carded|Tickets');
+// Skip, then remove, the same untouched topic in one block: Undo brings the row back, then its status.
+const ticketsWas = live(tickets).status;
+const skipDrop = [{ op: 'skip', node: tickets }, { op: 'remove', node: tickets }];
+const p5b = await preview(skipDrop);
+const a5b = await apply(skipDrop, p5b.json?.stamp);
+ok('a skip then a remove of one untouched topic applies as a delete', a5b.status === 200 && !live(tickets), JSON.stringify(p5b.json?.steps));
+await undo(a5b.json.id);
+ok('...and Undo brings it back, in its place, with the status it had', live(tickets)?.status === ticketsWas
+    && titlesUnder(travel).join('|') === 'Noted|Carded|Tickets', JSON.stringify(live(tickets)));
 
 for (const [id, what] of [[studied, 'progress'], [noted, 'a note'], [carded, 'a card met']]) {
     const p = await preview([{ op: 'remove', node: id }]);
