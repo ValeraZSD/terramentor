@@ -33,8 +33,14 @@ import { Button, IconButton } from '../ui/Button';
  * verdict is said by saying nothing.
  */
 
-/** "Aug 7 – Dec 17, 2026": one year when both ends share it (`formatRange`). */
-const range = (from: string, to: string) => dateRangeLabel(parseDate(from), parseDate(to));
+/** "Aug 7 – Dec 17, 2026": one year when both ends share it (`formatRange`).
+ *  On a narrow card the range wraps only after its dash, never inside a date
+ *  ("Nov 16, 2026 – Jan" over "11, 2027"): every space but the one after the
+ *  dash is a no-break space. */
+const range = (from: string, to: string) =>
+    dateRangeLabel(parseDate(from), parseDate(to))
+        .replace(/\s+/g, '\u00A0')
+        .replace(/\u00A0([–—-])\u00A0/g, '\u00A0$1 ');
 
 export default function ProjectDates({ project, row, isDeck, editing, onEditingChange, onSaved, onRemove, className = '' }: {
     project: Project;
