@@ -57,7 +57,7 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
     // The strip's own scale, on a box as wide as the strip's, so every day
     // sits under its place on the strip: the start under the strip's left
     // end, today under its dot, the date under its flag.
-    const { xOf, dayOf, left, right, dateX } = chartScale(facts, first.day, today, width, rem);
+    const { xOf, dayOf, left, right, dateX } = chartScale(facts, first.day, today, width);
     // The whole course's number sits over the top line, inside the chart,
     // so no gutter pushes the chart off the strip's scale.
     const height = Math.round(6.5 * rem);

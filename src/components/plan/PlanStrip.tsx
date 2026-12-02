@@ -105,7 +105,7 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
     // past the strip's end, so the gaps between them are the real gaps in time.
     // The chart under the strip draws on the same scale.
     const from = facts.startDay;
-    const xOf = stripScale(facts, width, rem).x;
+    const xOf = stripScale(facts, width).x;
     const range = facts.range;
     const started = facts.startLabel !== null;
     const done = facts.doneDay;

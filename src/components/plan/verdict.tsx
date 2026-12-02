@@ -257,18 +257,16 @@ export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string
 /**
  * The strip's day scale, which the chart under it draws on too, so a day sits
  * at the same pixel in both: `x` takes days from today to a position in a box
- * `width` wide (the start at the left inset, a little room past the strip's
- * end), `dayAt` reads a position back as days from today.
+ * `width` wide (the start at its left edge, in line with the text above it,
+ * and a little room past the strip's end), `dayAt` reads a position back as
+ * days from today.
  */
-export function stripScale(facts: Pick<StripFacts, 'startDay' | 'endDay'>, width: number, rem: number) {
-    const pad = Math.round(0.5 * rem);
+export function stripScale(facts: Pick<StripFacts, 'startDay' | 'endDay'>, width: number) {
     const from = facts.startDay;
     const span = (facts.endDay - from) * 1.06;
-    const inner = Math.max(0, width - 2 * pad);
     return {
-        pad,
-        x: (day: number) => pad + (Math.max(0, day - from) / span) * inner,
-        dayAt: (x: number) => from + ((x - pad) / Math.max(1, inner)) * span,
+        x: (day: number) => (Math.max(0, day - from) / span) * width,
+        dayAt: (x: number) => from + (x / Math.max(1, width)) * span,
     };
 }
 
@@ -279,8 +277,8 @@ export function stripScale(facts: Pick<StripFacts, 'startDay' | 'endDay'>, width
  * grid's ends (the strip's track runs from its start to the box's right
  * edge), and `dateX` is the flag's place.
  */
-export function chartScale(facts: Pick<StripFacts, 'startDay' | 'endDay' | 'dateDay'>, firstDay: string, today: string, width: number, rem: number) {
-    const scale = stripScale(facts, width, rem);
+export function chartScale(facts: Pick<StripFacts, 'startDay' | 'endDay' | 'dateDay'>, firstDay: string, today: string, width: number) {
+    const scale = stripScale(facts, width);
     const offset = dayNum(firstDay) - dayNum(today);
     const left = scale.x(facts.startDay);
     return {

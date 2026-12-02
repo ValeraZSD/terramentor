@@ -1002,20 +1002,21 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
 
     // The chart draws on the strip's own scale, so a day sits at one pixel in
     // both. A start 100 days back, a strip to day 300: 400 days, times 1.06 for
-    // the room past the end, over 1000 px less a 8 px inset each side (rem 16).
-    const sc = typeof panel.stripScale === 'function' ? panel.stripScale({ startDay: -100, endDay: 300 }, 1000, 16) : undefined;
+    // the room past the end, over the whole 1000 px box: the start sits at its
+    // left edge, in line with the text above and below the strip.
+    const sc = typeof panel.stripScale === 'function' ? panel.stripScale({ startDay: -100, endDay: 300 }, 1000) : undefined;
     const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-6;
-    check('the strip\'s scale: the start at the 8 px inset, today 100/424 of the 984 px on, day 300 at 400/424',
-        near(sc?.x(-100), 8) && near(sc?.x(0), 8 + (100 / 424) * 984) && near(sc?.x(300), 8 + (400 / 424) * 984),
+    check('the strip\'s scale: the start at the box\'s left edge (0 px, no inset), today 100/424 of the 1000 px on, day 300 at 400/424',
+        near(sc?.x(-100), 0) && near(sc?.x(0), (100 / 424) * 1000) && near(sc?.x(300), (400 / 424) * 1000),
         show(sc && [sc.x(-100), sc.x(0), sc.x(300)]));
-    check('…and reads a position back as its day', near(sc?.dayAt(8 + (100 / 424) * 984), 0) && near(sc?.dayAt(8), -100), show(sc && [sc.dayAt(8 + (100 / 424) * 984), sc.dayAt(8)]));
+    check('…and reads a position back as its day', near(sc?.dayAt((100 / 424) * 1000), 0) && near(sc?.dayAt(0), -100), show(sc && [sc.dayAt((100 / 424) * 1000), sc.dayAt(0)]));
     // The chart's axis on it: a series from that start, a date on day 250. Its
-    // first day under the strip's start (8 px), its day 100 (today) under the
+    // first day under the strip's start (0 px), its day 100 (today) under the
     // dot, the date's line under the flag, the grid to the box's right edge
     // as the strip's track.
-    const cs = typeof panel.chartScale === 'function' ? panel.chartScale({ startDay: -100, endDay: 300, dateDay: 250 }, ago(100), TODAY, 1000, 16) : undefined;
-    check('the chart on the strip\'s scale: its first day at the start (8 px), today (day 100) at the strip\'s today, the date at the flag (350/424 on)',
-        near(cs?.xOf(0), 8) && near(cs?.left, 8) && near(cs?.xOf(100), 8 + (100 / 424) * 984) && near(cs?.dateX, 8 + (350 / 424) * 984),
+    const cs = typeof panel.chartScale === 'function' ? panel.chartScale({ startDay: -100, endDay: 300, dateDay: 250 }, ago(100), TODAY, 1000) : undefined;
+    check('the chart on the strip\'s scale: its first day at the start (0 px), today (day 100) at the strip\'s today, the date at the flag (350/424 on)',
+        near(cs?.xOf(0), 0) && near(cs?.left, 0) && near(cs?.xOf(100), (100 / 424) * 1000) && near(cs?.dateX, (350 / 424) * 1000),
         show(cs && { first: cs.xOf(0), left: cs.left, today: cs.xOf(100), date: cs.dateX }));
     check('…its grid ends where the strip\'s track does, at the box\'s right edge, and a position reads back as its day',
         cs?.right === 1000 && near(cs?.dayOf(cs.xOf(37)), 37), show(cs && { right: cs.right, day37: cs.dayOf(cs.xOf(37)) }));
