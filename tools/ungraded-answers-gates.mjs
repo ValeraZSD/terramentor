@@ -234,6 +234,7 @@ const stubs = {
         export const themeKeyOf = () => 'light';
         export const isDarkTheme = () => false;`,
     'Markdown': `import { createElement } from 'react'; export default function Markdown({ content }) { return createElement('span', null, content); }`,
+    'CodeEditor': `import { createElement } from 'react'; export default function CodeEditor({ value, readOnly }) { return createElement('textarea', { value, readOnly, onChange() { }, 'data-editor': '' }); }`,
     'codeLanguages': `import { createElement } from 'react'; export const highlightLanguage = (l) => l; export default function SyntaxHighlighter({ children }) { return createElement('pre', null, children); }`,
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
         let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
@@ -247,6 +248,7 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.?\/(\.\.\/)*(Markdown|MathText)$/ }, () => ({ path: 'Markdown', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.?\/(\.\.\/)*codeLanguages$/ }, () => ({ path: 'codeLanguages', namespace: 'stub' }));
+        b.onResolve({ filter: /^\.\/CodeEditor$/ }, () => ({ path: 'CodeEditor', namespace: 'stub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: repo }));
         // A copy under --root imports its neighbours: the copy's own when
         // the checkout carries one, else this tree's.
@@ -265,7 +267,7 @@ const out = join(bundleDir, 'bundle.cjs');
 const entry = (name, file) => `export { default as ${name} } from '${join(compRoot, file).replace(/\\/g, '/')}';`;
 await esbuild.build({
     stdin: {
-        contents: [entry('MasteryGateModal', 'MasteryGateModal.tsx'), entry('DrillPlayer', 'drills/DrillPlayer.tsx'), entry('PlacementModal', 'PlacementModal.tsx')].join('\n'),
+        contents: [entry('MasteryGateModal', 'MasteryGateModal.tsx'), entry('DrillPlayer', 'drills/DrillPlayer.tsx'), entry('PlacementModal', 'PlacementModal.tsx'), entry('AnswerReviewItem', 'answer/AnswerReviewItem.tsx')].join('\n'),
         resolveDir: repo, loader: 'tsx',
     },
     bundle: true, format: 'cjs', platform: 'node', outfile: out,
@@ -276,7 +278,7 @@ await esbuild.build({
 });
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { MasteryGateModal, DrillPlayer, PlacementModal } = require(out);
+const { MasteryGateModal, DrillPlayer, PlacementModal, AnswerReviewItem } = require(out);
 const h = React.createElement;
 const act = (fn) => React.act(fn);
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 40)); });
@@ -367,6 +369,30 @@ async function sit(answers, set, { failFirst = false } = {}) {
     const [first, second] = m.sent;
     check('a resend after the unmarked answer is marked is a new sitting (new attempt id)', !!first?.failed && second?.total === 5 && !!second?.attemptId && second.attemptId !== first.attemptId,
         JSON.stringify(m.sent.map(s => ({ failed: s.failed, total: s.total, id: s.attemptId }))));
+    m.done();
+}
+{
+    // The same, with nothing unmarked: a verdict that changes when the
+    // answers are graded again also makes a new sitting.
+    const m = await sit(['RIGHT a', 'RIGHT b', 'RIGHT c', 'RIGHT d', 'WRONG e'], 4, { failFirst: true });
+    globalThis.__api.checkAnswer = async () => ({ correct: true, explanation: 'Right.' });
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    const [first, second] = m.sent;
+    check('...and so is a resend whose score came out different', !!first?.failed && second?.score === 5 && !!second?.attemptId && second.attemptId !== first.attemptId,
+        JSON.stringify(m.sent.map(s => ({ failed: s.failed, score: s.score, id: s.attemptId }))));
+    m.done();
+}
+
+{
+    // A code answer reads as a block: the locked editor, painted with the
+    // verdict. One that was not marked has no verdict to paint.
+    const question = { type: 'code', language: 'ruby', question: 'Print the stage.', correct_answer: 'puts 1', explanation: 'Because.' };
+    const m = mount(h(AnswerReviewItem, { question, answer: 'puts 2', correct: false, unmarked: true, explanation: '' }));
+    await settle();
+    const editor = m.host.querySelector('textarea');
+    check('an unmarked code answer is not painted wrong, and stays locked', !m.host.querySelector('[class*="border-red-"]') && !!editor?.readOnly,
+        m.host.innerHTML.match(/border-(red|emerald|slate)-\d+/g)?.join(' '));
     m.done();
 }
 
