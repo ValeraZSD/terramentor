@@ -149,6 +149,7 @@ export async function gradeAnswer(
         const res = await api.checkAnswer(question.question, question.correct_answer, answer, {
             format: question.type,
             language: question.language,
+            tests: question.type === 'code' ? question.tests : undefined,
             // Only for a task that tests form: the server then marks the form,
             // in the language of the topic's course.
             ...(form ? { testsForm: true, ...(nodeId ? { nodeId } : {}) } : {}),
