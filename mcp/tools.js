@@ -139,7 +139,7 @@ async function finishFormCheck(app, token, responses) {
     if (res.unproven) {
         return reply(`The mastery check on "${title}" could not count: ${res.tooFewMarked
             ? `too few answers could be marked. ${res.unmarkedText}`
-            : 'too few of its questions are confirmed yet.'} Terramentor recorded `
+            : `too few of its questions are confirmed yet.${res.unmarkedText ? ` ${res.unmarkedText}` : ''}`} Terramentor recorded `
             + 'no result; the learner can try again later.', { nodeId: r.topic?.id, title, result: { counted: false } });
     }
     const pct = res.total ? Math.round((res.score / res.total) * 100) : 0;

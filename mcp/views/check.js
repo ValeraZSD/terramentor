@@ -225,7 +225,7 @@
             if (r.unproven) {
                 tellModel(`The mastery check on "${title}" could not count: ${r.tooFewMarked
                     ? `too few answers could be marked. ${r.unmarkedText} `
-                    : 'too few of its questions are confirmed yet. '}`
+                    : `too few of its questions are confirmed yet. ${r.unmarkedText ? `${r.unmarkedText} ` : ''}`}`
                     + 'Terramentor recorded no result; the learner can try again later.', { counted: false });
             } else {
                 const pct = Math.round((r.score / r.total) * 100);
