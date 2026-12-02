@@ -109,6 +109,9 @@ check('--shard axe runs the axe suite and nothing else', axeRun.status === 0 && 
 const browserRun = runRunner(['--suites-dir', lanes, '--shard', 'browser'], { RUN_GATES_FIXTURE_DIR: scratch });
 check('--shard browser runs the other browser suites and nothing else',
     browserRun.status === 0 && JSON.stringify(ran(browserRun.out)) === '["perf-budget-gates.mjs","plan-views-gates.mjs"]', browserRun.out);
+const leafRun = runRunner(['--suites-dir', lanes, '--shard', 'browser-other'], { RUN_GATES_FIXTURE_DIR: scratch });
+check('--shard browser-other, one shard of the browser group, runs its suites and nothing else',
+    leafRun.status === 0 && JSON.stringify(ran(leafRun.out)) === '["perf-budget-gates.mjs","plan-views-gates.mjs"]', leafRun.out);
 const bad = runRunner(['--shard', 'axes', '--list']);
 check('an unknown shard is refused with exit 2', bad.status === 2, bad.out);
 const empty = runRunner(['--suites-dir', join(toolsDir, 'fixtures', 'run-gates', 'basic'), '--shard', 'axe']);

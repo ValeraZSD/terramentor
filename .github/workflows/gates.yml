@@ -149,8 +149,8 @@ jobs:
       matrix:
         node: ['24']
         # The Windows runner is the slower one and nothing waits for a runner, so
-        # the browser suites are on three runners and the rest on two (the split
-        # is tools/run-gates.mjs's, by the suites' times there).
+        # the browser suites are on three runners (placed by their times here)
+        # and the rest on two (split by a hash of the names; tools/run-gates.mjs).
         shard: ['axe', 'browser-scroll', 'browser-layout', 'browser-other', 'rest-1', 'rest-2']
 
     # Bash here too: under PowerShell the loop below is a parse error rather

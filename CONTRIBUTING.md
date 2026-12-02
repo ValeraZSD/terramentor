@@ -158,10 +158,10 @@ alone because it reads every file under `tools/` while other suites write there,
 `--jobs 1` runs them one after another in name order, as before. Each suite's output is printed
 whole when it ends, a failing one's under its `FAIL` line, and the run ends with the ten slowest
 suites. A suite that runs past its time limit is stopped together with every process it started.
-CI splits the suites over several runners per platform with `--shard`: `axe` (axe-gates alone),
-`browser` (the other browser suites) and `rest`, and on Windows `browser` over `browser-scroll`,
-`browser-layout` and `browser-other` and `rest` over `rest-1` and `rest-2`;
-`npm test -- --shard rest --list` prints what one shard runs. `npm test -- security dns-pinning`
+CI splits the suites over several runners per platform with `--shard`. The shards are `axe`
+(axe-gates alone), `browser-scroll`, `browser-layout` and `browser-other` (the other browser
+suites), and `rest-1` and `rest-2` (everything else); `browser` and `rest` name those groups
+together. `npm test -- --shard rest --list` prints what a shard runs. `npm test -- security dns-pinning`
 runs only `tools/security-gates.mjs` and `tools/dns-pinning-gates.mjs`; a name that matches no
 suite is refused.
 A suite therefore must not take a fixed port, a fixed temp folder or a fixed file in the repo
