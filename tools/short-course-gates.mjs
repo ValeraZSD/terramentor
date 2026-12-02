@@ -737,6 +737,12 @@ ok('a row added at the top with nothing in it is a topic, not a phase', (await p
 db.prepare('UPDATE nodes SET parent_id = ? WHERE id = ?').run(grow, nodes[0].id);
 row = await projectRow(pid);
 ok('a course made from a link that grows a phase stays on the list, and counts its phase', row?.phase_count === 1 && row.creation_state === null, row && [row.phase_count, row.creation_state]);
+// A run in phases writing more of it is not "Writing the topics": the course
+// keeps its card's actions and its way to that run's screen.
+db.prepare('UPDATE projects SET ai_generating = 1 WHERE id = ?').run(pid);
+row = await projectRow(pid);
+db.prepare('UPDATE projects SET ai_generating = 0 WHERE id = ?').run(pid);
+ok('a course made from a link that is written further in phases is not "being written"', row?.creation_state === null, row && row.creation_state);
 db.prepare('UPDATE nodes SET parent_id = NULL WHERE id = ?').run(nodes[0].id);
 db.prepare('DELETE FROM nodes WHERE id = ?').run(grow);
 ok('and counts none when it is one level again', (await projectRow(pid))?.phase_count === 0);

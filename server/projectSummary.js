@@ -18,12 +18,12 @@ import * as tasks from './tasks.js';
  * while its topics are written in one call (server/shortCourses.js):
  * `building` while that call runs or waits its turn, `failed` when it ended
  * with no topics (the card offers Try again), null once it has topics, and
- * null for every other course (a run in phases has its own screen).
+ * null for every other course and for one with topics, even while a run in
+ * phases writes more of it (that run has its own screen).
  */
 export function creationState(project) {
-    if (!project.made_from) return null;
-    if (project.ai_generating || tasks.findActive({ kind: 'short_course', projectId: project.id })) return 'building';
-    return project.node_count ? null : 'failed';
+    if (!project.made_from || project.node_count) return null;
+    return project.ai_generating || tasks.findActive({ kind: 'short_course', projectId: project.id }) ? 'building' : 'failed';
 }
 
 // Counts come in two flavours and the difference matters:
