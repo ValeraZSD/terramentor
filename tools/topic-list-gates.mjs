@@ -401,14 +401,16 @@ try {
     const { host, act, window: w } = board;
     const input = host.querySelector('input[data-add-topic]');
     const setValue = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set;
-    act(() => { input.focus(); setValue.call(input, 'Rotation'); input.dispatchEvent(new w.Event('input', { bubbles: true })); });
-    await act(async () => {
-        input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        await new Promise((r) => setTimeout(r, 0));
-    });
-    eq('…a topic added after the last card joins a run of rows before the adding row', columnSequence(host).at(-1), ['rows', ['Rotation', '+add']]);
+    if (input) {
+        act(() => { input.focus(); setValue.call(input, 'Rotation'); input.dispatchEvent(new w.Event('input', { bubbles: true })); });
+        await act(async () => {
+            input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            await new Promise((r) => setTimeout(r, 0));
+        });
+    }
+    eq('…a topic added after the last card joins a run of rows before the adding row', columnSequence(host)?.at(-1) ?? null, ['rows', ['Rotation', '+add']]);
     eq('…and the field typed in stays in the page, empty and focused, for the next',
-        [input.isConnected, input.value, document.activeElement === input], [true, '', true]);
+        input && [input.isConnected, input.value, document.activeElement === input], [true, '', true]);
 } finally {
     board.unmount();
     db.prepare('DELETE FROM nodes WHERE project_id = ? AND parent_id IS NULL AND title = ?').run(mixed, 'Rotation');
