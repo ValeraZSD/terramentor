@@ -3898,12 +3898,44 @@ function curriculumLanguageRule(lang) {
 // the code keeps at most the top of it (creationStages.js).
 const sizeOf = (size) => COURSE_SIZES[size] || COURSE_SIZES[DEFAULT_COURSE_SIZE];
 
-const COURSE_SIZE_RULE = `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":
-- "short": one chapter or one topic of a subject, one unit of an exam, a single method or skill: ${rangeText(COURSE_SIZES.short.phases)} phases;
-- "standard": several connected topics, about a term's worth of study: ${rangeText(COURSE_SIZES.standard.phases)} phases;
-- "full": a whole subject, a complete syllabus or a long book: ${rangeText(COURSE_SIZES.full.phases)} phases.
-Teach what was asked for and leave out what was not. Background the learner needs first is a short review inside the first phase, never a phase of its own, unless the description says they lack it. No two phases teach the same thing: a later phase USES what an earlier one taught and moves on.
+const SIZE_LINES = {
+    short: `- "short": one chapter or one topic of a subject, one unit of an exam, a single method or skill: ${rangeText(COURSE_SIZES.short.phases)} phases;`,
+    standard: `- "standard": several connected topics, about a term's worth of study: ${rangeText(COURSE_SIZES.standard.phases)} phases;`,
+    full: `- "full": a whole subject, a complete syllabus or a long book: ${rangeText(COURSE_SIZES.full.phases)} phases.`,
+};
+const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. Background the learner needs first is a short review inside the first phase, never a phase of its own, unless the description says they lack it. No two phases teach the same thing: a later phase USES what an earlier one taught and moves on.
 `;
+
+/**
+ * The phase plan's size rule for the learner's Size choice (courseSize.js
+ * SIZE_CHOICES): with Auto the plan judges among all three sizes; Medium is
+ * the learner's and fixes the count; Long ('full') leaves the plan standard or full.
+ * The size key it must put in "size" goes with it, for the format line.
+ */
+export function courseSizeRule(choice) {
+    if (choice === 'short') {
+        return {
+            keys: 'short',
+            rule: `SIZE: the learner asked for a short course: write ${rangeText(COURSE_SIZES.short.phases)} phases, and put "short" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+        };
+    }
+    if (choice === 'medium') {
+        return {
+            keys: 'medium',
+            rule: `SIZE: the learner asked for a medium course, smaller than a whole subject: write ${rangeText(COURSE_SIZES.medium.phases)} phases, and put "medium" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+        };
+    }
+    if (choice === 'full') {
+        return {
+            keys: 'standard or full',
+            rule: `SIZE: the learner asked for a long course. Judge how much the subject needs, from the name, the description and the notes above, and put your judgement in "size":\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+        };
+    }
+    return {
+        keys: 'short, standard or full',
+        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${SIZE_LINES.short}\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+    };
+}
 
 // Every level of the outline (phases, sections, topics) is shown the
 // project's Description, what the learner asked to learn, and held to it. A
@@ -5103,10 +5135,15 @@ Rules:
     // project is being built from some: `{system, user}` appended to each half,
     // or '' for both — so a creation without files sends the prompts with no
     // files block at all.
-    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null } = {}) => ({
-        system: `Create the top-level categories (phases) for a learning project.\nCRITICAL: Output ONLY a JSON object with a "size" and a "categories" array.\nGenerate chronological learning phases that align with the strategic planning notes above.\n${COURSE_SIZE_RULE}${GOAL_SCOPE_RULE}Format:\n{\n  "size": "<short, standard or full>",\n  "categories": [\n    { "title": "Phase 1: Foundations", "description": "What this covers" }\n  ]\n}\n${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
+    // `sizeChoice` is the learner's pick in the New course form (courseSize.js
+    // SIZE_CHOICES); 'auto' or none leaves the size to the plan.
+    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null, sizeChoice = 'auto' } = {}) => {
+        const sizeRule = courseSizeRule(sizeChoice);
+        return {
+        system: `Create the top-level categories (phases) for a learning project.\nCRITICAL: Output ONLY a JSON object with a "size" and a "categories" array.\nGenerate chronological learning phases that align with the strategic planning notes above.\n${sizeRule.rule}${GOAL_SCOPE_RULE}Format:\n{\n  "size": "<${sizeRule.keys}>",\n  "categories": [\n    { "title": "Phase 1: Foundations", "description": "What this covers" }\n  ]\n}\n${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `PROJECT CONTEXT:\n  Project Name: ${projectName}\n  Description: ${projectDescription}\n  Your previous thoughts: ${thinkingContext}\n  Summary: ${projectSummary}${sources?.user || ''}`
-    }),
+        };
+    },
     // `size` is the plan's (server/courseSize.js); `plan` every phase in
     // order and `earlier` the sections the phases before this one already
     // have, so a phase does not write again what another teaches.
