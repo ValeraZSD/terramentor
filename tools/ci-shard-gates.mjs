@@ -119,9 +119,17 @@ check('--shard axe runs the axe suite and nothing else', axeRun.status === 0 && 
 const browserRun = runRunner(['--suites-dir', lanes, '--shard', 'browser'], { RUN_GATES_FIXTURE_DIR: scratch });
 check('--shard browser runs the other browser suites and nothing else',
     browserRun.status === 0 && JSON.stringify(ran(browserRun.out)) === '["perf-budget-gates.mjs","plan-views-gates.mjs"]', browserRun.out);
-const leafRun = runRunner(['--suites-dir', lanes, '--shard', 'browser-other'], { RUN_GATES_FIXTURE_DIR: scratch });
-check('--shard browser-other, one shard of the browser group, runs its suites and nothing else',
-    leafRun.status === 0 && JSON.stringify(ran(leafRun.out)) === '["perf-budget-gates.mjs","plan-views-gates.mjs"]', leafRun.out);
+// shards/ holds one suite from each browser shard plus axe, so a group and one of its shards
+// give different answers here.
+const shardsDir = join(toolsDir, 'fixtures', 'run-gates', 'shards');
+const groupRun = runRunner(['--suites-dir', shardsDir, '--shard', 'browser']);
+check('--shard browser runs the suites of all three browser shards',
+    groupRun.status === 0 && JSON.stringify(ran(groupRun.out)) === '["page-scroll-gates.mjs","panel-fit-gates.mjs","plan-views-gates.mjs"]', groupRun.out);
+for (const [shard, want] of [['browser-scroll', 'page-scroll-gates.mjs'], ['browser-layout', 'panel-fit-gates.mjs'], ['browser-other', 'plan-views-gates.mjs']]) {
+    const leafRun = runRunner(['--suites-dir', shardsDir, '--shard', shard]);
+    check(`--shard ${shard}, one shard of the browser group, runs only ${want}`,
+        leafRun.status === 0 && JSON.stringify(ran(leafRun.out)) === JSON.stringify([want]), leafRun.out);
+}
 const bad = runRunner(['--shard', 'axes', '--list']);
 check('an unknown shard is refused with exit 2', bad.status === 2, bad.out);
 const empty = runRunner(['--suites-dir', join(toolsDir, 'fixtures', 'run-gates', 'basic'), '--shard', 'axe']);
