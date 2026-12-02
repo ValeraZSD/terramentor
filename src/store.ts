@@ -8,6 +8,7 @@ import { clientExtension } from './clientExtension';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
+import { topLevelWords } from './utils/outlineWords';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
@@ -2608,11 +2609,16 @@ export const useStore = create<AppState>((set, get) => ({
     createNode: async (nodeData) => {
         const projectId = get().currentProjectId;
         if (!projectId) return null;
+        // A row at the top is named as the board's Add button named it, so the
+        // course's shape is read before the new row changes it: the first row
+        // of an empty course is a phase, though alone it makes the course one level.
+        const top = nodeData.parent_id == null
+            ? topLevelWords(get().tree, get().projects.find(p => p.id === projectId))
+            : null;
         try {
             const created = await api.createNode({ ...nodeData, project_id: projectId });
             await get().refreshNodes();
-            // The tree's top level is what the page calls a category.
-            get().addToast('success', nodeData.parent_id == null ? i18n.t('Category created') : i18n.t('Item created'));
+            get().addToast('success', top ? i18n.t(top.created) : i18n.t('Item created'));
             return created;
         } catch (e: any) {
             get().addToast('error', i18n.t('Failed to create item'), e.message);
