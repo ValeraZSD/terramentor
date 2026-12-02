@@ -1701,6 +1701,14 @@ addColumnIfMissing('projects', 'generated_by', 'TEXT DEFAULT NULL');
 // own column rather than overloading one that something already reads.
 addColumnIfMissing('media_files', 'generated_by', 'TEXT DEFAULT NULL');
 
+// **What a model-written check bank was written from** (server/studyMaterial.js
+// `checkLessons`): `lesson` = from the topic's written lessons, so it asks only
+// what they taught, and once it can hold a check it replaces the app's unanswered
+// older banks of the topic (`retireOutlineBanks`). NULL = from the topic's
+// outline alone (a head start, a
+// check taken before the last part, a bank from before this column, an import).
+addColumnIfMissing('quizzes', 'origin', 'TEXT DEFAULT NULL');
+
 // **What the deck's author printed on the QUESTION beside the word.** Anki's
 // card template is the only thing that knows this — a vocabulary deck's is `{{Word}}` then
 // `{{Sentence}}` — and the importer used to flatten every field but the prompt
