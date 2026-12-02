@@ -21,7 +21,8 @@ import { DialogFooter } from './ui/Dialog';
 import ReportItem, { reportedLine } from './ui/ReportItem';
 import { UncheckedNote } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
-import { gotNoAnswer, isSlowCheck } from '../utils/serverReach';
+import { gotNoAnswer, isSlowCheck, isUnreached } from '../utils/serverReach';
+import { holdReload } from '../utils/freshness';
 import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
 
@@ -93,6 +94,11 @@ export default function MasteryGateModal({
     const down = useServerDown();
     const [unreached, setUnreached] = useState<false | 'lost' | 'slow' | 'unsaved'>(false);
     useEffect(() => { if (!down) setUnreached(false); }, [down]);
+    // Answers given and not yet recorded live only in this dialog: an update's
+    // reload waits for them (`utils/freshness.ts`), or the computer coming
+    // back with a new build would wipe them.
+    const answering = isOpen && !submitted && Object.keys(answers).length > 0;
+    useEffect(() => (answering ? holdReload('mastery-check') : undefined), [answering]);
     const [generating, setGenerating] = useState<boolean | 'timeout'>(false);
     // Live count of characters the model has emitted while generating the quiz —
     // streamed over SSE so the loading state feels alive (as the Tutor chat does).
@@ -146,6 +152,12 @@ export default function MasteryGateModal({
     // again sends them as they were, with the same attempt id, rather than
     // asking the checker again for a score that could come out different.
     const gradedRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number } | null>(null);
+    // A sitting whose save went out and got no reply: it may have landed. Until
+    // a reply comes, Send again sends exactly it, with its attempt id, and the
+    // answers stay as they were sent; an edit would be a second sitting the
+    // server answers with the first one's stored outcome.
+    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: Record<number, string>; out: number[] } | null>(null);
+    const [awaitingReply, setAwaitingReply] = useState(false);
 
     useEffect(() => {
         if (!isOpen || !nodeId) {
@@ -167,6 +179,8 @@ export default function MasteryGateModal({
         setAnswerResults({});
         setSubmitted(false);
         setResult(null);
+        sentRef.current = null;
+        setAwaitingReply(false);
         setCharCount(0);
         setThinkingChars(0);
         setLoadingModel(false);
@@ -457,8 +471,10 @@ export default function MasteryGateModal({
         setUnreached(false);
         let saving = false;
         try {
-            const out = new Set(questions.flatMap((_, i) => (isReported(i) ? [i] : [])));
-            const answerKey = JSON.stringify([answers, [...out]]);
+            const resend = sentRef.current?.questions === questions ? sentRef.current : null;
+            const given = resend?.answers ?? answers;
+            const out = resend ? new Set(resend.out) : new Set(questions.flatMap((_, i) => (isReported(i) ? [i] : [])));
+            const answerKey = JSON.stringify([given, [...out]]);
             const prior = gradedRef.current?.questions === questions && gradedRef.current.answers === answerKey ? gradedRef.current : null;
             let correct = prior?.correct ?? 0;
             const results: Record<number, CheckResult> = prior ? { ...prior.results } : {};
@@ -472,7 +488,7 @@ export default function MasteryGateModal({
                 // other words. An unanswered question is graded as what an
                 // untouched input already answers (an ordering: the served
                 // order; anything else: nothing, which is wrong).
-                const userAnswer = answers[i] || defaultAnswer(q);
+                const userAnswer = given[i] || defaultAnswer(q);
                 if (!userAnswer.trim()) { results[i] = { correct: false, explanation: q.explanation }; continue; }
                 const graded = await gradeAnswer(q, userAnswer, { nodeId: q.ghostNodeId ?? nodeId });
                 if (graded.correct) correct++;
@@ -504,13 +520,16 @@ export default function MasteryGateModal({
             // opened again from the day's ledger (server/sittingReview.js).
             const review = questions.flatMap((q, i) => (out.has(i) ? [] : [{
                 question: q,
-                answer: answers[i] || defaultAnswer(q),
+                answer: given[i] || defaultAnswer(q),
                 correct: !!results[i]?.correct,
                 ...(results[i]?.partial ? { partial: true } : {}),
                 ...(results[i]?.explanation ? { explanation: results[i].explanation } : {}),
             }]));
             saving = true;
+            sentRef.current = { questions, answers: given, out: [...out] };
             const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptRef.current.id, review);
+            sentRef.current = null;
+            setAwaitingReply(false);
             setUnreached(false);
 
             // The server found too little checked among what was asked (fewer
@@ -541,6 +560,12 @@ export default function MasteryGateModal({
             // which re-reads the tree and the dashboard, tells the card that
             // opened the check and looks for a finished project.
         } catch (err: unknown) {
+            // The save went out and no reply came (no answer, or our own
+            // timeout): it may have landed, so the next send is this one again.
+            // A reply of any kind (a refusal) ends that.
+            const noReply = saving && (isUnreached(err) || (err as { timedOut?: unknown } | null)?.timedOut === true);
+            if (!noReply) sentRef.current = null;
+            setAwaitingReply(noReply);
             // A check or the save got no answer from the computer: no
             // verdicts are shown and nothing was recorded. The note says which:
             // after a lost save the answers WERE checked.
@@ -778,6 +803,9 @@ export default function MasteryGateModal({
                                                     question={q}
                                                     value={answers[currentQ] || ''}
                                                     onChange={(answer) => handleAnswer(currentQ, answer)}
+                                                    // Sent with no reply yet: what is on
+                                                    // screen is what Submit sends again.
+                                                    disabled={awaitingReply}
                                                 />
                                                 {answerHint(q, forgiveSpelling) && (
                                                     <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">{t(answerHint(q, forgiveSpelling)!)}</p>
