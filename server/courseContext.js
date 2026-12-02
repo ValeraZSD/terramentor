@@ -2,6 +2,7 @@ import db from './database.js';
 import { savedLessonParts } from './savedLessons.js';
 import { WORK_LEAF } from './today.js';
 import { teachingText } from './lessonSources.js';
+import { specFencesForReading } from './specFences.js';
 
 /**
  * Where a topic sits in its course, for the feed's lesson writer.
@@ -49,12 +50,6 @@ export const PREVIOUS_TOPIC_CHARS = 2400;
 const TITLE_CHARS = 120;
 const TRAIL_CHARS = 120;
 const DAY_MS = 86_400_000;
-
-// Visual specs are for the renderer, not for the next author: what was TAUGHT
-// matters, a stripped SVG does not. Real code blocks stay — in a programming
-// course the code is the running example. Same set feedGen strips from the
-// earlier parts of a topic.
-const SPEC_FENCES = /^```(mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?^```/gm;
 
 /**
  * A timestamp as milliseconds, from either shape this database writes: the ISO
@@ -130,10 +125,15 @@ export function boundText(text, max, from = 'end') {
     return `[…] ${cut.slice(start).trimStart()}`;
 }
 
-/** The previous topic's lessons as served, visuals stripped, in reading order. */
+/**
+ * The previous topic's lessons as served, in reading order. A visual's spec is
+ * for the renderer, not the next author: it reads `[visual]`. A drill reads as
+ * its pairs, and a real code block stays: in a programming course the code is
+ * the running example (specFences.js).
+ */
 export function shownLessonText(lessonContents) {
     return (lessonContents || [])
-        .map(c => String(c || '').replace(SPEC_FENCES, '[visual]').trim())
+        .map(c => specFencesForReading(String(c || '')).trim())
         .filter(Boolean)
         .join('\n\n');
 }

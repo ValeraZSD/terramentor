@@ -17,7 +17,8 @@ import { isUnavailable } from './embeddings.js';
 import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
-import { lessonSourcesFor, resolveLessonCitations, teachingText, SPEC_FENCES } from './lessonSources.js';
+import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
+import { specFencesForReading } from './specFences.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, rewriteAskedFor, setRewrite } from './itemReports.js';
@@ -824,14 +825,16 @@ function normalizePart(p) {
 /**
  * Text of the parts written BEFORE `curIndex`, so the next part continues the
  * sequence instead of re-teaching. Fenced visual SPECS are stripped (the next
- * part needs to know what was TAUGHT, not carry an SVG); real code blocks are
+ * part needs to know what was TAUGHT, not carry an SVG), a drill reads as its
+ * pairs (specFences.js); real code blocks are
  * KEPT, because in a programming topic the code is the taught thing and the
  * running example lives in it. Each prior part is
  * capped at an EQUAL share of PRIOR_PARTS_TOTAL (total / number-of-prior-parts),
  * so every part stays represented rather than the nearest ones eating the budget.
- * Returned in reading order [{ title, content }].
+ * Returned in reading order [{ title, content }]. Exported for
+ * tools/drill-reading-gates.mjs.
  */
-function collectPriorParts(nodeId, parts, curIndex) {
+export function collectPriorParts(nodeId, parts, curIndex) {
     // Gather every earlier part that actually has taught text.
     const collected = [];
     // A part the learner reported is not taught text the next part builds on
@@ -839,7 +842,7 @@ function collectPriorParts(nodeId, parts, curIndex) {
     for (const part of savedLessonParts(nodeId, { before: curIndex })) {
         // Without its sources line: a later part shown a finished source list
         // writes one of its own instead of leaving it to the app.
-        const content = teachingText(part.markdown || '').replace(SPEC_FENCES, '[visual]').trim();
+        const content = specFencesForReading(teachingText(part.markdown || '')).trim();
         if (!content) continue;
         collected.push({ title: parts[part.partIndex - 1]?.title || `Part ${part.partIndex}`, content });
     }
