@@ -627,8 +627,9 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                         )}
                         {!feedback && (
                             <div className="mt-3 flex justify-center gap-2">
-                                {/* No verdict, and the checker may stay out: the
-                                    item can be left unscored, as a reported one is. */}
+                                {/* No verdict (the checker out, or unsure), and it
+                                    may stay that way: the item can be left
+                                    unscored, as a reported one is. */}
                                 {unmarked && !checking && (
                                     <Button variant="neutral" onClick={() => advance(null)}>
                                         {t("Skip")}

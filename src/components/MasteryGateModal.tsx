@@ -491,8 +491,9 @@ export default function MasteryGateModal({
             // answer changed since that send is a new one — the server answers a
             // replayed id with the outcome it stored, which would not be this score.
             // A report since a failed send changes what is sent: a new one too,
-            // and so does an answer marked now that had no verdict then.
-            const answerKey = JSON.stringify([answers, [...out], [...unmarked]]);
+            // and so does a score that came out different when regraded (an
+            // answer marked now that had no verdict then, or a changed verdict).
+            const answerKey = JSON.stringify([answers, [...out], [...unmarked], correct, total]);
             if (attemptRef.current?.questions !== questions || attemptRef.current.answers !== answerKey) {
                 attemptRef.current = { questions, answers: answerKey, id: newAttemptId() };
             }
