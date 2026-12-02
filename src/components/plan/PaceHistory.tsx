@@ -198,7 +198,7 @@ export default function PaceHistory({ chart, facts, unit, total, today, deadline
                                 className="stroke-slate-400 dark:stroke-slate-500" strokeWidth={1} />
                         )}
                         <path d={line} fill="none" className="stroke-accent-fg" strokeWidth={2}
-                            strokeLinejoin="round" strokeLinecap="round" />
+                            strokeLinejoin="round" strokeLinecap="butt" />
                         <circle cx={at ? at.x : todayX} cy={at ? at.y : yOf(last.done)} r={4}
                             className="fill-accent-fg stroke-white dark:stroke-slate-800" strokeWidth={2} />
                     </svg>

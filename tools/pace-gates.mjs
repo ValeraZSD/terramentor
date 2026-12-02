@@ -1027,6 +1027,10 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
     check('…the strip places days with stripScale and the chart with chartScale, and neither keeps a scale of its own',
         /chartScale\(/.test(chartSrc) && /stripScale\(/.test(stripSrc) && !/\* 1\.06|scale\.x\(/.test(chartSrc + stripSrc) && !/gutter/.test(chartSrc),
         show({ chart: /chartScale\(/.test(chartSrc), strip: /stripScale\(/.test(stripSrc) }));
+    // A round cap would push the line half its width left of the strip's start.
+    const seriesPath = chartSrc.match(/<path d=\{line\}[^>]*>/)?.[0] ?? '';
+    check('…the done line starts at the strip\'s start, not a cap\'s width before it (butt cap)',
+        /strokeLinecap="butt"/.test(seriesPath), show({ seriesPath }));
 
     // The line under the strip that says what the fill is.
     const wl = (v, work, studiedText) => (typeof panel.workLine === 'function' ? panel.workLine(v, work, studiedText, t, num) : undefined);
