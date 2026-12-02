@@ -8,6 +8,8 @@
 export const SELECTION_MAX = 300;
 /** Longest sentence sent with it, cut around the selection. The server's `EXPLAIN_SENTENCE_MAX`. */
 export const SENTENCE_MAX = 600;
+/** Longest stretch of the lesson part sent with it, cut around the selection. The server's `EXPLAIN_PART_MAX`. */
+export const PART_MAX = 4000;
 /** A card's front is a term, not a passage: this many characters and words at most. */
 export const TERM_MAX = 60;
 export const TERM_WORDS_MAX = 6;
@@ -24,6 +26,8 @@ export interface LessonSelection {
     text: string;
     /** The sentence (or sentences) it sits in, bounded by SENTENCE_MAX. */
     sentence: string;
+    /** The lesson part it sits in, read the same way, bounded by PART_MAX around the selection. */
+    part: string;
     /** Longer than SELECTION_MAX: Explain is greyed with the reason. */
     tooLong: boolean;
     /** Short enough to be a card's front. */
@@ -90,6 +94,13 @@ export function sentenceAround(text: string, from: number, to: number, lang?: st
     return squash(s);
 }
 
+/** `text` cut to `max` characters, the window centred on position `at`. */
+export function windowAround(text: string, at: number, max: number): string {
+    if (text.length <= max) return text;
+    const start = Math.min(Math.max(0, at - Math.floor(max / 2)), text.length - max);
+    return text.slice(start, start + max);
+}
+
 /** A selection short enough, and on one line, to be a card's front. */
 export function isTerm(text: string): boolean {
     return text.length > 0 && text.length <= TERM_MAX && text.split(' ').length <= TERM_WORDS_MAX;
@@ -135,5 +146,18 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
         const to = Math.min(whole.length, from + readable(range.cloneContents()).length);
         sentence = sentenceAround(whole, from, to, lang) || text;
     }
-    return { text, sentence, tooLong: text.length > SELECTION_MAX, term: isTerm(text) };
+    // The part the selection sits in, so a pronoun or "this rule" in the
+    // sentence can be read the way the lesson meant it. Read on first use (the
+    // press), not on every selectionchange of a drag.
+    const toStart = block.ownerDocument.createRange();
+    toStart.selectNodeContents(startHome);
+    toStart.setEnd(range.startContainer, range.startOffset);
+    let part: string | undefined;
+    return {
+        text, sentence, tooLong: text.length > SELECTION_MAX, term: isTerm(text),
+        get part() {
+            part ??= windowAround(squash(readable(startHome)), squash(readable(toStart.cloneContents())).length, PART_MAX);
+            return part;
+        },
+    };
 }

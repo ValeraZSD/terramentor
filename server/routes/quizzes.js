@@ -354,10 +354,17 @@ app.post('/api/ai/explain-question', async (req, res) => {
 // What a piece of a lesson means, on the learner's press after selecting it
 // (src/components/feed/SelectionExplain.tsx). Blocking and stored nowhere, for
 // the same reasons as explain-question: one short answer, never a chat turn.
-// The client sends the selection and the sentence around it, both bounded
-// here as they are there (src/utils/lessonSelection.ts).
+// The client sends the selection, the sentence around it and the lesson part
+// it sits in, each bounded here as they are there (src/utils/lessonSelection.ts).
+// The course, its languages, the learner's profile and the topic's place come
+// from the library (buildNodeContext), so the answer fits this learner and
+// this lesson rather than the sentence alone.
 export const EXPLAIN_SELECTION_MAX = 300;
 export const EXPLAIN_SENTENCE_MAX = 600;
+export const EXPLAIN_PART_MAX = 4000;
+// The course block (buildNodeContext) carries the learner's notes and the
+// overview uncapped; a one-to-three-sentence answer reads at most this much.
+export const EXPLAIN_CONTEXT_MAX = 6000;
 app.post('/api/ai/explain-selection', async (req, res) => {
     const squash = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
     const text = squash(req.body?.text);
@@ -368,10 +375,16 @@ app.post('/api/ai/explain-selection', async (req, res) => {
         return res.status(400).json(keyed('Select at most {{max}} characters to explain.', { max: EXPLAIN_SELECTION_MAX }));
     }
     const sentence = squash(req.body?.sentence).slice(0, EXPLAIN_SENTENCE_MAX) || text;
+    // A part longer than the cap keeps the stretch around the sentence.
+    const whole = squash(typeof req.body?.part === 'string' ? req.body.part.slice(0, EXPLAIN_PART_MAX * 4) : '');
+    const at = Math.max(0, whole.indexOf(sentence));
+    const from = Math.min(Math.max(0, at - Math.floor(EXPLAIN_PART_MAX / 2)), Math.max(0, whole.length - EXPLAIN_PART_MAX));
+    const part = whole.slice(from, from + EXPLAIN_PART_MAX);
     const node = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId);
     if (!node) return res.status(404).json(keyed('That topic does not exist.'));
     try {
-        const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId));
+        const context = buildNodeContext(nodeId, { completedTopics: true }).slice(0, EXPLAIN_CONTEXT_MAX);
+        const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part });
         const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation' });
         if (!explanation || !explanation.trim()) {
             return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));

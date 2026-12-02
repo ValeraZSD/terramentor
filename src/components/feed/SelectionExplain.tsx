@@ -207,7 +207,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         setPhase('explaining');
         setError('');
         try {
-            const res = await api.explainSelection(nodeId, chosen.text, chosen.sentence);
+            const res = await api.explainSelection(nodeId, chosen.text, chosen.sentence, chosen.part);
             if (mine !== asked.current) return;
             setAnswer(res.explanation);
             setPhase('answer');

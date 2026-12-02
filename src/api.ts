@@ -1555,11 +1555,12 @@ export const api = {
         }),
 
     /** What a selected piece of a lesson means: 1-3 sentences, stored nowhere.
-     *  Only ever called from a press on Explain, never from the selection. */
-    explainSelection: (nodeId: number, text: string, sentence: string) =>
+     *  Only ever called from a press on Explain, never from the selection.
+     *  `part` is the lesson part around it, so the answer fits the lesson. */
+    explainSelection: (nodeId: number, text: string, sentence: string, part: string) =>
         request<{ explanation: string }>('/ai/explain-selection', {
             method: 'POST',
-            body: JSON.stringify({ nodeId, text, sentence }),
+            body: JSON.stringify({ nodeId, text, sentence, part }),
         }),
 
     /**
