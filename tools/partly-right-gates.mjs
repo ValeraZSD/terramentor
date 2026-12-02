@@ -171,10 +171,10 @@ for (const g of GOLDEN) {
 }
 replies.push(reply({ correct: false, partial: true, explanation: 'Half.' }));
 let t = await asked(() => checkAnswerWithAI('Write add(a, b).', 'def add(a, b): return a + b', 'def add(a, b): return a', { format: 'code', language: 'python' }));
-check('a code task never comes back partial: a reply that says so is wrong', t.r?.correct === false && !t.r?.partial, JSON.stringify(t.r));
+check('a code task never comes back partial: a reply that says so is wrong', t.asked && t.r?.correct === false && !t.r?.partial, JSON.stringify(t.r));
 replies.push(reply({ correct: false, partial: true, form_error: false, hint: '', explanation: 'Half.' }));
 t = await asked(() => checkAnswerWithAI('Vervoeg "lopen" bij "hij".', 'loopt', 'lopen', { testsForm: true, lang: getLanguage('nl') }));
-check('a form task never comes back partial either', t.r?.correct === false && !t.r?.partial, JSON.stringify(t.r));
+check('a form task never comes back partial either', t.asked && t.r?.correct === false && !t.r?.partial, JSON.stringify(t.r));
 replies.push(reply({ correct: 'unsure', partial: true, explanation: 'Two readings.' }));
 t = await asked(() => checkAnswerWithAI(GOLDEN[0].q, GOLDEN[0].key, 'gas'));
 check('"unsure" stays "Not marked", ungraded', t.r?.unsure === true && t.r?.graded === false && !t.r?.partial, JSON.stringify(t.r));
@@ -193,7 +193,7 @@ check('a one-item key is still accepted on its word without the checker', !t.ask
 // reach (key under ten characters, the item at least four and found whole in
 // the key), so each was accepted outright before the list check.
 for (const [label, key, item] of [['Ukrainian та', 'один та 2', 'один'], ['Ukrainian і', 'лось і як', 'лось'], ['Turkish ve', 'dört ve 2', 'dört'],
-    ['Chinese 、', '氧气、水和氢气', '水和氢气'], ['Arabic ،', 'الماء،ملح', 'الماء'], ['slash form', 'gold/red', 'gold']]) {
+    ['Chinese 、', '氧气、水和氢气', '水和氢气'], ['Arabic ،', 'الماء،ملح', 'الماء'], ['slash form', 'gold/red', 'gold'], ['Arabic و joined to the next word', 'حليب وماء', 'حليب']]) {
     replies.push(reply({ correct: false, partial: true, explanation: 'x' }));
     const r = await asked(() => checkAnswerWithAI('Name both.', key, item));
     check(`...a listed key in ${label} goes to the checker too`, r.asked && r.r?.correct === false, JSON.stringify(r.r));
