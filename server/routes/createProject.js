@@ -16,7 +16,7 @@ import {
     WORK, batchTopics, buildProjectDescription, cleanSummary, firstLessons, linkTopic, outlineGapsError, planPhases, projectSources,
     rememberWritten, sendBatchDone, writePhases, writeSections, writeTopics,
 } from '../creationStages.js';
-import { readSizeChoice, sizeForPhaseCount, SIZE_CHOICES } from '../courseSize.js';
+import { readSizeChoice, sizeForPhaseCount, sizeFromChoice, SIZE_CHOICES } from '../courseSize.js';
 import { decideCourseShape, shapeByChoice } from '../courseShape.js';
 import { asSourceRows, sourceWords, writeShortCourseNow } from '../shortCourses.js';
 import { readAverageMs, recordAverageMs } from '../durationAverages.js';
@@ -843,7 +843,7 @@ app.post('/api/ai/create-project', (req, res) => {
         const afterClaim = [];
         const { projectId, claimedDocs } = db.transaction(() => {
             const id = db.prepare(
-                'INSERT INTO projects (name, description, color, icon, position, content_language, learning_language, ai_generating, creation_finished, generated_by) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?)'
+                'INSERT INTO projects (name, description, color, icon, position, content_language, learning_language, ai_generating, creation_finished, generated_by, size_choice) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)'
             ).run(
                 name.substring(0, 500),
                 (description || name).substring(0, 5000),
@@ -852,7 +852,8 @@ app.post('/api/ai/create-project', (req, res) => {
                 nextProjectPosition(),
                 projectLanguage,
                 learningLanguage,
-                addProvenanceFields(null, [identity.nameFromAI && 'name', identity.descriptionFromAI && 'description'])
+                addProvenanceFields(null, [identity.nameFromAI && 'name', identity.descriptionFromAI && 'description']),
+                sizeChoice,
             ).lastInsertRowid;
             return { projectId: id, claimedDocs: stagedRows.length ? claimStaged(stagedRows.map(row => row.id), id, afterClaim, { all: true }) : new Map() };
         })();
@@ -1154,7 +1155,7 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
 app.post('/api/ai/continue-creation', async (req, res) => {
     const projectId = requestedId(req.body?.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
-    const project = db.prepare('SELECT id, name, description, summary, color, kind, made_from FROM live_projects projects WHERE id = ?').get(projectId);
+    const project = db.prepare('SELECT id, name, description, summary, color, kind, made_from, size_choice FROM live_projects projects WHERE id = ?').get(projectId);
     if (!project) return res.status(404).json(keyed('Project not found'));
     if (project.kind === 'deck') return res.status(400).json(keyed('A card project has no outline to continue'));
     if (project.made_from != null) return res.status(400).json(keyed('A short course has no outline to continue'));
@@ -1223,6 +1224,8 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             isCancelled: run.isCancelled, curate, pendingLinks: run.pendingLinks, savePending: run.savePending,
             projectId, name: project.name, description: project.description || '',
             projectSummary: project.summary || project.name, lang: getProjectLanguage(projectId), src,
+            // The Size row the course was made with (NULL = Auto).
+            sizeChoice: readSizeChoice(project.size_choice),
             recordSources: sourceRecorder(src, documentIdOf),
             // The links of topics whose phases already exist; a stage that
             // writes nodes stamps them with the model that wrote them.
@@ -1278,7 +1281,9 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         // when they were written by an earlier run, and what already exists:
         // the phases still to be written are shown the sections before them
         // and must not repeat any section or topic the course has.
-        ctx.size ??= sizeForPhaseCount(phases.length);
+        // The learner's Size row holds as it did for the first run (Medium
+        // stays medium, Long never drops to short).
+        ctx.size ??= sizeFromChoice(ctx.sizeChoice, sizeForPhaseCount(phases.length));
         ctx.plan ??= phases.map(p => ({ title: p.title }));
         phases.forEach((p, ci) => rememberWritten(ctx, ci, p, kids(p.id), s => kids(s.id)));
 

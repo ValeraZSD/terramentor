@@ -3909,6 +3909,12 @@ const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. B
  * The size key it must put in "size" goes with it, for the format line.
  */
 export function courseSizeRule(choice) {
+    if (choice === 'short') {
+        return {
+            keys: 'short',
+            rule: `SIZE: the learner asked for a short course: write ${rangeText(COURSE_SIZES.short.phases)} phases, and put "short" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+        };
+    }
     if (choice === 'medium') {
         return {
             keys: 'medium',

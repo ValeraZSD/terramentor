@@ -64,11 +64,13 @@ export function readSizeChoice(value) {
 /**
  * The plan size a learner's choice holds the phases to, given what the plan
  * judged: Medium is always medium; Full is a course of weeks or more, so the
- * plan's own "short" is raised to standard; Auto (and Short, which never
- * reaches the phases unless its material was too long) keeps the plan's call.
+ * plan's own "short" is raised to standard; Short reaches the phases only when
+ * its material was too long for one level (or the short answer failed), and
+ * is then the smallest phased size; Auto keeps the plan's call.
  */
 export function sizeFromChoice(choice, planned) {
     if (choice === 'medium') return 'medium';
+    if (choice === 'short') return 'short';
     if (choice === 'full') return planned === 'full' ? 'full' : 'standard';
     return planned;
 }
