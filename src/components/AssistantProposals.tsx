@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2, Loader2,
-    FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, SkipForward, Trash2, Undo2,
+    Folder, FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, SkipForward, Trash2, Undo2,
 } from 'lucide-react';
 import Checkbox from './Checkbox';
 import { ItemQuote, ReportedNote, reasonLabel, reportedLine, undoItemReport } from './ui/ReportItem';
@@ -36,7 +36,7 @@ import { READ_REASON, READ_REASON_OTHER } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import type { TFunction } from 'i18next';
-import type { AssistantCheck, AssistantEditKind, ChatAttachment, OutlineFacts, OutlinePlan, OutlineStep } from '../types';
+import type { AssistantCheck, AssistantEditKind, ChatAttachment, OutlineFacts, OutlinePlace, OutlinePlan, OutlineStep } from '../types';
 import { compareCheck, type CompareCardProposal, type DiffRun } from '../utils/compareBlocks';
 import { diffWords, type WordPart } from '../utils/wordDiff';
 import { MarkedText, PairSeam } from './CompareCard';
@@ -819,92 +819,174 @@ function heldWords(t: TFunction, num: (n: number) => string, f: OutlineFacts | u
     return out.join(' · ');
 }
 
-const OUTLINE_ICON = { section: FolderPlus, add: Plus, move: MoveRight, describe: Pencil, remove: Trash2, skip: SkipForward } as const;
+const ADDED = 'text-emerald-700 dark:text-emerald-300';
+const DELETED = 'text-red-700 dark:text-red-300';
+const QUIET = 'text-slate-500 dark:text-slate-400';
+const MUTED = 'text-sm text-slate-600 dark:text-slate-300';
 
-/** One step as a sentence: what it does and where. */
-function outlineSentence(t: TFunction, s: OutlineStep): string {
-    const title = s.title ?? '';
-    const parent = s.parent?.title;
-    switch (s.op) {
-        case 'section':
-            return parent ? t("New section “{{title}}” in “{{parent}}”", { title, parent }) : t("New section “{{title}}”", { title });
-        case 'add':
-            return parent ? t("New topic “{{title}}” in “{{parent}}”", { title, parent }) : t("New topic “{{title}}” at the top level", { title });
-        case 'move': {
-            if (s.anchor) {
-                const other = s.anchor.title;
-                // Into another section beside a topic there: say which section.
-                const across = !!parent && (s.from?.id ?? null) !== (s.parent?.id ?? null);
-                // ...and which one it leaves, when it leaves one.
-                const from = s.from?.title;
-                if (s.anchor.where === 'after') {
-                    if (across && from) return t("Move “{{title}}” from “{{from}}” to “{{parent}}”, after “{{other}}”", { title, from, parent, other });
-                    return across ? t("Move “{{title}}” after “{{other}}” in “{{parent}}”", { title, other, parent }) : t("Move “{{title}}” after “{{other}}”", { title, other });
-                }
-                if (across && from) return t("Move “{{title}}” from “{{from}}” to “{{parent}}”, before “{{other}}”", { title, from, parent, other });
-                return across ? t("Move “{{title}}” before “{{other}}” in “{{parent}}”", { title, other, parent }) : t("Move “{{title}}” before “{{other}}”", { title, other });
-            }
-            if (parent && s.from?.title) return t("Move “{{title}}” from “{{from}}” into “{{parent}}”", { title, from: s.from.title, parent });
-            return parent ? t("Move “{{title}}” into “{{parent}}”", { title, parent }) : t("Move “{{title}}” to the top level", { title });
+const ROW_ICON = { section: FolderPlus, add: Plus, move: MoveRight, describe: Pencil, remove: Trash2, skip: SkipForward } as const;
+/** What each row is, for a screen reader: sighted learners read it from the icon and the colour. */
+const ROW_WORD = { section: k("New section"), add: k("New topic"), move: k("Moved"), describe: k("New description"), remove: k("Deleted"), skip: k("Skipped") } as const;
+
+/** `fate` is the delete or skip of an existing section whose contents also change: it heads the group. */
+type OutlineGroup = { key: string; place: OutlinePlace | null; head: OutlineStep | null; fate?: OutlineStep; becomes: boolean; items: OutlineItem[] };
+type OutlineItem = { step: OutlineStep } | { group: OutlineGroup; at?: boolean };
+
+const placeKey = (p: OutlinePlace | null | undefined) => (p == null ? 'root' : p.new ? `new:${p.title}` : `id:${p.id}`);
+
+/**
+ * The steps drawn by section: each section named once, its changes under it
+ * in the order the block gives them, so no row has to say where it goes. A
+ * new section sits inside the section it is made in; a section that is
+ * deleted or skipped while its contents change sits where it is, struck.
+ */
+function outlineTree(steps: OutlineStep[]): OutlineGroup {
+    const root: OutlineGroup = { key: 'root', place: null, head: null, becomes: false, items: [] };
+    const groups = new Map<string, OutlineGroup>([['root', root]]);
+    const groupOf = (p: OutlinePlace | null | undefined): OutlineGroup => {
+        const key = placeKey(p);
+        let g = groups.get(key);
+        if (!g) {
+            g = { key, place: p ?? null, head: null, becomes: false, items: [] };
+            groups.set(key, g);
+            root.items.push({ group: g });
         }
-        case 'describe':
-            return t("New description for “{{title}}”", { title });
-        case 'remove':
-            return s.section
-                ? t("Delete the section “{{title}}” and everything in it", { title })
-                : t("Delete “{{title}}”", { title });
-        case 'skip':
-            return s.asked === 'remove'
-                ? t("Skip “{{title}}” instead of deleting it", { title })
-                : t("Skip “{{title}}”", { title });
+        return g;
+    };
+    for (const s of steps) {
+        if (!s.ok) continue;
+        if (s.op === 'section') {
+            const place: OutlinePlace = { id: null, new: true, title: s.title ?? '' };
+            const g: OutlineGroup = { key: placeKey(place), place, head: s, becomes: false, items: [] };
+            groups.set(g.key, g);
+            groupOf(s.parent).items.push({ group: g });
+        } else {
+            groupOf(s.parent).items.push({ step: s });
+        }
+        if (s.becomesSection) groupOf(s.becomesSection).becomes = true;
     }
+    // A section deleted or skipped while a topic in it changes: one heading, not a
+    // folder that reads as staying plus a struck row elsewhere.
+    const moved = new Set<OutlineGroup>();
+    for (const holder of groups.values()) {
+        holder.items = holder.items.map((it): OutlineItem => {
+            if (!('step' in it) || (it.step.op !== 'remove' && it.step.op !== 'skip') || it.step.node == null) return it;
+            const g = groups.get(`id:${it.step.node}`);
+            if (!g || g === holder) return it;
+            g.fate = it.step;
+            moved.add(g);
+            return { group: g, at: true };
+        });
+    }
+    // Its first place was at the top, where its first change put it.
+    root.items = root.items.filter(x => !('group' in x) || !moved.has(x.group) || x.at);
+    return root;
 }
 
-/** A step's detail under its sentence: the new words, what goes, what it holds. */
-function OutlineStepDetail({ step: s, applied }: { step: OutlineStep; applied: boolean }) {
+/** The ok steps in the order the tree draws them. */
+function treeOrder(g: OutlineGroup): OutlineStep[] {
+    const out: OutlineStep[] = [];
+    if (g.head) out.push(g.head);
+    if (g.fate) out.push(g.fate);
+    for (const it of g.items) out.push(...('group' in it ? treeOrder(it.group) : [it.step]));
+    return out;
+}
+
+function OutlineTreeItems({ items, applied, explained, nested }: { items: OutlineItem[]; applied: boolean; explained: Set<OutlineStep>; nested?: boolean }) {
+    return (
+        <ul className={cx('space-y-1', nested && 'ms-2 border-s border-slate-200 ps-4 dark:border-slate-700')}>
+            {items.map((it, i) => ('group' in it
+                ? <OutlineTreeGroup key={it.group.key} group={it.group} applied={applied} explained={explained} />
+                : <OutlineTreeRow key={i} step={it.step} applied={applied} explained={explained} />))}
+        </ul>
+    );
+}
+
+/** A section: new ones green, the course's own ones quiet, the changes inside under it. */
+function OutlineTreeGroup({ group, applied, explained }: { group: OutlineGroup; applied: boolean; explained: Set<OutlineStep> }) {
     const { t } = useTranslation();
-    const num = useNumberFormat();
-    const muted = 'text-sm text-slate-600 dark:text-slate-300';
-    const held = heldWords(t, num, s.facts);
-    if (!s.ok) {
+    const made = !!group.head;
+    const Icon = made ? FolderPlus : Folder;
+    if (group.fate) {
         return (
-            <p className="inline-flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-300">
-                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                {t("Not done: {{reason}}", { reason: t(s.reason ?? '', s.params ?? {}) })}
-            </p>
+            <OutlineTreeRow step={group.fate} applied={applied} explained={explained} group={group.place?.title ?? ''}>
+                {group.items.length > 0 && <OutlineTreeItems items={group.items} applied={applied} explained={explained} nested />}
+            </OutlineTreeRow>
         );
     }
     return (
-        <div className="space-y-1 empty:hidden">
-            {s.op === 'add' && s.description && <p dir="auto" className={muted}>{s.description}</p>}
-            {s.op === 'describe' && (() => {
-                const [was, will] = markedTexts(String(s.was ?? '').trim(), String(s.description ?? ''));
-                return (
-                    <div className="grid gap-1.5">
-                        <div dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
-                            <p className="text-xs text-slate-500 dark:text-slate-400">{applied ? t("Before") : t("Now")}</p>
-                            {String(s.was ?? '').trim() ? was : <p className="italic text-slate-500 dark:text-slate-400">{t("No description")}</p>}
+        <li {...(made ? { 'data-outline-step': 'section', 'data-ok': 'yes' } : {})} data-outline-group={group.place?.title ?? ''}>
+            <div className="flex items-start gap-2 py-1">
+                <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', made ? ADDED : QUIET)} aria-hidden="true" />
+                <p dir="auto" className={cx('min-w-0 break-words text-sm font-medium', made ? ADDED : 'text-slate-700 dark:text-slate-200')}>
+                    {made && <span className="sr-only">{t(ROW_WORD.section)}: </span>}
+                    {group.place?.title}
+                    {group.becomes && <span className={cx('font-normal', QUIET)}> · {t("becomes a section")}</span>}
+                </p>
+            </div>
+            {group.items.length > 0 && <OutlineTreeItems items={group.items} applied={applied} explained={explained} nested />}
+        </li>
+    );
+}
+
+/** One topic's change: what happens to it, said by its colour and icon, with the detail under it. */
+function OutlineTreeRow({ step: s, applied, explained, group, children }: { step: OutlineStep; applied: boolean; explained: Set<OutlineStep>; group?: string; children?: ReactNode }) {
+    const { t } = useTranslation();
+    const num = useNumberFormat();
+    const Icon = ROW_ICON[s.op] ?? Pencil;
+    const tone = s.op === 'add' ? ADDED : s.op === 'remove' ? DELETED : s.op === 'skip' ? QUIET : 'text-slate-800 dark:text-slate-100';
+    const held = heldWords(t, num, s.facts);
+    const where: string[] = [];
+    if (s.op === 'move') {
+        if (s.from !== undefined && placeKey(s.from) !== placeKey(s.parent)) {
+            where.push(s.from ? t("from “{{from}}”", { from: s.from.title }) : t("from the top level"));
+        }
+        if (s.anchor) where.push(s.anchor.where === 'after' ? t("after “{{other}}”", { other: s.anchor.title }) : t("before “{{other}}”", { other: s.anchor.title }));
+    }
+    if (s.op === 'remove' && s.section) where.push(t("with everything in it"));
+    const topics = Array.isArray(s.topics) ? s.topics : [];
+    // A skip of one topic names what it holds on its own line; a section's skip lists each topic.
+    const alone = s.op === 'skip' && topics.length === 1 && topics[0].id === s.node;
+    return (
+        <li data-outline-step={s.op} data-ok="yes" {...(group !== undefined ? { 'data-outline-group': group } : {})} className="flex gap-2 py-1">
+            <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', s.op === 'add' ? ADDED : s.op === 'remove' ? DELETED : QUIET)} aria-hidden="true" />
+            <div className="min-w-0 flex-1 space-y-1">
+                <p dir="auto" className="break-words text-sm">
+                    <span className="sr-only">{t(ROW_WORD[s.op])}: </span>
+                    {s.op === 'remove'
+                        ? <del className={cx('font-medium', tone)}>{s.title}</del>
+                        : <span className={cx('font-medium', tone)}>{s.title}</span>}
+                    {where.length > 0 && <span className={QUIET}> · {where.join(' · ')}</span>}
+                </p>
+                {s.op === 'add' && s.description && <p dir="auto" className={MUTED}>{s.description}</p>}
+                {s.op === 'describe' && (() => {
+                    const [was, will] = markedTexts(String(s.was ?? '').trim(), String(s.description ?? ''));
+                    return (
+                        <div className="grid gap-1.5">
+                            <div dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
+                                <p className="text-xs text-slate-500 dark:text-slate-400">{applied ? t("Before") : t("Now")}</p>
+                                {String(s.was ?? '').trim() ? was : <p className="italic text-slate-500 dark:text-slate-400">{t("No description")}</p>}
+                            </div>
+                            <div dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
+                                <p className="text-xs text-slate-500 dark:text-slate-400">{applied ? t("After") : t("After you apply")}</p>
+                                {will}
+                            </div>
                         </div>
-                        <div dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
-                            <p className="text-xs text-slate-500 dark:text-slate-400">{applied ? t("After") : t("After you apply")}</p>
-                            {will}
-                        </div>
-                    </div>
-                );
-            })()}
-            {s.op === 'describe' && !!s.clears && (
-                <p className={muted}>{t("What you have read of its lesson stays; the rest is written again for the new description.")}</p>
-            )}
-            {s.becomesSection && <p className={muted}>{t("“{{title}}” becomes a section.", { title: s.becomesSection.title })}</p>}
-            {s.op === 'remove' && <p className={muted}>{t("Nothing in it was studied yet. You can bring it back from Recently deleted in Settings.")}</p>}
-            {s.op === 'skip' && (
-                <>
-                    <p className={muted}>{s.asked === 'remove'
+                    );
+                })()}
+                {s.op === 'describe' && !!s.clears && (
+                    <p className={MUTED}>{t("What you have read of its lesson stays; the rest is written again for the new description.")}</p>
+                )}
+                {s.op === 'skip' && explained.has(s) && (
+                    <p className={MUTED}>{s.asked === 'remove'
                         ? t("It holds your progress, so it stays in the outline, marked as skipped, and is no longer offered to study. Nothing in it is deleted.")
                         : t("It stays in the outline, marked as skipped, and is no longer offered to study. Nothing in it is deleted.")}</p>
-                    {Array.isArray(s.topics) && s.topics.length > 0 && (
+                )}
+                {s.op === 'skip' && (alone
+                    ? heldWords(t, num, topics[0].facts) && <p className={MUTED}>{heldWords(t, num, topics[0].facts)}</p>
+                    : topics.length > 0 && (
                         <ul className="space-y-0.5">
-                            {s.topics.map(x => {
+                            {topics.map(x => {
                                 const words = heldWords(t, num, x.facts);
                                 return (
                                     <li key={x.id} dir="auto" className="text-sm text-slate-700 dark:text-slate-200">
@@ -914,12 +996,54 @@ function OutlineStepDetail({ step: s, applied }: { step: OutlineStep; applied: b
                                 );
                             })}
                         </ul>
-                    )}
-                </>
-            )}
-            {(s.op === 'move' || s.op === 'describe') && held && (
-                <p className={muted}>{t("Your progress in it stays: {{what}}", { what: held })}</p>
-            )}
+                    ))}
+                {(s.op === 'move' || s.op === 'describe') && held && (
+                    <p className={MUTED}>{t("Your progress in it stays: {{what}}", { what: held })}</p>
+                )}
+                {children}
+            </div>
+        </li>
+    );
+}
+
+/** The skips that carry the one sentence saying what a skip does: the first of each kind. */
+function firstSkips(steps: OutlineStep[]): Set<OutlineStep> {
+    const out = new Set<OutlineStep>();
+    const seen = new Set<string>();
+    for (const s of steps) {
+        if (!s.ok || s.op !== 'skip') continue;
+        const kind = s.asked === 'remove' ? 'asked' : 'plain';
+        if (!seen.has(kind)) { seen.add(kind); out.add(s); }
+    }
+    return out;
+}
+
+/** The steps that cannot be done, once, under one heading at the foot of the card. */
+function OutlineRefused({ steps }: { steps: OutlineStep[] }) {
+    const { t } = useTranslation();
+    if (!steps.length) return null;
+    return (
+        <div data-outline-refused className="px-3 pt-3">
+            <p className="flex items-center gap-1.5 text-sm font-medium text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {t("Not done")}
+            </p>
+            <ul className="mt-1 space-y-1 ps-[1.375rem]">
+                {steps.map((s, i) => {
+                    // The kind of step, quiet, so "It is already there." still says what was asked.
+                    const Icon = ROW_ICON[s.op] ?? Pencil;
+                    return (
+                        <li key={i} data-outline-step={s.op} data-ok="no" className="flex gap-2">
+                            <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', QUIET)} aria-hidden="true" />
+                            <p dir="auto" className="min-w-0 break-words text-sm text-slate-700 dark:text-slate-200">
+                                {ROW_WORD[s.op] && <span className="sr-only">{t(ROW_WORD[s.op])}: </span>}
+                                {s.title && <span className="font-medium">{s.title}: </span>}
+                                {t(s.reason ?? '', s.params ?? {})}
+                            </p>
+                        </li>
+                    );
+                })}
+            </ul>
         </div>
     );
 }
@@ -1021,22 +1145,18 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
                     ? t("Changed the outline of “{{course}}”", { course })
                     : t("Suggested changes to the outline of “{{course}}”", { course })}</span>
             </div>
-            <ol className="mt-2 divide-y divide-slate-200 border-y border-slate-200 dark:divide-slate-700 dark:border-slate-700">
-                {steps.map((s, i) => {
-                    const Icon = OUTLINE_ICON[s.op] ?? Pencil;
-                    return (
-                        <li key={i} data-outline-step={s.op} data-ok={s.ok ? 'yes' : 'no'} className="flex gap-2.5 px-3 py-2.5">
-                            <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', s.ok ? 'text-slate-500 dark:text-slate-400' : 'text-slate-400 dark:text-slate-500')} aria-hidden="true" />
-                            <div className="min-w-0 flex-1 space-y-1">
-                                <p dir="auto" className={cx('break-words text-sm font-medium', s.ok ? 'text-slate-800 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400')}>
-                                    {outlineSentence(t, s)}
-                                </p>
-                                <OutlineStepDetail step={s} applied={applied} />
-                            </div>
-                        </li>
-                    );
-                })}
-            </ol>
+            {steps.some(s => s.ok) && (
+                <div className="mt-2 border-y border-slate-200 px-3 py-2 dark:border-slate-700">
+                    {(() => {
+                        const tree = outlineTree(steps);
+                        return <OutlineTreeItems items={tree.items} applied={applied} explained={firstSkips(treeOrder(tree))} />;
+                    })()}
+                    {steps.some(s => s.ok && s.op === 'remove') && (
+                        <p className={cx('mt-2', MUTED)}>{t("Deleted parts can be brought back from Recently deleted in Settings.")}</p>
+                    )}
+                </div>
+            )}
+            <OutlineRefused steps={steps.filter(s => !s.ok)} />
             <div className="px-3 pt-3 space-y-2 empty:hidden">
                 {note && <StaleNote text={note} />}
                 {/* With no plan to apply again the foot is empty: say it here. */}

@@ -111,13 +111,17 @@ const PLAN = {
     steps: [
         { op: 'section', ok: true, title: 'Eating out', parent: null, description: null },
         { op: 'add', ok: true, title: 'Paying the bill', parent: { id: null, new: true, title: 'Eating out' }, description: 'Asking for the bill.' },
-        { op: 'add', ok: false, title: 'Formal greetings', parent: { id: 3, title: 'Greetings' }, reason: '“{{title}}” is a topic you have started; new topics go into a section.', params: { title: 'Greetings' } },
+        { op: 'add', ok: false, title: 'Formal greetings', parent: { id: 3, title: 'Greetings' }, reason: '“{{title}}” is a topic you have started, so nothing can go inside it. Put new topics in a section instead.', params: { title: 'Greetings' } },
         { op: 'move', ok: true, node: 4, title: 'Numbers', parent: { id: 2, title: 'Getting around' }, from: { id: 1, title: 'Basics' }, anchor: { where: 'before', id: 7, title: 'Tickets' }, facts: facts({ cards: 1, cardsSeen: 1, hasState: true }) },
-        { op: 'describe', ok: true, node: 8, title: 'Directions', was: 'Left and right.', description: 'Left, right and straight on.', clears: 2, facts: facts() },
-        { op: 'remove', ok: true, node: 5, title: 'Colours', topics: 1, section: false },
-        { op: 'skip', ok: true, node: 3, title: 'Greetings', asked: 'remove', topics: [{ id: 3, title: 'Greetings', facts: facts({ status: 'in_progress', cardsSeen: 2, answers: 5, hasState: true }) }] },
+        { op: 'describe', ok: true, node: 8, title: 'Directions', parent: { id: 2, title: 'Getting around' }, was: 'Left and right.', description: 'Left, right and straight on.', clears: 2, facts: facts() },
+        { op: 'remove', ok: true, node: 5, title: 'Colours', parent: { id: 1, title: 'Basics' }, topics: 1, section: false },
+        { op: 'skip', ok: true, node: 3, title: 'Greetings', parent: { id: 1, title: 'Basics' }, asked: 'remove', topics: [{ id: 3, title: 'Greetings', facts: facts({ status: 'in_progress', cardsSeen: 2, answers: 5, hasState: true }) }] },
+        { op: 'describe', ok: false, node: 7, title: 'Tickets', reason: 'It already says that.' },
     ],
 };
+// What the tree must show, written out from the fixture above: each section once, with its topics.
+const TREE = { 'Eating out': ['Paying the bill'], 'Getting around': ['Numbers', 'Directions'], 'Basics': ['Colours', 'Greetings'] };
+const SHOWN = 'section:yes add:yes move:yes describe:yes remove:yes skip:yes add:no describe:no';
 const OPS = [{ op: 'section', parent: null, title: 'Eating out' }];
 let turn = 0;
 
@@ -139,19 +143,67 @@ console.log('--- 1. the preview ---');
     const m = await mount();
     const text = m.host.textContent;
     check('it asks the server for the plan of the block\'s steps', calls.length === 1 && calls[0].projectId === 1 && JSON.stringify(calls[0].ops) === JSON.stringify(OPS));
-    check('every step is drawn, in order, refused ones marked', stepsShown(m.host) === 'section:yes add:yes add:no move:yes describe:yes remove:yes skip:yes', stepsShown(m.host));
+    check('every step is drawn: the changes by section, the refused ones last', stepsShown(m.host) === SHOWN, stepsShown(m.host));
     check('the heading names the course', /Suggested changes to the outline of “Spanish for travel”/.test(text), text.slice(0, 120));
-    check('a new topic says where it goes', /New topic “Paying the bill” in “Eating out”/.test(text));
-    check('a refused step says why, filled in', /Not done: “Greetings” is a topic you have started/.test(text), text);
-    check('a move across sections names the section it leaves, the one it joins and what the topic holds', /Move “Numbers” from “Basics” to “Getting around”, before “Tickets”/.test(text) && /Your progress in it stays: 1 cards met/.test(text), text);
+    const groups = Object.fromEntries([...m.host.querySelectorAll('[data-outline-group]')].map(g => [g.dataset.outlineGroup,
+        [...g.querySelectorAll(':scope > ul > li[data-outline-step]:not([data-outline-group])')].map(li => li.querySelector('.font-medium')?.textContent)]));
+    check('each section is named once, with its changed topics under it', JSON.stringify(groups) === JSON.stringify(TREE), JSON.stringify(groups));
+    check('...so no row repeats where it goes', (text.match(/Eating out/g) ?? []).length === 1 && !/ in “/.test(text), text);
+    const row = (op) => m.host.querySelector(`[data-outline-step="${op}"][data-ok="yes"]`);
+    check('new things are green: the new section and the new topic', /emerald/.test(row('section')?.querySelector('p')?.className) && /emerald/.test(row('add')?.querySelector('.font-medium')?.className));
+    check('a deleted topic is struck through in red', row('remove')?.querySelector('del')?.textContent === 'Colours' && /red/.test(row('remove')?.querySelector('del')?.className));
+    check('a refused step says why once, under one "Not done"', (text.match(/Not done/g) ?? []).length === 1
+        && /Formal greetings: “Greetings” is a topic you have started, so nothing can go inside it\./.test(m.host.querySelector('[data-outline-refused]')?.textContent ?? ''), text);
+    check('a move across sections names the section it leaves and its place, and what the topic holds', /Numbers · from “Basics” · before “Tickets”/.test(text) && /Your progress in it stays: 1 cards met/.test(text), text);
     // The changed words carry a label for screen readers ("Removed: ", "Added: ").
     const read = text.replace(/(Removed|Added): /g, '');
     check('a new description shows the old and new words and the cleared lesson parts', /Left and right\./.test(read) && /Left, right and straight on\./.test(read)
         && /Removed: right/.test(text) && /What you have read of its lesson stays; the rest is written again/.test(text), text.slice(text.indexOf('Directions'), text.indexOf('Directions') + 300));
-    check('a remove of an untouched topic is a delete you can bring back', /Delete “Colours”/.test(text) && /Recently deleted/.test(text));
-    check('a remove of a studied topic is a skip, with what it holds', /Skip “Greetings” instead of deleting it/.test(text) && /Started · 2 cards met · 5 answers given/.test(text), text);
+    check('a remove of an untouched topic is a delete you can bring back, said once', /Deleted: Colours/.test(text) && (text.match(/Recently deleted/g) ?? []).length === 1);
+    check('a remove of a studied topic is a skip, with what it holds', /Skipped: Greetings/.test(text) && /Started · 2 cards met · 5 answers given/.test(text), text);
     check('...and says where a skipped topic stays', /It holds your progress, so it stays in the outline, marked as skipped/.test(text), text);
     check('one Apply, no Undo yet', !!button(m.host, 'Apply') && !button(m.host, 'Undo'));
+    m.done();
+}
+
+console.log('--- 1b. two skips ---');
+{
+    const skip = (id, title) => ({ op: 'skip', ok: true, node: id, title, parent: { id: 1, title: 'Basics' }, asked: 'remove', topics: [{ id, title, facts: facts({ status: 'in_progress', cardsSeen: 1, hasState: true }) }] });
+    globalThis.__api = { previewAssistantOutline: async () => ({ ...PLAN, steps: [skip(3, 'Greetings'), skip(5, 'Colours')] }) };
+    const m = await mount();
+    const text = m.host.textContent;
+    check('what a skip does is said once, not on every skipped topic', stepsShown(m.host) === 'skip:yes skip:yes' && (text.match(/marked as skipped/g) ?? []).length === 1, text);
+    m.done();
+    // Drawn by section, a later skip can come first: the sentence goes on the first one drawn.
+    const describe = { op: 'describe', ok: true, node: 8, title: 'Directions', parent: { id: 2, title: 'Getting around' }, was: 'A.', description: 'B.', clears: 0, facts: facts() };
+    const inP = { ...skip(7, 'Tickets'), parent: { id: 2, title: 'Getting around' } };
+    globalThis.__api = { previewAssistantOutline: async () => ({ ...PLAN, steps: [describe, skip(3, 'Greetings'), inP] }) };
+    const m2 = await mount();
+    const li = (title) => [...m2.host.querySelectorAll('[data-outline-step="skip"]')].find(x => x.querySelector('.font-medium')?.textContent === title);
+    check('...on the skip drawn first', /marked as skipped/.test(li('Tickets')?.textContent ?? '') && !/marked as skipped/.test(li('Greetings')?.textContent ?? ''), m2.host.textContent);
+    m2.done();
+}
+
+console.log('--- 1c. a section deleted while a topic in it changes ---');
+{
+    const steps = [
+        { op: 'describe', ok: true, node: 8, title: 'Directions', parent: { id: 2, title: 'Getting around' }, was: 'A.', description: 'B.', clears: 0, facts: facts() },
+        { op: 'remove', ok: true, node: 2, title: 'Getting around', parent: null, topics: 2, section: true },
+    ];
+    globalThis.__api = { previewAssistantOutline: async () => ({ ...PLAN, steps }) };
+    const m = await mount();
+    const g = m.host.querySelectorAll('[data-outline-group]');
+    check('the section is drawn once, struck, with the change inside it', g.length === 1 && g[0].dataset.outlineStep === 'remove' && g[0].querySelector('del')?.textContent === 'Getting around'
+        && !!g[0].querySelector('[data-outline-step="describe"]') && (m.host.textContent.match(/Getting around/g) ?? []).length === 1, m.host.innerHTML.slice(0, 400));
+    m.done();
+}
+
+console.log('--- 1d. a refused step says what kind of step it was ---');
+{
+    globalThis.__api = { previewAssistantOutline: async () => PLAN };
+    const m = await mount();
+    const refused = m.host.querySelector('[data-outline-refused]')?.textContent ?? '';
+    check('each refused row carries its kind for a screen reader', /New topic: Formal greetings: /.test(refused) && /New description: Tickets: It already says that\./.test(refused), refused);
     m.done();
 }
 
@@ -167,7 +219,7 @@ console.log('--- 2. Apply ---');
     await press(m.host, 'Apply');
     check('Apply sends the preview\'s stamp and the block\'s source', sent.length === 1 && sent[0].stamp === 'stamp-1' && sent[0].source === '501:outline:0', JSON.stringify(sent));
     check('...then shows Applied with Undo, and the change as made', !!button(m.host, 'Undo') && /Applied/.test(m.host.textContent) && /Changed the outline of “Spanish for travel”/.test(m.host.textContent));
-    check('...and still names the step that was not done', stepsShown(m.host) === 'section:yes add:yes add:no move:yes describe:yes remove:yes skip:yes' && /Not done: “Greetings”/.test(m.host.textContent), stepsShown(m.host));
+    check('...and still names the steps that were not done', stepsShown(m.host) === SHOWN && /Not done/.test(m.host.textContent) && /Formal greetings: /.test(m.host.textContent), stepsShown(m.host));
     check('...and reloads the course lists and the open outline', reloads.includes('projects') && reloads.includes('nodes'), reloads.join(','));
     m.done();
 }
@@ -187,7 +239,7 @@ console.log('--- 3. a course that changed since the preview ---');
     const m = await mount('502');
     await press(m.host, 'Apply');
     check('nothing changed, and the card says so', /Nothing was applied: the course changed/.test(m.host.textContent) && !button(m.host, 'Undo'));
-    check('...and is redrawn from the plan the refusal carried', stepsShown(m.host) === 'section:yes add:yes skip:yes' && /Skip “Colours” instead of deleting it/.test(m.host.textContent), stepsShown(m.host));
+    check('...and is redrawn from the plan the refusal carried', stepsShown(m.host) === 'section:yes add:yes skip:yes' && /Skipped: Colours/.test(m.host.textContent), stepsShown(m.host));
     await press(m.host, 'Apply');
     check('the next Apply sends the new stamp', sent.join(',') === 'stamp-1,stamp-2', sent.join(','));
     check('...and once it is applied, the note about the change is gone', !!button(m.host, 'Undo') && !/Nothing was applied/.test(m.host.textContent));

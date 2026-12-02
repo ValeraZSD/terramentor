@@ -194,7 +194,7 @@ function simulate(projectId, rawOps) {
         if (p.role !== 'topic') return k('That is a card section of a deck, not a part of the course outline.');
         // Under a topic the learner has started, it would stop being a topic and
         // its progress would leave every count.
-        if (!isSection(key) && p.hasState) return k('“{{title}}” is a topic you have started; new topics go into a section.');
+        if (!isSection(key) && p.hasState) return k('“{{title}}” is a topic you have started, so nothing can go inside it. Put new topics in a section instead.');
         return null;
     };
     /** Taking `id` out of its parent would leave a section with no topics. */
@@ -277,7 +277,7 @@ function simulate(projectId, rawOps) {
             if (described.has(n.id)) { refuse(base, k('This change already gives it a new description.')); continue; }
             described.add(n.id);
             const clears = isSection(n.id) ? 0 : prep('SELECT COUNT(*) AS n FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').get(n.id).n;
-            steps.push({ op: 'describe', ok: true, node: n.id, title: n.title, was: n.description ?? '', description, clears, facts: factsOf(n) });
+            steps.push({ op: 'describe', ok: true, node: n.id, title: n.title, parent: label(n.parent), was: n.description ?? '', description, clears, facts: factsOf(n) });
             n.description = description;
             continue;
         }
@@ -294,9 +294,10 @@ function simulate(projectId, rawOps) {
             if (subtree(n.id).some(id => placed.has(id))) { refuse(base, k('This change puts something into “{{title}}”, so it is not deleted.'), { title: n.title }); continue; }
             const empties = emptiesParent(n.id);
             if (empties != null) { refuse(base, k('It is the last topic in “{{title}}”, which would be left with none.'), { title: nodes.get(empties).title }); continue; }
+            const where = label(n.parent);
             for (const id of subtree(n.id)) nodes.get(id).removed = true;
             detach(n.id);
-            steps.push({ op: 'remove', ok: true, node: n.id, title: n.title, topics: leaves.length, section: isSection(n.id) || leaves.length > 1 });
+            steps.push({ op: 'remove', ok: true, node: n.id, title: n.title, parent: where, topics: leaves.length, section: isSection(n.id) || leaves.length > 1 });
             continue;
         }
         // Something of the learner's is here (or Skip was asked): close, never delete.
@@ -308,7 +309,7 @@ function simulate(projectId, rawOps) {
         }
         const topics = open.map(id => ({ id, title: nodes.get(id).title, facts: factsOf(nodes.get(id)) }));
         for (const id of open) nodes.get(id).status = 'skipped';
-        steps.push({ op: 'skip', ok: true, node: n.id, title: n.title, ...(op.op === 'remove' ? { asked: 'remove' } : {}), topics });
+        steps.push({ op: 'skip', ok: true, node: n.id, title: n.title, parent: label(n.parent), ...(op.op === 'remove' ? { asked: 'remove' } : {}), topics });
     }
 
     // A new section with nothing put in it would be an empty topic of its own.

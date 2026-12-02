@@ -274,6 +274,7 @@ const descOps = [{ op: 'describe', node: greet, description: 'Greetings, introdu
 const p4 = await preview(descOps);
 ok('the preview shows the old and new scope and how many waiting lessons go', p4.json?.steps?.[0]?.was === 'Saying hello.' && p4.json.steps[0].description === 'Greetings, introductions and small talk.'
     && p4.json.steps[0].clears === 2, JSON.stringify(p4.json));
+ok('...under the section it sits in, so the card can draw it there', p4.json?.steps?.[0]?.parent?.id === basics && p4.json.steps[0].parent.title === 'Basics', JSON.stringify(p4.json?.steps?.[0]?.parent));
 const feedBefore = feedRows(greet);
 const a4 = await apply(descOps, p4.json.stamp);
 ok('Apply writes the scope and marks it the learner\'s', a4.status === 200 && live(greet)?.description === 'Greetings, introductions and small talk.' && edited(greet, 'description'));
@@ -288,6 +289,7 @@ const sectionItem = feed(travel, 1, null);
 const travelDesc = [{ op: 'describe', node: travel, description: 'Getting around by train and bus.' }];
 const p4s = await preview(travelDesc);
 ok('a section\'s new scope previews as clearing no lessons', p4s.json?.steps?.[0]?.ok && p4s.json.steps[0].clears === 0, JSON.stringify(p4s.json));
+ok('...and a section at the top names no parent', p4s.json?.steps?.[0]?.parent === null, JSON.stringify(p4s.json?.steps?.[0]));
 const a4s = await apply(travelDesc, p4s.json.stamp);
 ok('...and Apply keeps the items it said it keeps', a4s.status === 200 && feedRows(travel).some(r => r.id === sectionItem), JSON.stringify(feedRows(travel)));
 await undo(a4s.json.id);
@@ -297,6 +299,7 @@ db.prepare('DELETE FROM feed_items WHERE id = ?').run(sectionItem);
 section('5. REMOVE an untouched topic; a studied one is skipped, never deleted');
 const p5 = await preview([{ op: 'remove', node: tickets }]);
 ok('a topic nothing was studied in previews as removed', p5.json?.steps?.[0]?.op === 'remove' && p5.json.steps[0].ok, JSON.stringify(p5.json));
+ok('...under the section it is deleted from', p5.json?.steps?.[0]?.parent?.id === travel && p5.json.steps[0].parent.title === 'Travel', JSON.stringify(p5.json?.steps?.[0]));
 const a5 = await apply([{ op: 'remove', node: tickets }], p5.json.stamp);
 const ticketRow = db.prepare('SELECT deleted_at, deleted_by FROM nodes WHERE id = ?').get(tickets);
 ok('Apply deletes it as the learner\'s own delete (Recently deleted lists it)', a5.status === 200 && !!ticketRow.deleted_at && ticketRow.deleted_by === null);
@@ -319,6 +322,7 @@ for (const [id, what] of [[studied, 'progress'], [noted, 'a note'], [carded, 'a 
 }
 const ps = await preview([{ op: 'remove', node: studied }]);
 ok('the facts name the progress (status, answers)', ps.json.steps[0].topics[0].facts.status === 'in_progress', JSON.stringify(ps.json.steps[0].topics[0].facts));
+ok('...and a skip names the section it stays in', ps.json.steps[0].parent?.id === basics && ps.json.steps[0].parent.title === 'Basics', JSON.stringify(ps.json.steps[0]));
 const cardFacts = (await preview([{ op: 'remove', node: carded }])).json.steps[0].topics[0].facts;
 ok('...and the cards met', cardFacts.cards === 1 && cardFacts.cardsSeen === 1, JSON.stringify(cardFacts));
 const a6 = await apply([{ op: 'remove', node: studied }], ps.json.stamp);
