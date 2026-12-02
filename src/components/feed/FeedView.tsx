@@ -496,7 +496,14 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             // things that say what the app is for, on a screen nobody had
             // reached yet.
             <div className="h-full overflow-y-auto page-canvas">
-                <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 space-y-5">
+                {/* A column as tall as the page, so the Start here step can sit
+                    in its middle (a little above, where the eye lands) while
+                    the notices above it stay at the top; the bottom padding
+                    keeps it clear of the task dock. */}
+                <div
+                    className="max-w-2xl mx-auto px-3 sm:px-4 pt-4 min-h-full flex flex-col gap-5"
+                    style={{ paddingBottom: 'calc(1rem + var(--task-dock-h, 0px))' }}
+                >
                     {/* The library warning first: on this one screen it outranks
                         everything, because the empty library it explains is the
                         screen itself — and "Create your first project" below it
@@ -506,7 +513,13 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     {/* One next step, not a checklist of five: make a course, or
                         wait for the one being written (composeFeed sends no
                         "nothing to study" notice while it is). */}
-                    {!scoped && startHere && <StartHereCard writing={writingCourse} />}
+                    {!scoped && startHere && (
+                        <>
+                            <div className="flex-[2]" aria-hidden="true" />
+                            <StartHereCard writing={writingCourse} />
+                            <div className="flex-[3]" aria-hidden="true" />
+                        </>
+                    )}
                     {(scoped || !startHere) && <div className="text-center max-w-sm mx-auto px-6 py-8">
                         <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
                         <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active projects yet")}</p>
