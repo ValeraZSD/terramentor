@@ -21,7 +21,7 @@ import { DialogFooter } from './ui/Dialog';
 import ReportItem, { reportedLine } from './ui/ReportItem';
 import { UncheckedNote } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
-import { gotNoAnswer } from '../utils/serverReach';
+import { gotNoAnswer, isSlowCheck } from '../utils/serverReach';
 import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
 
@@ -88,9 +88,10 @@ export default function MasteryGateModal({
     const [submitError, setSubmitError] = useState<string | null>(null);
     // The computer cannot be reached: nothing can be checked or saved, so
     // Submit is greyed out under the reason. `unreached`: one submit got no
-    // answer; the answers stay, unmarked, and Submit sends them again.
+    // verdict (`lost`: no answer, `slow`: the check timed out) or no save
+    // (`unsaved`); the answers stay, unmarked, and Submit sends them again.
     const down = useServerDown();
-    const [unreached, setUnreached] = useState(false);
+    const [unreached, setUnreached] = useState<false | 'lost' | 'slow' | 'unsaved'>(false);
     useEffect(() => { if (!down) setUnreached(false); }, [down]);
     const [generating, setGenerating] = useState<boolean | 'timeout'>(false);
     // Live count of characters the model has emitted while generating the quiz —
@@ -141,6 +142,10 @@ export default function MasteryGateModal({
     const lastTriggerRef = useRef<string | null>(null);
     // The attempt id of the check on screen, tied to the draw it answers.
     const attemptRef = useRef<{ questions: DrawnQuestion[]; answers: string; id: string } | null>(null);
+    // The verdicts of a sitting graded in full whose save got no answer: Submit
+    // again sends them as they were, with the same attempt id, rather than
+    // asking the checker again for a score that could come out different.
+    const gradedRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number } | null>(null);
 
     useEffect(() => {
         if (!isOpen || !nodeId) {
@@ -450,11 +455,14 @@ export default function MasteryGateModal({
         setSubmitting(true);
         setSubmitError(null);
         setUnreached(false);
+        let saving = false;
         try {
             const out = new Set(questions.flatMap((_, i) => (isReported(i) ? [i] : [])));
-            let correct = 0;
-            const results: Record<number, CheckResult> = {};
-            for (let i = 0; i < questions.length; i++) {
+            const answerKey = JSON.stringify([answers, [...out]]);
+            const prior = gradedRef.current?.questions === questions && gradedRef.current.answers === answerKey ? gradedRef.current : null;
+            let correct = prior?.correct ?? 0;
+            const results: Record<number, CheckResult> = prior ? { ...prior.results } : {};
+            for (let i = 0; i < questions.length && !prior; i++) {
                 if (out.has(i)) continue;
                 const q = questions[i];
                 // Every format grades the way the practice quiz and the feed
@@ -470,6 +478,7 @@ export default function MasteryGateModal({
                 if (graded.correct) correct++;
                 results[i] = { correct: graded.correct, explanation: graded.explanation, run: graded.run };
             }
+            gradedRef.current = { questions, answers: answerKey, results, correct };
             setAnswerResults(results);
 
             const kept = questions.filter((_, i) => !out.has(i));
@@ -488,7 +497,6 @@ export default function MasteryGateModal({
             // answer changed since that send is a new one — the server answers a
             // replayed id with the outcome it stored, which would not be this score.
             // A report since a failed send changes what is sent: a new one too.
-            const answerKey = JSON.stringify([answers, [...out]]);
             if (attemptRef.current?.questions !== questions || attemptRef.current.answers !== answerKey) {
                 attemptRef.current = { questions, answers: answerKey, id: newAttemptId() };
             }
@@ -500,6 +508,7 @@ export default function MasteryGateModal({
                 correct: !!results[i]?.correct,
                 ...(results[i]?.explanation ? { explanation: results[i].explanation } : {}),
             }]));
+            saving = true;
             const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptRef.current.id, review);
             setUnreached(false);
 
@@ -532,8 +541,10 @@ export default function MasteryGateModal({
             // opened the check and looks for a finished project.
         } catch (err: unknown) {
             // A check or the save got no answer from the computer: no
-            // verdicts are shown and nothing was recorded.
-            if (await gotNoAnswer(err)) { setUnreached(true); return; }
+            // verdicts are shown and nothing was recorded. The note says which:
+            // after a lost save the answers WERE checked.
+            if (await gotNoAnswer(err)) { setUnreached(saving ? 'unsaved' : 'lost'); return; }
+            if (!saving && isSlowCheck(err)) { setUnreached('slow'); return; }
             const reason = err instanceof Error ? err.message : String(err);
             setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason }));
         } finally {
@@ -990,7 +1001,7 @@ export default function MasteryGateModal({
                             Submit below the fold. */}
                         {/* The dialog covers the line under the header, so it
                             says itself why Submit is greyed out. */}
-                        {down || unreached ? <UncheckedNote down={down} many className="mb-2" /> : submitError && (
+                        {down || unreached ? <UncheckedNote why={down ? 'down' : unreached || 'lost'} many className="mb-2" /> : submitError && (
                             <p role="alert" className="mb-2 text-sm text-amber-800 dark:text-amber-200">
                                 {submitError}
                             </p>

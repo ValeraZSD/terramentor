@@ -46,6 +46,23 @@ export async function gotNoAnswer(err: unknown): Promise<boolean> {
     return confirmUnreachable();
 }
 
+/**
+ * A check the server is there for but did not finish in time (our own timeout,
+ * the probe answered). The server gave no verdict, so there is none to show:
+ * a letter-by-letter guess in its place marked right answers wrong.
+ */
+export interface SlowCheckError extends Error { slowCheck: true }
+
+/** True for an error thrown because a check took too long on a server that is there. */
+export function isSlowCheck(err: unknown): err is SlowCheckError {
+    return !!err && typeof err === 'object' && (err as { slowCheck?: unknown }).slowCheck === true;
+}
+
+/** An error for a check that timed out on a server that is there. */
+export function slowCheckError(): SlowCheckError {
+    return Object.assign(new Error('The check took too long'), { slowCheck: true as const });
+}
+
 /** An error made for a request that got no answer at all. */
 export function unreachedError(message = 'The server could not be reached'): UnreachedError {
     return markUnreached(new Error(message)) as UnreachedError;
@@ -76,6 +93,8 @@ let retries = 0;
 let watching = false;
 /** Counts answered responses, so a probe can tell an answer came while it was out. */
 let answers = 0;
+/** Bumped by `resetServerReach`: a probe sent before it publishes nothing after it. */
+let epoch = 0;
 const listeners = new Set<() => void>();
 
 function publish(next: boolean) {
@@ -115,7 +134,9 @@ export function confirmUnreachable(): Promise<boolean> {
     if (probing) return probing;
     watch();
     const answersBefore = answers;
-    probing = probe().then((answered) => {
+    const epochBefore = epoch;
+    const mine: Promise<boolean> = probe().then((answered) => {
+        if (epoch !== epochBefore) return !answered;
         probing = null;
         if (answered) { noteAnswered(); return false; }
         // Another request was answered while this probe waited: the server is there.
@@ -124,7 +145,8 @@ export function confirmUnreachable(): Promise<boolean> {
         scheduleRetry();
         return true;
     });
-    return probing;
+    probing = mine;
+    return mine;
 }
 
 async function probe(): Promise<boolean> {
@@ -168,6 +190,7 @@ export function resetServerReach(): void {
     retryTimer = null;
     retries = 0;
     probing = null;
+    epoch++;
     down = false;
     for (const l of listeners) l();
 }

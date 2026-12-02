@@ -1,4 +1,4 @@
-import { WifiOff } from 'lucide-react';
+import { Hourglass, WifiOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
 
@@ -32,23 +32,32 @@ export function ConnectionLine() {
     );
 }
 
+/** Why an answer has no verdict: the computer is known gone (`down`), one
+ *  check got no answer (`lost`), one check timed out with the computer there
+ *  (`slow`), or every answer was checked but the save got no answer (`unsaved`). */
+export type Unchecked = 'down' | 'lost' | 'slow' | 'unsaved';
+
 /**
  * Said where an answer would have been checked: under a question whose check
- * needs the computer. `down`: the line above is up, and the check is greyed
- * out until it goes. Otherwise one check just got no answer and can be tried
- * again.
+ * needs the computer. `down` greys the check out until the line above goes;
+ * the others can be tried again at once. `many`: a whole set of answers waits
+ * behind one button.
  */
-export function UncheckedNote({ down, many = false, className = '' }: { down: boolean; many?: boolean; className?: string }) {
+export function UncheckedNote({ why, many = false, className = '' }: { why: Unchecked; many?: boolean; className?: string }) {
     const { t } = useTranslation();
+    const text = why === 'down'
+        ? t("Answers can't be checked while your computer can't be reached.")
+        : why === 'unsaved'
+            ? t("Couldn't reach your computer, so your answers weren't saved.")
+            : why === 'slow'
+                ? (many ? t("The check took too long, so your answers weren't checked.") : t("The check took too long, so this answer wasn't checked."))
+                : (many ? t("Couldn't reach your computer, so your answers weren't checked.") : t("Couldn't reach your computer, so this answer wasn't checked."));
+    const Icon = why === 'slow' ? Hourglass : WifiOff;
     return (
         <p data-unchecked-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
-            <WifiOff className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0">
-                {down
-                    ? t("Answers can't be checked while your computer can't be reached.")
-                    : many
-                        ? t("Couldn't reach your computer, so your answers weren't checked.")
-                        : t("Couldn't reach your computer, so this answer wasn't checked.")}
+                {text}
                 {/* A whole set of answers waits behind one Submit: say it is safe. */}
                 {many && <> {t("Your answers are still here.")}</>}
             </span>

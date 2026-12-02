@@ -9,7 +9,7 @@ import { testsToGradeBy, runnableLanguage } from '../runner/languages';
 import { runVerdict } from '../runner/verdict';
 import { loadRunner } from '../runner/load';
 import type { RunResult } from '../runner/protocol';
-import { gotNoAnswer, isUnreached, unreachedError } from './serverReach';
+import { gotNoAnswer, isUnreached, slowCheckError, unreachedError } from './serverReach';
 
 /** Result of grading one question — reported up exactly once. */
 export interface GradedAnswer {
@@ -166,6 +166,10 @@ export async function gradeAnswer(
         // (`isUnreached` at the caller). A timeout may be a slow model on a
         // server that is fine: the probe decides which it was.
         if (await gotNoAnswer(err)) throw isUnreached(err) ? err : unreachedError();
+        // Timed out with the computer there (a slow model, or an answer that
+        // came in while the probe was out): still no verdict from the checker,
+        // so none is made up here either.
+        if ((err as { timedOut?: unknown } | null)?.timedOut === true) throw slowCheckError();
         // The server answered with an error: the same bare comparison the
         // server would have made, and reported as such so it is never written
         // as evidence.

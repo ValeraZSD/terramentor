@@ -240,6 +240,41 @@ for (const [label, mode] of NO_ANSWER) {
     await act(() => M.gradeAnswer(OPEN_Q, RIGHT).catch(() => { }));
     check('control: the check timed out but the server answers the probe: the computer is not called gone',
         !M.reach?.serverDown?.() && net.log.includes('/api/build'), net.log.join(' '));
+    // The checker never answered, so there is no verdict either: a letter
+    // compare in its place marks a right answer in other words wrong.
+    fresh();
+    reset('up', { '/api/ai/check-answer': hang });
+    const slow = await act(() => M.gradeAnswer(OPEN_Q, RIGHT).then(v => ({ verdict: v }), e => ({ error: e })));
+    check('the check timed out on a computer that is there: still no verdict, told as slow, not as a lost computer',
+        !slow.verdict && slow.error?.slowCheck === true && !slow.error?.unreached,
+        slow.verdict ? `returned ${JSON.stringify({ correct: slow.verdict.correct, gradedBy: slow.verdict.gradedBy })}` : '');
+    // The probe fails, but another request was answered while it was out.
+    fresh();
+    reset('up', {
+        '/api/ai/check-answer': hang,
+        '/api/build': async () => { await M.api.getProjects().catch(() => { }); throw new TypeError('Failed to fetch'); },
+    });
+    const crossed = await act(() => M.gradeAnswer(OPEN_Q, RIGHT).then(v => ({ verdict: v }), e => ({ error: e })));
+    check('the check timed out and an answer came in while the probe was out: no verdict, no line',
+        !crossed.verdict && crossed.error?.slowCheck === true && !M.reach?.serverDown?.(),
+        crossed.verdict ? `returned ${JSON.stringify({ correct: crossed.verdict.correct, gradedBy: crossed.verdict.gradedBy })}` : '');
+}
+if (M.reach) {
+    // A probe sent before a reset publishes nothing after it.
+    fresh();
+    let release = () => { };
+    reset('up', { '/api/build': () => new Promise((_, rej) => { release = () => rej(new TypeError('Failed to fetch')); }) });
+    let heard = 0;
+    const off = M.reach.onServerReachChange(() => { heard++; });
+    const out = M.reach.confirmUnreachable();
+    await act(async () => { await new Promise(r => setTimeout(r, 10)); });
+    act(() => { M.reach.resetServerReach(); });
+    heard = 0;
+    release();
+    await act(async () => { await out; await new Promise(r => setTimeout(r, 10)); });
+    check('a probe still out at a reset raises nothing after it', !M.reach.serverDown() && heard === 0,
+        `down=${M.reach.serverDown()} heard=${heard}`);
+    off();
 }
 
 // ---------------------------------------------------------------------------
@@ -369,6 +404,17 @@ for (const [label, mode] of NO_ANSWER) {
         JSON.stringify(c.graded.map(g => g.correct)));
     c.done();
 }
+{
+    // The check timed out with the computer there: no verdict, and the note
+    // says it took too long rather than that the computer is gone.
+    const c = await feedCard({ mode: 'up', routes: { '/api/ai/check-answer': hang } });
+    const text = c.host.textContent;
+    check('a feed check that timed out on a computer that is there: no verdict', c.graded.length === 0 && !RED_VERDICT.test(text),
+        `${JSON.stringify(c.graded.map(g => g.correct))} ${text.slice(0, 200)}`);
+    check('...the note says it took too long, and offers Try again', /took too long/.test(text) && !/reach your computer/.test(text) && buttons(c.host, 'Try again').length === 1,
+        text.slice(0, 200));
+    c.done();
+}
 if (M.reach) {
     // The line is up: the check is greyed out where it sits, under the reason, before any press.
     fresh();
@@ -477,6 +523,77 @@ if (M.reach) {
     check('...and nothing is sent', submitted.length === 0);
     m.done();
 }
+{
+    // Every answer checked, then the SAVE gets no answer: the note must not say
+    // the answers were not checked, and Submit again sends the same sitting
+    // (same attempt id, same score) without asking the checker again.
+    fresh();
+    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `e000000${i}-0000-4000-8000-000000000000` }))
+        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'e0000003-0000-4000-8000-000000000000' }]);
+    const sent = [];
+    let checks = 0;
+    let saveLost = true;
+    reset('up', {
+        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
+        '/api/ai/check-answer': () => { checks++; return json({ correct: checks === 1, explanation: 'Fine.' }); },
+        '/api/projects/1/mastery/mastery-check': (init) => {
+            sent.push(JSON.parse(init.body));
+            if (saveLost) throw new TypeError('Failed to fetch');
+            return json({ passed: true, pass_threshold: 0.8, completed: true });
+        },
+    });
+    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    await settle();
+    for (let i = 0; i < 3; i++) {
+        act(() => { buttons(m.host, '4')[0]?.click(); });
+        act(() => { buttons(m.host, 'Next')[0]?.click(); });
+    }
+    const box = m.host.querySelector('textarea');
+    if (box) act(() => typeInto(box, RIGHT));
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    const text = m.host.textContent;
+    check('fixture: the save was sent once and lost', !!box && sent.length === 1, `box=${!!box} sent=${sent.length}`);
+    check('a lost SAVE of checked answers says they were not saved, not that they were not checked',
+        /weren'?t saved/.test(text) && !UNCHECKED.test(text), text.slice(0, 300));
+    saveLost = false;
+    reset('up', { ...net.routes });
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    check('...Submit again resends the same sitting: same attempt id, same score',
+        sent.length === 2 && !!sent[0].attemptId && sent[0].attemptId === sent[1].attemptId && sent[0].score === sent[1].score,
+        sent.map(s => `${s.attemptId} ${s.score}/${s.total}`).join(', '));
+    check('...without asking the checker again', checks === 1, `checker asked ${checks} times`);
+    m.done();
+}
+{
+    // The open answer's check timed out with the computer there.
+    fresh();
+    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `f000000${i}-0000-4000-8000-000000000000` }))
+        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'f0000003-0000-4000-8000-000000000000' }]);
+    const sent = [];
+    reset('up', {
+        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
+        '/api/ai/check-answer': hang,
+        '/api/projects/1/mastery/mastery-check': (init) => { sent.push(init.body); return json({ passed: true, pass_threshold: 0.8, completed: true }); },
+    });
+    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    await settle();
+    for (let i = 0; i < 3; i++) {
+        act(() => { buttons(m.host, '4')[0]?.click(); });
+        act(() => { buttons(m.host, 'Next')[0]?.click(); });
+    }
+    const box = m.host.querySelector('textarea');
+    if (box) act(() => typeInto(box, RIGHT));
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    const text = m.host.textContent;
+    check('a mastery check whose open answer timed out on a computer that is there: nothing submitted, it says it took too long',
+        sent.length === 0 && /took too long/.test(m.host.querySelector('[data-unchecked-note]')?.textContent ?? '')
+            && !/were not saved/.test(text) && !/Mastery check passed|Not Yet Mastered/.test(text),
+        `sent=${sent.length}; ${text.slice(0, 300)}`);
+    m.done();
+}
 
 // ---------------------------------------------------------------------------
 console.log('--- the drill ---');
@@ -499,6 +616,24 @@ console.log('--- the drill ---');
     check('...it says it was not checked, and keeps the answer', UNCHECKED.test(text) && d.host.querySelector('input')?.value === 'it moves away', text.slice(0, 200));
     check('...and offers to try again', buttons(d.host, 'Try again').length === 1,
         [...d.host.querySelectorAll('button')].map(b => b.textContent.trim()).join(' | '));
+    d.done();
+}
+{
+    // The check timed out on a computer that is there: no verdict either.
+    fresh();
+    reset('up', { '/api/ai/check-answer': hang });
+    const spec = { modes: ['type'], items: [{ prompt: 'Wavelength gets longer', answer: 'Receding' }, { prompt: 'Siren pitch rises', answer: 'Approaching' }] };
+    const d = mount(h(M.DrillPlayer, { spec }));
+    await settle();
+    await act(async () => { [...d.host.querySelectorAll('button')].find(b => b.textContent.includes('Start drill'))?.click(); });
+    await settle();
+    const input = d.host.querySelector('input');
+    if (input) act(() => typeInto(input, 'it moves away'));
+    await act(async () => { buttons(d.host, 'Check')[0]?.click(); });
+    await settle();
+    const text = d.host.textContent;
+    check('a drill check that timed out on a computer that is there is not marked wrong', !!input && !/Not quite/.test(text), text.slice(0, 200));
+    check('...it says it took too long and offers to try again', /took too long/.test(text) && buttons(d.host, 'Try again').length === 1, text.slice(0, 200));
     d.done();
 }
 

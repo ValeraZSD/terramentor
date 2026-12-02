@@ -93,7 +93,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     const [asking, setAsking] = useState(false);
     // A typed check got no answer from the computer: unmarked, the clock holds
     // and Check reads Try again, until a check is answered or the item changes.
-    const [unreached, setUnreached] = useState(false);
+    const [unreached, setUnreached] = useState<false | 'lost' | 'slow'>(false);
     const remainingRef = useRef<number | null>(null);
 
     const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -239,11 +239,13 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             setUnreached(false);
             grade(given, !!res.correct);
         } catch (err) {
-            // No answer from the computer: no verdict, the answer stays typed
-            // and the clock held until Try again (`unreached`).
-            const silent = await gotNoAnswer(err);
+            // No verdict from the checker (no answer from the computer, or our
+            // own timeout with the computer there): none is made up; the answer
+            // stays typed and the clock held until Try again (`unreached`).
+            const lost = await gotNoAnswer(err);
             if (checkSeq.current !== mine) return;
-            if (silent) { setUnreached(true); return; }
+            if (lost) { setUnreached('lost'); return; }
+            if ((err as { timedOut?: unknown } | null)?.timedOut === true) { setUnreached('slow'); return; }
             grade(given, false);
         } finally {
             if (checkSeq.current === mine) setChecking(false);
@@ -618,7 +620,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                             spellCheck={false}
                             className="w-full px-4 py-3 text-center text-lg border border-slate-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent/60"
                         />
-                        {!feedback && unreached && <UncheckedNote down={false} className="mt-3 justify-center" />}
+                        {!feedback && unreached && <UncheckedNote why={unreached} className="mt-3 justify-center" />}
                         {!feedback && (
                             <div className="mt-3 flex justify-center">
                                 <Button variant="primary" onClick={gradeType} disabled={!typed.trim()} busy={checking}>

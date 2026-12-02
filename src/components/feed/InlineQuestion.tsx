@@ -18,7 +18,7 @@ import UncheckedKeyNote, { isUnchecked } from '../UncheckedKeyNote';
 import { ReportLink, ReportScope } from '../ui/ReportItem';
 import { UncheckedNote } from '../ConnectionLine';
 import { useServerDown } from '../../hooks/useServerDown';
-import { isUnreached } from '../../utils/serverReach';
+import { isSlowCheck, isUnreached } from '../../utils/serverReach';
 
 export type { GradedAnswer };
 
@@ -76,22 +76,24 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
 
     // The computer cannot be reached (the line under the header says so): a
     // format the checker grades is greyed out under the reason. `unreached`:
-    // one check got no answer, so the answer stays as typed, unmarked, and
-    // Check becomes Try again. Both clear when the computer answers again.
+    // one check got no answer (`lost`) or timed out with the computer there
+    // (`slow`), so the answer stays as typed, unmarked, and Check becomes Try
+    // again. Both clear when the computer answers again.
     const down = useServerDown();
-    const [unreached, setUnreached] = useState(false);
+    const [unreached, setUnreached] = useState<false | 'lost' | 'slow'>(false);
     useEffect(() => { if (!down) setUnreached(false); }, [down]);
     const blocked = down && format.grading === 'ai' && !runsHere(question);
 
-    /** A verdict, or null when there is none to give (no answer from the computer). */
+    /** A verdict, or null when there is none to give (no answer from the checker). */
     const check = async (answer: string): Promise<GradedAnswer | null> => {
         try {
             const res = await gradeAnswer(question, answer, { nodeId });
             setUnreached(false);
             return res;
         } catch (err) {
-            if (!isUnreached(err)) throw err;
-            setUnreached(true);
+            if (isUnreached(err)) setUnreached('lost');
+            else if (isSlowCheck(err)) setUnreached('slow');
+            else throw err;
             return null;
         }
     };
@@ -198,7 +200,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
 
                 {!format.commitsOnSelect && !result && !reportedNote && (
                     <div className="flex items-center justify-between gap-3 mt-2">
-                        {blocked || unreached ? <UncheckedNote down={blocked} /> : (
+                        {blocked || unreached ? <UncheckedNote why={blocked ? 'down' : unreached || 'lost'} /> : (
                             <p className="text-sm text-slate-500 dark:text-slate-400">
                                 {hint ? t(hint) : ''}
                             </p>
@@ -230,7 +232,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         <p className="text-sm leading-6 text-slate-600 dark:text-slate-400 mt-1.5">
                             <MathText content={tryHint} />
                         </p>
-                        {(blocked || unreached) && <UncheckedNote down={blocked} className="mt-3" />}
+                        {(blocked || unreached) && <UncheckedNote why={blocked ? 'down' : unreached || 'lost'} className="mt-3" />}
                         <div className="flex flex-wrap items-center justify-end gap-2 mt-3">
                             <Button size="md" disabled={checking} onClick={() => setRetry('shown')}>
                                 {t("Show the answer")}
