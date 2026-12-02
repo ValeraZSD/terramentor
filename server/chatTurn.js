@@ -543,7 +543,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // the answer and its continuation — each pass gets a fresh guard.
     const streamPass = async (userPrompt, hist, think) => {
         const guard = createTailGuard({ tools: ragTools, onChunk: t => emit({ chunk: t }) });
-        for await (const part of streamResponse(userPrompt, system, hist, { temperature: CHAT_TEMPERATURE, think, signal, images, job: 'conversation' })) {
+        for await (const part of streamResponse(userPrompt, system, hist, { temperature: CHAT_TEMPERATURE, think, signal, images, job: 'conversation', callId: 'assistant.answer' })) {
             let chunkText = '';
             if (typeof part === 'string') {
                 chunkText = part;
@@ -618,6 +618,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                     system, history, message: user, images, pictureCap: PICTURES_PER_REQUEST,
                     tools: ragTools, items: ragItems, context: ragLooked, calls: toolCalls, spent: spentBeforeRetry,
                     startRound: (msgs, withTools) => streamResponse(msgs, '', [], {
+                        callId: 'assistant.native',
                         temperature: CHAT_TEMPERATURE,
                         think: true,
                         signal,
@@ -694,7 +695,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                         // glued onto the first read as one line ("…for
                         // files:You're right — here are…"), live and stored.
                         let opening = true;
-                        for await (const part of streamResponse(contUser, system, contHistory, { temperature: CHAT_TEMPERATURE, think: false, signal, images, job: 'conversation' })) {
+                        for await (const part of streamResponse(contUser, system, contHistory, { temperature: CHAT_TEMPERATURE, think: false, signal, images, job: 'conversation', callId: 'assistant.continue' })) {
                             let chunkText = '';
                             if (typeof part === 'string') chunkText = part;
                             else if (part && typeof part === 'object' && part.type === 'content' && part.content) chunkText = part.content;

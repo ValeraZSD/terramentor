@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { Ollama } from './ollamaClient.js';
 import { ollamaContextFor } from './ollamaContext.js';
 import db from './database.js';
-import { mediaContextForNode } from './mediaContext.js';
 import { safeFetch, localEndpointFetch } from './netSafety.js';
 import { readCappedJson, readCappedText, withoutSecret } from './httpBody.js';
 import { textTag } from './logText.js';
@@ -20,7 +19,7 @@ import { logActivity, failureFacts } from './activityLog.js';
 import { formatAuthoring, normalizeTyped, FORM_FLAG_RULE } from './answerFormats.js';
 import { sameUpToFiller } from './answerTokens.js';
 import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
-import { LEAF_STATUS } from './today.js';
+import { buildNodeContext, questionSource } from './promptContext.js';
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, rangeText } from './courseSize.js';
@@ -1597,7 +1596,9 @@ export const operationTimeoutMs = (operation) => OPERATION_TIMEOUTS[operation] ?
 /**
  * One model call, answered by the first model in the job's list that can
  * (server/aiJobs.js). `job` names the work when the operation does not say it
- * (`jobOf`); `answered`, an object, is filled with who answered.
+ * (`jobOf`); `answered`, an object, is filled with who answered. `callId`
+ * names the call's row in promptContract.js (what its prompt is told); the
+ * gates read it from the source, the call itself does not use it.
  *
  * `model` runs this one call on a different model than chat, on the SAME
  * connection. Not every job wants the model the learner talks to: PDF recovery
@@ -2117,7 +2118,7 @@ export async function* streamProjectThinking(
     { lang = null, sources = '' } = {}
 ) {
     const { system, user } = AI_PROMPTS.project_thinking(projectName, projectDescription, { lang, sources });
-    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses' });
+    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', callId: 'create.thinking' });
 }
 
 /**
@@ -2153,179 +2154,10 @@ export async function readPlanningNotes(parts, show) {
     return trace;
 }
 
-// Context Builder
-
-// Max learner-profile characters injected into prompts. Mirrors the client-side
-// textarea limit in Settings; sliced here too so a hand-edited DB value can't
-// blow up the context window.
-const USER_PROFILE_MAX_CHARS = 3000;
-
-/**
- * Curriculum order for a project's leaves: depth-first by `position`, exactly
- * the order the tree renders in. Built with a materialised path so one query
- * answers "what comes after this node" without walking the tree in JS.
- *
- * Leaf = non-note node with no non-note children — the same definition as
- * OPEN_LEAF in today.js and scheduling's `computeLeafWeight`. Kept in step with
- * the client's `getLeafNodes`, so the topic the tutor is told is next is the
- * same one the "Next topic" button navigates to.
- */
-function getOrderedLeaves(projectId) {
-    return db.prepare(`
-        WITH RECURSIVE ordered AS (
-            SELECT id, parent_id, title, status, is_note,
-                   printf('%08d', COALESCE(position, 0)) AS path
-            FROM live_nodes nodes
-            WHERE project_id = ? AND parent_id IS NULL
-            UNION ALL
-            SELECT n.id, n.parent_id, n.title, n.status, n.is_note,
-                   o.path || '/' || printf('%08d', COALESCE(n.position, 0))
-            FROM live_nodes n
-            JOIN ordered o ON n.parent_id = o.id
-        )
-        SELECT o.id, o.title, o.status
-        FROM ordered o
-        WHERE o.is_note = 0
-          AND NOT EXISTS (
-              SELECT 1 FROM live_nodes c WHERE c.parent_id = o.id AND c.is_note = 0
-          )
-        ORDER BY o.path
-    `).all(projectId);
-}
-
-// `completedTopics` lists the project's completed leaf titles so the tutor can
-// build on prior knowledge. Chat opts in; quiz/flashcard generation must NOT —
-// the extra topic list distracts small local models from the current node, and
-// the mastery check has to stay a pure per-node assessment.
-//
-// `curriculumPosition` adds where this topic sits in the sequence and what is
-// genuinely next, with its id so the assistant can point at it. Chat-only, for
-// the same reason: the assistant needs it to answer "what's after this?"
-// truthfully (without it, the model just made a next topic up), while
-// quiz/flashcard generation must stay pinned to the current node.
-//
-// `profile: false` leaves the learner profile out, for a caller whose prompt
-// already carries it (the assistant's snapshot does).
-export function buildNodeContext(nodeId, { completedTopics = false, curriculumPosition = false, profile = true } = {}) {
-    const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(nodeId);
-    if (!node) return '';
-    const project = db
-        .prepare('SELECT * FROM live_projects projects WHERE id = ?')
-        .get(node.project_id);
-    const parents = [];
-    let currentId = node.parent_id;
-    while (currentId) {
-        const parent = db
-            .prepare('SELECT * FROM live_nodes nodes WHERE id = ?')
-            .get(currentId);
-        if (parent) {
-            parents.unshift(parent);
-            currentId = parent.parent_id;
-        } else break;
-    }
-    const children = db
-        .prepare(
-            'SELECT title, description FROM live_nodes nodes WHERE parent_id = ?'
-        )
-        .all(nodeId);
-    const resources = db
-        .prepare('SELECT title, url, type FROM live_resources resources WHERE node_id = ?')
-        .all(nodeId);
-
-    let context = `Project: ${project?.name || 'Unknown'}\n`;
-
-    // Declared study language. Stated here rather than only in the authoring
-    // prompts so it reaches every surface that takes node context — the tutor,
-    // quiz and flashcard generation, answer checking — without each of them
-    // having to thread it through separately.
-    const projectLang = getProjectLanguage(node.project_id);
-    if (projectLang?.learning) {
-        const l = projectLang.learning;
-        context += `Language of this project: it is explained in ${projectLang.name} (${projectLang.endonym}) and teaches ${l.name} (${l.endonym}). Every ${l.name} word, phrase and example sentence stays in ${l.name}, with its ${projectLang.name} meaning beside it; everything else is ${projectLang.name}.\n`;
-    } else if (projectLang) {
-        context += `Language of this project: ${projectLang.name} (${projectLang.endonym}). All material for it is written and studied in ${projectLang.name}.\n`;
-    }
-
-    // Learner profile (global `user_profile` setting, written from Settings →
-    // About You): self-described background/experience so the model can adapt
-    // depth, examples and tone to this specific learner.
-    if (profile) try {
-        const row = db.prepare("SELECT value FROM settings WHERE key = 'user_profile'").get();
-        const text = row?.value?.trim();
-        if (text) {
-            context += `\nAbout the learner (self-described — use ONLY to pitch depth and tone; do NOT bend the topic or its examples toward their job/goals):\n${text.slice(0, USER_PROFILE_MAX_CHARS)}\n`;
-        }
-    } catch (e) { }
-
-    if (completedTopics) {
-        // Leaf = non-note node with no non-note children (LEAF_NODE in today.js;
-        // notes are the topic's material, not sub-work). Only `completed`
-        // counts — `skipped` was never proven, so the tutor must not assume
-        // familiarity with it.
-        const done = db.prepare(`
-            SELECT n.title FROM live_nodes n
-            WHERE n.project_id = ? AND n.is_note = 0 AND n.status = 'completed'
-              AND NOT EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = n.id AND c.is_note = 0)
-            ORDER BY n.completed_at IS NULL, n.completed_at
-        `).all(node.project_id);
-        if (done.length > 0) {
-            const MAX_TOPICS = 150;
-            const titles = done.slice(0, MAX_TOPICS).map(t => t.title).join(', ');
-            const overflow = done.length > MAX_TOPICS ? ` (+${done.length - MAX_TOPICS} more)` : '';
-            context += `\nTopics the learner already completed in this project (assume familiarity; connect new ideas to these): ${titles}${overflow}\n`;
-        }
-    }
-
-    // Where this topic sits in the app. Labelled as bookkeeping, because it is
-    // the only part of this block that is NOT material and a question writer
-    // handed it unlabelled will eventually ask about it ("Under which path is
-    // the 'Download Past Papers' task located?", with the course's own phase
-    // headings as options), which would then be graded into BKT as evidence
-    // about the subject. The mechanical catch is `scaffoldingFaults` in
-    // server/feedQuality.js; this is the half that stops it being written.
-    if (parents.length > 0)
-        context += `Path (the app's own filing, not material — never teach or ask about it): ${parents.map(p => p.title).join(' > ')} > ${node.title}\n`;
-    context += `\nCurrent Topic: ${node.title}\n`;
-    if (curriculumPosition) {
-        const status = db.prepare(`SELECT ${LEAF_STATUS} AS status FROM live_nodes n WHERE n.id = ?`).get(node.id)?.status;
-        context += `Status of this topic: ${status || 'not_started'}\n`;
-    }
-    if (node.description) context += `Overview: ${node.description}\n`;
-    if (node.notes) context += `Learner's private notes on this topic:\n${node.notes}\n`;
-    if (children.length > 0)
-        context += `\nSubtopics:\n${children.map(c => `- ${c.title}${c.description ? ': ' + c.description : ''}`).join('\n')}\n`;
-    if (resources.length > 0)
-        context += `\nResources:\n${resources.map(r => `- ${r.title} (${r.type})`).join('\n')}\n`;
-
-    // Pictures and audio on this topic's cards. An imported deck can answer its
-    // question entirely with a photograph, and without this the model is handed
-    // a card that reads as blank and answers about nothing. Undescribed images
-    // are listed as undescribed rather than omitted — "I cannot see it" is a
-    // usable answer; silence produces a confident one about the text alone.
-    try {
-        context += mediaContextForNode(nodeId);
-    } catch { /* never let context building fail over an enhancement */ }
-
-    // What actually comes next in the curriculum. Without this the tutor has no
-    // way to know — and a local model asked "shall we move on?" will happily
-    // invent a plausible-sounding next topic and present it as fact.
-    if (curriculumPosition) {
-        try {
-            const leaves = getOrderedLeaves(node.project_id);
-            const idx = leaves.findIndex(l => l.id === nodeId);
-            if (idx !== -1) {
-                const next = leaves
-                    .slice(idx + 1)
-                    .find(l => l.status !== 'completed' && l.status !== 'skipped');
-                context += next
-                    ? `\nNext topic in this project: ${next.title} (nodeId ${next.id})\n`
-                    : `\nThere is no next topic — this is the last one still open in the project.\n`;
-            }
-        } catch (e) { }
-    }
-
-    return context;
-}
+// Context Builder: what a prompt is told about a topic is built from named
+// pieces in promptContext.js. Both names stay exported from here for the
+// modules and tools that import them from ai.js.
+export { buildNodeContext, questionSource };
 
 // How much lesson text a mastery check's writer and its answer check read
 // (studyMaterial.js `checkLessons`), shared out evenly over the parts.
@@ -2335,16 +2167,6 @@ export const TAUGHT_TEXT_CHARS = 16000;
 // letter or one notice fits many times over; a whole imported chapter is cut,
 // and a question about its far end is then judged without it, as before.
 export const VERIFY_SOURCE_CHARS = 12000;
-
-/**
- * The topic's material as the answer check reads it (`verifyQuestion`'s
- * `source`): what the question writers are handed (`buildNodeContext`), less
- * the learner profile, which says who the learner is and never what an answer
- * is.
- */
-export function questionSource(nodeId) {
-    return buildNodeContext(nodeId, { profile: false });
-}
 
 // Document Search
 
@@ -3232,7 +3054,7 @@ export function visualCaptionPrompt(kind, spec, context = '') {
 
 export async function captionVisual(kind, spec, context = '', options = {}) {
     const { system, user } = visualCaptionPrompt(kind, spec, context);
-    const out = await generateResponse(user, system, [], { temperature: 0.3, operation: 'chat', job: 'courses', ...options });
+    const out = await generateResponse(user, system, [], { temperature: 0.3, operation: 'chat', job: 'courses', callId: 'visual.caption', ...options });
     // The first {...} block, or nothing.
     const text = stripCodeFence(out);
     const m = text.match(/\{[\s\S]*\}/);
@@ -3256,7 +3078,7 @@ export async function* streamReviseVisualSpec(kind, code, feedback, options = {}
     // content at all; onThinking is how the caller's progress bar can say so
     // rather than reading as a stalled request.
     let thinking = 0;
-    for await (const part of streamResponse(user, system, [], { signal: options.signal, temperature: 0.35, job: 'courses' })) {
+    for await (const part of streamResponse(user, system, [], { signal: options.signal, temperature: 0.35, job: 'courses', callId: 'visual.revise' })) {
         if (part && typeof part === 'object' && part.type === 'content' && part.content) {
             yield part.content;
         } else if (part && part.type === 'thinking' && part.content) {
@@ -3274,7 +3096,7 @@ export async function* streamReviseVisualSpec(kind, code, feedback, options = {}
 export async function* streamRepairVisualSpec(kind, code, errorMessage, options = {}) {
     const { system, user } = repairVisualPrompt(kind, code, errorMessage);
     let thinking = 0;
-    for await (const part of streamResponse(user, system, [], { signal: options.signal, temperature: 0.1, job: 'courses' })) {
+    for await (const part of streamResponse(user, system, [], { signal: options.signal, temperature: 0.1, job: 'courses', callId: 'visual.repair' })) {
         if (part && typeof part === 'object' && part.type === 'content' && part.content) {
             yield part.content;
         } else if (part && part.type === 'thinking' && part.content) {
@@ -5470,7 +5292,7 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
             ? AI_PROMPTS.answer_checker_code(question, correctAnswer, userAnswer, language, tests)
             : AI_PROMPTS.answer_checker(question, correctAnswer, userAnswer, { testsForm: form, lang });
         // A verdict, not prose: the same answer must get the same mark twice.
-        const response = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1 });
+        const response = await generateResponse(user, system, [], { job: 'checks', callId: 'grade.answer', temperature: 0.1 });
 
         const parsed = parseAnswerVerdict(response);
         // Diagnosable, not silent: the next unparseable verdict shows what the
