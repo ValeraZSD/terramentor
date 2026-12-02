@@ -19,7 +19,7 @@ import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
 import { specFencesForReading } from './specFences.js';
-import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten } from './lessonCards.js';
+import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES } from './lessonCards.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, settleSlotRewrites } from './itemReports.js';
@@ -1303,8 +1303,15 @@ async function generateOne(f, missing, signal) {
                 record(meta => lessonCardsWait(meta));
                 throw err;
             }
-            record(meta => lessonCardsFailed(meta));
-            console.warn(`[FeedGen] Cards from the lesson of "${f.title}" failed, asked again later: ${err.message}`);
+            let gaveUp = false;
+            record(meta => {
+                const next = lessonCardsFailed(meta);
+                gaveUp = !!next.lessonCards.gaveUp;
+                return next;
+            });
+            console.warn(gaveUp
+                ? `[FeedGen] Cards from the lesson of "${f.title}" failed ${LESSON_CARD_TRIES} times in a row and are not asked for again (the topic's card panel still writes them): ${err.message}`
+                : `[FeedGen] Cards from the lesson of "${f.title}" failed, asked again later: ${err.message}`);
         }
         return;
     }

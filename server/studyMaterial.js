@@ -571,9 +571,14 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesso
     // replacement: it fails, as any rewrite that wrote nothing does.
     const nothingNew = fromLesson && !replacing && !insertedIds.length && !rejected && duplicates + crowded > 0;
     if (insertedIds.length === 0 && drafts.length > 0 && !nothingNew) {
-        throw turnedDown(new Error(rejected
+        const err = turnedDown(new Error(rejected
             ? `A second check disputed ${rejected} of the cards and the rest were empty or already in this course, so none were saved.`
             : 'Every card the model returned was empty or already in this course.'), rejected ? 'vetoed' : 'unusableReply');
+        // Nothing wrong was written: the course already has these cards. A
+        // learner who asked for new cards is told so; a bulk run counts the
+        // topic as covered, not as a failure (server/bulkGen.js).
+        if (!rejected && !replacing && duplicates + crowded > 0) err.alreadyCarded = true;
+        throw err;
     }
     return { count: insertedIds.length, ids: insertedIds, skipped, rejected };
 }

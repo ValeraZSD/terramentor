@@ -70,6 +70,8 @@ const REPLIES = {
     'Eén woord': [card('de kat', 'the cat')],
     // Thirteen words, the first of which the check disputes.
     'Betwist': [card('betwist', 'disputed'), ...Array.from({ length: 12 }, (_, i) => card(`reserve${i + 1}`, `spare word ${i + 1}`))],
+    // No lesson text: the outline writer's cards, every one already a card of "Op de fiets".
+    'Fietsen, zonder les': [card('de fiets', 'the bicycle'), card('de bel', 'the bell')],
     'Veel woorden, met de hand': Array.from({ length: 20 }, (_, i) => card(`hand${i + 1}`, `hand word ${i + 1}`)),
     'Tweemaal': [card('de trein', 'the train'), card('het station', 'the station')],
     // "B-cell" is not "cell", however a key is normalised.
@@ -297,6 +299,18 @@ const betwistTerms = cardsOf(betwist).map(c => c.term);
 ok('a disputed card is replaced by a spare draft, so the topic still gets its 12',
     { count: betwistTerms.length, disputedKept: betwistTerms.includes('betwist'), lastSpare: betwistTerms.includes('reserve12') },
     { count: 12, disputedKept: false, lastSpare: true });
+
+// A bulk "fill in what is missing" run over a topic with no lesson text whose
+// every card the course already teaches (another topic's lesson carded the
+// same words): the topic is covered, not a failure in the run's report.
+const { startBulk, bulkStatus } = await import(S('bulkGen.js'));
+const covered = topic(dutch, 'Fietsen, zonder les');
+startBulk({ projectId: dutch, nodeIds: [covered], kinds: ['flashcards'], skipExisting: true });
+for (let waited = 0; waited < 20000 && bulkStatus()?.status === 'running'; waited += 100) await new Promise(r => setTimeout(r, 100));
+const bulk = bulkStatus();
+ok('a bulk run counts a topic whose cards the course already has as covered, not failed',
+    { status: bulk?.status, done: bulk?.done, failed: bulk?.failed, cards: cardsOf(covered).length },
+    { status: 'done', done: 1, failed: 0, cards: 0 });
 
 // ---------------------------------------------------------------------------
 console.log('\n--- written once the lesson is, never given up on for good ---');

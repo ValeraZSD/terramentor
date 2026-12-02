@@ -361,6 +361,14 @@ async function runJob(j) {
                     j.done++;
                 } catch (err) {
                     if (j.cancelled) throw new Error('cancelled');
+                    // Every card the writer returned is already in the course
+                    // (another topic teaches the same words): the topic is
+                    // covered, which is what "fill in what is missing" asked.
+                    if (err?.alreadyCarded) {
+                        j.done++;
+                        console.log(`[Bulk] ${target.title} (${kind}): every card is already in this course`);
+                        continue;
+                    }
                     // One topic's failure is a line in the report, not the end
                     // of the run — the next topic is a completely independent
                     // request and may well succeed.
