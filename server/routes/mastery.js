@@ -108,6 +108,11 @@ app.post('/api/nodes/:nodeId/mastery/drill', (req, res) => {
     // the id it first carried: written once (`recordOnce`), however often sent.
     const attemptId = readAttemptId(req.body?.attemptId);
     if (attemptId === undefined) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));
+    // A round kept for a topic deleted meanwhile is refused for good (and let
+    // go by the phone), not failed on the foreign key as a 500 it would retry.
+    if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(req.params.nodeId)) {
+        return res.status(404).json(keyed('Node not found'));
+    }
     try {
         const { outcome } = recordOnce('drill', attemptId, () => updateMasteryFromAttempt(req.params.nodeId, score, total, 'drill', {
             source: 'drill', ...(drillKey ? { drillKey } : {}), ...(items ? { items } : {}),
