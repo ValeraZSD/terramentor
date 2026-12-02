@@ -24,18 +24,15 @@
  */
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
-import { AlertCircle, ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Modal from '../Modal';
 import { Button } from '../ui/Button';
 import ScrollShade from '../ui/ScrollShade';
 import SegmentedControl from '../ui/SegmentedControl';
 import { useElementWidth } from '../../hooks/useElementWidth';
-import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useStore } from '../../store';
 import { Explain } from '../ui/Disclosure';
-import { cx } from '../ui/vocabulary';
-import { PROBLEM_BOX, PROBLEM_REASON, PROBLEM_TONE } from './problemStyle';
 import { RunStatus, RunSteps } from './CreationProgress';
 import { ACTIVE_ROW_ATTR, ActivityLog, LiveStructureTree, RUN_BODY_ATTR, stripMarkdown } from './CreationRunParts';
 import { openingLeaf } from './liveTree';
@@ -43,54 +40,10 @@ import { useFirstLessonWritten } from './useFirstLesson';
 import { retryMayHelp } from '../../utils/failureCause';
 import {
     COURSE_DIALOG_SIZE, canRetry, cancelCreationRun, closeCreationView, continueCreationRun,
-    footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, useCreationRuns, type NotAdded,
+    footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, useCreationRuns,
 } from './creationRuns';
 
 type View = 'outline' | 'log';
-
-/**
- * The files and links the New course window refused, each with the reason its
- * row gave. That window is gone once Create is pressed, and with it the only
- * place that named them. Drawn as a problem (a tinted box under one red heading
- * with one mark; each reason in plain dark text), never as grey text mixed with the files that went in,
- * and always open: folded, it was read past. The heading counts it against all
- * the material (`documents` went in), so three refused of twenty reads as such.
- * It opens the scrolling body, in both views, so the head keeps its height on a
- * phone and the screen keeps one scroller.
- */
-function NotAddedList({ items, added }: { items: NotAdded[] | undefined; added: number }) {
-    const { t } = useTranslation();
-    const fmt = useNumberFormat();
-    if (!items?.length) return null;
-    return (
-        <section aria-labelledby="run-not-added" data-not-added className={cx('mb-4 rounded-xl border px-4 py-3', PROBLEM_BOX)}>
-            <h3 id="run-not-added" className={cx('flex items-center gap-2 text-sm font-semibold', PROBLEM_TONE)}>
-                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {t("Not added to the course: {{n}} of {{total}}", { n: fmt(items.length), total: fmt(items.length + added) })}
-            </h3>
-            {/* One warning mark, on the heading: a mark beside every item said
-                the same thing again and again. The items line up under the
-                heading's words. */}
-            <ul className="mt-2 space-y-2 ps-6">
-                {items.map(item => (
-                    <li key={item.key} className="min-w-0 text-sm">
-                        <span className="block break-words font-medium text-slate-800 dark:text-slate-100">{item.name}</span>
-                        <span className={cx('block break-words', PROBLEM_REASON)}>{item.reason}</span>
-                    </li>
-                ))}
-            </ul>
-            {/* What happens now, before what to do later: a stranger read the red
-                box as "something broke" until it said the rest went in. */}
-            {/* No count of what went in: a file with no text goes in (kept in
-                the Vault) though nothing is built from it. The Vault takes
-                files, so a page saved as a file goes there too. */}
-            <p className="mt-3 ps-6 text-sm text-slate-700 dark:text-slate-200">
-                {[added > 0 ? t("Everything else is added to the course.") : '',
-                    t("Files can be added later on the course's Vault tab.")].filter(Boolean).join(' ')}
-            </p>
-        </section>
-    );
-}
 
 /** Below this the buttons stack: each then fills its row, not ragged widths. */
 const ACTIONS_STACK_BELOW = 520;
@@ -267,7 +220,6 @@ export default function CreationRunView() {
                 role="region"
                 aria-label={views.find(v => v.value === view)?.label}
             >
-                <NotAddedList items={run.input.notAdded} added={run.input.documents.length} />
                 {view === 'outline' && (
                     <div className="space-y-4">
                         {summary && <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">{summary}</p>}
