@@ -257,11 +257,14 @@ const closedAsked = new Set();
  * a new version (`askNewVersion`), or a part they reported with a rewrite
  * asked (server/itemReports.js)?
  */
+let reportedPartsStmt = null;
 function lessonAskedAgain(nodeId) {
     if (newVersionPending(nodeId)) return true;
-    return db.prepare(`SELECT * FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND NOT (${NOT_REPORTED()})`)
-        .all(nodeId).some(row => rewriteAskedFor(row) != null);
+    reportedPartsStmt ??= db.prepare(`SELECT * FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND NOT (${NOT_REPORTED()})`);
+    return reportedPartsStmt.all(nodeId).some(row => rewriteAskedFor(row) != null);
 }
+
+let requestedRowStmt = null;
 
 /** The requested topics still worth generating for, in request order, as focus-shaped targets. */
 function requestedTargets() {
@@ -269,11 +272,12 @@ function requestedTargets() {
     const out = [];
     for (const [nodeId, until] of requested) {
         if (until < now) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
-        const row = db.prepare(`
+        requestedRowStmt ??= db.prepare(`
             SELECT n.id, n.title, n.description, n.notes, n.is_note, n.project_id, n.status,
                    p.name AS project_name, p.color AS project_color
             FROM live_nodes n LEFT JOIN live_projects p ON p.id = n.project_id WHERE n.id = ?
-        `).get(nodeId);
+        `);
+        const row = requestedRowStmt.get(nodeId);
         // Not a note, not a slice of card order, and in a project whose topics
         // may be taught at all — `nodeIsTeachable` is both halves (nodeRole.js).
         if (!row || row.is_note || !nodeIsTeachable(row.id)) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
