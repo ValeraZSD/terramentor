@@ -567,6 +567,73 @@ if (M.reach) {
     m.done();
 }
 {
+    // The server REFUSED the save: nothing was stored, so Submit again grades
+    // afresh (the checker may have changed since: a model reconnected).
+    fresh();
+    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a100000${i}-0000-4000-8000-000000000000` }))
+        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'a1000003-0000-4000-8000-000000000000' }]);
+    let checks = 0;
+    let refuse = true;
+    reset('up', {
+        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
+        '/api/ai/check-answer': () => { checks++; return json({ correct: true, explanation: 'Fine.' }); },
+        '/api/projects/1/mastery/mastery-check': () => (refuse ? json({ error: 'database is locked' }, 500) : json({ passed: true, pass_threshold: 0.8, completed: true })),
+    });
+    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    await settle();
+    for (let i = 0; i < 3; i++) {
+        act(() => { buttons(m.host, '4')[0]?.click(); });
+        act(() => { buttons(m.host, 'Next')[0]?.click(); });
+    }
+    const box = m.host.querySelector('textarea');
+    if (box) act(() => typeInto(box, RIGHT));
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    check('fixture: the refused save says so', /were not saved/.test(m.host.textContent) && checks === 1, `checks=${checks}; ${m.host.textContent.slice(0, 200)}`);
+    refuse = false;
+    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+    await settle();
+    check('a save the server refused is not resent from a kept grading: Submit again asks the checker again', checks === 2, `checker asked ${checks} times`);
+    m.done();
+}
+{
+    // A save that got no answer may be stored under its attempt id; a refusal
+    // after it must not let a fresh grading go out under that same id.
+    fresh();
+    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a200000${i}-0000-4000-8000-000000000000` }))
+        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'a2000003-0000-4000-8000-000000000000' }]);
+    let checks = 0;
+    const saves = ['lost', 'refused', 'ok'];
+    const sent = [];
+    reset('up', {
+        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
+        '/api/ai/check-answer': () => { checks++; return json({ correct: checks === 1, explanation: 'Fine.' }); },
+        '/api/projects/1/mastery/mastery-check': (init) => {
+            sent.push(JSON.parse(init.body));
+            const how = saves.shift();
+            if (how === 'lost') throw new TypeError('Failed to fetch');
+            if (how === 'refused') return json({ error: 'database is locked' }, 500);
+            return json({ passed: true, pass_threshold: 0.8, completed: true });
+        },
+    });
+    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    await settle();
+    for (let i = 0; i < 3; i++) {
+        act(() => { buttons(m.host, '4')[0]?.click(); });
+        act(() => { buttons(m.host, 'Next')[0]?.click(); });
+    }
+    const box = m.host.querySelector('textarea');
+    if (box) act(() => typeInto(box, RIGHT));
+    for (let n = 0; n < 3; n++) {
+        await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
+        await settle();
+    }
+    check('lost save, then a refused one, then sent: one grading, one id, one score throughout',
+        sent.length === 3 && checks === 1 && new Set(sent.map(s => `${s.attemptId} ${s.score}`)).size === 1,
+        `checks=${checks}; ${sent.map(s => `${s.attemptId} ${s.score}/${s.total}`).join(', ')}`);
+    m.done();
+}
+{
     // The open answer's check timed out with the computer there.
     fresh();
     const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `f000000${i}-0000-4000-8000-000000000000` }))

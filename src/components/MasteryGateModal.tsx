@@ -142,10 +142,13 @@ export default function MasteryGateModal({
     const lastTriggerRef = useRef<string | null>(null);
     // The attempt id of the check on screen, tied to the draw it answers.
     const attemptRef = useRef<{ questions: DrawnQuestion[]; answers: string; id: string } | null>(null);
-    // The verdicts of a sitting graded in full whose save got no answer: Submit
-    // again sends them as they were, with the same attempt id, rather than
-    // asking the checker again for a score that could come out different.
-    const gradedRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number } | null>(null);
+    // The verdicts of a sitting graded in full whose save may have reached the
+    // server (no answer, or our own timeout): Submit again sends them as they
+    // were, with the same attempt id, rather than asking the checker again for
+    // a score that could come out different. A save the server refused was
+    // stored nowhere, so the next Submit grades afresh, unless an earlier send
+    // of the same attempt may have been (`mayBeStored` sticks).
+    const gradedRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; mayBeStored?: boolean } | null>(null);
 
     useEffect(() => {
         if (!isOpen || !nodeId) {
@@ -478,7 +481,7 @@ export default function MasteryGateModal({
                 if (graded.correct) correct++;
                 results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), explanation: graded.explanation, run: graded.run };
             }
-            gradedRef.current = { questions, answers: answerKey, results, correct };
+            gradedRef.current = prior ?? { questions, answers: answerKey, results, correct };
             setAnswerResults(results);
 
             const kept = questions.filter((_, i) => !out.has(i));
@@ -544,7 +547,11 @@ export default function MasteryGateModal({
             // A check or the save got no answer from the computer: no
             // verdicts are shown and nothing was recorded. The note says which:
             // after a lost save the answers WERE checked.
-            if (await gotNoAnswer(err)) { setUnreached(saving ? 'unsaved' : 'lost'); return; }
+            const noAnswer = await gotNoAnswer(err);
+            const mayBeStored = saving && (noAnswer || (err as { timedOut?: unknown } | null)?.timedOut === true);
+            if (mayBeStored && gradedRef.current) gradedRef.current.mayBeStored = true;
+            else if (!gradedRef.current?.mayBeStored) gradedRef.current = null;
+            if (noAnswer) { setUnreached(saving ? 'unsaved' : 'lost'); return; }
             if (!saving && isSlowCheck(err)) { setUnreached('slow'); return; }
             const reason = err instanceof Error ? err.message : String(err);
             setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason }));
