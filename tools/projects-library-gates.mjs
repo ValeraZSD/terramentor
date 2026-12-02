@@ -1,30 +1,40 @@
 // tools/projects-library-gates.mjs — a big library on the Projects page.
 //
 // Run:  node tools/projects-library-gates.mjs                (the working tree)
-//       node tools/projects-library-gates.mjs --base <rev>   (ProjectsGrid, ShortCourses and the
-//                                                           two card files as
-//                                                           they are at <rev>, e.g. 4a70df5,
-//                                                           the page before these views, to
-//                                                           watch the cases fail)
+//       node tools/projects-library-gates.mjs --base <rev>   (the page and its card files as they
+//                                                           are at <rev>, e.g. origin/main before
+//                                                           the one grid, to watch the cases fail)
 //
 // WHY. With 20 courses and 40 short ones, the page listed everything in one
 // column: the active ones, then every finished and archived course below them,
 // dimmed, so what was being studied sat among what was done, and a finished
 // course was found by scrolling. The page now has three views of one library:
-//   - Active: the short courses still being studied (as small cards, three to a
-//     row), then the full courses; nothing finished or archived;
-//   - Finished and Archived: both kinds, newest first, one press away, with
+//   - Active: every course being studied, on one grid of the same card,
+//     whatever its shape: a course with no phases, one in phases, one made from
+//     a link while its topics are written or after that failed; nothing
+//     finished or archived. A strip of its own for the courses with no phases
+//     drew a second kind of course from the same tree, and a course left it the
+//     moment it grew a phase;
+//   - Finished and Archived: every course, newest first, one press away, with
 //     their counts always on the switch so a course that left Active is never
 //     "gone"; the view is in the address (`?show=finished|archived`);
 //   - no find field of its own: the top bar's search finds a course in any view.
+// The card says what the course holds ("2 / 5 topics", "· 3 phases" when it
+// has phases), names its source under its name when it was made from a link or
+// a file, and carries the writing and failed states itself. The page's column
+// is as wide as its cards and centred, so a library of one or two courses is
+// not a card pinned to the left with an empty half beside it.
 //
-// The REAL ProjectsGrid, ShortCourses and store are bundled into jsdom inside a
-// MemoryRouter; `fetch` answers the library and the short-course list from a
-// fixture and leaves every other request pending. Deterministic: no model, no
-// network, no database, no clock (dates are fixed strings).
+// The REAL ProjectsGrid, ProjectCard, RecordCard and store are bundled into
+// jsdom inside a MemoryRouter; `fetch` answers the library from a fixture (and
+// the old short-course list as the server before the one grid answered it, so
+// a base build is judged fairly) and leaves every other request pending.
+// Deterministic: no model, no network, no database, no clock (dates are fixed
+// strings).
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -42,15 +52,29 @@ const check = (label, cond, extra = '') => {
 };
 const section = (s) => console.log(`\n--- ${s} ---`);
 
+// --base: the page and its cards as they are at <rev>. A file the base has and
+// the working tree no longer has (the old strip) is read from the base too.
+// The client's api.ts too: the base page fetched the strip through a call this tree no longer has.
+const PAGE_FILES = /[\\/]src[\\/](api|components[\\/](ProjectsGrid|ProjectCard|shortCourses[\\/](ShortCourses|shortCourseTypes)|projects[\\/](RecordCard|CompactCard|madeFrom)))\.tsx?$/;
+const showAt = (rel) => execFileSync('git', ['show', `${BASE}:${rel}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 const baseFiles = {
     name: 'base-files',
     setup(build) {
         if (!BASE) return;
-        build.onLoad({ filter: /[\\/]src[\\/]components[\\/](ProjectsGrid|shortCourses[\\/]ShortCourses|projects[\\/](RecordCard|CompactCard))\.tsx$/ }, (args) => {
+        build.onResolve({ filter: /^\.\.?\// }, (args) => {
+            const abs = resolve(args.resolveDir, args.path);
+            if (['.tsx', '.ts'].some(ext => existsSync(abs + ext)) || existsSync(abs)) return undefined;
+            for (const ext of ['.tsx', '.ts']) {
+                const rel = (abs + ext).slice(root.length + 1).replace(/\\/g, '/');
+                try { showAt(rel); return { path: abs + ext }; } catch { /* not at the base either */ }
+            }
+            return undefined;
+        });
+        build.onLoad({ filter: PAGE_FILES }, (args) => {
             const rel = args.path.slice(root.length + 1).replace(/\\/g, '/');
             // A card file the base does not have yet is the page's own concern: the working copy.
             try {
-                return { contents: execFileSync('git', ['show', `${BASE}:${rel}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }), loader: 'tsx' };
+                return { contents: showAt(rel), loader: rel.endsWith('.tsx') ? 'tsx' : 'ts' };
             } catch { return undefined; }
         });
     },
@@ -79,37 +103,48 @@ const bundle = (await esbuild.build({
 })).outputFiles[0].text;
 
 // ---- the fixture -------------------------------------------------------------
-// Full courses and short courses (`made_from`) in every status. Dates are fixed
-// strings, so the order asserted below never depends on today.
+// Courses in phases and courses with no phases, some made from a source
+// (`made_from`), in every status, as GET /api/projects answers them. Dates are
+// fixed strings, so the order asserted below never depends on today.
 const P = (id, name, extra = {}) => ({
     id, name, color: '#8B5CF6', icon: 'book', status: 'active', position: id,
-    topic_count: 6, completed_topic_count: 2, progress: 0.3, card_count: 0,
-    last_done_at: null, updated_at: '2026-10-01T10:00:00.000Z', ...extra,
+    topic_count: 6, completed_topic_count: 2, node_count: 6, phase_count: 3, progress: 0.3, card_count: 0,
+    creation_state: null, last_done_at: null, updated_at: '2026-10-01T10:00:00.000Z', ...extra,
 });
-const short = (from) => ({ made_from: JSON.stringify(from) });
+// A course with no phases, made from a source.
+const made = (from, extra = {}) => ({ made_from: JSON.stringify(from), topic_count: 3, node_count: 3, phase_count: 0, ...extra });
 const LIB = [
-    // Full courses.
+    // Courses in phases.
     P(1, 'Organic chemistry'),
     P(2, 'Linear algebra'),
     P(3, 'Dutch grammar'),
     P(4, 'World history', { status: 'completed', completed_topic_count: 6, last_done_at: '2026-09-01T09:00:00.000Z' }),
     P(5, 'Calculus one', { status: 'completed', completed_topic_count: 6, last_done_at: '2026-10-15T09:00:00.000Z' }),
     P(6, 'Old Spanish', { status: 'archived', updated_at: '2026-08-01T09:00:00.000Z' }),
-    // Short courses.
-    P(11, 'Bread baking', { ...short({ kind: 'page', host: 'example.org' }), topic_count: 3, completed_topic_count: 0 }),
-    P(12, 'Puppy training', { ...short({ kind: 'video', host: 'youtube.com' }), topic_count: 3, completed_topic_count: 1, last_done_at: '2026-10-01T09:00:00.000Z' }),
-    P(13, 'Tide pools', { ...short({ kind: 'pdf', file: 'tides.pdf' }), topic_count: 3, completed_topic_count: 1, last_done_at: '2026-10-20T09:00:00.000Z' }),
-    P(14, 'Volcanoes', { ...short({ kind: 'page', host: 'example.org' }), topic_count: 0, completed_topic_count: 0 }),
-    P(15, 'Sailing knots', { ...short({ kind: 'page', host: 'example.org' }), topic_count: 3, completed_topic_count: 3, last_done_at: '2026-10-25T09:00:00.000Z' }),
-    P(16, 'Café roasting', { ...short({ kind: 'page', host: 'example.org' }), status: 'completed', topic_count: 3, completed_topic_count: 3, last_done_at: '2026-10-30T09:00:00.000Z' }),
-    P(17, 'Chess openings', { ...short({ kind: 'video', host: 'youtube.com' }), status: 'archived', updated_at: '2026-10-02T09:00:00.000Z' }),
+    // Courses with no phases, made from a source.
+    P(11, 'Bread baking', made({ kind: 'page', host: 'example.org', url: 'https://example.org/bread' }, { completed_topic_count: 0 })),
+    P(12, 'Puppy training', made({ kind: 'video', host: 'youtube.com', url: 'https://www.youtube.com/watch?v=pup', sources: 3 }, { completed_topic_count: 1, last_done_at: '2026-10-01T09:00:00.000Z' })),
+    P(13, 'Tide pools', made({ kind: 'pdf', file: 'tides.pdf' }, { completed_topic_count: 1, last_done_at: '2026-10-20T09:00:00.000Z' })),
+    P(14, 'Volcanoes', made({ kind: 'page', host: 'example.org', url: 'https://example.org/volcanoes' }, { topic_count: 0, node_count: 0, completed_topic_count: 0, ai_generating: 1, creation_state: 'building' })),
+    P(15, 'Sailing knots', made({ kind: 'topic', title: 'Sailing knots' }, { completed_topic_count: 3, last_done_at: '2026-10-25T09:00:00.000Z' })),
+    P(18, 'Coral reefs', made({ kind: 'page', host: 'example.org', url: 'https://example.org/coral' }, { topic_count: 0, node_count: 0, completed_topic_count: 0, creation_state: 'failed' })),
+    P(16, 'Café roasting', made({ kind: 'page', host: 'example.org' }, { status: 'completed', completed_topic_count: 3, last_done_at: '2026-10-30T09:00:00.000Z' })),
+    // Its source has no name to show (an older import of one).
+    P(17, 'Chess openings', made({ kind: 'video' }, { status: 'archived', updated_at: '2026-10-02T09:00:00.000Z' })),
+    // A course with no phases made by hand.
+    P(19, 'Knife skills', { phase_count: 0, topic_count: 5, completed_topic_count: 2 }),
 ];
-const STATE = { 11: 'ready', 12: 'studying', 13: 'studying', 14: 'building', 15: 'finished', 16: 'finished', 17: 'ready' };
-const rowOf = (p) => ({
-    id: p.id, name: p.name, icon: p.icon, color: p.color, kind: JSON.parse(p.made_from).kind,
-    from: JSON.parse(p.made_from).host ?? JSON.parse(p.made_from).file ?? null, url: null, minutes: null,
-    topics: p.topic_count, done: p.completed_topic_count, state: STATE[p.id], taskId: null,
-});
+// As the server before the one grid answered GET /api/short-courses: the
+// unarchived courses made from a source that are still one level.
+const STATE = { 11: 'ready', 12: 'studying', 13: 'studying', 14: 'building', 15: 'finished', 16: 'finished', 17: 'ready', 18: 'failed' };
+const rowOf = (p) => {
+    const from = JSON.parse(p.made_from);
+    return {
+        id: p.id, name: p.name, icon: p.icon, color: p.color, kind: from.kind,
+        from: from.kind === 'topic' ? null : (from.host ?? from.file ?? null), url: from.url ?? null, minutes: null,
+        more: from.sources > 1 ? from.sources - 1 : 0, topics: p.topic_count, done: p.completed_topic_count, state: STATE[p.id], taskId: null,
+    };
+};
 
 const settle = async (act) => { await act(async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); }); };
 
@@ -124,11 +159,13 @@ async function page(path, lib = LIB) {
     w.MessageChannel = MessageChannel;
     const json = (body) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
     let current = lib;
-    w.fetch = (url) => {
+    const asked = [];
+    w.fetch = (url, init = {}) => {
         const u = String(url);
+        asked.push(`${(init.method || 'GET').toUpperCase()} ${u.replace(/^https?:\/\/[^/]+/, '')}`);
         if (/\/api\/projects(\?|$)/.test(u)) return json(current);
-        // As server/shortCourses.js answers it: archived short courses are not on the list.
-        if (/\/api\/short-courses(\?|$)/.test(u)) return json({ courses: current.filter(p => p.made_from && p.status !== 'archived').map(rowOf) });
+        if (/\/api\/short-courses(\?|$)/.test(u)) return json({ courses: current.filter(p => p.made_from && !p.phase_count && p.status !== 'archived').map(rowOf) });
+        if (/\/api\/short-courses\/\d+\/retry$/.test(u)) return json({ projectId: Number(u.match(/(\d+)\/retry$/)[1]), taskId: 't1' });
         return new Promise(() => { });
     };
     w.eval(bundle);
@@ -147,56 +184,133 @@ async function page(path, lib = LIB) {
         await act(async () => { set.call(input, value); input.dispatchEvent(new w.Event('input', { bubbles: true })); });
         await settle(act);
     };
+    const grid = () => el.querySelector('[data-card-grid]');
+    /** The card of course `name` on the one grid of Active, or null. */
+    const card = (name) => [...(grid()?.children ?? [])].find(c => c.querySelector(`button[aria-label="Open ${name}"]`)) ?? null;
+    const press = async (node) => { await act(async () => { node.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); }); await settle(act); };
     return {
-        text, radios, radio, find, fill, el, where: () => w.__where,
+        text, radios, radio, find, fill, el, grid, card, press, asked, doc: w.document, where: () => w.__where,
         /** The library changes under the page (a course deleted, moved, finished). */
         setLib: async (next) => { current = next; await act(async () => { useStore.setState({ projects: next }); }); await settle(act); },
         /** Names from `names` on screen, in the order they are drawn. */
         order: (names) => names.filter(n => text().includes(n)).sort((a, b) => text().indexOf(a) - text().indexOf(b)),
         count: (word) => Number((radio(word)?.textContent ?? '').replace(/\D+/g, '') || NaN),
-        press: async (node) => { await act(async () => { node.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); }); await settle(act); },
+        column: () => el.querySelector('[data-page-column]')?.style.maxWidth ?? '',
+        /** The canvas veil's half-width (`--lane`), set beside the column's. */
+        lane: () => el.querySelector('[data-page-canvas]')?.style.getPropertyValue('--lane') ?? '',
         type: (value) => fill(find(), value),
         close: () => { act(() => r.unmount()); w.close(); },
     };
 }
 
 const NAMES = LIB.map(p => p.name);
-const ACTIVE_FULL = ['Organic chemistry', 'Linear algebra', 'Dutch grammar'];
-const ACTIVE_SHORT = ['Volcanoes', 'Tide pools', 'Puppy training', 'Bread baking', 'Sailing knots'];
+// Active, in the learner's own order (`position`, the fixture's order).
+const ACTIVE = ['Organic chemistry', 'Linear algebra', 'Dutch grammar', 'Bread baking', 'Puppy training', 'Tide pools', 'Volcanoes', 'Sailing knots', 'Coral reefs', 'Knife skills'];
 const FINISHED = ['Café roasting', 'Calculus one', 'World history'];
 const ARCHIVED = ['Chess openings', 'Old Spanish'];
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 // ---- 1. Active holds what is being studied ------------------------------------
-section('Active shows what is being studied, and nothing that ended');
+section('Active: every course being studied on one grid of the same card');
 {
     const pg = await page('/projects');
     const shown = pg.order(NAMES);
-    check('every active course is on Active, short and full',
-        [...ACTIVE_FULL, ...ACTIVE_SHORT].every(n => shown.includes(n)), shown.join(', '));
+    check('every active course is on Active, with phases or without', ACTIVE.every(n => shown.includes(n)), shown.join(', '));
     check('no finished course is on Active', !FINISHED.some(n => shown.includes(n)), shown.join(', '));
     check('no archived course is on Active', !ARCHIVED.some(n => shown.includes(n)), shown.join(', '));
-    const shorts = pg.order(ACTIVE_SHORT), fulls = pg.order(ACTIVE_FULL);
-    check('the short courses come before the full courses',
-        shorts.length && fulls.length && pg.text().indexOf(shorts.at(-1)) < pg.text().indexOf(fulls[0]),
-        shown.join(' · '));
-    check('short courses by stage: being written, under way (last studied first), not begun, done to the end',
-        same(shorts, ACTIVE_SHORT), shorts.join(' · '));
-    check('full courses keep the learner\'s own order', same(fulls, ACTIVE_FULL), fulls.join(' · '));
+    const onGrid = ACTIVE.filter(n => pg.card(n));
+    check('every active course is a card on the one grid: none on a strip of its own', same(onGrid, ACTIVE), `on the grid: ${onGrid.join(', ')}`);
+    check('…and the grid holds nothing else', pg.grid()?.children.length === ACTIVE.length, String(pg.grid()?.children.length));
+    check('no "Short courses" heading, no second heading over the grid', !/Short courses/.test(pg.text()) && !/Courses ·/.test(pg.text()), pg.text().slice(0, 200));
+    check('every course in the learner\'s own order', same(shown, ACTIVE), shown.join(' · '));
+    check('the page never asks for a list of short courses', !pg.asked.some(a => /\/api\/short-courses(\?|$)/.test(a)), pg.asked.join(' | '));
     check('the switch says how many are in each view',
-        pg.count('Active') === 8 && pg.count('Finished') === 3 && pg.count('Archived') === 2,
+        pg.count('Active') === ACTIVE.length && pg.count('Finished') === 3 && pg.count('Archived') === 2,
         pg.radios().map(b => b.textContent.trim()).join(' | ') || 'no switch');
     check('Active is the chosen view at /projects',
         pg.radio('Active')?.getAttribute('aria-checked') === 'true');
     pg.close();
 }
 
+// ---- 1b. what each card says ---------------------------------------------------
+section('the card says what the course holds, and where it came from');
+{
+    const pg = await page('/projects');
+    const say = (name) => pg.card(name)?.textContent ?? '';
+    check('a course in phases: "2 / 6 topics · 3 phases"', /2 \/ 6 topics · 3 phases/.test(say('Organic chemistry')), say('Organic chemistry'));
+    check('a course with no phases: its topics, and no phase count', /0 \/ 3 topics/.test(say('Bread baking')) && !/phase/i.test(say('Bread baking')), say('Bread baking'));
+    check('…made by hand too', /2 \/ 5 topics/.test(say('Knife skills')) && !/phase/i.test(say('Knife skills')), say('Knife skills'));
+    check('no card counts "items"', !ACTIVE.some(n => /\bitems?\b/.test(say(n))), ACTIVE.map(say).find(t => /\bitems?\b/.test(t)) ?? '');
+    const sourceOf = (name) => pg.card(name)?.querySelector('[data-row="source"]')?.textContent?.trim() ?? null;
+    check('a course made from a page names its site under its name', sourceOf('Bread baking') === 'example.org', String(sourceOf('Bread baking')));
+    check('…from a file, the file', sourceOf('Tide pools') === 'tides.pdf', String(sourceOf('Tide pools')));
+    check('…from several sources, the first and how many more', /^youtube\.com\s*\+2 more$/.test(sourceOf('Puppy training') ?? ''), String(sourceOf('Puppy training')));
+    check('a course written from its title alone, or made by hand, names no source',
+        sourceOf('Sailing knots') === null && sourceOf('Knife skills') === null && sourceOf('Organic chemistry') === null,
+        [sourceOf('Sailing knots'), sourceOf('Knife skills'), sourceOf('Organic chemistry')].join(' | '));
+    const menuOf = async (name) => {
+        const btn = pg.card(name)?.querySelector('button[aria-haspopup="menu"]');
+        if (!btn) return [];
+        await pg.press(btn);
+        // Every item that says it, link or not: what it opens (none = '').
+        const links = [...pg.doc.querySelectorAll('[role="menuitem"]')].filter(a => /Open the source/.test(a.textContent)).map(a => a.getAttribute('href') ?? '');
+        await pg.press(btn);
+        return links;
+    };
+    const breadLinks = await menuOf('Bread baking');
+    check('its menu opens the source', breadLinks.length === 1 && breadLinks[0] === 'https://example.org/bread', breadLinks.join(' | ') || 'no "Open the source"');
+    const fileLinks = await menuOf('Tide pools');
+    check('…and has no such item when there is no address to open', fileLinks.length === 0, fileLinks.join(' | '));
+    pg.close();
+}
+
+// ---- 1c. a course while its topics are written, and after that failed -------------
+section('writing and failed sit on the card itself');
+{
+    const pg = await page('/projects');
+    const volcano = pg.card('Volcanoes');
+    check('a course being written says so on its card', /Writing the topics…/.test(volcano?.textContent ?? ''), volcano?.textContent ?? 'not on the grid');
+    check('…with no Study, no count and no dates to set yet',
+        !!volcano && !volcano.querySelector('button[title="Study Volcanoes"]') && !/topics? ·|\d+ \/ \d+ topics?/.test(volcano.textContent) && !/Set dates/.test(volcano.textContent),
+        volcano?.textContent ?? '');
+    const coral = pg.card('Coral reefs');
+    check('a course whose topics could not be written says so on its card', /Its topics could not be written\./.test(coral?.textContent ?? ''), coral?.textContent ?? 'not on the grid');
+    const again = coral && [...coral.querySelectorAll('button')].find(b => /Try again/.test(b.textContent));
+    check('…and offers Try again instead of Study', !!again && !coral.querySelector('button[title="Study Coral reefs"]'), coral?.textContent ?? '');
+    if (again) await pg.press(again);
+    check('Try again asks the server to write it again', pg.asked.includes('POST /api/short-courses/18/retry'), pg.asked.filter(a => /retry/.test(a)).join(' | ') || 'nothing sent');
+    check('a course with its topics keeps Study', !!pg.card('Bread baking')?.querySelector('button[title="Study Bread baking"]'));
+    pg.close();
+}
+
+// ---- 1d. the page's column follows its cards --------------------------------------
+section('the column is as wide as its cards, centred');
+{
+    const pg = await page('/projects');
+    check('three or more courses: the full width, three columns', pg.column() === '72rem', pg.column() || 'no column width');
+    const fin = pg.radio('Finished');
+    if (fin) await pg.press(fin);
+    check('…and Finished keeps it, so the switch does not move under the pointer', pg.column() === '72rem', pg.column());
+    const one = await page('/projects', [LIB.find(p => p.id === 11)]);
+    check('one course: the reading width of Today, not one card pinned left', one.column() === '42rem', one.column() || 'no column width');
+    const two = await page('/projects', LIB.filter(p => p.id === 11 || p.id === 1));
+    check('two courses: two cards side by side', two.column() === '47.5rem', two.column() || 'no column width');
+    // The canvas veils the pattern half the column either side of the middle:
+    // the veil narrows with the column, so no pale band runs past the cards.
+    const lanes = [[pg, '36rem'], [one, '21rem'], [two, '23.75rem']].map(([p, want]) => [p.lane(), want]);
+    check('the veil behind the column is as wide as the column, at every width', lanes.every(([got, want]) => got === want),
+        lanes.map(([got, want]) => `${got || 'none'} (want ${want})`).join(', '));
+    pg.close();
+    one.close();
+    two.close();
+}
+
 // ---- 2. Finished and Archived ---------------------------------------------------
-section('Finished and Archived hold both kinds, newest first');
+section('Finished and Archived hold every course, newest first');
 {
     const pg = await page('/projects?show=finished');
     const shown = pg.order(NAMES);
-    check('?show=finished shows every finished course, short and full, and nothing else',
+    check('?show=finished shows every finished course, and nothing else',
         same(shown.slice().sort(), FINISHED.slice().sort()), shown.join(', '));
     check('…newest finished first (when its last topic closed)', same(shown, FINISHED), shown.join(' · '));
     check('…and Finished is the chosen segment', pg.radio('Finished')?.getAttribute('aria-checked') === 'true');
@@ -205,9 +319,11 @@ section('Finished and Archived hold both kinds, newest first');
 {
     const pg = await page('/projects?show=archived');
     const shown = pg.order(NAMES);
-    check('?show=archived shows every archived course, short and full, and nothing else',
+    check('?show=archived shows every archived course, and nothing else',
         same(shown.slice().sort(), ARCHIVED.slice().sort()), shown.join(', '));
     check('…most recently put away first', same(shown, ARCHIVED), shown.join(' · '));
+    check('a record whose source has no name says "Course", never "Short course"',
+        /Chess openings/.test(pg.text()) && !/Short course/.test(pg.text()) && /Chess openings.*Course/.test(pg.text()), pg.text().slice(0, 240));
     pg.close();
 }
 
@@ -236,13 +352,13 @@ section('the view round-trips through ?show=');
 section('the page has no search of its own: the top bar finds courses');
 for (const where of ['/projects', '/projects?show=finished', '/projects?show=archived']) {
     const pg = await page(where);
-    check(`${where}: no find field of the page's own, with 13 projects`, !pg.find() && !pg.el.querySelector('input[placeholder^="Find"]'));
+    check(`${where}: no find field of the page's own, with ${LIB.length} projects`, !pg.find() && !pg.el.querySelector('input[placeholder^="Find"]'));
     pg.close();
 }
 {
     const big = [...LIB, ...Array.from({ length: 40 }, (_, i) => P(100 + i, `Extra course ${i + 1}`))];
     const pg = await page('/projects', big);
-    check('…nor with 53', !pg.find() && !pg.el.querySelector('input[placeholder^="Find"]'));
+    check(`…nor with ${big.length}`, !pg.find() && !pg.el.querySelector('input[placeholder^="Find"]'));
     pg.close();
 }
 
@@ -268,21 +384,21 @@ section('the page stays usable when the library changes under it');
     check('one finished course: Finished shows it', pg.text().includes('World history'));
     await pg.setLib(one.map(p => (p.id === 4 ? { ...p, status: 'active' } : p)));
     check('…moved back to Active, the page shows Active, not an empty Finished with no way out',
-        pg.radios().length === 0 && ACTIVE_FULL.every(n => pg.text().includes(n)) && !/Nothing finished yet/.test(pg.text()),
+        pg.radios().length === 0 && ACTIVE.every(n => pg.text().includes(n)) && !/Nothing finished yet/.test(pg.text()),
         pg.text().slice(0, 200));
     check('…and the address says Active too', pg.where() === '/projects', pg.where());
     // Later another course is archived: a record again, so the switch returns.
     // The page must stay where the learner is, not jump to the old ?show= view.
     await pg.setLib(one.map(p => (p.id === 4 ? { ...p, status: 'active' } : p.id === 2 ? { ...p, status: 'archived' } : p)));
     check('…a course archived later: the switch is back and Active is still the view',
-        pg.radio('Active')?.getAttribute('aria-checked') === 'true' && ACTIVE_FULL.filter(n => n !== 'Linear algebra').every(n => pg.text().includes(n)),
+        pg.radio('Active')?.getAttribute('aria-checked') === 'true' && ACTIVE.filter(n => n !== 'Linear algebra').every(n => pg.text().includes(n)),
         `${pg.where()} ${pg.text().slice(0, 160)}`);
     pg.close();
 }
 {
     // An imported card deck has cards and no topics: measured in cards, as its
     // Active card measures it, never "0 / 0 topics".
-    const deck = [...LIB, P(30, 'Kanji deck', { status: 'archived', topic_count: 0, completed_topic_count: 0, card_count: 400, seen_card_count: 120, teaches: false, updated_at: '2026-10-31T09:00:00.000Z' })];
+    const deck = [...LIB, P(30, 'Kanji deck', { status: 'archived', topic_count: 0, completed_topic_count: 0, phase_count: 0, card_count: 400, seen_card_count: 120, teaches: false, updated_at: '2026-10-31T09:00:00.000Z' })];
     const pg = await page('/projects?show=archived', deck);
     check('an archived card deck says the cards met, not a topic count',
         pg.text().includes('Kanji deck') && pg.text().includes('120 / 400 cards met') && !pg.text().includes('0 / 0 topics'),

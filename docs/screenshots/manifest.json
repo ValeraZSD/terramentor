@@ -15,7 +15,6 @@
           "Assistant · top-right",
           "Atlas · top-left",
           "Change {{name}} · middle-left",
-          "Courses · top-centre",
           "Learning your pace · middle-left",
           "Main · top-left",
           "New course · top-right",
@@ -29,7 +28,7 @@
           "Study · middle-left",
           "Today · top-left",
           "Your Projects · top-left",
-          "{{done}} / {{total}} items · middle-left",
+          "{{done}} / {{total}} topics · middle-left",
           "{{fmt}}/{{fmt2}} met · middle-left"
         ],
         "new-course-form": [
@@ -44,7 +43,6 @@
           "Change {{name}} · middle-left",
           "Close dialog · top-right",
           "Course material · middle-left",
-          "Courses · top-centre",
           "Create with AI · bottom-right",
           "For example: my exam on 14 November, or reaching level B1 · middle-centre",
           "Goal · top-left",
@@ -71,7 +69,7 @@
           "Web pages, YouTube videos, PDF, Word, PowerPoint, Excel or text files · or drop them here · middle-centre",
           "Your Projects · top-left",
           "e.g., Machine Learning, Japanese N3… · top-centre",
-          "{{done}} / {{total}} items · middle-left",
+          "{{done}} / {{total}} topics · middle-left",
           "{{fmt}}/{{fmt2}} met · middle-left"
         ],
         "course-dashboard": [
