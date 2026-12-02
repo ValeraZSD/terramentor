@@ -7,7 +7,7 @@ import { DRILL_TIME_SCALES, answersMatch, buildOptions, closedOptionSet, drillBa
 import ReportItem, { ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
 import { cardRef, drillRef } from '../../utils/itemReports';
 import { useItemReports } from '../../utils/itemReportStore';
-import { Check, X, Loader2, RotateCcw, Target, Timer, Trophy } from 'lucide-react';
+import { Check, Info, X, Loader2, RotateCcw, Target, Timer, Trophy } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useConfirmPress } from '../../hooks/useConfirmPress';
 import { usePointerVerb } from '../../utils/platform';
@@ -89,6 +89,12 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     // The report dialog is up: the clock holds where it is (time spent saying
     // what is wrong with an item is not time to answer it).
     const [asking, setAsking] = useState(false);
+    // A typed check the grader gave no verdict on (it could not be reached,
+    // or could not tell): a drill is practice, so nothing is marked and no
+    // miss is written. The answer stays typed, the clock holds and Check
+    // reads Try again (the feed's rule). Holds the line that says why.
+    const [unmarked, setUnmarked] = useState<string | null>(null);
+    useEffect(() => { setUnmarked(null); }, [phase, pos, order]);
     const remainingRef = useRef<number | null>(null);
 
     const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -230,10 +236,15 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             const q = `${currentItem.context || spec.promptLabel || 'What is the answer for'}: ${currentItem.prompt}`;
             const res = await api.checkAnswer(q, currentItem.answer, given);
             if (checkSeq.current !== mine) return;
+            if (res.graded === false && !res.correct) {
+                setUnmarked(res.unsure && res.explanation ? res.explanation : t("The AI model could not be reached, so this answer was not marked. Try again."));
+                return;
+            }
+            setUnmarked(null);
             grade(given, !!res.correct);
         } catch {
             if (checkSeq.current !== mine) return;
-            grade(given, false);
+            setUnmarked(t("The AI model could not be reached, so this answer was not marked. Try again."));
         } finally {
             if (checkSeq.current === mine) setChecking(false);
         }
@@ -261,7 +272,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             setRemaining(null);
             return;
         }
-        if (feedback || checking || asking || currentOut) return;
+        if (feedback || checking || asking || currentOut || unmarked) return;
         const from = remainingRef.current ?? seconds;
         setRemaining(from);
         const startedTick = Date.now();
@@ -278,7 +289,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         }, 100);
         return () => { if (tick.current) { clearInterval(tick.current); tick.current = null; } };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [phase, pos, feedback, checking, seconds, asking, currentOut]);
+    }, [phase, pos, feedback, checking, seconds, asking, currentOut, unmarked]);
 
     // Focus the input on each new type item.
     useEffect(() => {
@@ -607,10 +618,16 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                             spellCheck={false}
                             className="w-full px-4 py-3 text-center text-lg border border-slate-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent/60"
                         />
+                        {!feedback && unmarked && (
+                            <p role="status" className="mt-3 flex items-start justify-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
+                                <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                                <span><span className="font-semibold">{t("Not marked")}</span> · <MathText content={unmarked} /></span>
+                            </p>
+                        )}
                         {!feedback && (
                             <div className="mt-3 flex justify-center">
                                 <Button variant="primary" onClick={gradeType} disabled={!typed.trim()} busy={checking}>
-                                    {t("Check")}
+                                    {unmarked ? t("Try again") : t("Check")}
                                 </Button>
                             </div>
                         )}

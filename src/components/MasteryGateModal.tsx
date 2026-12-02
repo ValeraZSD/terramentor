@@ -7,7 +7,7 @@ import AnswerInput from './answer/AnswerInput';
 import AnswerReviewItem from './answer/AnswerReviewItem';
 import { formatOf, answerHint, defaultAnswer } from './answer/formats';
 import { isUnchecked, askedEntry } from './UncheckedKeyNote';
-import { gradeAnswer, type GradedAnswer } from '../utils/grading';
+import { gradeAnswer, notMarked, type GradedAnswer } from '../utils/grading';
 import { useStore } from '../store';
 import { aiRuntime, slowGenerationHint, timeoutHint } from '../utils/aiHints';
 import { failureText } from '../utils/failureText';
@@ -23,7 +23,7 @@ import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
 
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
-type CheckResult = { correct: boolean; partial?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -458,12 +458,24 @@ export default function MasteryGateModal({
                 if (!userAnswer.trim()) { results[i] = { correct: false, explanation: q.explanation }; continue; }
                 const graded = await gradeAnswer(q, userAnswer, { nodeId: q.ghostNodeId ?? nodeId });
                 if (graded.correct) correct++;
-                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), explanation: graded.explanation, run: graded.run };
+                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true } : {}), explanation: graded.explanation, run: graded.run };
             }
             setAnswerResults(results);
 
-            const kept = questions.filter((_, i) => !out.has(i));
+            // An answer the checker gave no verdict on leaves the check the
+            // way a reported question does: not scored, not counted, not
+            // recorded as asked. Its row on the result says why.
+            const unmarked = new Set(questions.flatMap((_, i) => (results[i]?.unmarked ? [i] : [])));
+            const left = (i: number) => out.has(i) || unmarked.has(i);
+            const kept = questions.filter((_, i) => !left(i));
             const total = kept.length;
+            // Too few marked to make a check (below the minimum, the server
+            // judges none): nothing is sent, so nothing is recorded, and the
+            // answers stay for Submit to grade again.
+            if (unmarked.size > 0 && total < minQ) {
+                setSubmitError(`${t("The AI model could not be reached, so too few answers could be marked to count as a mastery check. Nothing was recorded.")} ${t("Your answers are still here: submit them again to try once more.")}`);
+                return;
+            }
 
             // Which bank entries this check asked, so the next draw asks the rest.
             // Paired with its result by position BEFORE filtering, so a list
@@ -471,7 +483,7 @@ export default function MasteryGateModal({
             // is named by its uuid: the server finds it by that, since a veto
             // in the background can move the position it was drawn at.
             const asked = questions
-                .flatMap((q, i) => (out.has(i) ? [] : [askedEntry(q, !!results[i]?.correct)]))
+                .flatMap((q, i) => (left(i) ? [] : [askedEntry(q, !!results[i]?.correct)]))
                 .filter(a => a.quizId != null);
             // One draw with one set of answers is one sitting: Submit pressed again
             // after a failed send resends its id. A new draw (a retake) or an
@@ -484,7 +496,7 @@ export default function MasteryGateModal({
             }
             // What this sitting showed and how each went, kept so it can be
             // opened again from the day's ledger (server/sittingReview.js).
-            const review = questions.flatMap((q, i) => (out.has(i) ? [] : [{
+            const review = questions.flatMap((q, i) => (left(i) ? [] : [{
                 question: q,
                 answer: answers[i] || defaultAnswer(q),
                 correct: !!results[i]?.correct,
@@ -526,7 +538,7 @@ export default function MasteryGateModal({
         } finally {
             setSubmitting(false);
         }
-    }, [questions, answers, nodeId, projectId, onPassed, t, isReported]);
+    }, [questions, answers, nodeId, projectId, onPassed, t, isReported, minQ]);
 
     // Counted among the questions still in the check: a reported one is
     // neither answered nor waiting for an answer.
@@ -546,7 +558,7 @@ export default function MasteryGateModal({
     // minimum no check at all), so the score here follows it.
     const shownResult = (() => {
         if (!result) return null;
-        const graded = questions.flatMap((_, i) => (i in answerResults && !isReported(i) ? [i] : []));
+        const graded = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !isReported(i) ? [i] : []));
         if (graded.length === result.total) return { ...result, tooFew: false };
         const score = graded.filter(i => answerResults[i].correct).length;
         const total = graded.length;
@@ -836,13 +848,19 @@ export default function MasteryGateModal({
                                         )}
                                     </>
                                 )}
+                                {/* The score counts fewer than were answered: why, once. */}
+                                {!result.tooFew && Object.values(answerResults).some(r => r.unmarked) && (
+                                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
+                                        {t("Some answers could not be marked because the AI model could not be reached. They are left out of the score.")}
+                                    </p>
+                                )}
                             </div>
 
                             {/* Even on a pass, a few answers may be wrong — surface them
                                 with the correct answer + explanation so the learner leaves
                                 the mastery check having closed the gaps, not just cleared it. */}
                             {questions.length > 0 && Object.keys(answerResults).length > 0 && (() => {
-                                const wrongCount = questions.filter((_, i) => answerResults[i] && !answerResults[i].correct && !isReported(i)).length;
+                                const wrongCount = questions.filter((_, i) => answerResults[i] && !answerResults[i].correct && !answerResults[i].unmarked && !isReported(i)).length;
                                 return (
                                     <div className="mt-8 text-start">
                                         <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3">
@@ -863,6 +881,7 @@ export default function MasteryGateModal({
                                                     answer={answers[i] || defaultAnswer(q)}
                                                     correct={answerResults[i]?.correct ?? false}
                                                     partial={answerResults[i]?.partial}
+                                                    unmarked={answerResults[i]?.unmarked}
                                                     explanation={answerResults[i]?.explanation}
                                                     run={answerResults[i]?.run}
                                                     nodeId={nodeId}
