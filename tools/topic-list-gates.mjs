@@ -119,7 +119,7 @@ async function boardModule() {
     boardOut = mkdtempSync(join(cacheDir, 'topic-list-gates-'));
     const out = join(boardOut, 'board.cjs');
     await esbuild.build({
-        stdin: { contents: `export { default as NodeTree } from './src/components/NodeTree.tsx';`, resolveDir: repo, loader: 'tsx' },
+        stdin: { contents: `export { default as NodeTree } from './src/components/NodeTree.tsx'; export { TopicRowCopy, showsStudyIcon } from './src/components/TopicList.tsx';`, resolveDir: repo, loader: 'tsx' },
         bundle: true, format: 'cjs', platform: 'node', outfile: out,
         jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' },
         packages: 'external',
@@ -128,8 +128,8 @@ async function boardModule() {
     });
     const React = require('react');
     const { createRoot } = require('react-dom/client');
-    const { NodeTree } = require(out);
-    boardCache = { NodeTree, React, createRoot, window };
+    const { NodeTree, TopicRowCopy, showsStudyIcon } = require(out);
+    boardCache = { NodeTree, TopicRowCopy, showsStudyIcon, React, createRoot, window };
     return boardCache;
 }
 
@@ -480,12 +480,34 @@ for (const [what, px, rootPx, words] of [
             null, null,
         ];
         eq(`…${what}: Study ${words ? 'worded' : 'as its book, named for its topic'}`, studyButtons(board.host), want);
+        // The dragged copy draws the Study its row drew, whatever width it is
+        // given: the row's own box is a border wider or narrower than the list.
+        const { TopicRowCopy, showsStudyIcon, React, createRoot } = await boardModule();
+        const forces = topicRows(board.host).find((r) => rowTitle(r) === 'Forces');
+        const narrow = forces ? showsStudyIcon(forces) : null;
+        eq(`…${what}: the row reads as ${words ? 'worded' : 'its book'}`, narrow, !words);
+        const copyHost = document.createElement('div');
+        document.body.append(copyHost);
+        const copyRoot = createRoot(copyHost);
+        const node = { id: 9999, title: 'Forces', status: 'in_progress', is_note: 0, children: [], cards: 0 };
+        for (const width of [px - 2, px + 2]) {
+            board.act(() => copyRoot.render(React.createElement(TopicRowCopy, { node, isNext: true, columns: '', width, narrow: !!narrow })));
+            eq(`…${what}: its dragged copy at ${width} px draws the same Study`, copyHost.querySelector('[data-study="icon"]') !== null, !words);
+        }
+        board.act(() => copyRoot.unmount());
+        copyHost.remove();
     } finally {
         board.unmount();
     }
 }
 globalThis.__listPx = 0;
 document.documentElement.style.fontSize = '';
+{
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(join(repo, 'src/components/NodeTree.tsx'), 'utf8');
+    check('…the Outline hands the dragged copy the Study its row drew',
+        /narrow:\s*showsStudyIcon\(topicRow\)/.test(src) && /<TopicRowCopy[^>]*narrow=\{copyFrame\.narrow\}/.test(src));
+}
 
 // ---- a course of phases keeps its board ------------------------------------------------
 

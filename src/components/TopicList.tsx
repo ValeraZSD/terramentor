@@ -304,15 +304,16 @@ function TopicRow({ node, isNext, narrow, dropSide }: { node: TreeNode; isNext: 
     );
 }
 
+/** Whether a rendered row draws its Study as the book alone: the copy draws the same. */
+export const showsStudyIcon = (row: Element): boolean => row.querySelector('[data-study="icon"]') !== null;
+
 /**
  * The dragged row under the pointer: the row's own cells, laid on the columns
  * its list measured (`columns`, the list's resolved template), so it keeps its
  * form from pick-up to landing.
  */
-export function TopicRowCopy({ node, isNext, columns, width }: { node: TreeNode; isNext: boolean; columns: string; width: number }) {
+export function TopicRowCopy({ node, isNext, columns, width, narrow }: { node: TreeNode; isNext: boolean; columns: string; width: number; narrow: boolean }) {
     const { t } = useTranslation();
-    // The row is as wide as its list, so the list's own rule gives the same button.
-    const narrow = isNarrowList(width, useRootFontSize());
     const isNote = !!node.is_note;
     const status = leafStatus(node);
     const cards = node.cards ?? 0;

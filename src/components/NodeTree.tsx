@@ -20,7 +20,7 @@ import { Field, TextInput } from './ui/Field';
 import { inlineDelta } from '../utils/direction';
 import { addsPhases, topLevelWords, MIXED_HEADING, PHASE_WORDS, type TopLevelWords } from '../utils/outlineWords';
 import { drawnAsRow, nextTopicId, outlineRuns, outlineShape } from '../utils/outlineShape';
-import TopicList, { TopicRowCopy, type TopicDrop } from './TopicList';
+import TopicList, { showsStudyIcon, TopicRowCopy, type TopicDrop } from './TopicList';
 
 /**
  * The dragged row copy's columns. A row is a subgrid of its list, so the
@@ -144,7 +144,7 @@ export default function NodeTree() {
     const activeCategory = activeTopic ? null : draggedTop;
     // The dragged topic row's columns and width, read off its list at pick-up,
     // so the copy under the pointer is the row as it was drawn.
-    const [copyFrame, setCopyFrame] = useState<{ columns: string; width: number } | null>(null);
+    const [copyFrame, setCopyFrame] = useState<{ columns: string; width: number; narrow: boolean } | null>(null);
     const lists = useMemo(() => boardRows(tree, expanded, activeRowId, host), [tree, expanded, activeRowId, host]);
     // The card drawing the dragged row. Collision detection runs inside
     // DndContext's render, after this one, so it reads this value directly.
@@ -208,7 +208,7 @@ export default function NodeTree() {
         const topicRow = kind === 'card' ? document.querySelector<HTMLElement>(`[data-topic-row="${id}"]`) : null;
         const list = topicRow?.parentElement;
         setCopyFrame(topicRow && list
-            ? { columns: copyColumns(getComputedStyle(list).gridTemplateColumns, getComputedStyle(topicRow)), width: topicRow.getBoundingClientRect().width }
+            ? { columns: copyColumns(getComputedStyle(list).gridTemplateColumns, getComputedStyle(topicRow)), width: topicRow.getBoundingClientRect().width, narrow: showsStudyIcon(topicRow) }
             : null);
         endDropFlash(`node:${id}`);
         setOver(null);
@@ -432,7 +432,7 @@ export default function NodeTree() {
                     <DragOverlay dropAnimation={null}>
                         {activeRowId != null && <div className="h-7 opacity-0 pointer-events-none" />}
                         {activeTopic && copyFrame && (
-                            <TopicRowCopy node={activeTopic} isNext={activeTopic.id === nextId} columns={copyFrame.columns} width={copyFrame.width} />
+                            <TopicRowCopy node={activeTopic} isNext={activeTopic.id === nextId} columns={copyFrame.columns} width={copyFrame.width} narrow={copyFrame.narrow} />
                         )}
                         {activeCategory && (
                             <div className="drag-ring bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-4 opacity-95 w-80">
