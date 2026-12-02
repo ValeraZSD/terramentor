@@ -5156,10 +5156,13 @@ Rules:
     // files block at all.
     // `sizeChoice` is the learner's pick in the New course form (courseSize.js
     // SIZE_CHOICES); 'auto' or none leaves the size to the plan.
-    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null, sizeChoice = 'auto' } = {}) => ({
-        system: `Create the top-level categories (phases) for a learning project.\nCRITICAL: Output ONLY a JSON object with a "size" and a "categories" array.\nGenerate chronological learning phases that align with the strategic planning notes above.\n${courseSizeRule(sizeChoice).rule}${GOAL_SCOPE_RULE}Format:\n{\n  "size": "<${courseSizeRule(sizeChoice).keys}>",\n  "categories": [\n    { "title": "Phase 1: Foundations", "description": "What this covers" }\n  ]\n}\n${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
+    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null, sizeChoice = 'auto' } = {}) => {
+        const sizeRule = courseSizeRule(sizeChoice);
+        return {
+        system: `Create the top-level categories (phases) for a learning project.\nCRITICAL: Output ONLY a JSON object with a "size" and a "categories" array.\nGenerate chronological learning phases that align with the strategic planning notes above.\n${sizeRule.rule}${GOAL_SCOPE_RULE}Format:\n{\n  "size": "<${sizeRule.keys}>",\n  "categories": [\n    { "title": "Phase 1: Foundations", "description": "What this covers" }\n  ]\n}\n${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `PROJECT CONTEXT:\n  Project Name: ${projectName}\n  Description: ${projectDescription}\n  Your previous thoughts: ${thinkingContext}\n  Summary: ${projectSummary}${sources?.user || ''}`
-    }),
+        };
+    },
     // `size` is the plan's (server/courseSize.js); `plan` every phase in
     // order and `earlier` the sections the phases before this one already
     // have, so a phase does not write again what another teaches.
