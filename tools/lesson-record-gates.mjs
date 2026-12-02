@@ -25,7 +25,9 @@
 //      was written from, and clears "the topic changed";
 //  10. a copy of the library folder holds the same records;
 //  11. the copy the app takes before an upgrade comes back with its lessons,
-//      under the same uuids.
+//      under the same uuids;
+//  12. a lesson kept only as records is written again on the press, and a new
+//      part deleted before it was read gives its slot back to the old one.
 //
 // Expected texts are the fixture's literals, never read back through the code
 // under test. A stub model on loopback writes the new versions (nothing billed,
@@ -457,6 +459,8 @@ const aInfo = await lessonInfo('A');
 ok('a finished topic with a saved lesson: its parts, unchanged', aInfo?.parts === 2 && aInfo?.changed === false, JSON.stringify(aInfo));
 const eInfo = await lessonInfo('E');
 ok('…one with nothing saved: none', eInfo?.parts === 0 && eInfo?.changed === false, JSON.stringify(eInfo));
+const noted = await call('PUT', `/api/nodes/${N.A}`, { notes: 'My own note: periscopes use two mirrors.' });
+ok('the learner\'s own notes written: not a change to the topic', noted.status === 200 && (await lessonInfo('A'))?.changed === false, JSON.stringify(await lessonInfo('A')));
 await call('PUT', `/api/nodes/${N.A}`, { description: 'A rewritten Overview of reflection, with periscopes.' });
 ok('the Overview edited: the topic changed since the lesson was written', (await lessonInfo('A'))?.changed === true, JSON.stringify(await lessonInfo('A')));
 ok('…and its Study page says so beside the press', (await revisitOf('A'))?.changed === true, JSON.stringify(await revisitOf('A')));
@@ -496,6 +500,23 @@ ok('a second new version: the first is now the earlier one, and only it', again.
 const everywhere = countOf(db, "SELECT (SELECT COUNT(*) FROM lessons WHERE content LIKE '%PART-A1%' OR meta LIKE '%PART-A1%') + (SELECT COUNT(*) FROM feed_items WHERE content LIKE '%PART-A1%' OR meta LIKE '%PART-A1%') AS c");
 ok('…and the text read first is nowhere in the library any more', everywhere === 0, `${everywhere} row(s)`);
 ok('the Details row still counts two parts', (await lessonInfo('A'))?.parts === 2, JSON.stringify(await lessonInfo('A')));
+
+console.log('\n12. a lesson kept only as records is written again on the press, and the old part comes back if the new one goes');
+db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind = 'lesson'").run(N.C);
+ok('fixture: the skipped topic\'s part is a record only', same(texts(partsOf('C')), [C1]) && !feedRow('C', 1), JSON.stringify(texts(partsOf('C'))));
+lessonText = STUB_V1;
+const cPress = await call('POST', `/api/feed/nodes/${N.C}/lesson/write`);
+await until(() => current(lessonRows(db), 'C').some(r => r.content === STUB_V1), 30000);
+await settle();
+ok('pressed: the part is written in its slot', cPress.status === 200 && same(texts(partsOf('C')), [STUB_V1]),
+    JSON.stringify([cPress.status, cPress.json, texts(partsOf('C'))]));
+ok('…keeping the record as its earlier version', same(lessonRows(db).filter(r => r.node_id === N.C && r.superseded_at).map(r => r.content), [C1]),
+    brief(lessonRows(db).filter(r => r.node_id === N.C)));
+setSetting.run('ai_enabled', 'false');
+// A new part not read yet, deleted (a re-check that failed): the slot is not left empty.
+db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND status = 'ready'").run(N.C);
+ok('the new part deleted before it was read: the old part is shown again', same(texts(partsOf('C')), [C1])
+    && current(lessonRows(db), 'C').length === 1, brief(lessonRows(db).filter(r => r.node_id === N.C)));
 
 writeFileSync(join(scratch, 'final.json'), JSON.stringify(lessonRows(db) || []));
 await closeAll();

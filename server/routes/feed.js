@@ -110,13 +110,6 @@ app.post('/api/feed/nodes/:id/lesson/retry', (req, res) => {
     }
 });
 
-// "Write a new version" (or "Write the lesson", with nothing saved) on a
-// finished topic's page: the one way its lesson is written again. Each saved
-// part is written again in its slot, from the same outline, and the old text
-// stays on screen until its new one exists (server/savedLessons.js); with
-// nothing saved the outline and the parts are written. Only the lesson: no
-// questions, no exercise. Answers `newVersion: true` while saved parts are
-// being written again, or the `lessonWrite` state the page shows.
 // A topic's saved lesson in brief, for its Details panel: `{ parts, read,
 // changed }` (server/savedLessons.js `lessonSummary`). No text: the panel
 // opens the topic to read it.
@@ -131,6 +124,13 @@ app.get('/api/feed/nodes/:id/lesson', (req, res) => {
     }
 });
 
+// "Write a new version" (or "Write the lesson", with nothing saved) on a
+// finished topic's page: the one way its lesson is written again. Each saved
+// part is written again in its slot, from the same outline, and the old text
+// stays on screen until its new one exists (server/savedLessons.js); with
+// nothing saved the outline and the parts are written. Only the lesson: no
+// questions, no exercise. Answers `newVersion: true` while saved parts are
+// being written again, or the `lessonWrite` state the page shows.
 app.post('/api/feed/nodes/:id/lesson/write', (req, res) => {
     try {
         const nodeId = parseInt(req.params.id, 10);

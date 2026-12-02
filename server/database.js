@@ -1409,6 +1409,11 @@ try {
     CREATE TRIGGER IF NOT EXISTS feed_items_lesson_ad AFTER DELETE ON feed_items WHEN OLD.kind = 'lesson'
     BEGIN
       DELETE FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NULL AND read_at IS NULL;
+      -- A slot left with no part shows its earlier version again: until a new
+      -- part exists, the old one is the one shown.
+      UPDATE lessons SET superseded_at = NULL
+      WHERE id = (SELECT MAX(id) FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NULL);
     END;
   `);
   const moved = db.prepare(`

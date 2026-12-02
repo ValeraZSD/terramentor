@@ -307,7 +307,10 @@ export function writeClosedLesson(nodeId) {
     // Pressed again after a failed try: its backoff ends now, as Try again's
     // does (`retryLessonWrite`).
     if (lastFailure?.nodeId === nodeId) backoffUntil = 0;
-    if (savedLessonParts(nodeId, { withText: false }).length) {
+    // A new version rides on the stream's rows; parts kept only as records
+    // (their rows swept) are written as the lesson is written new, each new
+    // part taking its slot with the old one kept as its earlier version.
+    if (savedLessonParts(nodeId, { withText: false }).some(p => p.feedItemId != null)) {
         // A version already asked for is picked up where it stopped, never
         // asked again over the parts it has already replaced.
         if (!newVersionPending(nodeId)) askNewVersion(nodeId);

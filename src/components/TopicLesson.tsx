@@ -11,23 +11,25 @@ import type { LessonSummary } from '../types';
  * opened on the topic's Study page, where its parts read as they were taught.
  *
  * Nothing at all when no part is kept: a row saying "no lesson" is a control
- * with nothing behind it. `refreshKey` reloads it when the topic's status or
- * Overview changes under it.
+ * with nothing behind it. `refreshKey` reloads it when the topic's status,
+ * title or Overview changes under it; the row on screen stays until the new
+ * answer arrives, so a save does not make it blink.
  */
 export default function TopicLesson({ nodeId, projectId, refreshKey }: { nodeId: number; projectId: number; refreshKey?: string }) {
     const { t } = useTranslation();
     const studyNode = useStore(s => s.studyNode);
-    const [lesson, setLesson] = useState<LessonSummary | null>(null);
+    // Tagged with its topic: another topic's answer is never shown here.
+    const [loaded, setLoaded] = useState<{ nodeId: number; lesson: LessonSummary } | null>(null);
 
     useEffect(() => {
         let cancelled = false;
-        setLesson(null);
         api.getLessonSummary(nodeId)
-            .then(l => { if (!cancelled) setLesson(l); })
+            .then(lesson => { if (!cancelled) setLoaded({ nodeId, lesson }); })
             .catch(() => { /* a panel line, not worth a toast */ });
         return () => { cancelled = true; };
     }, [nodeId, refreshKey]);
 
+    const lesson = loaded?.nodeId === nodeId ? loaded.lesson : null;
     if (!lesson || lesson.parts <= 0) return null;
 
     return (
@@ -41,6 +43,7 @@ export default function TopicLesson({ nodeId, projectId, refreshKey }: { nodeId:
                     size="sm"
                     trailing={<ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />}
                     onClick={() => studyNode(projectId, nodeId)}
+                    aria-label={t("Open the lesson")}
                     className="shrink-0"
                 >
                     {t("Open")}
