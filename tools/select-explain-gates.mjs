@@ -411,6 +411,13 @@ if (C) {
     await settle();
     ok('a card that lands after Close does not mark the next term as added',
         !!button('Add as card') && !/Card added/.test(bar()?.textContent ?? ''), bar()?.textContent);
+    // A card the topic already had changed nothing: said plainly, not as a success.
+    globalThis.__api.addAssistantCard = async () => ({ id: 1, existed: true });
+    await act(async () => { button('Add as card').click(); });
+    await settle();
+    const already = [...(bar()?.querySelectorAll('[role="status"]') ?? [])].find(p => /already has that card/.test(p.textContent));
+    ok('a card the topic already had is said, in a plain colour rather than success green',
+        !!already && !/emerald|green/.test(already.className), already?.className ?? bar()?.textContent);
     globalThis.__api.addAssistantCard = async () => ({ id: 1, existed: false });
     await act(async () => { button('Close').click(); });
     await m.unmount();
@@ -542,6 +549,8 @@ if (C) {
         await settle();
         const own = calls('addAssistantCard');
         ok('…and it is sent as the learner\'s card', own.length === 1 && own[0][1].front === 'moeten' && own[0][1].back === 'to have to' && own[0][1].byLearner === true, JSON.stringify(own));
+        ok('…and once saved the meaning reads as text, not a greyed field',
+            !bar()?.querySelector('textarea') && [...(bar()?.querySelectorAll('p') ?? [])].some(p => p.textContent === 'to have to'), bar()?.innerHTML.slice(0, 200));
         ok('no model was asked at any point', calls('explainSelection').length === 0);
         await m.unmount();
         m = await mountLesson('<p>Dutch puts the infinitive at the very end of a sentence that has a modal verb in it.</p>');

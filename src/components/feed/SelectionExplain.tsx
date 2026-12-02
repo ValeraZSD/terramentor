@@ -314,7 +314,12 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
                 </div>
                 <AiDisclosure className="!justify-start !text-start" />
             </>)}
-            {phase === 'write' && (
+            {/* Saved: the meaning as the card now holds it, not a greyed field
+                that reads as broken or as a hint. */}
+            {phase === 'write' && card.kind === 'added' && (
+                <p className="text-[0.9375rem] leading-6 text-slate-700 dark:text-slate-200 whitespace-pre-line">{meaning.trim()}</p>
+            )}
+            {phase === 'write' && card.kind !== 'added' && (
                 <label className="flex flex-col gap-1.5 text-sm text-slate-700 dark:text-slate-200">
                     {t("What it means")}
                     <TextArea
@@ -322,12 +327,15 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
                         value={meaning}
                         maxLength={2000}
                         onChange={e => setMeaning(e.target.value)}
-                        disabled={card.kind === 'busy' || card.kind === 'added'}
+                        disabled={card.kind === 'busy'}
                     />
                 </label>
             )}
             {cardLine && (
-                <p className={`text-sm ${card.kind === 'refused' ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`} role="status">{cardLine}</p>
+                // Green only for a card that was made; one already there changed nothing.
+                <p className={`text-sm ${card.kind === 'refused' ? 'text-amber-700 dark:text-amber-400'
+                    : card.kind === 'added' && card.existed ? 'text-slate-600 dark:text-slate-300'
+                    : 'text-emerald-700 dark:text-emerald-400'}`} role="status">{cardLine}</p>
             )}
             <div className="flex flex-wrap justify-end gap-2">
                 {phase === 'failed' && (
