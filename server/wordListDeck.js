@@ -348,7 +348,7 @@ const stampWith = (fields) => {
 async function runBatch(projectId, batch, pending, deckName, { signal, settle }) {
     if (!liveProject().get(projectId)) return { projectGone: true };
     const { system, user } = wordListPrompt(batch, pending);
-    const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', job: 'questions' });
+    const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', job: 'questions', callId: 'wordlist.batch' });
     // Deleted while the model wrote: no check is asked for it.
     if (!liveProject().get(projectId)) return { projectGone: true };
     const reply = parseObjectResponse(resp, { key: 'items' })?.items;

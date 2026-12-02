@@ -553,7 +553,7 @@ export async function testSettings(settings) {
     const facts = listed ? { models: models.length } : { models: 0, listed: false };
     if (!settings.model) return { ok: true, step: 'list', ...facts };
     try {
-        const reply = await tinyReplyFor(settings);
+        const reply = await tinyReplyFor(settings, { callId: 'connection.probe' });
         if (!reply) return { ok: false, step: 'reply', reason: 'empty', ...facts };
     } catch (err) {
         return { ok: false, step: 'reply', ...facts, model: settings.model, ...failureOf(err) };

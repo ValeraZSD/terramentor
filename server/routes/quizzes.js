@@ -38,7 +38,7 @@ app.post('/api/ai/quiz', async (req, res) => {
     let aiResponse = null;
     try {
         const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, questionType);
-        aiResponse = await generateResponse(user, system, [], { operation: 'questions' });
+        aiResponse = await generateResponse(user, system, [], { operation: 'questions', callId: 'quiz.write' });
         const quiz = finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays: getGateConfig().decayDays, questionType, fromLessons: !!taught });
         res.json(await vetQuiz(nodeId, quiz));
     } catch (error) {
@@ -80,7 +80,7 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
         }, 2000);
 
         const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, questionType);
-        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.35, think: true, job: 'questions' })) {
+        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.35, think: true, job: 'questions', callId: 'quiz.stream' })) {
             if (part && (part.type === 'content' || part.type === 'thinking') && part.content) {
                 // First token of either channel means the model is loaded and
                 // actively generating — drop out of the "loading model" phase.
@@ -341,7 +341,7 @@ app.post('/api/ai/explain-question', async (req, res) => {
             correctAnswer || '',
             userAnswer || ''
         );
-        const explanation = await generateResponse(user, system, [], { operation: 'explain' });
+        const explanation = await generateResponse(user, system, [], { operation: 'explain', callId: 'explain.question' });
         if (!explanation || !explanation.trim()) {
             return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));
         }
@@ -391,7 +391,7 @@ app.post('/api/ai/explain-selection', async (req, res) => {
     try {
         const context = buildNodeContext(nodeId, { completedTopics: true }).slice(0, EXPLAIN_CONTEXT_MAX);
         const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part });
-        const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation' });
+        const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation', callId: 'explain.selection' });
         if (!explanation || !explanation.trim()) {
             return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));
         }

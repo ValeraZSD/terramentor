@@ -197,7 +197,8 @@ check('a node that does not exist is an empty block, not a throw', cc.courseCont
 console.log('\n--- the lesson writer gets it, assessment does not ---');
 const feedGenSrc = readFileSync(new URL('../server/feedGen.js', import.meta.url), 'utf8');
 check('the lesson context carries the block',
-    /const lessonContext = buildNodeContext\(f\.nodeId, \{ completedTopics: true \}\) \+ courseContextForNode\(f\.nodeId\)/.test(feedGenSrc));
+    /const lessonContext = contextFor\(f\.nodeId, \[\.\.\.nodeRecipe\(\{ completedTopics: true \}\), 'course'/.test(feedGenSrc)
+    && /course: coursePiece\(courseContextForNode\(f\.nodeId\)\)/.test(feedGenSrc));
 check('the question writer\'s context does not', /const qContext = buildNodeContext\(f\.nodeId\);/.test(feedGenSrc));
 check('courseContextForNode is called exactly once in the generator', (feedGenSrc.match(/courseContextForNode\(/g) || []).length === 1);
 for (const file of ['studyMaterial.js', 'placement.js', 'paper.js']) {
