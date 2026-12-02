@@ -50,7 +50,9 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
         // else a status (announced when the reader is idle). The card is NOT the button —
         // a `role="button"` around the dismiss button nested one control in another — so
         // the text is the details button and the dismiss button is its sibling.
-        <div className="animate-slide-in" role={toast.type === 'error' ? 'alert' : 'status'}>
+        // The opaque base under the card: the dark tints are translucent, and a toast sits
+        // over the header, whose labels would otherwise show through it.
+        <div className="animate-slide-in rounded-xl bg-white dark:bg-slate-900" role={toast.type === 'error' ? 'alert' : 'status'}>
             <div
                 onMouseEnter={() => { hover.current = true; sync(); }}
                 onMouseLeave={() => { hover.current = false; sync(); }}
