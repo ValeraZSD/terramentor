@@ -722,7 +722,7 @@ export async function authorProbeQuestion(target, { signal, lang = null, index =
             // blows the 120s default on most targets) and the `high` effort a
             // question with an answer key is written at.
             const resp = await generateResponse(user, system, [], {
-                temperature: 0.4, signal, operation: 'questions',
+                temperature: 0.4, signal, operation: 'questions', callId: 'placement.write',
             });
             // Read now, before the verifier answers: the model that wrote it.
             writer = aiProvenanceFields({ job: 'questions' }).model ?? null;

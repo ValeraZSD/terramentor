@@ -42,11 +42,12 @@ import { claimStaged, discardStaged, loadStaged, stagedLanguage, stagedSummary, 
 import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
 import { KeyedError, k } from './clientError.js';
+import { SHORT_TOPICS } from './courseSize.js';
 
 /** The bounds of a short course. Under `minWords` a source is too little for
  *  a course; over `maxWords` it is a book, which wants a full course or a few of
  *  its chapters. */
-export const SHORT = { minWords: 250, maxWords: 40000, minTopics: 3, maxTopics: 8 };
+export const SHORT = { minWords: 250, maxWords: 40000, minTopics: SHORT_TOPICS[0], maxTopics: SHORT_TOPICS[1] };
 
 /**
  * How many topics a source of `words` words makes: one sitting per topic, and
@@ -541,7 +542,7 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
     const prompt = AI_PROMPTS.short_course(promptTitle(title), {
         topics: withText ? topicCountFor(words) : 4, proposed: [], fromTopic: !withText, lang: language.lang, sources, goal,
     });
-    const text = await structureCall(prompt, { signal, label: 'Short course', answered });
+    const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.write_now' });
     if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
     const parsed = parseCreationJson(text);
     const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown });
@@ -650,7 +651,7 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
                     topics: count, proposed, fromTopic, lang, sources,
                 });
                 const answered = {};
-                const text = await structureCall(prompt, { signal, label: 'Short course', answered });
+                const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.build' });
                 // Deleted while its one call ran: there is nothing to write
                 // into, and nothing went wrong.
                 if (!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) {

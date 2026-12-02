@@ -11,6 +11,7 @@ import {
     SCRIPTS, getNodeLanguage, closerPatterns, nativeScripts, driftedToEnglish,
 } from './language.js';
 import { linearCombinationFaults } from './arithmetic.js';
+import { sameUpToFiller } from './answerTokens.js';
 import { isVisualBrief } from './visualAuthor.js';
 import { findDrills, parseDrillBody, drillDefects, answerPool, rewriteDrill, replaceDrill } from './drillCheck.js';
 
@@ -779,7 +780,7 @@ export async function auditLesson(nodeTitle, partTitle, markdown, { priorParts =
         const { system, user } = AI_PROMPTS.feed_lesson_audit(
             nodeTitle, partTitle, stripSpecFences(markdown), priorParts, { computes },
         );
-        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
+        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.lesson' });
         const parsed = parseObject(resp, 'verdict');
         if (!parsed || typeof parsed.verdict !== 'string') {
             return { ok: true, available: false, reason: 'auditor returned nothing usable', computes };
@@ -855,35 +856,42 @@ function parseObject(resp, key) {
  *    multiple-choice question whose answer is written in its own script.
  *
  * So: tokenize instead of squashing (Unicode letters, and numbers WITH their
- * sign and decimals intact), and allow containment only on whole-token
- * boundaries so packaging is forgiven while a different number never is.
+ * sign and decimals intact).
+ *
+ * Containment on whole tokens then forgave too much: any extra word was packaging, so "not
+ * oxygen" agreed with "oxygen", and the operators were not tokens at all, so
+ * "2x+3" agreed with "2x-3" and "x<3" with "x>3". Now the two must say the
+ * same thing up to articles and copulas (answerTokens.js `sameUpToFiller`),
+ * and failing that, the packaging the verifier writes around a copied option
+ * ("The answer is", "Option 3:", the option's number) is cut off one side
+ * and the two compared again, then the other side. Never both at once: a
+ * leading number cut off both would make "1. Weltkrieg" agree with
+ * "2. Weltkrieg". A one-letter symbol in brackets closing the answer ("The
+ * ohm (Ω)", "nitrogen (N₂)") restates it and is cut the same way, one side
+ * at a time; a Roman numeral is not ("copper (I)" names an oxidation state).
  */
-function tokenizeAnswer(s) {
-    return String(s ?? '')
-        .toLowerCase()
-        .replace(/\$/g, '')
-        // Unicode minus / en-dash / figure-dash all mean "negative" here.
-        .replace(/[−‒–]/g, '-')
-        // Decimal comma is the norm in most of Europe, and the verifier writes its answer free-hand while the key
-        // is an authored option — so "1,5" and "1.5" must not read as different
-        // numbers. Only between digits, so a list ("2, 3, 5") is untouched.
-        .replace(/(\p{N}),(?=\p{N})/gu, '$1.')
-        // A minus only belongs to the number when it PREFIXES one: "x - 3" is a
-        // subtraction, "-3" is a negative quantity.
-        .match(/\p{L}+|(?<![\p{L}\p{N}])-?\p{N}+(?:[.,]\p{N}+)*/gu) || [];
+const PACKAGING = /^\s*(?:(?:the\s+)?(?:correct\s+|right\s+)?answer\s*(?:is\b|:)|option\s*\d{1,2}\s*[:.)]|\(?\d{1,2}[.)]\s+(?=\S))\s*/i;
+const SYMBOL_GLOSS = /(?<=[\p{L}\p{M}])\s+\(\s*([^()\s]{1,4})\s*\)\s*$/u;
+
+/** `s` without a closing symbol gloss, or null when it has none. */
+function withoutGloss(s) {
+    const m = SYMBOL_GLOSS.exec(s);
+    if (!m) return null;
+    const letters = m[1].match(/\p{L}/gu) || [];
+    return letters.length === 1 && !/^[ivxlcdm]$/i.test(letters[0]) ? s.slice(0, m.index) : null;
+}
+
+/** Each reading of `s` with its packaging, its symbol gloss or both cut off. */
+function unwrapped(s) {
+    const t = String(s ?? '');
+    const u = t.replace(PACKAGING, '');
+    const unpacked = u === t ? null : u;
+    return [unpacked, withoutGloss(t), unpacked === null ? null : withoutGloss(unpacked)].filter(x => x !== null);
 }
 
 export function sameAnswer(a, b) {
-    const x = tokenizeAnswer(a);
-    const y = tokenizeAnswer(b);
-    if (!x.length || !y.length) return false;
-    const [short, long] = x.length <= y.length ? [x, y] : [y, x];
-    // Contiguous token-subsequence containment: "525 hz" is found inside
-    // "the answer is 525 hz", but "5 hz" is not inside "525 hz".
-    for (let i = 0; i + short.length <= long.length; i++) {
-        if (short.every((tok, j) => tok === long[i + j])) return true;
-    }
-    return false;
+    if (sameUpToFiller(a, b)) return true;
+    return unwrapped(a).some(x => sameUpToFiller(x, b)) || unwrapped(b).some(x => sameUpToFiller(a, x));
 }
 
 /**
@@ -923,7 +931,7 @@ export function sameAnswer(a, b) {
 export async function verifyQuestion(nodeTitle, question, { signal, source = '', taught = '' } = {}) {
     try {
         const { system, user } = AI_PROMPTS.feed_question_verify(nodeTitle, question, { source, taught });
-        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
+        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.question' });
         const parsed = parseObject(resp, 'verdict');
         if (!parsed || typeof parsed.verdict !== 'string') {
             // A verifier that produced nothing usable is not evidence of a bad
@@ -1054,7 +1062,7 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
         } else {
             try {
                 const { system, user } = AI_PROMPTS.feed_visual_check(partTitle, v.prose, v.kind, v.spec);
-                const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
+                const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.visual' });
                 const parsed = parseObject(resp, 'verdict');
                 const verdict = String(parsed?.verdict || '').toLowerCase();
                 if (!verdict) unchecked.push({ kind: v.kind, reason: 'checker returned nothing usable' });
@@ -1176,7 +1184,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
         let verdicts = null;
         try {
             const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items), { fit: askFit });
-            const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
+            const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.items' });
             const answers = parseObject(resp, 'answers')?.answers;
             if (Array.isArray(answers)) {
                 verdicts = new Map();
@@ -1224,7 +1232,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
         let verdicts = null;
         try {
             const { system, user } = AI_PROMPTS.feed_drill_arbiter(nodeTitle, set, rows);
-            const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
+            const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.items_arbiter' });
             const list = parseObject(resp, 'verdicts')?.verdicts;
             if (Array.isArray(list)) verdicts = new Map(list.map((v, k) => [Number.isInteger(v?.n) ? v.n : k + 1, String(v?.correct || '').trim().toLowerCase()]));
         } catch (err) {

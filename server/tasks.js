@@ -1,7 +1,7 @@
 // Background AI task registry + queue.
 //
 // Every long-running AI generation (tutor chat, quiz/mastery check, flashcards,
-// insights, briefing, today chat) runs as a *task* that is decoupled from the
+// today chat) runs as a *task* that is decoupled from the
 // HTTP request that started it: the SSE response is merely a subscription to
 // the task's event stream. Closing the tab, navigating away, or reloading the
 // page detaches the subscriber but the generation keeps running; reattaching
@@ -229,7 +229,7 @@ const ORIGIN_DETAILS = new Set([
     // the feed's cards
     'lesson', 'question', 'recall', 'practice', 'paper',
     // a project's dashboard
-    'insights', 'bulk', 'placement',
+    'bulk', 'placement',
     // Settings sections (the tab hashes in Settings.tsx)
     'ai', 'learning', 'data', 'general',
 ]);
@@ -240,7 +240,6 @@ const ORIGIN_JOBS = new Set([
     'name_regions',    // the atlas naming its regions
     'describe_media',  // pictures from an import being described
     'recover_pdf',     // a PDF's text being recovered
-    'briefing',        // the daily briefing
     'search_words',    // each course's words for its search links
 ]);
 

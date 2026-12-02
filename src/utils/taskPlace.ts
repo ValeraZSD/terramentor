@@ -65,7 +65,6 @@ export function taskTitle(
 export const SERVER_TASK_LABEL_KEYS = [
     k("Preparing feed lessons"),
     k("Tuning spaced repetition"),
-    k("Daily briefing"),
     k("Planning chat"),
     k("Placement for {{projectName}}"),
     k("Repairing a visual"),
@@ -87,8 +86,6 @@ export const KIND_LABEL: Record<AITaskSummary['kind'], string> = {
     quiz: k("Quiz"),
     mastery_check: k("Mastery check"),
     flashcards: k("Flashcards"),
-    insights: k("Insights"),
-    briefing: k("Briefing"),
     create_project: k("New project"),
     widget: k("Widget"),
     visual: k("Visual"),
@@ -182,8 +179,6 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
                         return { go: 'route', route: studyRoute(projectId, nodeId), openKey: k("Open the topic's study feed") };
                     }
                     return { go: 'route', route: '/', openKey: k("Open the home feed") };
-                case 'briefing':
-                    return { go: 'route', route: '/', openKey: k("Open the home feed") };
                 case 'index_document':
                 case 'recover_pdf':
                     return topic ?? project ?? { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
@@ -232,7 +227,6 @@ export function originSentence(origin: AITaskOrigin | null | undefined, title?: 
         case 'project':
             if (origin.detail === 'bulk') return { key: k("Started from “Generate study material” on the project's page.") };
             if (origin.detail === 'placement') return { key: k("Started from the placement check on the project's page.") };
-            if (origin.detail === 'insights') return { key: k("Started from the insights on the project's page.") };
             return { key: k("Started from the project's page.") };
         case 'projects':
             return { key: k("Started from the projects page, when you created a project.") };
@@ -251,7 +245,6 @@ export function originSentence(origin: AITaskOrigin | null | undefined, title?: 
                 case 'index_topics': return { key: k("Started by the app to map your topics for search and the atlas.") };
                 case 'name_regions': return { key: k("Started by the app to name the regions of your atlas.") };
                 case 'describe_media': return { key: k("Started by the app to describe the pictures in your cards.") };
-                case 'briefing': return { key: k("Started by the app to write your daily briefing.") };
                 case 'search_words': return { key: k("Started by the app to write the words each course's search links put before a topic.") };
                 default: return { key: k("Started by the app itself.") };
             }
@@ -283,15 +276,12 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
 
         // Project-wide work, read on the project's own dashboard — which is
         // also the screen each of these is started from.
-        case 'insights':
         case 'bulk':
         case 'placement':
             if (projectId != null) return { go: 'project', projectId, openKey: k("Open the project") };
             return null;
 
-        // The home feed: the briefing is drawn there, and `feed` is the
-        // pre-generation that fills it.
-        case 'briefing':
+        // The home feed: `feed` is the pre-generation that fills it.
         case 'feed':
             return { go: 'route', route: '/', openKey: k("Open the home feed") };
 

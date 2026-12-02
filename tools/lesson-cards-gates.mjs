@@ -378,6 +378,10 @@ ok('…and those of a topic whose cards were written recently', backIds.every(id
 ok('…but not the old cards of a topic finished long ago', longIds.some(id => onToday.includes(id)), false);
 const onCourse = newKeys({ projectId: course });
 ok('the course\'s own page starts them too', recentIds.every(id => onCourse.includes(id)), true);
+const elsewhere = project('Another course');
+topic(elsewhere, 'Open there');
+ok('…and another course\'s page does not', newKeys({ projectId: elsewhere }).some(id => [...recentIds, ...backIds].includes(id)), false);
+ok('no new card is served twice on Today', onToday.length, new Set(onToday).size);
 setNewPerDay(course, 2);
 const capped = newKeys({}).filter(id => [...recentIds, ...backIds].includes(id));
 ok('…within the course\'s new cards a day', capped.length, 2);

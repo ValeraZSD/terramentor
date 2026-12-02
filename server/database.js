@@ -2527,6 +2527,10 @@ addColumnIfMissing('documents', 'error_params', 'TEXT DEFAULT NULL');
 // NULL on rows from before, and on imported history.
 addColumnIfMissing('review_log', 'stability_fast_before', 'REAL DEFAULT NULL');
 addColumnIfMissing('review_log', 'stability_fast_after', 'REAL DEFAULT NULL');
+// The New course form's Size row (courseSize.js SIZE_CHOICES), kept so a
+// continued creation writes its remaining phases at the size the learner
+// asked for. NULL on courses from before the row, and on hand-made ones: Auto.
+addColumnIfMissing('projects', 'size_choice', 'TEXT DEFAULT NULL');
 // A topic's misses and right answers in time order, read per topic by the slip
 // rule (fading.js SLIPPED_TOPIC) on every recall round and by recallOrder's
 // "right since"; surface last, since the "right since" reads name none.
@@ -2536,6 +2540,9 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_question_log_node_correct ON question_lo
 // course, under the name the learner knows, with every topic and answer in it;
 // only the row that marked it goes, so nothing treats it as special again.
 db.prepare("DELETE FROM settings WHERE key = 'inbox_project_id'").run();
+// The daily briefing is gone, and with it the only reader and writer of its
+// cached copy.
+db.prepare("DELETE FROM settings WHERE key = 'today_briefing'").run();
 
 // A per-project setting names its project by uuid (`deck_new_per_day_<uuid>`):
 // an integer id means a different project in another copy of the library.

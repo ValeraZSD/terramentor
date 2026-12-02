@@ -618,7 +618,7 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
         : user;
     if (kind === 'mastery_check') {
         const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, 'both');
-        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions' });
+        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.check' });
         const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays, fromLessons: !!taught }), { signal });
         const count = vetted.questions.filter(q => !q.isGhost).length;
         return { kind, count, replaced: taught ? retireOutlineBanks(nodeId) : 0 };
@@ -634,11 +634,11 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
             const max = capped ? Math.min(cardCount, lessonCardRoom(nodeId)) : cardCount;
             if (max <= 0) return { kind, count: 0 };
             const { system, user } = buildLessonCardPrompt(nodeId, max, lesson);
-            const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions' });
+            const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.lesson_cards' });
             return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, fromLesson: true, max, capped, replacing: !!priorFault })).count };
         }
         const { system, user } = buildFlashcardPrompt(nodeId, cardCount);
-        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions' });
+        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.cards' });
         return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal })).count };
     }
     throw new Error(`Unknown material kind: ${kind}`);

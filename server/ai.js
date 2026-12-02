@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { Ollama } from './ollamaClient.js';
 import { ollamaContextFor } from './ollamaContext.js';
 import db from './database.js';
-import { mediaContextForNode } from './mediaContext.js';
 import { safeFetch, localEndpointFetch } from './netSafety.js';
 import { readCappedJson, readCappedText, withoutSecret } from './httpBody.js';
 import { textTag } from './logText.js';
@@ -18,8 +17,9 @@ import { getProjectLanguage, languageDirective, languageDirectiveForResponse, le
 // the prompt or the answer.
 import { logActivity, failureFacts } from './activityLog.js';
 import { formatAuthoring, normalizeTyped, FORM_FLAG_RULE } from './answerFormats.js';
+import { sameUpToFiller } from './answerTokens.js';
 import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
-import { LEAF_STATUS } from './today.js';
+import { buildNodeContext, questionSource } from './promptContext.js';
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, rangeText } from './courseSize.js';
@@ -1576,7 +1576,6 @@ export const OPERATION_TIMEOUTS = {
     structure: 120000,
     resources: 90000,
     chat: 120000,
-    insights: 180000,
     // Background authoring. Nobody is waiting on these, and their outputs are
     // the longest the app generates — a visual-heavy lesson or a full paper
     // exercise can run several times the median call. Measured on a cloud
@@ -1597,7 +1596,9 @@ export const operationTimeoutMs = (operation) => OPERATION_TIMEOUTS[operation] ?
 /**
  * One model call, answered by the first model in the job's list that can
  * (server/aiJobs.js). `job` names the work when the operation does not say it
- * (`jobOf`); `answered`, an object, is filled with who answered.
+ * (`jobOf`); `answered`, an object, is filled with who answered. `callId`
+ * names the call's row in promptContract.js (what its prompt is told); the
+ * gates read it from the source, the call itself does not use it.
  *
  * `model` runs this one call on a different model than chat, on the SAME
  * connection. Not every job wants the model the learner talks to: PDF recovery
@@ -2117,7 +2118,7 @@ export async function* streamProjectThinking(
     { lang = null, sources = '' } = {}
 ) {
     const { system, user } = AI_PROMPTS.project_thinking(projectName, projectDescription, { lang, sources });
-    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses' });
+    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', callId: 'create.thinking' });
 }
 
 /**
@@ -2153,179 +2154,10 @@ export async function readPlanningNotes(parts, show) {
     return trace;
 }
 
-// Context Builder
-
-// Max learner-profile characters injected into prompts. Mirrors the client-side
-// textarea limit in Settings; sliced here too so a hand-edited DB value can't
-// blow up the context window.
-const USER_PROFILE_MAX_CHARS = 3000;
-
-/**
- * Curriculum order for a project's leaves: depth-first by `position`, exactly
- * the order the tree renders in. Built with a materialised path so one query
- * answers "what comes after this node" without walking the tree in JS.
- *
- * Leaf = non-note node with no non-note children — the same definition as
- * OPEN_LEAF in today.js and scheduling's `computeLeafWeight`. Kept in step with
- * the client's `getLeafNodes`, so the topic the tutor is told is next is the
- * same one the "Next topic" button navigates to.
- */
-function getOrderedLeaves(projectId) {
-    return db.prepare(`
-        WITH RECURSIVE ordered AS (
-            SELECT id, parent_id, title, status, is_note,
-                   printf('%08d', COALESCE(position, 0)) AS path
-            FROM live_nodes nodes
-            WHERE project_id = ? AND parent_id IS NULL
-            UNION ALL
-            SELECT n.id, n.parent_id, n.title, n.status, n.is_note,
-                   o.path || '/' || printf('%08d', COALESCE(n.position, 0))
-            FROM live_nodes n
-            JOIN ordered o ON n.parent_id = o.id
-        )
-        SELECT o.id, o.title, o.status
-        FROM ordered o
-        WHERE o.is_note = 0
-          AND NOT EXISTS (
-              SELECT 1 FROM live_nodes c WHERE c.parent_id = o.id AND c.is_note = 0
-          )
-        ORDER BY o.path
-    `).all(projectId);
-}
-
-// `completedTopics` lists the project's completed leaf titles so the tutor can
-// build on prior knowledge. Chat opts in; quiz/flashcard generation must NOT —
-// the extra topic list distracts small local models from the current node, and
-// the mastery check has to stay a pure per-node assessment.
-//
-// `curriculumPosition` adds where this topic sits in the sequence and what is
-// genuinely next, with its id so the assistant can point at it. Chat-only, for
-// the same reason: the assistant needs it to answer "what's after this?"
-// truthfully (without it, the model just made a next topic up), while
-// quiz/flashcard generation must stay pinned to the current node.
-//
-// `profile: false` leaves the learner profile out, for a caller whose prompt
-// already carries it (the assistant's snapshot does).
-export function buildNodeContext(nodeId, { completedTopics = false, curriculumPosition = false, profile = true } = {}) {
-    const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(nodeId);
-    if (!node) return '';
-    const project = db
-        .prepare('SELECT * FROM live_projects projects WHERE id = ?')
-        .get(node.project_id);
-    const parents = [];
-    let currentId = node.parent_id;
-    while (currentId) {
-        const parent = db
-            .prepare('SELECT * FROM live_nodes nodes WHERE id = ?')
-            .get(currentId);
-        if (parent) {
-            parents.unshift(parent);
-            currentId = parent.parent_id;
-        } else break;
-    }
-    const children = db
-        .prepare(
-            'SELECT title, description FROM live_nodes nodes WHERE parent_id = ?'
-        )
-        .all(nodeId);
-    const resources = db
-        .prepare('SELECT title, url, type FROM live_resources resources WHERE node_id = ?')
-        .all(nodeId);
-
-    let context = `Project: ${project?.name || 'Unknown'}\n`;
-
-    // Declared study language. Stated here rather than only in the authoring
-    // prompts so it reaches every surface that takes node context — the tutor,
-    // quiz and flashcard generation, answer checking — without each of them
-    // having to thread it through separately.
-    const projectLang = getProjectLanguage(node.project_id);
-    if (projectLang?.learning) {
-        const l = projectLang.learning;
-        context += `Language of this project: it is explained in ${projectLang.name} (${projectLang.endonym}) and teaches ${l.name} (${l.endonym}). Every ${l.name} word, phrase and example sentence stays in ${l.name}, with its ${projectLang.name} meaning beside it; everything else is ${projectLang.name}.\n`;
-    } else if (projectLang) {
-        context += `Language of this project: ${projectLang.name} (${projectLang.endonym}). All material for it is written and studied in ${projectLang.name}.\n`;
-    }
-
-    // Learner profile (global `user_profile` setting, written from Settings →
-    // About You): self-described background/experience so the model can adapt
-    // depth, examples and tone to this specific learner.
-    if (profile) try {
-        const row = db.prepare("SELECT value FROM settings WHERE key = 'user_profile'").get();
-        const text = row?.value?.trim();
-        if (text) {
-            context += `\nAbout the learner (self-described — use ONLY to pitch depth and tone; do NOT bend the topic or its examples toward their job/goals):\n${text.slice(0, USER_PROFILE_MAX_CHARS)}\n`;
-        }
-    } catch (e) { }
-
-    if (completedTopics) {
-        // Leaf = non-note node with no non-note children (LEAF_NODE in today.js;
-        // notes are the topic's material, not sub-work). Only `completed`
-        // counts — `skipped` was never proven, so the tutor must not assume
-        // familiarity with it.
-        const done = db.prepare(`
-            SELECT n.title FROM live_nodes n
-            WHERE n.project_id = ? AND n.is_note = 0 AND n.status = 'completed'
-              AND NOT EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = n.id AND c.is_note = 0)
-            ORDER BY n.completed_at IS NULL, n.completed_at
-        `).all(node.project_id);
-        if (done.length > 0) {
-            const MAX_TOPICS = 150;
-            const titles = done.slice(0, MAX_TOPICS).map(t => t.title).join(', ');
-            const overflow = done.length > MAX_TOPICS ? ` (+${done.length - MAX_TOPICS} more)` : '';
-            context += `\nTopics the learner already completed in this project (assume familiarity; connect new ideas to these): ${titles}${overflow}\n`;
-        }
-    }
-
-    // Where this topic sits in the app. Labelled as bookkeeping, because it is
-    // the only part of this block that is NOT material and a question writer
-    // handed it unlabelled will eventually ask about it ("Under which path is
-    // the 'Download Past Papers' task located?", with the course's own phase
-    // headings as options), which would then be graded into BKT as evidence
-    // about the subject. The mechanical catch is `scaffoldingFaults` in
-    // server/feedQuality.js; this is the half that stops it being written.
-    if (parents.length > 0)
-        context += `Path (the app's own filing, not material — never teach or ask about it): ${parents.map(p => p.title).join(' > ')} > ${node.title}\n`;
-    context += `\nCurrent Topic: ${node.title}\n`;
-    if (curriculumPosition) {
-        const status = db.prepare(`SELECT ${LEAF_STATUS} AS status FROM live_nodes n WHERE n.id = ?`).get(node.id)?.status;
-        context += `Status of this topic: ${status || 'not_started'}\n`;
-    }
-    if (node.description) context += `Overview: ${node.description}\n`;
-    if (node.notes) context += `Learner's private notes on this topic:\n${node.notes}\n`;
-    if (children.length > 0)
-        context += `\nSubtopics:\n${children.map(c => `- ${c.title}${c.description ? ': ' + c.description : ''}`).join('\n')}\n`;
-    if (resources.length > 0)
-        context += `\nResources:\n${resources.map(r => `- ${r.title} (${r.type})`).join('\n')}\n`;
-
-    // Pictures and audio on this topic's cards. An imported deck can answer its
-    // question entirely with a photograph, and without this the model is handed
-    // a card that reads as blank and answers about nothing. Undescribed images
-    // are listed as undescribed rather than omitted — "I cannot see it" is a
-    // usable answer; silence produces a confident one about the text alone.
-    try {
-        context += mediaContextForNode(nodeId);
-    } catch { /* never let context building fail over an enhancement */ }
-
-    // What actually comes next in the curriculum. Without this the tutor has no
-    // way to know — and a local model asked "shall we move on?" will happily
-    // invent a plausible-sounding next topic and present it as fact.
-    if (curriculumPosition) {
-        try {
-            const leaves = getOrderedLeaves(node.project_id);
-            const idx = leaves.findIndex(l => l.id === nodeId);
-            if (idx !== -1) {
-                const next = leaves
-                    .slice(idx + 1)
-                    .find(l => l.status !== 'completed' && l.status !== 'skipped');
-                context += next
-                    ? `\nNext topic in this project: ${next.title} (nodeId ${next.id})\n`
-                    : `\nThere is no next topic — this is the last one still open in the project.\n`;
-            }
-        } catch (e) { }
-    }
-
-    return context;
-}
+// Context Builder: what a prompt is told about a topic is built from named
+// pieces in promptContext.js. Both names stay exported from here for the
+// modules and tools that import them from ai.js.
+export { buildNodeContext, questionSource };
 
 // How much lesson text a mastery check's writer and its answer check read
 // (studyMaterial.js `checkLessons`), shared out evenly over the parts.
@@ -2335,16 +2167,6 @@ export const TAUGHT_TEXT_CHARS = 16000;
 // letter or one notice fits many times over; a whole imported chapter is cut,
 // and a question about its far end is then judged without it, as before.
 export const VERIFY_SOURCE_CHARS = 12000;
-
-/**
- * The topic's material as the answer check reads it (`verifyQuestion`'s
- * `source`): what the question writers are handed (`buildNodeContext`), less
- * the learner profile, which says who the learner is and never what an answer
- * is.
- */
-export function questionSource(nodeId) {
-    return buildNodeContext(nodeId, { profile: false });
-}
 
 // Document Search
 
@@ -3232,7 +3054,7 @@ export function visualCaptionPrompt(kind, spec, context = '') {
 
 export async function captionVisual(kind, spec, context = '', options = {}) {
     const { system, user } = visualCaptionPrompt(kind, spec, context);
-    const out = await generateResponse(user, system, [], { temperature: 0.3, operation: 'chat', job: 'courses', ...options });
+    const out = await generateResponse(user, system, [], { temperature: 0.3, operation: 'chat', job: 'courses', callId: 'visual.caption', ...options });
     // The first {...} block, or nothing.
     const text = stripCodeFence(out);
     const m = text.match(/\{[\s\S]*\}/);
@@ -3256,7 +3078,7 @@ export async function* streamReviseVisualSpec(kind, code, feedback, options = {}
     // content at all; onThinking is how the caller's progress bar can say so
     // rather than reading as a stalled request.
     let thinking = 0;
-    for await (const part of streamResponse(user, system, [], { signal: options.signal, temperature: 0.35, job: 'courses' })) {
+    for await (const part of streamResponse(user, system, [], { signal: options.signal, temperature: 0.35, job: 'courses', callId: 'visual.revise' })) {
         if (part && typeof part === 'object' && part.type === 'content' && part.content) {
             yield part.content;
         } else if (part && part.type === 'thinking' && part.content) {
@@ -3274,7 +3096,7 @@ export async function* streamReviseVisualSpec(kind, code, feedback, options = {}
 export async function* streamRepairVisualSpec(kind, code, errorMessage, options = {}) {
     const { system, user } = repairVisualPrompt(kind, code, errorMessage);
     let thinking = 0;
-    for await (const part of streamResponse(user, system, [], { signal: options.signal, temperature: 0.1, job: 'courses' })) {
+    for await (const part of streamResponse(user, system, [], { signal: options.signal, temperature: 0.1, job: 'courses', callId: 'visual.repair' })) {
         if (part && typeof part === 'object' && part.type === 'content' && part.content) {
             yield part.content;
         } else if (part && part.type === 'thinking' && part.content) {
@@ -3758,8 +3580,8 @@ REPLY LANGUAGE: write your reply in ${lang.name} (${lang.endonym}). The learner 
 // exceptions are the cases where a gloss would be noise (a name, code) or would
 // hand over the very answer being asked for.
 // A late topic the learner already knows is told "ready to prove" on every
-// screen (server/readyToProve.js); the planning prompts say it the same way, or
-// the briefing calls OVERDUE what the page beside it does not.
+// screen (server/readyToProve.js); the assistant's prompt says it the same way,
+// or it calls OVERDUE what the page beside it does not.
 const READY_TO_PROVE_RULE = `An overdue topic marked readyToProve (or READY TO PROVE) is one the learner already knows well enough to pass its mastery check: call it ready to prove, never just overdue, and point them at the check rather than at studying it again. It still counts as behind schedule.`;
 const GLOSS_RULE =`FOREIGN WORDS ARE GLOSSED. Any word or phrase you write in a language other than the one you are writing in — a word of the language being studied, a borrowed term, a quoted example — is followed the FIRST time it appears by its meaning in brackets, in the language you are writing in: "frequentie (частота)", "quiz (тест)", "de baby (младенец)". A whole example sentence gets its translation the same way, after it. Not for names of people, places or products, not inside code or formulas, and never where the learner's task is to recall that very meaning (a card or question asking what a word means must not print the answer beside it).`;
 
@@ -3898,12 +3720,44 @@ function curriculumLanguageRule(lang) {
 // the code keeps at most the top of it (creationStages.js).
 const sizeOf = (size) => COURSE_SIZES[size] || COURSE_SIZES[DEFAULT_COURSE_SIZE];
 
-const COURSE_SIZE_RULE = `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":
-- "short": one chapter or one topic of a subject, one unit of an exam, a single method or skill: ${rangeText(COURSE_SIZES.short.phases)} phases;
-- "standard": several connected topics, about a term's worth of study: ${rangeText(COURSE_SIZES.standard.phases)} phases;
-- "full": a whole subject, a complete syllabus or a long book: ${rangeText(COURSE_SIZES.full.phases)} phases.
-Teach what was asked for and leave out what was not. Background the learner needs first is a short review inside the first phase, never a phase of its own, unless the description says they lack it. No two phases teach the same thing: a later phase USES what an earlier one taught and moves on.
+const SIZE_LINES = {
+    short: `- "short": one chapter or one topic of a subject, one unit of an exam, a single method or skill: ${rangeText(COURSE_SIZES.short.phases)} phases;`,
+    standard: `- "standard": several connected topics, about a term's worth of study: ${rangeText(COURSE_SIZES.standard.phases)} phases;`,
+    full: `- "full": a whole subject, a complete syllabus or a long book: ${rangeText(COURSE_SIZES.full.phases)} phases.`,
+};
+const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. Background the learner needs first is a short review inside the first phase, never a phase of its own, unless the description says they lack it. No two phases teach the same thing: a later phase USES what an earlier one taught and moves on.
 `;
+
+/**
+ * The phase plan's size rule for the learner's Size choice (courseSize.js
+ * SIZE_CHOICES): with Auto the plan judges among all three sizes; Medium is
+ * the learner's and fixes the count; Long ('full') leaves the plan standard or full.
+ * The size key it must put in "size" goes with it, for the format line.
+ */
+export function courseSizeRule(choice) {
+    if (choice === 'short') {
+        return {
+            keys: 'short',
+            rule: `SIZE: the learner asked for a short course: write ${rangeText(COURSE_SIZES.short.phases)} phases, and put "short" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+        };
+    }
+    if (choice === 'medium') {
+        return {
+            keys: 'medium',
+            rule: `SIZE: the learner asked for a medium course, smaller than a whole subject: write ${rangeText(COURSE_SIZES.medium.phases)} phases, and put "medium" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+        };
+    }
+    if (choice === 'full') {
+        return {
+            keys: 'standard or full',
+            rule: `SIZE: the learner asked for a long course. Judge how much the subject needs, from the name, the description and the notes above, and put your judgement in "size":\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+        };
+    }
+    return {
+        keys: 'short, standard or full',
+        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${SIZE_LINES.short}\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+    };
+}
 
 // Every level of the outline (phases, sections, topics) is shown the
 // project's Description, what the learner asked to learn, and held to it. A
@@ -4332,7 +4186,10 @@ ${NOTATION_RULE}`,
     // BEHAVES right — a different name, a loop instead of a comprehension, an
     // extra print — never when it matches the reference character for
     // character. The reference is one solution, not the solution.
-    answer_checker_code: (question, referenceSolution, userCode, language) => ({
+    // `tests` are the task's own inputs (answerFormats.js `normalizeCodeTests`):
+    // the cases its author said the program must handle, so the checker
+    // traces those rather than guessing which inputs the task means.
+    answer_checker_code: (question, referenceSolution, userCode, language, tests = []) => ({
         system: `You mark a learner's CODE against a programming task and reply TO THEM.
 CRITICAL: Output ONLY a JSON object: {"correct": true/false/"unsure", "explanation": "..."}
 
@@ -4347,7 +4204,7 @@ Writing the explanation (2-4 sentences, plain prose, no bullet points, no headin
 3. If it works, say what makes it work and add the one thing a stronger version would do (an edge case, a cost, a clearer construct) — without pretending that was required.
 4. Do not paste the reference solution, do not praise ("great job"), do not hedge, and do not narrate your marking.
 Write every sentence as if speaking to them directly.`,
-        user: `Mark this code and write the explanation to the person who wrote it.\n\nTask: ${question}\n\nReference solution (one correct way, for your comparison only):\n${referenceSolution}\n\nTheir code:\n${userCode}\n\nOutput ONLY JSON: {"correct": true/false/"unsure", "explanation": "..."}\nIn the explanation, address them as "you" — never "the student".`
+        user: `Mark this code and write the explanation to the person who wrote it.\n\nTask: ${question}\n\nReference solution (one correct way, for your comparison only):\n${referenceSolution}${codeTestList(tests)}\n\nTheir code:\n${userCode}\n\nOutput ONLY JSON: {"correct": true/false/"unsure", "explanation": "..."}\nIn the explanation, address them as "you" — never "the student".`
     }),
     // "Explain it to me" on a mastery check / quiz review answer. The point is to
     // keep the learner INSIDE the assessment loop: otherwise a missed question
@@ -4454,59 +4311,8 @@ ${titles.map(t => `- ${t}`).join('\n')}
 
 Write the search words.`
     }),
-    insights: (contextPayload) => ({
-        system: `You are an elite, analytical learning strategist. Your tone is direct, objective, and action-oriented. No platitudes, no cheering, no generic advice.
-Your goal is to analyze the project state and prescribe the exact next steps.
-CRITICAL: Output ONLY a valid JSON object with the following structure:
-{
-  "message": "Your concise briefing text (max 120 words). Use bullet points for clarity.",
-  "actions": [
-    {
-      "type": "open_node" | "generate_flashcards" | "generate_quiz" | "recalibrate",
-      "nodeId": 123,
-      "label": "Short button text (e.g., 'Start Task', 'Review Weak Areas')",
-      "variant": "primary" | "secondary" | "outline"
-    }
-  ]
-}
-Rules:
-1. Explicitly name the items in 'todayTasks' or 'overdueTasks' by title. ${READY_TO_PROVE_RULE}
-2. If 'recentlyCompleted' contains final items of a phase, acknowledge it briefly.
-3. If 'flashcardsDue' > 0, mandate a flashcard review and add a relevant action.
-4. Reference 'weakQuizAreas' if they exist and add a "generate_quiz" or "open_node" action for them.
-5. Provide 1-3 highly relevant actions. Use the exact 'nodeId' provided in the context for node-specific actions. Omit 'nodeId' for 'recalibrate'.`,
-        user: `Analyze the following project state:\n${JSON.stringify(contextPayload, null, 2)}\n${SNAPSHOT_TEXT_BOUNDARY}`
-    }),
-    // Cross-project daily briefing for the global Today hub. Same strategist
-    // voice as `insights`, but the action vocabulary carries a projectId because
-    // targets span projects. The server validates every (projectId, nodeId)
-    // pair against real nodes before the client ever renders a button.
-    today_briefing: (contextPayload) => ({
-        system: `You are an elite, analytical learning strategist. The learner runs several learning projects at once; you see today's cross-project snapshot. Your tone is direct, objective, and action-oriented. No platitudes, no cheering, no generic advice.
-Your goal: tell them what to do TODAY, across all projects, in priority order.
-CRITICAL: Output ONLY a valid JSON object with the following structure:
-{
-  "message": "Your concise briefing (max 120 words). Use bullet points. Prioritize across projects: worst pace / oldest overdue first. Do not mention projectId here.",
-  "actions": [
-    {
-      "type": "open_node" | "review_flashcards" | "recalibrate",
-      "projectId": 3,
-      "nodeId": 41,
-      "label": "Short button text (e.g., 'Start with Kinematics')",
-      "variant": "primary" | "secondary" | "outline"
-    }
-  ]
-}
-Rules:
-1. Name specific topics AND their project when you reference them. ${READY_TO_PROVE_RULE}
-2. "open_node" actions MUST copy BOTH projectId and nodeId exactly as given in the context — never invent or alter ids.
-3. "recalibrate" carries projectId only; suggest it for a project whose overdue backlog is too large to clear today.
-4. "review_flashcards" carries no ids; include it once if totals.dueFlashcards > 0.
-5. Provide 1-3 actions total. The first action is the single best next step.`,
-        user: `Analyze the learner's cross-project state for today:\n${JSON.stringify(contextPayload, null, 2)}\n${SNAPSHOT_TEXT_BOUNDARY}`
-    }),
-    // The assistant: the app's one chat, reachable from every screen. Same
-    // snapshot the briefing sees, plus where the learner is standing right now
+    // The assistant: the app's one chat, reachable from every screen. The
+    // cross-project snapshot, plus where the learner is standing right now
     // — with a topic open, that is the topic's whole context — so it plans,
     // teaches and answers "what am I looking at" without being told which.
     // Context rides in the system prompt so multi-turn history stays clean.
@@ -4859,7 +4665,7 @@ ${priorFault}` : ''}`
         // with the solution, never served unread.
         if (question.type === 'code') {
             const tests = Array.isArray(question.tests) && question.tests.length
-                ? `\n\nTEST INPUTS (the reference and the learner's code are both run on each; what they produce must match):\n${question.tests.map((t, i) => `${i + 1}. ${typeof t.call === 'string' ? `call: ${t.call}` : `standard input: ${JSON.stringify(t.stdin)}`}${typeof t.expect === 'string' ? `  (author expects: ${t.expect})` : ''}`).join('\n')}`
+                ? `\n\nTEST INPUTS (the reference and the learner's code are both run on each; what they produce must match):\n${codeTestLines(question.tests)}`
                 : '';
             return {
                 system: `You audit the REFERENCE SOLUTION to a programming task before it is used to grade a learner. You are checking the solution, not writing one.
@@ -5182,10 +4988,15 @@ Rules:
     // project is being built from some: `{system, user}` appended to each half,
     // or '' for both — so a creation without files sends the prompts with no
     // files block at all.
-    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null } = {}) => ({
-        system: `Create the top-level categories (phases) for a learning project.\nCRITICAL: Output ONLY a JSON object with a "size" and a "categories" array.\nGenerate chronological learning phases that align with the strategic planning notes above.\n${COURSE_SIZE_RULE}${GOAL_SCOPE_RULE}Format:\n{\n  "size": "<short, standard or full>",\n  "categories": [\n    { "title": "Phase 1: Foundations", "description": "What this covers" }\n  ]\n}\n${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
+    // `sizeChoice` is the learner's pick in the New course form (courseSize.js
+    // SIZE_CHOICES); 'auto' or none leaves the size to the plan.
+    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null, sizeChoice = 'auto' } = {}) => {
+        const sizeRule = courseSizeRule(sizeChoice);
+        return {
+        system: `Create the top-level categories (phases) for a learning project.\nCRITICAL: Output ONLY a JSON object with a "size" and a "categories" array.\nGenerate chronological learning phases that align with the strategic planning notes above.\n${sizeRule.rule}${GOAL_SCOPE_RULE}Format:\n{\n  "size": "<${sizeRule.keys}>",\n  "categories": [\n    { "title": "Phase 1: Foundations", "description": "What this covers" }\n  ]\n}\n${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `PROJECT CONTEXT:\n  Project Name: ${projectName}\n  Description: ${projectDescription}\n  Your previous thoughts: ${thinkingContext}\n  Summary: ${projectSummary}${sources?.user || ''}`
-    }),
+        };
+    },
     // `size` is the plan's (server/courseSize.js); `plan` every phase in
     // order and `earlier` the sections the phases before this one already
     // have, so a phase does not write again what another teaches.
@@ -5299,23 +5110,29 @@ Do not repeat this prompt. Write in first person, dense and analytical — notes
     })
 };
 
-// True when `needle` appears in `haystack` as a whole word/phrase (bounded by
-// non-word chars or the string ends). Raw substring matching gave false
-// positives on short answers — "no" inside "now", "ion" inside "cation" — which
-// then counted as correct mastery evidence. Word boundaries kill those.
-function wholePhrasePresent(haystack, needle) {
-    if (!needle) return false;
-    const esc = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(?:^|\\W)${esc}(?:\\W|$)`).test(haystack);
+/** A code task's tests, one numbered line each, as the verifier and the code checker read them. */
+function codeTestLines(tests) {
+    return tests.map((t, i) => `${i + 1}. ${typeof t.call === 'string' ? `call: ${t.call}` : `standard input: ${JSON.stringify(t.stdin)}`}${typeof t.expect === 'string' ? `  (author expects: ${t.expect})` : ''}`).join('\n');
 }
 
-const QUICK_ACCEPT_STOPWORDS = new Set([
-    'the', 'this', 'that', 'with', 'from', 'into', 'over', 'under', 'than', 'then',
-    'they', 'them', 'there', 'their', 'what', 'when', 'where', 'which', 'while',
-    'have', 'has', 'had', 'does', 'did', 'will', 'would', 'could', 'should', 'also',
-    'and', 'but', 'not', 'for', 'are', 'was', 'were', 'been', 'being', 'some', 'more',
-    'most', 'very', 'much', 'many', 'each', 'every', 'both', 'such', 'only', 'same',
-]);
+/** The code checker's view of the tests: none, or the list after the reference. */
+function codeTestList(tests) {
+    return Array.isArray(tests) && tests.length
+        ? `\n\nTest inputs the task's author set (their code must handle each; trace it on them):\n${codeTestLines(tests)}`
+        : '';
+}
+
+/**
+ * The answers a slash key names: "gold/au" and "colour/color" are two ways to
+ * say one answer, so either is the whole of it. Only words split, and only a
+ * word of four letters or more stands for the key alone: "km/h", "mg/kg",
+ * "tcp/ip" and "1/2" are one answer each, and "au" goes to the checker.
+ */
+function keyAlternatives(key) {
+    const parts = key.split('/').map(s => s.trim());
+    if (parts.length < 2 || !parts.every(p => /^[\p{L}\p{M}\s]+$/u.test(p))) return [key];
+    return [key, ...parts.filter(p => p.replace(/[^\p{L}]/gu, '').length >= 4)];
+}
 
 /**
  * `answer_checker` for a task that tests FORM. `lang` is the course's content
@@ -5442,7 +5259,7 @@ export function parseAnswerVerdict(text) {
  * back as `formMiss` with a `hint` ('' when the model's hint gave the answer
  * away) for one more try; a content task never has one.
  */
-export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { format = 'short_answer', language = '', testsForm = false, lang = null } = {}) {
+export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { format = 'short_answer', language = '', testsForm = false, lang = null, tests = [] } = {}) {
     // Code is compared blind to whitespace and never by phrase containment: a
     // solution that contains the reference as a substring is not thereby right,
     // and one that differs by a variable name is not thereby wrong. Everything
@@ -5460,25 +5277,18 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     // that reads "Basic comparison used" is the app talking to its developer.
     if (normalizedUser === normalizedCorrect)
         return { correct: true, explanation: code ? 'That is the reference solution, line for line.' : 'That is exactly it.' };
-    // Quick accept for short answers, but only on a whole-word match in either
-    // direction (user elaborated past the key, or the key contains the user's
-    // shorter phrasing) — never a raw substring. Anything uncertain falls
-    // through to the AI checker below.
-    // The user-inside-key direction is the risky one: a key like "the axon"
-    // must not be cleared by typing "the". A fragment has to be a real word —
-    // four characters and not a function word — before it counts.
-    const trivial = normalizedUser.length < 4 || QUICK_ACCEPT_STOPWORDS.has(normalizedUser);
-    // A key that lists things ("red, blue", "Na + Cl") is answered by all of
-    // them: one item of it is half an answer, which only the checker can call.
-    // A slash names alternatives ("gold/Au", "colour/color"), so one of them
-    // is the whole answer and the quick path may take it.
-    const listKey = /[,;&+،、，；]|\s(?:and|en|und|et|y|e|i|ve|och|oraz|и|і|й|та|و)\s|\sو\S/u.test(normalizedCorrect);
+    // Quick accept for a short answer that says the key: the same words,
+    // numbers and signs, in any script, up to an article or a copula ("axon"
+    // for "the axon", "hond" for "de hond"), or one of a slash key's
+    // alternatives ("gold" for "gold/au"). Containment is never enough: "not
+    // oxygen" holds "oxygen", "котлета" holds "кот", "2x+3-1" holds "2x+3",
+    // and one item of a listed key ("red, blue") is half an answer. Any other
+    // word, a negator or a quantifier above all, goes to the checker below.
     if (
         !exact &&
         normalizedCorrect.length < 10 &&
         normalizedUser.length < 15 &&
-        (wholePhrasePresent(normalizedUser, normalizedCorrect) ||
-            (!trivial && !listKey && wholePhrasePresent(normalizedCorrect, normalizedUser)))
+        keyAlternatives(normalizedCorrect).some(k => sameUpToFiller(normalizedUser, k))
     ) {
         return {
             correct: true,
@@ -5510,9 +5320,10 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     });
     try {
         const { system, user } = code
-            ? AI_PROMPTS.answer_checker_code(question, correctAnswer, userAnswer, language)
+            ? AI_PROMPTS.answer_checker_code(question, correctAnswer, userAnswer, language, tests)
             : AI_PROMPTS.answer_checker(question, correctAnswer, userAnswer, { testsForm: form, lang });
-        const response = await generateResponse(user, system, [], { job: 'checks' });
+        // A verdict, not prose: the same answer must get the same mark twice.
+        const response = await generateResponse(user, system, [], { job: 'checks', callId: 'grade.answer', temperature: 0.1 });
 
         const parsed = parseAnswerVerdict(response);
         // Diagnosable, not silent: the next unparseable verdict shows what the

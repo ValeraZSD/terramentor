@@ -476,7 +476,16 @@ export interface PaceData {
     learnerPace?: LearnerPace | null;
     /** This course's work closed since Monday (`since`), in the verdict's unit. */
     weekSoFar?: WeekSoFar | null;
+    /** The whole course so far in the verdict's unit (server/pace.js `workSoFar`). */
+    workSoFar?: WorkSoFar | null;
+    /** The same day by day since the start (server/pace.js `workOverTime`). */
+    workOverTime?: WorkSeries | null;
 }
+/** What is done of a course and how much there is, in the verdict's unit. */
+export interface WorkSoFar { done: number; total: number }
+/** A course's work by day since its start: `base` done before it or with no
+ *  day, then each day with work on the learner's calendar. */
+export interface WorkSeries { from: string; to: string; base: number; days: { day: string; count: number }[] }
 /** This week's work on one course, and the week's target fixed from Monday
  *  (null under one a week): server/pace.js `weekSoFar`. */
 export interface WeekSoFar { since: string; count: number; target: number | null }
@@ -632,7 +641,7 @@ export interface ChatConversationHit extends ChatConversation {
 // still draws a chip, it just draws it as the generic "AI task".
 export type AITaskKind =
     | 'today_chat' | 'quiz' | 'mastery_check'
-    | 'flashcards' | 'insights' | 'briefing' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
+    | 'flashcards' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
     | 'bulk' | 'recover' | 'placement' | 'atlas'
     | 'media_describe' | 'srs_optimize' | 'search_words' | 'short_course';
 
@@ -646,7 +655,7 @@ export type AITaskStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 export interface AITaskOrigin {
     surface: 'assistant' | 'feed' | 'topic' | 'project' | 'projects' | 'settings' | 'atlas' | 'app';
     detail?: string;
-    job?: 'feed' | 'index_document' | 'index_topics' | 'name_regions' | 'describe_media' | 'recover_pdf' | 'briefing' | 'search_words';
+    job?: 'feed' | 'index_document' | 'index_topics' | 'name_regions' | 'describe_media' | 'recover_pdf' | 'search_words';
     projectId?: number;
     nodeId?: number;
     messageId?: number;
@@ -2154,24 +2163,6 @@ export interface AIStatus {
     available: boolean;
     models?: { name: string }[];
     error?: string;
-}
-
-export interface InsightAction {
-  type: 'open_node' | 'generate_flashcards' | 'generate_quiz' | 'recalibrate';
-  nodeId?: number;
-  label: string;
-  variant: 'primary' | 'secondary' | 'outline';
-}
-
-export interface LearningInsights {
-    stats: {
-        completed: number;
-        inProgress: number;
-        total: number;
-        quizAttempts: number;
-        flashcards: number;
-    };
-    insights: string | { message: string; actions: InsightAction[] };
 }
 
 export interface ConfirmDialogState {
