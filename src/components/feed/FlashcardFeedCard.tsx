@@ -10,6 +10,7 @@ import CardFace from '../CardFace';
 import { FeedFlashcardCard } from '../../types';
 import { computeSrsUpdate, computeNextInterval, formatInterval, requeueAt, retryOrNew, ReviewRating, UnsentRating } from '../../utils/srs';
 import { useServerDown } from '../../hooks/useServerDown';
+import { RateLaterNote } from '../ConnectionLine';
 import { lostWithServer, serverDown } from '../../utils/serverReach';
 import { useProjectRetention } from '../../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
@@ -227,6 +228,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                     })}
                 </div>
             )}
+            {/* Greyed ratings say why under them. */}
+            {flipped && !locked && down && <RateLaterNote className="mt-2 text-sm" />}
             {holds && standing && (
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 text-center">{reportedLine(t, standing)}</p>
             )}

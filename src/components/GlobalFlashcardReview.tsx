@@ -34,7 +34,7 @@ import ReadAloudButton from './ui/ReadAloudButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
 import { useServerDown } from '../hooks/useServerDown';
 import { lostWithServer, serverDown } from '../utils/serverReach';
-import { ConnectionLine } from './ConnectionLine';
+import { ConnectionLine, RateLaterNote } from './ConnectionLine';
 
 interface EnrichedFlashcard extends Flashcard {
     node_title?: string;
@@ -957,9 +957,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             do (and the header shows its key), so the line stays
                             empty: it only holds its height for the question
                             the ratings answer. */}
-                        <p className="text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
-                            {queue.flipped ? t("How well did you know this?") : ' '}
-                        </p>
+                        {/* Greyed ratings say why where the question stood. */}
+                        {queue.flipped && down ? <RateLaterNote className="text-xs sm:text-sm" /> : (
+                            <p className="text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
+                                {queue.flipped ? t("How well did you know this?") : ' '}
+                            </p>
+                        )}
                         {/* Before the flip, Reveal answer covers the row the
                             ratings will fill: the same place under the thumb,
                             and a real button for a keyboard or a screen reader

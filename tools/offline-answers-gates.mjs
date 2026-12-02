@@ -175,7 +175,8 @@ function page({ storage = {}, routes = {}, mode = 'up' } = {}) {
 // Our own words for the states.
 const KEPT = /not saved yet/i;
 const LINE = /can'?t reach .*computer/i;
-const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked/i;
+const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked|not checked yet/i;
+const RATE_LATER = /rate this card once your computer can be reached/i;
 
 const MCQ = (i = 0) => ({ type: 'multiple_choice', question: `What is two and two (${i})?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a000000${i}-0000-4000-8000-000000000000` });
 const COMMON = { nodeId: 5, nodeTitle: 'Word order', projectId: 1, projectName: 'Dutch', projectColor: '#3b82f6' };
@@ -371,12 +372,14 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     const rates = ratingButtons(c.host);
     check('fixture: the feed flashcard flips to its four ratings', rates.length === 4, `${rates.length} ratings`);
     check('computer gone: the feed card\'s ratings are greyed out', rates.length > 0 && rates.every(b => b.disabled), rates.map(b => b.disabled).join(','));
+    check('...the reason under them', RATE_LATER.test(c.host.querySelector('[data-rate-later]')?.textContent ?? ''), c.host.textContent.slice(-200));
     for (const b of rates) await p.click(b);
     await p.wait(200);
     check('...pressing them sends nothing and toasts nothing', p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.toasts().length === 0,
         `${p.sent('/api/ai/flashcards/9', 'PUT').length} sent; ${p.toasts().join(' | ')}`);
     await p.comeBack();
     check('...and they come back when the computer does', ratingButtons(c.host).every(b => !b.disabled));
+    check('...the reason goes with it', !c.host.querySelector('[data-rate-later]'));
     p.close();
 }
 {
@@ -412,6 +415,7 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait();
     const rates = ratingButtons(p.w.document.body);
     check('...its ratings are greyed out', rates.length === 4 && rates.every(b => b.disabled), rates.map(b => b.disabled).join(','));
+    check('...the reason where the question stood', RATE_LATER.test(surface?.textContent ?? '') && !/How well did you know this/.test(surface?.textContent ?? ''), surface?.textContent.slice(-200));
     await p.g.act(async () => { p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: '3', bubbles: true })); });
     await p.wait(200);
     check('...and a rating key sends nothing, toasts nothing', p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.toasts().length === 0,

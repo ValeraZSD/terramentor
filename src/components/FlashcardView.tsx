@@ -20,6 +20,7 @@ import { RATING_ORDER } from './flashcards/ratingStyles';
 import { RatingButton } from './flashcards/RatingButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
 import { useServerDown } from '../hooks/useServerDown';
+import { RateLaterNote } from './ConnectionLine';
 import { lostWithServer, serverDown } from '../utils/serverReach';
 
 interface Props {
@@ -279,11 +280,15 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             {/* Actions */}
             {queue.flipped && (
                 <div className="space-y-3">
-                    <p className="text-center text-sm text-slate-500 dark:text-slate-400">
-                        {notDueYet
-                            ? t("Not due yet: if you knew it, it keeps its date.")
-                            : t("How well did you know this?")}
-                    </p>
+                    {/* Greyed ratings say why where the question stood; a card
+                        not due yet keeps its date on a known answer, unsent. */}
+                    {down && !notDueYet ? <RateLaterNote className="text-sm" /> : (
+                        <p className="text-center text-sm text-slate-500 dark:text-slate-400">
+                            {notDueYet
+                                ? t("Not due yet: if you knew it, it keeps its date.")
+                                : t("How well did you know this?")}
+                        </p>
+                    )}
                     <div className="flex gap-2">
                         {ratings.map(rating => (
                             <RatingButton

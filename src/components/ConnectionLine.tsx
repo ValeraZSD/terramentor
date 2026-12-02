@@ -47,6 +47,20 @@ export function KeptNote({ className = '' }: { className?: string }) {
     );
 }
 
+/**
+ * Said where a card's ratings are greyed out because the computer is gone: a
+ * rating writes the card's next date there, so it waits for the computer.
+ */
+export function RateLaterNote({ className = '' }: { className?: string }) {
+    const { t } = useTranslation();
+    return (
+        <p data-rate-later role="status" className={`flex items-start justify-center gap-1.5 text-amber-800 dark:text-amber-200 ${className}`}>
+            <WifiOff className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">{t("Rate this card once your computer can be reached.")}</span>
+        </p>
+    );
+}
+
 /** Why an answer has no verdict: the computer is known gone (`down`), one
  *  check got no answer (`lost`), one check timed out with the computer there
  *  (`slow`), or every answer was checked but the save got no answer (`unsaved`). */
