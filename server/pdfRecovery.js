@@ -459,7 +459,7 @@ async function runRecovery(documentId, { force }) {
                     // The wait can be minutes: check again before the page goes out.
                     if (!isLiveDoc(documentId)) { deleted = true; break; }
                     try {
-                        recovered = await transcribeImageToText(png, { model: visionModel });
+                        recovered = await transcribeImageToText(png, { model: visionModel, callId: 'vision.pdf' });
                         if (recovered) method = 'vision';
                     } catch (err) {
                         // Per-page failure (e.g. a transient model error) — fall through
