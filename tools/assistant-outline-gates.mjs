@@ -412,6 +412,9 @@ const addInto = await reasonsOf([{ op: 'add', parent: spare, title: 'Spare C' },
 ok('a section this block adds a topic to is not deleted by the same block', addInto[0] === 'ok' && /puts something into/.test(addInto[1] ?? ''), addInto.join(' / '));
 const moveInto = await reasonsOf([{ op: 'move', node: numbers, under: spare }, { op: 'remove', node: spare }]);
 ok('...nor one it moves a topic into', moveInto[0] === 'ok' && /puts something into/.test(moveInto[1] ?? ''), moveInto.join(' / '));
+const besideGone = await reasonsOf([{ op: 'remove', node: spare }, { op: 'move', node: numbers, before: spareA }, { op: 'move', node: colours, after: spareB }]);
+ok('a move placed before or after a topic in a section the block deletes is refused (it would go with it)',
+    besideGone[0] === 'ok' && besideGone.slice(1).every(r => /not a topic or section of this course/.test(r)), besideGone.join(' / '));
 
 const twiceOps = [{ op: 'describe', node: greet, description: 'First new scope.' }, { op: 'describe', node: greet, description: 'Second new scope.' }];
 const pTwice = await preview(twiceOps);
