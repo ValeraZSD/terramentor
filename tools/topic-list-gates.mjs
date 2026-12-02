@@ -102,7 +102,7 @@ async function boardModule() {
             useStore.setState = g.__setState;
             export const takeOpenedForNow = () => null;
             export const isDarkTheme = () => false;`,
-        'api': `export const api = new Proxy({}, { get: (_, name) => name === 'deleteEffect' ? async () => ({ removes: null }) : () => new Promise(() => { }) }); export const newAttemptId = () => 'attempt';`,
+        'api': `export const api = new Proxy({}, { get: (_, name) => name === 'deleteEffect' ? async (id) => (globalThis.__deleteEffect ? globalThis.__deleteEffect(id) : { removes: null }) : () => new Promise(() => { }) }); export const newAttemptId = () => 'attempt';`,
     };
     const stubPlugin = {
         name: 'stubs',
@@ -269,6 +269,34 @@ try {
 } finally {
     board.unmount();
 }
+
+// ---- Delete asks first, naming what goes -----------------------------------------------
+
+console.log('a row\'s Delete');
+for (const [what, effect, want] of [
+    ['a topic alone: the question names it as a topic', async () => ({ removes: null }),
+        [['showConfirm', 'Delete topic', 'Delete "Energy"? You can bring it back from Recently deleted in Settings.']]],
+    ['a topic that empties a phase: the title names both rows', async () => ({ removes: { id: 1, title: 'Mechanics', parent_id: null } }),
+        [['showConfirm', 'Delete "Energy" and the phase "Mechanics"?', '"Mechanics" holds nothing else. You can bring both back from Recently deleted in Settings.']]],
+    ['an unanswered lookup: nothing is asked, a toast names the topic', async () => { throw new Error('offline'); },
+        [['addToast', 'error', 'Failed to delete "Energy"']]],
+]) {
+    globalThis.__deleteEffect = effect;
+    board = await mountBoard(topics, {
+        showConfirm: async (o) => { calls.push(['showConfirm', o.title, o.message]); return false; },
+        addToast: (type, message) => { calls.push(['addToast', type, message]); },
+        deleteNode: async (id) => { calls.push(['deleteNode', id]); },
+    });
+    try {
+        const energy = topicRows(board.host).find((r) => rowTitle(r) === 'Energy');
+        await pressMenuItem(board, energy, 'Delete');
+        await board.settle();
+        eq(`…${what}`, calls.filter((c) => ['showConfirm', 'addToast', 'deleteNode'].includes(c[0])), want);
+    } finally {
+        board.unmount();
+    }
+}
+globalThis.__deleteEffect = null;
 
 // ---- the list's last row adds a topic ------------------------------------------------
 
