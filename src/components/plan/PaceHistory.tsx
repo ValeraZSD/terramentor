@@ -1,10 +1,10 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { MENU_SURFACE } from '../ui/Popover';
-import { shortDay, type HistoryPoint, type PaceChart } from './verdict';
+import { daysFrom, shortDay, stripScale, type HistoryPoint, type PaceChart, type StripFacts } from './verdict';
 
 /**
  * The chart under the plan's strip, a burn-up from the course's start to the
@@ -15,12 +15,16 @@ import { shortDay, type HistoryPoint, type PaceChart } from './verdict';
  * the picture and the verdict say the same thing. The axis top is the whole
  * course.
  *
- * Drawn in pixels from the measured width, as the app's other line chart
- * (evidence/EstimateChart); every label is HTML, so the text size reaches it.
+ * Drawn on the strip's own day scale (`stripScale`), so each day lines up
+ * with its place on the strip above, in pixels from the measured width, as
+ * the app's other line chart (evidence/EstimateChart); every label is HTML,
+ * so the text size reaches it.
  */
 
-export default function PaceHistory({ chart, unit, total, today, deadline }: {
+export default function PaceHistory({ chart, facts, unit, total, today, deadline }: {
     chart: PaceChart;
+    /** The strip above, whose day scale the chart draws on. */
+    facts: StripFacts;
     unit: 'cards' | 'topics';
     total: number;
     today: string;
@@ -35,22 +39,35 @@ export default function PaceHistory({ chart, unit, total, today, deadline }: {
     // Read out only when the keyboard moved it: a mouse crossing the chart
     // would otherwise talk over every day it passes.
     const [byKey, setByKey] = useState(false);
+    // The axis labels' own widths, to centre them under their days and keep
+    // them apart; read from the text, which is never cut.
+    const refs = { start: useRef<HTMLSpanElement>(null), today: useRef<HTMLSpanElement>(null), date: useRef<HTMLSpanElement>(null) };
+    const [axis, setAxis] = useState({ start: 0, today: 0, date: 0 });
+    useLayoutEffect(() => {
+        const w = (k: keyof typeof refs) => Math.ceil(refs[k].current?.getBoundingClientRect().width ?? 0);
+        const next = { start: w('start'), today: w('today'), date: w('date') };
+        setAxis(cur => (cur.start === next.start && cur.today === next.today && cur.date === next.date ? cur : next));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [width, rem, chart, deadline, today, t]);
 
-    const { points, span, ahead } = chart;
-    // A gutter on the left for the axis's two numbers, room above and below
-    // so the line at 0 or at the top is not cut.
-    const height = Math.round(6 * rem);
+    const { points, ahead } = chart;
     const first = points[0];
     const last = points[points.length - 1];
     const end = points.length - 1;
-    // Wide enough for the total's digits ("20,000"), at least 2.75rem.
-    const gutter = Math.round(Math.max(2.75, 0.6 * num(total).length + 0.5) * rem);
-    const pad = Math.round(0.5 * rem);
-    const left = gutter + pad;
-    const right = Math.max(left + 1, width - pad);
-    const top = pad;
-    const bottom = height - pad;
-    const xOf = (day: number) => left + (day / span) * (right - left);
+    // The strip's own scale, on a box as wide as the strip's, so every day
+    // sits under its place on the strip: the start under the strip's left
+    // end, today under its dot, the date under its flag.
+    const scale = stripScale(facts, width, rem);
+    const offset = daysFrom(first.day, today);
+    const xOf = (i: number) => scale.x(offset + i);
+    const left = scale.x(facts.startDay);
+    // The grid runs as far as the strip's track: to the box's right edge.
+    const right = Math.max(left + 1, width);
+    // The whole course's number sits over the top line, inside the chart,
+    // so no gutter pushes the chart off the strip's scale.
+    const height = Math.round(6.5 * rem);
+    const top = Math.round(1.25 * rem);
+    const bottom = height - Math.round(0.5 * rem);
     const yOf = (v: number) => bottom - (Math.min(v, total) / total) * (bottom - top);
 
     const line = width === 0 ? '' : points
@@ -59,7 +76,7 @@ export default function PaceHistory({ chart, unit, total, today, deadline }: {
     const nearest = (clientX: number) => {
         const rect = box.current?.getBoundingClientRect();
         if (!rect) return null;
-        const day = Math.round(((clientX - rect.left - left) / Math.max(1, right - left)) * span);
+        const day = Math.round(scale.dayAt(clientX - rect.left) - offset);
         // Only the days so far have a count: past today the pointer rests on today.
         return Math.min(end, Math.max(0, day));
     };
@@ -109,10 +126,18 @@ export default function PaceHistory({ chart, unit, total, today, deadline }: {
         t("Arrow keys step through the days."),
     ].filter(Boolean).join(' ');
 
-    // The x-axis: the start at the left, the date at the right, Today under
-    // its day when it is clear of both.
+    // The x-axis, as on the strip: the start at its left end, Today centred
+    // under its day, the date centred under the flag (kept inside the box).
+    // Today and the start give way to the date when they would touch it.
     const todayX = xOf(end);
-    const showToday = todayX - left > 4 * rem && right - todayX > 5 * rem;
+    const dateX = scale.x(facts.dateDay);
+    const gap = Math.round(0.5 * rem);
+    const measured = axis.date > 0;
+    const dateLeft = Math.min(Math.max(0, width - axis.date), Math.max(0, dateX - axis.date / 2));
+    const startRight = left + axis.start;
+    const showStart = startRight + gap <= dateLeft;
+    const todayLeft = todayX - axis.today / 2;
+    const showToday = todayLeft >= (showStart ? startRight : left) + gap && todayLeft + axis.today + gap <= dateLeft;
 
     return (
         <figure className="m-0 mt-3">
@@ -163,9 +188,12 @@ export default function PaceHistory({ chart, unit, total, today, deadline }: {
                             <line key={v} x1={left} x2={right} y1={yOf(v)} y2={yOf(v)}
                                 className="stroke-slate-200 dark:stroke-slate-700" strokeWidth={1} />
                         ))}
-                        {/* Today: what is done on its left, what the pace leads to on its right. */}
-                        <line x1={todayX} x2={todayX} y1={top} y2={bottom}
-                            className="stroke-slate-200 dark:stroke-slate-700" strokeWidth={1} />
+                        {/* Today: what is done on its left, what the pace leads to
+                            on its right; and the date, under the strip's flag. */}
+                        {[todayX, dateX].map((x, i) => (
+                            <line key={i} x1={x} x2={x} y1={top} y2={bottom} data-chart={i ? 'date' : 'today'}
+                                className="stroke-slate-200 dark:stroke-slate-700" strokeWidth={1} />
+                        ))}
                         {ahead && (
                             <line x1={todayX} x2={xOf(ahead.day)} y1={yOf(last.done)} y2={yOf(ahead.value)} data-chart="ahead"
                                 className="stroke-accent-fg" strokeWidth={2} strokeDasharray="3 3" strokeLinecap="round" />
@@ -180,13 +208,13 @@ export default function PaceHistory({ chart, unit, total, today, deadline }: {
                             className="fill-accent-fg stroke-white dark:stroke-slate-800" strokeWidth={2} />
                     </svg>
                 )}
-                {[total, 0].map(v => (
-                    <span key={v} aria-hidden="true"
-                        className="absolute -translate-y-1/2 text-end text-xs tabular-nums text-slate-600 dark:text-slate-300"
-                        style={{ top: yOf(v), left: 0, width: gutter }}>
-                        {num(v)}
-                    </span>
-                ))}
+                {/* The axis top, the whole course, just over its line at the
+                    left end; the bottom line is nothing done. */}
+                <span aria-hidden="true"
+                    className="absolute -translate-y-full pb-0.5 text-xs leading-4 tabular-nums text-slate-600 dark:text-slate-300"
+                    style={{ top: yOf(total), left }}>
+                    {num(total)}
+                </span>
                 {shown && at && (
                     <div aria-hidden="true" dir="auto"
                         className={`pointer-events-none absolute z-10 w-max px-2.5 py-1.5 text-xs ${MENU_SURFACE}`}
@@ -198,9 +226,12 @@ export default function PaceHistory({ chart, unit, total, today, deadline }: {
                 )}
             </div>
             <div aria-hidden="true" dir="ltr" className="relative mt-1 h-4 text-xs leading-4 tabular-nums text-slate-600 dark:text-slate-300">
-                <span className="absolute" style={{ left: left - pad }}>{shortDay(first.day, today)}</span>
-                {showToday && <span className="absolute -translate-x-1/2" style={{ left: todayX }}>{t("Today")}</span>}
-                <span className="absolute font-medium text-slate-800 dark:text-slate-100" style={{ right: 0 }}>{shortDay(deadline, today)}</span>
+                <span ref={refs.start} className="absolute whitespace-nowrap"
+                    style={{ left, visibility: measured && showStart ? undefined : 'hidden' }}>{shortDay(first.day, today)}</span>
+                <span ref={refs.today} className="absolute whitespace-nowrap"
+                    style={{ left: todayLeft, visibility: measured && showToday ? undefined : 'hidden' }}>{t("Today")}</span>
+                <span ref={refs.date} className="absolute whitespace-nowrap font-medium text-slate-800 dark:text-slate-100"
+                    style={{ left: dateLeft, visibility: measured ? undefined : 'hidden' }}>{shortDay(deadline, today)}</span>
             </div>
         </figure>
     );

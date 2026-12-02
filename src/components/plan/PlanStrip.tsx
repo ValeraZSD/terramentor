@@ -6,7 +6,7 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { PROGRESS_FILL, PROGRESS_TRACK } from '../ui/ProgressBar';
-import { TONE_TEXT, labelsClear, paceHistory, placeLabels, stripFacts, weekLine, workLine, type StripFacts, type StripLabel, type StripLane } from './verdict';
+import { TONE_TEXT, labelsClear, paceHistory, placeLabels, stripFacts, stripScale, weekLine, workLine, type StripFacts, type StripLabel, type StripLane } from './verdict';
 import PaceHistory from './PaceHistory';
 
 /** Where each lane's labels sit, from the strip's top. */
@@ -59,13 +59,15 @@ export default function PlanStrip({ verdict, week, work, series, start, studied,
                 </p>
             )}
             {/* A chart needs two days at least: one point is not a line. Drawn
-                only from the start the strip shows: just after a save moved
-                it, the series is still the old one until the new one lands. */}
+                on the strip's own scale, so only when the strip begins at the
+                series' first day: a start in the past (a strip that begins
+                today has no past to draw), and not just after a save moved
+                it, while the series is still the old one. */}
             {/* Not while it is too early to judge: the chart's dashed line is the
                 pace the verdict judges by, and there is none yet. */}
             {facts && history && work && verdict.deadline && verdict.band !== 'learning' && history.points.length > 1
-                && (!start || series?.from === start) && (
-                <PaceHistory chart={history} unit={verdict.unit === 'cards' ? 'cards' : 'topics'} total={work.total} today={today} deadline={verdict.deadline} />
+                && facts.startLabel !== null && series?.from === start && (
+                <PaceHistory chart={history} facts={facts} unit={verdict.unit === 'cards' ? 'cards' : 'topics'} total={work.total} today={today} deadline={verdict.deadline} />
             )}
         </div>
     );
@@ -101,10 +103,9 @@ function Strip({ facts, band }: { facts: StripFacts; band: PaceVerdict['band'] }
 
     // One scale for every mark: days from the start (or today) to a little
     // past the strip's end, so the gaps between them are the real gaps in time.
-    const pad = Math.round(0.5 * rem);
+    // The chart under the strip draws on the same scale.
     const from = facts.startDay;
-    const span = (facts.endDay - from) * 1.06;
-    const xOf = (day: number) => pad + (Math.max(0, day - from) / span) * Math.max(0, width - 2 * pad);
+    const xOf = stripScale(facts, width, rem).x;
     const range = facts.range;
     const started = facts.startLabel !== null;
     const done = facts.doneDay;

@@ -1000,8 +1000,26 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
         isDeepStrictEqual(ph({ from: ago(4), to: TODAY, base: 2, days: [] }, { done: 2, total: 7 }, ahead(60), 1)?.points?.map(p => p.done), [2, 2, 2, 2, 2]),
         show(ph({ from: ago(4), to: TODAY, base: 2, days: [] }, { done: 2, total: 7 }, ahead(60), 1)));
 
+    // The chart draws on the strip's own scale, so a day sits at one pixel in
+    // both. A start 100 days back, a strip to day 300: 400 days, times 1.06 for
+    // the room past the end, over 1000 px less a 8 px inset each side (rem 16).
+    const sc = typeof panel.stripScale === 'function' ? panel.stripScale({ startDay: -100, endDay: 300 }, 1000, 16) : undefined;
+    const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-6;
+    check('the strip\'s scale: the start at the 8 px inset, today 100/424 of the 984 px on, day 300 at 400/424',
+        near(sc?.x(-100), 8) && near(sc?.x(0), 8 + (100 / 424) * 984) && near(sc?.x(300), 8 + (400 / 424) * 984),
+        show(sc && [sc.x(-100), sc.x(0), sc.x(300)]));
+    check('…and reads a position back as its day', near(sc?.dayAt(8 + (100 / 424) * 984), 0) && near(sc?.dayAt(8), -100), show(sc && [sc.dayAt(8 + (100 / 424) * 984), sc.dayAt(8)]));
+    // Both components take their positions from it: no second scale, and no
+    // gutter in the chart that would shift its days off the strip's.
+    const plain = f => readFileSync(join(root, f), 'utf8').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
+    const chartSrc = plain('src/components/plan/PaceHistory.tsx');
+    const stripSrc = plain('src/components/plan/PlanStrip.tsx');
+    check('…the strip and the chart both place days with stripScale, and neither keeps a scale of its own',
+        /stripScale\(/.test(chartSrc) && /stripScale\(/.test(stripSrc) && !/\* 1\.06/.test(chartSrc + stripSrc) && !/gutter/.test(chartSrc),
+        show({ chart: /stripScale\(/.test(chartSrc), strip: /stripScale\(/.test(stripSrc) }));
+
     // The line under the strip that says what the fill is.
-    const wl = (v, work, studiedText) => (typeof panel.workLine === 'function' ? panel.workLine(v, work, studiedText, t, num) : undefined);
+    const wl =(v, work, studiedText) => (typeof panel.workLine === 'function' ? panel.workLine(v, work, studiedText, t, num) : undefined);
     check('a deck: "Cards met: 116 of 1501 · Time studied: 6 h 20 min"',
         wl({ ...histV, unit: 'cards' }, { done: 116, total: 1501 }, '6 h 20 min') === 'Cards met: 116 of 1501 · Time studied: 6 h 20 min', show(wl({ ...histV, unit: 'cards' }, { done: 116, total: 1501 }, '6 h 20 min')));
     check('a course: "Topics done: 8 of 20", with no time when none was studied',

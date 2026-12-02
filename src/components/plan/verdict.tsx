@@ -254,6 +254,27 @@ export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string
     return { dateDay, range, place, endDay, rangeLabel, sentence: oneStop(sentence), startDay, startLabel, doneDay, startAhead };
 }
 
+/**
+ * The strip's day scale, which the chart under it draws on too, so a day sits
+ * at the same pixel in both: `x` takes days from today to a position in a box
+ * `width` wide (the start at the left inset, a little room past the strip's
+ * end), `dayAt` reads a position back as days from today.
+ */
+export function stripScale(facts: Pick<StripFacts, 'startDay' | 'endDay'>, width: number, rem: number) {
+    const pad = Math.round(0.5 * rem);
+    const from = facts.startDay;
+    const span = (facts.endDay - from) * 1.06;
+    const inner = Math.max(0, width - 2 * pad);
+    return {
+        pad,
+        x: (day: number) => pad + (Math.max(0, day - from) / span) * inner,
+        dayAt: (x: number) => from + ((x - pad) / Math.max(1, inner)) * span,
+    };
+}
+
+/** Days from `today` to `day` (both YYYY-MM-DD), negative for a day past. */
+export const daysFrom = (day: string, today: string) => dayNum(day) - dayNum(today);
+
 /** One day of the chart under the strip: the work done by its end. */
 export interface HistoryPoint { day: string; done: number }
 
