@@ -628,7 +628,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                             spellCheck={false}
                             className="w-full px-4 py-3 text-center text-lg border border-slate-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent/60"
                         />
-                        {!feedback && unreached && <UncheckedNote why={unreached} className="mt-3 justify-center" />}
+                        {!feedback && unreached && <UncheckedNote why={unreached} brief={down} className="mt-3 justify-center" />}
                         {!feedback && (
                             <div className="mt-3 flex justify-center">
                                 <Button variant="primary" onClick={gradeType} disabled={!typed.trim()} busy={checking}>

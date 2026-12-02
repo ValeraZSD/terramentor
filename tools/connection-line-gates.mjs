@@ -186,7 +186,7 @@ function mount(el) {
 // a sentence that says the answer could not be checked for want of the
 // computer.
 const RED_VERDICT = /Not quite|Not marked/;
-const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked/i;
+const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked|not checked yet/i;
 const LINE = /can'?t reach .*computer/i;
 
 // The answer from the report that started this: right, in other words than
@@ -617,6 +617,10 @@ console.log('--- the drill ---');
     check('...it says it was not checked, and keeps the answer', UNCHECKED.test(text) && d.host.querySelector('input')?.value === 'it moves away', text.slice(0, 200));
     check('...and offers to try again', buttons(d.host, 'Try again').length === 1,
         [...d.host.querySelectorAll('button')].map(b => b.textContent.trim()).join(' | '));
+    // The drill's sheet carries the connection line itself: the note under
+    // the answer says what became of it, not the line's words again.
+    const note = d.host.querySelector('[data-unchecked-note]')?.textContent ?? '';
+    check('...without repeating the line the sheet shows', /not checked yet/i.test(note) && !/reach/i.test(note), note);
     d.done();
 }
 {

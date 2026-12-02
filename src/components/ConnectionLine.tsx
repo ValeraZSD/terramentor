@@ -58,9 +58,13 @@ export type Unchecked = 'down' | 'lost' | 'slow' | 'unsaved';
  * the others can be tried again at once. `many`: a whole set of answers waits
  * behind one button.
  */
-export function UncheckedNote({ why, many = false, className = '' }: { why: Unchecked; many?: boolean; className?: string }) {
+export function UncheckedNote({ why, many = false, brief = false, className = '' }: { why: Unchecked; many?: boolean; brief?: boolean; className?: string }) {
     const { t } = useTranslation();
-    const text = why === 'down'
+    // `brief`: the connection line stands right above (a sheet that carries
+    // its own), so the note says only what became of the answer.
+    const text = brief && why !== 'slow' && !many
+        ? t("Not checked yet.")
+        : why === 'down'
         ? t("Answers can't be checked while your computer can't be reached.")
         : why === 'unsaved'
             ? t("Couldn't reach your computer, so your answers weren't saved.")
