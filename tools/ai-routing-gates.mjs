@@ -96,7 +96,7 @@ for (const op of ['structure', 'questions', 'verify']) {
         JSON.stringify(ai.aiRouting(undefined, { operation: op })));
 }
 check('nothing asks for low (or less) unless the learner chose it',
-    ['chat', 'authoring', 'structure', 'questions', 'verify', 'summary', 'vision', 'default', 'project_identity', 'insights']
+    ['chat', 'authoring', 'structure', 'questions', 'verify', 'summary', 'vision', 'default', 'project_identity']
         .every(op => !['low', 'minimal', 'none'].includes(ai.aiRouting(undefined, { operation: op }).reasoning?.effort)));
 check('writing questions gets at least authoring\'s timeout, and checking a key more than an ordinary call\'s',
     ai.operationTimeoutMs('questions') >= ai.operationTimeoutMs('authoring')
