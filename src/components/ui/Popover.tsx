@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useEffect } from 'react';
-import type { ReactNode, RefObject, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, SyntheticEvent } from 'react';
+import type { ReactNode, RefObject, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { usePortalAccent } from '../../hooks/usePortalAccent';
@@ -560,3 +560,123 @@ export const MENU_PANEL = `p-1 ${MENU_SURFACE}`;
  *  open underneath, out of reach. Only the desktop quit screen sits higher,
  *  as the last thing the page shows. */
 export const FLOAT_LAYER = 'z-[110]';
+
+/**
+ * A surface that floats from a piece of SELECTED TEXT rather than a button
+ * (Explain on a lesson's selection). With a pointer it sits under the
+ * selection's last line, placed by `placePopover` inside `popoverBounds()` and
+ * following the page's scroll, the visual viewport and its own growth (an
+ * answer that typesets late). Under a finger it is a bar along the bottom of
+ * the screen instead: the phone draws its own Copy / Look Up menu at the
+ * selection, a page cannot add a button to that menu, and anything placed
+ * there would sit under it. Focus, keys and closing stay with the caller: the
+ * offer must not take focus from the selection it was made for.
+ */
+export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, label, role, className, onPointerDown, onMouseDown, children }: {
+    open: boolean;
+    /** The selection it floats from, cloned when it was made. */
+    rangeRef: RefObject<Range | null>;
+    surfaceRef: RefObject<HTMLDivElement | null>;
+    touch: boolean;
+    /** The menu surface's border; off for a lone control carrying its own edge and shadow. */
+    framed: boolean;
+    label: string;
+    role: 'toolbar' | 'dialog';
+    /** Width and the like. */
+    className?: string;
+    onPointerDown?: (e: ReactPointerEvent) => void;
+    onMouseDown?: (e: ReactMouseEvent) => void;
+    children: ReactNode;
+}) {
+    const [place, setPlace] = useState<{ left: number; top: number; maxHeight?: number; away: boolean } | null>(null);
+    const { anchor: accentAnchor, accent } = usePortalAccent(open);
+    const measure = useCallback(() => {
+        const box = surfaceRef.current, range = rangeRef.current;
+        if (touch || !box || !range) return;
+        const rects = range.getClientRects();
+        const r = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
+        const bounds = popoverBounds();
+        // The full height, not the capped one: a cap measured as the size
+        // would never let the panel grow back.
+        const p = placePopover(
+            { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+            { width: box.offsetWidth, height: box.scrollHeight },
+            bounds,
+            { gap: 8, rtl: isRtl(box) },
+        );
+        // Scrolled out of sight, the selection takes its offer with it rather
+        // than leaving it pinned to the screen's edge over other text.
+        const away = r.bottom < bounds.top || r.top > bounds.bottom;
+        setPlace(was => (was && was.left === p.left && was.top === p.top && was.maxHeight === p.maxHeight && was.away === away
+            ? was : { left: p.left, top: p.top, maxHeight: p.maxHeight, away }));
+    }, [rangeRef, surfaceRef, touch]);
+    // Under a finger: how far the soft keyboard covers the bottom of the
+    // layout viewport (where the layout does not shrink for it), so the bar
+    // and its card field sit above the keyboard, not behind it. Under 80 px it
+    // is a browser toolbar sliding, not a keyboard: the bar keeps its usual
+    // place over the dock and the safe area.
+    const [lift, setLift] = useState(0);
+    useEffect(() => {
+        if (!open || !touch) return;
+        const follow = () => {
+            const vv = window.visualViewport;
+            const covered = vv ? Math.round(window.innerHeight - vv.height - vv.offsetTop) : 0;
+            setLift(covered >= 80 ? covered : 0);
+        };
+        follow();
+        const unfollow = followVisualViewport(follow);
+        return () => { unfollow(); setLift(0); };
+    }, [open, touch]);
+    // Every render: what it holds changes its size (offer, answer, card line).
+    useLayoutEffect(() => { if (open) measure(); });
+    useEffect(() => {
+        if (!open || touch) return;
+        window.addEventListener('scroll', measure, true);
+        window.addEventListener('resize', measure);
+        const unfollow = followVisualViewport(measure);
+        const grows = typeof ResizeObserver === 'undefined' || !surfaceRef.current ? null : new ResizeObserver(() => measure());
+        if (grows && surfaceRef.current) grows.observe(surfaceRef.current);
+        return () => {
+            window.removeEventListener('scroll', measure, true);
+            window.removeEventListener('resize', measure);
+            unfollow();
+            grows?.disconnect();
+        };
+    }, [open, touch, measure, surfaceRef]);
+    if (!open) return <span ref={accentAnchor} className="hidden" aria-hidden="true" />;
+    const style = touch
+        ? { ...accent, bottom: lift > 0 ? `calc(0.75rem + ${lift}px)` : 'calc(0.75rem + var(--task-dock-h, 0px) + var(--safe-bottom))' }
+        : {
+            ...accent,
+            left: place?.left ?? -9999,
+            top: place?.top ?? -9999,
+            ...(place?.maxHeight != null ? { maxHeight: place.maxHeight, overflowY: 'auto' as const } : {}),
+            ...(place?.away && role === 'toolbar' ? { visibility: 'hidden' as const } : {}),
+        };
+    return <>
+        <span ref={accentAnchor} className="hidden" aria-hidden="true" />
+        {createPortal(
+        <div
+            ref={surfaceRef}
+            role={role}
+            aria-label={label}
+            tabIndex={-1}
+            data-selection-explain=""
+            className={cx(
+                touch ? 'fixed inset-x-3 mx-auto max-w-md' : 'fixed max-w-[min(24rem,calc(100vw-1rem))]',
+                FLOAT_LAYER,
+                framed ? MENU_SURFACE : 'rounded-lg',
+                'outline-none',
+                className,
+            )}
+            style={style}
+            // Not controls: they keep the page's selection while a button
+            // here is pressed, like `KEEP_EVENTS` (the panel's role is above).
+            {...{ onPointerDown, onMouseDown }}
+        >
+            {children}
+        </div>,
+        document.body,
+        )}
+    </>;
+}
