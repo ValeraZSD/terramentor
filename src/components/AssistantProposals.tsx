@@ -835,11 +835,16 @@ function outlineSentence(t: TFunction, s: OutlineStep): string {
                 const other = s.anchor.title;
                 // Into another section beside a topic there: say which section.
                 const across = !!parent && (s.from?.id ?? null) !== (s.parent?.id ?? null);
+                // ...and which one it leaves, when it leaves one.
+                const from = s.from?.title;
                 if (s.anchor.where === 'after') {
+                    if (across && from) return t("Move “{{title}}” from “{{from}}” to “{{parent}}”, after “{{other}}”", { title, from, parent, other });
                     return across ? t("Move “{{title}}” after “{{other}}” in “{{parent}}”", { title, other, parent }) : t("Move “{{title}}” after “{{other}}”", { title, other });
                 }
+                if (across && from) return t("Move “{{title}}” from “{{from}}” to “{{parent}}”, before “{{other}}”", { title, from, parent, other });
                 return across ? t("Move “{{title}}” before “{{other}}” in “{{parent}}”", { title, other, parent }) : t("Move “{{title}}” before “{{other}}”", { title, other });
             }
+            if (parent && s.from?.title) return t("Move “{{title}}” from “{{from}}” into “{{parent}}”", { title, from: s.from.title, parent });
             return parent ? t("Move “{{title}}” into “{{parent}}”", { title, parent }) : t("Move “{{title}}” to the top level", { title });
         }
         case 'describe':
@@ -850,7 +855,7 @@ function outlineSentence(t: TFunction, s: OutlineStep): string {
                 : t("Delete “{{title}}”", { title });
         case 'skip':
             return s.asked === 'remove'
-                ? t("Skip “{{title}}” instead of deleting it: it holds your progress", { title })
+                ? t("Skip “{{title}}” instead of deleting it", { title })
                 : t("Skip “{{title}}”", { title });
     }
 }
@@ -888,13 +893,15 @@ function OutlineStepDetail({ step: s, applied }: { step: OutlineStep; applied: b
                 );
             })()}
             {s.op === 'describe' && !!s.clears && (
-                <p className={muted}>{t("The lesson parts not read yet are cleared, so the next ones follow the new description.")}</p>
+                <p className={muted}>{t("What you have read of its lesson stays; the rest is written again for the new description.")}</p>
             )}
             {s.becomesSection && <p className={muted}>{t("“{{title}}” becomes a section.", { title: s.becomesSection.title })}</p>}
             {s.op === 'remove' && <p className={muted}>{t("Nothing in it was studied yet. You can bring it back from Recently deleted in Settings.")}</p>}
             {s.op === 'skip' && (
                 <>
-                    <p className={muted}>{t("A skipped topic leaves your plan. Nothing in it is deleted.")}</p>
+                    <p className={muted}>{s.asked === 'remove'
+                        ? t("It holds your progress, so it stays in the outline, marked as skipped, and is no longer offered to study. Nothing in it is deleted.")
+                        : t("It stays in the outline, marked as skipped, and is no longer offered to study. Nothing in it is deleted.")}</p>
                     {Array.isArray(s.topics) && s.topics.length > 0 && (
                         <ul className="space-y-0.5">
                             {s.topics.map(x => {
@@ -984,7 +991,7 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
                 // The course moved since the preview was drawn: show what Apply
                 // would do now, and let the learner decide again.
                 setPlan(err.data.preview);
-                setNote(t("Nothing was changed: the course changed after the assistant wrote this. The list now shows what Apply does now; press it again to do that."));
+                setNote(t("Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again."));
             } else {
                 addToast('error', t("Could not apply the change"), e instanceof Error ? e.message : String(e));
             }
@@ -1044,7 +1051,8 @@ function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposa
             </div>
             <div className="pt-3 empty:hidden">
                 <ApplyFoot
-                    outcome={outcome ? { state: outcome.state, editId: outcome.editId, before: {}, kept: outcome.kept } : undefined}
+                    // A refused Apply after an Undo: its note says what happened, not "Undone".
+                    outcome={outcome && !(note && outcome.state === 'undone') ? { state: outcome.state, editId: outcome.editId, before: {}, kept: outcome.kept } : undefined}
                     busy={busy} inPlace={false} canApply={applied || !!current?.steps.some(s => s.ok)}
                     onApply={apply} onUndo={undo}
                     applyLabel={t("Apply")} appliedLabel={t("Applied")}

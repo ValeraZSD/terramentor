@@ -143,13 +143,14 @@ console.log('--- 1. the preview ---');
     check('the heading names the course', /Suggested changes to the outline of “Spanish for travel”/.test(text), text.slice(0, 120));
     check('a new topic says where it goes', /New topic “Paying the bill” in “Eating out”/.test(text));
     check('a refused step says why, filled in', /Not done: “Greetings” is a topic you have started/.test(text), text);
-    check('a move across sections names the section and what the topic holds', /Move “Numbers” before “Tickets” in “Getting around”/.test(text) && /Your progress in it stays: 1 cards met/.test(text), text);
+    check('a move across sections names the section it leaves, the one it joins and what the topic holds', /Move “Numbers” from “Basics” to “Getting around”, before “Tickets”/.test(text) && /Your progress in it stays: 1 cards met/.test(text), text);
     // The changed words carry a label for screen readers ("Removed: ", "Added: ").
     const read = text.replace(/(Removed|Added): /g, '');
     check('a new description shows the old and new words and the cleared lesson parts', /Left and right\./.test(read) && /Left, right and straight on\./.test(read)
-        && /Removed: right/.test(text) && /lesson parts not read yet are cleared/.test(text), text.slice(text.indexOf('Directions'), text.indexOf('Directions') + 300));
+        && /Removed: right/.test(text) && /What you have read of its lesson stays; the rest is written again/.test(text), text.slice(text.indexOf('Directions'), text.indexOf('Directions') + 300));
     check('a remove of an untouched topic is a delete you can bring back', /Delete “Colours”/.test(text) && /Recently deleted/.test(text));
     check('a remove of a studied topic is a skip, with what it holds', /Skip “Greetings” instead of deleting it/.test(text) && /Started · 2 cards met · 5 answers given/.test(text), text);
+    check('...and says where a skipped topic stays', /It holds your progress, so it stays in the outline, marked as skipped/.test(text), text);
     check('one Apply, no Undo yet', !!button(m.host, 'Apply') && !button(m.host, 'Undo'));
     m.done();
 }
@@ -159,14 +160,14 @@ console.log('--- 2. Apply ---');
     const sent = [];
     globalThis.__api = {
         previewAssistantOutline: async () => PLAN,
-        applyAssistantOutline: async (b) => { sent.push(b); return { id: 77, steps: PLAN.steps.filter(s => s.ok), created: [20, 21] }; },
+        applyAssistantOutline: async (b) => { sent.push(b); return { id: 77, steps: PLAN.steps, created: [20, 21] }; },
     };
     reloads.length = 0;
     const m = await mount('501');
     await press(m.host, 'Apply');
     check('Apply sends the preview\'s stamp and the block\'s source', sent.length === 1 && sent[0].stamp === 'stamp-1' && sent[0].source === '501:outline:0', JSON.stringify(sent));
     check('...then shows Applied with Undo, and the change as made', !!button(m.host, 'Undo') && /Applied/.test(m.host.textContent) && /Changed the outline of “Spanish for travel”/.test(m.host.textContent));
-    check('...draws only the steps that were done', !/Not done/.test(m.host.textContent), stepsShown(m.host));
+    check('...and still names the step that was not done', stepsShown(m.host) === 'section:yes add:yes add:no move:yes describe:yes remove:yes skip:yes' && /Not done: “Greetings”/.test(m.host.textContent), stepsShown(m.host));
     check('...and reloads the course lists and the open outline', reloads.includes('projects') && reloads.includes('nodes'), reloads.join(','));
     m.done();
 }
@@ -185,11 +186,33 @@ console.log('--- 3. a course that changed since the preview ---');
     };
     const m = await mount('502');
     await press(m.host, 'Apply');
-    check('nothing changed, and the card says so', /Nothing was changed: the course changed/.test(m.host.textContent) && !button(m.host, 'Undo'));
+    check('nothing changed, and the card says so', /Nothing was applied: the course changed/.test(m.host.textContent) && !button(m.host, 'Undo'));
     check('...and is redrawn from the plan the refusal carried', stepsShown(m.host) === 'section:yes add:yes skip:yes' && /Skip “Colours” instead of deleting it/.test(m.host.textContent), stepsShown(m.host));
     await press(m.host, 'Apply');
     check('the next Apply sends the new stamp', sent.join(',') === 'stamp-1,stamp-2', sent.join(','));
-    check('...and once it is applied, the note about the change is gone', !!button(m.host, 'Undo') && !/Nothing was changed/.test(m.host.textContent));
+    check('...and once it is applied, the note about the change is gone', !!button(m.host, 'Undo') && !/Nothing was applied/.test(m.host.textContent));
+    m.done();
+}
+
+console.log('--- 3b. a course that changed after an Undo ---');
+{
+    const NEW = { ...PLAN, stamp: 'stamp-4', steps: [PLAN.steps[0], PLAN.steps[1]] };
+    let applies = 0;
+    globalThis.__api = {
+        previewAssistantOutline: async () => PLAN,
+        applyAssistantOutline: async () => {
+            if (++applies === 2) { const e = new Error('changed'); e.status = 409; e.data = { preview: NEW }; throw e; }
+            return { id: 79, steps: PLAN.steps, created: [] };
+        },
+        undoAssistantEdit: async () => ({ restored: ['outline'], kept: [] }),
+    };
+    const m = await mount('503');
+    await press(m.host, 'Apply');
+    await press(m.host, 'Undo');
+    check('after an Undo the card says so', /Undone: it is back as it was/.test(m.host.textContent), m.host.textContent.slice(-200));
+    await press(m.host, 'Apply');
+    check('a refused Apply after it says what happened, and no longer "Undone"', /Nothing was applied/.test(m.host.textContent) && !/Undone: it is back as it was/.test(m.host.textContent), m.host.textContent.slice(-300));
+    check('...with Apply still there for the new list', !!button(m.host, 'Apply') && stepsShown(m.host) === 'section:yes add:yes', stepsShown(m.host));
     m.done();
 }
 
