@@ -318,15 +318,18 @@ const LEARNER_HISTORY = /\b(?:when|how long ago) did (?:you|the learner) (?:last
 // which exam are you preparing for?", "What is the aim of this course?". Only
 // forms that cite the goal or point at THIS course fire: subjects ask about the
 // goal of a balance sheet, a function or a saving plan all the time.
-// "Your goal of saving 5,000" and "this course of antibiotics" are subjects,
-// hence the `of` look-aheads.
+// A word problem states "your goal" ("According to your goal, you want to
+// retire at 60"), and "this course" can be a course of antibiotics, a course
+// marker or a golf course, so "your" alone is never enough and "this course"
+// counts only where the sentence ends with it.
+const COURSE_END = String.raw`(?:course|curriculum|study plan)(?=\s*(?:[?.,;:!)]|$))`;
 const LEARNER_GOAL = new RegExp([
     // the goal cited as the source of truth
-    String.raw`\b(?:according to|based on|as (?:stated|described|given|set) in|per) (?:your|the learner'?s|the course'?s|this course'?s|the course) (?:(?:study|learning|stated|own) )?(?:goal|aim|description)s?\b(?!\s+of\b)`,
+    String.raw`\b(?:according to|based on|as (?:stated|described|given|set) in|per) (?:the learner'?s|your (?:stated|study|learning|course)|the course'?s?|this course'?s) (?:goal|aim|objective)s?\b(?!\s+of\b)`,
     // the goal of THIS course
-    String.raw`\b(?:goal|aim|purpose|objective)s? (?:of|for) this (?:course|curriculum|study plan)\b(?!\s+of\b)`,
+    String.raw`\b(?:goal|aim|purpose|objective)s? (?:of|for) this ${COURSE_END}`,
     String.raw`\bthis (?:course|curriculum)'?s (?:goal|aim|purpose|objective)s?\b`,
-    String.raw`\b(?:your|the learner'?s) (?:own )?(?:goal|aim)s? (?:for|in|with) this (?:course|curriculum)\b(?!\s+of\b)`,
+    String.raw`\b(?:your|the learner'?s) (?:own )?(?:goal|aim)s? (?:for|in|with) this ${COURSE_END}`,
 ].join('|'), 'i');
 
 // …and the standing phrases themselves as options: two of them means the

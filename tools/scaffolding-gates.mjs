@@ -226,19 +226,39 @@ check('…and a single option that happens to read "skipped"',
 console.log('\n--- questions about the learner\'s own goal for the course ---');
 
 check('the goal cited as the source of truth',
-    fires(q('According to your goal, which exam are you preparing for?',
+    fires(q('According to your stated goal, which exam are you preparing for?',
         ['The spring astronomy exam', 'A driving test', 'A piano grade', 'None']), waves));
 
-check('…the course description cited the same way',
-    fires(q('True or False: per the course description, the learner is weakest on locking times.'), waves));
+check('…the course goal cited the same way',
+    fires(q('True or False: per the course goal, the learner is weakest on locking times.'), waves));
 
 check('the aim of this course',
     fires(q('What is the main aim of this course?',
         ['Pass the resit', 'Learn to drive', 'Read for pleasure', 'Nothing']), waves));
 
 check('…and the learner\'s goal for this course',
-    fires(q('Which chapters does your goal for this course name?',
+    fires(q('Which chapters are named in your goal for this course?',
         ['Calculus applications', 'Optics', 'Waves', 'Nuclear physics']), waves));
+
+check('a retirement word problem that states "your goal"',
+    !fires(q('According to your goal, you want to retire at 60 with 1,000,000. Which monthly saving rate is needed?',
+        ['About 1,100', 'About 300', 'About 5,000', 'About 50']), pmFloat));
+
+check('…and a running plan',
+    !fires(q('Your goal is to run 10 km in 50 minutes. According to your goal, what pace per km is required?',
+        ['5:00', '4:00', '6:00', '5:30']), waves));
+
+check('…and the purpose of this course marker',
+    !fires(q('What is the purpose of this course marker on the nautical chart?',
+        ['It shows the planned heading', 'It marks a wreck', 'It gives the depth', 'It marks a buoy']), waves));
+
+check('…and the goal of this curriculum framework',
+    !fires(q("What is the goal of this curriculum framework in Bloom's taxonomy?",
+        ['To order thinking skills', 'To grade students', 'To set timetables', 'To pick textbooks']), waves));
+
+check('…and a vignette with a course description',
+    !fires(q('Based on the course description above, which pattern does the booking API use?',
+        ['REST', 'SOAP', 'GraphQL', 'RPC']), linuxFs));
 
 check('the goal of a balance sheet is the subject',
     !fires(q('What is the main goal of a balance sheet?',

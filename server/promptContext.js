@@ -47,7 +47,10 @@ const GOAL_FENCE = 'course_goal';
 function goalPiece(project) {
     const raw = String(project?.description ?? '').trim();
     if (!raw || raw.toLowerCase() === String(project?.name ?? '').trim().toLowerCase()) return piece('goal', '');
-    const text = raw.replace(new RegExp(`</?\\s*${GOAL_FENCE}\\s*>`, 'gi'), '');
+    // The fence's name never appears inside it, so no tag of that name can be
+    // spelled there, nested or with attributes: stripping tags one pass at a
+    // time leaves `</course_</course_goal>goal>` a closing tag.
+    const text = raw.replace(new RegExp(GOAL_FENCE.replace('_', '[\\s_-]*'), 'gi'), 'course goal');
     const fenced = piece('goal', text.trim(), { cap: GOAL_MAX_CHARS, fence: GOAL_FENCE });
     if (!fenced.text) return fenced;
     return {
