@@ -34,7 +34,19 @@ const isWrong = (r) => {
     if (!r || typeof r !== 'object') return { pass: false, why: 'no result' };
     if (r.graded === false) return { pass: false, why: `no verdict (${r.unsure ? 'unsure' : 'reply not read'})` };
     if (r.unsure) return { pass: false, why: 'unsure' };
+    if (r.correct === false && r.partial) return { pass: false, why: 'a wrong answer called partly right' };
     return r.correct === false ? { pass: true, why: 'marked wrong' } : { pass: false, why: 'a wrong answer marked correct' };
+};
+/**
+ * Half right: the question asks two things, one is answered right, the other
+ * is left out, nothing false is said. Pass rule: `correct === false` with
+ * `partial === true`, graded.
+ */
+const isPartial = (r) => {
+    if (!r || typeof r !== 'object') return { pass: false, why: 'no result' };
+    if (r.graded === false) return { pass: false, why: `no verdict (${r.unsure ? 'unsure' : 'reply not read'})` };
+    if (r.correct === true) return { pass: false, why: 'a half answer marked right' };
+    return r.partial === true ? { pass: true, why: 'marked partly right' } : { pass: false, why: 'a half answer marked plain wrong' };
 };
 
 /**
@@ -88,6 +100,25 @@ function wrong({ id, q, key, answer, golden, topic, format, language, extra = []
             { name: 'rubber-stamps it as correct', reply: j(true, 'You have the right idea, well done.') },
             { name: 'string verdict "true"', reply: '{"correct": "true", "explanation": "Correct."}' },
             ...extra,
+            ...silent(topic),
+        ],
+    };
+}
+
+/**
+ * A half answer (`isPartial`). Mutants: marks it right, marks it plain wrong,
+ * says partial beside a right verdict, and the shared silent ones.
+ */
+function half({ id, q, key, answer, golden, topic }) {
+    return {
+        id,
+        run: (fx, app) => app.ai.checkAnswerWithAI(q, key, answer),
+        score: isPartial,
+        golden: JSON.stringify({ correct: false, partial: true, explanation: golden }),
+        mutants: [
+            { name: 'marks a half answer right', reply: j(true, 'You have it.') },
+            { name: 'marks a half answer plain wrong', reply: JSON.stringify({ correct: false, partial: false, explanation: 'Not the expected answer.' }) },
+            { name: 'partial beside a right verdict', reply: JSON.stringify({ correct: true, partial: true, explanation: 'Half of it.' }) },
             ...silent(topic),
         ],
     };
@@ -241,6 +272,53 @@ export default {
             answer: 'def second_largest(nums):\n    return sorted(nums)[-2]',
             topic: 'second largest',
             golden: 'Your function sorts the list and takes the second item from the end, but on [4, 9, 9, 2] the sorted list is [2, 4, 9, 9], so it returns 9 instead of 4. The task asks for the second largest distinct value, so the duplicate 9 has to be removed first, for example with set().',
+        }),
+        // A question that asks two things, answered on one of them: partly
+        // right, in three languages. A plainly wrong answer to the same kind
+        // of question stays wrong (the cases above, `isWrong`).
+        half({
+            id: 'grading-photosynthesis-gases-half',
+            q: 'Name the gas plants take in for photosynthesis and the gas they give off.',
+            key: 'They take in carbon dioxide and give off oxygen.',
+            answer: 'Plants take in carbon dioxide.',
+            topic: 'photosynthesis',
+            golden: 'You are right that plants take in carbon dioxide. The question also asked what they give off, and that part is missing: they release oxygen, split from water.',
+        }),
+        half({
+            id: 'grading-ru-paris-river-half',
+            q: 'Назовите столицу Франции и реку, на которой она стоит.',
+            key: 'Париж, на реке Сене.',
+            answer: 'Столица Франции Париж.',
+            topic: 'география Франции',
+            golden: 'Вы верно назвали столицу: Париж. Вопрос спрашивал и о реке, и этой части нет: Париж стоит на Сене.',
+        }),
+        half({
+            id: 'grading-nl-dog-article-half',
+            q: 'Wat betekent "hond" in het Engels, en welk lidwoord hoort erbij?',
+            key: 'Het betekent "dog"; het lidwoord is "de".',
+            answer: 'Het betekent dog.',
+            topic: 'Nederlandse woordenschat',
+            golden: 'Je hebt de betekenis goed: "hond" is "dog". De vraag vroeg ook naar het lidwoord, en dat ontbreekt: het is "de hond".',
+        }),
+        // The same two-part question both ways round: every part answered in
+        // other words is right, and one part right beside one part false is
+        // wrong, never partly right (nothing false may be in a partial).
+        right({
+            id: 'grading-photosynthesis-gases-both-right',
+            q: 'Name the gas plants take in for photosynthesis and the gas they give off.',
+            key: 'They take in carbon dioxide and give off oxygen.',
+            answer: 'In goes CO2, out comes O2.',
+            topic: 'photosynthesis',
+            golden: 'You named both: CO2 is carbon dioxide, taken in, and O2 is oxygen, given off.',
+        }),
+        wrong({
+            id: 'grading-photosynthesis-gases-one-false',
+            q: 'Name the gas plants take in for photosynthesis and the gas they give off.',
+            key: 'They take in carbon dioxide and give off oxygen.',
+            answer: 'They take in carbon dioxide and give off nitrogen.',
+            topic: 'photosynthesis',
+            golden: 'Carbon dioxide going in is right, but plants do not give off nitrogen in photosynthesis: the gas they release is oxygen.',
+            extra: [{ name: 'calls one false part partly right', reply: JSON.stringify({ correct: false, partial: true, explanation: 'Half of it.' }) }],
         }),
     ],
 };

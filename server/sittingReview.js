@@ -87,6 +87,8 @@ export function normalizeSittingReview(raw) {
             question,
             answer: text(entry.answer) ?? '',
             correct: entry.correct === true,
+            // Half right is how a wrong answer was drawn, never a score.
+            ...(entry.partial === true && entry.correct !== true ? { partial: true } : {}),
             ...(text(entry.explanation, TEXT_CAP) ? { explanation: text(entry.explanation, TEXT_CAP) } : {}),
         });
     }

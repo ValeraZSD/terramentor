@@ -4258,23 +4258,25 @@ ${fault}`,
         ? formAnswerChecker(question, correctAnswer, userAnswer, lang)
         : {
         system: `You mark a learner's answer and reply TO THEM.
-CRITICAL: Output ONLY a JSON object: {"correct": true/false/"unsure", "explanation": "..."}
+CRITICAL: Output ONLY a JSON object: {"correct": true/false/"unsure", "partial": true/false, "explanation": "..."}
 
 Marking:
 - Accept synonyms, informal phrasing and a correct answer reached another way. Mark on the concept, not the wording.
 - Ignore spelling and grammar; never mark down for them.
-- Partially correct counts as correct ONLY if every part they asserted is right and the core idea is there. If they assert something false, it is incorrect even if the rest is right.
+- true: they answered every part the question asks for, and everything they asserted is right. An answer that is right but thin (the core idea of each part is there, a detail is left implicit) is true.
+- false: they asserted something false (even if the rest is right), or no part the question asks for is answered right.
+- "partial": true ONLY together with "correct": false, and ONLY when all three hold: the question asks for more than one thing (two parts, a list, a value AND its reason); they answered at least one of those parts right; at least one of them is missing; and nothing they asserted is false. In every other case "partial" is false. Count the parts the QUESTION asks for, never the parts the expected answer happens to list.
 - "unsure" ONLY when their answer is too ambiguous or incomplete to judge either way — a bare gesture at the topic, or two readings that conflict. A clearly wrong answer is false, never "unsure"; a clearly right one is true.
 
 Writing the explanation (2-4 sentences, plain prose, no bullet points, no heading):
 1. Address the learner as "you". NEVER write "the student", "the user", "the learner", "they" or "their answer" — you are talking to the person who wrote it.
 2. Open with what YOUR READER actually did, tied to their own words: what they got right, or exactly where their reasoning went wrong. Quote or paraphrase the phrase you are judging so it is unmistakably about their answer.
-3. Then teach the rest. If their answer was right but thin, add the piece a complete answer would have — the reason behind it, the precise statement, the condition they left implicit. If it was wrong, give the correct idea and name the specific misconception that produced their version.
+3. Then teach the rest. If their answer was right but thin, add the piece a complete answer would have — the reason behind it, the precise statement, the condition they left implicit. If it was partial, open on the part they got right, then name the part the question asked for that is missing and give it. If it was wrong, give the correct idea and name the specific misconception that produced their version.
 4. Do not restate the expected answer verbatim as your whole explanation, do not praise ("great job", "well done"), do not hedge, and do not narrate your marking ("the answer demonstrates...").
 ${NOTATION_RULE}
 ${GLOSS_RULE}
 Write every sentence as if speaking to them directly.`,
-        user: `Mark this answer and write the explanation to the person who wrote it.\n\nQuestion: ${question}\nExpected answer: ${correctAnswer}\nTheir answer: ${userAnswer}\n\nOutput ONLY JSON: {"correct": true/false/"unsure", "explanation": "..."}\nIn the explanation, address them as "you" — never "the student".`
+        user: `Mark this answer and write the explanation to the person who wrote it.\n\nQuestion: ${question}\nExpected answer: ${correctAnswer}\nTheir answer: ${userAnswer}\n\nOutput ONLY JSON: {"correct": true/false/"unsure", "partial": true/false, "explanation": "..."}\nIn the explanation, address them as "you" — never "the student".`
     }),
     // Explain-it-back (server/lessonPrompts.js): the learner's own account of a
     // lesson part they just read, marked against that part's text. A verdict
@@ -5341,7 +5343,8 @@ function hintWritesKey(hint, key, answer = '') {
 
 /**
  * The grader's JSON, read strictly. `verdict` is 'correct' | 'incorrect' |
- * 'unsure'; null when the reply holds no usable verdict. Exported so the gate
+ * 'partial' | 'unsure'; 'partial' only from `"correct": false` with
+ * `"partial": true`. Null when the reply holds no usable verdict. Exported so the gate
  * suite can drive it without a model.
  */
 export function parseAnswerVerdict(text) {
@@ -5359,8 +5362,11 @@ export function parseAnswerVerdict(text) {
             : (typeof c === 'string' && /^unsure$/i.test(c.trim())) ? 'unsure'
                 : null;
     if (!verdict) return null;
+    // Half right: a refinement of a wrong verdict and of nothing else. Beside
+    // true or "unsure" it is a contradiction, and the verdict field wins.
+    const half = r.partial === true || (typeof r.partial === 'string' && /^true$/i.test(r.partial.trim()));
     return {
-        verdict,
+        verdict: verdict === 'incorrect' && half ? 'partial' : verdict,
         explanation: typeof r.explanation === 'string' ? r.explanation : '',
         // Read only for a task that tests form (formAnswerChecker); a content
         // verdict never asks for them.
@@ -5402,12 +5408,17 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     // must not be cleared by typing "the". A fragment has to be a real word —
     // four characters and not a function word — before it counts.
     const trivial = normalizedUser.length < 4 || QUICK_ACCEPT_STOPWORDS.has(normalizedUser);
+    // A key that lists things ("red, blue", "Na + Cl") is answered by all of
+    // them: one item of it is half an answer, which only the checker can call.
+    // A slash names alternatives ("gold/Au", "colour/color"), so one of them
+    // is the whole answer and the quick path may take it.
+    const listKey = /[,;&+،、，；]|\s(?:and|en|und|et|y|e|i|ve|och|oraz|и|і|й|та|و)\s|\sو\S/u.test(normalizedCorrect);
     if (
         !exact &&
         normalizedCorrect.length < 10 &&
         normalizedUser.length < 15 &&
         (wholePhrasePresent(normalizedUser, normalizedCorrect) ||
-            (!trivial && wholePhrasePresent(normalizedCorrect, normalizedUser)))
+            (!trivial && !listKey && wholePhrasePresent(normalizedCorrect, normalizedUser)))
     ) {
         return {
             correct: true,
@@ -5457,6 +5468,17 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
                 graded: false,
                 unsure: true,
                 explanation: parsed.explanation || 'Your answer could be read more than one way, so it was not marked either way — try stating it more precisely.',
+            };
+        }
+        if (parsed?.verdict === 'partial' && !exact) {
+            // Half right: a required part stated right, another missing,
+            // nothing false. Scored exactly as a wrong answer (`correct:
+            // false`, graded): only the words on screen differ. A code or
+            // form checker is never offered it, so from them it is not read.
+            return {
+                correct: false,
+                partial: true,
+                explanation: parsed.explanation || 'Part of your answer is right, and a part the question asks for is missing.',
             };
         }
         if (parsed) {
