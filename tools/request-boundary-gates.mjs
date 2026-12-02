@@ -666,6 +666,8 @@ console.log('\n--- the tree routes take only what they can store ---');
     const b = mk('B', null, 1);
     const a1 = mk('A1', a, 0), a2 = mk('A2', a, 1), a3 = mk('A3', a, 2);
     const b1 = mk('B1', b, 0);
+    // B keeps a topic when B1 moves out: a phase left with none goes with the move.
+    mk('B2', b, 1);
 
     for (const [label, body] of [
         ['no title', {}], ['a blank title', { title: '   ' }], ['a number for a title', { title: 123 }],
