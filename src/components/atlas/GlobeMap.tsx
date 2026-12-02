@@ -168,6 +168,9 @@ interface Props {
     /** False while the phone's index sheet is open: the planet is then a
      *  strip a third of the screen tall, and pinch still zooms it. */
     controls?: boolean;
+    /** Set when the map runs down to the bottom of the screen, where the task
+     *  dock floats: the player and the controls then stand above the dock. */
+    clearDock?: boolean;
     /** The switch (top-right) and the player (bottom, centred). */
     children?: ReactNode;
     player?: ReactNode;
@@ -374,7 +377,7 @@ type Hit = HeldHit<AtlasRegion, AtlasTopic>;
 
 const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     regions, selectedId, onSelect, onOpenTopic, matches, dark, themeTint, accent,
-    colorMode, hues, trace, journeyStep, fullscreen, onToggleFullscreen, controls = true, children, player,
+    colorMode, hues, trace, journeyStep, fullscreen, onToggleFullscreen, controls = true, clearDock = false, children, player,
     pace = DEFAULT_PACE, regionNames = true, capture = null, flat = false,
 }, ref) {
     const { t: tr } = useTranslation();
@@ -2598,7 +2601,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 style={{ cursor: 'grab' }}
             />
 
-            <MapOverlay top={children} player={player} onInset={onInset} controls={controls ? [
+            <MapOverlay top={children} player={player} onInset={onInset} clearDock={clearDock} controls={controls ? [
                 { icon: Plus, name: tr("Zoom in"), act: () => zoomBy(1.4) },
                 { icon: Minus, name: tr("Zoom out"), act: () => zoomBy(1 / 1.4) },
                 flat
