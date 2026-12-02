@@ -1373,7 +1373,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 });
             } else if (!aiModelChosen) {
                 items.push({ key: 'notice-ai', kind: 'notice', message: 'Choose a model in Settings → AI & Models.' });
-            } else if (firstPage) {
+            } else if (firstPage && !building) {
+                // While a course is written, Today's "Start here" card already
+                // says its first lesson is on the way; this beside it said it
+                // twice and drew "That's everything for now" under both.
                 items.push({
                     key: 'notice-ai', kind: 'notice',
                     message: "Personalized lessons are being prepared in the background — meanwhile the feed serves each topic's overview and saved questions.",

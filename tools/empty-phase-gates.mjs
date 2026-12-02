@@ -151,6 +151,25 @@ for (const [i, [label, opts, building]] of cases.entries()) {
     archive.run(c.id);
 }
 
+// A course being written with AI on and a model chosen, and nothing on Today
+// yet but notices: Today's "Start here" card says the first lesson is on its
+// way, so the feed must not say "being prepared" beside it (the client also
+// drew "That's everything for now" under the pair).
+{
+    setSetting.run('ai_enabled', 'true');
+    setSetting.run('ai_model', 'stub-model');
+    const c = course('Course W', 10, { generating: true, finished: 0 });
+    console.log('2b. being written, AI on');
+    const { items } = feed.composeFeed({ limit: 15 });
+    const onlyNotices = items.every(i => i.kind === 'notice');
+    ok('2b. no "being prepared" notice beside the Start here card',
+        !onlyNotices || !items.some(i => /being prepared/.test(i.message ?? '')),
+        JSON.stringify(items.map(i => [i.key, i.kind])));
+    archive.run(c.id);
+    setSetting.run('ai_enabled', 'false');
+    setSetting.run('ai_model', '');
+}
+
 // The finished course: its empty phase is a leaf like any other, as before.
 {
     console.log('4b. a finished course keeps its childless phase');
