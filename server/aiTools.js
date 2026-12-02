@@ -1174,6 +1174,7 @@ export async function runToolRounds({ question, tools = [], pageContext = '', hi
             let decision = '';
             try {
                 decision = await generateResponse(user, system, [], {
+                    callId: 'assistant.lookup_decision',
                     temperature: 0.1,
                     // The decision is a list, not an argument. Reasoning here
                     // buys nothing and costs the learner the seconds before

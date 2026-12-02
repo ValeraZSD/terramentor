@@ -111,7 +111,7 @@ async function checkTopicCards(title, group, { signal }) {
     let cold = null;
     try {
         const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null);
-        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check' });
+        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card' });
         const answers = parseObject(resp, 'answers')?.answers;
         if (Array.isArray(answers)) {
             cold = new Map();
@@ -147,7 +147,7 @@ async function checkTopicCards(title, group, { signal }) {
     let looks = null;
     try {
         const { system, user } = AI_PROMPTS.feed_drill_arbiter(title, set, rows);
-        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check' });
+        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' });
         const list = parseObject(resp, 'verdicts')?.verdicts;
         if (Array.isArray(list)) looks = new Map(list.map((x, k) => [Number.isInteger(x?.n) ? x.n : k + 1, String(x?.correct || '').trim().toLowerCase()]));
     } catch (err) {

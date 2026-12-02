@@ -496,7 +496,16 @@ export interface PaceData {
     learnerPace?: LearnerPace | null;
     /** This course's work closed since Monday (`since`), in the verdict's unit. */
     weekSoFar?: WeekSoFar | null;
+    /** The whole course so far in the verdict's unit (server/pace.js `workSoFar`). */
+    workSoFar?: WorkSoFar | null;
+    /** The same day by day since the start (server/pace.js `workOverTime`). */
+    workOverTime?: WorkSeries | null;
 }
+/** What is done of a course and how much there is, in the verdict's unit. */
+export interface WorkSoFar { done: number; total: number }
+/** A course's work by day since its start: `base` done before it or with no
+ *  day, then each day with work on the learner's calendar. */
+export interface WorkSeries { from: string; to: string; base: number; days: { day: string; count: number }[] }
 /** This week's work on one course, and the week's target fixed from Monday
  *  (null under one a week): server/pace.js `weekSoFar`. */
 export interface WeekSoFar { since: string; count: number; target: number | null }

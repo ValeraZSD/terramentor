@@ -189,7 +189,7 @@ export async function markExplanation(feedItemId, explanation) {
     const { system, user } = AI_PROMPTS.explain_back(row.title, meta.partTitle || '', partProse(row.content), explanation);
     // Low temperature, as every verdict call: "Check again" on the same text
     // must not flip between good and weak.
-    const reply = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1 });
+    const reply = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1, callId: 'feed.explain_back' });
     // No reason with no verdict: the screen says so in the learner's language.
     const parsed = parseExplainVerdict(reply) ?? { verdict: 'unsure', reason: '' };
     insertExplainStmt().run(row.node_id, Number.isInteger(meta.partIndex) ? meta.partIndex : 1, explanation, parsed.verdict, parsed.reason, aiProvenance({ job: 'checks' }));
