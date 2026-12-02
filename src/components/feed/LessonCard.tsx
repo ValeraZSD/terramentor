@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import ReadAloudButton from '../ui/ReadAloudButton';
 import ReadingLine from '../ui/ReadingLine';
+import SelectionExplain from './SelectionExplain';
 import { ExplainBack, PreQuestions } from './LessonPrompts';
 import { useStreamHeading } from './streamCourse';
 import { useStore } from '../../store';
@@ -122,7 +123,7 @@ function EarlierParts({ card }: { card: FeedLessonCard }) {
             {parts?.map(p => {
                 const { heading, body } = splitLessonHeading(p.markdown ?? '', p.partTitle);
                 return (
-                    <section key={p.partIndex} className="py-3 first:pt-1 border-t border-slate-200 dark:border-slate-700 first:border-t-0">
+                    <section key={p.partIndex} data-explainable="" className="py-3 first:pt-1 border-t border-slate-200 dark:border-slate-700 first:border-t-0">
                         <p className="text-2xs font-semibold text-accent-fg">
                             {t("Part {{n}} of {{total}}", { n: p.partIndex, total: p.partCount ?? card.partCount })}
                         </p>
@@ -311,7 +312,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             )}
 
             <ReadingLine>
-            <div ref={bodyRef}>
+            <div ref={bodyRef} data-explainable="">
             <Markdown
                 content={body}
                 nodeId={card.nodeId}
@@ -371,6 +372,9 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 </div>
             )}
             </>)}
+            {/* Select a piece of the text, press Explain (or, with no model,
+                make a card of a term). Nothing happens on the selection alone. */}
+            <SelectionExplain nodeId={card.nodeId} nodeTitle={card.nodeTitle} rootRef={articleRef} />
         </article>
         </ReportScope>
     );
