@@ -308,7 +308,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
     const projects = activeProjects.map(p => {
         const overdue = overdueByProject.get(p.id) || [];
         const todays = todayByProject.get(p.id) || [];
-        // Pace only exists for scheduled projects; guard like buildInsightContext.
+        // Pace only exists for scheduled projects.
         let pace = null;
         if (p.start_date && p.deadline) {
             try { pace = calculatePace(p.id); } catch { pace = null; }
@@ -360,7 +360,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
     };
 }
 
-// Caps for the AI briefing context: a 9–14B local model follows a short,
+// Caps for the cross-project snapshot: a 9–14B local model follows a short,
 // concrete brief far better than a long one, so counts stand in for lists
 // beyond the first few items.
 const BRIEFING_MAX_PROJECTS = 6;
@@ -375,8 +375,8 @@ const USER_PROFILE_MAX_CHARS = 3000; // mirrors ai.js / Settings → About You
 const DEADLINE_PRESSURE_DAYS = 14;
 
 /**
- * Condensed cross-project snapshot for the AI daily briefing and the global
- * planning chat. Reuses buildTodayData, then compresses hard: the most urgent
+ * Condensed cross-project snapshot for the assistant (and the agent API's
+ * due read). Reuses buildTodayData, then compresses hard: the most urgent
  * projects first, top-3 task titles per list, counts for everything else
  * (and, for a turn that can read one, the other active projects by name).
  *
@@ -438,8 +438,8 @@ export function buildTodayBriefingContext({ decayDays = 14, projectTool = '' } =
             decayingCount: p.counts.decaying,
         }));
 
-    // Only for a turn that can READ one of them: the daily briefing has no
-    // tools and is told never to mention a projectId.
+    // Only for a turn that can READ one of them: without the tool, a list of
+    // ids is nothing the model can act on.
     const listed = new Set(projects.map(p => p.projectId));
     const others = projectTool ? data.projects.filter(p => !listed.has(p.id)) : [];
     const cut = (s) => (s.length > BRIEFING_NAME_CHARS ? `${s.slice(0, BRIEFING_NAME_CHARS - 1)}…` : s);
