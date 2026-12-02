@@ -21,6 +21,9 @@ export interface GradedAnswer {
     explanation: string;
     /** The checker declined to judge: not marked either way (assessments read it as wrong). */
     unsure?: boolean;
+    /** Half right: a required part right, another missing, nothing false.
+     *  Only with `correct` false, and recorded exactly as a wrong answer. */
+    partial?: boolean;
     /**
      * Wrong on FORM alone, on a task that tests form (`formTested`): the
      * meaning was right. A typed gap graded on this device is all form (the
@@ -145,6 +148,7 @@ export async function gradeAnswer(
             gradedBy: res.graded === false ? 'fallback' : 'ai',
             explanation: res.explanation || question.explanation,
             ...(res.unsure ? { unsure: true } : {}),
+            ...(res.partial && !res.correct ? { partial: true } : {}),
             ...(form && res.formMiss && !res.correct ? { formMiss: true, hint: typeof res.hint === 'string' ? res.hint : '' } : {}),
         };
     } catch {

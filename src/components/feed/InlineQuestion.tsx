@@ -12,7 +12,8 @@ import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import { gradeAnswer, GradedAnswer } from '../../utils/grading';
 import { QuizQuestion } from '../../types';
-import { Check, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { verdictKind, VERDICT_LOOK } from '../answer/verdict';
 import { useTranslation } from 'react-i18next';
 import UncheckedKeyNote, { isUnchecked } from '../UncheckedKeyNote';
 import { ReportLink, ReportScope } from '../ui/ReportItem';
@@ -122,15 +123,22 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     // A second try is an arrival of its own: the open answer keeps the focus
     // it takes on mount, and the verdict on the try takes it from the gone
     // Check again button.
-    const kind = (v: GradedAnswer) => (v.correct ? 'correct' : v.unsure ? 'unsure' : 'wrong');
+    const kind = verdictKind;
     const shown = result && final && !reportedNote ? (open ? 'again' : `${kind(final)}${retry ? `-${retry}` : ''}`) : '';
     const { ref: verdictRef, arrived } = useArrivalFocus<HTMLDivElement>(shown);
     const said = final ? kind(final) : '';
     const correctLine = retry === 'tried' ? t("Right this time") : t(correctVerdict(question, final?.answer ?? ''));
+    const headline = said === 'correct' ? correctLine
+        : said === 'partial' ? t("Partly right")
+            : said === 'unsure' ? t("Not marked") : t("Not quite");
     const verdict = !arrived || !shown ? ''
+        // The second try opens only on a form miss, never on a partial
+        // answer, and its block reads "Not quite": the words match it.
         : open ? `${t("Not quite")}. ${tryHint}`
-            : said === 'correct' ? correctLine
-                : said === 'unsure' ? t("Not marked") : t("Not quite");
+            : said === 'partial' ? `${headline}. ${t("Not right yet: answer every part of the question.")}`
+                : headline;
+    const look = final ? VERDICT_LOOK[kind(final)] : null;
+    const Mark = look?.icon ?? X;
 
     return (
         // One item: the flag at the stem and the line under a wrong verdict
@@ -210,18 +218,17 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         </div>
                     </div>
                 )}
-                {final && !open && !reportedNote && (
-                    <div ref={verdictRef} tabIndex={-1} className={`mt-4 ps-3 sm:ps-4 border-s-2 outline-none ${final.correct
-                        ? 'border-emerald-500 dark:border-emerald-500'
-                        : 'border-red-400 dark:border-red-500'}`}
-                    >
-                        <p className={`flex items-center gap-1.5 text-sm font-semibold ${final.correct
-                            ? 'text-emerald-700 dark:text-emerald-300'
-                            : 'text-red-700 dark:text-red-300'}`}
-                        >
-                            {final.correct ? <Check className="w-4 h-4 shrink-0" /> : <X className="w-4 h-4 shrink-0" />}
-                            {final.correct ? correctLine : final.unsure ? t("Not marked") : t("Not quite")}
+                {final && !open && !reportedNote && look && (
+                    <div ref={verdictRef} tabIndex={-1} className={`mt-4 ps-3 sm:ps-4 border-s-2 outline-none ${look.rule}`}>
+                        <p className={`flex items-center gap-1.5 text-sm font-semibold ${look.text}`}>
+                            <Mark className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            {headline}
                         </p>
+                        {/* Half right reads as a step, not a failure, and still
+                            says plainly that it is not a right answer. */}
+                        {said === 'partial' && (
+                            <p className="text-sm text-slate-700 dark:text-slate-300 mt-1">{t("Not right yet: answer every part of the question.")}</p>
+                        )}
                         {!final.correct && (
                             <div className="mt-1.5">
                                 <AnswerKey question={question} />

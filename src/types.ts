@@ -1826,6 +1826,8 @@ export interface SittingReviewItem {
     question: QuizQuestion;
     answer: string;
     correct: boolean;
+    /** Half right; only beside `correct` false, and counted as not right. */
+    partial?: boolean;
     /** The grader's own explanation, when it gave one beyond the question's. */
     explanation?: string;
 }
