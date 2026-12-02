@@ -114,7 +114,7 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
                 ? t("{{count}} words from this lesson are now cards", { count: kept })
                 : t("{{count}} terms from this lesson are now cards", { count: kept })}
         >
-            <p className="mb-2">{t("They join your daily review. Remove any you don't want to practise.", { count: kept })}</p>
+            {kept > 0 && <p className="mb-2">{t("They join your daily review. Remove any you don't want to practise.", { count: kept })}</p>}
             <ul className="divide-y divide-slate-200 dark:divide-slate-700">
                 {cards.map(c => {
                     const gone = removed.has(c.id);
