@@ -26,7 +26,7 @@
 //      as before the reader existed: the assistant turn, course creation and
 //      the quiz stream are pinned case by case (server error frame, refused
 //      request, abort, a stream that ends early, a quiet socket); the other
-//      nine are pinned on their usual run and their error frame.
+//      eight are pinned on their usual run and their error frame.
 //
 // The stub answers an abort the way a browser's fetch does: the body stream is
 // errored with the signal's reason.
@@ -502,15 +502,7 @@ if (api) {
         ok('quiz: closed mid-run leaves no rejection unhandled', unhandled.length === 0, unhandled.map(String));
     }
 
-    // ── the other nine, on their usual run and their error frame ──
-    await pinned('insights: a whole run', (note) => api.streamGetInsights(1, (n) => note('progress', n), (n) => note('thinking', n)),
-        frames({ thinking: 3 }, { progress: 9 }, { done: true, stats: { a: 1 }, insights: ['ок'] }),
-        [['thinking', 3], ['progress', 9], ['end', { stats: { a: 1 }, insights: ['ок'] }]]);
-    await pinned('insights: an error frame', (note) => api.streamGetInsights(1),
-        frames({ error: 'No model', rawResponse: 'x' }), [['threw', { message: 'No model', rawResponse: 'x' }]]);
-    await pinned('insights: ends early', () => api.streamGetInsights(1), frames({ progress: 1 }),
-        [['threw', { message: 'Insights stream ended without a result' }]]);
-
+    // ── the other eight, on their usual run and their error frame ──
     await pinned('flashcards: a whole run', (note) => api.streamGenerateFlashcards(1, 5, (n) => note('progress', n), (n) => note('thinking', n)),
         frames({ progress: 9 }, { done: true, count: 2, ids: [4, 5] }), [['progress', 9], ['end', { count: 2, ids: [4, 5] }]]);
     await pinned('flashcards: a cancelled task', () => api.streamGenerateFlashcards(1, 5), frames({ cancelled: true }),
@@ -570,7 +562,6 @@ if (api) {
     // Every other caller that takes a signal: closed mid-run, it throws the
     // AbortError the browser gives, and leaves nothing unhandled.
     const ABORTABLE = {
-        insights: (s) => api.streamGetInsights(1, undefined, undefined, s),
         flashcards: (s) => api.streamGenerateFlashcards(1, 5, undefined, undefined, s),
         repair: (s) => api.repairVisual('mermaid', 'graph', 'bad', s),
         widget: (s) => api.compileWidget('spec', {}, undefined, s),

@@ -12,7 +12,7 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortCourseRow, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { LessonWrite, LookBackOffer, ProjectUpdate, RetentionForecast } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, LearningInsights, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary } from './types';
 
 const BASE = '/api';
 
@@ -1200,49 +1200,6 @@ export const api = {
             method: 'PUT',
             body: JSON.stringify({ teaches }),
         }),
-
-    getInsights: (projectId: number) =>
-        request<LearningInsights>('/ai/insights', {
-            method: 'POST',
-            body: JSON.stringify({ projectId })
-        }),
-
-    // Streaming variant of getInsights: reports the model's reasoning character
-    // count (`onThinking`) and running output length (`onProgress`) over SSE
-    // (mirrors streamGenerateQuiz), so the dashboard can show a live
-    // "Thinking… / Generating…" count instead of a static spinner.
-    streamGetInsights: async (
-        projectId: number,
-        onProgress?: (chars: number) => void,
-        onThinking?: (chars: number) => void,
-        signal?: AbortSignal,
-    ): Promise<LearningInsights> => {
-        const response = await apiFetch(`${SSE_BASE}/ai/insights/stream`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ projectId }),
-            signal,
-        });
-
-        const body = response.body;
-        if (!body) throw new Error('No response body');
-
-        for await (const json of readSse(body, { signal })) {
-            if (typeof json.progress === 'number') onProgress?.(json.progress);
-            if (typeof json.thinking === 'number') onThinking?.(json.thinking);
-            if (json.cancelled) {
-                throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
-            }
-            if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
-            }
-            if (json.done) return { stats: json.stats, insights: json.insights };
-        }
-        throw new Error('Insights stream ended without a result');
-    },
-
-    getCachedInsights: (projectId: number) =>
-        request<{ insights: any; generatedAt: string | null }>(`/projects/${projectId}/insights`),
 
     // AI
     // `fresh`: a person pressed a check button; otherwise the server may answer
