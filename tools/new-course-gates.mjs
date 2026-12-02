@@ -493,6 +493,12 @@ ok('a course in phases because the material was long says so; the model\'s call 
     typeof sizeSays === 'function' && /long/.test(sizeSays('phased', 'bounds')) && !/long/.test(sizeSays('phased', 'model'))
     && !/long/.test(sizeSays('phased', 'fallback')) && sizeSays('short', 'model') === 'A short course: a few topics on one level',
     typeof sizeSays === 'function' ? [sizeSays('phased', 'bounds'), sizeSays('phased', 'model')] : 'no shapeLine');
+// Short picked, material too long for one level: the run plans the smallest
+// phased size (courseSize.js sizeFromChoice('short') = 'short'), not a full one.
+ok('Short picked with long material: the line names neither a full nor a long course',
+    typeof sizeSays === 'function' && /short course/.test(sizeSays('phased', 'bounds', 'short'))
+    && !/full|long course/i.test(sizeSays('phased', 'bounds', 'short')),
+    typeof sizeSays === 'function' ? sizeSays('phased', 'bounds', 'short') : 'no shapeLine');
 useStore.setState({ projects: library, _navigate: () => { } });
 const settle = async () => { await act(async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); }); };
 const el = w.document.getElementById('root');
