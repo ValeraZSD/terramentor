@@ -127,6 +127,7 @@ export function feedCardActivity(kind: string): StudyActivity | null {
     switch (kind) {
         case 'lesson':
         case 'checkpoint':
+        case 'revisit':
             return 'reading';
         case 'question':
         case 'recall':

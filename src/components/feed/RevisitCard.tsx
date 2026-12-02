@@ -1,0 +1,58 @@
+import { Dumbbell, Loader2, PenLine } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useStore } from '../../store';
+import { Button } from '../ui/Button';
+import type { FeedRevisitCard } from '../../types';
+
+/**
+ * Under a finished or skipped topic's kept lesson: practise from the topic's
+ * own questions, or have the lesson written again.
+ *
+ * Practice draws five questions at a time from what the topic already has,
+ * never a new one. Writing is the only press here that calls a model: with
+ * parts kept it writes a new version, each part taking the old one's place
+ * once it exists; with none kept it writes the lesson the Overview above
+ * stands in for.
+ */
+export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
+    const { t } = useTranslation();
+    const practiseTopic = useStore(s => s.practiseTopic);
+    const writeTopicLesson = useStore(s => s.writeTopicLesson);
+    // The topic's questions already drawn onto the page by Practice.
+    const drawn = useStore(s => s.feedCards.filter(c => c.kind === 'question' && c.nodeId === card.nodeId && c.practice).length);
+    const morePractice = card.practice > drawn;
+    const writeLabel = card.saved > 0 ? t("Write a new version") : t("Write the lesson");
+
+    return (
+        <div className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+                {morePractice && (
+                    <Button icon={<Dumbbell className="w-4 h-4" aria-hidden="true" />} onClick={() => practiseTopic(card.nodeId)}>
+                        {drawn > 0 ? t("More practice") : t("Practise this topic")}
+                    </Button>
+                )}
+                {!card.writing && (
+                    <Button
+                        icon={<PenLine className="w-4 h-4" aria-hidden="true" />}
+                        disabled={!card.canWrite}
+                        onClick={() => void writeTopicLesson(card.nodeId)}
+                    >
+                        {writeLabel}
+                    </Button>
+                )}
+            </div>
+            {card.writing ? (
+                <p role="status" className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
+                    {card.saved > 0
+                        ? t("Writing a new version. Each part replaces the old one when it is ready.")
+                        : t("Writing the lesson")}
+                </p>
+            ) : !card.canWrite && (
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                    {t("Connect an AI model in Settings to write a lesson.")}
+                </p>
+            )}
+        </div>
+    );
+}

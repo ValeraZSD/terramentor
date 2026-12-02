@@ -10,6 +10,7 @@ import QuestionCard from './QuestionCard';
 import FlashcardFeedCard from './FlashcardFeedCard';
 import CheckpointCard from './CheckpointCard';
 import PracticeCard from './PracticeCard';
+import RevisitCard from './RevisitCard';
 import NoticeCard from './NoticeCard';
 import LookBackCard from './LookBackCard';
 import StreamRoundHeader from './StreamRoundHeader';
@@ -320,6 +321,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // The topic's first lesson, still being written or failed to be: the page
     // shows that and nothing else until it lands.
     const pending = studying && lessonPending(feedCards, lessonWrite);
+    const revisitWriting = feedCards.some(c => c.kind === 'revisit' && c.writing);
 
     // The header of a TOPIC stream, and only a topic stream.
     //
@@ -648,7 +650,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 {/* A lesson slot on the page already says what comes next:
                     no "Writing more lessons" or "That's everything" under it. */}
                 {roundAt < 0 && feedExhausted && feedCards.length > 0 && wait.slots.size === 0 && (
-                    generating ? (
+                    // A finished topic's new version is said on its own card,
+                    // where its parts land; nothing more is appended below.
+                    generating && !revisitWriting ? (
                         // Reaching the end while the generator is mid-burst is not
                         // a dead end — the next lessons are minutes away and will
                         // append themselves. Say so, rather than "come back later".
@@ -750,6 +754,8 @@ function chapterCard(card: ChapterCard, done: boolean, onDone: (key: string) => 
             return <CheckpointCard card={card} done={done} onDone={onDone} />;
         case 'practice':
             return <PracticeCard card={card} done={done} onDone={onDone} />;
+        case 'revisit':
+            return <RevisitCard card={card} />;
     }
 }
 

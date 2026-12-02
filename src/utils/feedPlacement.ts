@@ -36,7 +36,43 @@ const topicOf = (c: FeedCard): number | null =>
  *  a landed lesson goes after one of these, never after a recall card drawn
  *  on its own. */
 const chapterTopicOf = (c: FeedCard): number | null =>
-    c.kind === 'lesson' || c.kind === 'question' || c.kind === 'checkpoint' || c.kind === 'practice' ? topicOf(c) : null;
+    c.kind === 'lesson' || c.kind === 'question' || c.kind === 'checkpoint' || c.kind === 'practice' || c.kind === 'revisit'
+        ? topicOf(c) : null;
+
+/** A card a finished topic's page holds in place: a kept lesson part (or the
+ *  Overview standing in for one) or the card under them. */
+const savedSlotOf = (c: FeedCard): string | null =>
+    c.kind === 'revisit' ? `r:${c.nodeId}`
+        : c.kind === 'lesson' && c.saved ? `p:${c.nodeId}:${c.partIndex}` : null;
+
+/**
+ * A pulled page on a finished or skipped topic's page, before the rest is
+ * placed (`placeCheckpoints`). Its kept lesson and the card under it are
+ * drawn in place, never appended:
+ * - a fresh revisit card replaces the one on screen ("Writing a new
+ *   version" becomes the card with its presses again);
+ * - a fresh kept part replaces the one with the same part number, so a new
+ *   version lands where the old text was read (and part 1 of a first lesson
+ *   where the Overview stood in for it);
+ * - a kept part with nothing to replace goes just above the revisit card.
+ * Returns what is left to place. The cards it replaced are not sent as held
+ * afterwards: the revisit card goes back to its first key once the writing
+ * ends, and the server must be free to send it again.
+ */
+export function placeSaved(held: FeedCard[], fresh: FeedCard[]): { cards: FeedCard[]; rest: FeedCard[] } {
+    const out = [...held];
+    const rest: FeedCard[] = [];
+    for (const c of fresh) {
+        const slot = savedSlotOf(c);
+        if (!slot) { rest.push(c); continue; }
+        const at = out.findIndex(o => savedSlotOf(o) === slot);
+        if (at >= 0) { out[at] = c; continue; }
+        const under = c.kind === 'lesson' ? out.findIndex(o => o.kind === 'revisit' && o.nodeId === c.nodeId) : -1;
+        if (under >= 0) out.splice(under, 0, c);
+        else rest.push(c);
+    }
+    return { cards: out, rest };
+}
 
 /**
  * Merge a pulled page into the stream. Everything held keeps its order, and a

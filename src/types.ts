@@ -938,6 +938,29 @@ export interface FeedLessonCard extends FeedCardCommon {
     preQuestions?: { feedItemId: number | null; question: QuizQuestion }[];
     /** A model is set up to mark the learner's own account of this part. */
     explainBack?: boolean;
+    /** A part of a finished or skipped topic, kept to read again
+     *  (`server/savedLessons.js`): read-only, nothing to press. With
+     *  `degraded` it is the topic's Overview, when no part was kept. */
+    saved?: boolean;
+    /** When a saved part was first read; null when it never was. */
+    readAt?: string | null;
+    /** On a topic's first part: the topic before it in the course, when it
+     *  has a lesson to read again. */
+    previousTopic?: { nodeId: number; title: string };
+}
+
+/** Under a finished or skipped topic's kept lesson: practise from its
+ *  questions, or have its lesson written again. */
+export interface FeedRevisitCard extends FeedCardCommon {
+    kind: 'revisit';
+    /** How many lesson parts are kept (0: the Overview stands in). */
+    saved: number;
+    /** How many of the topic's own questions there are to practise. */
+    practice: number;
+    /** A model is set up, so a lesson can be written. */
+    canWrite: boolean;
+    /** A new version (or the first lesson) is being written now. */
+    writing: boolean;
 }
 
 /** A lesson part already read (`readLessonParts`, server/feed.js); the text
@@ -955,6 +978,8 @@ export interface FeedQuestionCard extends FeedCardCommon {
     feedItemId: number | null;
     question: QuizQuestion;
     source: 'generated' | 'saved';
+    /** Drawn by Practice on a finished or skipped topic. */
+    practice?: boolean;
 }
 
 export interface FeedFlashcardCard {
@@ -1307,6 +1332,7 @@ export type FeedCard =
     | FeedRecallCard
     | FeedCheckpointCard
     | FeedPracticeCard
+    | FeedRevisitCard
     | FeedNoticeCard
     | FeedLookBackCard;
 
@@ -1707,6 +1733,8 @@ export type FeedScope = { kind: 'project' | 'node'; id: number } | null;
 /** Scopes are compared by KEY, never by identity — a fresh object is a
  *  different object, and a slow load for an old scope must not land on a new one. */
 export const scopeKey = (s: FeedScope): string => (s ? `${s.kind}:${s.id}` : '');
+/** Practice pressed `rounds` times on a finished topic's own page. */
+export type FeedPractice = { nodeId: number; rounds: number };
 
 export interface FeedResponse {
     date: string;
