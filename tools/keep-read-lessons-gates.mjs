@@ -280,6 +280,8 @@ const upload = (path, file, fields = {}) => {
 const pid = db.prepare('SELECT id FROM projects WHERE name = ?').get(COURSE)?.id;
 const N = Object.fromEntries(Object.entries(T).map(([k, title]) => [k, db.prepare('SELECT id FROM nodes WHERE project_id = ? AND title = ?').get(pid, title)?.id]));
 const rows = (nodeId, kind) => db.prepare('SELECT * FROM feed_items WHERE node_id = ? AND kind = ? ORDER BY seq').all(nodeId, kind);
+// The one earlier version a part keeps lives in the lesson record, not the stream.
+const earlier = (nodeId, partIndex) => db.prepare('SELECT content FROM lessons WHERE node_id = ? AND part_index = ? AND superseded_at IS NOT NULL').get(nodeId, partIndex)?.content ?? null;
 const lessonTexts = (nodeId) => rows(nodeId, 'lesson').filter(r => r.status === 'consumed').map(r => r.content);
 const feedOf = async (nodeId, extra = '') => (await call('GET', `/api/feed?nodeId=${nodeId}&limit=30${extra}`)).json || {};
 const lessonCards = (feed, nodeId) => (feed.items || []).filter(c => c.kind === 'lesson' && c.nodeId === nodeId);
@@ -441,7 +443,7 @@ await until(() => rows(N.D, 'lesson').some(r => r.seq === 1 && r.content === STU
 await settle();
 const d1New = rows(N.D, 'lesson').find(r => r.seq === 1);
 ok('written: the new part takes the slot', d1New?.content === STUB_LESSON && d1New.id !== d1.id, JSON.stringify(d1New));
-ok('…keeping the old text as its previous version', json(d1New?.meta)?.previous?.content === D1, d1New?.meta);
+ok('…keeping the old text as its previous version', earlier(N.D, 1) === D1, earlier(N.D, 1));
 const dFeed2 = await feedOf(N.D);
 ok('…which is not shown', !JSON.stringify(dFeed2.items || []).includes('PART-D1'));
 
@@ -459,7 +461,7 @@ await settle();
 const aNew = rows(N.A, 'lesson');
 ok('both parts written again, in their slots', JSON.stringify(aNew.map(r => [r.seq, r.content === STUB_LESSON])) === JSON.stringify([[1, true], [3, true]]),
     JSON.stringify(aNew.map(r => [r.seq, r.content.slice(0, 12)])));
-ok('…each keeping the text the learner read as its previous version', JSON.stringify(aNew.map(r => json(r.meta)?.previous?.content)) === JSON.stringify([A1, A2]));
+ok('…each keeping the text the learner read as its previous version', JSON.stringify([earlier(N.A, 1), earlier(N.A, 2)]) === JSON.stringify([A1, A2]));
 const aCalls = calls.slice(callsBefore).filter(c => c.user.includes(T.A));
 ok('…and nothing else was written for it (no question, no exercise)', !aCalls.some(c => c.stage === 'question' || c.stage === 'practice')
     && !rows(N.A, 'question').some(r => r.status === 'ready') && rows(N.A, 'practice').length === 0,

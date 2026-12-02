@@ -13,6 +13,7 @@ import { routeTable } from './routeTable.js';
 import { apiError, errorBody, errorFields, keyed } from '../clientError.js';
 import { getAISettings } from '../ai.js';
 import { EXPLANATION_MAX, markExplanation, recordPreQuestions } from '../lessonPrompts.js';
+import { lessonSummary } from '../savedLessons.js';
 
 const app = routeTable('feed');
 
@@ -116,6 +117,20 @@ app.post('/api/feed/nodes/:id/lesson/retry', (req, res) => {
 // nothing saved the outline and the parts are written. Only the lesson: no
 // questions, no exercise. Answers `newVersion: true` while saved parts are
 // being written again, or the `lessonWrite` state the page shows.
+// A topic's saved lesson in brief, for its Details panel: `{ parts, read,
+// changed }` (server/savedLessons.js `lessonSummary`). No text: the panel
+// opens the topic to read it.
+app.get('/api/feed/nodes/:id/lesson', (req, res) => {
+    try {
+        const nodeId = parseInt(req.params.id, 10);
+        if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('id must be a positive integer'));
+        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
+        res.json(lessonSummary(nodeId));
+    } catch (err) {
+        res.status(500).json(errorBody(err));
+    }
+});
+
 app.post('/api/feed/nodes/:id/lesson/write', (req, res) => {
     try {
         const nodeId = parseInt(req.params.id, 10);

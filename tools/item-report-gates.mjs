@@ -512,7 +512,8 @@ const feedGenSrc = readFileSync(join(ROOT, 'server/feedGen.js'), 'utf8');
 ok('…nor a lesson done today in the feed\'s header, nor a part the generator builds the next one on',
     /lessonsDone[\s\S]{0,400}?NOT_REPORTED\('fi\.result'\)/.test(feedSrc)
     && /function collectPriorParts[\s\S]{0,1500}?savedLessonParts\(/.test(feedGenSrc)
-    && /export function savedLessonParts[\s\S]{0,400}?kind = 'lesson' AND \$\{NOT_REPORTED\(\)\}/.test(readFileSync(join(ROOT, 'server/savedLessons.js'), 'utf8')));
+    // The saved lesson reads the record, whose flag follows the stream row's.
+    && /export function savedLessonParts[\s\S]{0,600}?FROM lessons[\s\S]{0,300}?\breported = 0\b/.test(readFileSync(join(ROOT, 'server/savedLessons.js'), 'utf8')));
 await undo(rl2.json?.report?.id);
 ok('Undo: it is taught text again', same(taughtText(), taughtBefore), JSON.stringify(taughtText()));
 // The checklist's "Read a lesson", answered from the rows when no stamp is kept.

@@ -145,6 +145,7 @@ function seed(conn, tag) {
     one("INSERT INTO mastery_claims (node_id, source, correct, created_at) VALUES (?, 'mcp', 1, '2026-11-01T10:00:00.000Z')", n);
     one("INSERT INTO pre_questions (node_id, outcome, asked, answered, correct, items, created_at) VALUES (?, 'answered', 2, 2, 1, '[]', '2026-11-01T10:00:00.000Z')", n);
     one("INSERT INTO explain_backs (node_id, part_index, explanation, verdict, reason, created_at) VALUES (?, 1, 'mine', 'weak', 'why', '2026-11-01T10:00:00.000Z')", n);
+    one("INSERT INTO lessons (node_id, part_index, part_count, content, created_at) VALUES (?, 1, 1, 'a part', '2026-11-01T10:00:00.000Z')", n);
     one("INSERT INTO answer_attempts (surface, attempt_id, outcome, created_at) VALUES ('feed', ?, 'right', '2026-11-01 10:00:00')", `att-${tag}`);
     const ep = one("INSERT INTO exam_papers (project_id, title, minutes, created_at) VALUES (?, 'Paper', 180, '2026-11-01T10:00:00.000Z')", p);
     const part = one("INSERT INTO exam_paper_parts (paper_id, position, question, part, points, node_id) VALUES (?, 0, '1', 'a', 8, ?)", ep, n);
