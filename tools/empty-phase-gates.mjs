@@ -67,6 +67,7 @@ setSetting.run('ui_language', 'en');
 
 const { createApp } = await import(`${B}app.js`);
 const feed = await import(`${B}feed.js`);
+const { studyToday } = await import(`${B}studyDay.js`);
 
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -119,7 +120,10 @@ async function check(label, c, { building }) {
 
     const home = feed.getFocusNodes({});
     const homeServed = home.focus.map(f => titleOf.get(f.nodeId));
-    ok(`${label}: Today's topics are the course's topics`, homeServed.every(t => c.titles.includes(t)),
+    // Each case runs alone in the library, so a course with topics must put
+    // some on Today: an empty list would pass the subset check unseen.
+    ok(`${label}: Today's topics are the course's topics`,
+        homeServed.every(t => c.titles.includes(t)) && (c.titles.length === 0 || homeServed.length > 0),
         JSON.stringify(homeServed));
 
     const r = await fetch(`${base}/api/projects/${c.id}/study-dashboard`);
@@ -130,6 +134,8 @@ async function check(label, c, { building }) {
 
     const { items } = feed.composeFeed({ limit: 15 });
     const nodeCards = items.filter(i => i.nodeId != null).map(i => titleOf.get(i.nodeId));
+    // With AI off the feed draws no topic cards here (its topics are the list
+    // checked non-empty above); this guards the other card sources only.
     ok(`${label}: no card on Today is about a phase or section`, nodeCards.every(t => c.titles.includes(t)),
         JSON.stringify(nodeCards));
     if (building) {
@@ -196,7 +202,15 @@ for (const [i, [label, opts, building]] of cases.entries()) {
 // the dates, not only from the undated fallback.
 {
     console.log('5. a dated course from a run that stopped');
-    const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    // The dashboard route asks studyToday() for its day, so the fixture's dates
+    // come from the same call, moved by calendar days: a month back and one day
+    // ahead keep every assertion true across a midnight between the two reads.
+    const today = studyToday();
+    const day = (n) => {
+        const d = new Date(`${today}T00:00:00.000Z`);
+        d.setUTCDate(d.getUTCDate() + n);
+        return d.toISOString().slice(0, 10);
+    };
     const c = course('Dated', 11, { generating: false, finished: 0 });
     db.prepare('UPDATE projects SET start_date = ?, deadline = ? WHERE id = ?').run(day(-30), day(1), c.id);
     const r = await fetch(`${base}/api/projects/${c.id}/study-dashboard`);
