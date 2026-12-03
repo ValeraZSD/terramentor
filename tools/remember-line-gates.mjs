@@ -272,10 +272,20 @@ writeFileSync(keptFile, "export default { settingRefusal: (spec, key) => (key ==
 await loadExtension(keptFile);
 const keptAdd = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
 ok('Add honours an extension\'s refusal of About you', keptAdd.status === 403 && profile() === 'I study in the evenings.', `${keptAdd.status} ${JSON.stringify(keptAdd.json)}`);
-setSetting.run('user_profile', 'I study in the evenings.\nI am new to statistics');
+await loadExtension(plainFile);
+await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
+await loadExtension(keptFile);
 const keptUndo = await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
 ok('...and so does Undo', keptUndo.status === 403 && profile().endsWith('I am new to statistics'), `${keptUndo.status} ${JSON.stringify(keptUndo.json)}`);
 await loadExtension(plainFile);
+await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
+// Undo takes back only a line Add wrote: never one the learner wrote themselves.
+setSetting.run('user_profile', 'I study in the evenings.\nI am new to statistics');
+const ownUndo = await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
+ok('Undo never removes the same line the learner wrote themselves', ownUndo.json?.gone === true && profile() === 'I study in the evenings.\nI am new to statistics', `${JSON.stringify(ownUndo.json)} ${JSON.stringify(profile())}`);
+const sameAdd = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
+const sameUndo = await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
+ok('...nor one Add found already there', sameAdd.json?.existed === true && sameUndo.json?.gone === true && profile().endsWith('I am new to statistics'), `${JSON.stringify(sameAdd.json)} ${JSON.stringify(sameUndo.json)}`);
 setSetting.run('user_profile', 'I study in the evenings.');
 const proposals = read('src/components/AssistantProposals.tsx');
 ok('the card tells an Undo of a line already gone apart from a removal', /\.gone\b/.test(proposals.slice(proposals.indexOf('function RememberPreview'))));

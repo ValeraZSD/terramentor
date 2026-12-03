@@ -156,7 +156,8 @@ app.post('/api/assistant/remember/check', async (req, res) => {
     try {
         res.json(await checkRememberLine({ conversationId, sentence }));
     } catch (e) {
-        res.status(500).json(errorBody(e));
+        const status = e?.status || 500;
+        res.status(status).json(errorBody(e, status));
     }
 });
 

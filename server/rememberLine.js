@@ -284,19 +284,41 @@ export async function addRememberLine({ conversationId, sentence, signal } = {})
     const kept = now.replace(/\s+$/, '');
     const next = kept ? `${kept}\n${line}` : line;
     if (next.length > PROFILE_MAX) throw statusError(409, 'About you is full. Remove a line in Settings, Learning, then add this one.');
-    writeProfile(next);
+    // What Add wrote is a row in `assistant_edits` (kind `about_you`), so
+    // Undo takes back only a line Add appended, never the same words the
+    // learner wrote themselves. The generic edit undo reads this kind as gone.
+    db.transaction(() => {
+        writeProfile(next);
+        addedStmt ||= db.prepare("INSERT INTO assistant_edits (kind, target_id, source, before, after, applied_at) VALUES ('about_you', ?, NULL, ?, ?, ?)");
+        addedStmt.run(Number(conversationId), JSON.stringify(''), JSON.stringify(line), new Date().toISOString());
+    })();
     return { added: true, line };
 }
 
-/** Undo: the last line that is still exactly this sentence goes; anything else stays. */
+let addedStmt = null, lastAddedStmt = null, undoneStmt = null;
+
+/**
+ * Undo: only a line Add wrote and nothing has taken back yet; the last line
+ * that is still exactly this sentence goes, anything else stays.
+ */
 export function undoRememberLine({ sentence } = {}) {
     const line = rememberSentence(sentence);
-    const now = String(getSetting('user_profile', '') ?? '');
-    const lines = now.split('\n');
+    if (!line) return { gone: true };
+    lastAddedStmt ||= db.prepare("SELECT id FROM assistant_edits WHERE kind = 'about_you' AND after = ? AND undone_at IS NULL ORDER BY id DESC LIMIT 1");
+    undoneStmt ||= db.prepare('UPDATE assistant_edits SET undone_at = ? WHERE id = ?');
+    const added = lastAddedStmt.get(JSON.stringify(line));
+    if (!added) return { gone: true };
+    const lines = String(getSetting('user_profile', '') ?? '').split('\n');
     let at = -1;
-    for (let i = lines.length - 1; i >= 0; i--) if (line && lines[i].trim() === line) { at = i; break; }
-    if (at < 0) return { gone: true };
+    for (let i = lines.length - 1; i >= 0; i--) if (lines[i].trim() === line) { at = i; break; }
+    if (at < 0) {
+        undoneStmt.run(new Date().toISOString(), added.id);
+        return { gone: true };
+    }
     lines.splice(at, 1);
-    writeProfile(lines.join('\n').replace(/\s+$/, ''));
+    db.transaction(() => {
+        writeProfile(lines.join('\n').replace(/\s+$/, ''));
+        undoneStmt.run(new Date().toISOString(), added.id);
+    })();
     return { removed: true };
 }
