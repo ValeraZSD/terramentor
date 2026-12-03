@@ -69,6 +69,7 @@ const REPLIES = {
     'Veel woorden': Array.from({ length: 20 }, (_, i) => card(`woord${i + 1}`, `word ${i + 1}`)),
     'Eén woord': [card('de kat', 'the cat')],
     // Thirteen words, the first of which the check disputes.
+    'Gelijktijdig': Array.from({ length: 14 }, (_, i) => card(`gelijk${i + 1}`, `same-time word ${i + 1}`)),
     'Betwist': [card('betwist', 'disputed'), ...Array.from({ length: 12 }, (_, i) => card(`reserve${i + 1}`, `spare word ${i + 1}`))],
     // No lesson text: the outline writer's cards, every one already a card of "Op de fiets".
     'Fietsen, zonder les': [card('de fiets', 'the bicycle'), card('de bel', 'the bell')],
@@ -86,6 +87,7 @@ const BACK_OF = new Map(Object.values(REPLIES).flat().map(c => [c.front, c.back]
 BACK_OF.set('What does "betwist" mean?', 'AMBIGUOUS'); // the check disputes it
 const writerAsks = [];   // every prompt the card writer got
 const checked = [];      // every front the cold card check was asked about
+let duringCheck = null;  // runs while the cold check is out: another write landing meanwhile
 const stub = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -106,6 +108,7 @@ const stub = createServer((req, res) => {
             const prompts = (all.split('PROMPTS:\n')[1] || '').split('\n\n')[0].split('\n')
                 .map(l => l.replace(/^\d+\.\s*/, '')).filter(Boolean);
             checked.push(...prompts);
+            if (duringCheck) { const run = duringCheck; duringCheck = null; run(prompts); }
             content = JSON.stringify({ answers: prompts.map((p, i) => ({ n: i + 1, answer: BACK_OF.get(p) ?? 'AMBIGUOUS' })) });
         }
         if (content == null) {
@@ -299,6 +302,19 @@ const betwistTerms = cardsOf(betwist).map(c => c.term);
 ok('a disputed card is replaced by a spare draft, so the topic still gets its 12',
     { count: betwistTerms.length, disputedKept: betwistTerms.includes('betwist'), lastSpare: betwistTerms.includes('reserve12') },
     { count: 12, disputedKept: false, lastSpare: true });
+// Another write saves one of these words while the cold check is out: the
+// card it took is replaced by a checked spare, so the topic still gets its 12.
+const sameTime = project('Same-time writes', { learning: 'nl' });
+const gelijk = topic(sameTime, 'Gelijktijdig');
+const elsewhereNow = topic(sameTime, 'Elders');
+plan(gelijk, { parts: 1, lessons: ['Fourteen words, each glossed.'] });
+duringCheck = () => db.prepare(`INSERT INTO flashcards (node_id, front, back) VALUES (?, ?, 'x')`).run(elsewhereNow, 'What does "gelijk1" mean?');
+await ahead(gelijk).catch(e => console.log(`  (the look-ahead's write threw: ${e.message})`));
+duringCheck = null;
+const gelijkTerms = cardsOf(gelijk).map(c => c.term);
+ok('a word another write saved during the check is replaced by a checked spare',
+    { count: gelijkTerms.length, taken: gelijkTerms.includes('gelijk1'), spare: gelijkTerms.includes('gelijk13') },
+    { count: 12, taken: false, spare: true });
 // Written ahead while the lesson has no readable text (its one part reported
 // since the feed picked it): nothing is written, and the outline writer is not
 // asked for cards the lesson's cap never counted.

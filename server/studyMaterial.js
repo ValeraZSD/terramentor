@@ -15,7 +15,7 @@
 import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
 import { buildNodeContext, questionSource, AI_PROMPTS, aiProvenance, generateResponse, TAUGHT_TEXT_CHARS } from './ai.js';
-import { parseJsonWithRepair, escapeLatexBackslashes, normalizeChoice } from './agentic.js';
+import { parseJsonWithRepair, escapeLatexBackslashes } from './agentic.js';
 import { normalizeQuestionFormat } from './answerFormats.js';
 import { questionDefects, verifyQuestion, checkItemKeys } from './feedQuality.js';
 import { getGhostQuestions } from './dailyPlan.js';
@@ -529,7 +529,6 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesso
         rejected = gone.size;
         cards = usable.filter((_, i) => !gone.has(i));
     }
-    cards = cards.slice(0, max);
 
     const insertStmt = db.prepare('INSERT INTO flashcards (node_id, front, back, extra, generated_by, say, origin, term) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     const provenance = aiProvenance({ job: 'questions' });
@@ -549,15 +548,17 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesso
     // awaited a model, and another write of this course (the look-ahead, a
     // bulk run, a report's rewrite) may have saved the same word meanwhile,
     // or filled the topic's room. The transaction is synchronous, so nothing
-    // lands between this read and the inserts.
+    // lands between this read and the inserts. `max` is applied here, not
+    // before: a checked spare takes the place of a card that write took.
     const insertedIds = [];
     let crowded = 0;
     db.transaction(() => {
         const now = courseCardKeys(nodeId);
-        const room = capped ? lessonCardRoom(nodeId) : Infinity;
+        const room = Math.min(max, capped ? lessonCardRoom(nodeId) : Infinity);
         for (const card of cards) {
             const keys = [cardKey(card.front), cardKey(card.term)].filter(Boolean);
-            if (insertedIds.length >= room || keys.some(k => now.has(k))) { crowded++; continue; }
+            if (insertedIds.length >= room) { if (!insertedIds.length) crowded++; continue; }
+            if (keys.some(k => now.has(k))) { crowded++; continue; }
             keys.forEach(k => now.add(k));
             insertedIds.push(insertStmt.run(
                 nodeId, card.front, card.back, card.extra || null, provenance, marksOf(card),
