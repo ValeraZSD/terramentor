@@ -1598,15 +1598,15 @@ body > div[id^="dvisual-mermaid-"] {
    opened conversation (src/utils/foundWords.ts). The same yellow as the
    search's own snippet marks (AssistantDrawer MarkedSnippet), so the eye
    links the two; on the accent bubble of a question it reads too. In dark
-   it is solid, as a browser's find is: the snippet's dim yellow sank into
-   the found message's tint in a long answer. */
+   it is solid amber: the snippet's dim yellow sank into the found message's
+   tint in a long answer, and a bright yellow glared beside the list's marks. */
 ::highlight(found-words) {
   background-color: #fef08a; /* yellow-200 */
   color: #713f12; /* yellow-900 */
 }
 .dark ::highlight(found-words) {
-  background-color: #facc15; /* yellow-400 */
-  color: #422006; /* yellow-950 */
+  background-color: #ca8a04; /* yellow-600 */
+  color: #1c1917; /* stone-900 */
 }
 @media (forced-colors: active) {
   ::highlight(found-words) {
