@@ -1145,7 +1145,8 @@ ok('…the feed card and the lesson set it aside only when not done yet, and giv
     && /useSetAside\(ref, card\.key, holds, release\)/.test(feedCardSrc) && /setAsideHere: aside/.test(feedCardSrc) && /onReported=\{\(\) => \{ if \(!done\) setAside\(\); onDone\(card\.key\); \}\}/.test(feedCardSrc)
     && /useSetAside\(reportRef, card\.key, !!reported, release\)/.test(lessonSrc) && /onReported=\{\(\) => \{ if \(!done\) setAside\(\); onDone\(card\.key\); \}\}/.test(lessonSrc)
     && /const read = done && !aside;/.test(lessonSrc)
-    && (src('src/components/feed/FlashcardFeedCard.tsx') + lessonSrc).match(/unmarkFeedCardDone\(card\.key\)/g)?.length === 2,
+    // Each gives the mark back on release (the feed card's Undo gives it back too).
+    && [feedCardSrc, lessonSrc].every((s) => /const release = useCallback\(\(\) => unmarkFeedCardDone\(card\.key\), \[unmarkFeedCardDone, card\.key\]\);/.test(s)),
     'FlashcardFeedCard.tsx, LessonCard.tsx, store.ts');
 
 // A send whose answer was lost may still have filed the report: the dialog

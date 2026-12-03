@@ -403,7 +403,7 @@ try {
             behind.remove(); toast.remove();
         }
         const review = read('src/components/GlobalFlashcardReview.tsx');
-        const surface = /function SessionSurface[\s\S]*?\n}\n/.exec(review)?.[0] ?? '';
+        const surface = /function SessionSurface[\s\S]*?\r?\n}\r?\n/.exec(review)?.[0] ?? '';
         ok('the review session\'s surface makes the page behind it inert', /useInertPage\(true\)/.test(surface));
         ok('…before its focus contract runs, so focus goes back to a live page', surface.indexOf('useInertPage(') > -1 && surface.indexOf('useInertPage(') < surface.indexOf('useDialogFocus('));
     }

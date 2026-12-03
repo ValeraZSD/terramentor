@@ -295,9 +295,11 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             {/* Actions. Before the flip, a real button turns the card: the
                 plate above is content. */}
             {!queue.flipped && (
-                <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => queue.setFlipped(true)}>
-                    {t("Reveal answer")}
-                </Button>
+                <div>
+                    <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => queue.setFlipped(true)}>
+                        {t("Reveal answer")}
+                    </Button>
+                </div>
             )}
             {queue.flipped && (
                 <div className="space-y-3">
