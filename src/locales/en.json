@@ -3869,6 +3869,7 @@
   "The model wrote too few topics for this short course.": "The model wrote too few topics for this short course.",
   "The model's reply": "The model's reply",
   "The models could not be listed.": "The models could not be listed.",
+  "The new section above it was not made, so this is not done either.": "The new section above it was not made, so this is not done either.",
   "The newest {{shown}} of {{total}}.": "The newest {{shown}} of {{total}}.",
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "The note has been written. Quit Terramentor and start it again to reopen your library.",

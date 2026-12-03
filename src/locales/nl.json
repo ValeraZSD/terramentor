@@ -3869,6 +3869,7 @@
   "The model wrote too few topics for this short course.": "Het model schreef te weinig onderwerpen voor deze korte cursus.",
   "The model's reply": "Het antwoord van het model",
   "The models could not be listed.": "De lijst met modellen kon niet worden opgehaald.",
+  "The new section above it was not made, so this is not done either.": "De nieuwe sectie erboven is niet gemaakt, dus dit gebeurt ook niet.",
   "The newest {{shown}} of {{total}}.": "De nieuwste {{shown}} van {{total}}.",
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "Het volgende model wordt geprobeerd als het vorige bezet is (na drie pogingen), plat ligt, geen tegoed meer heeft, de sleutel weigert, dat model niet heeft of het verzoek afwijst. Nooit nadat je het stopt of nadat een deel van een antwoord is binnengekomen. Elk nieuw verzoek begint weer bij de eerste keuze.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "De notitie is geschreven. Stop Terramentor en start het opnieuw om je bibliotheek terug te openen.",

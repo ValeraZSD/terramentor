@@ -4817,6 +4817,7 @@
   "The model wrote too few topics for this short course.": "كتب النموذج مواضيع قليلة جدا لهذه الدورة القصيرة.",
   "The model's reply": "رد النموذج",
   "The models could not be listed.": "تعذر عرض قائمة النماذج.",
+  "The new section above it was not made, so this is not done either.": "لم يُنشأ القسم الجديد الذي فوقه، لذلك لا يُنفَّذ هذا أيضًا.",
   "The newest {{shown}} of {{total}}.": "أحدث {{shown}} من {{total}}.",
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "يجرب النموذج التالي عندما يكون الذي قبله مشغولا (بعد ثلاث محاولات)، أو معطلا، أو نفد رصيده، أو يرفض المفتاح، أو لا يملك ذلك النموذج، أو يرفض الطلب. ولا يحدث ذلك أبدا بعد إيقافه يدويا أو بعد وصول جزء من الإجابة. وكل طلب جديد يبدأ من الخيار الأول.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "تمت كتابة الملاحظة. يرجى إنهاء Terramentor وتشغيله مجددا لإعادة فتح مكتبتك.",

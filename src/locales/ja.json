@@ -3632,6 +3632,7 @@
   "The model wrote too few topics for this short course.": "モデルがこのショートコースに作成したトピックが少なすぎます。",
   "The model's reply": "モデルの返信",
   "The models could not be listed.": "モデルの一覧を取得できませんでした。",
+  "The new section above it was not made, so this is not done either.": "上の新しいセクションが作られなかったため、これも行われません。",
   "The newest {{shown}} of {{total}}.": "{{total}} 件中、新しい {{shown}} 件。",
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "前のモデルが混み合っている（3回試した後）、停止している、クレジットが不足している、キーを拒否する、そのモデルがない、またはリクエストを断る場合に、次のモデルを試します。ユーザーが停止した場合や、回答の一部が届いた後は試しません。新しいリクエストは毎回、最初の候補からやり直します。",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "ノートを書き込みました。Terramentor を終了して、もう一度起動するとライブラリが戻ります。",

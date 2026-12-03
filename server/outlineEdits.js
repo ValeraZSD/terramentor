@@ -173,6 +173,7 @@ function simulate(projectId, rawOps) {
     };
     for (const n of nodes.values()) n.parent = n.parent_id != null && nodes.has(n.parent_id) ? n.parent_id : null;
 
+    // The section `new` names: null before any, false when the last one was refused.
     let lastSection = null;
     let adds = 0;
     let tempId = 0;
@@ -216,8 +217,13 @@ function simulate(projectId, rawOps) {
             const title = topicTitle(op.title);
             const parent = resolveParent(op.parent);
             const base = { op: op.op, title: title ?? op.title.slice(0, 120) };
+            const noneBefore = op.parent === 'new' && lastSection == null;
+            const newRefused = op.parent === 'new' && lastSection === false;
+            // Until it is made, a `new` below it names this section, not an earlier one.
+            if (op.op === 'section') lastSection = false;
             if (!title) { refuse(base, k('A topic needs a title.')); continue; }
-            if (op.parent === 'new' && lastSection == null) { refuse(base, k('There is no new section before it to put it in.')); continue; }
+            if (noneBefore) { refuse(base, k('There is no new section before it to put it in.')); continue; }
+            if (newRefused) { refuse(base, k('The new section above it was not made, so this is not done either.')); continue; }
             const bad = parentRefusal(parent);
             if (bad) { refuse({ ...base, parent: parent != null && nodes.has(parent) ? label(parent) : null }, bad, { title: parent != null ? nodes.get(parent)?.title : '' }); continue; }
             if (op.op === 'add' && adds >= OUTLINE_MAX_ADDS) { refuse(base, k('At most {{max}} new topics at a time.'), { max: OUTLINE_MAX_ADDS }); continue; }
@@ -252,6 +258,7 @@ function simulate(projectId, rawOps) {
             if ('under' in op) {
                 key = resolveParent(op.under);
                 if (op.under === 'new' && lastSection == null) { refuse(base, k('There is no new section before it to put it in.')); continue; }
+                if (op.under === 'new' && lastSection === false) { refuse(base, k('The new section above it was not made, so this is not done either.')); continue; }
                 const bad = parentRefusal(key);
                 if (bad) { refuse(base, bad, { title: key != null ? nodes.get(key)?.title : '' }); continue; }
             } else {
@@ -288,9 +295,8 @@ function simulate(projectId, rawOps) {
             // One new description per topic and block: Undo restores the one before it.
             if (described.has(n.id)) { refuse(base, k('This change already gives it a new description.')); continue; }
             described.add(n.id);
-            if (isSection(n.id)) feedKept.add(n.id);
-            const clears = isSection(n.id) ? 0 : prep('SELECT COUNT(*) AS n FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').get(n.id).n;
-            steps.push({ op: 'describe', ok: true, node: n.id, title: n.title, parent: label(n.parent), was: n.description ?? '', description, clears, facts: factsOf(n) });
+            // `clears` is counted once the block's final shape is known (below).
+            steps.push({ op: 'describe', ok: true, node: n.id, title: n.title, parent: label(n.parent), was: n.description ?? '', description, clears: 0, facts: factsOf(n) });
             n.description = description;
             continue;
         }
@@ -343,6 +349,15 @@ function simulate(projectId, rawOps) {
             nodes.get(s.temp).removed = true;
         }
     }
+    // Whether a re-described node is a section is read from the shape Apply
+    // writes: an empty new section refused above made its topic a topic again.
+    // A topic's unread lessons were written from the old scope and go; a
+    // section's stay.
+    for (const s of steps) {
+        if (!s.ok || s.op !== 'describe') continue;
+        if (isSection(s.node)) feedKept.add(s.node);
+        else s.clears = prep('SELECT COUNT(*) AS n FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').get(s.node).n;
+    }
 
     // The course's shape as it was read: what a step touches is in the step
     // itself (its facts, its old description), so a topic studied elsewhere in
@@ -383,7 +398,8 @@ export function applyOutline({ projectId, ops, stamp, source = null }) {
     if (!doable.length) throw new EditError(400, k('Nothing here can be applied.'));
     const provenance = aiProvenance({ job: 'conversation' });
     const before = { shape: shapeOf(pid), described: {}, skipped: {}, removed: [] };
-    const after = { created: [], described: {}, skipped: [], removed: [], moved: [] };
+    const after = { created: [], described: {}, skipped: [], removed: [], deletedAt: {}, moved: [] };
+    const deletedAtOf = prep('SELECT deleted_at FROM nodes /* with deleted */ WHERE id = ?').pluck();
     let editId = null;
     db.transaction(() => {
         // New rows first, in the order written, so a section exists before its topics.
@@ -440,6 +456,8 @@ export function applyOutline({ projectId, ops, stamp, source = null }) {
             // Recently deleted, and Undo restores it from there.
             softDelete('nodes', s.node);
             after.removed.push(s.node);
+            // Which delete is this edit's: one the learner made after restoring it is theirs.
+            after.deletedAt[s.node] = deletedAtOf.get(s.node);
         }
         for (const id of after.moved) {
             const n = sim.nodes.get(id);
@@ -479,7 +497,12 @@ export function undoOutline(rec) {
         const titleOf = (id) => prep('SELECT title FROM nodes /* with deleted */ WHERE id = ?').pluck().get(id) ?? stepTitle.get(id);
         // Deleted rows first, newest first: a section deleted after a topic in
         // it comes back before the topic, which needs it live.
+        const deletedAtOf = prep('SELECT deleted_at FROM nodes /* with deleted */ WHERE id = ?').pluck();
         for (const id of [...after.removed].reverse()) {
+            // Restored and deleted again since: that delete is the learner's, and stays.
+            const at = after.deletedAt?.[id];
+            const now = deletedAtOf.get(id);
+            if (at != null && now != null && now !== at) { keep(id, titleOf(id)); continue; }
             const r = restore('nodes', id);
             if (r.restored) restored++;
             // Its section deleted since, or the row emptied from Recently
@@ -524,6 +547,7 @@ export function undoOutline(rec) {
         const moved = new Set(after.moved);
         const putBack = new Set();
         const lists = new Set();
+        let waiting = [];
         for (const [key, place] of Object.entries(after.shape)) {
             const id = Number(key);
             const was = before.shape[key];
@@ -531,15 +555,28 @@ export function undoOutline(rec) {
             const now = prep('SELECT parent_id, position, title FROM live_nodes nodes WHERE id = ?').get(id);
             if (!now) { if (moved.has(id)) keep(id, titleOf(id)); continue; }
             const stayed = (now.parent_id ?? null) === (place[0] ?? null) && now.position === place[1];
-            if (!stayed || (was[0] != null && (!isLive.get(was[0]) || above.get(was[0], id)))) {
+            if (!stayed || (was[0] != null && !isLive.get(was[0]))) {
                 if (moved.has(id)) keep(id, now.title);
                 continue;
             }
-            setPlace.run(was[0] ?? null, was[1], id);
-            putBack.add(id);
-            lists.add(was[0] ?? null);
-            if (moved.has(id)) restored++;
+            waiting.push({ id, was, title: now.title });
         }
+        // A row whose old section sits under it now goes back once that section
+        // has gone back itself (Apply moved B out of A, then A into B): passes
+        // until none moves. A loop still there after that is the learner's.
+        for (let progress = true; progress && waiting.length;) {
+            progress = false;
+            waiting = waiting.filter(({ id, was }) => {
+                if (was[0] != null && above.get(was[0], id)) return true;
+                setPlace.run(was[0] ?? null, was[1], id);
+                putBack.add(id);
+                lists.add(was[0] ?? null);
+                if (moved.has(id)) restored++;
+                progress = true;
+                return false;
+            });
+        }
+        for (const { id, title } of waiting) if (moved.has(id)) keep(id, title);
         // A list a row came back into is numbered 0…n again: a row the learner
         // placed since may hold the number one came back to. On a tie the row
         // put back goes first, so what the learner put after it stays after it.

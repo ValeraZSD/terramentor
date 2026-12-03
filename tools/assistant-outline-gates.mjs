@@ -516,6 +516,45 @@ const cousins = await reasonsOf([
     { op: 'section', parent: null, title: 'French' }, { op: 'section', parent: 'new', title: 'Practice' }, { op: 'add', parent: 'new', title: 'Dictation' },
 ]);
 ok('...under another parent too, saying so (nothing of that name is in that parent yet)', /already makes a new section called/.test(cousins[4] ?? '') && !/already there/.test(cousins[4] ?? ''), cousins.join(' / '));
+ok('a topic for a refused new section is refused with it, never put into the section made before it', /was not made/.test(cousins[5] ?? '') && /was not made/.test(twins[3] ?? ''), `${cousins.join(' / ')} || ${twins.join(' / ')}`);
+const intoRefused = await reasonsOf([
+    { op: 'section', parent: null, title: 'Made fine' }, { op: 'add', parent: 'new', title: 'Fine topic' },
+    { op: 'section', parent: null, title: '' }, { op: 'move', node: spareA, under: 'new' },
+]);
+ok('...and a move into it too', intoRefused[0] === 'ok' && /was not made/.test(intoRefused[3] ?? ''), intoRefused.join(' / '));
+
+// A topic whose only new content was an empty new section is a topic again:
+// a new scope for it clears its unread lessons, as for any topic.
+const scopeHome = node(course, null, 'Scope home', 9);
+const scopeTopic = node(course, scopeHome, 'Scope topic', 0);
+node(course, scopeHome, 'Scope sibling', 1);
+const scopeItem = feed(scopeTopic, 1, false);
+const scopeOps = [{ op: 'section', parent: scopeTopic, title: 'Nothing inside' }, { op: 'describe', node: scopeTopic, description: 'A new scope for it.' }];
+const scopeSteps = (await preview(scopeOps)).json?.steps ?? [];
+ok('a topic re-described beside a refused empty section inside it counts its unread lessons as cleared', !scopeSteps[0]?.ok && scopeSteps[1]?.ok && scopeSteps[1].clears === 1, JSON.stringify(scopeSteps));
+const aScope = await apply(scopeOps, (await preview(scopeOps)).json.stamp);
+ok('...and Apply clears them', aScope.status === 200 && !feedRows(scopeTopic).some(r => r.id === scopeItem), JSON.stringify(feedRows(scopeTopic)));
+
+// A topic the learner restored from Recently deleted and deleted again: that delete is theirs.
+const reHome = node(course, null, 'Redelete home', 10);
+const reTopic = node(course, reHome, 'Redelete topic', 0);
+node(course, reHome, 'Redelete stays', 1);
+const aRe = await apply([{ op: 'remove', node: reTopic }], (await preview([{ op: 'remove', node: reTopic }])).json.stamp);
+db.prepare("UPDATE nodes SET deleted_at = '2026-12-02T09:00:00.000Z', deleted_by = NULL WHERE id = ?").run(reTopic);
+const uRe = await undo(aRe.json.id);
+ok('Undo leaves a topic deleted again since (after a restore) deleted, and names it', !live(reTopic) && uRe.json?.kept?.includes('Redelete topic'), JSON.stringify(uRe.json));
+
+// Moves that depend on each other: B out of A, then A under B. Undo puts A
+// back first, then B under it, whichever id is lower.
+const depB = node(course, null, 'Dep B', 11);
+const depA = node(course, null, 'Dep A', 12);
+node(course, depA, 'Dep C', 0);
+db.prepare('UPDATE nodes SET parent_id = ?, position = 1 WHERE id = ?').run(depA, depB);
+const depOps = [{ op: 'move', node: depB, under: null }, { op: 'move', node: depA, under: depB }];
+const aDep = await apply(depOps, (await preview(depOps)).json.stamp);
+ok('(set-up) Apply moved B out of A and A under B', aDep.status === 200 && parentOf(depA) === depB && parentOf(depB) == null, JSON.stringify(aDep.json));
+const uDep = await undo(aDep.json.id);
+ok('Undo of moves that depend on each other puts both back', parentOf(depA) == null && parentOf(depB) === depA && !(uDep.json?.kept?.length), JSON.stringify(uDep.json));
 
 // Undo of a section's new scope leaves its lesson items alone, as Apply did.
 const travelOps = [{ op: 'describe', node: travel, description: 'Trains, buses and tickets.' }];
@@ -610,12 +649,40 @@ const longState = projectStateText(long);
 ok('in a 60-topic course, the 30th and the 60th topic carry their ids', longState.includes(`${longTopics[29]} · Long topic 30`) && longState.includes(`${longTopics[59]} · Long topic 60`)
     && !/more open topics not listed/.test(longState), longState.slice(-600));
 ok('...and a topic past the detailed rows names its section by id', longState.includes(`${longTopics[59]} · Long topic 60 (in ${longPart})`), longState.slice(-300));
+// Two sections may share a name: the detailed rows and the section list carry the parent's id too.
+const twinCourse = Number(db.prepare("INSERT INTO projects (name) VALUES ('Twin practice')").run().lastInsertRowid);
+const twinTravel = node(twinCourse, null, 'Travel', 0);
+const twinWork = node(twinCourse, null, 'Work', 1);
+const twinP1 = node(twinCourse, twinTravel, 'Practice', 0);
+const twinP2 = node(twinCourse, twinWork, 'Practice', 0);
+const twinR1 = node(twinCourse, twinP1, 'Review', 0);
+node(twinCourse, twinR1, 'Drills', 0);
+const twinR2 = node(twinCourse, twinP2, 'Review', 0);
+node(twinCourse, twinR2, 'Drills', 0);
+const twinState = projectStateText(twinCourse);
+ok('a detailed topic row names its section by id as well as title', twinState.includes(`· Drills (in Review, id ${twinR1}) ·`) && twinState.includes(`· Drills (in Review, id ${twinR2}) ·`), twinState);
+ok('...and a nested section row names the section it is in by id', twinState.includes(`- ${twinR1} · Review · in Practice, id ${twinP1}`) && twinState.includes(`- ${twinR2} · Review · in Practice, id ${twinP2}`), twinState);
+ok('the prompt shows how to add a topic at the top level', /\nadd: top \|/.test(withOutline), withOutline.slice(withOutline.indexOf('```outline'), withOutline.indexOf('```outline') + 400));
 ok('the prompt never promises that Undo restores everything', /never promise that Undo restores everything/.test(withOutline) && !/Undo puts the course back\./.test(withOutline));
 const { readFileSync } = await import('node:fs');
 const turnSrc = readFileSync(join(ROOT, 'server/chatTurn.js'), 'utf8');
 const fallback = turnSrc.slice(turnSrc.indexOf('isToolRefusalError(e) && !nativeSawOutput'), turnSrc.indexOf('A turn that streamed and then died'));
 ok('a turn whose endpoint refuses native tools gets the text lookup lines (so it can still run project_state)', /system = `\$\{system\}\$\{toolTailRule\(ragTools\)\}`/.test(fallback) && /nativeRefusedNow = true/.test(fallback), fallback.slice(0, 300));
 ok('...and a picture retry in the same turn does not try native tools again with those lines in its prompt', /if \(tryNativeTools && !nativeRefusedNow && ragTools\.length\)/.test(turnSrc));
+// Apply clears a re-described topic's unread lessons; a step still writing from
+// the old scope must not store one after it. Every feed write of a teaching
+// step checks the scope first (a model call cannot run here, so the source).
+const genSrc = readFileSync(join(ROOT, 'server/feedGen.js'), 'utf8').replace(/\r\n/g, '\n');
+const genOne = genSrc.slice(genSrc.indexOf('async function generateOne('), genSrc.indexOf('\nfunction pickTarget('));
+const feedWrites = [...genOne.matchAll(/INSERT INTO feed_items|writePlan\(/g)].map(m => m.index);
+// Guarded = the check stands between the last `await` before the write and the write.
+const unguarded = feedWrites.filter((at, i) => {
+    const gap = genOne.slice(i ? feedWrites[i - 1] : 0, at);
+    const guard = gap.lastIndexOf('if (scopeMoved()) return;');
+    return guard < 0 || /\bawait\b/.test(gap.slice(guard));
+});
+ok('every lesson, question, exercise and plan a step writes is dropped when the topic\'s scope changed meanwhile', feedWrites.length >= 4 && unguarded.length === 0 && /scopeOf\(f\.nodeId\) === scope/.test(genOne),
+    `${feedWrites.length} writes, ${unguarded.length} unguarded`);
 
 server.close(); stub.close();
 try { db.close(); } catch { /* closing */ }

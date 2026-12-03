@@ -4343,6 +4343,7 @@
   "The model wrote too few topics for this short course.": "Модель написала замало тем для цього короткого курсу.",
   "The model's reply": "Відповідь моделі",
   "The models could not be listed.": "Не вдалося отримати список моделей.",
+  "The new section above it was not made, so this is not done either.": "Новий розділ вище не створено, тому це теж не виконується.",
   "The newest {{shown}} of {{total}}.": "Останні {{shown}} з {{total}}.",
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "Наступна модель пробується, коли попередня зайнята (після трьох спроб), не працює, у неї закінчилися кошти, вона відхиляє ключ, не має потрібної моделі або відхиляє запит. Ніколи не пробується після того, як ви зупинили завдання, або коли вже надійшла частина відповіді. Кожен новий запит знову починається з першого вибору.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "Нотатку записано. Закрийте Terramentor і запустіть його знову, щоб відкрилась ваша бібліотека.",

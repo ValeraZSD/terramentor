@@ -3632,6 +3632,7 @@
   "The model wrote too few topics for this short course.": "模型为这门短课程写出的主题太少。",
   "The model's reply": "模型的回复",
   "The models could not be listed.": "无法列出模型。",
+  "The new section above it was not made, so this is not done either.": "上面的新章节没有创建，所以这一步也不执行。",
   "The newest {{shown}} of {{total}}.": "共 {{total}} 条中最新的 {{shown}} 条。",
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "前一个模型繁忙（重试三次后）、宕机、额度用完、拒绝密钥、没有该模型或拒绝请求时，会尝试下一个模型。你手动停止后，或已收到部分回答后，绝不会尝试。每个新请求都从首选重新开始。",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "已写入该文件。退出 Terramentor 并重新启动，即可重新打开你的资料库。",

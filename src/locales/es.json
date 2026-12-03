@@ -4106,6 +4106,7 @@
   "The model wrote too few topics for this short course.": "El modelo escribió muy pocos temas para este curso breve.",
   "The model's reply": "La respuesta del modelo",
   "The models could not be listed.": "No se pudo obtener la lista de modelos.",
+  "The new section above it was not made, so this is not done either.": "La sección nueva de arriba no se creó, así que esto tampoco se hace.",
   "The newest {{shown}} of {{total}}.": "Las {{shown}} más recientes de {{total}}.",
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "Se prueba el siguiente modelo cuando el anterior está ocupado (tras tres intentos), no está disponible, se quedó sin crédito, rechaza la clave, no tiene ese modelo o rechaza la solicitud. Nunca después de que lo detengas ni después de que llegue parte de una respuesta. Cada solicitud nueva vuelve a empezar por la primera opción.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "La nota se ha escrito. Cierra Terramentor y ábrelo de nuevo para recuperar tu biblioteca.",

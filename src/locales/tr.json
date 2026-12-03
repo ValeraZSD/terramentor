@@ -3869,6 +3869,7 @@
   "The model wrote too few topics for this short course.": "Model bu kısa kurs için çok az konu yazdı.",
   "The model's reply": "Modelin cevabı",
   "The models could not be listed.": "Modeller listelenemedi.",
+  "The new section above it was not made, so this is not done either.": "Üstündeki yeni bölüm oluşturulmadı, bu yüzden bu da yapılmıyor.",
   "The newest {{shown}} of {{total}}.": "{{total}} kayıttan en yeni {{shown}} tanesi.",
   "The next model is tried when the one before it is busy (after three tries), down, out of credit, refuses the key, does not have that model or turns the request away. Never after you stop it or after part of an answer arrived. Every new request starts again at the first choice.": "Önceki model meşgul olduğunda (üç denemeden sonra), çalışmadığında, kredisi bittiğinde, anahtarı reddettiğinde, o modele sahip olmadığında veya isteği geri çevirdiğinde sonraki model denenir. Siz durdurduktan veya cevabın bir kısmı geldikten sonra asla. Her yeni istek yeniden ilk tercihten başlar.",
   "The note has been written. Quit Terramentor and start it again to reopen your library.": "Not yazıldı. Kitaplığınızı yeniden açmak için Terramentor'dan çıkın ve yeniden başlatın.",
