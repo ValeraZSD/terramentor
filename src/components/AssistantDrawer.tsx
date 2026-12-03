@@ -2657,7 +2657,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                 data-link
                                 onClick={openAboutYou}
                                 aria-label={tr("Edit About you")}
-                                className={`inline-flex min-h-6 items-center rounded px-0.5 text-accent-fg hover:underline ${FOCUS_RING}`}
+                                // A 24px-tall hit area that adds no height to
+                                // the line: the composer does not move when
+                                // About you fills.
+                                className={`-my-1.5 inline-flex items-center rounded px-0.5 py-1.5 text-accent-fg hover:underline ${FOCUS_RING}`}
                             >
                                 {tr("Edit")}
                             </button>
