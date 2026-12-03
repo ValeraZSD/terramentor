@@ -55,7 +55,7 @@ import type { AtlasColorMode } from '../../types';
  * every accent that was already clear of it exactly as it was.
  */
 export function ramp(accentHex: string, dark: boolean): string[] {
-    const rgb = hexToRgb(accentHex) || [14, 116, 144];
+    const rgb = hexToRgb(accentHex) || [3, 105, 161];
     const [h, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
     const sat = Math.max(s, 0.5);
 
@@ -236,7 +236,7 @@ export const GLOBE_PALEST = { light: GLOBE_RUNGS.light[0], dark: GLOBE_RUNGS.dar
  * it, is one sea whichever mode is on. The flat map keeps `ramp`.
  */
 export function globeRamp(accentHex: string, dark: boolean): string[] {
-    const rgb = hexToRgb(accentHex) || [14, 116, 144];
+    const rgb = hexToRgb(accentHex) || [3, 105, 161];
     const [h, s] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
     const hue = { h, s: Math.max(s, 0.5) };
     return [0, 1, 2, 3, 4].map(step => courseFill(hue, step, dark, 'globe'));

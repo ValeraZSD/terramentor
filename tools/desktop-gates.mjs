@@ -1971,10 +1971,11 @@ console.log('\n--- the icon the operating system reads ---');
         /server\/iconContainers\.js/.test(readFileSync(join(repoRoot, 'tools', 'lib', 'icons.mjs'), 'utf8')));
 
     // THE ONE THING IT CANNOT REACH, said out loud where a learner reads it:
-    // the icon compiled into the running executable.
-    const panel = readFileSync(join(repoRoot, 'src', 'components', 'settings', 'AppIconPanel.tsx'), 'utf8');
-    ok('the panel still says the program file keeps its own icon',
-        /program file's own icon/.test(panel));
+    // the icon compiled into the running executable. It is the icon target's
+    // line under the Colours switch (ColourChooser), where Page and Accent have theirs.
+    const panel = readFileSync(join(repoRoot, 'src', 'components', 'settings', 'ColourFields.tsx'), 'utf8');
+    ok('the icon\'s line still says the program file keeps its own icon',
+        /program file keeps its own icon/.test(panel));
 }
 
 console.log('\n--- the window opens on a one-time page, not a proof on the command line ---');

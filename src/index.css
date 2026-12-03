@@ -200,11 +200,11 @@ html:not(.dark) body::after {
 
 :root {
   /* Theme accent (space-separated RGB triplet). Overridden per-project in the
-     workspace via an inline style; falls back here to a neutral blue-cyan.
+     workspace via an inline style; falls back here to the default, Sky (sky-700).
      --accent-rgb   = solid accent (buttons, rings, tints; pairs with white text)
      --accent-fg-rgb = accent used for TEXT (kept dark enough for white bg here) */
-  --accent-rgb: 14 116 144;
-  --accent-fg-rgb: 14 116 144;
+  --accent-rgb: 3 105 161;
+  --accent-fg-rgb: 3 105 161;
 
   /* Surface palette (see tailwind.config.js). These defaults ARE the untinted
      app, and the only copy of the ramp that lives in this file: Tailwind
@@ -259,7 +259,7 @@ html:not(.dark) body::after {
   color-scheme: dark;
   /* Brighten accent text in dark mode so links/labels clear AA on dark surfaces.
      (Solid --accent-rgb stays dark so white-on-accent buttons remain readable.) */
-  --accent-fg-rgb: 37 227 255;
+  --accent-fg-rgb: 56 189 248;
 }
 
 /* ---------------------------------------------------------------------------
