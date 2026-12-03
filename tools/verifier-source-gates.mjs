@@ -14,9 +14,10 @@
 //
 // Asserted here, with a stub model on loopback (nothing billed):
 //   1. the verify prompt carries a source when one is given, in every mode
-//      (closed, open, ordering, assembly, code), keeps the key out of it, caps
-//      it, and tells the verifier to answer a question about the text from the
-//      text; with no source the prompt is exactly what it was;
+//      (closed, open, ordering, assembly, code), keeps the key out of it, sends
+//      it whole (says "cut short" only where a piece of it was cut), and tells
+//      the verifier to answer a question about the text from the text; with no
+//      source the prompt is exactly what it was;
 //   2. each caller that gave its writer a text hands the verifier that text:
 //      the mastery check and practice quiz (vetQuiz), the placement probe,
 //      the paper exercise, and the feed (its lesson part as well, on the first
@@ -174,6 +175,28 @@ const { VERIFY_SOURCE_TOKENS = 4000 } = await import(B + 'ai.js');
 check('a long source is capped, not sent whole', !!huge && huge.user.length < VERIFY_SOURCE_TOKENS * 3 + 2000 && !huge.user.includes('TAIL-MARK'), String(huge?.user.length));
 check('...and a question the cut text does not settle is judged by the subject, not called broken for that',
     !!huge && /cut short/.test(huge.user) && /cut short[^.]*judge it by the subject/i.test(huge.system));
+check('...and the cut reads as one line', !!huge && (huge.user.match(/\[cut: \d+ of \d+ chars\]/g) || []).length === 1, String(huge?.user.match(/\[cut:[^\]]*\]/g)));
+// A source that reaches the cap on a line a piece already wrote (a piece cut,
+// or one left out for length): the cut goes before that line, never through
+// it, and what is shown, its own cut line included, stays within the cap.
+{
+    const { tokensOf } = await import(B + 'ollamaContext.js');
+    const shown = (p) => (p?.user.match(/<source_text>\n([\s\S]*)\n<\/source_text>/) || [])[1] ?? '';
+    for (const line of ['[The Overview is left out here for length.]', '[cut: 4000 of 9000 chars]']) {
+        // The cap's point, holding room for the cut's line, falls 10 characters into `line`.
+        const head = 'a'.repeat(Math.floor((VERIFY_SOURCE_TOKENS - 20) * 3) - 10);
+        const p = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: `${head}\n${line}\n${'b '.repeat(5000)}` }); } catch { return null; } })();
+        const text = shown(p);
+        check(`a cap that falls inside a piece's own line ${JSON.stringify(line.slice(0, 12))} cuts before it, never through it`,
+            !!p && !text.includes(line.slice(0, 12)) && /a\n\[cut: \d+ of \d+ chars\]$/.test(text), text.slice(-60));
+        check('...and the part shown, its cut line included, stays within the cap', !!p && tokensOf(text) <= VERIFY_SOURCE_TOKENS, String(tokensOf(text)));
+    }
+}
+// A source within the cap is the text the writer read, whole.
+check('a source with no cut in it is not called "cut short"', !!closed && !/cut short/.test(closed.user) && !/cut short/i.test(closed.system));
+const piecewise = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: `${LETTER}\n[cut: 400 of 9000 chars]` }); } catch { return null; } })();
+check('a source a piece was cut from says so, and a question the cut text does not settle is judged by the subject',
+    !!piecewise && /cut short/.test(piecewise.user) && /cut short[^.]*judge it by the subject/i.test(piecewise.system));
 // The text is fenced, read after the question, and its rule is a numbered
 // rule like the others, before the closing "LAST" one.
 for (const [name, q] of Object.entries(shapes)) {

@@ -15,7 +15,7 @@
 import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
 import { questionSource, AI_PROMPTS, aiProvenance, generateResponse, TAUGHT_TEXT_CHARS } from './ai.js';
-import { nodeContext } from './promptContext.js';
+import { languagePiece, nodeContext, sourceFor } from './promptContext.js';
 import { parseJsonWithRepair, escapeLatexBackslashes } from './agentic.js';
 import { normalizeQuestionFormat } from './answerFormats.js';
 import { questionDefects, verifyQuestion, checkItemKeys } from './feedQuality.js';
@@ -191,10 +191,24 @@ export function taughtLanguage(nodeId) {
     return lang && scriptsOf(lang.code) ? { code: lang.code, name: lang.name } : null;
 }
 
-/** The card writer's prompt, sent as contract row `call`, with its context's `manifest`. */
+/**
+ * The card writer's prompt, sent as contract row `call`, with its context's
+ * `manifest`, and as `check` what the cards' check reads
+ * (`finalizeFlashcards`): the material the writer is handed, built at the same
+ * moment, so the two read one topic.
+ */
 export function buildFlashcardPrompt(nodeId, count, call = 'material.cards') {
     const { text: context, manifest } = nodeContext(nodeId, { call });
-    return { ...AI_PROMPTS.flashcard_generator(context, count, taughtLanguage(nodeId)), manifest };
+    return { ...AI_PROMPTS.flashcard_generator(context, count, taughtLanguage(nodeId)), manifest, check: cardCheckSource(nodeId) };
+}
+
+/**
+ * What a topic's card check reads: its material, the lesson the cards were
+ * written from (`lessons`, when they were), and the course's language line
+ * (promptContext.js).
+ */
+export function cardCheckSource(nodeId, { lessons = '' } = {}) {
+    return { source: sourceFor(nodeId, { lessons }).text, language: languagePiece(nodeId).text };
 }
 
 /**
@@ -203,13 +217,18 @@ export function buildFlashcardPrompt(nodeId, count, call = 'material.cards') {
  * (up to twice as many): a writer told "at most 12" spends some of them on
  * words the course has, those are dropped, and the lesson's next words would
  * never be written. What is kept is still the first `keep` new ones, in the
- * writer's order, most useful first.
+ * writer's order, most useful first. `check` is what the cards' check reads:
+ * the topic's material and the same lesson text.
  */
 export function buildLessonCardPrompt(nodeId, keep, lesson) {
     const known = knownTerms(nodeId);
     const ask = Math.min(keep * 2, keep + known.length);
     const { text: context, manifest } = nodeContext(nodeId, { call: 'material.lesson_cards' });
-    return { ...AI_PROMPTS.lesson_card_writer(context, lesson, ask, taughtLanguage(nodeId), known), manifest };
+    return {
+        ...AI_PROMPTS.lesson_card_writer(context, lesson, ask, taughtLanguage(nodeId), known),
+        manifest,
+        check: cardCheckSource(nodeId, { lessons: lesson }),
+    };
 }
 
 /**
@@ -490,7 +509,7 @@ function writeVetVerdicts(nodeId, quizId, own, verdicts) {
  * (`lessonCardRoom`) holds too, read again as the cards are saved.
  * `replacing`: one card a learner reported is being rewritten.
  */
-export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesson = false, max = Infinity, capped = false, replacing = false } = {}) {
+export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = null, fromLesson = false, max = Infinity, capped = false, replacing = false } = {}) {
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
     if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
 
@@ -527,7 +546,7 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesso
         const { gone, unchecked } = await checkItemKeys(title, {
             title: `${title} — flashcards`,
             items: usable.map(c => ({ prompt: c.front, answer: c.back, distractors: [] })),
-        }, { signal, alone: usable.length === 1 });
+        }, { signal, alone: usable.length === 1, ...(check || cardCheckSource(nodeId)) });
         for (const [i, reason] of gone) {
             console.warn(`[Flashcards] Dropped a card on node ${nodeId}: "${usable[i].front.slice(0, 80)}" (${reason})`);
         }
@@ -641,17 +660,17 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
         if (lesson) {
             const max = capped ? Math.min(cardCount, lessonCardRoom(nodeId)) : cardCount;
             if (max <= 0) return { kind, count: 0 };
-            const { system, user, manifest } = buildLessonCardPrompt(nodeId, max, lesson);
+            const { system, user, manifest, check } = buildLessonCardPrompt(nodeId, max, lesson);
             const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.lesson_cards', manifest });
-            return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, fromLesson: true, max, capped, replacing: !!priorFault })).count };
+            return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, check, fromLesson: true, max, capped, replacing: !!priorFault })).count };
         }
         // Written ahead for a lesson that has no readable text right now (every
         // part reported since it was picked): nothing to card yet, and the
         // outline writer would add cards the lesson's cap never counted.
         if (capped) return { kind, count: 0, noLesson: true };
-        const { system, user, manifest } = buildFlashcardPrompt(nodeId, cardCount, 'material.cards');
+        const { system, user, manifest, check } = buildFlashcardPrompt(nodeId, cardCount, 'material.cards');
         const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.cards', manifest });
-        return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal })).count };
+        return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, check })).count };
     }
     throw new Error(`Unknown material kind: ${kind}`);
 }
