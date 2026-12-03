@@ -474,15 +474,16 @@ function heldBackTargets() {
 /**
  * What the answer check reads for a feed question: the lesson part it was
  * written from, then the topic's material with the parts before it
- * (`partIndex`), as the writer had them but without the learner profile.
- * The part goes first, so the check's length cap cuts the topic's material
- * before the part.
+ * (`partIndex`, numbered from 1), as the writer had them but without the
+ * learner profile. With no part number it reads no other part: never the
+ * part a second time, nor one written after it. The part goes first, so the
+ * check's length cap cuts the topic's material before the part.
  *
  * Exported for `tools/verifier-source-gates.mjs`.
  */
-export function feedVerifySource(nodeId, partTitle, lessonContent, partIndex = Infinity) {
+export function feedVerifySource(nodeId, partTitle, lessonContent, partIndex) {
     const lessonText = teachingText(lessonContent || '').slice(0, LESSON_CONTEXT_CHARS);
-    const material = questionSource(nodeId, { lessons: { before: partIndex } });
+    const material = questionSource(nodeId, { lessons: Number.isInteger(partIndex) ? { before: partIndex } : false });
     if (!lessonText) return material;
     return `${partTitle ? `Lesson part "${partTitle}"` : 'Lesson part'}:\n${lessonText}\n\n${material}`;
 }
@@ -530,7 +531,9 @@ async function reverifyOne(f, entry, signal) {
     // solution as the model answer to its brief.
     const practice = entry.kind === 'practice';
     // What the first check read: a paper exercise was written from the
-    // topic's material alone, a feed question from its lesson part as well.
+    // topic's material and its written lesson parts (`questionSource`), a
+    // feed question from its own part and the parts before it
+    // (`feedQuestionSource`).
     // A bank written from the lessons is re-checked against them as well, and
     // is then not sent the lesson a second time inside the material (vetQuiz).
     const taught = entry.where === 'bank' ? bankLessons(entry.quizId) : '';

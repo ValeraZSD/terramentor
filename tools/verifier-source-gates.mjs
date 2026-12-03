@@ -297,7 +297,7 @@ const fromAt = feedText.indexOf('const verifySource =');
 const fnEnd = feedText.slice(fromAt).search(/\n(export )?(async )?function /);
 const firstCheck = fromAt < 0 ? '' : feedText.slice(fromAt, fnEnd < 0 ? undefined : fromAt + fnEnd);
 check('feed, first check in the burst: its text comes from feedVerifySource, and both of its calls pass it',
-    /const verifySource = feedVerifySource\(f\.nodeId, partTitle, missing\.lesson\.content(, missing\.i)?\)/.test(feedText)
+    /const verifySource = feedVerifySource\(f\.nodeId, partTitle, missing\.lesson\.content, missing\.i\)/.test(feedText)
     && (firstCheck.match(/verifyQuestion\([^)]*source: verifySource \}\)/g) || []).length === 2);
 // Drive the real re-check: a draw that holds back a stamped bank question
 // wakes the background chain, which re-checks every due question on the topic.
