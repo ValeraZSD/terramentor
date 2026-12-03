@@ -157,8 +157,9 @@ export interface RouteState {
     nodeId?: number | null;
 }
 
-/** Default global accent (cyan-700) — matches the fallback in index.css. */
-const DEFAULT_ACCENT_COLOR = '#0E7490';
+/** Default global accent: Sky (sky-700), `ACCENT_COLORS[0]`, so Settings ticks it. Matches the
+ *  fallback in index.css, `DEFAULT_ACCENT_RGB` and the server's copy (`palette-order-gates.mjs`). */
+const DEFAULT_ACCENT_COLOR = '#0369a1';
 
 /**
  * Mirror of the resolved theme, read by the boot script in index.html BEFORE

@@ -7,11 +7,12 @@
  * stored hex colours into the shapes the CSS variable / rgba() calls expect.
  */
 
-/** Default accent used outside a project context: a readable deep blue-cyan (cyan-700). */
-export const DEFAULT_ACCENT_RGB = '14 116 144';
+/** Default accent used outside a project context: Sky (sky-700), the accent palette's first
+ *  chip, so the default shows as chosen in Settings (`palette-order-gates.mjs`). */
+export const DEFAULT_ACCENT_RGB = '3 105 161';
 
-/** Default accent *text* colour in dark mode: a bright cyan (cyan-400) that clears AA on dark surfaces. */
-export const DEFAULT_ACCENT_FG_DARK_RGB = '34 211 238';
+/** Default accent *text* colour in dark mode: a bright sky (sky-400) that clears AA on dark surfaces. */
+export const DEFAULT_ACCENT_FG_DARK_RGB = '56 189 248';
 
 /** Parse a #RGB or #RRGGBB hex string into [r, g, b], or null if malformed. */
 export function hexToRgb(hex: string): [number, number, number] | null {

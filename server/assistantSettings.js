@@ -37,7 +37,7 @@ const ALIASES = {
 };
 
 /** The client's defaults (store.ts), so an absent row reads as what the app shows. */
-const DEFAULT_ACCENT = '#0E7490';
+const DEFAULT_ACCENT = '#0369a1';
 const NO_TINT = '#ffffff';
 
 const SET_MARKER_RE = /\[\[\s*set\s*:\s*([a-z_ -]+?)\s*:\s*([^\]]+?)\s*\]\]/gi;

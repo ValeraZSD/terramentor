@@ -191,6 +191,62 @@ ok('all three rows are the one ColorField',
 }
 
 // ---------------------------------------------------------------------------
+// THE DEFAULT IS A CHIP. A setting nobody has changed is drawn as its default,
+// and a palette whose own default is not among its chips ticks nothing: the
+// learner cannot see what they have, and the only way back after trying a chip
+// is typing a hex. The accent's default stayed `#0E7490` when its first slot
+// became Sky, so it fell out of the grid; the page (Paper) and the icon (Ink)
+// never did. Every copy of the accent default is read here, because a CSS or
+// server fallback that disagrees paints one colour before boot and another after.
+{
+    const hexOf = (src, re) => (re.exec(src)?.[1] || '').toLowerCase();
+    const tripletHex = (s) => s ? '#' + s.trim().split(/\s+/).map((n) => Number(n).toString(16).padStart(2, '0')).join('') : '';
+    const accents = palette(FIELD, 'ACCENT_COLORS')?.map((x) => x.hex.toLowerCase()) || [];
+    const tints = palette(FIELD, 'THEME_TINTS')?.map((x) => x.hex.toLowerCase()) || [];
+    const tiles = palette(ICON, 'ICON_BACKGROUNDS')?.map((x) => x.hex.toLowerCase()) || [];
+    const store = read('src/store.ts');
+    const copies = {
+        'src/store.ts DEFAULT_ACCENT_COLOR': hexOf(store, /const DEFAULT_ACCENT_COLOR = '(#[0-9a-fA-F]{6})'/),
+        'server/assistantSettings.js DEFAULT_ACCENT': hexOf(read('server/assistantSettings.js'), /const DEFAULT_ACCENT = '(#[0-9a-fA-F]{6})'/),
+        'src/utils/color.ts DEFAULT_ACCENT_RGB': tripletHex(/export const DEFAULT_ACCENT_RGB = '([\d ]+)'/.exec(read('src/utils/color.ts'))?.[1]),
+        'src/index.css :root --accent-rgb': tripletHex(/:root\s*\{[^}]*?--accent-rgb:\s*([\d ]+);/.exec(read('src/index.css'))?.[1]),
+    };
+    const theDefault = copies['src/store.ts DEFAULT_ACCENT_COLOR'];
+    ok('every copy of the default accent is one colour',
+        Object.values(copies).every((v) => v && v === theDefault),
+        Object.entries(copies).map(([k, v]) => `${k}: ${v || 'not found'}`).join('\n        '));
+    ok('the default accent is one of the accent chips, so it shows as chosen',
+        accents.includes(theDefault), `${theDefault} is not among ${accents.join(' ')}`);
+    const tint = hexOf(store, /export const DEFAULT_THEME_TINT = '(#[0-9a-fA-F]{6})'/);
+    ok('the default page tint is one of the tint chips', !!tint && tints.includes(tint), `${tint || 'not found'}`);
+    const tile = hexOf(read('server/iconArt.js'), /export const DEFAULT_BACKGROUND = '(#[0-9a-fA-F]{6})'/);
+    ok('the default icon tile is one of the tile chips', !!tile && tiles.includes(tile), `${tile || 'not found'}`);
+}
+
+// AND THE THREE TARGETS LINE UP. Page and Accent each have one line under the
+// switch and the palette under it; the icon had none, so its palette jumped a
+// line up on every switch, and its one sentence (what a change reaches) trailed
+// as a three-line paragraph under the corners instead. Every target now has its
+// line in the same place, and nothing of the icon's is written after its controls.
+{
+    const chooserFile = read('src/components/settings/ColourFields.tsx');
+    const chooser = (chooserFile.match(/export function ColourChooser\(\)[\s\S]*?\r?\n\}\r?\n/) || [''])[0]
+        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const lineExpr = /const line = ([\s\S]*?);\r?\n/.exec(chooser)?.[1] || '';
+    ok('every target of the Colours switch has its line under the switch',
+        !/\bnull\b|\bundefined\b|''/.test(lineExpr) && (lineExpr.match(/\btr\(/g) || []).length === 3,
+        `const line = ${lineExpr || 'not found'}`);
+    ok('the line is drawn for every target, not only when there is one',
+        !/\{line && /.test(chooser),
+        'a line drawn only when present lets one target skip it again');
+    const shape = (ICON.match(/export function AppIconShape\(\)[\s\S]*?\r?\n\}\r?\n/) || [''])[0]
+        .replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/\/\/.*$/gm, '');
+    ok('the icon writes no paragraph after its controls',
+        !!shape && !/<p\b/.test(shape),
+        'its sentence belongs in the line under the switch, where Page and Accent put theirs');
+}
+
+// ---------------------------------------------------------------------------
 const json = process.argv.includes('--json');
 if (json) {
     console.log(JSON.stringify({ checked, findings }, null, 2));
