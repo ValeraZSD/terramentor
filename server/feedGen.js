@@ -17,10 +17,10 @@ import { isUnavailable } from './embeddings.js';
 import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
-import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
+import { lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
 import { specFencesForReading } from './specFences.js';
 import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES } from './lessonCards.js';
-import { contextBudget, contextFor, coursePiece, nodeContext, nodeRecipe, passagesPiece } from './promptContext.js';
+import { contextBudget, contextFor, coursePiece, languagePiece, nodeContext, nodeRecipe, passagesPiece, sourceFor } from './promptContext.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, settleSlotRewrites } from './itemReports.js';
@@ -532,8 +532,20 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
     let content = row.content;
     const patch = {};
     let noVerdict = false;
+    const partIndex = Number.isInteger(meta.partIndex) ? meta.partIndex : Math.ceil(row.seq / 2);
+    const planRow = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(f.nodeId);
+    const parts = (safeParse(planRow?.content)?.parts || []).map(normalizePart).filter(Boolean);
+    const priorParts = collectPriorParts(f.nodeId, parts, partIndex);
+    const part = parts[partIndex - 1];
+    // The checks read what the part was written from, built again now: the
+    // passages of the learner's files are found again for the part, and an
+    // Overview edited since is read as it is now. Linked pages are not opened
+    // again for a re-check, and nothing is read when nothing is checked.
+    const checks = drills || facts
+        ? lessonChecksSource(f.nodeId, await lessonSourcesFor(f.nodeId, { topicTitle: f.title, partTitle: meta.partTitle || part?.title, partFocus: part?.focus, links: false }), priorParts)
+        : null;
     if (drills) {
-        const v = await vetLessonDrills(content, f.title, { signal });
+        const v = await vetLessonDrills(content, f.title, { signal, ...checks.drills });
         content = v.markdown;
         for (const r of v.removed) {
             console.warn(`[FeedGen] Re-check of "${f.title}": removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : r.label ? `the question "${r.label}"` : 'a drill'} (${r.reason})`);
@@ -543,11 +555,7 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
         else patch.drillsChecked = DRILL_CHECK_GENERATION;
     }
     if (facts) {
-        const partIndex = Number.isInteger(meta.partIndex) ? meta.partIndex : Math.ceil(row.seq / 2);
-        const planRow = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(f.nodeId);
-        const parts = (safeParse(planRow?.content)?.parts || []).map(normalizePart).filter(Boolean);
-        const priorParts = collectPriorParts(f.nodeId, parts, partIndex);
-        const audit = await auditLesson(f.title, meta.partTitle || parts[partIndex - 1]?.title || f.title, teachingText(content), { priorParts, signal });
+        const audit = await auditLesson(f.title, meta.partTitle || part?.title || f.title, teachingText(content), { priorParts, signal, ...checks.audit });
         if (audit.available === false) {
             noVerdict = true;
         } else if (audit.ok) {
@@ -797,6 +805,25 @@ export function collectPriorParts(nodeId, parts, curIndex) {
         title,
         content: content.length > perPart ? content.slice(0, perPart).trim() + ' …' : content,
     }));
+}
+
+/**
+ * What the checks of one lesson part read beside it (promptContext.js
+ * `sourceFor`), as `{ audit, drills }` options for `auditLesson` and
+ * `vetLessonDrills`: the topic's material and the passages from the learner's
+ * files the part was written from, and the course's language line. The drill
+ * check also reads the earlier parts, which the writer was shown; the audit
+ * already reads them as the parts the segment must agree with. The part being
+ * checked is not in it: its drills' keys are written there.
+ */
+export function lessonChecksSource(nodeId, grounding, priorParts = []) {
+    const passages = passagesForReading(grounding?.passages || []);
+    const language = languagePiece(nodeId).text;
+    const lessons = priorParts.map(p => `PART: ${p.title}\n${p.content}`).join('\n\n');
+    return {
+        audit: { source: sourceFor(nodeId, { passages }).text, language },
+        drills: { source: sourceFor(nodeId, { lessons, passages }).text, language },
+    };
 }
 
 /**
@@ -1448,6 +1475,10 @@ async function generateOne(f, missing, signal) {
             budget: contextBudget('feed.lesson'),
         });
         const priorParts = collectPriorParts(f.nodeId, missing.parts, missing.i);
+        // What the checks of this part read: the material it was written
+        // from, the passages from the learner's files among it. Built here,
+        // beside the writer's own, so writer and checkers read one topic.
+        const checks = lessonChecksSource(f.nodeId, grounding, priorParts);
         // A plan sized as a review is written as one, part by part. Read off
         // the PLAN, not the live head start: the parts must agree with the
         // outline they belong to, and a changed head start re-plans instead.
@@ -1527,7 +1558,7 @@ async function generateOne(f, missing, signal) {
             // Nothing else in this pipeline reads the teaching's own facts and
             // arithmetic, which is where a model states things from memory and
             // hand-computes, and therefore where it is most likely to be wrong.
-            const audit = await auditLesson(f.title, partTitle, check.markdown, { priorParts, signal });
+            const audit = await auditLesson(f.title, partTitle, check.markdown, { priorParts, signal, ...checks.audit });
             auditRead = audit.available !== false;
             if (audit.ok) {
                 unresolved = null;
@@ -1542,7 +1573,7 @@ async function generateOne(f, missing, signal) {
         // A drill's items are prompt → answer pairs the player grades against,
         // and a model-written key. Disputed items
         // come out; the lesson is not rewritten for them (feedQuality.js).
-        const drills = await vetLessonDrills(vetted ? vetted.markdown : md, f.title, { signal });
+        const drills = await vetLessonDrills(vetted ? vetted.markdown : md, f.title, { signal, ...checks.drills });
         for (const r of drills.removed) {
             console.warn(`[FeedGen] Drill on "${f.title}" part ${missing.i}: removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : r.label ? `the question "${r.label}"` : 'the drill'} (${r.reason})`);
         }
