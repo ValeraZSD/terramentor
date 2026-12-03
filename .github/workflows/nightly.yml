@@ -1,8 +1,12 @@
 # Nightly builds of main, and stable releases promoted from them.
 #
-# NIGHTLY. Every hour the schedule asks one question, and almost every run
-# answers no in a few seconds: has main moved since the last nightly, and is that
-# nightly at least six hours old? When both hold it publishes main as a GitHub
+# NIGHTLY. Every hour the schedule asks one question, and so does every Gates
+# run that passes on main; almost every run answers no in a few seconds: has
+# main moved since the last nightly, and is that nightly at least six hours old?
+# GitHub delays scheduled runs under load and drops many of them (some days
+# only one of 24 ran), so the schedule alone left main's changes waiting a day;
+# a passing Gates run on main is an event GitHub delivers, and it starts the
+# same check. When both hold it publishes main as a GitHub
 # prerelease `X.Y.Z-nightly.YYYYMMDD.N`, where X.Y.Z is the next minor after the
 # newest stable tag (or package.json's version when a release pull request has
 # put it further ahead) and N counts that day's nightlies. Its image is tagged
@@ -43,6 +47,15 @@ on:
   schedule:
     # Off the hour: scheduled runs at :00 are the ones GitHub delays most.
     - cron: '23 * * * *'
+  # After main's guard suite passes. A workflow_run workflow runs from main with
+  # main's token whoever started the run it follows, and a fork's pull request
+  # can come from a branch it named `main`: the plan job below only goes on for
+  # a run of this repository's own push or dispatch on main. Nothing here checks
+  # out or runs code from that run; the plan reads main as fetched.
+  workflow_run:
+    workflows: [Gates]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       channel:
@@ -61,8 +74,20 @@ on:
 # Nightly and stable queue separately because GitHub keeps one PENDING run per
 # group and a newer one replaces it: in a shared group, the next hourly tick
 # would silently cancel a stable release waiting behind a nightly build.
+#
+# A Gates run that the plan job below turns away (it failed, or it is not this
+# repository's own run on main) gets a group of its own: in `release-nightly`
+# it would replace a pending run there, a nightly asked for by hand included.
 concurrency:
-  group: release-${{ github.event_name == 'schedule' && 'nightly' || inputs.channel }}
+  group: >-
+    release-${{ github.event_name == 'workflow_dispatch' && inputs.channel
+    || (github.event_name != 'workflow_run' || (
+    github.event.workflow_run.conclusion == 'success'
+    && github.event.workflow_run.head_branch == 'main'
+    && github.event.workflow_run.head_repository.full_name == github.repository
+    && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    && 'nightly'
+    || format('turned-away-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions:
@@ -70,6 +95,12 @@ permissions:
 
 jobs:
   plan:
+    if: >-
+      github.event_name != 'workflow_run' || (
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -98,7 +129,7 @@ jobs:
       - id: decide
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ github.event_name == 'schedule' && 'nightly' || inputs.channel }}
+          CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'nightly' }}
           MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
           NIGHTLY: ${{ inputs.nightly }}
         run: |

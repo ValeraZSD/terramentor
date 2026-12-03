@@ -62,6 +62,11 @@ const lessonRowStmt = memo(`
     FROM feed_items fi JOIN live_nodes n ON n.id = fi.node_id
     WHERE fi.id = ? AND fi.kind = 'lesson'
 `);
+const explainedStmt = memo('SELECT 1 FROM explain_backs WHERE node_id = ? LIMIT 1');
+
+/** Whether the learner explained a part of this topic back in their own words. */
+export const hasExplainBack = (nodeId) => !!explainedStmt().get(nodeId);
+
 const insertExplainStmt = memo(`
     INSERT INTO explain_backs (node_id, part_index, explanation, verdict, reason, generated_by, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ${NOW_ISO})
