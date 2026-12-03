@@ -10,6 +10,7 @@ import { claimUuid } from './courseFiles.js';
 import { BY_APP, revive, softDelete } from './softDelete.js';
 import { k } from './clientError.js';
 import { marksStillTrue, parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
+import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
 
 const ORDERED = new Set(['node', 'resource']);
 /** Statements prepared once: the readers and the writer run one per item. A
@@ -628,10 +629,14 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
         prep(`UPDATE course_upstream SET undo = ?, undo_at = ${NOW_ISO} WHERE project_id = ?`).run(JSON.stringify(undo), projectId);
 
         // Practice written from the old text is stale: unconsumed feed rows on a
-        // topic whose Overview or questions changed are dropped and written again.
+        // topic whose Overview or questions changed are dropped and written again,
+        // except a lesson the learner has started or was taught
+        // (`WRITTEN_FROM_OLD_TEXT`, server/savedLessons.js).
         const stale = [...touched].filter(id => id != null);
         if (stale.length) {
-            db.prepare(`DELETE FROM feed_items WHERE consumed_at IS NULL AND node_id IN (${stale.map(() => '?').join(',')})`).run(...stale);
+            db.prepare(`
+                DELETE FROM feed_items WHERE node_id IN (${stale.map(() => '?').join(',')}) AND ${WRITTEN_FROM_OLD_TEXT}
+            `).run(...stale);
         }
     })();
     return { touchedNodes: [...touched].filter(id => id != null) };

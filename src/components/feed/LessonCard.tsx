@@ -18,7 +18,7 @@ import { useKeptFeedAnswer } from '../../utils/keptAnswers';
 import { KeptNote } from '../ConnectionLine';
 import { FeedLessonCard, FeedReadPart } from '../../types';
 import { uiLocale } from '../../utils/locale';
-import { ArrowDown, CheckCircle2, Info, Loader2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, CheckCircle2, Info, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 interface Props {
@@ -251,7 +251,12 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     // Held on the card in the store, not in local state: settled once, a
     // remount (away and back) must not ask the round again.
     const settlePreQuestions = useStore(s => s.settlePreQuestions);
-    const asking = !done && (card.preQuestions?.length ?? 0) > 0;
+    // A kept part of a finished topic is read again, never asked about first.
+    const asking = !done && !card.saved && (card.preQuestions?.length ?? 0) > 0;
+    const studyNode = useStore(s => s.studyNode);
+    const readOn = card.saved && card.readAt
+        ? new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(card.readAt))
+        : null;
     const articleRef = useRef<HTMLElement>(null);
     // To the top of this part inside whatever scrolls it (the page on a phone).
     const toTop = () => {
@@ -277,6 +282,19 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
         // part's own flag.
         <ReportScope>
         <article ref={articleRef} tabIndex={-1} className="outline-none">
+            {/* Where this topic picks up from, on its first part: the lesson
+                before it opens on its own page. */}
+            {card.previousTopic && (
+                <Button
+                    size="sm"
+                    wrap
+                    icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => studyNode(card.projectId, card.previousTopic!.nodeId)}
+                    className="mb-3 max-w-full"
+                >
+                    {t("Previous topic: {{title}}", { title: card.previousTopic.title })}
+                </Button>
+            )}
             {offerEarlier && <EarlierParts card={card} />}
             {(label || heading) && (
                 <div className="mb-3 flex items-start gap-2">
@@ -343,12 +361,20 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 <FlashcardDrillLauncher nodeId={card.nodeId} nodeTitle={card.nodeTitle} />
             )}
 
-            {card.explainBack && card.feedItemId != null && !reported && (
+            {card.explainBack && !card.saved && card.feedItemId != null && !reported && (
                 <ExplainBack feedItemId={card.feedItemId} onReread={reread} onVerdict={v => setWeakExplain(v === 'weak')} />
             )}
 
             {reported ? (
                 <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
+            ) : card.saved ? (
+                // Read again, nothing to press: the topic is finished.
+                readOn && (
+                    <p className="mt-4 flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-400">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        {t("Read on {{date}}", { date: readOn })}
+                    </p>
+                )
             ) : read && kept ? (
                 <KeptNote className="mt-4" />
             ) : read ? (

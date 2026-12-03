@@ -67,6 +67,8 @@ export function lessonParts(
         if (c.kind !== 'lesson' || c.nodeId !== nodeId) continue;
         total = Math.max(total, c.partCount);
         for (const p of c.readBefore ?? []) read.add(p.partIndex);
+        // A kept part of a finished topic was read on an earlier visit.
+        if (c.saved && c.readAt && !reported(c)) read.add(c.partIndex);
         if (done[c.key] && !reported(c)) read.add(c.partIndex);
     }
     const readParts = [...read].filter(p => p >= 1 && p <= total).sort((a, b) => a - b);

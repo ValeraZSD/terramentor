@@ -1048,8 +1048,8 @@ export function learnerFaultText(report) {
 }
 
 /**
- * The learner's fault for a feed slot being rewritten (a reported lesson whose
- * row was taken out for a rewrite), or null. Read by feedGen when it writes
+ * The learner's fault for a feed slot being rewritten (a reported lesson or
+ * paper exercise with a rewrite asked), or null. Read by feedGen when it writes
  * that slot again, so the new lesson starts from what the learner said.
  */
 export function learnerFaultForSlot(nodeId, kind, seq) {
@@ -1061,6 +1061,27 @@ export function learnerFaultForSlot(nodeId, kind, seq) {
     for (const r of rows) {
         const undo = safeParse(r.undo, {}) || {};
         if (undo.feedRow?.seq === seq && safeParse(r.rewrite, {})?.state === 'requested') return learnerFaultText(publicReport(r));
+    }
+    return null;
+}
+
+/**
+ * The standing report whose rewrite is asked for this lesson row, by id, or
+ * null. The row stays in its slot, hidden as reported, until the writer has
+ * the new part: then the new one takes the slot (feedGen.js, through
+ * `replaceLessonPart` in server/savedLessons.js), and a rewrite that fails
+ * leaves the old text where it was.
+ */
+export function rewriteAskedFor(row) {
+    if (!row?.id || !safeParse(row.result, null)?.reported) return null;
+    const rows = stmt(`
+        SELECT id, undo, rewrite FROM item_reports
+        WHERE node_id = ? AND kind = 'lesson' AND ${STANDING} AND rewrite IS NOT NULL
+        ORDER BY id DESC LIMIT 20
+    `).all(row.node_id);
+    for (const r of rows) {
+        if (safeParse(r.rewrite, {})?.state !== 'requested') continue;
+        if ((safeParse(r.undo, {}) || {}).feedRow?.id === row.id) return r.id;
     }
     return null;
 }

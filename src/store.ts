@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
@@ -14,7 +14,7 @@ import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dra
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
-import { heldKeys, placeCheckpoints, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys } from './utils/feedPlacement';
+import { heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
 import { accentSolidTriplet, accentFgTriplet, parseCssColor } from './utils/color';
 import { accentTextSurface } from './utils/accentVars';
@@ -541,6 +541,8 @@ const dashboardStillLoading = (projectId: number) => [...dashboardPending.values
 let feedSeq = 0;
 // Moves on each Try again on a failed lesson (`pulledLessonWrite`).
 let lessonRetrySeq = 0;
+/** Practice presses on the open finished topic's page; every load starts at none. */
+let feedPractice: FeedPractice | null = null;
 /**
  * A next or pulled page merged into the stream (`placeCheckpoints`). Cards on
  * screen never move, except that a lesson the page was waiting on goes where
@@ -551,9 +553,12 @@ let lessonRetrySeq = 0;
  */
 function mergeFeedPage(state: Pick<AppState, 'feedCards' | 'feedLessonWrite' | 'feedLessonWrites' | 'feedReplacedKeys'>, fresh: FeedCard[]) {
     if (!fresh.length) return { feedCards: state.feedCards, feedReplacedKeys: state.feedReplacedKeys };
-    const { slots, replace } = pullSlots(state.feedCards, state.feedLessonWrite, state.feedLessonWrites, state.feedReplacedKeys);
-    const placed = placeCheckpoints(state.feedCards, fresh, slots, replace);
-    return { feedCards: placed, feedReplacedKeys: [...state.feedReplacedKeys, ...replacedKeys(state.feedCards, placed)] };
+    // A finished topic's kept lesson and the card under it are replaced in
+    // place first (`placeSaved`); what they replaced is not sent as held.
+    const saved = placeSaved(state.feedCards, fresh);
+    const { slots, replace } = pullSlots(saved.cards, state.feedLessonWrite, state.feedLessonWrites, state.feedReplacedKeys);
+    const placed = placeCheckpoints(saved.cards, saved.rest, slots, replace);
+    return { feedCards: placed, feedReplacedKeys: [...state.feedReplacedKeys, ...replacedKeys(saved.cards, placed)] };
 }
 /** The project list request on its way, if any. The Dashboard badge's fallback
  *  (a course opened before the list arrived) waits for it instead of asking
@@ -916,6 +921,10 @@ interface AppState {
     retryLessonWrite: () => Promise<void>;
     /** The same on the home or course stream, for one of its topics (`feedLessonWrites`). */
     retryStreamLessonWrite: (nodeId: number) => Promise<void>;
+    /** Practice on a finished or skipped topic's page: five more of its own questions. */
+    practiseTopic: (nodeId: number) => void;
+    /** "Write a new version" (or "Write the lesson") on a finished or skipped topic's page. */
+    writeTopicLesson: (nodeId: number) => Promise<void>;
     /**
      * A visual block inside a feed card was repaired: splice the fixed spec into
      * that card — lesson, question or practice alike — and persist it, so the
@@ -2228,6 +2237,7 @@ export const useStore = create<AppState>((set, get) => ({
         set(sameScope
             ? { feedLoading: true, feedScope: scope }
             : { feedLoading: true, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedReplacedKeys: [] });
+        feedPractice = null;
         // Read before the load: a kept answer sent while it runs (the start's
         // send, a reconnect) may have left the list by the time the stream
         // the server composed before it lands.
@@ -2279,7 +2289,7 @@ export const useStore = create<AppState>((set, get) => ({
         const retrySeq = lessonRetrySeq;
         try {
             const exclude = heldKeys(get().feedCards, get().feedReplacedKeys);
-            const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards));
+            const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice);
             // A page for the stream the learner has left is not a page of this
             // one; the load that replaced it owns the spinner now.
             if (seq !== feedSeq) return;
@@ -2331,7 +2341,7 @@ export const useStore = create<AppState>((set, get) => ({
         const retrySeq = lessonRetrySeq;
         try {
             const exclude = heldKeys(get().feedCards, get().feedReplacedKeys);
-            const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards));
+            const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice);
             if (seq !== feedSeq) return;
             const seen = new Set(exclude);
             const fresh = res.items.filter(c => !seen.has(c.key));
@@ -2374,6 +2384,26 @@ export const useStore = create<AppState>((set, get) => ({
             if (!res.lessonWrite) void get().pullFeedUpdates({ force: true });
         } catch (e) {
             get().addToast('error', i18n.t("Couldn't start the lesson again."), messageOf(e));
+        }
+    },
+
+    practiseTopic: (nodeId) => {
+        feedPractice = { nodeId, rounds: (feedPractice?.nodeId === nodeId ? feedPractice.rounds : 0) + 1 };
+        void get().pullFeedUpdates({ force: true });
+    },
+
+    writeTopicLesson: async (nodeId) => {
+        const seq = feedSeq;
+        try {
+            const res = await api.writeClosedLesson(nodeId);
+            if (seq !== feedSeq) return;
+            // A topic with no lesson kept shows "Writing the lesson" at once,
+            // as its first lesson does; a new version is drawn on the card
+            // under the old one, which the next page brings.
+            if (res.lessonWrite) set({ feedLessonWrite: res.lessonWrite });
+            void get().pullFeedUpdates({ force: true });
+        } catch (e) {
+            get().addToast('error', i18n.t("Couldn't start writing the lesson."), messageOf(e));
         }
     },
 
