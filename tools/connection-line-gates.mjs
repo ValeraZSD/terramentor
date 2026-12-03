@@ -772,8 +772,9 @@ for (const [how, broken] of [
     m.done();
 }
 {
-    // The server REFUSED the save: nothing was stored, so Submit again grades
-    // afresh (the checker may have changed since: a model reconnected).
+    // The server REFUSED the save: the message says so, and Submit again
+    // resends the same sitting under its id, never a regrade (#476's rule:
+    // a fresh grading could score differently from what was sent).
     fresh();
     const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a100000${i}-0000-4000-8000-000000000000` }))
         .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'a1000003-0000-4000-8000-000000000000' }]);
@@ -798,7 +799,8 @@ for (const [how, broken] of [
     refuse = false;
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
     await settle();
-    check('a save the server refused is not resent from a kept grading: Submit again asks the checker again', checks === 2, `checker asked ${checks} times`);
+    check('a save the server refused: Submit again resends the same sitting without asking the checker again', checks === 1 && /Mastery|passed|score/i.test(m.host.textContent) && !/were not saved/.test(m.host.textContent),
+        `checker asked ${checks} times; ${m.host.textContent.slice(0, 200)}`);
     m.done();
 }
 {

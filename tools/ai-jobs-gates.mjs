@@ -1101,6 +1101,49 @@ section('every model call names its job');
         decisions.map(c => `aiTools.js:${c.line}`).join(', '));
     const unscoped = ['server/feedGen.js', 'server/mediaDescribe.js', 'server/bulkGen.js'].filter(f => ![...callsOf(read(f), 'withAnswerScope')].length);
     check('the feed sweep, picture descriptions and bulk material each open their own record', unscoped.length === 0, unscoped.join(', '));
+
+    // What a prompt is told is decided per call in server/promptContract.js,
+    // and a call is tied to its row by the `callId` it passes. The id is a
+    // literal at the call, so this scan (and a reader) can see which row a
+    // call answers to; only the two outline helpers pass their caller's id on,
+    // and their callers are held to a literal like any other call.
+    section('every model call names its row in the prompt contract');
+    const { CONTRACT } = await import('../server/promptContract.js');
+    const ENTRIES = ['generateResponse', 'streamResponse', 'structureCall', 'generateStructure', 'transcribeImageToText', 'tinyReplyFor'];
+    // The creation helpers that take their model call as an argument.
+    const INJECTED = { 'server/projectIdentity.js': 'generate', 'server/courseShape.js': 'generate' };
+    const PASS_ON = new Set(['server/creationCalls.js generateResponse', 'server/creationStages.js structureCall']);
+    const unnamed = [], passed = [], unknownIds = [], wrongFile = [];
+    const sites = new Map();
+    for (const f of files) {
+        const src = code(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));
+        const callees = [...ENTRIES, ...(INJECTED[f] ? [INJECTED[f]] : [])];
+        for (const name of callees) {
+            for (const c of callsOf(src, name)) {
+                const ids = [...c.args.matchAll(/\bcallId:\s*'([a-z_.]+)'/g)].map(m => m[1]);
+                const at = `${f}:${c.line}`;
+                if (!ids.length) {
+                    // `callId` alone: the helper hands on what its caller named.
+                    if (/\bcallId\b(?!\s*:)/.test(c.args) && PASS_ON.has(`${f} ${name}`)) continue;
+                    (/\bcallId\b/.test(c.args) ? passed : unnamed).push(`${at} ${name}`);
+                    continue;
+                }
+                for (const id of ids) {
+                    if (!Object.hasOwn(CONTRACT, id)) { unknownIds.push(`${at} ${id}`); continue; }
+                    sites.set(id, [...(sites.get(id) || []), at]);
+                    if (!f.endsWith(`/${CONTRACT[id].at.split(' ')[0]}`)) wrongFile.push(`${at} ${id} (the row says ${CONTRACT[id].at})`);
+                }
+            }
+        }
+    }
+    check('every model call passes a callId', unnamed.length === 0, unnamed.join(', '));
+    check('...as a literal, except in the two helpers that hand on their caller\'s', passed.length === 0, passed.join(', '));
+    check('...and every callId is a row of the contract', unknownIds.length === 0, unknownIds.join(', '));
+    const shared = [...sites].filter(([, at]) => at.length > 1).map(([id, at]) => `${id}: ${at.join(' and ')}`);
+    check('no two calls share a row, so a row describes one prompt', shared.length === 0, shared.join('; '));
+    check('a row names the file its call is in', wrongFile.length === 0, wrongFile.join(', '));
+    const unused = Object.keys(CONTRACT).filter(id => !sites.has(id));
+    check('every row of the contract has its call (a removed call takes its row with it)', unused.length === 0, unused.join(', '));
 }
 
 for (const s of [A, B]) s.server.close();

@@ -7,7 +7,7 @@ import { DRILL_TIME_SCALES, answersMatch, buildOptions, closedOptionSet, drillBa
 import ReportItem, { ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
 import { cardRef, drillRef } from '../../utils/itemReports';
 import { useItemReports } from '../../utils/itemReportStore';
-import { Check, X, Loader2, RotateCcw, Target, Timer, Trophy } from 'lucide-react';
+import { Check, Info, X, Loader2, RotateCcw, Target, Timer, Trophy } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useConfirmPress } from '../../hooks/useConfirmPress';
 import { usePointerVerb } from '../../utils/platform';
@@ -82,6 +82,9 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     const [answered, setAnswered] = useState<Answered[]>([]);
     // Whether this round is the full bank (recordable) or a missed-only retry.
     const [fullRound, setFullRound] = useState(true);
+    // An item left unmarked (Skip): the round answered only part of what it
+    // dealt, so it is not evidence for the topic, however the rest went.
+    const [skippedOne, setSkippedOne] = useState(false);
     const [startedAt, setStartedAt] = useState(0);
 
     // Per-item interaction state.
@@ -99,6 +102,12 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     const [unreached, setUnreached] = useState<false | 'down' | 'lost' | 'slow'>(false);
     const down = useServerDown();
     useEffect(() => { if (!down) setUnreached(u => (u === 'slow' ? u : false)); }, [down]);
+    // A typed check the server answered without a verdict (its model could
+    // not be reached, or could not tell): a drill is practice, so nothing is
+    // marked and no miss is written. The answer stays typed, the clock holds
+    // and Check reads Try again (the feed's rule). Holds the line that says why.
+    const [unmarked, setUnmarked] = useState<string | null>(null);
+    useEffect(() => { setUnmarked(null); }, [phase, pos, order]);
     const remainingRef = useRef<number | null>(null);
 
     const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -141,6 +150,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         if (closedSet) setRoundOptions(shuffle(closedSet));
         setOrder(indices);
         setFullRound(full);
+        setSkippedOne(false);
         setPos(0);
         setAnswered([]);
         setTyped('');
@@ -171,13 +181,16 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         });
     }, [clearTimers, onRoundComplete, startedAt, isOut, bank]);
 
-    /** On to the next item, or the results; `entry` is the answer, none for a reported item. */
-    const advance = useCallback((entry: Answered | null) => {
+    /** On to the next item, or the results; `entry` is the answer, none for a
+     *  reported item or one left unmarked (`skipped`). */
+    const advance = useCallback((entry: Answered | null, skipped = false) => {
         // A typed check still out is for the item being left (`gradeType`).
         checkSeq.current++;
         const next = entry ? [...answered, entry] : answered;
+        const partial = skippedOne || skipped;
+        if (skipped) setSkippedOne(true);
         if (pos + 1 >= order.length) {
-            finishRound(next, fullRound);
+            finishRound(next, fullRound && !partial);
             return;
         }
         setAnswered(next);
@@ -186,7 +199,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         setFeedback(null);
         setChecking(false);
         setAsking(false);
-    }, [answered, pos, order.length, fullRound, finishRound]);
+    }, [answered, pos, order.length, fullRound, skippedOne, finishRound]);
 
     const currentRef = currentItem ? refOf(currentItem) : null;
     const currentOut = !!(currentRef && reports[currentRef]);
@@ -245,6 +258,11 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             const res = await api.checkAnswer(q, currentItem.answer, given);
             if (checkSeq.current !== mine) return;
             setUnreached(false);
+            if (res.graded === false && !res.correct) {
+                setUnmarked(res.unsure && res.explanation ? res.explanation : t("The AI model could not be reached, so this answer was not marked. Try again."));
+                return;
+            }
+            setUnmarked(null);
             grade(given, !!res.correct);
         } catch (err) {
             // No verdict from the checker (no answer from the computer, or our
@@ -253,9 +271,11 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             const lost = await gotNoAnswer(err);
             if (checkSeq.current !== mine) return;
             // So is a 200 whose JSON ends early: its verdict never came whole.
-            if (lost || err instanceof SyntaxError) { setUnreached('lost'); return; }
-            if ((err as { timedOut?: unknown } | null)?.timedOut === true) { setUnreached('slow'); return; }
-            grade(given, false);
+            if (lost || err instanceof SyntaxError) { setUnmarked(null); setUnreached('lost'); return; }
+            if ((err as { timedOut?: unknown } | null)?.timedOut === true) { setUnmarked(null); setUnreached('slow'); return; }
+            // The server answered with an error: no verdict, nothing marked.
+            setUnreached(false);
+            setUnmarked(t("The AI model could not be reached, so this answer was not marked. Try again."));
         } finally {
             if (checkSeq.current === mine) setChecking(false);
         }
@@ -283,7 +303,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             setRemaining(null);
             return;
         }
-        if (feedback || checking || asking || currentOut || unreached) return;
+        if (feedback || checking || asking || currentOut || unreached || unmarked) return;
         const from = remainingRef.current ?? seconds;
         setRemaining(from);
         const startedTick = Date.now();
@@ -300,12 +320,17 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         }, 100);
         return () => { if (tick.current) { clearInterval(tick.current); tick.current = null; } };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [phase, pos, feedback, checking, seconds, asking, currentOut, unreached]);
+    }, [phase, pos, feedback, checking, seconds, asking, currentOut, unreached, unmarked]);
 
-    // Focus the input on each new type item.
+    // Focus the input on each new type item, and back in it after a check
+    // that came back with no verdict (the input was disabled while it ran).
+    // Not while the report dialog is open: Enter there would act on the drill
+    // behind it. Closing the dialog is not a reason to move focus either; the
+    // dialog hands it back to the flag that opened it.
     useEffect(() => {
-        if (phase === 'playing' && itemMode === 'type' && !feedback) inputRef.current?.focus();
-    }, [phase, itemMode, pos, feedback]);
+        if (phase === 'playing' && itemMode === 'type' && !feedback && !checking && !asking) inputRef.current?.focus();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [phase, itemMode, pos, feedback, checking]);
 
     // ── Intro ────────────────────────────────────────────────────────────────
     if (phase === 'intro') {
@@ -419,7 +444,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                         <Trophy className="h-7 w-7" aria-hidden="true" />
                     </div>
                     <p className="text-3xl font-bold text-slate-900 dark:text-white tabular-nums">{correct}<span className="text-slate-500 dark:text-slate-400">/{total}</span></p>
-                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t("{{pct}}% correct", { pct })}{!fullRound ? ` ${t("· review round (not scored)")}` : ''}</p>
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t("{{pct}}% correct", { pct })}{!fullRound ? ` ${t("· review round (not scored)")}` : skippedOne ? ` ${t("· an answer was skipped (not scored)")}` : ''}</p>
                 </div>
 
                 <ul className="mt-5 max-h-52 overflow-y-auto space-y-1.5 pe-1">
@@ -630,10 +655,24 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                             className="w-full px-4 py-3 text-center text-lg border border-slate-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent/60"
                         />
                         {!feedback && unreached && <UncheckedNote why={unreached} brief={down} className="mt-3 justify-center" />}
+                        {!feedback && !unreached && unmarked && (
+                            <p role="status" className="mt-3 flex items-start justify-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
+                                <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                                <span><span className="font-semibold">{t("Not marked")}</span> · <MathText content={unmarked} /></span>
+                            </p>
+                        )}
                         {!feedback && (
-                            <div className="mt-3 flex justify-center">
+                            <div className="mt-3 flex justify-center gap-2">
+                                {/* No verdict (the checker out, or unsure), and it
+                                    may stay that way: the item can be left
+                                    unscored, as a reported one is. */}
+                                {unmarked && !checking && (
+                                    <Button variant="neutral" onClick={() => advance(null, true)}>
+                                        {t("Skip")}
+                                    </Button>
+                                )}
                                 <Button variant="primary" onClick={gradeType} disabled={!typed.trim()} busy={checking}>
-                                    {unreached && unreached !== 'down' ? t("Try again") : t("Check")}
+                                    {(unreached && unreached !== 'down') || unmarked ? t("Try again") : t("Check")}
                                 </Button>
                             </div>
                         )}

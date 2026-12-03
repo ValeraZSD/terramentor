@@ -899,7 +899,7 @@ app.post('/api/ai/create-project', (req, res) => {
         try {
             const { system: sumSys, user: sumUser } = AI_PROMPTS.summarizeProjectDescription(name, description, { lang: creationLang, sources: briefBlock(src) });
             startCall('summary');
-            const summaryResult = await generateResponse(sumUser, sumSys, [], { signal, temperature: 0.2, top_p: 0.8, operation: 'summary', job: 'courses' });
+            const summaryResult = await generateResponse(sumUser, sumSys, [], { signal, temperature: 0.2, top_p: 0.8, operation: 'summary', job: 'courses', callId: 'create.summary' });
             endCall('summary');
             projectSummary = cleanSummary(summaryResult);
             db.prepare('UPDATE projects SET summary = ? WHERE id = ?')
