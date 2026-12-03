@@ -838,6 +838,18 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     ok('a picture of a deleted bank is still served to the kept record of a sitting that asked it',
         (await served(sat.hash)).every(s => s === 200), JSON.stringify(await served(sat.hash)));
     ok('…and to a course mock that asked it', (await served(mocked.hash)).every(s => s === 200), JSON.stringify(await served(mocked.hash)));
+    // The same file in a deleted course too, that row first: a kept record of
+    // the live course reads the live course's own row and description.
+    const { hash: twinHash } = mediaStorage.put(Buffer.from('twin sat bank picture bytes'));
+    ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by) VALUES (?, ?, 'twin.png', 'image/png', 'image', 20, ?, 'author')",
+        lc, twinHash, `${LEAK} deleted course's description`);
+    ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by) VALUES (?, ?, 'twin.png', 'image/png', 'image', 20, 'Live course text', 'author')",
+        keep, twinHash);
+    kept(kTopic, { ...sat.question, media: [{ hash: twinHash, kind: 'image', name: 'twin.png' }] });
+    const twinInfo = await call('GET', `/api/media/${twinHash}/info`);
+    ok('…its info read from the live course\'s row, never a deleted course\'s copy',
+        twinInfo.status === 200 && twinInfo.json?.project_id === keep && twinInfo.json?.description === 'Live course text' && !twinInfo.text.includes(LEAK),
+        `${twinInfo.status} ${twinInfo.text.slice(0, 200)}`);
     const listedNow = ((await call('GET', '/api/media-descriptions?limit=200')).json?.items || []).map(i => i.hash);
     const queuedNow = pendingDescriptions().map(p => p.hash);
     ok('…but neither is listed or queued for a description, as no live card or bank shows them',
