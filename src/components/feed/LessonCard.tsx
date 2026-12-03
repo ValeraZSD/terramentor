@@ -10,7 +10,7 @@ import Markdown from '../Markdown';
 import { FlashcardDrillLauncher } from '../drills/DrillLauncher';
 import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
-import ReportItem, { ReportScope, reportedLine } from '../ui/ReportItem';
+import ReportItem, { ReportScope, reportedLine, WrittenByAi } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { useReportOn, useSetAside } from '../../utils/itemReportStore';
@@ -232,7 +232,9 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     const { aside, setAside } = useSetAside(reportRef, card.key, !!reported, release);
     const read = done && !aside;
     const bodyRef = useRef<HTMLDivElement>(null);
-    const flag = reportRef && (
+    // The Overview has no row to report, but a model may have written it:
+    // the mark rides where the flag would be (EU AI Act Art. 50).
+    const flag = !reportRef ? (card.writtenBy && <WrittenByAi model={card.writtenBy.model} />) : (
         <span className="inline-flex items-center gap-1">
             <ReadAloudButton target={bodyRef} className="-mt-1" />
             <ReportItem

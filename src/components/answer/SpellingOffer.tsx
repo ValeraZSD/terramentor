@@ -51,9 +51,10 @@ export default function SpellingOffer({ question, answer, projectId, className =
             </p>
         );
     }
+    // No letter count in the line: a phrase forgives a slip in every word.
     return (
         <p aria-live="polite" className={line} data-spelling-offer>
-            {t("Only a letter or two off.")}{' '}
+            {t("Only the spelling is off.")}{' '}
             <button
                 type="button"
                 data-link="forgive-spelling"

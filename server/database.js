@@ -2550,6 +2550,12 @@ addColumnIfMissing('documents', 'error_params', 'TEXT DEFAULT NULL');
 // NULL on rows from before, and on imported history.
 addColumnIfMissing('review_log', 'stability_fast_before', 'REAL DEFAULT NULL');
 addColumnIfMissing('review_log', 'stability_fast_after', 'REAL DEFAULT NULL');
+// An imported review taken over from a card of a deleted deck when the deck was
+// imported again (reviewLog.js): the card it came from. A purge of the card
+// that took it hands it back (the trigger beside the soft-delete ones below),
+// so Undo of that import leaves the deleted deck its history. A plain id, not
+// a foreign key: the card it names may be purged first. NULL on every other row.
+addColumnIfMissing('review_log', 'reclaimed_from', 'INTEGER DEFAULT NULL');
 // The New course form's Size row (courseSize.js SIZE_CHOICES), kept so a
 // continued creation writes its remaining phases at the size the learner
 // asked for. NULL on courses from before the row, and on hand-made ones: Auto.
@@ -2717,6 +2723,18 @@ db.transaction(() => {
         EXISTS (SELECT 1 FROM nodes WHERE id = NEW.parent_id AND deleted_at IS NOT NULL)
         OR EXISTS (SELECT 1 FROM projects WHERE id = NEW.project_id AND deleted_at IS NOT NULL))
       BEGIN SELECT RAISE(ABORT, 'The topic or course this belongs to was deleted.'); END;
+  `);
+  // A card removed for good gives the imported reviews it took over back to
+  // the card they came from, while that one is still kept (deleted, so it can
+  // be restored). Before the delete, so its cascade no longer reaches them;
+  // the cascade from a purged topic or course fires it too.
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS flashcards_reclaimed_reviews_back BEFORE DELETE ON flashcards
+    BEGIN
+      UPDATE review_log SET card_id = reclaimed_from, reclaimed_from = NULL
+        WHERE card_id = OLD.id AND reclaimed_from IS NOT NULL AND reclaimed_from <> OLD.id
+          AND EXISTS (SELECT 1 FROM flashcards f WHERE f.id = review_log.reclaimed_from);
+    END;
   `);
 })();
 

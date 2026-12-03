@@ -1015,6 +1015,10 @@ export interface FeedLessonCard extends FeedCardCommon {
     /** true = composed from the node's own notes (AI off / not generated yet). */
     degraded: boolean;
     source: 'generated' | 'authored';
+    /** On a degraded reading card only: a model wrote its Overview or a
+     *  Material note in it (`server/feed.js` overviewWriterOf), so it carries
+     *  the "Written by AI" mark. Absent = the learner's own text. */
+    writtenBy?: { model: string | null };
     /** Every rewrite still failed a truth check: the audit of a part's
      *  arithmetic (`math`) or of its facts (`fact`), or the prose disagreeing
      *  with its own (correct) diagram. Absent = no standing fault. */

@@ -263,7 +263,7 @@ section('the switch offered after a near miss');
         const { el, done } = render('offer', near);
         const button = el.querySelector('[data-spelling-offer] button');
         check('switch off, a letter off: the line and its button are offered',
-            !!button && /Only a letter or two off/.test(el.textContent) && /Forgive small spelling slips from now on/.test(button.textContent), el.innerHTML);
+            !!button && /Only the spelling is off/.test(el.textContent) && /Forgive small spelling slips from now on/.test(button.textContent), el.innerHTML);
         check('...in a live region, as the report line beside it', el.querySelector('[data-spelling-offer]')?.getAttribute('aria-live') === 'polite');
         act(() => button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })));
         check('pressing it turns the setting on', turnedOn.length === 1 && turnedOn[0] === true, JSON.stringify(turnedOn));
@@ -273,6 +273,15 @@ section('the switch offered after a near miss');
             el.querySelector('[data-spelling-offer="on"]') && /next answer on, small spelling slips count as right/.test(el.textContent) && /Settings, under Learning/.test(el.textContent) && !el.querySelector('button'), el.innerHTML);
         check('...and focus moves to that line, not to the page (the button left)',
             doc.activeElement === el.querySelector('[data-spelling-offer="on"]'), String(doc.activeElement?.outerHTML).slice(0, 120));
+        done();
+    }
+    {
+        // A phrase forgives a slip in EVERY word, so the line must not count
+        // letters: "a letter or two" is false for two words each a letter off.
+        state();
+        const { el, done } = render('offer', { question: fill('cellular respiration'), answer: 'celluar respiraton', projectId: 1 });
+        check('a phrase with a slip in each word: offered, and the line counts no letters',
+            !!el.querySelector('[data-spelling-offer] button') && !/letter/i.test(el.textContent), el.innerHTML);
         done();
     }
     {
