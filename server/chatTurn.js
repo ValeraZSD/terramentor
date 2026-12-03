@@ -597,6 +597,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // this a refused attempt would hand the retry a fresh allowance and one
     // question could run the turn's lookups twice over.
     let spentBeforeRetry = 0;
+    let nativeRefusedNow = false;
     for (;;) try {
         // Native mode first: the model decides by itself whether to look
         // things up, round by round, over the wire's own `tool_calls` — no
@@ -605,7 +606,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         // The text protocol below stays: for the Ollama provider, for an
         // endpoint that refused, and for any turn without tools.
         let nativeHandled = false;
-        if (tryNativeTools && ragTools.length) {
+        // Not again after a refusal this turn: a picture retry loops back here.
+        if (tryNativeTools && !nativeRefusedNow && ragTools.length) {
             let nativePartial = '';
             let nativeThinking = '';
             let nativeSawOutput = false;
@@ -648,9 +650,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                     nativeToolsRefused.add(e.failedOn ? endpointKey(e.failedOn) : nativeKey);
                     // The native context left out the text protocol's lookup
                     // lines; without them a turn told to run project_state cannot.
-                    // Once: a picture retry runs this branch again.
-                    const tail = toolTailRule(ragTools);
-                    if (!system.includes(tail)) system = `${system}${tail}`;
+                    nativeRefusedNow = true;
+                    system = `${system}${toolTailRule(ragTools)}`;
                     console.log('[tools] endpoint refused native tools; falling back to the text protocol');
                 } else {
                     // A turn that streamed and then died keeps its partial,
