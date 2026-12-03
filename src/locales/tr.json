@@ -3698,6 +3698,7 @@
   "That is not valid JSON": "Bu geçerli bir JSON değil",
   "That is not valid JSON ({{detail}}). If the reply was cut off, ask the chat to continue and paste the whole thing.": "Bu geçerli bir JSON değil ({{detail}}). Yanıt yarıda kesildiyse sohbetten devam etmesini isteyin ve tamamını yapıştırın.",
   "That item is not here any more.": "O öğe artık burada değil.",
+  "That line was no longer in About you": "Bu satır artık Hakkınızda'da değildi",
   "That link could not be read.": "Bu bağlantı okunamadı.",
   "That model is already in the list": "Bu model zaten listede",
   "That name is too long for the map.": "Bu ad harita için çok uzun.",

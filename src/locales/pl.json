@@ -4166,6 +4166,7 @@
   "That is not valid JSON": "To nie jest poprawny JSON",
   "That is not valid JSON ({{detail}}). If the reply was cut off, ask the chat to continue and paste the whole thing.": "To nie jest poprawny JSON ({{detail}}). Jeśli odpowiedź została ucięta, poproś czat o kontynuację i wklej całość.",
   "That item is not here any more.": "Tego elementu już tu nie ma.",
+  "That line was no longer in About you": "Tego wiersza nie było już w O tobie",
   "That link could not be read.": "Nie udało się odczytać tego linku.",
   "That model is already in the list": "Ten model jest już na liście",
   "That name is too long for the map.": "Ta nazwa jest za długa na mapę.",

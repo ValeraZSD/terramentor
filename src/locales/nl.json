@@ -3698,6 +3698,7 @@
   "That is not valid JSON": "Dat is geen geldige JSON",
   "That is not valid JSON ({{detail}}). If the reply was cut off, ask the chat to continue and paste the whole thing.": "Dat is geen geldige JSON ({{detail}}). Is het antwoord afgebroken, vraag de chat dan om verder te gaan en plak het hele antwoord.",
   "That item is not here any more.": "Dat item is hier niet meer.",
+  "That line was no longer in About you": "Die regel stond niet meer in Over jou",
   "That link could not be read.": "Die link kon niet worden gelezen.",
   "That model is already in the list": "Dat model staat al in de lijst",
   "That name is too long for the map.": "Die naam is te lang voor de kaart.",

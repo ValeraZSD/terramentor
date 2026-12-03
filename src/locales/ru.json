@@ -4166,6 +4166,7 @@
   "That is not valid JSON": "Это недействительный JSON",
   "That is not valid JSON ({{detail}}). If the reply was cut off, ask the chat to continue and paste the whole thing.": "Это некорректный JSON ({{detail}}). Если ответ оборвался, попросите чат продолжить и вставьте ответ целиком.",
   "That item is not here any more.": "Этого элемента здесь больше нет.",
+  "That line was no longer in About you": "Этой строки уже не было в «О вас»",
   "That link could not be read.": "Эту ссылку не удалось прочитать.",
   "That model is already in the list": "Эта модель уже есть в списке",
   "That name is too long for the map.": "Это название слишком длинное для карты.",

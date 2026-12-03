@@ -58,7 +58,7 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 const modelCalls = [];
 let modelDown = false;
 let modelGarbage = false;
-const KIND_WORDS = [[/dyslexia/i, 'health'], [/\bAnna\b/, 'person'], [/\bsad\b/i, 'mood'], [/church/i, 'religion']];
+const KIND_WORDS = [[/dyslexia/i, 'health'], [/\bAnna\b/, 'person'], [/\bsad\b/i, 'mood'], [/church/i, 'religion'], [/feminist/i, 'politics']];
 const stub = createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
@@ -166,6 +166,22 @@ say(old, 'user', 'I am a teacher of history', null);
 ok('a message from before untyped text was recorded offers nothing', !(await offered(old, 'I am a teacher of history')));
 ok('a conversation that does not exist offers nothing', !(await offered(999999, "I'm a nurse")));
 ok('a refusal says which rule refused it, never the sentence', (await check(A, 'I am a certified data scientist')).why === 'not_typed');
+// What the composer noted is cut word by word, every copy of it, and never
+// joins the words on either side of it into one stretch.
+const twice = conversation();
+say(twice, 'user', 'I am a nurse. I am a nurse.', ['I am a nurse.']);
+ok('a span pasted twice is not typed in either place', !(await offered(twice, 'I am a nurse')));
+const inside = conversation();
+say(inside, 'user', 'I train nurses and I am a nurse', ['nurse']);
+ok('a pasted word is cut where it stands as a word, not inside a longer one', !(await offered(inside, 'I am a nurse')));
+ok('...and the typed words beside it still count (control)', await offered(inside, 'I train nurses'));
+const bridge = conversation();
+say(bridge, 'user', 'I am a huge fan of chemistry', ['huge']);
+ok('the words either side of a pasted span are not one stretch', !(await offered(bridge, 'I am a fan of chemistry')));
+const gaps = conversation();
+say(gaps, 'user', 'I am not a beginner at all');
+ok('a sentence is one stretch of what they typed: no word left out of its middle', !(await offered(gaps, 'I am a beginner')));
+ok('...words cut off its start or end are fine (control)', await offered(gaps, 'I am not a beginner'));
 
 // ---- 2. the refused kinds -------------------------------------------------------------
 section('2. the refused kinds are never offered');
@@ -184,6 +200,9 @@ for (const line of [
     'I go to church on Sundays',
     'Anna helped me with chemistry last year',
     'I feel sad about maths today',
+    'my student number is ４８２１９３７ at school',
+    'my student number is ٤٨٢١٩٣٧ at school',
+    'I am a feminist and I like debates',
 ]) say(B, 'user', line);
 const refusedAs = async (sentence) => { const c = await check(B, sentence); return c.verdict === 'refused' ? c.why : 'offered'; };
 ok('an ID or student number', await refusedAs('my student number is 4821937') === 'number', await refusedAs('my student number is 4821937'));
@@ -197,10 +216,14 @@ ok('another person, by name (the model check)', await refusedAs('Anna helped me 
 ok('a date belongs to the course, not to About you', await refusedAs('my exam is on 12 March') === 'date' && await refusedAs('my exam is on 2027-03-12') === 'date',
     `${await refusedAs('my exam is on 12 March')} ${await refusedAs('my exam is on 2027-03-12')}`);
 ok('a mood is not kept', await refusedAs('I feel sad about maths today') === 'mood', await refusedAs('I feel sad about maths today'));
+ok('a number in full-width digits is a number', await refusedAs('my student number is ４８２１９３７') === 'number', await refusedAs('my student number is ４８２１９３７'));
+ok('a number in another script\'s digits is a number', await refusedAs('my student number is ٤٨٢١٩٣٧') === 'number', await refusedAs('my student number is ٤٨٢١٩٣٧'));
+ok('locally, a view of their own the model calls political is theirs to keep', await refusedAs('I am a feminist and I like debates') === 'offered', await refusedAs('I am a feminist and I like debates'));
 ok('locally, a learning need of their own is theirs to keep', await refusedAs('I have dyslexia so short sentences help') === 'offered', await refusedAs('I have dyslexia so short sentences help'));
 await loadExtension(strictFile);
 ok('on a strict copy, health is refused', await refusedAs('I have dyslexia so short sentences help') === 'sensitive', await refusedAs('I have dyslexia so short sentences help'));
 ok('on a strict copy, religion is refused', await refusedAs('I go to church on Sundays') === 'sensitive', await refusedAs('I go to church on Sundays'));
+ok('on a strict copy, what only the model check sees (politics) is refused', await refusedAs('I am a feminist and I like debates') === 'sensitive', await refusedAs('I am a feminist and I like debates'));
 await loadExtension(plainFile);
 ok('a sentence with no refused kind still goes (control)', await refusedAs('I study law') === 'offered', await refusedAs('I study law'));
 
@@ -240,6 +263,23 @@ ok('Undo removes the line it added', undo.status === 200 && undo.json?.removed =
 const again = await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
 ok('Undo of a line no longer there changes nothing', again.json?.gone === true && profile() === 'I study in the evenings.', JSON.stringify(again.json));
 setSetting.run('user_profile', 'I study in the evenings.');
+const bell = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new\u0007 to statistics' });
+ok('a sentence holding a control character is never written', bell.status >= 400 && profile() === 'I study in the evenings.', `${bell.status} ${JSON.stringify(profile())}`);
+// Add and Undo write About you through the same rules as the settings writer:
+// a row an extension keeps out of that writer is kept out of these too.
+const keptFile = join(scratch, 'kept.mjs');
+writeFileSync(keptFile, "export default { settingRefusal: (spec, key) => (key === 'user_profile' ? 'This setting is written by the app itself' : null) };\n");
+await loadExtension(keptFile);
+const keptAdd = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
+ok('Add honours an extension\'s refusal of About you', keptAdd.status === 403 && profile() === 'I study in the evenings.', `${keptAdd.status} ${JSON.stringify(keptAdd.json)}`);
+setSetting.run('user_profile', 'I study in the evenings.\nI am new to statistics');
+const keptUndo = await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
+ok('...and so does Undo', keptUndo.status === 403 && profile().endsWith('I am new to statistics'), `${keptUndo.status} ${JSON.stringify(keptUndo.json)}`);
+await loadExtension(plainFile);
+setSetting.run('user_profile', 'I study in the evenings.');
+const proposals = read('src/components/AssistantProposals.tsx');
+ok('the card tells an Undo of a line already gone apart from a removal', /\.gone\b/.test(proposals.slice(proposals.indexOf('function RememberPreview'))));
+ok('a check that could not run keeps the card; only a refusal takes it away', /why\s*!==\s*'unchecked'/.test(proposals.slice(proposals.indexOf('function RememberPreview'))));
 
 // ---- 4. About you never reaches a grader, a verifier or a question source ------------
 section('4. About you never reaches a grader, a verifier or a question source');
@@ -282,11 +322,15 @@ ok('a span that is not text is not kept; a message all typed says so', plain?.un
 await turn({ message: 'I really study medicine now', untyped: ['I study medicine'] });
 const edited = db.prepare("SELECT untyped FROM chat_messages WHERE role = 'user' ORDER BY id DESC LIMIT 1").get();
 ok('a paste edited afterwards is still kept as untyped', edited?.untyped === JSON.stringify(['I study medicine']), JSON.stringify(edited));
+await turn({ message: 'A client that says nothing about typing' });
+const silent = db.prepare("SELECT untyped FROM chat_messages WHERE role = 'user' ORDER BY id DESC LIMIT 1").get();
+ok('a message sent without the field is not taken as typed (NULL)', silent && silent.untyped === null, JSON.stringify(silent));
 
 const answerCall = modelCalls.find(r => r.stream) || modelCalls[modelCalls.length - 1];
 const sys = (answerCall?.messages || []).find(m => m.role === 'system')?.content || '';
 ok('the assistant is taught the ```remember block', sys.includes('```remember'), sys.slice(0, 120));
-ok('...and that it never offers what it did not read from the learner', /their own words|own words/i.test(sys) && /never/i.test(sys.slice(sys.indexOf('```remember') - 1500, sys.indexOf('```remember') + 1500)));
+ok('...and to copy one stretch of what they typed, cut only at its ends', sys.includes('Copy one stretch of what they typed in this conversation word for word: you may cut words off its start or its end, never leave out, add, change or reorder a word inside it'));
+ok('...and the kinds it never offers', sys.includes('Never offer an ID, account or card number, a password, an address, a phone number or an e-mail, anything about another person, a date or a deadline'));
 ok('...and that About you never softens a verdict', /learnerProfile[^\n]*never soften/i.test(sys) || /About you[^\n]*never soften/i.test(sys));
 
 const outWrites = join(scratch, 'assistantWrites.mjs');
@@ -301,7 +345,18 @@ ok('a Copy carries the sentence', writeBlocksAsText(msg).includes("I'm a nurse a
 ok('a conversation search reads the block as words', /'remember'/.test(read('server/chatSearch.js').match(/WRITE_FENCES = new Set\(\[[^\]]*\]/)?.[0] || ''));
 const drawer = read('src/components/AssistantDrawer.tsx');
 ok('the drawer says when About you is in use, with a way to edit it', /Uses About you/.test(drawer) && /\bEdit\b/.test(drawer.slice(drawer.indexOf('Uses About you') - 400, drawer.indexOf('Uses About you') + 1200)));
-ok('the composer sends what was pasted or dropped as untyped', /untyped/.test(drawer) && /onPaste/.test(drawer) && /onDrop/.test(drawer));
+const handler = (name) => { const at = drawer.indexOf(`${name}={`); return at < 0 ? '' : drawer.slice(at, drawer.indexOf('}}', at)); };
+ok('the composer notes pasted text as untyped', /noteUntyped\(/.test(handler('onPaste')), handler('onPaste').slice(0, 200));
+ok('...and dropped text', /noteUntyped\(/.test(handler('onDrop')), handler('onDrop').slice(0, 200));
+ok('every send says what it did not type', /untyped: sentUntyped/.test(drawer) && /sentUntyped = untypedOfSend\(/.test(drawer));
+const appSends = [...drawer.matchAll(/send\(tr\([^)]*\)[^)]*\)/g)].map(m => m[0]);
+ok(`a starter chip is sent as not typed (${appSends.length} sends of the app's own text)`, appSends.length >= 1 && appSends.every(s => /untyped:/.test(s)), appSends.join(' | '));
+ok('..."Continue generating" too', /const ask = tr\("Please continue[^"]*"\); send\(ask, \{ untyped: \[ask\] \}\)/.test(drawer));
+const { untypedOfSend } = await import(pathToFileURL(outWrites).href);
+ok('a send from the composer carries what the composer noted', JSON.stringify(untypedOfSend({ message: 'I said x', composer: ['x'] })) === '["x"]');
+ok('a screen\'s own text (a chip) is untyped whole', JSON.stringify(untypedOfSend({ message: 'Plan my week', composer: [], given: ['Plan my week'] })) === '["Plan my week"]');
+ok('a retry whose spans are lost counts as not typed at all', JSON.stringify(untypedOfSend({ message: 'Hi there', retry: true })) === '["Hi there"]');
+ok('a tapped answer leaves the composer\'s notes alone (the server marks it whole)', JSON.stringify(untypedOfSend({ message: 'Yes', picked: true, composer: ['x'] })) === '[]');
 
 server.close(); stub.close();
 try { db.close(); } catch { /* closing */ }

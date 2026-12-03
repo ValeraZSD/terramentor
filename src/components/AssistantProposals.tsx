@@ -1477,7 +1477,8 @@ export function SaveProposals({ saves, attachments, labels, turnKey, conversatio
 type RememberCheck = Awaited<ReturnType<typeof api.checkRememberLine>>;
 /** The check and the press, per offered sentence, for the life of the page (like `outcomes`). */
 const rememberChecks = new Map<string, RememberCheck>();
-const rememberOutcomes = new Map<string, 'added' | 'undone'>();
+/** `gone`: Undo found the line already taken out; Add is offered again, with no "Removed". */
+const rememberOutcomes = new Map<string, 'added' | 'undone' | 'gone'>();
 
 /**
  * A sentence the learner wrote about themselves, offered as a line of About
@@ -1512,7 +1513,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
     const [check, setCheckState] = useState<RememberCheck | undefined>(() => rememberChecks.get(key));
     const setCheck = (c: RememberCheck) => { rememberChecks.set(key, c); setCheckState(c); };
     const [outcome, setOutcomeState] = useState(() => rememberOutcomes.get(key));
-    const setOutcome = (o: 'added' | 'undone') => { rememberOutcomes.set(key, o); setOutcomeState(o); };
+    const setOutcome = (o: 'added' | 'undone' | 'gone') => { rememberOutcomes.set(key, o); setOutcomeState(o); };
     const [busy, setBusy] = useState(false);
     useEffect(() => {
         if (rememberChecks.has(key)) return;
@@ -1533,16 +1534,22 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
             refreshAboutYou();
         } catch (e) {
             // Refused on the second look (a sentence checked before the
-            // rules changed): it goes, with the reason in the toast.
-            if ((e as { status?: number })?.status === 409 && (e as { data?: { why?: string } })?.data?.why) setCheck({ verdict: 'refused' });
+            // rules changed): it goes, with the reason in the toast. A check
+            // that could not run this time ('unchecked') keeps the card: the
+            // next press may get a verdict.
+            const why = (e as { status?: number; data?: { why?: string } })?.status === 409 ? (e as { data?: { why?: string } }).data?.why : undefined;
+            if (why && why !== 'unchecked') setCheck({ verdict: 'refused' });
             addToast('error', t("Could not add it to About you"), e instanceof Error ? e.message : String(e));
         } finally { setBusy(false); }
     };
     const undo = async () => {
         setBusy(true);
         try {
-            await api.undoRememberLine(sentence);
-            setOutcome('undone');
+            const r = await api.undoRememberLine(sentence);
+            // Already taken out (in Settings, meanwhile): nothing was removed
+            // now, so the card says so instead of "Removed".
+            if (r.gone) addToast('info', t("That line was no longer in About you"));
+            setOutcome(r.gone ? 'gone' : 'undone');
             refreshAboutYou();
         } catch (e) {
             addToast('error', t("Could not take it out of About you"), e instanceof Error ? e.message : String(e));

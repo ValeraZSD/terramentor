@@ -174,7 +174,8 @@ app.post('/api/assistant/remember/undo', (req, res) => {
     try {
         res.json(undoRememberLine({ sentence: req.body?.sentence }));
     } catch (e) {
-        res.status(500).json(errorBody(e));
+        const status = e?.status || 500;
+        res.status(status).json(errorBody(e, status));
     }
 });
 

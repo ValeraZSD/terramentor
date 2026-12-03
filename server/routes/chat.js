@@ -30,12 +30,14 @@ function createConversation(title, nodeId) {
  * The parts of a message the learner did not type (pasted or dropped text, a
  * prefilled question), as the composer reported them: text only, at most 20.
  * A span edited after it was pasted is kept too: its words then count as not
- * typed anywhere in the message. A tapped answer is untyped whole. Read by
- * server/rememberLine.js, so a sentence offered for About you is their own.
+ * typed anywhere in the message. A tapped answer is untyped whole. A request
+ * with no `untyped` field says nothing about what was typed: null, and none of
+ * it counts as theirs. Read by server/rememberLine.js, so a sentence offered
+ * for About you is their own.
  */
 function untypedSpans(message, spans, picked) {
     if (picked) return message.trim() ? [message] : [];
-    if (!Array.isArray(spans)) return [];
+    if (!Array.isArray(spans)) return null;
     const kept = [...new Set(spans.filter(s => typeof s === 'string' && s.trim()))];
     // More, or longer, than a row should hold: the whole message counts as
     // not typed, never the part a cut would have left out.

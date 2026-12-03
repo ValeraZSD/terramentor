@@ -6,7 +6,7 @@ import Markdown from './Markdown';
 import { splitOpenTargets, splitDestinations, splitTutorActions, type Destination } from '../utils/tutorActions';
 import { splitSettingChanges } from '../utils/assistantSettings';
 import { inlineArrow, isRtl } from '../utils/direction';
-import { splitChecks, splitWriteBlocks } from '../utils/assistantWrites';
+import { splitChecks, splitWriteBlocks, untypedOfSend } from '../utils/assistantWrites';
 import {
     CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, ProjectChangeProposals,
     RememberProposals, ReportProposals, SaveProposals, TopicChangeProposals, WrongProposals,
@@ -1473,7 +1473,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const sentAttachments = sentFiles.map(f => f.server).filter((a): a is ChatAttachment => !!a);
         // A retry whose spans are not known (a question read back from the
         // log) counts as not typed at all: never offered back as theirs.
-        const sentUntyped = keepComposer ? [] : fromComposer ? untypedRef.current : (retryUntyped ?? [message]);
+        const sentUntyped = untypedOfSend({
+            message, picked: keepComposer, given: retryUntyped, retry: !fromComposer, composer: fromComposer ? untypedRef.current : [],
+        });
         if (fromComposer) untypedRef.current = [];
         // The same words, with no new files, under a STORED question that has
         // no answer (a turn the app stopped under): the server answers that
@@ -2190,7 +2192,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     let choicesDrawn = choices.length === 0;
                     const prepared = writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + choices.length > 0;
+                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + choices.length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
@@ -2545,7 +2547,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     <Button
                         size="sm"
                         disabled={cannotAnswer}
-                        onClick={() => send(tr("Please continue your previous answer from exactly where you stopped."))}
+                        onClick={() => { const ask = tr("Please continue your previous answer from exactly where you stopped."); send(ask, { untyped: [ask] }); }}
                         title={tr("Ask the AI to continue where it stopped")}
                         icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
                     >
@@ -2557,7 +2559,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 {messages.length === 0 && !streaming && !showList && composer.files.length === 0 && (
                     <div className="flex flex-wrap gap-1.5">
                         {(behind ? [...QUICK_PROMPTS, BEHIND_PROMPT] : QUICK_PROMPTS).map(p => (
-                            <Chip key={p} disabled={cannotAnswer} onClick={() => send(tr(p))}>
+                            <Chip key={p} disabled={cannotAnswer} onClick={() => send(tr(p), { untyped: [tr(p)] })}>
                                 {tr(p)}
                             </Chip>
                         ))}

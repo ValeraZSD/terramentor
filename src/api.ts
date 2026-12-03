@@ -1389,7 +1389,7 @@ export const api = {
      */
     streamAssistant: async function* (
         message: string,
-        { conversationId, context, attachments = [], picked = false, untyped = [] }: {
+        { conversationId, context, attachments = [], picked = false, untyped }: {
             conversationId: number | null;
             context: {
                 view?: string; projectId?: number | null; nodeId?: number | null; feedItemId?: number | null;
@@ -1401,14 +1401,15 @@ export const api = {
             /** The message is an answer pressed under the assistant's question, not typed. */
             picked?: boolean;
             /** Text in the message the learner did not type (pasted, dropped,
-             *  filled in by a screen): never offered back as theirs. */
+             *  filled in by a screen): never offered back as theirs. `[]` says
+             *  all of it was typed; left out, none of it counts as typed. */
             untyped?: string[];
         },
         handlers: ChatStreamHandlers,
     ) {
         yield* streamChatSse(
             `${SSE_BASE}/ai/assistant/stream`,
-            { message, conversationId, context, attachments, timeZone: clientTimeZone(), ...(picked ? { picked: true } : {}), ...(untyped.length ? { untyped } : {}) },
+            { message, conversationId, context, attachments, timeZone: clientTimeZone(), ...(picked ? { picked: true } : {}), ...(untyped ? { untyped } : {}) },
             handlers,
         );
     },

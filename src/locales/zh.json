@@ -3464,6 +3464,7 @@
   "That is not valid JSON": "这不是有效的 JSON",
   "That is not valid JSON ({{detail}}). If the reply was cut off, ask the chat to continue and paste the whole thing.": "这不是有效的 JSON（{{detail}}）。如果回复被截断，请让聊天继续写完，再粘贴完整内容。",
   "That item is not here any more.": "该项目已不在这里。",
+  "That line was no longer in About you": "这一行已不在“关于你”中",
   "That link could not be read.": "无法读取该链接。",
   "That model is already in the list": "该模型已在列表中",
   "That name is too long for the map.": "该名称对地图来说太长。",

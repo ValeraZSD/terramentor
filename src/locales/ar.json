@@ -4634,6 +4634,7 @@
   "That is not valid JSON": "هذا ليس JSON صالحا",
   "That is not valid JSON ({{detail}}). If the reply was cut off, ask the chat to continue and paste the whole thing.": "هذا ليس JSON صالحا ({{detail}}). إذا انقطع الرد، يرجى طلب المتابعة من المحادثة ولصق الرد كاملا.",
   "That item is not here any more.": "لم يعد هذا العنصر هنا.",
+  "That line was no longer in About you": "لم يعد هذا السطر في عنك",
   "That link could not be read.": "تعذر قراءة هذا الرابط.",
   "That model is already in the list": "هذا النموذج موجود في القائمة بالفعل",
   "That name is too long for the map.": "هذا الاسم أطول من أن يناسب الخريطة.",

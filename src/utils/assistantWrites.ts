@@ -643,6 +643,26 @@ const REMEMBER_MAX = 200;
 const MAX_REMEMBERS = 1;
 
 /**
+ * What a message the drawer sends holds that the learner did not type, sent
+ * with it as `untyped` (server/routes/chat.js) so the server never offers those
+ * words back for About you (server/rememberLine.js):
+ *   - `given`: text the app wrote for them (a starter chip, "continue"), whole;
+ *   - `picked`: a tapped answer; the server takes it as untyped whole, so the
+ *     composer's notes (which belong to the draft still in it) stay out;
+ *   - `retry`: a question sent again whose spans are not known counts as not
+ *     typed at all;
+ *   - otherwise what the composer noted as pasted or dropped.
+ */
+export function untypedOfSend({ message, composer = [], given, picked = false, retry = false }: {
+    message: string; composer?: string[]; given?: string[]; picked?: boolean; retry?: boolean;
+}): string[] {
+    if (picked) return [];
+    if (given) return given;
+    if (retry) return [message];
+    return composer;
+}
+
+/**
  * A sentence for About you: one line, or nothing. Whether it may be offered
  * (their own typed words, no refused kind) is the server's check, asked
  * before the preview draws anything.

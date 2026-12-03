@@ -3464,6 +3464,7 @@
   "That is not valid JSON": "有効なJSONではありません",
   "That is not valid JSON ({{detail}}). If the reply was cut off, ask the chat to continue and paste the whole thing.": "有効な JSON ではありません（{{detail}}）。返答が途中で切れている場合は、チャットに続きを書かせてから全体を貼り付けてください。",
   "That item is not here any more.": "その項目はもうありません。",
+  "That line was no longer in About you": "その行はもう「あなたについて」にありませんでした",
   "That link could not be read.": "そのリンクを読み取れませんでした。",
   "That model is already in the list": "そのモデルはすでにリストにあります",
   "That name is too long for the map.": "その名前はマップには長すぎます。",
