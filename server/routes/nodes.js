@@ -633,12 +633,18 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
         if (lineOf(node.id).has(moving.id)) return res.status(400).json(keyed('A node cannot be moved under one of its own descendants'));
     }
     const { container, removed } = db.transaction(() => {
+        // The group as it reads now, so the new row takes the topic's exact
+        // place even beside a sibling on the same number (ties read by id, and
+        // the new row's id is the highest).
+        const group = siblingGroupStmt.all(node.project_id, node.parent_id);
         const id = Number(db.prepare(`
             INSERT INTO nodes (project_id, parent_id, title, description, notes, status, is_note, position)
             VALUES (?, ?, ?, ?, ?, 'not_started', 0, ?)
         `).run(node.project_id, node.parent_id, title.trim(), '', '', node.position).lastInsertRowid);
         moveNodeStmt.run(id, node.id);
         nodePositionStmt.run(0, node.id);
+        group.map(s => (s.id === node.id ? { id, position: -1 } : s))
+            .forEach((s, idx) => { if (s.position !== idx) nodePositionStmt.run(idx, s.id); });
         let removed = [];
         if (add !== undefined) insertTopic(node.project_id, id, add.trim(), 1);
         if (moving) {

@@ -266,6 +266,20 @@ try {
         ok('the new section takes rows like any other', more.status === 200, `${more.status} ${more.text.slice(0, 160)}`);
     }
 
+    // A sibling on the same number as the topic (rows written by another
+    // device, an old import): the new row still takes the topic's place, and
+    // the group is numbered again from 0.
+    const pTie = node(c2, null, 'Measures');
+    const tTie = node(c2, pTie, 'Length', { status: 'in_progress' });
+    const sTie = node(c2, pTie, 'Mass');
+    db.prepare('UPDATE nodes SET position = ? WHERE id = ?').run(rowOf(tTie).position, sTie);
+    const wTie = await call('POST', `/api/nodes/${tTie}/wrap`, { title: 'Length, in depth' });
+    const tieGroup = childrenOf(pTie);
+    ok('wrap beside a sibling on the same number: the new row is where the topic was, the group numbered 0..n',
+        wTie.status === 200 && JSON.stringify(tieGroup.map(r => r.id)) === JSON.stringify([wTie.json?.container?.id, sTie])
+            && tieGroup.every((r, i) => r.position === i),
+        `${wTie.status} ${JSON.stringify(tieGroup)}`);
+
     // The add door: the second topic is made in the same step.
     const t3 = node(c2, null, 'Geometry');
     card(t3);

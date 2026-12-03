@@ -11,6 +11,20 @@ import { TOPIC_NODE, projectTeaches } from './nodeRole.js';
 import { getRetention, reviewDue } from './decks.js';
 import { getScheduleSummary } from './scheduling.js';
 import { projectProgressById } from './progress.js';
+import * as tasks from './tasks.js';
+
+/**
+ * Where a course made from a link, a file or a title (`made_from`) stands
+ * while its topics are written in one call (server/shortCourses.js):
+ * `building` while that call runs or waits its turn, `failed` when it ended
+ * with no topics (the card offers Try again), null once it has topics, and
+ * null for every other course and for one with topics, even while a run in
+ * phases writes more of it (that run has its own screen).
+ */
+export function creationState(project) {
+    if (!project.made_from || project.node_count) return null;
+    return project.ai_generating || tasks.findActive({ kind: 'short_course', projectId: project.id }) ? 'building' : 'failed';
+}
 
 // Counts come in two flavours and the difference matters:
 //
@@ -39,7 +53,8 @@ export const PROJECT_SUMMARY_SQL = `
         nc.last_done_at as last_done_at,
         COALESCE(fc.due_flashcard_count, 0) as due_flashcard_count,
         COALESCE(cc.card_count, 0) as card_count,
-        COALESCE(cc.seen_card_count, 0) as seen_card_count
+        COALESCE(cc.seen_card_count, 0) as seen_card_count,
+        COALESCE(ph.phase_count, 0) as phase_count
     FROM live_projects p
     LEFT JOIN (
         SELECT n.project_id,
@@ -84,6 +99,16 @@ export const PROJECT_SUMMARY_SQL = `
         JOIN live_nodes n ON n.id = f.node_id
         GROUP BY n.project_id
     ) cc ON cc.project_id = p.id
+    LEFT JOIN (
+        -- Phases: the rows at the top of a course that hold topics. A row at
+        -- the top with nothing in it is a topic, so a course with no phases
+        -- counts 0 and its card names only its topics.
+        SELECT t.project_id, COUNT(*) as phase_count
+        FROM live_nodes t
+        WHERE t.parent_id IS NULL AND t.is_note = 0
+          AND EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = t.id AND c.is_note = 0)
+        GROUP BY t.project_id
+    ) ph ON ph.project_id = p.id
     ORDER BY p.position
 `;
 
@@ -109,6 +134,7 @@ export function loadProjectSummaries() {
         // The course's recall target: every review surface schedules its cards
         // with it (`useProjectRetention` in src/utils/projectRetention.ts).
         project.desired_retention = getRetention(project.id);
+        project.creation_state = creationState(project);
         // The recalibration baseline is a per-leaf snapshot that only
         // server/scheduling.js reads, and it reads it from the row rather than
         // from here. On `p.*` it would ride along to every client that asks for
