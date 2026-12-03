@@ -410,7 +410,11 @@ const JUMPS = {
             await sleep(600);
         },
     },
-    'a deck section far down opened from search (the sidebar reveals it)': {
+    // The section is revealed where the course lists its sections: the
+    // Navigation column, or, on the Outline of a deck whose sections are all
+    // leaves (drawn as one topic list, with no Navigation column beside it),
+    // that list's own scroller.
+    'a deck section far down opened from search (its list reveals it)': {
         reach: deck,
         jump: async (page) => {
             await key(page, 'k', 'KeyK', 2 /* Ctrl */);
@@ -419,7 +423,7 @@ const JUMPS = {
             await page.evaluate(`(() => { const i = ${input}; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'Section 58'); i.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
             await page.waitFor(`document.querySelector('[data-selected="true"]')?.textContent.includes('Section 58')`, 'Section 58 in the results');
             await key(page, 'Enter');
-            await page.waitFor(`[...document.querySelectorAll('[data-sidebar-node-list] *')].some((e) => e.children.length === 0 && e.textContent.trim() === 'Section 58' && e.getBoundingClientRect().bottom <= innerHeight)`, 'Section 58 revealed in the sidebar');
+            await page.waitFor(`[...document.querySelectorAll('[data-sidebar-node-list] *, [data-topic-list] *')].some((e) => { const r = e.getBoundingClientRect(); return e.children.length === 0 && e.textContent.trim() === 'Section 58' && r.top >= 0 && r.bottom <= innerHeight; })`, 'Section 58 revealed in the sidebar or the Outline\'s list');
             await sleep(600);
         },
     },
