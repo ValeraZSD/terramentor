@@ -12,17 +12,19 @@ import { getRetention, reviewDue } from './decks.js';
 import { getScheduleSummary } from './scheduling.js';
 import { projectProgressById } from './progress.js';
 import * as tasks from './tasks.js';
+import { isWrittenInPhases } from './creationState.js';
 
 /**
  * Where a course made from a link, a file or a title (`made_from`) stands
  * while its topics are written in one call (server/shortCourses.js):
  * `building` while that call runs or waits its turn, `failed` when it ended
- * with no topics (the card offers Try again), null once it has topics, and
- * null for every other course and for one with topics, even while a run in
- * phases writes more of it (that run has its own screen).
+ * with no topics (the card offers Try again). Null once that call finished
+ * (`creation_finished` 1, even if its topics were deleted later), while a run
+ * in phases writes it (that run has its own screen), once it has topics, and
+ * for every other course (server/creationState.js).
  */
 export function creationState(project) {
-    if (!project.made_from || project.node_count) return null;
+    if (!project.made_from || project.creation_finished === 1 || isWrittenInPhases(project) || project.node_count) return null;
     return project.ai_generating || tasks.findActive({ kind: 'short_course', projectId: project.id }) ? 'building' : 'failed';
 }
 

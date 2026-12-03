@@ -16,14 +16,18 @@
 // The ranges keep a phase's sections at or under BATCH_MAX, so a phase's topics
 // are written by the batched call, which also sees every sibling.
 
-/** Each size's range per level: [fewest asked for, most kept]. */
+/**
+ * Each size's range per level: [fewest asked for, most kept]. The smallest is
+ * `small`, never "short": a short course is the one with no phases
+ * (SHORT_TOPICS below), and the word means that one thing everywhere.
+ */
 export const COURSE_SIZES = Object.freeze({
-    short: Object.freeze({ phases: [2, 4], sections: [2, 4], topics: [3, 5] }),
+    small: Object.freeze({ phases: [2, 4], sections: [2, 4], topics: [3, 5] }),
     standard: Object.freeze({ phases: [3, 6], sections: [3, 5], topics: [3, 5] }),
     full: Object.freeze({ phases: [5, 10], sections: [3, 6], topics: [3, 6] }),
     // Asked for only by a learner who picked Medium in the New course form; the
-    // plan never chooses it. It fills the gap between a short course (one level
-    // of 3 to 8 topics) and the smallest course Long can be (a standard course,
+    // plan never chooses it. It fills the gap between a short course (one level,
+    // SHORT_TOPICS) and the smallest course Long can be (a standard course,
     // 27 topics or more), and stays under that, so the form's three sizes climb.
     medium: Object.freeze({ phases: [2, 3], sections: [2, 2], topics: [3, 4] }),
 });
@@ -31,19 +35,25 @@ export const COURSE_SIZES = Object.freeze({
 /**
  * A short course's topics, fewest and most: one level, no phases
  * (shortCourses.js SHORT). Here, beside the phased sizes, so the New course
- * form states every size from one place; this module imports nothing.
+ * form states every size from one place; this module imports nothing. It ends
+ * where Medium starts, so no number of topics falls between the form's sizes.
  */
-export const SHORT_TOPICS = Object.freeze([3, 8]);
+export const SHORT_TOPICS = Object.freeze([3, topicRange('medium')[0]]);
 
 /** The sizes the phase plan chooses between; `medium` is the learner's alone. */
-export const PLAN_SIZES = Object.freeze(['short', 'standard', 'full']);
+export const PLAN_SIZES = Object.freeze(['small', 'standard', 'full']);
 
 /** A plan that names no size, or one we do not know, is a standard course. */
 export const DEFAULT_COURSE_SIZE = 'standard';
 
-/** The size a reply named, or the default. */
+/**
+ * The size a reply named, or the default. "short", the smallest size's old
+ * name, is still read as `small`: a model that answers with it judged the
+ * course small, and the default would make it larger than it judged.
+ */
 export function readCourseSize(value) {
     const key = String(value ?? '').trim().toLowerCase();
+    if (key === 'short') return 'small';
     return PLAN_SIZES.includes(key) ? key : DEFAULT_COURSE_SIZE;
 }
 
@@ -64,13 +74,13 @@ export function readSizeChoice(value) {
 /**
  * The plan size a learner's choice holds the phases to, given what the plan
  * judged: Medium is always medium; Full is a course of weeks or more, so the
- * plan's own "short" is raised to standard; Short reaches the phases only when
+ * plan's own "small" is raised to standard; Short reaches the phases only when
  * its material was too long for one level (or the short answer failed), and
  * is then the smallest phased size; Auto keeps the plan's call.
  */
 export function sizeFromChoice(choice, planned) {
     if (choice === 'medium') return 'medium';
-    if (choice === 'short') return 'short';
+    if (choice === 'short') return 'small';
     if (choice === 'full') return planned === 'full' ? 'full' : 'standard';
     return planned;
 }
@@ -88,7 +98,7 @@ export function topicRange(size) {
  * that stopped early is sure to have written.
  */
 export function sizeForPhaseCount(n) {
-    for (const key of ['short', 'standard', 'full']) {
+    for (const key of PLAN_SIZES) {
         if (n <= COURSE_SIZES[key].phases[1]) return key;
     }
     return 'full';
