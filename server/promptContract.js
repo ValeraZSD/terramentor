@@ -117,10 +117,13 @@ export const CONTRACT = Object.freeze({
     'verify.visual': row('VERIFY', 'feedQuality.js vetLessonVisuals', 8192, {
         pieces: { topic: null, path: null, material: null, lessons: null, drills: null, language: null },
     }),
-    'verify.items': row('VERIFY', 'feedQuality.js checkItemKeys', 8192),
-    'verify.items_arbiter': row('VERIFY', 'feedQuality.js checkItemKeys', 8192),
-    'verify.card': row('VERIFY', 'assistantChecks.js', 8192),
-    'verify.card_arbiter': row('VERIFY', 'assistantChecks.js', 8192),
+    // The item and card checks read their writer's material, the lessons and
+    // the passages from the learner's files beside the items: the question
+    // check's step.
+    'verify.items': row('VERIFY', 'feedQuality.js checkItemKeys', 16384),
+    'verify.items_arbiter': row('VERIFY', 'feedQuality.js checkItemKeys', 16384),
+    'verify.card': row('VERIFY', 'assistantChecks.js', 16384),
+    'verify.card_arbiter': row('VERIFY', 'assistantChecks.js', 16384),
 
     // ---- study material ------------------------------------------------------
     'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
@@ -170,7 +173,6 @@ export const inContract = (id) => Object.hasOwn(CONTRACT, id);
 // The changes that close the known gaps, by the name a KNOWN_GAPS row gives.
 export const CHANGES = Object.freeze({
     lessons: 'one lesson reader for every call that should see the lessons',
-    source: 'checkers read the text their writer read',
     language: 'a language line on every call',
     assistant: 'the assistant\'s page block within the caps',
 });
@@ -181,28 +183,17 @@ export const CHANGES = Object.freeze({
 //   over-budget   with a very long topic, the prompt does not fit `numCtx`
 //   other-source  the call's checker does not read the text its writer read
 const gaps = (change, kind, piece, calls) => calls.map(call => Object.freeze({ call, piece, kind, change }));
-const otherSource = (call, writers) => writers.map(writer => Object.freeze({ call, piece: null, kind: 'other-source', writer, change: 'source' }));
 
 export const KNOWN_GAPS = Object.freeze([
     // Calls that do not read the lessons at all.
     ...gaps('lessons', 'missing', 'lessons', ['material.cards', 'cards.write', 'explain.question', 'placement.write', 'paper.write']),
     ...gaps('lessons', 'missing', 'drills', ['material.cards', 'cards.write', 'explain.question', 'placement.write', 'paper.write']),
     // The feed's question on a part with no lesson read yet, and the checker
-    // of every writer above that reads no lessons.
-    ...gaps('lessons', 'missing', 'lessons', ['feed.question', 'verify.question']),
-    ...gaps('lessons', 'missing', 'drills', ['feed.question', 'verify.question']),
+    // of every writer above that reads no lessons: a checker reads what its
+    // writer read.
+    ...gaps('lessons', 'missing', 'lessons', ['feed.question', 'verify.question', 'verify.items', 'verify.items_arbiter']),
+    ...gaps('lessons', 'missing', 'drills', ['feed.question', 'verify.question', 'verify.items', 'verify.items_arbiter']),
     ...gaps('language', 'missing', 'language', [
         'grade.answer', 'feed.explain_back', 'paper.grade_text', 'visual.caption', 'visual.revise', 'visual.repair',
-        'verify.lesson', 'verify.items', 'verify.items_arbiter', 'verify.card', 'verify.card_arbiter',
     ]),
-    ...gaps('source', 'missing', 'path', ['verify.lesson', 'verify.items', 'verify.items_arbiter', 'verify.card', 'verify.card_arbiter']),
-    ...gaps('source', 'missing', 'material', ['verify.lesson', 'verify.items', 'verify.items_arbiter', 'verify.card', 'verify.card_arbiter']),
-    ...gaps('source', 'missing', 'lessons', ['verify.items', 'verify.items_arbiter', 'verify.card', 'verify.card_arbiter']),
-    ...gaps('source', 'missing', 'drills', ['verify.items', 'verify.items_arbiter', 'verify.card', 'verify.card_arbiter']),
-    // The question checker does not read the lessons and drills the feed's
-    // writer read.
-    ...otherSource('verify.question', ['feed.question']),
-    ...otherSource('verify.items', ['material.cards', 'material.lesson_cards', 'cards.write']),
-    // The lesson check reads the part, not the Overview and passages it was written from.
-    ...otherSource('verify.lesson', ['feed.lesson']),
 ]);

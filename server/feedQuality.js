@@ -796,12 +796,17 @@ export function hasComputation(markdown) {
  * Returns { ok, available, reason, quote, computes } — `computes` says whether
  * the arithmetic rule was in play, which is how the card words a fault that
  * survived every rewrite.
+ *
+ * `source` is what the segment's writer read (promptContext.js `sourceFor`,
+ * the passages from the learner's files included), so a statement taken from
+ * the learner's own document is read against it and not called false from
+ * memory; `language` is the course's language line (`languagePiece`).
  */
-export async function auditLesson(nodeTitle, partTitle, markdown, { priorParts = [], signal } = {}) {
+export async function auditLesson(nodeTitle, partTitle, markdown, { priorParts = [], signal, source = '', language = '' } = {}) {
     const computes = hasComputation(markdown);
     try {
         const { system, user } = AI_PROMPTS.feed_lesson_audit(
-            nodeTitle, partTitle, stripSpecFences(markdown), priorParts, { computes },
+            nodeTitle, partTitle, stripSpecFences(markdown), priorParts, { computes, source, language },
         );
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.lesson' });
         const parsed = parseObject(resp, 'verdict');
@@ -1162,6 +1167,11 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
  * wrong, the question or the item, is the caller's call (`vetLessonDrills`).
  * A question the app wrote itself (a word list's) is not asked about.
  *
+ * `source` and `language`: the text the items' writer read and the course's
+ * language line (promptContext.js `sourceFor`, `languagePiece`), read by both
+ * passes and the second look. An item about the learner's own file has no
+ * answer from the subject alone.
+ *
  * Returns `{ gone: Map<index, reason>, misfit: Set<index>, unchecked: string | null, judged: Set<index>, judgedEveryPass: Set<index>, failedPasses: number }`:
  * `unchecked` says why some items got no verdict from either pass, and an item
  * with no verdict is never in `gone` — a checker that could not answer is not
@@ -1182,7 +1192,7 @@ export function isShortKey(key) {
     return s.length > 0 && s.length <= 32 && s.split(/\s+/).length <= 4;
 }
 
-export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit = false, alone = false } = {}) {
+export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit = false, alone = false, source = '', language = '' } = {}) {
     const items = set.items;
     const askFit = fit && Boolean(set.promptLabel);
     const gone = new Map(drillDefects(items).map(d => [d.i, d.reason]));
@@ -1206,7 +1216,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
         const free = single || pass > 0;
         let verdicts = null;
         try {
-            const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items), { fit: askFit });
+            const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items), { fit: askFit, source, language });
             const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.items' });
             const answers = parseObject(resp, 'answers')?.answers;
             if (Array.isArray(answers)) {
@@ -1254,7 +1264,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
         });
         let verdicts = null;
         try {
-            const { system, user } = AI_PROMPTS.feed_drill_arbiter(nodeTitle, set, rows);
+            const { system, user } = AI_PROMPTS.feed_drill_arbiter(nodeTitle, set, rows, { source, language });
             const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.items_arbiter' });
             const list = parseObject(resp, 'verdicts')?.verdicts;
             if (Array.isArray(list)) verdicts = new Map(list.map((v, k) => [Number.isInteger(v?.n) ? v.n : k + 1, String(v?.correct || '').trim().toLowerCase()]));
@@ -1309,7 +1319,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
  * whole (drillCheck.js). A verifier that cannot be asked keeps the drill,
  * unchecked and reported.
  */
-export async function vetLessonDrills(markdown, nodeTitle, { signal } = {}) {
+export async function vetLessonDrills(markdown, nodeTitle, { signal, source = '', language = '' } = {}) {
     let text = String(markdown || '');
     const removed = [];
     const unchecked = [];
@@ -1317,9 +1327,9 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal } = {}) {
         const parsed = parseDrillBody(drill.body);
         // The player cannot read it either and serves nothing: no key to check.
         if (!parsed || parsed.items.length < 2) continue;
-        let { gone, misfit, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal, fit: true });
+        let { gone, misfit, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal, fit: true, source, language });
         let target = parsed;
-        let source = drill;
+        let fence = drill;
         if (misfit.size > parsed.items.length / 2 && parsed.items.every((_, i) => misfit.has(i) || gone.has(i))) {
             // No item asks the drill's question: the QUESTION is the wrong
             // half. It comes off, and the items' keys are checked again
@@ -1328,9 +1338,9 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal } = {}) {
             delete obj.prompt_label;
             delete obj.promptLabel;
             target = { ...parsed, obj, promptLabel: '' };
-            source = { ...drill, block: `\`\`\`${drill.lang}\n${JSON.stringify(obj)}\n\`\`\`` };
+            fence = { ...drill, block: `\`\`\`${drill.lang}\n${JSON.stringify(obj)}\n\`\`\`` };
             removed.push({ drill: parsed.title, label: parsed.promptLabel.slice(0, 120), reason: 'no item asks the drill\'s question, so the question was taken off and the items checked again without it' });
-            ({ gone, unchecked: why } = await checkItemKeys(nodeTitle, target, { signal }));
+            ({ gone, unchecked: why } = await checkItemKeys(nodeTitle, target, { signal, source, language }));
         } else {
             // A few items do not ask a question the rest answer: those ITEMS
             // are the wrong half, and go like a wrong key.
@@ -1338,13 +1348,13 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal } = {}) {
         }
         if (why) unchecked.push({ drill: parsed.title, reason: why });
         if (!gone.size) {
-            if (source !== drill) text = replaceDrill(text, drill.block, source.block);
+            if (fence !== drill) text = replaceDrill(text, drill.block, fence.block);
             continue;
         }
         for (const [i, reason] of gone) {
             removed.push({ drill: parsed.title, prompt: parsed.items[i].prompt.slice(0, 120), key: parsed.items[i].answer.slice(0, 120), reason });
         }
-        const replacement = rewriteDrill(source, target, [...gone.keys()]);
+        const replacement = rewriteDrill(fence, target, [...gone.keys()]);
         if (replacement == null) removed.push({ drill: parsed.title, reason: `${gone.size} of ${parsed.items.length} items failed — the whole drill was removed` });
         text = replaceDrill(text, drill.block, replacement);
     }
