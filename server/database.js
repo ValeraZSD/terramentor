@@ -1276,16 +1276,15 @@ try {
     console.error('[DB] keeping the first lesson read failed:', err.message);
   }
   // A closed topic asks nothing more, so its unanswered questions and its
-  // paper exercise go. Its LESSON stays, and the outline its parts were
-  // written from: Study on a finished topic shows its parts, read or not,
-  // the next topic's writer reads the read ones, and a part missing from its slot is
-  // one the writer would write again (server/savedLessons.js).
+  // paper exercise go. Its LESSON stays, and its outline, whether or not a
+  // part was written from it yet: Study on a finished topic shows its parts,
+  // read or not, the next topic's writer reads the read ones, and a part
+  // missing from its slot is written again from that outline. A course update
+  // keeps the same rows (WRITTEN_FROM_OLD_TEXT in server/savedLessons.js).
   db.prepare(`
     DELETE FROM feed_items
     WHERE node_id IN (SELECT id FROM nodes WHERE status IN ('completed', 'skipped'))
-      AND kind <> 'lesson'
-      AND NOT (kind = 'plan' AND EXISTS (
-        SELECT 1 FROM feed_items part WHERE part.node_id = feed_items.node_id AND part.kind = 'lesson'))
+      AND kind NOT IN ('lesson', 'plan')
   `).run();
 
   // One slot per (node, kind, seq) — enforced by the database rather than by

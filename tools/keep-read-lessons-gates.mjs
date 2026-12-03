@@ -13,7 +13,8 @@
 //
 //   1. after the restart, a finished topic's read parts and its outline are
 //      there, word for word and in order, and a skipped topic's too; its
-//      unanswered question and its paper exercise are gone;
+//      unanswered question and its paper exercise are gone; an outline with
+//      no part written from it stays too;
 //   2. Study on the finished topic shows those parts, read-only, with no model
 //      call and nothing written (no evidence, no mastery, no status, no feed
 //      row, no log); a topic finished before parts were kept shows its
@@ -96,7 +97,7 @@ const T = {
     B: 'Wave behaviour',      // skipped: one part read, no bank
     C: 'Sound waves',         // open: part 1 written, not read
     D: 'Echoes',              // open: part 1 read, part 2 written
-    E: 'Heat transfer',       // finished before parts were kept: nothing saved
+    E: 'Heat transfer',       // finished before parts were kept: an outline, no part
     F: 'Pressure',            // open: part 1 written, not read
 };
 const OVERVIEW = (title) => `Overview of ${title.toLowerCase()}: what it is and why it matters.`;
@@ -173,6 +174,7 @@ if (phase === 'seed') {
     part('C', 1, 2, C1, false);
     plan('D', ['Reflected sound', 'Distance']);
     part('D', 1, 2, D1, true); part('D', 2, 2, D2, false);
+    plan('E', ['Conduction', 'Convection']);
     plan('F', ['Force and area', 'Units']);
     part('F', 1, 2, F1, false);
 
@@ -315,7 +317,10 @@ ok('the skipped topic\'s part is there too', JSON.stringify(lessonTexts(N.B)) ==
 ok('its unanswered question and its paper exercise are gone (a closed topic asks nothing more)',
     !rows(N.A, 'question').some(r => r.status === 'ready') && rows(N.A, 'practice').length === 0,
     JSON.stringify([rows(N.A, 'question').map(r => r.status), rows(N.A, 'practice').length]));
-ok('an open topic is untouched', JSON.stringify(rows(N.D, 'lesson').map(r => r.content)) === JSON.stringify([D1, D2]));
+ok('a finished topic\'s outline stays even with no part written from it (as a course update keeps it)',
+    rows(N.E, 'plan').length === 1 && json(rows(N.E, 'plan')[0].content)?.parts?.[1]?.title === 'Convection' && rows(N.E, 'lesson').length === 0,
+    JSON.stringify([rows(N.E, 'plan').length, rows(N.E, 'lesson').length]));
+ok('an open topic is untouched',JSON.stringify(rows(N.D, 'lesson').map(r => r.content)) === JSON.stringify([D1, D2]));
 
 console.log('\n2. Study on a finished topic shows those parts, and writes nothing');
 await settle();
