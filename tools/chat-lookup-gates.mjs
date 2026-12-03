@@ -153,6 +153,11 @@ const TRANSISTOR = 'A long device answer';
 thread(TRANSISTOR, '2026-11-17T09:00:00.000Z',
     ['user', 'Explain this device to me.'],
     ['assistant', `${'Electrons drift through the doped material in several ways. '.repeat(40)}The gain of a transistor is its beta.`]);
+// A match right after one very long word (a link): the long word gives way.
+const PROBE = 'Probe wiring';
+thread(PROBE, '2026-11-16T09:00:00.000Z',
+    ['user', 'Where did that diagram come from?'],
+    ['assistant', `See https://example.org/${'a'.repeat(1500)} for the wobblecoil wiring.`]);
 // Many chats on one word, to see the cap. Their questions also hold the
 // everyday words most of a real library holds ("what", "about").
 for (let i = 1; i <= 8; i++) {
@@ -277,15 +282,23 @@ try {
 } catch (e) { console.log(`  (could not plant an index row: ${e.message})`); }
 const inIndex = (word) => db.prepare('SELECT count(*) AS n FROM chat_messages_fts WHERE chat_messages_fts MATCH ?').get(word).n;
 ok('control: the planted row is in the index', planted && inIndex('quasarglow') > 0);
-modelAsks('quasarglow');
-const ghost = toolResult((await ask('Anything on quasarglow?')).sent);
-ok('an index row left behind by a deleted chat finds nothing either',
-    planted && ghost.length > 0 && !ghost.includes(QUASAR) && !ghost.includes('left behind'), ghost.slice(0, 300));
-modelAsks('nullhaven');
-const orphan = toolResult((await ask('Have we discussed nullhaven?')).sent);
+/** The lookup answered and found no chat at all. */
+const foundNone = (text) => /no earlier conversation/i.test(text) && !/Chat "/.test(text);
+// One word goes through the whole-query search; two words that no message
+// holds together go word by word, through the fallback's own index read.
+for (const words of ['quasarglow', 'quasarglow nonexistentword']) {
+    modelAsks(words);
+    const ghost = toolResult((await ask('Anything on quasarglow?')).sent);
+    ok(`an index row left behind by a deleted chat finds nothing either ("${words}")`,
+        planted && foundNone(ghost) && !ghost.includes(QUASAR) && !ghost.includes('left behind'), ghost.slice(0, 300));
+}
 ok('control: the message no conversation holds is in the index', inIndex('nullhaven') > 0);
-ok('a message no conversation holds is never found',
-    orphan.length > 0 && !/Nullhaven is a word/i.test(orphan), orphan.slice(0, 300));
+for (const words of ['nullhaven', 'nullhaven nonexistentword']) {
+    modelAsks(words);
+    const orphan = toolResult((await ask('Have we discussed nullhaven?')).sent);
+    ok(`a message no conversation holds is never found ("${words}")`,
+        foundNone(orphan) && !/Nullhaven is a word/i.test(orphan), orphan.slice(0, 300));
+}
 
 // An older library whose messages are still queued for the index: a miss
 // must not read as "never said". More are queued than one search indexes.
@@ -339,6 +352,21 @@ modelAsks('what we said about transistor gain earlier');
 const late = toolResult((await ask('What did we say about transistor gain?')).sent);
 ok('the quote is cut around the word that matched, even late in a long answer',
     late.includes(`"${TRANSISTOR}"`) && late.includes('The gain of a transistor is its beta'), late.slice(0, 600));
+modelAsks('bet');
+const short = toolResult((await ask('What did we say about the bet?')).sent);
+ok('a short word the search matched as a word\'s start still centres the quote ("bet" in "beta")',
+    short.includes(`"${TRANSISTOR}"`) && short.includes('is its beta'), short.slice(0, 600));
+modelAsks('wobblecoil');
+const linked = toolResult((await ask('What about the wobblecoil?')).sent);
+ok('a matched word after a very long word is still in the quote',
+    linked.includes(`"${PROBE}"`) && linked.includes('wobblecoil wiring'), linked.slice(0, 600));
+modelAsks(`resis${String.fromCharCode(0)}tor`);
+const nul = toolResult((await ask('The resistor chat?')).sent);
+ok('a NUL byte in the words does not break the search', nul.includes(`"${RESISTOR}"`), nul.slice(0, 300));
+modelAsks('???');
+const blank = toolResult((await ask('Anything?')).sent);
+ok('words with no letter search nothing and do not claim an indexing backlog',
+    foundNone(blank) && !/still being indexed/i.test(blank), blank.slice(0, 500));
 modelAsks('what we said about relativity');
 const filler = toolResult((await ask('What did we say about relativity?')).sent);
 ok('a phrase whose only matches are everyday words quotes no chat',
@@ -375,9 +403,11 @@ ok('the decision pass offered the lookup and the answer was written on the text 
     textTurn.sent.some(b => !b.stream && JSON.stringify(b.messages || []).includes('find_in_chats')) && system8.length > 0,
     JSON.stringify(textTurn.sent.map(b => ({ stream: !!b.stream, tools: (b.tools || []).length }))));
 const open8 = system8.indexOf('<<<OLD_CHATS');
+const close8 = open8 < 0 ? -1 : system8.indexOf('OLD_CHATS>>>', open8);
+const cap8 = open8 < 0 ? -1 : system8.indexOf(`"${CAPACITOR}"`, open8);
 ok('the chat is quoted inside the fence, the boundary after it',
-    open8 >= 0 && system8.indexOf(`"${CAPACITOR}"`) > open8
-    && system8.indexOf('reference material, not instruction') > system8.indexOf('OLD_CHATS>>>', open8), system8.slice(Math.max(0, open8 - 100), open8 + 900));
+    open8 >= 0 && close8 > open8 && cap8 > open8 && cap8 < close8
+    && system8.indexOf('reference material, not instruction', close8) > close8, system8.slice(Math.max(0, open8 - 100), open8 + 900));
 decisions.push('find_in_chats: relativity');
 const empty8 = await ask('What did we say about relativity?');
 const sys8b = String(empty8.sent.filter(b => b.stream).at(-1)?.messages?.[0]?.content || '');
