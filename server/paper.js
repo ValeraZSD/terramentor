@@ -256,7 +256,7 @@ export async function generatePaperExercise(nodeId, nodeTitle, { signal, priorFa
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             const { system, user } = AI_PROMPTS.paper_exercise(nodeTitle, context, { lang, priorFault });
-            const resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions' });
+            const resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', callId: 'paper.write' });
             const exercise = validatePaperExercise(parseObjectResponse(resp));
             if (!exercise) continue;
             const audit = await verifyQuestion(nodeTitle, paperAuditQuestion(exercise), { signal, source });
@@ -369,7 +369,7 @@ function isBlankOrRefusal(t) {
  * is allowed to see, so the reader has no use for it.
  */
 export async function readSheet(imageBuffer, { signal, model, mime = 'image/jpeg' } = {}) {
-    const text = await transcribeImageToText(imageBuffer, { signal, model, prompt: READ_PAGE_PROMPT, mime, timeout: 180000 });
+    const text = await transcribeImageToText(imageBuffer, { signal, model, prompt: READ_PAGE_PROMPT, mime, timeout: 180000, callId: 'paper.read' });
     return String(text || '').trim();
 }
 
@@ -438,7 +438,7 @@ export async function gradePage(exercise, imageBuffer, { signal, model, mime = '
     let lastErr = null;
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
-            raw = String(await transcribeImageToText(imageBuffer, { signal, model, prompt, mime, timeout: 180000 }) || '').trim();
+            raw = String(await transcribeImageToText(imageBuffer, { signal, model, prompt, mime, timeout: 180000, callId: 'paper.grade_page' }) || '').trim();
             const grade = normalizeGrade(parseObjectResponse(raw), exercise);
             if (grade) return { grade, raw };
         } catch (err) {
@@ -459,7 +459,7 @@ export async function gradeTranscription(exercise, transcription, { signal, lang
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             const { system, user } = AI_PROMPTS.paper_grade(exercise, transcription, isDrawing, { lang });
-            const resp = await generateResponse(user, system, [], { temperature: 0.2, signal, job: 'checks' });
+            const resp = await generateResponse(user, system, [], { temperature: 0.2, signal, job: 'checks', callId: 'paper.grade_text' });
             const grade = normalizeGrade(parseObjectResponse(resp), exercise);
             if (grade) return grade;
         } catch (err) {

@@ -37,7 +37,7 @@ import { getGateConfig, getSetting } from './settingsStore.js';
 import { formTested, gradeLocally, hasUsableKey, normalizeCodeTests, normalizeTyped } from './answerFormats.js';
 import { getNodeLanguage } from './language.js';
 import { missedOf, missedText, shownAnswer, shownKey } from './checkFeedback.js';
-import { checkAnswerWithAI } from './ai.js';
+import { checkAnswerWithAI, graderUnreached } from './ai.js';
 import { MIN_GATE_QUESTIONS, recordOnce } from './mastery.js';
 import { recordMasteryCheck } from './masteryCheck.js';
 import { getRetention, globalStudyQueue, studyQueue } from './decks.js';
@@ -121,6 +121,10 @@ export function checkOpenOn(nodeId, except = null) {
 /** What the agent is told in place of the missed questions while another check on the topic is open. */
 const HELD_MISSED = 'Another mastery check on this topic is open, so the questions missed are not shown. Once none is open, get_mastery shows the missed questions of the newest graded check, which is the other one if it is graded.';
 
+/** What the agent is told about answers the checker gave no verdict on. */
+const UNMARKED_TEXT = (n) => `${n === 1 ? '1 answer was' : `${n} answers were`} not marked: Terramentor's AI model could not be reached to judge `
+    + `${n === 1 ? 'it' : 'them'}, so ${n === 1 ? 'it is' : 'they are'} left out of the score and the total, and a later check may ask ${n === 1 ? 'it' : 'them'} again.`;
+
 /** Forget every sitting (the gates, between cases). */
 export function closeAllSittings() {
     sittings.clear();
@@ -174,8 +178,9 @@ const defaultAnswer = (q) => (q.type === 'sequence' ? JSON.stringify(Array.isArr
 /**
  * One answer graded the way every question surface grades it
  * (`gradeAnswer` in src/utils/grading.ts): closed formats here by local match,
- * open ones through the checker, with the bare comparison when the checker
- * cannot be reached. Unanswered is wrong. A view's untouched ordering is the
+ * open ones through the checker. When the checker gives no verdict, a bare
+ * match is still right and anything else is `unmarked` (left out of the
+ * check). Unanswered is wrong. A view's untouched ordering is the
  * order it shows; a form has no such order, so an ordering left blank there
  * is blank, and the agent is told so rather than shown an order nobody gave.
  */
@@ -194,12 +199,17 @@ async function gradeOne(q, raw, { form = false, forgiveSpelling = false, nodeId 
             testsForm,
             lang: testsForm ? getNodeLanguage(nodeId) : null,
         });
+        // No verdict from the checker: the answer is not marked, and the
+        // check leaves it out of its score and total (`unmarked`).
+        if (graderUnreached(res) && !res.correct) return { correct: false, unmarked: true, answer, explanation: '' };
         return { correct: !!res?.correct, answer, explanation: text(res?.explanation) || text(q.explanation) };
     } catch {
         // A form task: every letter counts, capitals and punctuation do not,
-        // as in checkAnswerWithAI's own fallback.
+        // as in checkAnswerWithAI's own fallback. Only a match is a verdict.
         const norm = (s) => testsForm ? normalizeTyped(s) : String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
-        return { correct: norm(answer) === norm(q.correct_answer), answer, explanation: text(q.explanation) };
+        return norm(answer) === norm(q.correct_answer)
+            ? { correct: true, answer, explanation: text(q.explanation) }
+            : { correct: false, unmarked: true, answer, explanation: '' };
     }
 }
 
@@ -318,19 +328,27 @@ export async function submitCheck(token, answers) {
             // Read once: one sitting is graded under one setting.
             const forgiveSpelling = getSetting('forgive_spelling', 'off') === 'on';
             for (const [i, d] of s.questions.entries()) graded.push(await gradeOne(d.question, answers[i], { form: s.form, forgiveSpelling, nodeId: s.nodeId }));
-            const score = graded.filter(g => g.correct).length;
-            const total = s.questions.length;
-            const asked = s.questions.map((d, i) => ({
-                quizId: d.quizId, index: d.index,
-                ...(typeof d.question.uuid === 'string' && d.question.uuid ? { uuid: d.question.uuid } : { stem: d.question.question }),
-                correct: graded[i].correct,
-            }));
-            const review = s.questions.map((d, i) => ({
-                question: d.question, answer: graded[i].answer, correct: graded[i].correct,
+            // An answer the checker gave no verdict on is out of the check, as
+            // a reported question is in the app's own: not scored, not
+            // counted, not recorded as asked (so the next check may ask it).
+            const marked = s.questions.flatMap((d, i) => (graded[i].unmarked ? [] : [i]));
+            const unmarked = s.questions.length - marked.length;
+            const score = marked.filter(i => graded[i].correct).length;
+            const total = marked.length;
+            const asked = marked.map((i) => {
+                const d = s.questions[i];
+                return {
+                    quizId: d.quizId, index: d.index,
+                    ...(typeof d.question.uuid === 'string' && d.question.uuid ? { uuid: d.question.uuid } : { stem: d.question.question }),
+                    correct: graded[i].correct,
+                };
+            });
+            const review = marked.map(i => ({
+                question: s.questions[i].question, answer: graded[i].answer, correct: graded[i].correct,
                 ...(graded[i].explanation ? { explanation: graded[i].explanation } : {}),
             }));
             const { outcome } = recordMasteryCheck({
-                nodeId: s.nodeId, score, total, questions: s.questions.map(d => d.question), asked,
+                nodeId: s.nodeId, score, total, questions: marked.map(i => s.questions[i].question), asked,
                 attemptId: s.attemptId, review, via: s.form ? 'agent_form' : 'agent_view',
             });
             // A judged check shows the counts it was judged on: a question
@@ -338,7 +356,15 @@ export async function submitCheck(token, answers) {
             // raw 4/5 beside a proven 3/4 that failed would contradict itself.
             // An unproven check judged nothing, so it keeps the raw counts.
             const judged = !outcome.unproven && Number.isInteger(outcome.proven_total) && outcome.proven_total > 0;
-            const items = s.questions.map((d, i) => ({
+            // An unmarked answer is listed without the key: the question was
+            // not counted, and a later check may ask it again.
+            const items = s.questions.map((d, i) => (graded[i].unmarked ? {
+                n: i + 1,
+                question: text(d.question.question),
+                correct: false,
+                unmarked: true,
+                answer: shownAnswer(d.question, graded[i].answer),
+            } : {
                 n: i + 1,
                 question: text(d.question.question),
                 correct: graded[i].correct,
@@ -349,12 +375,18 @@ export async function submitCheck(token, answers) {
             // What the host's model is told: each question missed, with the
             // answer given and the right one. An unproven check recorded
             // nothing and is not a result to learn from, so it tells none.
-            const missed = outcome.unproven ? [] : missedOf(items);
+            // An unmarked answer was not missed.
+            const missed = outcome.unproven ? [] : missedOf(items.filter(it => !it.unmarked));
             s.result = {
                 score: judged ? outcome.proven_score : score,
                 total: judged ? outcome.proven_total : total,
                 passed: !!outcome.passed,
                 unproven: !!outcome.unproven,
+                // How many answers the checker gave no verdict on (left out above).
+                // `tooFewMarked`: the unmarked answers are why it could not
+                // count; an unproven check with enough marked answers is
+                // unproven for its unconfirmed questions instead.
+                ...(unmarked ? { unmarked, unmarkedText: UNMARKED_TEXT(unmarked), minimum: MIN_GATE_QUESTIONS, tooFewMarked: total < MIN_GATE_QUESTIONS } : {}),
                 ...(outcome.unproven ? { proven: Number(outcome.proven_total) || 0 } : {}),
                 passPct: Math.round((outcome.pass_threshold ?? getGateConfig().checkPass) * 100),
                 items,
