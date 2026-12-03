@@ -6,11 +6,12 @@ import Markdown from './Markdown';
 import { splitOpenTargets, splitDestinations, splitTutorActions, type Destination } from '../utils/tutorActions';
 import { splitSettingChanges } from '../utils/assistantSettings';
 import { inlineArrow, isRtl } from '../utils/direction';
-import { splitChecks, splitWriteBlocks } from '../utils/assistantWrites';
+import { splitChecks, splitWriteBlocks, untypedOfSend } from '../utils/assistantWrites';
 import {
     CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, ProjectChangeProposals,
-    ReportProposals, SaveProposals, TopicChangeProposals, WrongProposals,
+    RememberProposals, ReportProposals, SaveProposals, TopicChangeProposals, WrongProposals,
 } from './AssistantProposals';
+import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import { CompareFootContext } from './CompareCard';
 import { compareTopicIds, type CompareCardProposal } from '../utils/compareBlocks';
 import { choicesLive, splitChoices } from '../utils/assistantChoices';
@@ -46,10 +47,11 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useTapGuard } from '../hooks/useTapGuard';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { holdReload } from '../utils/freshness';
-import { AlertTriangle, ArrowDown, ArrowUpRight, History, Loader2, Paperclip, RefreshCw, RotateCcw, Search, Send, Square, SquarePen, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUpRight, History, Loader2, Paperclip, RefreshCw, RotateCcw, Search, Send, Square, SquarePen, Trash2, UserRound, X } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
+import { FOCUS_RING } from './ui/vocabulary';
 import { Chip } from './ui/Chip';
 import { TextInput } from './ui/Field';
 import { searchFieldEscape } from '../utils/escapeKey';
@@ -540,6 +542,16 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         return () => { live = false; };
     }, [open, messages.length]);
     const [input, setInput] = useState('');
+    // Text in the composer the learner did not type: what they pasted or
+    // dropped, and what a screen filled in. Sent with the message so the
+    // server never offers those words back as theirs (server/rememberLine.js).
+    // Emptied with the composer.
+    const untypedRef = useRef<string[]>([]);
+    const noteUntyped = (text: string | undefined) => {
+        // Past the server's 20 spans the whole message counts as not typed
+        // (routes/chat.js), so nothing here is ever dropped.
+        if (text?.trim()) untypedRef.current = [...untypedRef.current, text];
+    };
     // Files attached in the composer, uploaded as they are picked
     // (hooks/useComposerAttachments.ts); a send takes the ones that are ready.
     const composer = useComposerAttachments();
@@ -564,7 +576,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // never went back to the composer, so Try again sends them again.
     // `stopped`: the card of a turn the app stopped under (a kept record), raised
     // only while its question is the conversation's unanswered last message.
-    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean } | null>(null);
+    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean; untyped?: string[] } | null>(null);
     // For a history load, which replaces the log: the question kept beside
     // this card has no stored row, so the load puts it back under the rows.
     const turnErrorRef = useRef(turnError);
@@ -897,8 +909,21 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         if (!open) return;
         const pending = consumeAssistantPrefill();
-        if (pending) setInput(pending);
+        if (pending) {
+            setInput(pending);
+            // The screen wrote it, not the learner: never offered back as theirs.
+            untypedRef.current = [pending];
+        }
     }, [open, consumeAssistantPrefill]);
+
+    // About you reaches the assistant whenever it has anything in it; the line
+    // under the composer says so, and Edit opens it.
+    const aboutYouFilled = useAboutYou(s => s.filled);
+    useEffect(() => { if (open) refreshAboutYou(); }, [open]);
+    const openAboutYou = useCallback(() => {
+        navigate('/settings#learning');
+        if (!docked) onClose();
+    }, [navigate, docked, onClose]);
 
     useEffect(() => {
         if (!open) return;
@@ -1419,7 +1444,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // `resend`: a refused question's own attachments, sent again by Try again in
     // place of the composer's, which belong to the next draft. Given at all
     // (even empty), the send is that retry and leaves the composer alone.
-    const send = useCallback(async (text: string, { keepComposer = false, resend }: { keepComposer?: boolean; resend?: ComposerFile[] } = {}) => {
+    // `untyped`: for a retry, what in its text the learner did not type; a
+    // send from the composer takes the composer's own.
+    const send = useCallback(async (text: string, { keepComposer = false, resend, untyped: retryUntyped }: { keepComposer?: boolean; resend?: ComposerFile[]; untyped?: string[] } = {}) => {
         const message = text.trim();
         // A message may be files alone; it waits for an upload still running.
         const files = composerRef.current;
@@ -1444,6 +1471,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // produces nothing puts them back (the server hands them back too).
         const sentFiles: ComposerFile[] = keepComposer ? [] : resend ?? files.take();
         const sentAttachments = sentFiles.map(f => f.server).filter((a): a is ChatAttachment => !!a);
+        // A retry whose spans are not known (a question read back from the
+        // log) counts as not typed at all: never offered back as theirs.
+        const sentUntyped = untypedOfSend({
+            message, picked: keepComposer, given: retryUntyped, retry: !fromComposer, composer: fromComposer ? untypedRef.current : [],
+        });
+        if (fromComposer) untypedRef.current = [];
         // The same words, with no new files, under a STORED question that has
         // no answer (a turn the app stopped under): the server answers that
         // row rather than writing another (runChatTurn), so the screen shows
@@ -1522,6 +1555,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // A pressed answer: if the turn fails as a background task, its
                 // retry must leave the composer alone too.
                 picked: keepComposer,
+                untyped: sentUntyped,
             }, {
                 signal: controller.signal,
                 onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; terminal = true; stopped = !!meta.cancelled; },
@@ -1658,7 +1692,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // A pressed answer never left the composer: its button is back
                 // with the question, and the draft and files there stay theirs.
                 if (fromComposer && !terminal) {
-                    setInput(cur => (cur.trim() ? cur : message));
+                    setInput(cur => {
+                        if (cur.trim()) return cur;
+                        untypedRef.current = sentUntyped;
+                        return message;
+                    });
                     composerRef.current.restore(sentFiles, missing);
                 }
                 // A question kept in the log keeps its files for Try again; one
@@ -1667,7 +1705,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // The ref at once, not at the next render: a history load
                 // started below, or already on its way, reads it to keep the
                 // question in the log.
-                setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, noModel: failedNoModel });
+                setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, untyped: sentUntyped, noModel: failedNoModel });
                 if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question
@@ -2154,7 +2192,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     let choicesDrawn = choices.length === 0;
                     const prepared = writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + choices.length > 0;
+                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + choices.length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
@@ -2348,6 +2386,16 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 turnKey={turnKey}
                                                 onOpen={() => { navigate('/projects'); if (!docked) onClose(); }}
                                             />
+                                            {/* A sentence they wrote about themselves,
+                                                offered for About you: drawn only once
+                                                the server found it in their own typed
+                                                words and none of the refused kinds. */}
+                                            <RememberProposals
+                                                remembers={writes.remembers}
+                                                turnKey={turnKey}
+                                                conversationId={conversationIdRef.current}
+                                                onEdit={openAboutYou}
+                                            />
                                             {/* Copy the WHOLE answer — the markdown as
                                                 written, not the rendered text, so a
                                                 pasted formula or table survives. The
@@ -2421,10 +2469,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             // turn finishing) asks something else, so the answer
                             // waits in an empty composer for the learner to send.
                             if (turnError.keptIn === 'choices' && !(offering && newestOffer?.choices.includes(t))) {
-                                setInput(cur => (cur.trim() ? cur : t));
+                                setInput(cur => {
+                                    if (cur.trim()) return cur;
+                                    untypedRef.current = [t];
+                                    return t;
+                                });
                                 return;
                             }
-                            send(t, { keepComposer: tapped, resend: retryFiles });
+                            send(t, { keepComposer: tapped, resend: retryFiles, untyped: turnError.untyped });
                         }}
                         onDismiss={() => setTurnError(null)}
                         /* With no model connected a retry meets the same
@@ -2495,7 +2547,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     <Button
                         size="sm"
                         disabled={cannotAnswer}
-                        onClick={() => send(tr("Please continue your previous answer from exactly where you stopped."))}
+                        onClick={() => { const ask = tr("Please continue your previous answer from exactly where you stopped."); send(ask, { untyped: [ask] }); }}
                         title={tr("Ask the AI to continue where it stopped")}
                         icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
                     >
@@ -2507,7 +2559,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 {messages.length === 0 && !streaming && !showList && composer.files.length === 0 && (
                     <div className="flex flex-wrap gap-1.5">
                         {(behind ? [...QUICK_PROMPTS, BEHIND_PROMPT] : QUICK_PROMPTS).map(p => (
-                            <Chip key={p} disabled={cannotAnswer} onClick={() => send(tr(p))}>
+                            <Chip key={p} disabled={cannotAnswer} onClick={() => send(tr(p), { untyped: [tr(p)] })}>
                                 {tr(p)}
                             </Chip>
                         ))}
@@ -2543,7 +2595,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     <textarea
                         ref={inputRef}
                         value={input}
-                        onChange={e => setInput(e.target.value)}
+                        onChange={e => {
+                            if (!e.target.value.trim()) untypedRef.current = [];
+                            // Undo or redo can bring back a paste the list
+                            // already forgot (cleared, then Ctrl+Z): what it
+                            // restores counts as not typed, all of it.
+                            const how = (e.nativeEvent as InputEvent).inputType;
+                            if (how === 'historyUndo' || how === 'historyRedo') noteUntyped(e.target.value);
+                            setInput(e.target.value);
+                        }}
                         onKeyDown={e => {
                             // An IME's Enter confirms a conversion; it is not a send.
                             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!cannotAnswer) send(input); }
@@ -2551,11 +2611,21 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         // A picture or file on the clipboard (a screenshot, a
                         // file copied in Explorer) is an attachment, not text:
                         // Windows and macOS both hand it over as a file here.
+                        // Pasted or dropped TEXT goes in as typed, and is noted
+                        // as not theirs: the assistant never offers those words
+                        // back for About you.
                         onPaste={e => {
                             const pasted = pastedFiles(e.clipboardData);
-                            if (!pasted.length) return;
+                            if (!pasted.length) {
+                                noteUntyped(e.clipboardData?.getData('text/plain'));
+                                return;
+                            }
                             e.preventDefault();
                             composer.add(pasted);
+                        }}
+                        onDrop={e => {
+                            if (isFileDrag(e.dataTransfer?.types)) return;
+                            noteUntyped(e.dataTransfer?.getData('text/plain'));
                         }}
                         rows={1}
                         aria-label={tr("Message to the assistant")}
@@ -2579,7 +2649,31 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         />
                     )}
                 </div>
-                <AiDisclosure web={webEnabled} />
+                {/* What the learner wrote about themselves reaches every answer
+                    here while it has anything in it; said where it applies,
+                    with the way to change it. */}
+                <AiDisclosure
+                    web={webEnabled}
+                    lead={aboutYouFilled ? (
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                            <UserRound className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            {tr("Uses About you")}
+                            <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                            <button
+                                type="button"
+                                data-link
+                                onClick={openAboutYou}
+                                aria-label={tr("Edit About you")}
+                                // A 24px-tall hit area that adds no height to
+                                // the line: the composer does not move when
+                                // About you fills.
+                                className={`-my-1.5 inline-flex items-center rounded px-0.5 py-1.5 text-accent-fg hover:underline ${FOCUS_RING}`}
+                            >
+                                {tr("Edit")}
+                            </button>
+                        </span>
+                    ) : null}
+                />
             </div>
         </aside>
     );

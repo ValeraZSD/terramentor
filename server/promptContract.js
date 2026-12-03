@@ -170,6 +170,9 @@ export const CONTRACT = Object.freeze({
     'assistant.native': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.continue': row('TEACH', 'chatTurn.js', 32768),
     'assistant.lookup_decision': row('UTILITY', 'aiTools.js', 32768),
+    // Which refused kinds one sentence offered for About you holds: the
+    // sentence alone, never the profile it would join.
+    'remember.check': row('UTILITY', 'rememberLine.js', 8192),
 });
 
 /** Is `id` a call the contract knows? */

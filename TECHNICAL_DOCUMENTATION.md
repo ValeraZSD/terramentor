@@ -81,7 +81,7 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 | `resources` | Links attached to a node. |
 | `settings` | Global key/value. Every tunable lives here. |
 | `chat_conversations` | The assistant's conversations: a title (the first question's first line), the topic it began on (`ON DELETE SET NULL`, a label only), `updated_at` for the list's order. |
-| `chat_messages` | The assistant's messages, by `conversation_id`. Persists reasoning traces, the turn's lookups (`actions`) and what its setting changes replaced (`settings_before`). `node_id`/`project_id` are only set on rows from before conversations, until the migration files them. |
+| `chat_messages` | The assistant's messages, by `conversation_id`. Persists reasoning traces, the turn's lookups (`actions`), what its setting changes replaced (`settings_before`) and, on a learner's message, the text in it they did not type (`untyped`: a JSON list of pasted, dropped or app-written spans; `[]` all typed, NULL unknown and counted as not typed). `node_id`/`project_id` are only set on rows from before conversations, until the migration files them. |
 | `chat_messages_fts`, `chat_search_stale` | Searching the conversations (`server/chatSearch.js`): an FTS5 index of each message's words as the learner reads them (no app markers, no chart specs, a card's two sides), and the queue of messages written or edited since it was last brought up to date. Triggers queue a write and take an edited or deleted message's old words out at once; a search indexes what is queued, at most 2,000 messages, and a background pass after start-up indexes an older library in batches. |
 | `documents`, `document_chunks`, `documents_fts` | The Vault. FTS5 external-content index with sync triggers. |
 | `vec_chunks` | sqlite-vec KNN over chunks. Lazily created; rowid = chunk id; **not a real FK**. |
@@ -764,6 +764,26 @@ not offered or added; a page is opened once (only with web search on) and saved
 under its own title, and a page that does not exist is not saved. Verdicts are
 kept by content in `assistant_checks`, so a re-read pays nothing. Deletion, dates,
 a course's lesson language and closing a topic are deliberately not on the list.
+
+**A line for About you** (`server/rememberLine.js`, `REMEMBER_GUIDE` in
+`server/ai.js`). When the learner tells it something about themselves that
+changes how to teach them, the assistant may offer one sentence in a
+```remember block; the card is drawn only after `POST /api/assistant/remember/check`
+says `ok`, and Add (`POST /api/assistant/remember`) checks again and appends it as
+its own line, through the same refusal and validator as the settings writer.
+The sentence must be one unbroken stretch of one message the learner typed in
+that conversation: spans they pasted or dropped, a screen's own text and a tapped
+answer are recorded per message in `chat_messages.untyped` and never count, nor
+do files, library documents or the assistant's own words. Code then refuses ID,
+account and card numbers, passwords, contact details, other people and dates, and
+a model call sorts the rest (moods too); no readable verdict, no offer. A copy
+whose extension sets `rememberStrict` also refuses health, religion, origin,
+sexuality and politics. A span edited after it was pasted makes the whole
+message count as not typed. Graders and verifiers never receive About you, nor
+do the answer check's question source (`questionSource`), the mastery check, the
+quiz and placement (`promptContract.js`); the other question and card writers
+(WRITE-TEST rows) read it to fit practice to the learner.
+`tools/remember-line-gates.mjs` holds all of it.
 
 **Answers to tap** (`server/chatChoices.js`, `src/utils/assistantChoices.ts`). When
 its question has a few short answers, the assistant may end the message with a

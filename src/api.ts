@@ -1389,7 +1389,7 @@ export const api = {
      */
     streamAssistant: async function* (
         message: string,
-        { conversationId, context, attachments = [], picked = false }: {
+        { conversationId, context, attachments = [], picked = false, untyped }: {
             conversationId: number | null;
             context: {
                 view?: string; projectId?: number | null; nodeId?: number | null; feedItemId?: number | null;
@@ -1400,12 +1400,16 @@ export const api = {
             attachments?: number[];
             /** The message is an answer pressed under the assistant's question, not typed. */
             picked?: boolean;
+            /** Text in the message the learner did not type (pasted, dropped,
+             *  filled in by a screen): never offered back as theirs. `[]` says
+             *  all of it was typed; left out, none of it counts as typed. */
+            untyped?: string[];
         },
         handlers: ChatStreamHandlers,
     ) {
         yield* streamChatSse(
             `${SSE_BASE}/ai/assistant/stream`,
-            { message, conversationId, context, attachments, timeZone: clientTimeZone(), ...(picked ? { picked: true } : {}) },
+            { message, conversationId, context, attachments, timeZone: clientTimeZone(), ...(picked ? { picked: true } : {}), ...(untyped ? { untyped } : {}) },
             handlers,
         );
     },
@@ -1623,6 +1627,31 @@ export const api = {
     /** Undo an added card: removed only while it has never been reviewed. */
     undoAssistantCard: (id: number) =>
         request<{ removed?: boolean; kept?: boolean; reviews?: number; gone?: boolean }>(`/assistant/cards/${id}`, { method: 'DELETE' }),
+
+    /** Whether a ```remember sentence may be offered: it must come from words
+     *  the learner typed in this conversation, and be none of the kinds About
+     *  you never holds (server/rememberLine.js). Nothing is shown otherwise. */
+    checkRememberLine: (body: { conversationId: number; sentence: string }) =>
+        request<{ verdict: 'ok' | 'refused'; why?: string; existed?: boolean }>('/assistant/remember/check', {
+            method: 'POST',
+            body: JSON.stringify(body),
+            timeout: 120000,
+        }),
+
+    /** Add the sentence as a line of About you; checked again first. */
+    addRememberLine: (body: { conversationId: number; sentence: string }) =>
+        request<{ added?: boolean; existed?: boolean; line: string; edit?: number }>('/assistant/remember', {
+            method: 'POST',
+            body: JSON.stringify(body),
+            timeout: 120000,
+        }),
+
+    /** Take the line one Add wrote (`edit`, its id) back out of About you. */
+    undoRememberLine: (edit: number) =>
+        request<{ removed?: boolean; gone?: boolean }>('/assistant/remember/undo', {
+            method: 'POST',
+            body: JSON.stringify({ edit }),
+        }),
 
     /** The checks behind the assistant's previews: one verdict per card and per
      *  link, paid for once (server/assistantChecks.js). */
