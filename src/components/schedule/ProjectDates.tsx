@@ -6,6 +6,7 @@ import { Project, ScheduleOverviewRow } from '../../types';
 import { parseDate, todayStr } from '../../utils/tree';
 import { VerdictPill, verdictLine } from '../plan/verdict';
 import { dateRangeLabel, pretty } from '../../utils/locale';
+import { wrapAfterSeparator } from '../../utils/rangeWrap';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { Button, IconButton } from '../ui/Button';
 import { LAST_DATE } from '../ui/Field';
@@ -34,8 +35,10 @@ import { LAST_DATE } from '../ui/Field';
  * verdict is said by saying nothing.
  */
 
-/** "Aug 7 – Dec 17, 2026": one year when both ends share it (`formatRange`). */
-const range = (from: string, to: string) => dateRangeLabel(parseDate(from), parseDate(to));
+/** "Aug 7 – Dec 17, 2026": one year when both ends share it (`formatRange`),
+ *  wrapping on a narrow card only after its separator. */
+const range = (from: string, to: string) =>
+    wrapAfterSeparator(dateRangeLabel(parseDate(from), parseDate(to)));
 
 export default function ProjectDates({ project, row, isDeck, editing, onEditingChange, onSaved, onRemove, className = '' }: {
     project: Project;

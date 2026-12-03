@@ -1,7 +1,8 @@
 // Short courses from a link or a file (server/shortCourses.js): read a source,
-// make a course of it, list them for the strip on Projects, write one again.
+// make a course of it, write one again. The Projects page lists them with
+// every other course (GET /api/projects, `creation_state` while written).
 import multer from 'multer';
-import { createShortCourse, discardSource, listShortCourses, readSource, readSourceFor, retryShortCourse, ShortCourseError } from '../shortCourses.js';
+import { createShortCourse, discardSource, readSource, readSourceFor, retryShortCourse, ShortCourseError } from '../shortCourses.js';
 import { LINK_MAX_BYTES } from '../linkReader.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { routeTable } from './routeTable.js';
@@ -73,10 +74,6 @@ app.post('/api/short-courses', async (req, res) => {
     } catch (e) {
         fail(res, e);
     }
-});
-
-app.get('/api/short-courses', (req, res) => {
-    res.json({ courses: listShortCourses() });
 });
 
 app.post('/api/short-courses/:projectId/retry', (req, res) => {
