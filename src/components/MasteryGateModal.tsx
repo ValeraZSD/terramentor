@@ -22,6 +22,7 @@ import ReportItem, { reportedLine } from './ui/ReportItem';
 import { UncheckedNote } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
 import { gotNoAnswer, isSlowCheck } from '../utils/serverReach';
+import { holdReload } from '../utils/freshness';
 import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
 
@@ -95,6 +96,11 @@ export default function MasteryGateModal({
     // The computer answering again says nothing about a save that got no
     // answer: that note stays until a send settles it.
     useEffect(() => { if (!down) setUnreached(u => (u === 'unsaved' ? u : false)); }, [down]);
+    // Answers given and not yet recorded live only in this dialog: an update's
+    // reload waits for them (`utils/freshness.ts`), or the computer coming
+    // back with a new build would wipe them.
+    const answering = isOpen && !submitted && Object.keys(answers).length > 0;
+    useEffect(() => (answering ? holdReload('mastery-check') : undefined), [answering]);
     const [generating, setGenerating] = useState<boolean | 'timeout'>(false);
     // Live count of characters the model has emitted while generating the quiz —
     // streamed over SSE so the loading state feels alive (as the Tutor chat does).
@@ -147,6 +153,11 @@ export default function MasteryGateModal({
     // a send of it got no answer in time, so it may be on the server; it
     // sticks, so a later refusal of the same sitting is not read as "not saved".
     const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string; mayBeStored?: boolean } | null>(null);
+    // A send of the check on screen got no reply: it may have landed, so
+    // until a reply comes the answers stay as they were sent, and Submit
+    // sends that same sitting again (an edit would be a new sitting under a
+    // new id, which the server could record beside the first).
+    const [awaitingReply, setAwaitingReply] = useState(false);
 
     useEffect(() => {
         if (!isOpen || !nodeId) {
@@ -168,6 +179,7 @@ export default function MasteryGateModal({
         setAnswerResults({});
         setSubmitted(false);
         setResult(null);
+        setAwaitingReply(false);
         setCharCount(0);
         setThinkingChars(0);
         setLoadingModel(false);
@@ -527,6 +539,7 @@ export default function MasteryGateModal({
             }]));
             saving = true;
             const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptId, review);
+            setAwaitingReply(false);
             setUnreached(false);
 
             // The server found too little checked among what was asked (fewer
@@ -567,6 +580,9 @@ export default function MasteryGateModal({
             const noAnswer = await gotNoAnswer(err);
             const mayBeStored = saving && (noAnswer || (err as { timedOut?: unknown } | null)?.timedOut === true || err instanceof SyntaxError);
             if (mayBeStored && sentRef.current) sentRef.current.mayBeStored = true;
+            // Such a save may have landed: the answers stay locked as sent until a
+            // reply of any kind (a refusal included) settles it.
+            setAwaitingReply(mayBeStored);
             // A retry the server refused after an uncertain save: the first
             // send may still be stored, so "not saved" could be false.
             if (mayBeStored || (saving && sentRef.current?.mayBeStored)) { setUnreached('unsaved'); return; }
@@ -806,6 +822,9 @@ export default function MasteryGateModal({
                                                     question={q}
                                                     value={answers[currentQ] || ''}
                                                     onChange={(answer) => handleAnswer(currentQ, answer)}
+                                                    // Sent with no reply yet: what is on
+                                                    // screen is what Submit sends again.
+                                                    disabled={awaitingReply}
                                                 />
                                                 {answerHint(q, forgiveSpelling) && (
                                                     <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">{t(answerHint(q, forgiveSpelling)!)}</p>

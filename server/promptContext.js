@@ -101,7 +101,11 @@ export function charsWithin(text, tokens) {
  * shorter form the piece may give way to before it is cut (`fit`).
  */
 export function piece(name, text, { cap = Infinity, tokens = Infinity, fence = '', brief = null } = {}) {
-    const source = String(text ?? '');
+    // Only the line written below reads as a cut: a text that already holds
+    // one (a learner's file) has it reworded, same length, so a checker that
+    // looks for the line (ai.js `checkerSource`) is not told a whole text was
+    // cut short.
+    const source = String(text ?? '').replace(/^\[cut: (\d+ of \d+ chars)\]$/gm, '(cut: $1)');
     const chars = source.length;
     const limit = Math.min(cap, Number.isFinite(tokens) ? charsWithin(source, tokens) : Infinity);
     const cut = chars > limit;
@@ -506,3 +510,48 @@ export function questionSource(nodeId) {
 // (courseContext.js `courseContextForNode`).
 export const passagesPiece = (grounding) => capped('passages', grounding?.text ?? '');
 export const coursePiece = (text) => capped('course', text);
+
+/**
+ * The pieces a checker reads of a topic: the material its writer was handed,
+ * less what says who the learner is (the profile), what they wrote for
+ * themselves (private notes can be wrong and must not become an answer key)
+ * and the filing around the topic (finished and next topics, the course).
+ */
+export const SOURCE_RECIPE = Object.freeze(['path', 'topic', 'overview', 'subtopics', 'resources', 'media', 'lessons', 'passages']);
+
+/**
+ * The text a checker reads beside the item it checks: `{ text, manifest }`.
+ * A writer builds it when it writes and hands it to its checker in the same
+ * run, so the two read the same topic even if its Overview is edited in
+ * between; a later re-check builds it again on purpose. `lessons` (the parts
+ * the writer was shown, drills as their pairs) and `passages` (the learner's
+ * files as `passagesForReading` prints them) are read by their own modules
+ * and handed in as text.
+ */
+export function sourceFor(nodeId, { lessons = '', passages = '' } = {}) {
+    return contextFor(nodeId, SOURCE_RECIPE, {
+        given: {
+            lessons: piece('lessons', lessons ? `\nLessons taught on this topic:\n${lessons}\n` : ''),
+            passages: capped('passages', passages ? `\n${passages}\n` : ''),
+        },
+    });
+}
+
+/**
+ * The course's language as a checker needs it: what language an item and its
+ * answers are in, and in a course that teaches a language, which of the two
+ * an answer is due in. A checker answering in another language than the key
+ * disputes a right key, and one that does not know the course teaches a
+ * language reads a word beside its meaning in the other as a slip. Empty for a
+ * course with no language set.
+ */
+export function languagePiece(nodeId) {
+    const projectId = stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId)?.project_id;
+    const lang = getProjectLanguage(projectId);
+    if (!lang) return piece('language', '');
+    if (lang.learning) {
+        const l = lang.learning;
+        return piece('language', `Language of this course: it is explained in ${lang.name} (${lang.endonym}) and teaches ${l.name} (${l.endonym}). An item may hold both: a ${l.name} word, phrase or sentence stays in ${l.name}, with its meaning given in ${lang.name}, and that pairing is how the course teaches, never a slip. An answer is due in the language the prompt asks for: a ${l.name} word, form or sentence in ${l.name}, a meaning or an explanation in ${lang.name}. A word the reply format fixes (a verdict, a letter, a key) stays exactly as the format writes it.`);
+    }
+    return piece('language', `Language of this course: ${lang.name} (${lang.endonym}). Its items and their answers are written in ${lang.name}, and an answer you write is in ${lang.name} too. A word the reply format fixes (a verdict, a letter, a key) stays exactly as the format writes it.`);
+}

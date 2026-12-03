@@ -1729,10 +1729,12 @@ export const api = {
     // but never the completion gate's raw-assessment clause (practice ≠ proof).
     // `items` names each answer (`drillItemKey`), so a reported item can be
     // taken out of this round again.
-    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[]) =>
+    // `attemptId`: one per round, the same on a resend (a round kept on the
+    // device while the computer was gone), so the round is written once.
+    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string) =>
         request<{ mastery_score: number }>(`/nodes/${nodeId}/mastery/drill`, {
             method: 'POST',
-            body: JSON.stringify({ score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}) }),
+            body: JSON.stringify({ score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}) }),
         }),
 
     // The last full round of each drill on a topic, keyed by `drillKeyOf`.

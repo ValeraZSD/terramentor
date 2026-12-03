@@ -1,6 +1,9 @@
 import { useCallback, useRef } from 'react';
 import MathText from '../MathText';
-import { api } from '../../api';
+import { api, newAttemptId } from '../../api';
+import { ConnectionLine } from '../ConnectionLine';
+import { keepAnswer } from '../../utils/keptAnswers';
+import { isUnreached, serverDown } from '../../utils/serverReach';
 import { useStore } from '../../store';
 import DrillPlayer from './DrillPlayer';
 import type { DrillRoundResult, DrillSpec } from '../../types';
@@ -40,11 +43,23 @@ export default function DrillModal({ spec, onClose, onRound }: Props) {
         // subset. Silent, best-effort — a drill is practice, not a graded task.
         if (result.full && spec.nodeId && result.total > 0) {
             const nodeId = spec.nodeId;
+            // One id per round, so a round sent again is written once.
+            const round = {
+                kind: 'drill' as const, id: newAttemptId(), nodeId, score: result.correct, total: result.total,
+                ...(spec.key ? { drillKey: spec.key } : {}), ...(result.items?.length ? { items: result.items } : {}),
+            };
             // Once written, the topic's end card (if one is mounted) re-reads
-            // its numbers: the drill moved the estimate it shows.
-            api.recordDrillResult(spec.nodeId, result.correct, result.total, spec.key, result.items)
+            // its numbers: the drill moved the estimate it shows. A round whose
+            // save got no answer is kept on this device and sent again with its
+            // id (`utils/keptAnswers.ts`): when the computer answers again, or
+            // at once when only this request was lost.
+            api.recordDrillResult(nodeId, round.score, round.total, round.drillKey, round.items, round.id)
                 .then(() => noteAnswerSaved(nodeId))
-                .catch(() => { });
+                .catch((err: unknown) => {
+                    const noReply = isUnreached(err) || (err as { timedOut?: unknown } | null)?.timedOut === true;
+                    if (!noReply || !keepAnswer(round)) return;
+                    if (!serverDown()) void useStore.getState().sendKeptAnswers();
+                });
         }
         onRound?.(result);
     }, [spec.nodeId, spec.key, onRound, noteAnswerSaved]);
@@ -69,6 +84,10 @@ export default function DrillModal({ spec, onClose, onRound }: Props) {
                 className={`relative flex w-full flex-col bg-white dark:bg-slate-800 shadow-xl sm:max-w-lg sm:rounded-2xl sm:max-h-[84dvh] ${FILL_PANEL}`}
                 onClick={e => e.stopPropagation()}
             >
+                {/* The sheet covers the header and its line: it says itself
+                    that the computer cannot be reached, which is why a typed
+                    answer cannot be checked. */}
+                <ConnectionLine />
                 {/* The close button is a ROW, not an overlay.
 
                     Absolutely positioned at the top right, it lands where the

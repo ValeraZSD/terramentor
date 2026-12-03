@@ -8,7 +8,10 @@ import FeedCardShell from './FeedCardShell';
 import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
 import { FeedFlashcardCard } from '../../types';
-import { computeSrsUpdate, computeNextInterval, formatInterval, requeueAt, ReviewRating } from '../../utils/srs';
+import { computeSrsUpdate, computeNextInterval, formatInterval, requeueAt, retryOrNew, ReviewRating, UnsentRating } from '../../utils/srs';
+import { useServerDown } from '../../hooks/useServerDown';
+import { RateLaterNote } from '../ConnectionLine';
+import { lostWithServer, serverDown } from '../../utils/serverReach';
 import { useProjectRetention } from '../../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { RATING_ORDER, RATING_STYLES } from '../flashcards/ratingStyles';
@@ -49,6 +52,13 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const [editing, setEditing] = useState(false);
     const [edited, setEdited] = useState<Flashcard | null>(null);
     const [deleted, setDeleted] = useState(false);
+    // A rating needs the computer: greyed out while it cannot be reached (the
+    // line under the header says why). Not kept for later: the rating carries
+    // the card's next state, and sent later it could write over a review done
+    // on the computer meanwhile. Flipping and reading still work.
+    const down = useServerDown();
+    /** The rating write that failed, resent as-is if the same rating is pressed again (`retryOrNew`). */
+    const unsent = useRef<UnsentRating | null>(null);
 
     // The text the learner corrected is the text shown, without a reload.
     const fc = edited ? { ...card.card, ...edited } : card.card;
@@ -76,11 +86,15 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     };
 
     const handleRate = async (rating: ReviewRating) => {
-        if (locked || saving) return;
+        if (locked || saving || serverDown()) return;
         setSaving(true);
         try {
-            const update = computeSrsUpdate(fc, rating, new Date(), retention);
+            // The write that failed, again, when the same rating is pressed
+            // again: recomputed, it would carry a new review stamp and count a
+            // review that did land (and only lost its reply) twice.
+            const { update } = retryOrNew(unsent, fc, rating, retention);
             const saved = await api.updateFlashcard(fc.id, update);
+            unsent.current = null;
             setRatedWith(rating);
             // A rating that leaves the card on a (re)learning ladder schedules it
             // minutes away, so it belongs later in THIS scroll rather than in
@@ -99,6 +113,9 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             }
             onDone(card.key);
         } catch (e: any) {
+            // The computer is gone: the line under the header says so, and the
+            // ratings are greyed out until it answers again. No toast per press.
+            if (await lostWithServer(e)) return;
             addToast('error', t("Failed to save review"), e.message);
         } finally {
             setSaving(false);
@@ -202,7 +219,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                                 when={next.learning ? t("soon") : exact}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
-                                disabled={saving}
+                                disabled={saving || down}
                                 title={next.learning
                                     ? t("{{label}} — comes back further down this feed (scheduled {{exact}})", { label: t(label), exact })
                                     : t("{{label}} — next review in {{exact}}", { label: t(label), exact })}
@@ -211,6 +228,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                     })}
                 </div>
             )}
+            {/* Greyed ratings say why under them. */}
+            {flipped && !locked && down && <RateLaterNote className="mt-2 text-sm" />}
             {holds && standing && (
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 text-center">{reportedLine(t, standing)}</p>
             )}
