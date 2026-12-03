@@ -50,7 +50,9 @@
 // `context` is what the call's topic context may take, in estimated tokens
 // (promptContext.js `nodeContext`): `numCtx`, less the answer room, the call's
 // own instructions and the taught lessons its prompt carries (each measured
-// at its largest), with room to spare. Over it, the pieces give way in a fixed
+// at its largest in Latin script; taught lessons are still held in characters,
+// ai.js TAUGHT_TEXT_CHARS, so lessons in a script of a token a character can
+// take more), with room to spare. Over it, the pieces give way in a fixed
 // order and each cut is marked. The answer check's (`verify.question`) is at
 // least every question writer's, so it reads all the material they read.
 //

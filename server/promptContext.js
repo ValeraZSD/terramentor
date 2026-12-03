@@ -41,7 +41,7 @@ const MAX_COMPLETED_TOPICS = 150;
  */
 export const PIECE_TOKENS = Object.freeze({
     path: 300,
-    profile: 1000,
+    profile: 1600,
     notes: 1000,
     overview: 4000,
     subtopics: 1500,
@@ -103,7 +103,7 @@ const LEFT_OUT = {
     media: 'The description of the pictures',
     profile: 'The learner profile',
     filed: 'The notes filed under this topic',
-    notes: 'The learner\'s private notes',
+    notes: 'The learner\'s private note text',
     passages: 'The passages from the course files',
     subtopics: 'The subtopic list',
     overview: 'The Overview',
@@ -132,14 +132,19 @@ export function fit(pieces, budget = Infinity) {
         const p = out[i];
         if (form === 'brief') {
             if (p.brief != null && p.brief.length < p.source.length) {
-                out[i] = { ...piece(name, p.brief, { fence: p.fence }), chars: p.chars, cut: true };
+                const brief = `${p.brief.trimEnd()}\n[Their descriptions are left out here for length.]\n`;
+                out[i] = { ...piece(name, brief, { fence: p.fence }), chars: p.chars, cut: true };
             }
             continue;
         }
         const keep = Math.floor(tokensOf(p.text) - over - MARK_TOKENS);
-        out[i] = keep >= MIN_KEPT
-            ? { ...piece(name, p.source, { tokens: keep, fence: p.fence }), chars: p.chars, cut: true }
-            : { ...piece(name, `\n[${LEFT_OUT[name] ?? name} is left out here for length.]\n`), chars: p.chars, cut: true };
+        if (keep >= MIN_KEPT) {
+            out[i] = { ...piece(name, p.source, { tokens: keep, fence: p.fence }), chars: p.chars, cut: true };
+            continue;
+        }
+        const stub = `\n[${LEFT_OUT[name] ?? name} is left out here for length.]\n`;
+        // A piece already shorter than the line saying it is gone stays as it is.
+        if (tokensOf(stub) < tokensOf(p.text)) out[i] = { ...piece(name, stub), chars: p.chars, cut: true };
     }
     return out;
 }
@@ -268,7 +273,7 @@ const NODE_PIECES = {
             SELECT n.title FROM live_nodes n
             WHERE n.project_id = ? AND n.is_note = 0 AND n.status = 'completed'
               AND NOT EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = n.id AND c.is_note = 0)
-            ORDER BY n.completed_at IS NULL, n.completed_at DESC, n.id DESC
+            ORDER BY n.completed_at IS NULL, julianday(n.completed_at) DESC, n.id DESC
         `).all(f.node.project_id);
         if (!done.length) return piece('completed', '');
         const titles = done.slice(0, MAX_COMPLETED_TOPICS).map(t => t.title).join(', ');

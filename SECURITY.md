@@ -524,9 +524,9 @@ different cases, covered with the other limits under "What is NOT protected".
   stops and asks you to choose again rather than falling back to the main model. With nothing
   chosen, every request goes to the connection in use, as above. The job that checks answers is
   sent the topic's material with each question it checks, as the job that wrote the question was:
-  the topic's Overview and, for a feed question, its lesson part (cut to fit 6,500 tokens, each
-  cut marked), so a model you choose for checking receives that text too; your notes on the topic
-  are not sent to it. Each key still goes
+  the topic's Overview, the notes filed under it and, for a feed question, its lesson part (cut
+  to fit 9,200 tokens, each cut marked), so a model you choose for checking receives that text
+  too; your private notes on the topic are not sent to it, nor to the job that wrote the question. Each key still goes
   only to its own service. Beside each model on that screen the server shows its price and, for
   the job that reads pictures, whether the model can, asked of that model's own connection only:
   OpenRouter's public model list and its `/models/<id>/endpoints` route, or a local Ollama's own model details.

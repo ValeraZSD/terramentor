@@ -2183,12 +2183,14 @@ export const TAUGHT_TEXT_CHARS = 16000;
 // (ollamaContext.js `tokensOf`): the most a question writer's topic context may
 // take (its contract row's `context`, promptContract.js) and the lesson part a
 // feed question is written from, so the check reads all the material its
-// writer read. A topic built on one letter or one notice fits many times
-// over; a whole imported chapter was already cut by its piece's cap, and the
-// cut is marked in the text.
-export const VERIFY_SOURCE_TOKENS = 6500;
-// The line a piece cut by its cap ends with (promptContext.js `piece`).
-const CUT_LINE = /\n\[cut: \d+ of \d+ chars\]/;
+// writer read: 5,000 for the context, up to 4,000 for a 4,000-character part
+// written in a script that counts a token a character (feedGen.js
+// LESSON_CONTEXT_CHARS), and its header line. A topic built on one letter or
+// one notice fits many times over; a whole imported chapter was already cut by
+// its piece's cap, and the cut is marked in the text.
+export const VERIFY_SOURCE_TOKENS = 9200;
+// The lines a piece cut or left out for length carries (promptContext.js `fit`, `piece`).
+const CUT_LINE = /\n\[cut: \d+ of \d+ chars\]|left out here for length\.\]/;
 
 // Document Search
 

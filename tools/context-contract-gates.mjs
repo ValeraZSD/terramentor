@@ -36,7 +36,7 @@
 // writes every request body in order, so two trees can be compared byte for
 // byte; `--list` prints each call's first system line.
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -458,10 +458,14 @@ check(`the long topic reached the prompts (its Overview is in ${bigText.filter(t
 // A cut is said: a prompt that reads the long Overview but not its end
 // carries a cut line, and one that reads none of the long pieces whole says
 // which it left out.
-const CUT_SAID = /\n\[cut: \d+ of \d+ chars\]|is left out here for length\./;
+// The Overview's own cut line sits right where its text stops: after its last
+// numbered mark, still on that one-line run of sentences.
+const OVERVIEW_CUT = /^\d+ [^\n[]*\n\[cut: \d+ of \d+ chars\]/;
 const unsaid = bigCalls.filter(c => {
     const t = c.system + '\n' + c.user;
-    return t.includes(MARK.material) && !t.includes(TAIL) && !CUT_SAID.test(t);
+    if (!t.includes(MARK.material) || t.includes(TAIL)) return false;
+    const last = t.lastIndexOf(REACH);
+    return last < 0 ? !/The Overview is left out here for length\./.test(t) : !OVERVIEW_CUT.test(t.slice(last + REACH.length));
 });
 check('every prompt that reads part of the long Overview says it was cut', unsaid.length === 0,
     unsaid.map(c => `[${c.scenario}] ${c.callId}`).join(', '));
@@ -618,9 +622,27 @@ if (pc?.fit && pc?.PIECE_TOKENS) {
         ['project', 'language', 'topic'].every(n => tight.out.find(p => p.name === n).text === all().find(p => p.name === n).text));
     const mid = gone(whole - T(long('next', 300).text) - T(long('course', 300).text) - T(long('completed', 300).text) - T(long('resources', 300).text) - 40);
     const subs = mid.out.find(p => p.name === 'subtopics');
-    check('the subtopics lose their descriptions before anything else of theirs', subs.text.includes('titles only') && subs.cut, subs.text.slice(0, 80));
+    check('the subtopics lose their descriptions before anything else of theirs, and the prompt says so',
+        subs.text.includes('titles only') && subs.cut && /descriptions are left out here for length/.test(subs.text), subs.text.slice(0, 120));
     check('a manifest says which pieces were cut and their size, never their text',
         pc.assemble(tight.out).manifest.every(m => Object.keys(m).join() === 'name,chars,sent,cut') && !JSON.stringify(pc.assemble(tight.out).manifest).includes('words here'));
+    // What the activity log and a failed task carry: names and sizes, never text.
+    const facts = pc.manifestFacts?.(pc.assemble(tight.out).manifest) ?? '';
+    check('the logged context facts name the cut pieces with their sizes and carry none of their text',
+        /^context \d+ chars in \d+ pieces · cut .*\bnotes \d+>\d+/.test(facts) && !/words here|ZQKEEP|Svenska|Moons/.test(facts), facts.slice(0, 160));
+    // A piece already shorter than the line that would replace it is kept.
+    const tiny = pc.fit([pc.piece('topic', 'T'.repeat(3000)), pc.piece('next', '\nNext: Neap.\n')], 900);
+    check('a piece shorter than its "left out" line is not swapped for that longer line',
+        tiny.find(p => p.name === 'next').text === '\nNext: Neap.\n', tiny.find(p => p.name === 'next').text);
+    // The checker reads what its writer read, in any script: the question
+    // writer's whole context plus a lesson part of 4,000 characters at a token
+    // a character (feedGen.js LESSON_CONTEXT_CHARS), and the part's header.
+    const { VERIFY_SOURCE_TOKENS } = await import(B + 'ai.js');
+    const feedSrc = readFileSync(new URL('feedGen.js', B), 'utf8');
+    const partChars = Number(/const LESSON_CONTEXT_CHARS = (\d+)/.exec(feedSrc)?.[1]);
+    check('the checker\'s cap holds the question writer\'s budget plus a lesson part in a script of a token a character',
+        VERIFY_SOURCE_TOKENS >= CONTRACT['feed.question'].context + partChars + 100 && VERIFY_SOURCE_TOKENS >= CONTRACT['verify.question'].context + partChars + 100,
+        `${VERIFY_SOURCE_TOKENS} vs ${CONTRACT['feed.question'].context} + ${partChars}`);
 
     // The pieces themselves, on a course of their own.
     const pid = mkProject('Caps');
@@ -629,11 +651,17 @@ if (pc?.fit && pc?.PIECE_TOKENS) {
     db.prepare('INSERT INTO nodes (project_id, parent_id, title, description, is_note, position) VALUES (?, ?, ?, ?, 1, 1)').run(pid, parent, 'ZQFILED reading note', 'What the tide table showed.');
     mkNode(pid, 'Older finished', parent, 2, { status: 'completed', completedAt: '2026-01-01T00:00:00.000Z' });
     mkNode(pid, 'Newer finished', parent, 3, { status: 'completed', completedAt: '2026-03-01T00:00:00.000Z' });
+    // Older rows hold 'YYYY-MM-DD HH:MM:SS'; compared as text, the space sorts before the 'T'.
+    mkNode(pid, 'Morning finished', parent, 4, { status: 'completed', completedAt: '2026-03-02T08:00:00.000Z' });
+    mkNode(pid, 'Evening finished', parent, 5, { status: 'completed', completedAt: '2026-03-02 20:00:00' });
     const ctx = pc.buildNodeContext(parent, { completedTopics: true });
     const subtopicBlock = /\nSubtopics:\n([\s\S]*?)\n(?:\n|$)/.exec(ctx)?.[1] ?? '';
     check('a note filed under a topic is listed as its material, apart from its subtopics',
         /Notes filed under this topic[^\n]*\n- ZQFILED reading note/.test(ctx) && subtopicBlock.includes(MARK.topic) && !subtopicBlock.includes('ZQFILED'), ctx);
-    check('finished topics are listed newest first', ctx.indexOf('Newer finished') >= 0 && ctx.indexOf('Newer finished') < ctx.indexOf('Older finished'));
+    const at = (t) => ctx.indexOf(t);
+    check('finished topics are listed newest first, whichever way their time was written',
+        at('Evening finished') >= 0 && at('Evening finished') < at('Morning finished') && at('Morning finished') < at('Newer finished') && at('Newer finished') < at('Older finished'),
+        ['Evening', 'Morning', 'Newer', 'Older'].map(w => `${w} ${at(`${w} finished`)}`).join(', '));
     // A writer of questions reads no private notes; the mastery check and
     // placement read no profile; the answer check reads neither.
     const recipeOf = (call) => pc.nodeContext(A.topic, { call }).manifest.map(m => m.name);
