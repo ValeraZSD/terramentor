@@ -27,6 +27,7 @@ import { cardAnswerIsCorrect } from './cardEvidence.js';
 import { askedAs } from './sittingReview.js';
 import { BY_APP, logScheduleEvent, restore, softDelete } from './softDelete.js';
 import { KeyedError } from './clientError.js';
+import { comparingTopics } from './comparisonTopics.js';
 
 export const REPORT_REASONS = ['wrong', 'unclear', 'off_topic', 'other'];
 export const REPORT_NOTE_MAX = 1000;
@@ -496,6 +497,11 @@ function reportBankQuestion(undo, target) {
     // A mock exam from the course names its questions the same way (server/mockExams.js).
     const rows = stmt(`SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type IN ('quiz', 'mastery_check', 'mock') ORDER BY id`).all(target.nodeId);
     voidItems(undo, rows, e => uuids.has(e?.u));
+    // A topic that compares this one asks its questions in its own check
+    // (comparisonTopics.js), and that check names them by uuid like any other.
+    for (const comparing of comparingTopics(target.nodeId)) {
+        voidItems(undo, stmt(`SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'mastery_check' ORDER BY id`).all(comparing), e => uuids.has(e?.u));
+    }
     for (const row of rows) {
         if (undo.evidence.some(x => x.before.id === row.id)) continue;
         const meta = safeParse(row.metadata, null);
@@ -734,7 +740,10 @@ const reportTx = db.transaction(({ ref, reason, note, surface }) => {
 
     const undo = { evidence: [], mastery: [], banks: [], moved: {} };
     const touched = new Set([target.nodeId].filter(n => n != null));
-    // Rows on other topics are never touched, but a card's or question's own
+    // A bank question may also have been answered in the check of a topic
+    // that compares its own (comparisonTopics.js).
+    if (target.parsed.type === 'q' && target.nodeId != null) for (const id of comparingTopics(target.nodeId)) touched.add(id);
+    // Rows on other topics are never touched otherwise, but a card's or question's own
     // topic is where every row lives — snapshot it before anything moves.
     const nodesBefore = new Map([...touched].map(n => [n, masteryNow(n)]));
 

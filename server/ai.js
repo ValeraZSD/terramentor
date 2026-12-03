@@ -3793,6 +3793,11 @@ const NOTATION_RULE = `NOTATION FOLLOWS THE CURRICULUM, NEVER YOUR OWN INVENTION
  */
 const DESCRIPTION_MATH_RULE = `MATHS (only where the subject has formulas; a subject with no maths has none to write, so add none): a "description" is shown to the learner as Markdown with KaTeX, so write every formula, expression and symbol in it as inline TeX between single dollar signs ($…$), never as plain text: "the coefficients have the form $f^{(n)}(a)/n!$", not "f^(n)(a)/n!"; "$e^x$, $\\\\sin x$, $\\\\frac{1}{1-x}$", not "e^x, sin x, 1/(1-x)". Inside the JSON every TeX backslash is doubled, as in those examples. Use single $…$ only: no $$ and no backslash-parenthesis delimiters. Every "title" stays plain words with no $ and no TeX, because titles are drawn as plain text. Money is written with its currency code (500 USD), never a bare $ sign, and a $ that belongs to code ($HOME, $"{name}") goes inside backticks.`;
 
+// A course for telling things apart ends with a topic that compares them
+// (server/comparisonTopics.js): the short course writer marks it, and the code
+// puts it last and keeps one.
+const COMPARISON_TOPIC_RULE = 'When the course is for telling several things apart (their differences, how to recognise each, which one is which), give each of them its own topic, then add ONE last topic that sets them side by side, with "compares": [the numbers of the topics it compares, the first topic being 1]. It comes on top of the count above. In any other course no topic has "compares".';
+
 /**
  * Language rule appended to the curriculum-generation prompts.
  *
@@ -5157,7 +5162,8 @@ Rules:
 3. Titles are specific to this subject: never "Introduction", "Overview", "Conclusion", "Summary" or "Review".
 4. "name" names the course after what it teaches, in a few words. "description" is one or two sentences: what the learner can do after it.
 5. ${fromTopic ? 'There is no source material: write the topics from what the subject itself needs. Name no video, channel, website or author.' : 'Teach the subject of the source, not the source: never "In this video" or "the article says".'}
-${String(goal || '').trim() ? '6. Choose and order the topics for the learner\'s GOAL.\n' : ''}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
+${String(goal || '').trim() ? '6. Choose and order the topics for the learner\'s GOAL.\n' : ''}${String(goal || '').trim() ? '7' : '6'}. ${COMPARISON_TOPIC_RULE}
+${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `${fromTopic ? 'SUBJECT' : 'SOURCE TITLE'}: ${String(title || '').replace(/\s+/g, ' ').trim().slice(0, 300)}${String(goal || '').trim() ? `\nGOAL: ${String(goal).replace(/\s+/g, ' ').trim().slice(0, 600)}` : ''}${proposed.length ? `\n\nPROPOSED TOPICS:\n${proposed.map((t, i) => `${i + 1}. ${String(t).replace(/\s+/g, ' ').trim().slice(0, 200)}`).join('\n')}\n\n` : ''}${sources?.user || ''}`,
     }),
     generate_sub_elements: (projectName, projectSummary, projectDescription, categoryTitle, categoryDescription, allElements, elementTitle, elementDescription, { lang = null, sources = null, size = null, earlier = null } = {}) => ({

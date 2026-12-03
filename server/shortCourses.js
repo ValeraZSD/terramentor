@@ -45,6 +45,7 @@ import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
 import { KeyedError, k } from './clientError.js';
 import { SHORT_TOPICS } from './courseSize.js';
+import { placeComparison, saveComparison } from './comparisonTopics.js';
 
 /** The bounds of a short course. Under `minWords` a source is too little for
  *  a course; over `maxWords` it is a book, which wants a full course or a few of
@@ -686,13 +687,17 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
 
 /** The topics from the model's answer: titles clean of § marks, cut to SHORT.maxTopics,
  *  each citing parts of the source (in order, when the model cited none).
+ *  A topic that compares others comes last and carries `compares`
+ *  (comparisonTopics.js `placeComparison`).
  *  `shown`: the § ids the model was shown, when the source was cut short. */
 function topicsFrom(parsed, { src, proposed, shown }) {
     const raw = Array.isArray(parsed?.topics) ? parsed.topics : Array.isArray(parsed) ? parsed : [];
-    let items = raw.map(t => ({
+    let items = raw.map((t, i) => ({
+        n: i + 1,
         title: cleanLine(withoutSourceRefs(typeof t === 'string' ? t : t?.title, src), 200),
         description: String(withoutSourceRefs(t?.description ?? '', src)).trim().slice(0, 2000),
         sections: sectionRefs(t?.sections, src),
+        compares: t?.compares,
     })).filter(t => t.title);
     if (proposed.length) {
         // The assistant's titles are the ones the learner said yes to; the
@@ -704,7 +709,7 @@ function topicsFrom(parsed, { src, proposed, shown }) {
             return { title: p, description: match?.description || '', sections: match?.sections || [] };
         });
     }
-    items = items.slice(0, SHORT.maxTopics);
+    items = placeComparison(items, SHORT.maxTopics);
     if (hasSources(src)) {
         // A topic that cites nothing is given the parts at its place in the
         // reading order, so its lesson is still taught from the source: only
@@ -729,13 +734,18 @@ function writeCourse({ projectId, items, parsed, keepName, startName, src, docum
     const name = cleanLine(parsed?.name, 200);
     const description = String(parsed?.description ?? '').trim().slice(0, 5000);
     db.transaction(() => {
+        const ids = [];
         items.forEach((it, idx) => {
             const nodeId = insertNode.run(projectId, it.title, it.description, idx, provenance).lastInsertRowid;
+            ids.push(Number(nodeId));
             if (hasSources(src)) {
                 for (const r of sourceRanges(src, it.sections, documentIdOf)) {
                     insertSource.run(nodeId, r.documentId, r.pageFrom, r.pageTo, r.charFrom, r.charTo);
                 }
             }
+        });
+        items.forEach((it, idx) => {
+            if (Array.isArray(it.compares)) saveComparison(ids[idx], it.compares.map(i => ids[i]));
         });
         const fields = [];
         const prev = db.prepare('SELECT generated_by, description FROM live_projects projects WHERE id = ?').get(projectId);

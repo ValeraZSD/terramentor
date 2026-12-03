@@ -27,6 +27,7 @@ import { NOW_ISO } from './database.js';
 import { hasUsableKey, GUESS_BY_FORMAT } from './answerFormats.js';
 import { isUnverified, locateAsked } from './questionTrust.js';
 import { slipParams } from './fading.js';
+import { checkNodeIds, interleave } from './comparisonTopics.js';
 
 /** How many questions one practice sitting or one mastery check draws by default. */
 export const DEFAULT_CHECK_SIZE = 10;
@@ -210,6 +211,23 @@ export function bankPartLookup(planMeta, partCount) {
 /** Draw `size` questions from a node's whole bank. */
 export function drawFromNode(nodeId, size, opts = {}) {
     return proofDraw(nodeId, bankOf(nodeId), size, opts);
+}
+
+/**
+ * Draw a topic's MASTERY CHECK: its own bank, or for a topic that compares
+ * others (comparisonTopics.js) the mixed practice: its own bank and every
+ * compared topic's, each in the draw's order, taken in turn. `bankSize` and
+ * `unverified` count every bank drawn from.
+ */
+export function drawForCheck(nodeId, size, opts = {}) {
+    const ids = checkNodeIds(nodeId);
+    if (ids.length === 1) return drawFromNode(nodeId, size, opts);
+    const draws = ids.map(id => drawFromNode(id, size, opts));
+    return {
+        bankSize: draws.reduce((n, d) => n + d.bankSize, 0),
+        unverified: draws.reduce((n, d) => n + d.unverified, 0),
+        questions: interleave(draws.map(d => d.questions), size),
+    };
 }
 
 /** Draw `size` questions from one quiz row (`practice: true` for a practice sitting). */
