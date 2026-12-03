@@ -767,6 +767,42 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
         twiceInfo.status === 200 && twiceInfo.json?.project_id === keep && !twiceInfo.text.includes(LEAK),
         `${twiceInfo.status} ${twiceInfo.text.slice(0, 200)}`);
 
+    // A sitting the learner can open again shows each question as it was
+    // asked, picture included, after its bank was deleted: the study it
+    // records still counts, so the record still reads. Kept records are a
+    // mastery check's or quiz's (`sitting_reviews`) and a course mock's parts.
+    const bankPicture = (p, n, name) => {
+        const { hash } = mediaStorage.put(Buffer.from(`${name} bank picture bytes`));
+        ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, 'image/png', 'image', 20)", p, hash, `${name}.png`);
+        const question = { type: 'multiple_choice', question: `${name}?`, options: ['a', 'b'], correct_answer: 'a', media: [{ hash, kind: 'image', name: `${name}.png` }] };
+        const bank = ins('INSERT INTO quizzes (node_id, title, questions) VALUES (?, ?, ?)', n, `${name} bank`, JSON.stringify([question]));
+        return { hash, bank, question };
+    };
+    const kept = (n, question) => {
+        const ev = ins("INSERT INTO mastery_evidence (node_id, evidence_type, score, total) VALUES (?, 'quiz', 1, 1)", n);
+        ins('INSERT INTO sitting_reviews (evidence_id, items) VALUES (?, ?)', ev, JSON.stringify([{ question, answer: 'a', correct: true }]));
+    };
+    const sat = bankPicture(keep, kTopic, 'sat');
+    kept(kTopic, sat.question);
+    const mocked = bankPicture(keep, kTopic, 'mocked');
+    const paper = ins("INSERT INTO exam_papers (project_id, title, minutes, source) VALUES (?, 'From this course', 5, 'course')", keep);
+    ins("INSERT INTO exam_paper_parts (paper_id, position, question, part, points, node_id, item) VALUES (?, 0, '1', '', 1, ?, ?)", paper, kTopic, JSON.stringify(mocked.question));
+    ok('control: a bank\'s picture is served while the bank is live', (await served(sat.hash)).every(s => s === 200));
+    SD.softDelete('quizzes', sat.bank);
+    SD.softDelete('quizzes', mocked.bank);
+    ok('a picture of a deleted bank is still served to the kept record of a sitting that asked it',
+        (await served(sat.hash)).every(s => s === 200), JSON.stringify(await served(sat.hash)));
+    ok('…and to a course mock that asked it', (await served(mocked.hash)).every(s => s === 200), JSON.stringify(await served(mocked.hash)));
+    ok('…but it is not listed or queued for a description, as no live card or bank shows it',
+        !pendingDescriptions().map(p => p.hash).includes(sat.hash));
+    const { hash: goneHash } = mediaStorage.put(Buffer.from(`${LEAK} sat bank picture bytes`));
+    ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, 'gone.png', 'image/png', 'image', 20)", lc, goneHash);
+    kept(lTopic, { ...sat.question, media: [{ hash: goneHash, kind: 'image', name: 'gone.png' }] });
+    ok('a sitting of a deleted course does not serve its pictures', (await served(goneHash)).every(s => s === 404), JSON.stringify(await served(goneHash)));
+    const elsewhere = project('Course that never showed it');
+    kept(node(elsewhere, null, 'Topic'), { ...sat.question, media: [{ hash: goneHash, kind: 'image', name: 'gone.png' }] });
+    ok('…nor does a sitting of a course that holds no copy of the file', (await served(goneHash)).every(s => s === 404), JSON.stringify(await served(goneHash)));
+
     // 4. The course file carries only the files its live cards show.
     const bundle = await fetch(`${base}/api/export/${keep}/bundle`);
     const { default: JSZip } = await import('jszip');

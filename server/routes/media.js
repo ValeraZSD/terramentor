@@ -1,10 +1,9 @@
 // /api/media and /api/media-descriptions: card media and their descriptions.
-import db from '../database.js';
 import { contentDisposition } from '../httpHeaders.js';
 import { decidePaperVision } from '../paper.js';
 import { findStagedMedia } from '../ankiImport.js';
 import { mediaStorage } from '../vaultStorage.js';
-import { inUseMediaRow, mediaInUse } from '../liveMedia.js';
+import { shownMediaRow } from '../liveMedia.js';
 import {
     cancelDescribeSweep, describeMedia, describeProgress, describeStats, listDescriptions,
     setLearnerDescription, startDescribeSweep,
@@ -41,9 +40,9 @@ app.get('/api/media/:hash', (req, res) => {
     // The registry first, then any live staging record — an import that has been
     // inspected but not committed has its bytes on disk and no row yet, and the
     // preview screen is exactly the moment those bytes need serving. A file
-    // only deleted cards or banks show is not served (liveMedia.js).
-    const row = (mediaInUse(hash) && db.prepare('SELECT mime, kind, filename FROM media_files WHERE hash = ? LIMIT 1').get(hash))
-        || findStagedMedia(hash);
+    // only deleted cards or banks show is not served, unless a kept sitting of
+    // a live course asked it (liveMedia.js).
+    const row = shownMediaRow(hash) || findStagedMedia(hash);
     if (!row) return res.status(404).json(keyed('No such media'));
 
     let filePath;
@@ -85,9 +84,10 @@ app.get('/api/media/:hash', (req, res) => {
 app.get('/api/media/:hash/info', (req, res) => {
     const hash = String(req.params.hash || '');
     if (!MEDIA_HASH_RE.test(hash)) return res.status(400).json(keyed('Bad media id'));
-    // The row of a course whose live card or bank shows it: a copy of the same
-    // file in a deleted course keeps that course's description.
-    const row = inUseMediaRow(hash);
+    // The row of a course whose live card or bank shows it (or whose kept
+    // sitting asked it): a copy of the same file in a deleted course keeps
+    // that course's description.
+    const row = shownMediaRow(hash);
     if (!row) return res.status(404).json(keyed('No such media'));
     const { filename, mime, kind, size, description, described_by, project_id } = row;
     res.json({ hash: row.hash, filename, mime, kind, size, description, described_by, project_id });
