@@ -133,7 +133,7 @@ export function projectStateText(projectId, { markers = true } = {}) {
     // A topic's section, named on its line: asked for "the whole Sound
     // section", the model read a flat list and said the project had none.
     const byNode = new Map(tree.map(n => [n.id, n]));
-    const sectionOf = (t) => { const parent = byNode.get(byNode.get(t.id)?.parent_id); return parent ? ` (in ${parent.title})` : ''; };
+    const sectionOf = (t) => { const parent = byNode.get(byNode.get(t.id)?.parent_id); return parent ? ` (in ${parent.title}, id ${parent.id})` : ''; };
     const kids = new Map();
     for (const n of tree) kids.set(n.parent_id, [...(kids.get(n.parent_id) || []), n.id]);
     const order = new Map();
@@ -246,7 +246,7 @@ export function projectStateText(projectId, { markers = true } = {}) {
         lines.push('', 'Sections of the course in order (nodeId · title · inside):');
         for (const s of parts.slice(0, OUTLINE_SECTIONS_LISTED)) {
             const up = byNode.get(s.parent_id);
-            lines.push(`- ${s.id} · ${s.title}${up ? ` · in ${up.title}` : ' · top level'}`);
+            lines.push(`- ${s.id} · ${s.title}${up ? ` · in ${up.title}, id ${up.id}` : ' · top level'}`);
         }
         if (parts.length > OUTLINE_SECTIONS_LISTED) lines.push(`(${parts.length - OUTLINE_SECTIONS_LISTED} more sections not listed)`);
     }
