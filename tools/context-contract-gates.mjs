@@ -133,6 +133,7 @@ const PAPER = {
 const VERIFIER = /checking a question before it is shown|checking an ORDERING question|checking a BUILD-THE-ANSWER question|audit the MODEL ANSWER|audit the REFERENCE SOLUTION/;
 let scenario = '';
 const calls = [];
+let cardWrites = 0;
 const replyFor = (system, user) => {
     if (system.includes('curriculum designer')) {
         return JSON.stringify({ parts: [{ title: 'Why one face', focus: 'what locking means' }, { title: 'How long it takes', focus: 'what sets the time' }] });
@@ -144,7 +145,10 @@ const replyFor = (system, user) => {
     if (/diagnostic question/.test(system)) return JSON.stringify(question('Which describes a locked moon?'));
     if (/BY HAND/.test(system)) return JSON.stringify(PAPER);
     if (/flashcard/i.test(system) && !/checking|check the/i.test(system)) {
-        return JSON.stringify([{ front: 'Locked moon', back: 'Spins once per orbit' }, { front: 'Near side', back: 'Always faces the planet' }]);
+        // New words on every write: a card the course already has is never
+        // saved or checked, so a repeated reply would hide the card check.
+        const n = ++cardWrites;
+        return JSON.stringify([{ front: `Locked moon ${n}`, back: 'Spins once per orbit' }, { front: `Near side ${n}`, back: 'Always faces the planet' }]);
     }
     // A check that answers the items cold: an answer of its own, so the
     // arbiter that settles a disagreement runs too.
@@ -317,7 +321,7 @@ const scenarios = (C, tag) => [
         return bySignature()(c);
     }],
     [`${tag}mastery check`, () => generateMaterial(C.topic, 'mastery_check', { questionCount: 2 }), bySignature()],
-    [`${tag}cards`, () => generateMaterial(C.topic, 'flashcards', { cardCount: 2 }), (c, i) => (i === 0 ? 'material.cards'
+    [`${tag}cards`, () => generateMaterial(C.topic, 'flashcards', { cardCount: 2 }), (c, i) => (i === 0 ? 'material.lesson_cards'
         : /"verdicts"/.test(c.system) ? 'verify.items_arbiter' : 'verify.items')],
     [`${tag}quiz route`, () => post('/api/ai/quiz', { nodeId: C.topic, questionCount: 2 }), (c) => (bySignature()(c) === 'material.check' ? 'quiz.write' : bySignature()(c))],
     [`${tag}cards route`, () => post('/api/ai/flashcards', { nodeId: C.topic, count: 2 }), (c, i) => (i === 0 ? 'cards.write'
@@ -392,6 +396,9 @@ for (const [name, fn, classify] of itemScenarios(A)) await run(name, fn, classif
 // A topic with no plan yet: the outline.
 const N = mkCourse('Moons, new', { taught: false });
 await run('outline', feedRun(N.topic, (label) => label === 'outline'), bySignature());
+// Cards on a topic with no lesson read: written from the outline.
+const outlineCards = (c, i) => (i === 0 ? 'material.cards' : /"verdicts"/.test(c.system) ? 'verify.items_arbiter' : 'verify.items');
+await run('outline cards', () => generateMaterial(N.topic, 'flashcards', { cardCount: 2 }), outlineCards);
 
 const unnamed = [...SCENARIO_CALLS.values()].flat().filter(c => !c.callId);
 check('every recorded call is attributed to a row', unnamed.length === 0,
@@ -437,6 +444,8 @@ const BIG = mkCourse('Moons, long', { overview: BIG_OVERVIEW });
 }
 setSetting('user_profile', `${PROFILE} ` + 'Likes worked examples. '.repeat(870));
 for (const [name, fn, classify] of scenarios(BIG, 'big ')) await run(name, fn, classify);
+const BIG_NEW = mkCourse('Moons, long and new', { overview: BIG_OVERVIEW, taught: false });
+await run('big outline cards', () => generateMaterial(BIG_NEW.topic, 'flashcards', { cardCount: 2 }), outlineCards);
 setSetting('user_profile', PROFILE);
 const roomOf = (row) => (row.thinking || row.vision ? THINKING_ANSWER_ROOM : ANSWER_ROOM);
 const sizes = new Map(); // callId -> largest tokens + room
