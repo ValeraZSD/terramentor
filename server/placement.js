@@ -835,7 +835,7 @@ export async function answerProbeQuestion(probeId, questionIndex, userAnswer) {
     } else {
         const testsForm = formTested(q);
         const graded = await checkAnswerWithAI(q.question, q.correct_answer, String(userAnswer ?? ''), {
-            testsForm, lang: testsForm ? getNodeLanguage(q.node_id) : null,
+            testsForm, lang: getNodeLanguage(q.node_id),
         });
         // No verdict from the checker: nothing is recorded and nothing seeds,
         // the question stays unanswered and the learner may send it again.

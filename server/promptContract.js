@@ -173,7 +173,6 @@ export const inContract = (id) => Object.hasOwn(CONTRACT, id);
 // The changes that close the known gaps, by the name a KNOWN_GAPS row gives.
 export const CHANGES = Object.freeze({
     lessons: 'one lesson reader for every call that should see the lessons',
-    language: 'a language line on every call',
     assistant: 'the assistant\'s page block within the caps',
 });
 
@@ -193,7 +192,4 @@ export const KNOWN_GAPS = Object.freeze([
     // writer read.
     ...gaps('lessons', 'missing', 'lessons', ['feed.question', 'verify.question', 'verify.items', 'verify.items_arbiter']),
     ...gaps('lessons', 'missing', 'drills', ['feed.question', 'verify.question', 'verify.items', 'verify.items_arbiter']),
-    ...gaps('language', 'missing', 'language', [
-        'grade.answer', 'feed.explain_back', 'paper.grade_text', 'visual.caption', 'visual.revise', 'visual.repair',
-    ]),
 ]);

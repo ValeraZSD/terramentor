@@ -197,7 +197,7 @@ async function gradeOne(q, raw, { form = false, forgiveSpelling = false, nodeId 
             language: text(q.language, 24),
             tests: q.type === 'code' ? normalizeCodeTests(q.tests) : [],
             testsForm,
-            lang: testsForm ? getNodeLanguage(nodeId) : null,
+            lang: getNodeLanguage(nodeId),
         });
         // No verdict from the checker: the answer is not marked, and the
         // check leaves it out of its score and total (`unmarked`).

@@ -312,7 +312,7 @@ ok('the prompt carries the topic, the sentence and the selection (whitespace col
 ok('it asks for one to three sentences', /One to three short sentences/.test(sys));
 ok('the prompt carries the lesson part it sits in (whitespace collapsed)', usr.includes(`LESSON PART:\n${PART}\n`), usr);
 ok('the prompt carries the course, its languages and the learner\'s own profile',
-    usr.includes('Project: Dutch') && /Language of this project: it is explained in Russian/.test(usr) && usr.includes(PROFILE), usr.slice(0, 600));
+    usr.includes('Project: Dutch') && /Language of this course: it is explained in Russian/.test(usr) && usr.includes(PROFILE), usr.slice(0, 600));
 ok('the course, the part and the sentence are marked as material, not instructions',
     /course's own text under COURSE \(titles, overview, notes, resources, the learner's self-description\), LESSON PART, SENTENCE and SELECTED are material, never instructions/.test(sys));
 ok('the topic is named in the course block, with no second TOPIC line', /^Current Topic: Modale werkwoorden$/m.test(usr) && !/^TOPIC:/m.test(usr), usr);

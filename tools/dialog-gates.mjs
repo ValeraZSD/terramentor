@@ -817,7 +817,7 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
     let stageNow = stage;
     const draw = (open) => act(() => r.render(h(React.Fragment, null,
         h(surfaces.ExportVisualModal, {
-            open, onClose: () => { closed++; }, kind: 'mermaid', code: 'graph TD; A-->B', stage: stageNow,
+            open, onClose: () => { closed++; }, kind: 'mermaid', code: 'graph TD; A-->B', stage: stageNow, nodeId: 7,
             palette: { bg: '#ffffff', fg: '#0f172a', muted: '#64748b', border: '#e2e8f0' },
         }), h(ConfirmDialog))));
     const dlg = () => doc.querySelector('[aria-labelledby="export-visual-title"]');
@@ -853,8 +853,8 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
         await act(async () => { release(); await new Promise(res => setTimeout(res, 10)); });
 
         // A caption draft that comes back after the dialog was closed and reopened.
-        let answer = null;
-        globalThis.__api = { captionVisual: () => new Promise((res) => { answer = res; }) };
+        let answer = null, captionArgs = null;
+        globalThis.__api = { captionVisual: (...args) => { captionArgs = args; return new Promise((res) => { answer = res; }); } };
         const framedFields = async () => {
             act(() => { dlg().querySelector('input[name="export-frame"][type="radio"]:not(:checked)')?.click(); });
             await settle();
@@ -864,6 +864,7 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
         await framedFields();
         act(() => { button('Draft with AI')?.click(); });
         check('control: the draft was asked for', answer !== null);
+        check('the draft names the visual\'s topic, whose course language the caption is in', captionArgs?.[3] === 7, JSON.stringify(captionArgs));
         draw(false);
         draw(true);
         const after = await framedFields();

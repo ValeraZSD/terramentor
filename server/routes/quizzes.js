@@ -413,6 +413,8 @@ app.post('/api/ai/check-answer', async (req, res) => {
         // behaviour, prose on meaning. Anything else is graded as prose.
         // `testsForm` (the client's `formTested`) makes the form count too,
         // judged in the language of the topic's course; only the boolean.
+        // `nodeId` names that course, whose language every explanation is
+        // written in.
         // `tests` (a code task's own inputs) are read through the limits a
         // stored question's are, so a request cannot grow the prompt.
         const form = testsForm === true;
@@ -423,7 +425,7 @@ app.post('/api/ai/check-answer', async (req, res) => {
             tests: code ? normalizeCodeTests(tests) : [],
             language: typeof language === 'string' ? language.slice(0, 24) : '',
             testsForm: form,
-            lang: form && Number.isInteger(topic) && topic > 0 ? getNodeLanguage(topic) : null,
+            lang: Number.isInteger(topic) && topic > 0 ? getNodeLanguage(topic) : null,
         });
         res.json(result);
     } catch (error) {

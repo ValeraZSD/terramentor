@@ -14,6 +14,7 @@ import { autoBuildVerdict, buildFailure, claimUnaskedBuild, clearBuildFailure, r
 import * as tasks from '../tasks.js';
 import { appVersion } from '../version.js';
 import { firstChoice } from '../aiJobs.js';
+import { getNodeLanguage } from '../language.js';
 import { attachTaskStream, requestOrigin, startSseResponse, visualTaskOrigin } from './taskStream.js';
 import { routeTable } from './routeTable.js';
 import { apiError, errorBody, errorFields, keyed } from '../clientError.js';
@@ -33,7 +34,7 @@ const app = routeTable('visuals');
 // which cancels the task by id), and a client that re-POSTs the identical
 // request — which is what the returning phone does — joins the running task
 // through `dedupeKey` and has its progress replayed.
-async function runVisualRepair({ kindText, code, error, feedback, brief, feedbackId, themeText, emit, signal }) {
+async function runVisualRepair({ kindText, code, error, feedback, brief, feedbackId, themeText, lang, emit, signal }) {
     const revising = typeof feedback === 'string' && feedback.trim().length > 0;
     try {
         let full = '';
@@ -52,8 +53,8 @@ async function runVisualRepair({ kindText, code, error, feedback, brief, feedbac
         const emitFirst = () => emit({ phase: firstPhase, chars: full.length, progress: full.length, thinking: firstThinking, est: firstEst });
         const onThinking = (chars) => { firstThinking = chars; emitFirst(); };
         const stream = revising
-            ? streamReviseVisualSpec(kindText, code, feedback, { signal, brief: !!brief, theme: themeText, onThinking })
-            : streamRepairVisualSpec(kindText, code, error, { signal, onThinking });
+            ? streamReviseVisualSpec(kindText, code, feedback, { signal, brief: !!brief, theme: themeText, lang, onThinking })
+            : streamRepairVisualSpec(kindText, code, error, { signal, lang, onThinking });
         for await (const chunk of stream) {
             full += chunk;
             emitFirst();
@@ -132,11 +133,13 @@ app.post('/api/ai/repair-visual', (req, res) => {
     // The same spec with the same complaint is the same rebuild: a second
     // request joins the first rather than starting a second model call. The
     // theme is part of it because "make it white" is a different instruction
-    // on a dark page (readerColourNote).
-    const dedupeKey = 'visual-repair:' + createHash('sha1')
-        .update([kindText, codeText.trim(), revising ? `f:${feedbackText.trim()}` : `e:${errorText}`, brief ? 'brief' : '', themeText].join('\0'))
-        .digest('hex');
+    // on a dark page (readerColourNote), and the course's language because the
+    // prompt names it (`lang`).
     const repairFrom = visualTaskOrigin(req);
+    const lang = repairFrom.fields.nodeId ? getNodeLanguage(repairFrom.fields.nodeId) : null;
+    const dedupeKey = 'visual-repair:' + createHash('sha1')
+        .update([kindText, codeText.trim(), revising ? `f:${feedbackText.trim()}` : `e:${errorText}`, brief ? 'brief' : '', themeText, lang?.code ?? '', lang?.learning?.code ?? ''].join('\0'))
+        .digest('hex');
     const { task } = tasks.createTask({
         kind: 'visual',
         label: `${revising ? 'Rebuilding' : 'Repairing'} ${kindText === 'vega' ? 'chart' : kindText === 'p5' ? 'simulation' : kindText}`,
@@ -146,7 +149,8 @@ app.post('/api/ai/repair-visual', (req, res) => {
         dedupeKey,
         run: ({ emit, signal }) => runVisualRepair({
             kindText, code: codeText, error: errorText, feedback: feedbackText,
-            brief: !!brief, feedbackId, themeText, emit, signal,
+            // A drawing under a topic keeps its words in its course's language.
+            brief: !!brief, feedbackId, themeText, lang, emit, signal,
         }),
     });
     attachTaskStream(req, res, task.id);
@@ -165,11 +169,14 @@ app.post('/api/ai/repair-visual/:id/unusable', (req, res) => {
 // picture goes without the lesson around it, so the export can carry one line
 // of context; the learner edits the words before saving, this only drafts them.
 app.post('/api/ai/visual/caption', async (req, res) => {
-    const { kind, spec, context } = req.body || {};
+    const { kind, spec, context, nodeId } = req.body || {};
     if (typeof kind !== 'string' || !kind.trim()) return res.status(400).json(apiError('kind required'));
     if (typeof spec !== 'string' || !spec.trim()) return res.status(400).json(apiError('spec required'));
+    // The topic the drawing sits under: its course's language is the caption's.
+    const topic = Number(nodeId);
+    const lang = Number.isInteger(topic) && topic > 0 ? getNodeLanguage(topic) : null;
     try {
-        res.json(await captionVisual(kind.trim(), spec, typeof context === 'string' ? context : ''));
+        res.json(await captionVisual(kind.trim(), spec, typeof context === 'string' ? context : '', { lang }));
     } catch (err) {
         console.error('Visual caption error:', err.message);
         res.status(502).json(errorBody(err));
