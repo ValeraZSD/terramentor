@@ -40,6 +40,10 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');
+// Loaded before the server starts: read cold mid-run they paused the requests
+// for seconds, past the server's keep-alive, and the next one hit a closed socket.
+const esbuild = require('esbuild');
+const { JSDOM } = require('jsdom');
 
 const scratch = mkdtempSync(join(tmpdir(), 'chat-search-gates-'));
 const DB_FILE = join(scratch, 'test.db');
@@ -491,7 +495,6 @@ console.log('\n7b. the searched words in the opened conversation');
     const src = new URL('../src/utils/foundWords.ts', import.meta.url);
     let words = null;
     try {
-        const esbuild = require('esbuild');
         const { code } = await esbuild.transform(readFileSync(src, 'utf8'), { loader: 'ts', format: 'cjs' });
         const mod = { exports: {} };
         new Function('module', 'exports', 'require', code)(mod, mod.exports, require);
@@ -522,7 +525,6 @@ console.log('\n7b. the searched words in the opened conversation');
     }
 
     if (words?.foundRanges) {
-        const { JSDOM } = require('jsdom');
         const { window } = new JSDOM(`<div data-message-id="7">
             <span class="sr-only">Assistant said: math</span>
             <p>The <strong>Math</strong> B exam, and a sum.</p>
