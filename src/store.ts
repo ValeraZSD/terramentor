@@ -25,6 +25,7 @@ import i18n from './i18n';
 import { openCreationRunForTask } from './components/creation/creationRuns';
 import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
+import { confirmUnreachable, gotNoAnswer, onServerReachChange, serverDown } from './utils/serverReach';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
@@ -38,6 +39,12 @@ import { loadedRunner } from './runner/load';
 import {
     AtlasSettings, ATLAS_SETTINGS_KEY, DEFAULT_ATLAS_SETTINGS, normalizeAtlasSettings,
 } from './components/atlas/atlasSettings';
+
+/** No answer from the computer, and the probe agrees: the line under the header
+ *  already says so, so a load or save that failed this way adds no toast. */
+async function lostWithServer(err: unknown): Promise<boolean> {
+    return await gotNoAnswer(err) && (serverDown() || await confirmUnreachable());
+}
 
 type View = 'today' | 'projects' | 'workspace' | 'settings' | 'atlas';
 /**
@@ -2058,7 +2065,10 @@ export const useStore = create<AppState>((set, get) => ({
             // on resume. Nothing is wrong and nothing is actionable — the next tick
             // refetches — so background callers stay quiet. Only a load the learner
             // actually triggered (app start, manual refresh) reports.
-            if (!silent) get().addToast('error', i18n.t('Failed to load projects'), e.message);
+            // A newer load (one started while this one's probe was out) owns
+            // the list and says its own failure.
+            if (silent || await lostWithServer(e) || projectsRequest !== request) return;
+            get().addToast('error', i18n.t('Failed to load projects'), e.message);
         } finally {
             if (projectsRequest === request) projectsRequest = null;
         }
@@ -2141,7 +2151,8 @@ export const useStore = create<AppState>((set, get) => ({
             // screen is already the message, and the feed loads once it opens.
             // Toasting it would show "Failed to load your feed" on the first
             // screen after a phone is connected by its code, which unlocks in a second.
-            if (e?.data?.authRequired) return;
+            // The probe can take seconds: a newer load started meanwhile owns the stream.
+            if (e?.data?.authRequired || await lostWithServer(e) || seq !== feedSeq) return;
             get().addToast('error', i18n.t('Failed to load your feed'), e.message);
         }
     },
@@ -2181,6 +2192,7 @@ export const useStore = create<AppState>((set, get) => ({
         } catch (e: any) {
             if (seq !== feedSeq) return;
             set({ feedLoading: false });
+            if (await lostWithServer(e) || seq !== feedSeq) return;
             get().addToast('error', i18n.t('Failed to load more cards'), e.message);
         }
     },
@@ -2330,6 +2342,10 @@ export const useStore = create<AppState>((set, get) => ({
                 delete feedDone[key];
                 return { feedDone };
             });
+            // No answer from the computer, and the probe agrees: the line under
+            // the header says why, once, rather than a toast for every card
+            // answered meanwhile. A request lost while the server is there keeps it.
+            if (await lostWithServer(e)) return false;
             get().addToast('error', i18n.t('Failed to save your progress'), messageOf(e));
             return false;
         }
@@ -3225,3 +3241,19 @@ export const useStore = create<AppState>((set, get) => ({
         return false;
     },
 }));
+
+// The course list a load lost while the computer was gone is asked for again
+// the moment it answers, whatever screen is open: otherwise the empty list from
+// the failed load (the app's first load, often) read "No projects yet" on the
+// Projects page until a reload.
+let reachLost = false;
+onServerReachChange(() => {
+    if (serverDown()) { reachLost = true; return; }
+    if (!reachLost) return;
+    reachLost = false;
+    // The answer that said it is back may be a course-list load's own: a new
+    // load now would supersede it and drop its list. Ask again only if it fails.
+    const inFlight = projectsRequest;
+    if (inFlight) void inFlight.catch(() => useStore.getState().loadProjects({ silent: true }));
+    else void useStore.getState().loadProjects({ silent: true });
+});
