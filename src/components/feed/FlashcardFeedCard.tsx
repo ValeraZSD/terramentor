@@ -314,7 +314,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 text-center">{t("Card deleted")}</p>
             )}
             {done && ratedWith && (
-                <div className="mt-2 flex items-center justify-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
                     <p className="text-sm text-slate-500 dark:text-slate-400 text-center">
                         {requeueAt(computeSrsUpdate(fc, ratedWith, new Date(), retention)) !== null
                             // "Next review in 10m" is true and useless here: it reads
