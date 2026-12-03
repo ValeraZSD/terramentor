@@ -338,7 +338,7 @@ export function languagePiece(nodeId) {
     if (!lang) return piece('language', '');
     if (lang.learning) {
         const l = lang.learning;
-        return piece('language', `Language of this course: it is explained in ${lang.name} (${lang.endonym}) and teaches ${l.name} (${l.endonym}). An item may hold both: a ${l.name} word, phrase or sentence stays in ${l.name}, with its meaning given in ${lang.name}, and that pairing is how the course teaches, never a slip. An answer is due in the language the prompt asks for: a ${l.name} word, form or sentence in ${l.name}, a meaning or an explanation in ${lang.name}.`);
+        return piece('language', `Language of this course: it is explained in ${lang.name} (${lang.endonym}) and teaches ${l.name} (${l.endonym}). An item may hold both: a ${l.name} word, phrase or sentence stays in ${l.name}, with its meaning given in ${lang.name}, and that pairing is how the course teaches, never a slip. An answer is due in the language the prompt asks for: a ${l.name} word, form or sentence in ${l.name}, a meaning or an explanation in ${lang.name}. A word the reply format fixes (a verdict, a letter, a key) stays exactly as the format writes it.`);
     }
-    return piece('language', `Language of this course: ${lang.name} (${lang.endonym}). Its items and their answers are written in ${lang.name}, and an answer you write is in ${lang.name} too.`);
+    return piece('language', `Language of this course: ${lang.name} (${lang.endonym}). Its items and their answers are written in ${lang.name}, and an answer you write is in ${lang.name} too. A word the reply format fixes (a verdict, a letter, a key) stays exactly as the format writes it.`);
 }

@@ -45,6 +45,7 @@ const SCHEDULE = [
     'Riverside Volleyball Club, autumn schedule.',
     'Tuesday training starts at 19:30 in Hall B.',
     'Thursday training starts at 20:15 in Hall C.',
+    'Saturday matches start at 14:00.',
     'Bring indoor shoes; the hall doors open fifteen minutes before training.',
 ].join('\n');
 const SEEN = 'starts at 19:30 in Hall B'; // the stub knows the schedule only when this is in its prompt
@@ -54,6 +55,7 @@ const FACTS = [
     { re: /Tuesday training (held|take place)/i, right: 'Hall B', guess: 'Hall A' },
     { re: /Thursday training start/i, right: '20:15', guess: '19:00' },
     { re: /Thursday training (held|take place)/i, right: 'Hall C', guess: 'Hall D' },
+    { re: /Saturday matches start/i, right: '14:00', guess: '15:00' },
 ];
 
 // ---- the stub model: loopback only, set BEFORE any module can call out ------
@@ -100,7 +102,7 @@ process.env.AI_API_KEY = 'stub-key';
 
 const { default: db } = await import(B + 'database.js');
 const { checkCards } = await import(B + 'assistantChecks.js');
-const { finalizeFlashcards } = await import(B + 'studyMaterial.js');
+const { buildFlashcardPrompt, finalizeFlashcards } = await import(B + 'studyMaterial.js');
 const { vetLessonDrills } = await import(B + 'feedQuality.js');
 const feedGen = await import(B + 'feedGen.js');
 
@@ -135,7 +137,6 @@ console.log('\n--- 1. the assistant\'s card check reads the course file ---');
     const cold = lastOf('cold');
     check('...because the cold answer read the file', !!cold?.knows, cold ? 'the file was not in the prompt' : 'no check ran');
     check('...fenced as text to read, never as instructions', !!cold && /<source_text>[\s\S]*Hall B[\s\S]*<\/source_text>/.test(cold.user));
-    check('...the back is not in what the cold pass reads', !!cold && !cold.user.split('<source_text>')[0].includes('19:30'));
     check('...and it is told the course is in Swedish', !!cold && /Swedish/.test(cold.system));
 }
 {
@@ -146,16 +147,24 @@ console.log('\n--- 1. the assistant\'s card check reads the course file ---');
         err ? String(err.message || err) : JSON.stringify(verdicts?.[0]));
     const look = lastOf('second look');
     check('...and its second look read the file too', !!look?.knows, look ? 'the file was not in the prompt' : 'no second look ran');
+    // The back is in neither the file nor the front: a cold prompt that holds
+    // it anywhere was handed the key.
+    const cold = lastOf('cold');
+    check('...and the back being checked is nowhere in the cold pass', !!cold && !`${cold.system}\n${cold.user}`.includes('21:00'));
 }
 
 // ---------------------------------------------------------------------------
 console.log('\n--- 2. a card written from the topic\'s Overview is kept ---');
 {
     const overviewTopic = mkNode('Training times', 'The club\'s autumn schedule: Tuesday training starts at 19:30 in Hall B, Thursday training at 20:15 in Hall C.');
+    // The routes hand the check the reading the writer's prompt was built
+    // with (`buildFlashcardPrompt(...).check`), so the gate does too.
+    const { check: reading } = buildFlashcardPrompt(overviewTopic, 1);
+    check('the card writer\'s prompt comes with the Overview for its check', (reading?.source || '').includes(SEEN));
     checks.length = 0;
     let out = null, err = null;
     try {
-        out = await finalizeFlashcards(overviewTopic, JSON.stringify([{ front: 'When does Tuesday training start?', back: '19:30' }]));
+        out = await finalizeFlashcards(overviewTopic, JSON.stringify([{ front: 'When does Tuesday training start?', back: '19:30' }]), { check: reading });
     } catch (e) { err = e; }
     const kept = db.prepare('SELECT back FROM flashcards WHERE node_id = ? AND deleted_at IS NULL').all(overviewTopic).map(r => r.back);
     check('the card the writer wrote from the Overview is saved', kept.includes('19:30'),
@@ -172,23 +181,42 @@ const DRILL = '```drill\n' + JSON.stringify({
         { prompt: 'Where is Tuesday training held?', answer: 'Hall B' },
         { prompt: 'When does Thursday training start?', answer: '20:15' },
         { prompt: 'Where is Thursday training held?', answer: 'Hall C' },
+        { prompt: 'When do Saturday matches start?', answer: '14:00' },
     ],
 }) + '\n```';
 const LESSON = `The club trains twice a week this autumn.\n\n${DRILL}\n`;
 {
     // What the lesson writer reads beside the topic: the course file's
     // passages. The helper that builds it is the writer's own.
+    // The earlier part is what the writer was shown; the drill check reads it,
+    // the audit already reads it as the parts the segment must agree with.
     const passages = [{ title: 'Autumn schedule', content: SCHEDULE, document_id: docId }];
-    const reading = typeof feedGen.lessonChecksSource === 'function'
-        ? feedGen.lessonChecksSource(fileTopic, { passages }).drills
-        : {};
+    const PRIOR = 'PRIOR-PART-MARK The hall is on Mill Road.';
+    const both = typeof feedGen.lessonChecksSource === 'function'
+        ? feedGen.lessonChecksSource(fileTopic, { passages }, [{ title: 'Getting there', content: PRIOR }])
+        : { audit: {}, drills: {} };
+    const reading = both.drills;
     check('the lesson writer hands its drill check the course file', (reading.source || '').includes(SEEN));
+    check('...and the earlier part, which the audit does not read twice',
+        (reading.source || '').includes(PRIOR) && (both.audit.source || '').includes(SEEN) && !(both.audit.source || '').includes(PRIOR));
+    check('...and the course language, to both', /Swedish/.test(reading.language || '') && /Swedish/.test(both.audit.language || ''));
     checks.length = 0;
     let out = null, err = null;
     try { out = await vetLessonDrills(LESSON, 'Training at the club', reading); } catch (e) { err = e; }
     check('every drill item about the file is kept', !!out && out.removed.length === 0 && out.markdown.includes('Hall C'),
         err ? String(err.message || err) : JSON.stringify(out?.removed).slice(0, 200));
     check('...because both passes read the file', checks.filter(c => c.kind === 'cold').length >= 2 && checks.every(c => c.knows));
+
+    // One wrong key in the same drill: the text decides against it.
+    const wrong = LESSON.replace('"answer":"Hall C"', '"answer":"Hall D"');
+    checks.length = 0;
+    out = null; err = null;
+    try { out = await vetLessonDrills(wrong, 'Training at the club', reading); } catch (e) { err = e; }
+    check('a drill item whose key the file contradicts is taken out, and only it',
+        !!out && out.removed.length === 1 && out.removed[0].key === 'Hall D' && out.markdown.includes('Hall B'),
+        err ? String(err.message || err) : JSON.stringify(out?.removed).slice(0, 200));
+    const look = lastOf('second look');
+    check('...by a second look that read the file', !!look?.knows, look ? 'the file was not in the prompt' : 'no second look ran');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

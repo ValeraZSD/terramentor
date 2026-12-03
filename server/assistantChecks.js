@@ -106,7 +106,19 @@ export async function checkCards(cards, { signal } = {}) {
     }
     for (const [nodeId, group] of byTopic) {
         const groupKey = group.map(c => c.key).join(',');
-        const verdicts = await once(groupKey, async () => checkTopicCards(bankTitle(nodeId), group, { signal, ...await cardCheckReading(nodeId, group) }));
+        const verdicts = await once(groupKey, async () => {
+            // A reading that cannot be had leaves the cards unchecked, as a
+            // model that cannot be asked does: a check without the text would
+            // dispute a card about the learner's file.
+            let reading;
+            try {
+                reading = await cardCheckReading(nodeId, group);
+            } catch (err) {
+                if (err?.name === 'AbortError') throw err;
+                return group.map(() => ({ verdict: 'unchecked', reason: `the topic's text could not be read (${String(err?.message || err).slice(0, 120)})` }));
+            }
+            return checkTopicCards(bankTitle(nodeId), group, { signal, ...reading });
+        });
         group.forEach((c, k) => { out[c.i] = remember(c.key, 'card', verdicts[k]); });
     }
     return out;

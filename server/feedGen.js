@@ -782,25 +782,6 @@ function normalizePart(p) {
  * Returned in reading order [{ title, content }]. Exported for
  * tools/drill-reading-gates.mjs.
  */
-/**
- * What the checks of one lesson part read beside it (promptContext.js
- * `sourceFor`), as `{ audit, drills }` options for `auditLesson` and
- * `vetLessonDrills`: the topic's material and the passages from the learner's
- * files the part was written from, and the course's language line. The drill
- * check also reads the earlier parts, which the writer was shown; the audit
- * already reads them as the parts the segment must agree with. The part being
- * checked is not in it: its drills' keys are written there.
- */
-export function lessonChecksSource(nodeId, grounding, priorParts = []) {
-    const passages = passagesForReading(grounding?.passages || []);
-    const language = languagePiece(nodeId).text;
-    const lessons = priorParts.map(p => `PART: ${p.title}\n${p.content}`).join('\n\n');
-    return {
-        audit: { source: sourceFor(nodeId, { passages }).text, language },
-        drills: { source: sourceFor(nodeId, { lessons, passages }).text, language },
-    };
-}
-
 export function collectPriorParts(nodeId, parts, curIndex) {
     // Gather every earlier part that actually has taught text.
     const collected = [];
@@ -823,6 +804,25 @@ export function collectPriorParts(nodeId, parts, curIndex) {
         title,
         content: content.length > perPart ? content.slice(0, perPart).trim() + ' …' : content,
     }));
+}
+
+/**
+ * What the checks of one lesson part read beside it (promptContext.js
+ * `sourceFor`), as `{ audit, drills }` options for `auditLesson` and
+ * `vetLessonDrills`: the topic's material and the passages from the learner's
+ * files the part was written from, and the course's language line. The drill
+ * check also reads the earlier parts, which the writer was shown; the audit
+ * already reads them as the parts the segment must agree with. The part being
+ * checked is not in it: its drills' keys are written there.
+ */
+export function lessonChecksSource(nodeId, grounding, priorParts = []) {
+    const passages = passagesForReading(grounding?.passages || []);
+    const language = languagePiece(nodeId).text;
+    const lessons = priorParts.map(p => `PART: ${p.title}\n${p.content}`).join('\n\n');
+    return {
+        audit: { source: sourceFor(nodeId, { passages }).text, language },
+        drills: { source: sourceFor(nodeId, { lessons, passages }).text, language },
+    };
 }
 
 /**
