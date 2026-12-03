@@ -827,6 +827,9 @@ r = plan();
 ok('plan backs off a commit whose scheduled nightly failed, and links the run', /publish=false/.test(r.stdout) && /actions\/runs\/7/.test(r.stdout));
 writeFileSync(fakeRuns, JSON.stringify({ workflow_runs: [run('schedule', 'timed_out', 8)] }));
 ok('…and one that timed out', /publish=false/.test(plan().stdout));
+writeFileSync(fakeRuns, JSON.stringify({ workflow_runs: [run('workflow_run', 'failure', 11)] }));
+r = plan();
+ok('…and one started by main\'s passing Gates run', /publish=false/.test(r.stdout) && /actions\/runs\/11/.test(r.stdout));
 writeFileSync(fakeRuns, JSON.stringify({ workflow_runs: [run('workflow_dispatch', 'failure', 9), run('schedule', 'success', 10)] }));
 ok('a failed run BY HAND (a refused "stable") does not stop the nightly', /publish=true/.test(plan().stdout));
 writeFileSync(fakeRuns, JSON.stringify({ workflow_runs: [] }));
@@ -975,7 +978,21 @@ ok('no checkout leaves the token in .git/config',
     (releaseYml.match(/uses: actions\/checkout@/g) || []).length === (releaseYml.match(/persist-credentials: false/g) || []).length
     && (nightlyYml.match(/uses: actions\/checkout@/g) || []).length === (nightlyYml.match(/persist-credentials: false/g) || []).length);
 ok('nightly and stable queue separately, so a scheduled tick cannot replace a pending stable run',
-    /group: release-\$\{\{ github\.event_name == 'schedule' && 'nightly' \|\| inputs\.channel \}\}/.test(nightlyYml));
+    /group: release-\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.channel \|\| 'nightly' \}\}/.test(nightlyYml));
+ok('every automatic run asks for the nightly channel, by hand only the input picks',
+    nightlyYml.includes("CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'nightly' }}"));
+ok('nightly also starts when Gates finishes on main',
+    /\n {2}workflow_run:\n(?: {4}#.*\n)* {4}workflows: \[Gates\]\n {4}types: \[completed\]\n {4}branches: \[main\]\n/.test(nightlyYml));
+// A fork can open a pull request from a branch it named `main`; its Gates run
+// matches the trigger's branch filter. Only this repository's own passing push
+// or dispatch on main may go on to plan.
+const planJob = nightlyYml.slice(nightlyYml.indexOf('\n  plan:'), nightlyYml.indexOf('\n    runs-on:', nightlyYml.indexOf('\n  plan:')));
+ok('…and only after this repository\'s own passing run on main',
+    planJob.includes("github.event_name != 'workflow_run' ||")
+    && planJob.includes("github.event.workflow_run.conclusion == 'success'")
+    && planJob.includes("github.event.workflow_run.head_branch == 'main'")
+    && planJob.includes('github.event.workflow_run.head_repository.full_name == github.repository')
+    && planJob.includes("github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'"));
 ok('a build is stamped with its version before it is packaged',
     (releaseYml.match(/tools\/release\.mjs stamp/g) || []).length >= 2);
 

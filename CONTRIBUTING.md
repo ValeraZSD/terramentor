@@ -294,8 +294,9 @@ Three channels, and no infrastructure beyond what GitHub gives you:
 - **`main`** is green at all times; CI runs the full guard suite on every push and pull
   request, on Node 24. This is the contributor channel.
 - **Nightly** is `main` published as a GitHub prerelease named `X.Y.Z-nightly.YYYYMMDD.N` by
-  `.github/workflows/nightly.yml`. Every hour it checks two things: `main` has commits the last
-  nightly lacks, and that nightly is at least six hours old. When both hold, it publishes.
+  `.github/workflows/nightly.yml`. Every hour, and each time the guard suite passes on `main`,
+  it checks two things: `main` has commits the last nightly lacks, and that nightly is at least
+  six hours old. When both hold, it publishes.
   X.Y.Z is the next minor after the newest stable tag, or `package.json`'s version when that is
   further ahead. The image is tagged `nightly`, never `latest`, and only installs set to the
   Nightly update channel are offered it. A commit whose nightly failed is not retried every

@@ -108,7 +108,11 @@ async function nightlyRelease(tag) {
     }
 }
 
-/** The newest SCHEDULED run of the Nightly workflow on this commit that failed
+/** Events that start the Nightly workflow by themselves: the hourly schedule and
+ *  a Gates run finishing on main. */
+const AUTOMATIC = new Set(['schedule', 'workflow_run']);
+
+/** The newest AUTOMATIC run of the Nightly workflow on this commit that failed
  *  or timed out, as `{url, at}`, or null. Runs by hand never count. Unknown (no
  *  permission, no network) reads as none: the backoff saves emails and runner
  *  time, and must never be why a nightly is skipped. */
@@ -116,9 +120,9 @@ async function failedRunOn(sha) {
     try {
         const body = args['runs-file']
             ? JSON.parse(readFileSync(args['runs-file'], 'utf8'))
-            : await github(`/actions/workflows/nightly.yml/runs?head_sha=${sha}&event=schedule&status=completed&per_page=20`);
+            : await github(`/actions/workflows/nightly.yml/runs?head_sha=${sha}&status=completed&per_page=50`);
         const run = (body?.workflow_runs || [])
-            .filter((r) => r.event === 'schedule' && ['failure', 'timed_out', 'startup_failure'].includes(r.conclusion))
+            .filter((r) => AUTOMATIC.has(r.event) && ['failure', 'timed_out', 'startup_failure'].includes(r.conclusion))
             .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
         return run ? { url: run.html_url, at: run.created_at } : null;
     } catch (e) {
