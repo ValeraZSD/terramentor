@@ -2176,8 +2176,12 @@ export async function readPlanningNotes(parts, show) {
 export { buildNodeContext, questionSource };
 
 // How much lesson text a mastery check's writer and its answer check read
-// (studyMaterial.js `checkLessons`), shared out evenly over the parts.
+// (studyMaterial.js `checkLessons`), shared out evenly over the parts: at most
+// this many characters and this many estimated tokens (ollamaContext.js
+// `tokensOf`), so Latin script is held by the first and a script of a token a
+// character (Chinese, Japanese, Korean) by the second.
 export const TAUGHT_TEXT_CHARS = 16000;
+export const TAUGHT_TEXT_TOKENS = 5400;
 
 // How much of a topic's material the answer check reads, in estimated tokens
 // (ollamaContext.js `tokensOf`): the most a question writer's topic context may

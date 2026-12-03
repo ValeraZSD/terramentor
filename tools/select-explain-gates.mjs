@@ -730,7 +730,9 @@ section('5. where it is mounted, and what SECURITY.md says it sends');
         && /nodeContext\(nodeId, \{ call: 'explain\.selection', completedTopics: true \}\)/.test(routeSrc)
         && sent.every(([doc, code]) => says.includes(doc) && aiSrc.includes(code))
         // ...and the recipe nodeContext reads names each of those pieces.
-        && /'overview',\s*\.\.\.\(notes \? \['notes'\] : \[\]\),\s*'subtopics', 'filed', 'resources', 'media'/.test(aiSrc)
+        && /'overview',\s*\.\.\.\(notes \? \['notes'\] : \[\]\),\s*(\.\.\.\(lessons \? \['lessons'\] : \[\]\),\s*)?'subtopics', 'filed', 'resources', 'media'/.test(aiSrc)
+        // Explain on a selection asks for no lesson: the part it sits in is sent on its own.
+        && !/call: 'explain\.selection'[^}]*lessons/.test(routeSrc)
         && /completedTopics \? \['completed'\]/.test(aiSrc) && /profile \? \['profile'\]/.test(aiSrc), says);
 }
 const lesson = read('src/components/feed/LessonCard.tsx');

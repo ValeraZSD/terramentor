@@ -250,7 +250,7 @@ function exerciseIsProof(exercise, feedItemId) {
  * mark (a mark consumes the card, so an earlier one stays uncounted).
  */
 export async function generatePaperExercise(nodeId, nodeTitle, { signal, priorFault = null } = {}) {
-    const { text: context, manifest } = nodeContext(nodeId, { call: 'paper.write' });
+    const { text: context, manifest } = nodeContext(nodeId, { call: 'paper.write', lessons: true });
     const source = questionSource(nodeId);
     const lang = getNodeLanguage(nodeId);
     for (let attempt = 0; attempt < 2; attempt++) {

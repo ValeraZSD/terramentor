@@ -50,10 +50,11 @@
 // `context` is what the call's topic context may take, in estimated tokens
 // (promptContext.js `nodeContext`): `numCtx`, less the answer room, the call's
 // own instructions and the taught lessons its prompt carries (each measured
-// at its largest in Latin script; taught lessons are still held in characters,
-// ai.js TAUGHT_TEXT_CHARS, so lessons in a script of a token a character can
-// take more), with room to spare. Over it, the pieces give way in a fixed
-// order and each cut is marked. The answer check's (`verify.question`) is at
+// at its largest in Latin script; taught lessons are held in characters and in
+// estimated tokens, ai.js TAUGHT_TEXT_CHARS and TAUGHT_TEXT_TOKENS), with room
+// to spare. The topic's lesson parts, where a row asks for them, are a piece
+// of that context (promptContext.js `lessonsPiece`). Over it, the pieces give
+// way in a fixed order and each cut is marked. The answer check's (`verify.question`) is at
 // least every question writer's, so it reads all the material they read.
 //
 // The code does not meet every row yet. KNOWN_GAPS lists each place it does
@@ -119,15 +120,19 @@ export const CONTRACT = Object.freeze({
     }),
     // The item and card checks read their writer's material, the lessons and
     // the passages from the learner's files beside the items: the question
-    // check's step.
-    'verify.items': row('VERIFY', 'feedQuality.js checkItemKeys', 16384),
-    'verify.items_arbiter': row('VERIFY', 'feedQuality.js checkItemKeys', 16384),
+    // check's step. The lessons when their writer read them: the check of
+    // cards written before any part (material.cards) has none to read, and
+    // the gate holds every check to its writer's pieces.
+    'verify.items': row('VERIFY', 'feedQuality.js checkItemKeys', 16384, { pieces: { lessons: null, drills: null } }),
+    'verify.items_arbiter': row('VERIFY', 'feedQuality.js checkItemKeys', 16384, { pieces: { lessons: null, drills: null } }),
     'verify.card': row('VERIFY', 'assistantChecks.js', 16384),
     'verify.card_arbiter': row('VERIFY', 'assistantChecks.js', 16384),
 
     // ---- study material ------------------------------------------------------
     'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
-    'material.cards': row('WRITE-TEST', 'studyMaterial.js', 8192, { context: 3000, verifiedBy: 'verify.items' }),
+    // Cards from the outline: written only while no part of the lesson is
+    // (a written part makes them lesson cards), so no lessons to read.
+    'material.cards': row('WRITE-TEST', 'studyMaterial.js', 8192, { context: 3000, verifiedBy: 'verify.items', pieces: { lessons: null, drills: null } }),
     // Cards written from the lessons a learner has read: a prompt of its own.
     'material.lesson_cards': row('WRITE-TEST', 'studyMaterial.js', 8192, { context: 3000, verifiedBy: 'verify.items' }),
     'quiz.write': row('WRITE-TEST', 'routes/quizzes.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
@@ -172,7 +177,6 @@ export const inContract = (id) => Object.hasOwn(CONTRACT, id);
 
 // The changes that close the known gaps, by the name a KNOWN_GAPS row gives.
 export const CHANGES = Object.freeze({
-    lessons: 'one lesson reader for every call that should see the lessons',
     assistant: 'the assistant\'s page block within the caps',
 });
 
@@ -183,13 +187,4 @@ export const CHANGES = Object.freeze({
 //   other-source  the call's checker does not read the text its writer read
 const gaps = (change, kind, piece, calls) => calls.map(call => Object.freeze({ call, piece, kind, change }));
 
-export const KNOWN_GAPS = Object.freeze([
-    // Calls that do not read the lessons at all.
-    ...gaps('lessons', 'missing', 'lessons', ['material.cards', 'cards.write', 'explain.question', 'placement.write', 'paper.write']),
-    ...gaps('lessons', 'missing', 'drills', ['material.cards', 'cards.write', 'explain.question', 'placement.write', 'paper.write']),
-    // The feed's question on a part with no lesson read yet, and the checker
-    // of every writer above that reads no lessons: a checker reads what its
-    // writer read.
-    ...gaps('lessons', 'missing', 'lessons', ['feed.question', 'verify.question', 'verify.items', 'verify.items_arbiter']),
-    ...gaps('lessons', 'missing', 'drills', ['feed.question', 'verify.question', 'verify.items', 'verify.items_arbiter']),
-]);
+export const KNOWN_GAPS = Object.freeze([]);

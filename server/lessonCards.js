@@ -8,9 +8,9 @@
  * the course, and when a topic's lesson cards are due. The writing itself is
  * `generateMaterial` (server/studyMaterial.js); the timing is feedGen's.
  */
-import db, { NOT_REPORTED } from './database.js';
-import { teachingText } from './lessonSources.js';
-import { specFencesForReading } from './specFences.js';
+import db from './database.js';
+import { lessonReading } from './savedLessons.js';
+import { lessonText } from './promptContext.js';
 
 const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
@@ -27,6 +27,8 @@ const stmt = (sql) => {
 export const LESSON_CARDS_MAX = 12;
 /** How much lesson text the card writer reads, split evenly over the parts. */
 export const LESSON_CARD_SOURCE_CHARS = 12000;
+/** ...and at most this many estimated tokens of it, so a lesson in a script that costs more tokens a character (CJK) still leaves the writer its room. */
+export const LESSON_CARD_SOURCE_TOKENS = 4000;
 /** At most this many of the course's existing cards are listed for the writer to skip. */
 const KNOWN_TERMS_MAX = 150;
 /** A listed card that names no term is shown by its question, cut to this length. */
@@ -44,31 +46,15 @@ const RETRY_FIRST_MS = 15 * 60 * 1000;
 const RETRY_MAX_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The topic's written lesson as the card writer reads it: every part in
- * order under its title, a part the learner reported left out, built visuals
- * as `[visual]`, the sources line and photo markers stripped
- * (`teachingText`). Empty when nothing is written.
+ * The topic's written lesson as the card writer reads it: the one lesson
+ * reader's parts (savedLessons.js `lessonReading`: a part the learner reported
+ * left out, built visuals as `[visual]`, drills as their pairs, no sources
+ * line) in order under their titles, LESSON_CARD_SOURCE_CHARS characters and
+ * LESSON_CARD_SOURCE_TOKENS estimated tokens shared evenly over them
+ * (promptContext.js `lessonText`). Empty when nothing is written.
  */
 export function lessonCardSource(nodeId) {
-    const plan = stmt(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
-    const titles = safeParse(plan?.content)?.parts || [];
-    const rows = stmt(`
-        SELECT seq, content FROM feed_items
-        WHERE node_id = ? AND kind = 'lesson' AND ${NOT_REPORTED()}
-        ORDER BY seq
-    `).all(nodeId);
-    const parts = rows
-        .map(r => {
-            const i = (r.seq + 1) / 2;
-            const t = titles[i - 1];
-            return { title: (typeof t === 'string' ? t : t?.title) || `Part ${i}`, text: specFencesForReading(teachingText(r.content)).trim() };
-        })
-        .filter(p => p.text);
-    if (!parts.length) return '';
-    const share = Math.floor(LESSON_CARD_SOURCE_CHARS / parts.length);
-    return parts
-        .map((p, k) => `PART ${k + 1}: ${p.title}\n${p.text.length > share ? `${p.text.slice(0, share).trim()} …` : p.text}`)
-        .join('\n\n');
+    return lessonText(lessonReading(nodeId), { chars: LESSON_CARD_SOURCE_CHARS, tokens: LESSON_CARD_SOURCE_TOKENS });
 }
 
 /** Is every part the plan names written? A card set is made from the whole lesson, never half of it. */
