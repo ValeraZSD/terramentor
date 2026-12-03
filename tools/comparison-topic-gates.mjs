@@ -27,7 +27,12 @@
 //      passed check is recorded and completes it; a question from a topic it
 //      does not compare is still not its proof;
 //   6. a question reported after it was answered in a comparison check is
-//      taken out of that check's evidence too.
+//      taken out of that check's evidence too, also while the comparison
+//      topic is deleted; undoing reports on two compared topics in any order
+//      leaves the other's answer out until it is undone as well.
+// Also: a listed outline (the assistant's topics) keeps the model's mark in
+// the listed numbering; a mark of `true` is no topic number; a comparison with
+// no bank of its own draws nothing, so its own questions are written first.
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -64,6 +69,11 @@ const ANSWERS = {
     // More topics than a short course holds, the comparison last: it stays,
     // and the topics cut are not in it.
     tooMany: () => [...Array.from({ length: 14 }, (_, i) => topic(`Building Type ${i + 1}`)), topic(COMPARE_TITLE, { compares: Array.from({ length: 14 }, (_, i) => i + 1) })],
+    // `true` is not topic 1: one real topic left, so no comparison.
+    boolMark: () => [...TRADITIONS.map(t => topic(t)), topic('Side by Side', { compares: [true, 2] })],
+    // A listed outline answered in another order: the comparison first,
+    // numbering the four as the model wrote them (2 to 5).
+    listed: () => [topic(COMPARE_TITLE, { compares: [2, 3, 4, 5] }), ...TRADITIONS.map(t => topic(t))],
 };
 const stub = createServer((req, res) => {
     let raw = '';
@@ -112,6 +122,7 @@ setSetting.run('creation_find_resources', 'false');
 const short = await import('../server/shortCourses.js');
 const { nodeContext, questionSource } = await import('../server/promptContext.js');
 const { softDelete } = await import('../server/softDelete.js');
+const { provenSitting } = await import('../server/questionTrust.js');
 const { createApp } = await import('../server/app.js');
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -173,6 +184,20 @@ try {
     const manyCompared = comparedOf(manyTopics.at(-1).id);
     ok('and compares only the topics kept', manyCompared.length === SHORT.maxTopics - 1 && manyCompared.every(t => manyTopics.some(m => m.title === t)), JSON.stringify(manyCompared));
 
+    const boolMark = await write('boolMark');
+    ok('a mark of true and one topic number is no comparison', comparisonsIn(boolMark.projectId).length === 0);
+
+    // The assistant's listed topics: the model numbers its own answer, the
+    // course keeps the listed order.
+    answer = 'listed';
+    const listedRun = await short.createShortCourse({ name: 'Listed architecture', fromTopic: { title: 'Asian architecture' }, topics: [...TRADITIONS, COMPARE_TITLE] });
+    for (let i = 0; i < 100 && topicsOf(listedRun.projectId).length < 5; i++) await new Promise(r => setTimeout(r, 100));
+    const listedTopics = topicsOf(listedRun.projectId);
+    const listedSystem = bodies.at(-1)?.system || '';
+    ok('a listed outline is not asked for a topic on top', /Add no topic/.test(listedSystem) && !/on top of the count/.test(listedSystem));
+    ok('a listed outline keeps the comparison the model marked', listedTopics.at(-1)?.title === COMPARE_TITLE
+        && JSON.stringify(comparedOf(listedTopics.at(-1)?.id)) === JSON.stringify(TRADITIONS), JSON.stringify({ titles: listedTopics.map(t => t.title), compared: comparedOf(listedTopics.at(-1)?.id) }));
+
     // ---- 3. what the writers read ---------------------------------------------------------
     section('3. every writer and checker of the comparison topic reads what it compares');
     const plainTopic = topicsOf(made.projectId)[0];
@@ -198,7 +223,12 @@ try {
         return { quizId, qs };
     };
     const banks = new Map();
-    for (const n of nodes) banks.set(n.id, addBank(n.id, n.id === compNode.id ? 2 : 4, n.title));
+    for (const n of nodes) if (n.id !== compNode.id) banks.set(n.id, addBank(n.id, 4, n.title));
+    // No comparison questions yet: the check draws nothing, so its own bank
+    // is written first, never a check of the four topics' questions alone.
+    const bare = await api('GET', `/api/nodes/${compNode.id}/mastery-check/draw`);
+    ok('with no bank of its own the comparison draws nothing yet', bare.status === 200 && (bare.json?.questions || []).length === 0 && bare.json?.bankSize === 0, JSON.stringify(bare.json).slice(0, 200));
+    banks.set(compNode.id, addBank(compNode.id, 2, compNode.title));
     const nodeOfQuiz = new Map([...banks].map(([nodeId, b]) => [b.quizId, nodeId]));
     const draw = await api('GET', `/api/nodes/${compNode.id}/mastery-check/draw`);
     const drawn = (draw.json?.questions || []).map(q => nodeOfQuiz.get(q.quizId));
@@ -228,6 +258,8 @@ try {
         nodeId: compNode.id, score: 4, total: 4, asked: strangerAsked, attemptId: `cmp-stranger-${Date.now()}`,
     });
     ok('questions of a topic it does not compare are not its proof', refused.json?.unproven === true && !refused.json?.passed, JSON.stringify(refused.json).slice(0, 200));
+    const loose = provenSitting({ nodeIds: [compNode.id], asked: strangerAsked, score: 4, total: 4 });
+    ok('named by its topics alone, a sitting still proves only their questions', loose.total === 0, JSON.stringify(loose));
 
     // ---- 6. a report takes the answer out of the comparison's evidence -----------------------
     section('6. a reported question leaves the comparison check it was answered in');
@@ -237,6 +269,18 @@ try {
     const evidenceAfter = db.prepare("SELECT total FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'mastery_check' ORDER BY id DESC LIMIT 1").get(compNode.id)?.total;
     ok('the report is filed', report.status === 201 || report.status === 200, JSON.stringify(report.json).slice(0, 200));
     ok('the comparison check\'s evidence holds one answer fewer', evidenceBefore === 10 && evidenceAfter === 9, `${evidenceBefore} -> ${evidenceAfter}`);
+    // A second report, on another compared topic's question, then the first
+    // undone: the second still holds its answer out.
+    const checkTotal = () => db.prepare("SELECT total FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'mastery_check' ORDER BY id DESC LIMIT 1").get(compNode.id)?.total;
+    const second = (draw.json?.questions || []).find(q => nodeOfQuiz.get(q.quizId) === tradIds[1]);
+    const report2 = await api('POST', '/api/item-reports', { ref: `q:${second?.uuid}`, reason: 'wrong', surface: 'mastery_check' });
+    const afterTwo = checkTotal();
+    const undoFirst = await api('DELETE', `/api/item-reports/${report.json?.report?.id}`);
+    const afterUndo = checkTotal();
+    ok('two reports on two compared topics take two answers out', afterTwo === 8, `${afterTwo}`);
+    ok('undoing the first leaves the second\'s answer out', undoFirst.status === 200 && afterUndo === 9, `${undoFirst.status} ${afterUndo}`);
+    await api('DELETE', `/api/item-reports/${report2.json?.report?.id}`);
+    ok('undoing both gives the check back whole', checkTotal() === 10, `${checkTotal()}`);
 
     // ---- 4b. a deleted compared topic leaves the mix ------------------------------------------
     section('4b. a compared topic deleted leaves the mix');
@@ -246,6 +290,15 @@ try {
     ok('no question of the deleted topic is drawn', afterNodes.length > 0 && !afterNodes.includes(tradIds[3]), JSON.stringify(afterNodes));
     const ctxAfter = nodeContext(compNode.id, { call: 'material.check' }).text;
     ok('and the writers no longer read it', !ctxAfter.includes(TRADITIONS[3]) && ctxAfter.includes(TRADITIONS[0]));
+
+    // ---- 6b. a report while the comparison topic is deleted -----------------------------------
+    section('6b. a question reported while its comparison topic is deleted leaves that check too');
+    softDelete('nodes', compNode.id);
+    const beforeDeletedReport = checkTotal();
+    const third = (draw.json?.questions || []).find(q => nodeOfQuiz.get(q.quizId) === tradIds[2]);
+    const report3 = await api('POST', '/api/item-reports', { ref: `q:${third?.uuid}`, reason: 'wrong', surface: 'mastery_check' });
+    ok('the report is filed', report3.status === 201 || report3.status === 200, JSON.stringify(report3.json).slice(0, 200));
+    ok('the deleted comparison\'s check holds one answer fewer, ready for a restore', checkTotal() === beforeDeletedReport - 1, `${beforeDeletedReport} -> ${checkTotal()}`);
 } finally {
     await new Promise(r => server.close(r));
     await new Promise(r => stub.close(r));

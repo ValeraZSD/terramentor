@@ -40,17 +40,23 @@ const once = (sql) => { let stmt; return () => (stmt ??= db.prepare(sql)); };
 const comparedStmt = once(`SELECT n.id, n.title, n.description FROM topic_comparisons c
     JOIN live_nodes n ON n.id = c.compared_id
     WHERE c.node_id = ? ORDER BY c.position, n.id`);
-const comparingStmt = once(`SELECT c.node_id AS id FROM topic_comparisons c
-    JOIN live_nodes n ON n.id = c.node_id
-    WHERE c.compared_id = ? ORDER BY c.node_id`);
+// Deleted comparison topics too: one in Recently Deleted can come back, and
+// its check must not come back holding a question reported meanwhile.
+const comparingStmt = once('SELECT node_id AS id FROM topic_comparisons WHERE compared_id = ? ORDER BY node_id');
 const insertStmt = once('INSERT OR IGNORE INTO topic_comparisons (node_id, compared_id, position) VALUES (?, ?, ?)');
+
+/** A topic number as the model wrote it (`3` or `"3"`), else NaN: never `true` or `[1]`. */
+export function topicNumber(raw) {
+    if (typeof raw === 'number') return raw;
+    return typeof raw === 'string' && /^\s*\d+\s*$/.test(raw) ? Number(raw) : NaN;
+}
 
 /** The numbers an outline item compares: other items of the same answer, each once. */
 function comparedNumbers(item, items) {
     if (!Array.isArray(item?.compares)) return [];
     const nums = new Set();
     for (const raw of item.compares) {
-        const n = Number(raw);
+        const n = topicNumber(raw);
         if (Number.isInteger(n) && n !== item.n && items.some(o => o.n === n)) nums.add(n);
     }
     return [...nums];
@@ -90,7 +96,7 @@ export function comparedTopics(nodeId) {
     return comparedStmt().all(Number(nodeId));
 }
 
-/** The live comparison topics that compare `nodeId`: their ids. */
+/** The comparison topics that compare `nodeId`, deleted ones included: their ids. */
 export function comparingTopics(nodeId) {
     return comparingStmt().all(Number(nodeId)).map(r => r.id);
 }

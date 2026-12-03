@@ -45,7 +45,7 @@ import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
 import { KeyedError, k } from './clientError.js';
 import { SHORT_TOPICS } from './courseSize.js';
-import { placeComparison, saveComparison } from './comparisonTopics.js';
+import { placeComparison, saveComparison, topicNumber } from './comparisonTopics.js';
 
 /** The bounds of a short course. Under `minWords` a source is too little for
  *  a course; over `maxWords` it is a book, which wants a full course or a few of
@@ -703,10 +703,15 @@ function topicsFrom(parsed, { src, proposed, shown }) {
         // The assistant's titles are the ones the learner said yes to; the
         // model's answer gives their Overviews and parts, matched by title,
         // else by position.
+        // A listed topic the model marked as comparing others keeps the mark,
+        // its numbers turned from the model's list into the listed order.
         const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        const matches = proposed.map((p, i) => items.find(t => norm(t.title) === norm(p)) || items[i] || null);
+        const listed = new Map(matches.map((m, i) => [m?.n, i + 1]).filter(([n]) => n != null));
         items = proposed.map((p, i) => {
-            const match = items.find(t => norm(t.title) === norm(p)) || items[i] || null;
-            return { title: p, description: match?.description || '', sections: match?.sections || [] };
+            const match = matches[i];
+            const compares = Array.isArray(match?.compares) ? match.compares.map(c => listed.get(topicNumber(c))).filter(Boolean) : undefined;
+            return { n: i + 1, title: p, description: match?.description || '', sections: match?.sections || [], compares };
         });
     }
     items = placeComparison(items, SHORT.maxTopics);

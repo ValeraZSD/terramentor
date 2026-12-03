@@ -307,7 +307,8 @@ export function bankHoldsUnverified({ quizId = null, nodeId = null } = {}) {
  * @returns {{score: number, total: number, removed: number, ghostResults: Array, items?: Array}}
  */
 export function provenSitting({ quizId = null, nodeId = null, nodeIds = null, asked = null, score, total, ghostResults = null }) {
-    const owners = nodeId == null ? null : new Set([Number(nodeId), ...(Array.isArray(nodeIds) ? nodeIds.map(Number) : [])]);
+    const named = [...(nodeId == null ? [] : [nodeId]), ...(Array.isArray(nodeIds) ? nodeIds : [])].map(Number);
+    const owners = named.length ? new Set(named) : null;
     const ghosts = Array.isArray(ghostResults) ? ghostResults.map(g => ({ ...g })) : ghostResults;
     if (!Array.isArray(asked) || asked.length === 0) {
         const stamped = quizId != null || owners == null

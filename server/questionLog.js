@@ -217,12 +217,15 @@ export function drawFromNode(nodeId, size, opts = {}) {
  * Draw a topic's MASTERY CHECK: its own bank, or for a topic that compares
  * others (comparisonTopics.js) the mixed practice: its own bank and every
  * compared topic's, each in the draw's order, taken in turn. `bankSize` and
- * `unverified` count every bank drawn from.
+ * `unverified` count every bank drawn from. A comparison topic with no bank of
+ * its own draws only that (nothing), so its check writes the comparison
+ * questions first rather than passing on the compared topics' alone.
  */
 export function drawForCheck(nodeId, size, opts = {}) {
     const ids = checkNodeIds(nodeId);
-    if (ids.length === 1) return drawFromNode(nodeId, size, opts);
-    const draws = ids.map(id => drawFromNode(id, size, opts));
+    const own = drawFromNode(nodeId, size, opts);
+    if (ids.length === 1 || (own.bankSize === 0 && own.unverified === 0)) return own;
+    const draws = [own, ...ids.slice(1).map(id => drawFromNode(id, size, opts))];
     return {
         bankSize: draws.reduce((n, d) => n + d.bankSize, 0),
         unverified: draws.reduce((n, d) => n + d.unverified, 0),

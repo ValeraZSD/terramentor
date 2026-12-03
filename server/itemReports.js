@@ -836,10 +836,14 @@ const sameEvidence = (a, b) => !!a && !!b && EVIDENCE_COLUMNS(b).every(c => (a[c
 /**
  * The other reports that took something out of one evidence row, oldest
  * first, and whether each still holds its share out. An edited card's report
- * does: the ratings of the version it was about stay out.
+ * does: the ratings of the version it was about stay out. A comparison
+ * topic's check row is also touched by reports on the topics it compares
+ * (comparisonTopics.js), so their reports are read too.
  */
-function othersOnRow(rowId, report) {
-    return stmt('SELECT id, undo, undone_at FROM item_reports WHERE node_id IS ? AND id <> ? ORDER BY id').all(report.node_id, report.id)
+function othersOnRow(rowId, rowNodeId, report) {
+    return stmt(`SELECT id, undo, undone_at FROM item_reports
+        WHERE id <> ? AND (node_id IS ? OR node_id IS ? OR node_id IN (SELECT compared_id FROM topic_comparisons WHERE node_id = ?))
+        ORDER BY id`).all(report.id, report.node_id, rowNodeId, rowNodeId)
         .map(r => ({ id: r.id, standing: !r.undone_at, entries: (safeParse(r.undo, {})?.evidence || []).filter(x => x?.before?.id === rowId) }))
         .filter(r => r.entries.length);
 }
@@ -856,7 +860,7 @@ function restoreEvidence({ before, sitting, share, after }, report) {
         ? stmt(`UPDATE mastery_evidence SET ${cols.filter(c => c !== 'id').map(c => `${c} = @${c}`).join(', ')} WHERE id = @id`).run(img)
         : stmt(`INSERT INTO mastery_evidence (${cols.join(', ')}) VALUES (${cols.map(c => `@${c}`).join(', ')})`).run(img));
     const now = evidenceRow(before.id);
-    const others = share ? othersOnRow(before.id, report) : [];
+    const others = share ? othersOnRow(before.id, before.node_id, report) : [];
     const standing = others.filter(o => o.standing);
     // The row before the FIRST report touched it (evidence rows are written
     // once; only reports change them).
