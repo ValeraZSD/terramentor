@@ -152,8 +152,11 @@ section('5. a new lesson written with a brief is stored with it');
     check('the visual check was never called on the way', visualChecks().length === 0, `${visualChecks().length} calls`);
 }
 
-stub.close();
 db.close();
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a locked WAL on Windows; the OS temp sweep takes it */ }
 console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+// exitCode, not exit(): exit() while fetch's keep-alive socket to the stub is
+// still closing trips a libuv assertion on Windows (UV_HANDLE_CLOSING).
+process.exitCode = fail ? 1 : 0;
+stub.closeAllConnections?.();
+stub.close();

@@ -19,6 +19,8 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useStudyClock } from '../../hooks/useStudyClock';
+import { useServerDown } from '../../hooks/useServerDown';
+import { holdReload } from '../../utils/freshness';
 import { uiLocale } from '../../utils/locale';
 import { k } from '../../i18n';
 import { Row } from './MockExamView';
@@ -238,6 +240,27 @@ function writePlace(key: string, value: string) {
     try { window.sessionStorage.setItem(key, value); } catch { /* private mode: open on the first unanswered */ }
 }
 
+/** Where a mock's unsaved answers are kept between opens. */
+const unsentKey = (sittingId: number) => `terramentor.mockUnsent.${sittingId}`;
+
+/** The answers of this mock not yet saved when it was last open, by part id. */
+function readUnsent(sittingId: number): [number, PendingSave][] {
+    try {
+        const raw = window.localStorage.getItem(unsentKey(sittingId));
+        const stored: unknown = raw ? JSON.parse(raw) : null;
+        if (!stored || typeof stored !== 'object') return [];
+        return Object.entries(stored as Record<string, PendingSave>)
+            .filter(([id, p]) => Number.isInteger(Number(id)) && p && typeof p.attemptId === 'string')
+            .map(([id, p]) => [Number(id), p]);
+    } catch { return []; }
+}
+function writeUnsent(sittingId: number, pending: Map<number, PendingSave>) {
+    try {
+        if (pending.size) window.localStorage.setItem(unsentKey(sittingId), JSON.stringify(Object.fromEntries(pending)));
+        else window.localStorage.removeItem(unsentKey(sittingId));
+    } catch { /* storage refused: kept in this screen only, as before */ }
+}
+
 /** Refusals no retry can change: a bad request, a mock gone or finished, an answer too long. */
 const PERMANENT = new Set([400, 404, 409, 413, 422]);
 
@@ -250,12 +273,17 @@ const PENDING_PAUSE = new Map<number, number>();
  * same id (the server writes one id once). Leaving sends what is queued.
  */
 function useAnswerSaver(sittingId: number, onSaved: (progress: { answered: number; left: number; later: number }) => void, onRefused: (message: string) => void) {
-    const pending = useRef(new Map<number, PendingSave>());
+    // Kept in storage too, by sitting: answers typed while the computer could
+    // not be reached outlive a reload or a closed tab, and go on the next open.
+    const [restored] = useState(() => new Map(readUnsent(sittingId)));
+    const pending = useRef(restored);
+    /** The queue as it stands, written to storage (removed when empty). */
+    const mirror = useCallback(() => writeUnsent(sittingId, pending.current), [sittingId]);
     // The save on its way per question: a flush waits for it rather than
     // reading "not sent" while it is simply still travelling.
     const inflight = useRef(new Map<number, Promise<boolean>>());
     const timers = useRef(new Map<number, number>());
-    const [unsaved, setUnsaved] = useState(0);
+    const [unsaved, setUnsaved] = useState(restored.size);
     // Sends that failed in a row and will be tried again: the save line says
     // "not saved" once there are a few (no connection), not "saving…" forever.
     const [failedInARow, setFailedInARow] = useState(0);
@@ -294,21 +322,23 @@ function useAnswerSaver(sittingId: number, onSaved: (progress: { answered: numbe
             .finally(() => {
                 inflight.current.delete(partId);
                 setUnsaved(pending.current.size);
+                mirror();
                 // A change made while this one was on its way goes next.
                 const next = pending.current.get(partId);
                 if (next && next !== p) void send(partId);
             });
         inflight.current.set(partId, trip);
         return trip;
-    }, [sittingId]);
+    }, [sittingId, mirror]);
 
     const queue = useCallback((partId: number, patch: { answer?: string; later?: boolean }, delay = 0) => {
         const prev = pending.current.get(partId);
         pending.current.set(partId, { ...prev, ...patch, attemptId: newAttemptId() });
         setUnsaved(pending.current.size);
+        mirror();
         window.clearTimeout(timers.current.get(partId));
         timers.current.set(partId, window.setTimeout(() => { timers.current.delete(partId); void send(partId); }, delay));
-    }, [send]);
+    }, [send, mirror]);
 
     /** Send everything queued now; true when all of it is written. */
     const flush = useCallback(async () => {
@@ -326,6 +356,21 @@ function useAnswerSaver(sittingId: number, onSaved: (progress: { answered: numbe
         const id = window.setInterval(() => { for (const k of pending.current.keys()) void send(k); }, 5000);
         return () => window.clearInterval(id);
     }, [unsaved, send]);
+
+    // Answers kept from an earlier open of this mock go now; the computer
+    // coming back sends what waits at once, not at the next tick.
+    useEffect(() => {
+        for (const k of restored.keys()) void send(k);
+    }, [restored, send]);
+    const down = useServerDown();
+    useEffect(() => {
+        if (!down) for (const k of pending.current.keys()) void send(k);
+    }, [down, send]);
+
+    // Unsaved answers live in this screen and in storage: an update's reload
+    // waits for them to go (`utils/freshness.ts`).
+    const holding = unsaved > 0;
+    useEffect(() => (holding ? holdReload('mock-answers') : undefined), [holding]);
 
     // Leaving the page or the screen sends what is still queued.
     useEffect(() => {
@@ -363,8 +408,11 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
     const placeKey = `mock-place:${sitting.id}`;
     const [index, setIndex] = useState(() => openingPlace(readPlace(placeKey), questions.map(q => q.answer != null)));
     useEffect(() => { writePlace(placeKey, String(index)); }, [placeKey, index]);
-    const [answers, setAnswers] = useState<Record<number, string>>(() => Object.fromEntries(questions.map(q => [q.partId, q.answer ?? ''])));
-    const [later, setLater] = useState<Record<number, boolean>>(() => Object.fromEntries(questions.map(q => [q.partId, q.later])));
+    // An answer not yet saved when the mock was last open (the computer could
+    // not be reached) is the newest one: it is shown, and goes with the queue.
+    const [unsent] = useState(() => new Map(readUnsent(sitting.id)));
+    const [answers, setAnswers] = useState<Record<number, string>>(() => Object.fromEntries(questions.map(q => [q.partId, unsent.get(q.partId)?.answer ?? q.answer ?? ''])));
+    const [later, setLater] = useState<Record<number, boolean>>(() => Object.fromEntries(questions.map(q => [q.partId, unsent.get(q.partId)?.later ?? q.later])));
     const [progress, setProgress] = useState({ answered: course.answered, left: course.left, later: course.later });
     const [listOpen, setListOpen] = useState(false);
     const [busy, setBusy] = useState(false);

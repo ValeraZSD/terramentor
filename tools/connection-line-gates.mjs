@@ -202,7 +202,7 @@ function mount(el) {
 // a sentence that says the answer could not be checked for want of the
 // computer.
 const RED_VERDICT = /Not quite|Not marked/;
-const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked/i;
+const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked|not checked yet/i;
 const LINE = /can'?t reach .*computer/i;
 
 // The answer from the report that started this: right, in other words than
@@ -563,9 +563,10 @@ if (M.reach) {
     const btn = anyButton(card.host, 'Check answer', 'Try again');
     check('computer known gone: Check is greyed out, the reason beside it', !!btn?.disabled && UNCHECKED.test(card.host.textContent),
         `disabled=${btn?.disabled}; ${card.host.textContent.slice(0, 200)}`);
-    // A code question the runner grades here, in the browser, needs no computer.
-    // Its editor is not a plain box here, so the sign read is the reason line,
-    // shown only when the check is greyed out.
+    // A code question the runner grades in the browser still needs the
+    // computer: the runner's page (`/runner.html`) is served by it and never
+    // cached. Its editor is not a plain box here, so the sign read is the
+    // reason line, shown only when the check is greyed out.
     {
         const code = { type: 'code', language: 'javascript', question: 'Write add(a, b).', correct_answer: 'function add(a, b) { return a + b; }',
             tests: [{ call: 'add(1, 2)' }, { call: 'add(2, 3)' }, { call: 'add(0, 0)' }] };
@@ -584,8 +585,8 @@ if (M.reach) {
         const on = await seen(true);
         check('control: with the code runner off, a code question is greyed out like any checked answer',
             off.reason && off.check === 'disabled', JSON.stringify(off));
-        check('computer known gone: a code question the browser runs is NOT greyed out: no reason, Check pressable',
-            !on.reason && on.check === 'enabled', JSON.stringify(on));
+        check('computer known gone: a code question the browser runs is greyed out too (the runner page comes from the computer)',
+            on.reason && on.check === 'disabled', JSON.stringify(on));
         globalThis.__st.state = { ...globalThis.__st.state, codeRunner: false };
     }
     reset('up');
@@ -895,6 +896,10 @@ console.log('--- the drill ---');
     check('...it says it was not checked, and keeps the answer', UNCHECKED.test(text) && d.host.querySelector('input')?.value === 'it moves away', text.slice(0, 200));
     check('...and offers to try again', buttons(d.host, 'Try again').length === 1,
         [...d.host.querySelectorAll('button')].map(b => b.textContent.trim()).join(' | '));
+    // The drill's sheet carries the connection line itself: the note under
+    // the answer says what became of it, not the line's words again.
+    const note = d.host.querySelector('[data-unchecked-note]')?.textContent ?? '';
+    check('...without repeating the line the sheet shows', /not checked yet/i.test(note) && !/reach/i.test(note), note);
     d.done();
 }
 {
@@ -1025,6 +1030,9 @@ console.log('--- loads and the Projects page with the computer gone ---');
         await p.act(async () => { await p.useStore.getState().extendFeed(); });
         await p.flush();
         check('...nor loading more cards', p.toasts().length === 0, p.toasts().join(' | '));
+        await p.act(async () => { await p.useStore.getState().loadProjectData(1); });
+        await p.flush();
+        check('...nor opening a course', p.toasts().length === 0, p.toasts().join(' | '));
         p.close();
     }
     {

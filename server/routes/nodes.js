@@ -77,6 +77,7 @@ app.get('/api/projects/:projectId/nodes', (req, res) => {
                n.is_note, n.role, n.position, n.scheduled_start, n.scheduled_end, n.estimated_weight,
                n.completed_at, n.created_at, n.updated_at,
                COALESCE(fc.cards, 0) AS cards, COALESCE(fc.seen, 0) AS seen,
+               COALESCE(fc.lesson_cards, 0) AS lesson_cards,
                COALESCE(nm.total_attempts, 0) AS attempts,
                ${TAUGHT_SQL} AS taught
         FROM plan_nodes n
@@ -84,7 +85,8 @@ app.get('/api/projects/:projectId/nodes', (req, res) => {
         LEFT JOIN (
             SELECT f.node_id,
                    COUNT(*) AS cards,
-                   SUM(CASE WHEN f.review_count > 0 AND f.last_reviewed IS NOT NULL THEN 1 ELSE 0 END) AS seen
+                   SUM(CASE WHEN f.review_count > 0 AND f.last_reviewed IS NOT NULL THEN 1 ELSE 0 END) AS seen,
+                   SUM(CASE WHEN f.origin = 'lesson' THEN 1 ELSE 0 END) AS lesson_cards
             FROM live_flashcards f GROUP BY f.node_id
         ) fc ON fc.node_id = n.id
         WHERE ${filters.join(' AND ')} ORDER BY n.position

@@ -1718,10 +1718,12 @@ export const api = {
     // but never the completion gate's raw-assessment clause (practice ≠ proof).
     // `items` names each answer (`drillItemKey`), so a reported item can be
     // taken out of this round again.
-    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[]) =>
+    // `attemptId`: one per round, the same on a resend (a round kept on the
+    // device while the computer was gone), so the round is written once.
+    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string) =>
         request<{ mastery_score: number }>(`/nodes/${nodeId}/mastery/drill`, {
             method: 'POST',
-            body: JSON.stringify({ score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}) }),
+            body: JSON.stringify({ score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}) }),
         }),
 
     // The last full round of each drill on a topic, keyed by `drillKeyOf`.
@@ -2364,6 +2366,11 @@ export const api = {
     // The learner's own account of a lesson part, marked against the part.
     explainBack: (feedItemId: number, text: string) =>
         request<{ verdict: 'good' | 'weak' | 'unsure'; reason: string }>(`/feed/lessons/${feedItemId}/explain`, { method: 'POST', body: JSON.stringify({ text }) }),
+
+    // The cards the topic's lesson made, for the list at its end; `words` when
+    // the course teaches a language (glossed words, not terms).
+    getLessonCards: (nodeId: number) =>
+        request<{ cards: { id: number; term: string | null; front: string; back: string }[]; words: boolean }>(`/ai/flashcards/${nodeId}/from-lesson`),
 
     // A checkpoint card's numbers as they are now (CheckpointCard re-asks as
     // the learner answers the topic above it).

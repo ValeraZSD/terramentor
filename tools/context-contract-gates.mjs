@@ -13,11 +13,20 @@
 //      prompt, one it says `false` is not. A difference passes only while
 //      KNOWN_GAPS lists it, and a listed difference that is gone fails, so the
 //      change that closes a gap deletes its row;
-//   2. size: with a 200,000-character Overview and a 20,000-character profile,
-//      every prompt plus the answer room its call gets fits the row's numCtx;
-//   3. same source: a checker reads the material its writer read, the end of
-//      a very long Overview included;
-//   4. piece(): the cut, its marker, the fence.
+//   2. size: with a 200,000-character Overview, a 20,000-character profile and
+//      every other piece long, every prompt plus the answer room its call gets
+//      fits the row's numCtx, says where it was cut, and still names the topic
+//      and the course language;
+//   3. same source: a checker reads the material its writer read, as far
+//      into a very long Overview as the writer read;
+//   4. piece(): the cut, its marker, the fence, the manifest;
+//   5. caps and order: a cap counts tokens, the pieces give way in the order
+//      the plan sets, notes filed under a topic are labelled apart from its
+//      subtopics, finished topics come newest first, and question writers and
+//      checkers get no private notes, the mastery check and placement no
+//      profile; the course goal is never cut;
+//   6. the course goal: capped in characters, fenced, never the answer
+//      check's source.
 //
 // The rows the gate does not drive are named in NOT_DRIVEN with the reason; a
 // row that is neither driven nor named fails, so none is skipped in silence.
@@ -29,7 +38,7 @@
 // writes every request body in order, so two trees can be compared byte for
 // byte; `--list` prints each call's first system line.
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -77,6 +86,14 @@ const DRILL = { prompt: 'ZQDRILLQ', answer: 'ZQDRILLA' };
 // The course is explained in Swedish, a language no prompt names in its own text.
 const LANGUAGE = /\bSwedish\b|\bSvenska\b/;
 const TAIL = 'ZQTAIL';
+const REACH = 'ZQREACH';
+/** How far into the long Overview a text reads: its last numbered mark, Infinity at the end. */
+const reachOf = (text) => {
+    if (text.includes(TAIL)) return Infinity;
+    let most = 0;
+    for (const m of text.matchAll(new RegExp(`${REACH}(\\d+)`, 'g'))) most = Math.max(most, Number(m[1]));
+    return most;
+};
 /** Which pieces a prompt carries, by the markers alone. */
 const piecesIn = (text) => {
     const out = new Set(Object.entries(MARK).filter(([, m]) => text.includes(m)).map(([k]) => k));
@@ -116,6 +133,7 @@ const PAPER = {
 const VERIFIER = /checking a question before it is shown|checking an ORDERING question|checking a BUILD-THE-ANSWER question|audit the MODEL ANSWER|audit the REFERENCE SOLUTION/;
 let scenario = '';
 const calls = [];
+let cardWrites = 0;
 const replyFor = (system, user) => {
     if (system.includes('curriculum designer')) {
         return JSON.stringify({ parts: [{ title: 'Why one face', focus: 'what locking means' }, { title: 'How long it takes', focus: 'what sets the time' }] });
@@ -127,7 +145,10 @@ const replyFor = (system, user) => {
     if (/diagnostic question/.test(system)) return JSON.stringify(question('Which describes a locked moon?'));
     if (/BY HAND/.test(system)) return JSON.stringify(PAPER);
     if (/flashcard/i.test(system) && !/checking|check the/i.test(system)) {
-        return JSON.stringify([{ front: 'Locked moon', back: 'Spins once per orbit' }, { front: 'Near side', back: 'Always faces the planet' }]);
+        // New words on every write: a card the course already has is never
+        // saved or checked, so a repeated reply would hide the card check.
+        const n = ++cardWrites;
+        return JSON.stringify([{ front: `Locked moon ${n}`, back: 'Spins once per orbit' }, { front: `Near side ${n}`, back: 'Always faces the planet' }]);
     }
     // A check that answers the items cold: an answer of its own, so the
     // arbiter that settles a disagreement runs too.
@@ -300,7 +321,7 @@ const scenarios = (C, tag) => [
         return bySignature()(c);
     }],
     [`${tag}mastery check`, () => generateMaterial(C.topic, 'mastery_check', { questionCount: 2 }), bySignature()],
-    [`${tag}cards`, () => generateMaterial(C.topic, 'flashcards', { cardCount: 2 }), (c, i) => (i === 0 ? 'material.cards'
+    [`${tag}cards`, () => generateMaterial(C.topic, 'flashcards', { cardCount: 2 }), (c, i) => (i === 0 ? 'material.lesson_cards'
         : /"verdicts"/.test(c.system) ? 'verify.items_arbiter' : 'verify.items')],
     [`${tag}quiz route`, () => post('/api/ai/quiz', { nodeId: C.topic, questionCount: 2 }), (c) => (bySignature()(c) === 'material.check' ? 'quiz.write' : bySignature()(c))],
     [`${tag}cards route`, () => post('/api/ai/flashcards', { nodeId: C.topic, count: 2 }), (c, i) => (i === 0 ? 'cards.write'
@@ -375,6 +396,9 @@ for (const [name, fn, classify] of itemScenarios(A)) await run(name, fn, classif
 // A topic with no plan yet: the outline.
 const N = mkCourse('Moons, new', { taught: false });
 await run('outline', feedRun(N.topic, (label) => label === 'outline'), bySignature());
+// Cards on a topic with no lesson read: written from the outline.
+const outlineCards = (c, i) => (i === 0 ? 'material.cards' : /"verdicts"/.test(c.system) ? 'verify.items_arbiter' : 'verify.items');
+await run('outline cards', () => generateMaterial(N.topic, 'flashcards', { cardCount: 2 }), outlineCards);
 
 const unnamed = [...SCENARIO_CALLS.values()].flat().filter(c => !c.callId);
 check('every recorded call is attributed to a row', unnamed.length === 0,
@@ -401,11 +425,27 @@ for (const c of normalCalls) {
 }
 
 // ---- 2. size, on a library with a very long topic ------------------------------------------
-console.log('--- the same calls, on a topic with a 200,000-character Overview and a 20,000-character profile ---');
-const BIG_OVERVIEW = `${OVERVIEW}\n` + 'The bulge lags the line to the planet; the torque on it brakes the spin. '.repeat(2700) + `\n${TAIL}: the last line of a long chapter.`;
+console.log('--- the same calls, on a topic with a 200,000-character Overview, a 20,000-character profile and every other piece long ---');
+// Every twentieth sentence carries a numbered mark, so how far into the
+// Overview a prompt reads is a number (`reachOf`), and the end is the TAIL.
+const BIG_OVERVIEW = `${OVERVIEW}\n` + Array.from({ length: 2700 }, (_, i) => `${i % 20 === 0 ? `${REACH}${i / 20 + 1} ` : ''}The bulge lags the line to the planet; the torque on it brakes the spin. `).join('') + `\n${TAIL}: the last line of a long chapter.`;
 const BIG = mkCourse('Moons, long', { overview: BIG_OVERVIEW });
+{
+    // Long notes, a long note filed under the topic (a note keeps it a
+    // leaf; subtopics would not, and are held in section 5), many
+    // resources, and many finished topics.
+    db.prepare('UPDATE nodes SET notes = ? WHERE id = ?').run(`${NOTES} ` + 'Check the far side again. '.repeat(800), BIG.topic);
+    db.prepare('INSERT INTO nodes (project_id, parent_id, title, description, is_note, position) VALUES (?, ?, ?, ?, 1, 99)')
+        .run(BIG.pid, BIG.topic, 'Reading notes', 'The pull on the bulge slows the spin. '.repeat(400));
+    const insertResource = db.prepare("INSERT INTO resources (node_id, title, url, type) VALUES (?, ?, ?, 'article')");
+    for (let i = 0; i < 300; i++) insertResource.run(BIG.topic, `An article about tidal braking, part ${i}`, `https://example.com/${i}`);
+    const section = db.prepare('SELECT parent_id FROM nodes WHERE id = ?').get(BIG.topic).parent_id;
+    for (let i = 0; i < 400; i++) mkNode(BIG.pid, `Finished topic about orbits, number ${i}`, section, 10 + i, { status: 'completed', completedAt: '2026-02-01T10:00:00.000Z' });
+}
 setSetting('user_profile', `${PROFILE} ` + 'Likes worked examples. '.repeat(870));
 for (const [name, fn, classify] of scenarios(BIG, 'big ')) await run(name, fn, classify);
+const BIG_NEW = mkCourse('Moons, long and new', { overview: BIG_OVERVIEW, taught: false });
+await run('big outline cards', () => generateMaterial(BIG_NEW.topic, 'flashcards', { cardCount: 2 }), outlineCards);
 setSetting('user_profile', PROFILE);
 const roomOf = (row) => (row.thinking || row.vision ? THINKING_ANSWER_ROOM : ANSWER_ROOM);
 const sizes = new Map(); // callId -> largest tokens + room
@@ -419,35 +459,72 @@ for (const [name, list] of SCENARIO_CALLS) {
     }
 }
 for (const [id, { need, row }] of sizes) {
+    console.log(`  size: ${id} ${need} tokens with its answer room, numCtx ${row.numCtx}${need <= row.numCtx / 2 ? ` (fits ${row.numCtx / 2})` : ''}`);
     if (need > row.numCtx) differences.push({ call: id, piece: null, kind: 'over-budget', detail: `${need} tokens with its answer room, over ${row.numCtx}` });
 }
-const bigText = [...SCENARIO_CALLS].filter(([n]) => n.startsWith('big ')).flatMap(([, l]) => l).map(c => c.system + c.user);
-check(`the long topic reached the prompts (the end of its Overview is in ${bigText.filter(t => t.includes(TAIL)).length} of ${bigText.length})`,
-    bigText.some(t => t.includes(TAIL)));
+const bigCalls = [...SCENARIO_CALLS].filter(([n]) => n.startsWith('big ')).flatMap(([, l]) => l).filter(c => CONTRACT[c.callId]);
+const bigText = bigCalls.map(c => c.system + '\n' + c.user);
+check(`the long topic reached the prompts (its Overview is in ${bigText.filter(t => t.includes(MARK.material)).length} of ${bigText.length})`,
+    bigText.some(t => t.includes(MARK.material)));
+// A cut is said: a prompt that reads the long Overview but not its end
+// carries a cut line, and one that reads none of the long pieces whole says
+// which it left out.
+// The Overview's own cut line sits right where its text stops: after its last
+// numbered mark, still on that one-line run of sentences.
+const OVERVIEW_CUT = /^\d+ [^\n[]*\n\[cut: \d+ of \d+ chars\]/;
+const unsaid = bigCalls.filter(c => {
+    const t = c.system + '\n' + c.user;
+    if (!t.includes(MARK.material) || t.includes(TAIL)) return false;
+    const last = t.lastIndexOf(REACH);
+    return last < 0 ? !/The Overview is left out here for length\./.test(t) : !OVERVIEW_CUT.test(t.slice(last + REACH.length));
+});
+check('every prompt that reads part of the long Overview says it was cut', unsaid.length === 0,
+    unsaid.map(c => `[${c.scenario}] ${c.callId}`).join(', '));
+// The topic's title and the course's language are never cut, however long
+// the rest: every long-topic call whose row asks for them still carries them.
+const lost = [];
+for (const c of bigCalls) {
+    const got = piecesIn(c.system + '\n' + c.user);
+    for (const p of ['topic', 'language']) {
+        const listed = KNOWN_GAPS.some(g => g.call === c.callId && g.kind === 'missing' && g.piece === p);
+        if (CONTRACT[c.callId].pieces[p] === true && !listed && !got.has(p)) lost.push(`[${c.scenario}] ${c.callId} lost ${p}`);
+    }
+}
+check('...and every long-topic prompt still names the topic and the course language its row asks for', lost.length === 0, lost.join(', '));
 
 // ---- 3. a checker reads what its writer read ------------------------------------------------
 console.log('--- 3. a checker reads the material its writer read ---');
 const SOURCE = ['material', 'lessons', 'drills', 'passages'];
+/** The source pieces a prompt reads, and how far into the long Overview. */
 const sourceOf = (c) => {
     const got = piecesIn(c.system + '\n' + c.user);
-    const s = SOURCE.filter(p => got.has(p));
-    if ((c.system + c.user).includes(TAIL)) s.push('overview end');
-    return s.join(',');
+    return { pieces: SOURCE.filter(p => got.has(p)), reach: reachOf(c.system + '\n' + c.user) };
 };
+const said = ({ pieces, reach }) => [...pieces, ...(reach === Infinity ? ['overview end'] : reach ? [`overview to mark ${reach}`] : [])].join(',');
+/** What the writer read that the checker did not: a piece, or the Overview past where the checker stops. */
+const unread = (writer, checker) => [
+    ...writer.pieces.filter(p => !checker.pieces.includes(p)),
+    ...(writer.reach > checker.reach ? ['overview'] : []),
+];
+let pairs = 0;
 for (const [name, list] of SCENARIO_CALLS) {
-    // Every writer in the scenario: the feed writes a lesson and a question,
-    // each with its own checker.
-    const writerIds = [...new Set(list.filter(c => CONTRACT[c.callId]?.verifiedBy).map(c => c.callId))];
-    for (const writerId of writerIds) {
-        const writer = list.find(c => c.callId === writerId);
-        const checkerId = CONTRACT[writerId].verifiedBy;
-        const checker = list.find(c => c.callId === checkerId && sourceOf(c) !== sourceOf(writer));
+    // Every writer call in the scenario, with the checks of what IT wrote:
+    // the checker's calls after it and before that writer's next call. The
+    // feed writes a lesson and two questions, each part from its own text.
+    list.forEach((writer, at) => {
+        const checkerId = CONTRACT[writer.callId]?.verifiedBy;
+        if (!checkerId) return;
+        const next = list.findIndex((c, k) => k > at && c.callId === writer.callId);
+        const mine = list.slice(at + 1, next < 0 ? list.length : next).filter(c => c.callId === checkerId);
+        pairs += mine.length;
+        const checker = mine.find(c => unread(sourceOf(writer), sourceOf(c)).length);
         if (checker) {
-            differences.push({ call: checkerId, piece: null, kind: 'other-source', writer: writerId,
-                detail: `${name}: the writer read [${sourceOf(writer)}], the checker [${sourceOf(checker)}]` });
+            differences.push({ call: checkerId, piece: null, kind: 'other-source', writer: writer.callId,
+                detail: `${name}: the writer read [${said(sourceOf(writer))}], the checker [${said(sourceOf(checker))}]` });
         }
-    }
+    });
 }
+check(`writers and their checkers were paired in the runs (${pairs})`, pairs >= 10, String(pairs));
 
 // ---- the differences, against the known gaps ------------------------------------------------
 console.log('\n--- the differences from the contract, against KNOWN_GAPS ---');
@@ -499,15 +576,121 @@ if (pc) {
     check('a piece under its cap is whole, inside its fence', whole.text === '<material>\nabc\n</material>' && !whole.cut, JSON.stringify(whole));
     check('an empty piece stays empty, fence and all', pc.piece('notes', '', { fence: 'notes' }).text === '');
     const asm = pc.assemble([pc.piece('a', 'x'), pc.piece('b', ''), pc.piece('c', 'yz', { cap: 1 })]);
-    check('the manifest names what went in, its size and whether it was cut, never its text',
-        JSON.stringify(asm.manifest) === JSON.stringify([{ name: 'a', chars: 1, cut: false }, { name: 'c', chars: 2, cut: true }]), JSON.stringify(asm.manifest));
+    check('the manifest names what went in, its size before and as sent and whether it was cut, never its text',
+        JSON.stringify(asm.manifest) === JSON.stringify([
+            { name: 'a', chars: 1, sent: 1, cut: false },
+            { name: 'c', chars: 2, sent: pc.piece('c', 'yz', { cap: 1 }).text.length, cut: true },
+        ]), JSON.stringify(asm.manifest));
     let threw = false;
     try { pc.contextFor(A.topic, ['nonsense']); } catch { threw = true; }
     check('a recipe naming a piece that does not exist is an error, not an empty piece', threw);
 } else check('server/promptContext.js exists', false, 'module missing');
 
-// ---- 5. the course goal: scope, capped, fenced -------------------------------------------------
-console.log('\n--- 5. the course goal is capped and stays inside its fence ---');
+// ---- 5. caps, the order pieces give way in, and what each piece holds -----------------------
+console.log('\n--- 5. caps and order ---');
+if (pc?.fit && pc?.PIECE_TOKENS) {
+    const T = pc.tokensOf ?? (await import(B + 'ollamaContext.js')).tokensOf;
+    // A cap counts tokens, so a script that spends more per character is cut sooner.
+    const latin = pc.piece('overview', 'a'.repeat(9000), { tokens: 1000 });
+    const cjk = pc.piece('overview', '月'.repeat(9000), { tokens: 1000 });
+    check('a token cap holds Latin text and Chinese text to the same estimated tokens',
+        latin.cut && cjk.cut && Math.abs(T(latin.text) - T(cjk.text)) < 30 && latin.text.length > cjk.text.length * 2,
+        `${T(latin.text)} vs ${T(cjk.text)} tokens`);
+    // Every piece the order names, each long, and the ones it never cuts.
+    const long = (name, n) => pc.piece(name, `\n${name.toUpperCase()}: ` + `${name} words here. `.repeat(n) + '\n', {
+        brief: name === 'subtopics' ? '\nSUBTOPICS: titles only\n' : null,
+    });
+    const all = () => [
+        pc.piece('project', 'Project: Moons\n'), pc.piece('goal', `\nCourse goal: ${'pass the resit on tides and orbits; '.repeat(4)}\n`),
+        pc.piece('language', 'Language of this project: Svenska.\n'),
+        long('profile', 300), long('completed', 300), pc.piece('topic', '\nCurrent Topic: ZQKEEP\n'),
+        long('overview', 600), long('notes', 300), long('subtopics', 300), long('filed', 300),
+        long('resources', 300), long('media', 300), long('course', 300), long('passages', 300), long('next', 300),
+    ];
+    const whole = all().reduce((n, p) => n + T(p.text), 0);
+    const gone = (budget) => {
+        const out = pc.fit(all(), budget);
+        return { out, size: out.reduce((n, p) => n + T(p.text), 0), left: out.filter(p => /left out here/.test(p.text)).map(p => p.name) };
+    };
+    const firstCut = gone(whole - 50);
+    check('over budget by a little, only the topics around this one give way first',
+        firstCut.out.filter(p => p.cut).map(p => p.name).join() === 'next' && firstCut.size <= whole - 50,
+        firstCut.out.filter(p => p.cut).map(p => p.name).join());
+    // The order the plan sets: the topics around this one, the course
+    // around it, finished topics, resources, the subtopics' descriptions,
+    // pictures, the profile, notes filed under the topic, private notes,
+    // passages, the subtopic titles, and the Overview's tail last.
+    const ORDER = ['next', 'course', 'completed', 'resources', 'subtopics', 'media', 'profile', 'filed', 'notes', 'passages', 'overview'];
+    const misordered = [];
+    for (let budget = whole - 50; budget > 400; budget -= 97) {
+        const r = gone(budget);
+        const cut = new Set(r.out.filter(p => p.cut).map(p => p.name));
+        const k = ORDER.findIndex(n => !cut.has(n));
+        const after = ORDER.slice(k < 0 ? ORDER.length : k).filter(n => cut.has(n));
+        if (after.length || r.size > budget) misordered.push(`${budget}: cut ${[...cut].join()} (${r.size} tokens)`);
+    }
+    check('at every budget, the pieces cut are a prefix of the order, and the context fits', misordered.length === 0, misordered.slice(0, 3).join(' | '));
+    const tight = gone(400);
+    check('far over budget, every piece in the order is left out but the Overview, whose head stays',
+        ORDER.slice(0, -1).every(n => tight.left.includes(n)) && tight.out.find(p => p.name === 'overview').cut
+        && !tight.left.includes('overview') && tight.size <= 400,
+        `left out ${tight.left.join()}; ${tight.size} tokens`);
+    check('...and the course, its goal, its language and the topic\'s title are never cut',
+        ['project', 'goal', 'language', 'topic'].every(n => tight.out.find(p => p.name === n).text === all().find(p => p.name === n).text));
+    const mid = gone(whole - T(long('next', 300).text) - T(long('course', 300).text) - T(long('completed', 300).text) - T(long('resources', 300).text) - 40);
+    const subs = mid.out.find(p => p.name === 'subtopics');
+    check('the subtopics lose their descriptions before anything else of theirs, and the prompt says so',
+        subs.text.includes('titles only') && subs.cut && /descriptions are left out here for length/.test(subs.text), subs.text.slice(0, 120));
+    check('a manifest says which pieces were cut and their size, never their text',
+        pc.assemble(tight.out).manifest.every(m => Object.keys(m).join() === 'name,chars,sent,cut') && !JSON.stringify(pc.assemble(tight.out).manifest).includes('words here'));
+    // What the activity log and a failed task carry: names and sizes, never text.
+    const facts = pc.manifestFacts?.(pc.assemble(tight.out).manifest) ?? '';
+    check('the logged context facts name the cut pieces with their sizes and carry none of their text',
+        /^context \d+ chars in \d+ pieces · cut .*\bnotes \d+>\d+/.test(facts) && !/words here|ZQKEEP|Svenska|Moons/.test(facts), facts.slice(0, 160));
+    // A piece already shorter than the line that would replace it is kept.
+    const tiny = pc.fit([pc.piece('topic', 'T'.repeat(3000)), pc.piece('next', '\nNext: Neap.\n')], 900);
+    check('a piece shorter than its "left out" line is not swapped for that longer line',
+        tiny.find(p => p.name === 'next').text === '\nNext: Neap.\n', tiny.find(p => p.name === 'next').text);
+    // The checker reads what its writer read, in any script: the question
+    // writer's whole context plus a lesson part of 4,000 characters at a token
+    // a character (feedGen.js LESSON_CONTEXT_CHARS), and the part's header.
+    const { VERIFY_SOURCE_TOKENS } = await import(B + 'ai.js');
+    const feedSrc = readFileSync(new URL('feedGen.js', B), 'utf8');
+    const partChars = Number(/const LESSON_CONTEXT_CHARS = (\d+)/.exec(feedSrc)?.[1]);
+    check('the checker\'s cap holds the question writer\'s budget plus a lesson part in a script of a token a character',
+        VERIFY_SOURCE_TOKENS >= CONTRACT['feed.question'].context + partChars + 100 && VERIFY_SOURCE_TOKENS >= CONTRACT['verify.question'].context + partChars + 100,
+        `${VERIFY_SOURCE_TOKENS} vs ${CONTRACT['feed.question'].context} + ${partChars}`);
+
+    // The pieces themselves, on a course of their own.
+    const pid = mkProject('Caps');
+    const parent = mkNode(pid, 'Tides', null, 0, { description: 'How tides work.' });
+    mkNode(pid, `${MARK.topic} Spring tides`, parent, 0, { description: 'When the Sun and Moon line up.' });
+    db.prepare('INSERT INTO nodes (project_id, parent_id, title, description, is_note, position) VALUES (?, ?, ?, ?, 1, 1)').run(pid, parent, 'ZQFILED reading note', 'What the tide table showed.');
+    mkNode(pid, 'Older finished', parent, 2, { status: 'completed', completedAt: '2026-01-01T00:00:00.000Z' });
+    mkNode(pid, 'Newer finished', parent, 3, { status: 'completed', completedAt: '2026-03-01T00:00:00.000Z' });
+    // Older rows hold 'YYYY-MM-DD HH:MM:SS'; compared as text, the space sorts before the 'T'.
+    mkNode(pid, 'Morning finished', parent, 4, { status: 'completed', completedAt: '2026-03-02T08:00:00.000Z' });
+    mkNode(pid, 'Evening finished', parent, 5, { status: 'completed', completedAt: '2026-03-02 20:00:00' });
+    const ctx = pc.buildNodeContext(parent, { completedTopics: true });
+    const subtopicBlock = /\nSubtopics:\n([\s\S]*?)\n(?:\n|$)/.exec(ctx)?.[1] ?? '';
+    check('a note filed under a topic is listed as its material, apart from its subtopics',
+        /Notes filed under this topic[^\n]*\n- ZQFILED reading note/.test(ctx) && subtopicBlock.includes(MARK.topic) && !subtopicBlock.includes('ZQFILED'), ctx);
+    const at = (t) => ctx.indexOf(t);
+    check('finished topics are listed newest first, whichever way their time was written',
+        at('Evening finished') >= 0 && at('Evening finished') < at('Morning finished') && at('Morning finished') < at('Newer finished') && at('Newer finished') < at('Older finished'),
+        ['Evening', 'Morning', 'Newer', 'Older'].map(w => `${w} ${at(`${w} finished`)}`).join(', '));
+    // A writer of questions reads no private notes; the mastery check and
+    // placement read no profile; the answer check reads neither.
+    const recipeOf = (call) => pc.nodeContext(A.topic, { call }).manifest.map(m => m.name);
+    check('question writers and the answer check get no private notes',
+        ['feed.question', 'material.check', 'material.cards', 'quiz.write', 'cards.write', 'placement.write', 'paper.write', 'verify.question'].every(c => !recipeOf(c).includes('notes')));
+    check('...the mastery check, the quiz and placement no profile, and teaching keeps both',
+        ['material.check', 'quiz.write', 'placement.write', 'verify.question'].every(c => !recipeOf(c).includes('profile'))
+        && ['notes', 'profile'].every(n => recipeOf('explain.question').includes(n)));
+} else check('server/promptContext.js holds pieces to caps and a budget (fit, PIECE_TOKENS)', false, 'no fit()');
+
+// ---- 6. the course goal: scope, capped, fenced -------------------------------------------------
+console.log('\n--- 6. the course goal is capped and stays inside its fence ---');
 {
     const goalCourse = (name, description) => {
         const pid = db.prepare("INSERT INTO projects (name, description, status) VALUES (?, ?, 'archived')").run(name, description).lastInsertRowid;
