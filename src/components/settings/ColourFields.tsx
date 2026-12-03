@@ -61,10 +61,12 @@ export function ColourChooser() {
     const themeTint = useStore(s => s.themeTint);
     const accentColor = useStore(s => s.accentColor);
     const appIcon = useStore(s => s.appIcon);
-    // One line per target, so the palette starts at the same height under all three.
+    // One SHORT line per target, so the palette starts at the same height under
+    // all three: a longer icon line ran to three lines at 390px and dropped its
+    // palette 40px below the others.
     const line = target === 'page' ? tr("White is no tint at all.")
         : target === 'accent' ? tr("Projects keep their own colour.")
-        : tr("The tab and Windows shortcuts change now, the tray icon at the next start; the program file keeps its own icon.");
+        : tr("The program file keeps its own icon.");
     const name: Record<Target, string> = {
         page: tr("Page colour"),
         accent: tr("Accent colour"),

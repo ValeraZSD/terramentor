@@ -32,8 +32,8 @@ import {
  * chosen. A card per style would spend a third of the panel drawing the same
  * mark twice, which is what a preview of a preview looks like.
  *
- * What a change reaches is the icon's line under the Colours switch, where the
- * page and the accent have theirs, rather than an implied "everywhere". A
+ * What a change CANNOT reach is the icon's one line under the Colours switch,
+ * where the page and the accent have theirs, so nothing implies "everywhere". A
  * packaged Windows install rewrites `Terramentor.ico`, which is what the Start
  * Menu, desktop and Startup shortcuts and the tray icon all draw
  * (`server/desktopIcon.js`). It stops at the icon compiled INTO the executable —
