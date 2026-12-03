@@ -6,6 +6,7 @@ import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
+import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
@@ -72,7 +73,24 @@ function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     const zone = clientTimeZone();
     if (zone && !headers.has('X-Time-Zone')) headers.set('X-Time-Zone', zone);
-    return fetch(url, { ...init, headers });
+    // Every answer and every silence is reported to `utils/serverReach.ts`,
+    // which decides when to say the computer cannot be reached. A request the
+    // caller (or our own timeout) aborted is not a silence here: `sendRequest`
+    // reports its timeouts itself, and a caller's abort says nothing.
+    return fetch(url, { ...init, headers }).then(
+        (res) => {
+            if (answeredByServer(res)) noteAnswered();
+            else noteNoAnswer();
+            return res;
+        },
+        (err) => {
+            if (!init.signal?.aborted) {
+                noteNoAnswer();
+                markUnreached(err);
+            }
+            throw err;
+        },
+    );
 }
 
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
@@ -92,11 +110,26 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
     }
 
     try {
-        const res = await apiFetch(`${BASE}${url}`, {
-            headers: { 'Content-Type': 'application/json' },
-            ...options,
-            signal: controller.signal,
-        });
+        let res: Response;
+        try {
+            res = await apiFetch(`${BASE}${url}`, {
+                headers: { 'Content-Type': 'application/json' },
+                ...options,
+                signal: controller.signal,
+            });
+        } catch (err) {
+            // Our own timeout, not the caller's abort: the server may only be
+            // slow (a model call), so the probe decides; the error says it
+            // timed out for a caller that wants to ask (`utils/grading.ts`).
+            if (controller.signal.aborted && !userSignal?.aborted && err && typeof err === 'object') {
+                (err as { timedOut?: boolean }).timedOut = true;
+                noteNoAnswer();
+            }
+            throw err;
+        }
+        // A proxy in front of the server answering for it (`answeredByServer`):
+        // the same as no answer to every caller.
+        if (!answeredByServer(res)) throw unreachedError(`API error: ${res.status}`);
 
         if (!res.ok) {
             let errorMessage = `API error: ${res.status}`;
@@ -125,7 +158,21 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             throw err;
         }
 
-        const body = await res.json();
+        let body: T;
+        try {
+            body = await res.json();
+        } catch (err) {
+            // The headers came, the body did not: our own timeout ran out
+            // while it streamed (the probe decides, as above), or the
+            // connection dropped mid-body. A body that came whole but is not
+            // JSON is the server's answer and stays an ordinary error.
+            if (!(err instanceof SyntaxError) && !userSignal?.aborted && err && typeof err === 'object') {
+                if (controller.signal.aborted) (err as { timedOut?: boolean }).timedOut = true;
+                else markUnreached(err);
+                noteNoAnswer();
+            }
+            throw err;
+        }
         noteEvidenceWrite(url, options?.method);
         return body;
     } finally {

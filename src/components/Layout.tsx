@@ -37,6 +37,8 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useTranslation } from 'react-i18next';
 import { ContentLang } from '../utils/contentLang';
 import OwnLine from './ui/OwnLine';
+import { ConnectionLine } from './ConnectionLine';
+import { useServerDown } from '../hooks/useServerDown';
 
 const ASSISTANT_WIDTH_KEY = 'assistant.width';
 
@@ -98,6 +100,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     // step aside: the exam draws its own bar (mockExam/ExamFrame). The header
     // is hidden, not unmounted, so its measured fit survives the round trip.
     const examFocus = useStore(s => s.examFocus);
+    // In exam focus the no-connection line, while it shows, is what keeps
+    // clear of a phone's notch; the exam's own bar under it then needs no
+    // inset of its own (it would leave an empty band the notch's height).
+    const serverDown = useServerDown();
+    const lineAtTop = examFocus && serverDown;
     const openAssistant = useStore(s => s.openAssistant);
     const closeAssistant = useStore(s => s.closeAssistant);
     const [assistantWidth, setAssistantWidth] = useState(storedAssistantWidth);
@@ -625,13 +632,17 @@ export default function Layout({ children }: { children: ReactNode }) {
                 Above it, for as long as it is true, that the app can be
                 reached from other devices and has no password. Below it, once,
                 that macOS is running a temporary copy of the app, and, in an
-                iPhone's browser tab, how to put it on the Home Screen. */}
+                iPhone's browser tab, how to put it on the Home Screen. First of
+                all, while it lasts, that the computer cannot be reached: an
+                exam in focus mode included, since nothing saves then either. */}
+            <ConnectionLine atTop={examFocus} />
             <ExposedBanner />
             {!examFocus && <UpdateNotice />}
             {!examFocus && <AppPlacementNotice />}
             {!examFocus && <HomeScreenTip />}
 
-            <main ref={mainRef} id="main-content" tabIndex={-1} className="flex-1 min-h-0 overflow-hidden safe-px-0 safe-pb-0 outline-none">
+            <main ref={mainRef} id="main-content" tabIndex={-1} className="flex-1 min-h-0 overflow-hidden safe-px-0 safe-pb-0 outline-none"
+                style={lineAtTop ? { '--safe-top': '0px' } as CSSProperties : undefined}>
                 {/* Today and Projects have a tab strip where a title
                     would be; Atlas and Settings draw their own h1. */}
                 {isGlobalView && view !== 'atlas' && place && <h1 className="sr-only">{place}</h1>}
