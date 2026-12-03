@@ -1293,7 +1293,13 @@ async function generateOne(f, missing, signal) {
             if (row) db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(next(safeParse(row.meta) || {})), missing.plan.id);
         };
         try {
-            const { count } = await writeLessonCards(f.nodeId, { signal });
+            const { count, noLesson } = await writeLessonCards(f.nodeId, { signal });
+            if (noLesson) {
+                // The lesson is being rewritten: its cards wait for it, no try used.
+                record(meta => lessonCardsWait(meta));
+                console.log(`[FeedGen] Cards from the lesson of "${f.title}" wait: no lesson text to write them from`);
+                return;
+            }
             record(meta => lessonCardsWritten(meta, count));
             console.log(`[FeedGen] Wrote ${count} cards from the lesson of "${f.title}"`);
         } catch (err) {

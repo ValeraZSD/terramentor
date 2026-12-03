@@ -608,9 +608,10 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, fromLesso
  *
  * @param {number} nodeId
  * @param {'mastery_check'|'flashcards'} kind
- * @returns {Promise<{kind: string, count: number, replaced?: number}>} what was
- *   written, and for a check from the lessons how many older banks it replaced
- *   (`retireOutlineBanks`)
+ * @returns {Promise<{kind: string, count: number, replaced?: number, noLesson?: boolean}>}
+ *   what was written, for a check from the lessons how many older banks it
+ *   replaced (`retireOutlineBanks`), and for cards written ahead whether the
+ *   lesson had no text to write them from
  */
 export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null, capped = false } = {}) {
     const withFault = (user) => priorFault
@@ -637,6 +638,10 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
             const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.lesson_cards' });
             return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, fromLesson: true, max, capped, replacing: !!priorFault })).count };
         }
+        // Written ahead for a lesson that has no readable text right now (every
+        // part reported since it was picked): nothing to card yet, and the
+        // outline writer would add cards the lesson's cap never counted.
+        if (capped) return { kind, count: 0, noLesson: true };
         const { system, user } = buildFlashcardPrompt(nodeId, cardCount);
         const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.cards' });
         return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal })).count };

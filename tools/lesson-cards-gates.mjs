@@ -299,6 +299,16 @@ const betwistTerms = cardsOf(betwist).map(c => c.term);
 ok('a disputed card is replaced by a spare draft, so the topic still gets its 12',
     { count: betwistTerms.length, disputedKept: betwistTerms.includes('betwist'), lastSpare: betwistTerms.includes('reserve12') },
     { count: 12, disputedKept: false, lastSpare: true });
+// Written ahead while the lesson has no readable text (its one part reported
+// since the feed picked it): nothing is written, and the outline writer is not
+// asked for cards the lesson's cap never counted.
+const rewriting = topic(project('Lesson being rewritten', { learning: 'nl' }), 'Fietsen, zonder les');
+plan(rewriting, { parts: 1, lessons: [REPORTED], reported: [1] });
+const asksAhead = writerAsks.length;
+const ahead0 = await ahead(rewriting).catch(e => ({ threw: e.message }));
+ok('written ahead with no lesson text, no card is written and no writer is asked',
+    { count: ahead0?.count, noLesson: ahead0?.noLesson, cards: cardsOf(rewriting).length, asked: writerAsks.length - asksAhead },
+    { count: 0, noLesson: true, cards: 0, asked: 0 });
 
 // A bulk "fill in what is missing" run over a topic with no lesson text whose
 // every card the course already teaches (another topic's lesson carded the
@@ -397,9 +407,14 @@ const prog = project('Progress');
 const doneTopic = topic(prog, 'Done', { status: 'completed', completedAt: iso(3) });
 topic(prog, 'Not yet');
 const before = projectProgress(prog).fraction;
-for (let i = 0; i < 6; i++) addCard(doneTopic, `p${i}`, 0);
+// The cards its lesson gives it after it closed: they weigh nothing, so the
+// course's progress stays where it was (as lesson cards they once weighed six
+// units and moved it).
+for (let i = 0; i < 6; i++) {
+    db.prepare(`INSERT INTO flashcards (node_id, front, back${cols.has('origin') ? ', origin' : ''}) VALUES (?, ?, 'x'${cols.has('origin') ? `, 'lesson'` : ''})`).run(doneTopic, `p${i}`);
+}
 const after = projectProgress(prog).fraction;
-ok('the course\'s progress does not drop when a finished topic gains cards', after >= before, true);
+ok('the course\'s progress does not move when a finished topic\'s lesson gives it cards', after, before);
 // An OPEN topic, its lesson written, its bank not yet: twelve unseen cards from
 // that lesson must not make it weigh twelve topics and pull the course down.
 const prog2 = project('Progress, open topic');
