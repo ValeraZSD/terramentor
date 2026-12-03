@@ -333,6 +333,17 @@ export function finalSentence(err) {
     };
 }
 
+/** A context manifest as the record keeps it: names, numbers and flags only. */
+function manifestOf(manifest) {
+    if (!Array.isArray(manifest) || !manifest.length) return null;
+    return manifest.slice(0, 40).map(p => ({
+        name: String(p?.name ?? '').replace(/[^a-z]/gi, '').slice(0, 32),
+        chars: Number.isFinite(p?.chars) ? p.chars : null,
+        sent: Number.isFinite(p?.sent) ? p.sent : null,
+        cut: p?.cut === true,
+    }));
+}
+
 function describeFailure(err, task) {
     const e = err || {};
     const causes = [];
@@ -409,6 +420,9 @@ function describeFailure(err, task) {
         emptyReply: e.emptyReply === true ? true : null,
         reasoningTokens: e.reasoningTokens ?? null,
         finishReason: e.finishReason || null,
+        // What the failed call's topic context held (ai.js `withManifest`):
+        // piece names and sizes and whether each was cut, never its text.
+        context: manifestOf(e.contextManifest),
         // A refusal that says it is final (aiJobs.js fallsOver) carries its
         // own sentence, keyed, for the page to show as the cause.
         ...finalSentence(e),
