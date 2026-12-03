@@ -156,6 +156,31 @@ console.log('\n--- 1. the assistant\'s card check reads the course file ---');
     db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, 0, ?)').run(otherDoc, 'Indoor shoes and a water bottle.');
     const filed = await again().catch(e => ({ err: e }));
     check('...and once a course file is added', filed.asked === true && filed.v?.verdict === 'ok', JSON.stringify(filed));
+    // The same chunks searched in another embedding space find other passages.
+    db.prepare("INSERT INTO settings (key, value) VALUES ('embedding_space', 'other:model') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    const respaced = await again().catch(e => ({ err: e }));
+    check('...and once the course files are embedded by another model', respaced.asked === true && respaced.v?.verdict === 'ok', JSON.stringify(respaced));
+}
+{
+    // A search that failed is not a search that found nothing: a card checked
+    // without its file would be judged on a guess and the verdict kept.
+    const front = 'Where is Tuesday training held?';
+    const stored = () => db.prepare("SELECT COUNT(*) AS n FROM assistant_checks WHERE kind = 'card'").get().n;
+    const before = stored();
+    const prepare = db.prepare;
+    db.prepare = function (sql) {
+        if (/^\s*SELECT 1 FROM document_chunks/.test(sql)) throw new Error('database is locked');
+        return prepare.call(this, sql);
+    };
+    checks.length = 0;
+    let broken = null;
+    try { [broken] = await checkCards([card(front, 'Hall B')]); } catch (e) { broken = { err: String(e.message || e) }; } finally { db.prepare = prepare; }
+    check('a card whose course files could not be searched stays "unchecked"', broken?.verdict === 'unchecked', JSON.stringify(broken));
+    check('...and no verdict is stored for it', stored() === before, `${stored() - before} stored`);
+    checks.length = 0;
+    let fixed = null;
+    try { [fixed] = await checkCards([card(front, 'Hall B')]); } catch (e) { fixed = { err: String(e.message || e) }; }
+    check('...and once the search works it is checked against the file', fixed?.verdict === 'ok' && checks.length > 0, JSON.stringify(fixed));
 }
 {
     checks.length = 0;

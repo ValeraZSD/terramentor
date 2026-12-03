@@ -596,7 +596,9 @@ export async function lessonSourcesFor(nodeId, opts = {}) {
         return { text, sources, passages };
     } catch (err) {
         console.warn('[LessonSources] retrieval failed, writing without sources:', err.message);
-        return { text: '', sources: [], passages: [] };
+        // `failed`: a reader that must tell a search that failed from one that
+        // found nothing (the assistant's card check) can.
+        return { text: '', sources: [], passages: [], failed: true };
     }
 }
 

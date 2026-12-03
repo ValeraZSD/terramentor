@@ -29,6 +29,7 @@ import db from './database.js';
 import { generateResponse, AI_PROMPTS, TAUGHT_TEXT_CHARS } from './ai.js';
 import { lessonSourcesFor, passagesForReading, taughtLesson } from './lessonSources.js';
 import { sourceFor, languagePiece } from './promptContext.js';
+import { storedSpaceIsStale, vecTableExists } from './embeddings.js';
 import { parseObjectResponse } from './agentic.js';
 import { sameAnswer } from './feedQuality.js';
 import { sameOption } from './questionOptions.js';
@@ -75,7 +76,31 @@ export function cardReadingStamp(nodeId) {
         sourceFor(nodeId, { lessons: taughtLesson(nodeId, TAUGHT_TEXT_CHARS) }).text,
         languagePiece(nodeId).text,
         files.n, files.last,
+        projectId == null ? '' : searchState(projectId),
     ].join('\u0000'));
+}
+
+let embeddedStmt = null;
+/**
+ * Which passages a search finds depends on the vectors too, not only on the
+ * chunks: how many of the course's chunks are embedded (indexing finishes
+ * after a file is added) and in which space (a new embedding model re-embeds
+ * every chunk under the same ids; a stale space searches by keyword alone).
+ */
+function searchState(projectId) {
+    let embedded = 0;
+    try {
+        if (vecTableExists()) {
+            embeddedStmt ??= db.prepare(`
+                SELECT COUNT(*) AS n FROM vec_chunks WHERE rowid IN (
+                    SELECT dc.id FROM document_chunks dc JOIN live_documents d ON d.id = dc.document_id
+                    WHERE d.project_id = ? OR d.node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?))
+            `);
+            embedded = embeddedStmt.get(projectId, projectId).n;
+        }
+    } catch { /* no vector table in this build: keyword search alone, counted as none */ }
+    const space = db.prepare("SELECT value FROM settings WHERE key = 'embedding_space'").get()?.value ?? '';
+    return `${embedded}\u0000${space}\u0000${storedSpaceIsStale() ? 'stale' : ''}`;
 }
 export const linkCheckKey = (url) => sha(`link\u0000${String(url).trim()}`);
 
@@ -169,6 +194,9 @@ async function cardCheckReading(nodeId, group) {
     const grounding = await lessonSourcesFor(nodeId, {
         topicTitle: bankTitle(nodeId), partTitle: group.map(c => c.front).join(' '), links: false,
     });
+    // A search that failed is not a search that found nothing: the cards stay
+    // unchecked (checkCards), never judged and stored without their files.
+    if (grounding.failed) throw new Error('the course files could not be searched');
     return {
         source: sourceFor(nodeId, { lessons: taughtLesson(nodeId, TAUGHT_TEXT_CHARS), passages: passagesForReading(grounding.passages) }).text,
         language: languagePiece(nodeId).text,
