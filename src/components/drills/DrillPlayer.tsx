@@ -13,6 +13,8 @@ import { useConfirmPress } from '../../hooks/useConfirmPress';
 import { usePointerVerb } from '../../utils/platform';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { Button } from '../ui/Button';
+import { UncheckedNote } from '../ConnectionLine';
+import { gotNoAnswer } from '../../utils/serverReach';
 import ProgressBar from '../ui/ProgressBar';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import CardMedia, { CardAudioProvider, parseCardMedia } from '../CardMedia';
@@ -92,10 +94,13 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     // The report dialog is up: the clock holds where it is (time spent saying
     // what is wrong with an item is not time to answer it).
     const [asking, setAsking] = useState(false);
-    // A typed check the grader gave no verdict on (it could not be reached,
-    // or could not tell): a drill is practice, so nothing is marked and no
-    // miss is written. The answer stays typed, the clock holds and Check
-    // reads Try again (the feed's rule). Holds the line that says why.
+    // A typed check got no answer from the computer: unmarked, the clock holds
+    // and Check reads Try again, until a check is answered or the item changes.
+    const [unreached, setUnreached] = useState<false | 'lost' | 'slow'>(false);
+    // A typed check the server answered without a verdict (its model could
+    // not be reached, or could not tell): a drill is practice, so nothing is
+    // marked and no miss is written. The answer stays typed, the clock holds
+    // and Check reads Try again (the feed's rule). Holds the line that says why.
     const [unmarked, setUnmarked] = useState<string | null>(null);
     useEffect(() => { setUnmarked(null); }, [phase, pos, order]);
     const remainingRef = useRef<number | null>(null);
@@ -233,7 +238,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         if (!given || feedback || checking || !currentItem) return;
         if (answersMatch(given, currentItem.answer)) { grade(given, true); return; }
         // Not an exact match — let the AI grader judge meaning (a drill is retrieval
-        // practice, not spelling). Fall back to the local verdict if it's offline.
+        // practice, not spelling). A check the computer never answered gives no
+        // verdict; a refusal from the server falls back to the local one.
         // The item can be reported and left (its Next) while the grader is
         // still out: a verdict that comes back after that belongs to the item
         // the learner left, never to the one now on screen.
@@ -243,14 +249,24 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             const q = `${currentItem.context || spec.promptLabel || 'What is the answer for'}: ${currentItem.prompt}`;
             const res = await api.checkAnswer(q, currentItem.answer, given);
             if (checkSeq.current !== mine) return;
+            setUnreached(false);
             if (res.graded === false && !res.correct) {
                 setUnmarked(res.unsure && res.explanation ? res.explanation : t("The AI model could not be reached, so this answer was not marked. Try again."));
                 return;
             }
             setUnmarked(null);
             grade(given, !!res.correct);
-        } catch {
+        } catch (err) {
+            // No verdict from the checker (no answer from the computer, or our
+            // own timeout with the computer there): none is made up; the answer
+            // stays typed and the clock held until Try again (`unreached`).
+            const lost = await gotNoAnswer(err);
             if (checkSeq.current !== mine) return;
+            // So is a 200 whose JSON ends early: its verdict never came whole.
+            if (lost || err instanceof SyntaxError) { setUnmarked(null); setUnreached('lost'); return; }
+            if ((err as { timedOut?: unknown } | null)?.timedOut === true) { setUnmarked(null); setUnreached('slow'); return; }
+            // The server answered with an error: no verdict, nothing marked.
+            setUnreached(false);
             setUnmarked(t("The AI model could not be reached, so this answer was not marked. Try again."));
         } finally {
             if (checkSeq.current === mine) setChecking(false);
@@ -273,13 +289,13 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     // holds while a typed answer is with the grader: the learner has answered.
     // A new item starts its clock from the top; the report dialog closing
     // resumes it from where it held (declared first: effects run in order).
-    useEffect(() => { remainingRef.current = null; }, [phase, pos, order]);
+    useEffect(() => { remainingRef.current = null; setUnreached(false); }, [phase, pos, order]);
     useEffect(() => {
         if (phase !== 'playing' || !currentItem || !seconds) {
             setRemaining(null);
             return;
         }
-        if (feedback || checking || asking || currentOut || unmarked) return;
+        if (feedback || checking || asking || currentOut || unreached || unmarked) return;
         const from = remainingRef.current ?? seconds;
         setRemaining(from);
         const startedTick = Date.now();
@@ -296,7 +312,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         }, 100);
         return () => { if (tick.current) { clearInterval(tick.current); tick.current = null; } };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [phase, pos, feedback, checking, seconds, asking, currentOut, unmarked]);
+    }, [phase, pos, feedback, checking, seconds, asking, currentOut, unreached, unmarked]);
 
     // Focus the input on each new type item, and back in it after a check
     // that came back with no verdict (the input was disabled while it ran).
@@ -630,7 +646,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                             spellCheck={false}
                             className="w-full px-4 py-3 text-center text-lg border border-slate-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-accent/60"
                         />
-                        {!feedback && unmarked && (
+                        {!feedback && unreached && <UncheckedNote why={unreached} className="mt-3 justify-center" />}
+                        {!feedback && !unreached && unmarked && (
                             <p role="status" className="mt-3 flex items-start justify-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
                                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
                                 <span><span className="font-semibold">{t("Not marked")}</span> · <MathText content={unmarked} /></span>
@@ -647,7 +664,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                     </Button>
                                 )}
                                 <Button variant="primary" onClick={gradeType} disabled={!typed.trim()} busy={checking}>
-                                    {unmarked ? t("Try again") : t("Check")}
+                                    {unreached || unmarked ? t("Try again") : t("Check")}
                                 </Button>
                             </div>
                         )}

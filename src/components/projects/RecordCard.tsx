@@ -1,11 +1,11 @@
-// A finished or archived course, short or full, on the Projects page's
+// A finished or archived course on the Projects page's
 // Finished and Archived views: the small card (CompactCard), since a record
 // needs its name, what it was, when it ended and the way back, not a plan.
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    Archive, BookOpen, CheckCircle2, ExternalLink, File, FileText, Globe, MoreVertical,
-    Layers, PenLine, RotateCcw, SquarePlay, Trash2, Trophy,
+    Archive, BookOpen, CheckCircle2, ExternalLink, MoreVertical,
+    Layers, RotateCcw, Trash2, Trophy,
 } from 'lucide-react';
 import { countsInCards } from '../../utils/projectShape';
 import { useStore } from '../../store';
@@ -15,15 +15,7 @@ import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { dayLabel } from '../../utils/locale';
 import { CompactCard } from './CompactCard';
-
-const KIND_ICON = { video: SquarePlay, page: Globe, pdf: FileText, file: File, topic: PenLine } as const;
-
-interface MadeFrom { kind?: keyof typeof KIND_ICON; host?: string; file?: string; url?: string; title?: string }
-
-function madeFrom(p: Project): MadeFrom | null {
-    if (!p.made_from) return null;
-    try { return JSON.parse(p.made_from) as MadeFrom; } catch { return null; }
-}
+import { SOURCE_ICON, madeFrom, sourceOf } from './madeFrom';
 
 export function RecordCard({ project, onChanged }: { project: Project; onChanged?: () => void }) {
     const { t } = useTranslation();
@@ -37,6 +29,7 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
     const menuRef = useRef<HTMLButtonElement>(null);
 
     const from = madeFrom(project);
+    const source = sourceOf(project);
     const archived = project.status === 'archived';
     const done = project.completed_topic_count ?? 0;
     const total = project.topic_count ?? 0;
@@ -66,10 +59,9 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
     // What it was, then how it ended, a line each: a record needs no ring and
     // no button (every ring in Finished would read 100%), so the card stays
     // short. One shared line cut most sites to "howtomechatr…" beside the date.
-    const KindIcon = from?.kind ? KIND_ICON[from.kind] ?? File : isDeck ? Layers : BookOpen;
-    const what = from
-        ? (from.kind === 'topic' ? t("Written from its title") : from.host || from.file || from.title || t("Short course"))
-        : isDeck ? t("Deck") : t("Course");
+    // A source with no name to show still has its kind's icon (an older import).
+    const KindIcon = source ? source.Icon : (from?.kind && SOURCE_ICON[from.kind]) || (isDeck ? Layers : BookOpen);
+    const what = source?.name ?? (from?.kind === 'topic' ? t("Written from its title") : isDeck ? t("Deck") : t("Course"));
     // Finished: when, if every topic was done; how far, if it was filed early
     // or put away.
     const day = project.last_done_at ? dayLabel(project.last_done_at) : '';
@@ -82,7 +74,7 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
         <span className="flex flex-col min-w-0">
             <span className="flex items-center gap-1.5 min-w-0">
                 <KindIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate" title={what}>{what}</span>
+                <span dir="auto" className="truncate" title={what}>{what}</span>
             </span>
             <span className="truncate">{when}</span>
         </span>
@@ -107,8 +99,8 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
                 {(allDone || project.status === 'completed') && (
                     <MenuItem icon={<Trophy className="w-4 h-4 text-amber-500" />} onSelect={() => { setMenuOpen(false); openCompletion(project.id); }}>{t("Summary")}</MenuItem>
                 )}
-                {from?.url && (
-                    <MenuItem icon={<ExternalLink className="w-4 h-4" />} href={from.url} onSelect={() => setMenuOpen(false)}>{t("Open the source")}</MenuItem>
+                {source?.url && (
+                    <MenuItem icon={<ExternalLink className="w-4 h-4" />} href={source.url} onSelect={() => setMenuOpen(false)}>{t("Open the source")}</MenuItem>
                 )}
                 <div className="my-1 h-px bg-slate-100 dark:bg-slate-600" />
                 {!archived && restore}
