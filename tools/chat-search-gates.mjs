@@ -547,14 +547,18 @@ console.log('\n7b. the searched words in the opened conversation');
         // at twice its laid-out width (a scaled panel), every other element none.
         const { window: w2 } = new JSDOM(`<div id="root"><p>The <strong>Math</strong> B and <code style="background-color: rgb(200, 200, 200)">mathcode</code></p>
             <p id="bubble" style="background-color: rgb(14, 116, 144)">Maths here</p>
-            <div id="wide" style="overflow-x: auto"><table><tr><td>Mathtable</td></tr></table></div></div>`);
+            <div id="wide" style="overflow-x: auto"><table><thead style="background-color: rgb(240, 240, 240)"><tr><th>Mathhead</th></tr></thead><tbody><tr><td>Mathtable</td></tr></tbody></table></div>
+            <details id="more" style="overflow: hidden; background-color: rgb(250, 250, 250)"><summary>Math shut</summary><p>body</p></details></div>`);
         const doc2 = w2.document;
         const root2 = doc2.getElementById('root');
         const bubble2 = doc2.getElementById('bubble');
+        const wide2 = doc2.getElementById('wide');
+        const summary2 = doc2.querySelector('summary');
         const isLayer2 = el => el.classList?.contains('found-layer');
-        w2.Range.prototype.getClientRects = function () {
+        const oneRect = function () {
             return [{ left: 10 + this.startOffset * 8, top: 20, width: (this.endOffset - this.startOffset) * 8, height: 16 }];
         };
+        w2.Range.prototype.getClientRects = oneRect;
         const zero = { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
         w2.HTMLElement.prototype.getBoundingClientRect = function () { return isLayer2(this) ? { ...zero, left: 4, top: 2, width: 200 } : zero; };
         Object.defineProperty(w2.HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return isLayer2(this) ? 100 : 0; } });
@@ -562,36 +566,64 @@ console.log('\n7b. the searched words in the opened conversation');
         globalThis.Range = w2.Range;
         const found2 = words.foundRanges(root2, words.queryParts('math'));
         ok('the words are capped where they are found, not only where they are drawn',
-            found2.length === 4 && words.foundRanges(root2, words.queryParts('math'), 1).length === 1, String(found2.length));
+            found2.length === 6 && words.foundRanges(root2, words.queryParts('math'), 1).length === 1, String(found2.length));
+        // A real MutationObserver watches the drawing, as the drawer's does.
+        const seen = [];
+        const watch = new w2.MutationObserver(records => seen.push(...records));
+        watch.observe(root2, { childList: true, subtree: true, characterData: true });
         let clear2 = null, threw2 = null;
         try { clear2 = words.drawFoundBoxes(root2, found2); } catch (e) { threw2 = e.message; }
-        const layerIn = el => [...el.children].find(isLayer2);
-        const rootLayer = layerIn(root2);
-        const boxesIn = el => layerIn(el)?.querySelectorAll('.found-box').length ?? 0;
-        ok('a word is boxed on the block it is drawn on: the panel, the question bubble, a wide table\'s scroller; never an inline code span (its fragments are no box)',
-            threw2 === null && boxesIn(root2) === 2 && boxesIn(bubble2) === 1 && boxesIn(doc2.getElementById('wide')) === 1 && !doc2.querySelector('code > .found-layer'),
-            threw2 ?? `${boxesIn(root2)} ${boxesIn(bubble2)} ${boxesIn(doc2.getElementById('wide'))}`);
-        const box = rootLayer?.querySelector('.found-box');
+        await new Promise(r => setTimeout(r, 0));
+        const drawnRecords = seen.splice(0);
+        const layersIn = el => [...el.children].filter(isLayer2);
+        const under = el => layersIn(el).find(l => l.style.zIndex === '-1');
+        const over = el => layersIn(el).find(l => l.style.zIndex === '1');
+        const texts = l => [...(l?.querySelectorAll('.found-box') ?? [])].length;
+        ok('a word is boxed on the block it is drawn on: the panel, the question bubble, a wide table\'s scroller, a shut collapsible\'s summary; never on an inline span or a table row',
+            threw2 === null && texts(under(root2)) === 1 && texts(under(bubble2)) === 1 && texts(under(wide2)) === 1 && texts(under(summary2)) === 1
+            && !doc2.querySelector('code > .found-layer, thead > .found-layer, tr > .found-layer, table > .found-layer, details > .found-layer'),
+            threw2 ?? `${texts(under(root2))} ${texts(under(bubble2))} ${texts(under(wide2))} ${texts(under(summary2))}`);
+        ok('a word inside something that paints its own background (inline code, a table header) is boxed OVER the text, where that background cannot hide it',
+            texts(over(root2)) === 1 && texts(over(wide2)) === 1 && !over(bubble2) && !over(summary2), `${texts(over(root2))} ${texts(over(wide2))}`);
+        const box = under(root2)?.querySelector('.found-box');
         ok('a box is its word\'s rectangle measured against the layer and undone by the panel\'s scale, a little wider and taller for its rounded corners',
             box?.style.left === '1.5px' && box?.style.top === '8px' && box?.style.width === '19px' && box?.style.height === '10px',
             box?.getAttribute('style'));
+        const rootLayer = under(root2);
         ok('the layer lies under the text (z-index -1 in an isolated surface), takes no clicks, is hidden from screen readers and ignores a space-y gap',
-            rootLayer?.getAttribute('aria-hidden') === 'true' && rootLayer?.style.zIndex === '-1' && rootLayer?.style.pointerEvents === 'none'
+            rootLayer?.getAttribute('aria-hidden') === 'true' && rootLayer?.style.pointerEvents === 'none'
             && rootLayer?.style.margin === '0px' && root2.style.isolation === 'isolate' && root2.style.position === 'relative');
+        ok('the layers come FIRST in their surface, so a rule for the last child (the last paragraph\'s margin) still finds the content\'s own',
+            isLayer2(root2.firstElementChild) && !isLayer2(root2.lastElementChild));
         // A style the page set on a surface after the boxes were drawn stays.
         bubble2.style.isolation = 'auto';
         clear2?.();
+        await new Promise(r => setTimeout(r, 0));
+        const clearedRecords = seen.splice(0);
         ok('clearing removes every box and gives the surfaces back their own style, keeping one set since',
             !root2.querySelector('.found-layer') && root2.style.isolation === '' && root2.style.position === ''
             && bubble2.style.position === '' && bubble2.style.isolation === 'auto');
         bubble2.style.isolation = '';
-        let many = null;
+        doc2.querySelector('details p').firstChild.data = 'body two';
+        await new Promise(r => setTimeout(r, 0));
+        const textRecords = seen.splice(0);
+        watch.disconnect();
+        ok('the drawer\'s watcher ignores what drawing and clearing the boxes change (or it would redraw every frame), and not a change to the text',
+            drawnRecords.length > 0 && clearedRecords.length > 0 && words.onlyFoundMarks(drawnRecords) && words.onlyFoundMarks(clearedRecords)
+            && textRecords.length === 1 && !words.onlyFoundMarks(textRecords), `${drawnRecords.length} ${clearedRecords.length} ${textRecords.length}`);
+        let many = null, wrapped = null;
         try {
             const clearMany = words.drawFoundBoxes(root2, Array.from({ length: 10_000 }, () => found2[0]));
             many = root2.querySelectorAll('.found-box').length;
             clearMany();
+            w2.Range.prototype.getClientRects = function () { const [b] = oneRect.call(this); return [b, { ...b, top: 40 }]; };
+            const clearWrapped = words.drawFoundBoxes(root2, Array.from({ length: 3_000 }, () => found2[0]));
+            wrapped = root2.querySelectorAll('.found-box').length;
+            clearWrapped();
+            w2.Range.prototype.getClientRects = oneRect;
         } catch (e) { many = e.message; }
-        ok('a word found ten thousand times draws at most 4,000 boxes', many === 4000 && words.FOUND_MAX === 4000, String(many));
+        ok('a word found ten thousand times, or wrapped over lines thousands of times, draws at most 4,000 boxes',
+            many === 4000 && wrapped === 4000 && words.FOUND_MAX === 4000, `${many} ${wrapped}`);
         ok('the drawer can tell the browser measures where words are', words.canMarkFoundWords?.() === true);
         delete w2.Range.prototype.getClientRects;
         let threw3 = null;
@@ -634,7 +666,7 @@ console.log('\n7b. the searched words in the opened conversation');
     ok('the words come from the answer on screen, never a query still on its way or a failed one',
         /const shownAnswer = searchQuery\.trim\(\) && searchFailedQ !== searchQuery\.trim\(\) \? searchFound : null;\s*const searched = shownAnswer \? queryParts\(shownAnswer\.q\) : \[\];/.test(drawer));
     ok('the marks are redrawn when the panel is drawn anew (docked), changes width, gets its fonts or has a part redrawn (never on their own layers), and not walked for where they cannot show',
-        /!content \|\| !canMarkFoundWords\(\)\) return;/.test(drawer) && /new MutationObserver\([\s\S]{0,160}every\(isLayer\)\)\) later\(\);[\s\S]{0,40}changed\.observe\(content, \{ childList: true, subtree: true, characterData: true \}\);/.test(drawer) && /resized\.observe\(content\);/.test(drawer) && /document\.fonts\?\.ready\.then/.test(drawer) && /return \(\) => \{ live = false; changed\.disconnect\(\); resized\.disconnect\(\); cancelAnimationFrame\(frame\); clear\(\); \};/.test(drawer) && /\}, \[foundWords, open, showList, loadingHistory, messages, scroll, docked\]\);/.test(drawer));
+        /!content \|\| !canMarkFoundWords\(\)\) return;/.test(drawer) && /new MutationObserver\(records => \{ if \(!onlyFoundMarks\(records\)\) later\(\); \}\);\s*changed\.observe\(content, \{ childList: true, subtree: true, characterData: true \}\);/.test(drawer) && /resized\.observe\(content\);/.test(drawer) && /document\.fonts\.status !== 'loaded'\) document\.fonts\.ready\.then/.test(drawer) && /return \(\) => \{ live = false; changed\.disconnect\(\); resized\.disconnect\(\); cancelAnimationFrame\(frame\); clear\(\); \};/.test(drawer) && /\}, \[foundWords, open, showList, loadingHistory, messages, scroll, docked\]\);/.test(drawer));
     ok('the marks go with the conversation: another one opened, a new chat, a question sent, a turn elsewhere followed, or a failed open',
         /jumpToRef\.current = null;\s*setFoundWords\(null\);/.test(drawer)
         && /scroll\.anchor\(lastQuestionId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer)

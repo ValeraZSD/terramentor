@@ -53,7 +53,7 @@ import { Button, IconButton } from './ui/Button';
 import { Chip } from './ui/Chip';
 import { TextInput } from './ui/Field';
 import { searchFieldEscape } from '../utils/escapeKey';
-import { canMarkFoundWords, drawFoundBoxes, firstShown, FOUND_MAX, foundRanges, queryParts } from '../utils/foundWords';
+import { canMarkFoundWords, drawFoundBoxes, firstShown, FOUND_MAX, foundRanges, onlyFoundMarks, queryParts } from '../utils/foundWords';
 import type { TFunction } from 'i18next';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
@@ -1025,16 +1025,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         let frame = 0;
         const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); };
         draw();
-        const isLayer = (n: Node) => n instanceof HTMLElement && n.classList.contains('found-layer');
-        const changed = new MutationObserver(records => {
-            if (records.some(r => r.type !== 'childList' || ![...r.addedNodes, ...r.removedNodes].every(isLayer))) later();
-        });
+        const changed = new MutationObserver(records => { if (!onlyFoundMarks(records)) later(); });
         changed.observe(content, { childList: true, subtree: true, characterData: true });
         let sized = false;
         const resized = new ResizeObserver(() => { if (sized) later(); sized = true; });
         resized.observe(content);
         let live = true;
-        document.fonts?.ready.then(() => { if (live) later(); });
+        if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => { if (live) later(); });
         return () => { live = false; changed.disconnect(); resized.disconnect(); cancelAnimationFrame(frame); clear(); };
     }, [foundWords, open, showList, loadingHistory, messages, scroll, docked]);
 
