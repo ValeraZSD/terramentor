@@ -28,6 +28,7 @@ import { LEAF_STATUS } from './today.js';
 import { tokensOf } from './ollamaContext.js';
 import { CONTRACT } from './promptContract.js';
 import { lessonReading } from './savedLessons.js';
+import { comparisonMaterial } from './comparisonTopics.js';
 
 // How many completed topic titles the tutor is shown, newest first.
 const MAX_COMPLETED_TOPICS = 150;
@@ -411,7 +412,10 @@ const NODE_PIECES = {
         return piece('status', `Status of this topic: ${status || 'not_started'}\n`);
     },
 
-    overview: (f) => capped('overview', f.node.description ? `Overview: ${f.node.description}\n` : ''),
+    // A comparison topic's material is also what it compares
+    // (comparisonTopics.js), so its lesson, its questions and their checks
+    // read the same topics; '' on any other topic.
+    overview: (f) => capped('overview', `${f.node.description ? `Overview: ${f.node.description}\n` : ''}${comparisonMaterial(f.nodeId)}`),
 
     notes: (f) => capped('notes', f.node.notes ? `Learner's private notes on this topic:\n${f.node.notes}\n` : ''),
 
