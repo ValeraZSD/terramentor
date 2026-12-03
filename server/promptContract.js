@@ -167,7 +167,6 @@ export const inContract = (id) => Object.hasOwn(CONTRACT, id);
 
 // The changes that close the known gaps, by the name a KNOWN_GAPS row gives.
 export const CHANGES = Object.freeze({
-    goal: 'the course goal reaches teaching and question writing, fenced as scope',
     lessons: 'one lesson reader for every call that should see the lessons',
     source: 'checkers read the text their writer read',
     language: 'a language line on every call',
@@ -183,10 +182,6 @@ const gaps = (change, kind, piece, calls) => calls.map(call => Object.freeze({ c
 const otherSource = (call, writers) => writers.map(writer => Object.freeze({ call, piece: null, kind: 'other-source', writer, change: 'source' }));
 
 export const KNOWN_GAPS = Object.freeze([
-    ...gaps('goal', 'missing', 'goal', [
-        'feed.outline', 'feed.lesson', 'feed.question', 'material.check', 'material.cards',
-        'quiz.write', 'cards.write', 'explain.question', 'explain.selection', 'placement.write', 'paper.write',
-    ]),
     // Calls that do not read the lessons at all.
     ...gaps('lessons', 'missing', 'lessons', ['material.cards', 'cards.write', 'explain.question', 'placement.write', 'paper.write']),
     ...gaps('lessons', 'missing', 'drills', ['material.cards', 'cards.write', 'explain.question', 'placement.write', 'paper.write']),

@@ -61,7 +61,7 @@
 import db from './database.js';
 import { applySeededPrior, forgetSeed, GUESS_BY_QUESTION_TYPE } from './mastery.js';
 import { layTopicDates } from './scheduling.js';
-import { AI_PROMPTS, aiProvenanceFields, questionSource, generateResponse, checkAnswerWithAI } from './ai.js';
+import { AI_PROMPTS, aiProvenanceFields, questionSource, generateResponse, checkAnswerWithAI, graderUnreached } from './ai.js';
 import { nodeContext } from './promptContext.js';
 import { parseQuestionReply, normalizeChoice, sanitizeExplanation } from './agentic.js';
 import { questionDefects, verifyQuestion } from './feedQuality.js';
@@ -837,6 +837,10 @@ export async function answerProbeQuestion(probeId, questionIndex, userAnswer) {
         const graded = await checkAnswerWithAI(q.question, q.correct_answer, String(userAnswer ?? ''), {
             testsForm, lang: testsForm ? getNodeLanguage(q.node_id) : null,
         });
+        // No verdict from the checker: nothing is recorded and nothing seeds,
+        // the question stays unanswered and the learner may send it again.
+        // The key stays hidden, so that answer is still their own.
+        if (graderUnreached(graded) && !graded.correct) return { ungraded: true, correct: false, explanation: '', correctAnswer: '' };
         correct = !!graded.correct;
         if (graded.explanation) explanation = graded.explanation;
     }
