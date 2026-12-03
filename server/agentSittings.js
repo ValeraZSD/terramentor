@@ -11,7 +11,7 @@
 // answer given and the right one (server/checkFeedback.js), as the app's own
 // result screen shows them; nothing of a check still open. So:
 //
-//   - The check is DRAWN here (`drawFromNode`, the app's own draw), and what
+//   - The check is DRAWN here (`drawForCheck`, the app's own draw), and what
 //     leaves is the question without its key: no `correct_answer`, `accept`,
 //     `distractors` or explanation until the whole check is submitted.
 //   - Grading is the app's: `gradeLocally`, else `checkAnswerWithAI`, both
@@ -32,7 +32,7 @@
 import { randomBytes } from 'node:crypto';
 import db from './database.js';
 import { masteryCheckTarget } from './today.js';
-import { drawFromNode } from './questionLog.js';
+import { drawForCheck } from './questionLog.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { formTested, gradeLocally, hasUsableKey, normalizeCodeTests, normalizeTyped } from './answerFormats.js';
 import { getNodeLanguage } from './language.js';
@@ -259,7 +259,7 @@ export function startCheck({ topic, form = false }) {
     // than leaving a gap. A question with a picture or a sound is one: the
     // view loads nothing from outside its own document, and a question the
     // learner cannot fully see must not cost them a point.
-    const usable = drawFromNode(node.id, Number.MAX_SAFE_INTEGER).questions
+    const usable = drawForCheck(node.id, Number.MAX_SAFE_INTEGER).questions
         .filter(d => hasUsableKey(d.question) && !(form && d.question.type === 'code'));
     const questions = usable.filter(d => !questionHasMedia(d.question)).slice(0, checkSize);
     const where = { nodeId: node.id, projectId: node.project_id, title: node.title, projectName: node.project_name };
