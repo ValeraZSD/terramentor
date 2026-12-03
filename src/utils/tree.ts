@@ -43,11 +43,7 @@ export function isWorkLeaf(node: TreeNode): boolean {
  */
 export function isOneLevelCourse(
     tree: TreeNode[],
-    project?: {
-        ai_generating?: number | boolean | null;
-        creation_finished?: number | null;
-        made_from?: string | null;
-    } | null,
+    project?: { creation_finished?: number | null } | null,
 ): boolean {
     const tops = tree.filter(n => !n.is_note);
     if (tops.length === 0) return false;
@@ -55,9 +51,15 @@ export function isOneLevelCourse(
     return tops.every(isLeafNode);
 }
 
-/** A full course the model is writing, or whose run stopped before its sections: its top rows are phases. */
-export function isWrittenInPhases(project: Parameters<typeof isOneLevelCourse>[1]): boolean {
-    return project?.made_from == null && !!(project?.ai_generating || project?.creation_finished === 0);
+/**
+ * A course whose run in phases has not finished: being written now, or
+ * stopped before its sections. Its top rows are phases. `creation_finished`
+ * is the one record of that run (0 from its start, 1 when it completes);
+ * `ai_generating` only says a run of some kind is writing now. Mirrors
+ * server/creationState.js.
+ */
+export function isWrittenInPhases(project: { creation_finished?: number | null } | null | undefined): boolean {
+    return project?.creation_finished === 0;
 }
 
 /**

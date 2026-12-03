@@ -22,7 +22,7 @@ import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
 import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageLine } from './promptContext.js';
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
-import { COURSE_SIZES, DEFAULT_COURSE_SIZE, rangeText } from './courseSize.js';
+import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText } from './courseSize.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
@@ -3813,7 +3813,7 @@ function curriculumLanguageRule(lang) {
 const sizeOf = (size) => COURSE_SIZES[size] || COURSE_SIZES[DEFAULT_COURSE_SIZE];
 
 const SIZE_LINES = {
-    short: `- "short": one chapter or one topic of a subject, one unit of an exam, a single method or skill: ${rangeText(COURSE_SIZES.short.phases)} phases;`,
+    small: `- "small": one chapter or one topic of a subject, one unit of an exam, a single method or skill: ${rangeText(COURSE_SIZES.small.phases)} phases;`,
     standard: `- "standard": several connected topics, about a term's worth of study: ${rangeText(COURSE_SIZES.standard.phases)} phases;`,
     full: `- "full": a whole subject, a complete syllabus or a long book: ${rangeText(COURSE_SIZES.full.phases)} phases.`,
 };
@@ -3829,8 +3829,8 @@ const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. B
 export function courseSizeRule(choice) {
     if (choice === 'short') {
         return {
-            keys: 'short',
-            rule: `SIZE: the learner asked for a short course: write ${rangeText(COURSE_SIZES.short.phases)} phases, and put "short" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+            keys: 'small',
+            rule: `SIZE: the learner asked for the smallest course: write ${rangeText(COURSE_SIZES.small.phases)} phases, and put "small" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
         };
     }
     if (choice === 'medium') {
@@ -3846,8 +3846,8 @@ export function courseSizeRule(choice) {
         };
     }
     return {
-        keys: 'short, standard or full',
-        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${SIZE_LINES.short}\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+        keys: 'small, standard or full',
+        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${SIZE_LINES.small}\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
     };
 }
 
@@ -4020,7 +4020,7 @@ language: the code of the language the lessons are written in (en, nl, ru, …) 
 icon: an icon name from the list above (optional)
 colour: a colour name from the list above (optional)
 \`\`\`
-- A SHORT COURSE FROM ONE SOURCE, when they want to learn what one link they gave or one file attached in this conversation teaches, soon and without planning a course: one level of 3 to 8 topics written from that source, no phases and no dates. Create reads the source and makes the course at once, keeping your name and topics; it appears among the short courses on the Projects screen. At most 1 per message:
+- A SHORT COURSE FROM ONE SOURCE, when they want to learn what one link they gave or one file attached in this conversation teaches, soon and without planning a course: one level of ${rangeText(SHORT_TOPICS)} topics written from that source, no phases and no dates. Create reads the source and makes the course at once, keeping your name and topics; it appears among the short courses on the Projects screen. At most 1 per message:
 \`\`\`short
 name: a short name for what it teaches
 from: the exact link they gave, or file ATTACHMENT_ID for a file of this conversation
@@ -4028,7 +4028,7 @@ icon: an icon name from the list above (optional)
 topics:
 - the first topic
 - the second topic
-- the next one, one per line, 3 to 8 in all, in the order they are best learned
+- the next one, one per line, ${rangeText(SHORT_TOPICS)} in all, in the order they are best learned
 \`\`\`
 Only from a link the learner gave or a file of this conversation, never an address you found or rebuilt. For a whole subject with no single source, prepare A NEW COURSE instead. If the link cannot be read, the app says why and offers its own way on.
 EVERYTHING YOU PREPARE IS CHECKED before they can press it: every value by the app's own rules (an icon or a colour not on the lists is refused and shown as refused), a card by a second model that answers its front without seeing your back, a page by opening it. So write what is right, not what sounds right, and when a check refuses something, say so plainly rather than argue with it.
@@ -5126,7 +5126,7 @@ Rules:
 CRITICAL: Output ONLY a JSON object:
 { "name": "...", "description": "...", "topics": [ { "title": "...", "description": "..." } ] }
 Rules:
-1. ${proposed.length ? `Write exactly the ${proposed.length} topics listed under PROPOSED TOPICS, in that order, each title copied exactly as given.` : `Write ${topics} topics (a short course always has between 3 and 8), in the order they are best learned.`}
+1. ${proposed.length ? `Write exactly the ${proposed.length} topics listed under PROPOSED TOPICS, in that order, each title copied exactly as given.` : `Write ${topics} topics (a short course always has between ${SHORT_TOPICS[0]} and ${SHORT_TOPICS[1]}), in the order they are best learned.`}
 2. Each topic is one idea or skill a learner can study in one sitting. Its "description" says what it covers and why it matters, in one or two sentences.
 3. Titles are specific to this subject: never "Introduction", "Overview", "Conclusion", "Summary" or "Review".
 4. "name" names the course after what it teaches, in a few words. "description" is one or two sentences: what the learner can do after it.

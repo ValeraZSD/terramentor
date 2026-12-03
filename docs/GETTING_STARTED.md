@@ -181,7 +181,7 @@ Three ways to bring things in and out:
   the AI answers questions about that project, so the assistant and the lessons work from *your* material, not only
   its own knowledge.
 - **Short courses**: when **New course** is given a small source (an article, a video, a short
-  document) and a plain goal, the model may judge it a short course: three to eight topics on one level, written
+  document) and a plain goal, the model may judge it a short course: three to twelve topics on one level, written
   from that material. It joins the feed and your reviews the same day, with no dates to set, and
   **Projects** lists it under Short courses once you have one. A single fact you want to
   keep goes in as a card on the topic it belongs to: ask the assistant for one.
@@ -238,6 +238,6 @@ The words the app and these documents use, each in one place.
 - **Head start**: a topic the placement check or another project suggests you already know. It
   is taught as a shorter review and offers the mastery check first; it never counts as proof.
 - **Pace**: the topics (or new cards) you close each week, across all your courses; a date is judged against it.
-- **Short course**: a course of three to eight topics on one level, made when the model judges the input small, never scheduled.
+- **Short course**: a course of three to twelve topics on one level, made when the model judges the input small, never scheduled.
 - **Vault**: the documents you upload, to a project or to the whole library, which the assistant
   can read; a project's own documents also feed its lessons.
