@@ -244,16 +244,18 @@ function keywordPassagesIn(query, ids, limit) {
  * document text or nothing matches. A topic built from the learner's files is
  * taught from its own pages first (`node_sources`).
  */
-export async function retrieveLessonPassages(nodeId, { topicTitle = '', partTitle = '', partFocus = '' } = {}) {
+export async function retrieveLessonPassages(nodeId, { topicTitle = '', partTitle = '', partFocus = '', links = true } = {}) {
     const query = [topicTitle, partTitle, partFocus].map(s => String(s || '').trim()).filter(Boolean).join(' — ');
     if (!query) return [];
     const docs = await documentPassages(nodeId, query);
     // The documents first and the pages only into what they left: a course's
-    // own material outranks a page somebody linked to it.
+    // own material outranks a page somebody linked to it. `links: false`
+    // reads the documents alone (a check run before anyone pressed anything
+    // opens no page).
     const used = docs.reduce((n, p) => n + p.content.length, 0);
     const slots = LESSON_SOURCE_PASSAGES - docs.length;
     const room = LESSON_SOURCE_CHARS - used;
-    if (slots <= 0 || room < LINK_MIN_ROOM || !lessonReadsLinks()) return docs;
+    if (!links || slots <= 0 || room < LINK_MIN_ROOM || !lessonReadsLinks()) return docs;
     return [...docs, ...await pagePassages(nodeId, query, slots, room)];
 }
 
@@ -571,6 +573,18 @@ function hostOf(url) {
 }
 
 /**
+ * The same passages as a CHECKER reads them (promptContext.js `sourceFor`):
+ * numbered under their titles, without the writer's rules for using and
+ * citing them. '' for none.
+ */
+export function passagesForReading(passages = []) {
+    if (!passages.length) return '';
+    const head = (p) => (p.url ? `${promptTitle(p.title)} (web page, ${promptTitle(hostOf(p.url))})` : promptTitle(p.title));
+    return `Passages from this course's own files${passages.some(p => p.url) ? ' and the pages linked on this topic' : ''}:\n\n`
+        + passages.map((p, i) => `[${i + 1}] ${head(p)}:\n${p.content}`).join('\n\n');
+}
+
+/**
  * Everything the lesson writer needs for one part: the prompt block and the
  * source list. Never throws — a retrieval failure is a lesson written as
  * before, not a lesson that fails.
@@ -582,7 +596,9 @@ export async function lessonSourcesFor(nodeId, opts = {}) {
         return { text, sources, passages };
     } catch (err) {
         console.warn('[LessonSources] retrieval failed, writing without sources:', err.message);
-        return { text: '', sources: [], passages: [] };
+        // `failed`: a reader that must tell a search that failed from one that
+        // found nothing (the assistant's card check) can.
+        return { text: '', sources: [], passages: [], failed: true };
     }
 }
 

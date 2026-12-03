@@ -5,6 +5,7 @@ import express from 'express';
 import cors from 'cors';
 import db, { DB_PATH } from './database.js';
 import { aiConcurrency, withAnswerScope } from './ai.js';
+import { manifestFacts } from './promptContext.js';
 import { identifyRemoteAccess, mayPressUpdates, ownerPresent, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
 import { taskStore } from './taskStore.js';
@@ -96,9 +97,10 @@ tasks.setRunScope(withAnswerScope);
 // providers echo the request back.
 tasks.setTaskObserver(({ phase, id, kind, projectId, ms, origin }) => {
     const what = origin ? `${kind} · from ${origin}` : kind;
-    const why = phase === 'error'
-        ? failureFacts(tasks.listTasks().find(t => t.id === id)?.failure)
-        : null;
+    const failure = phase === 'error' ? tasks.listTasks().find(t => t.id === id)?.failure : null;
+    // ...and what the failed call's topic context held, by piece name and size.
+    const context = failure ? manifestFacts(failure.context) : '';
+    const why = phase === 'error' ? failureFacts(failure) + (context ? ` · ${context}` : '') : null;
     // `unusable` follows a `done` of the same task: the browser could not
     // draw what it returned (tasks.resultUnusable). A warning, not a second
     // error for one run.

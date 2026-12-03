@@ -6,9 +6,10 @@
 import db from '../database.js';
 import { softDelete } from '../softDelete.js';
 import {
-    AI_PROMPTS, buildNodeContext, checkAnswerWithAI, generateResponse, probeAiReachable,
+    AI_PROMPTS, checkAnswerWithAI, generateResponse, probeAiReachable,
     streamResponse,
 } from '../ai.js';
+import { nodeContext } from '../promptContext.js';
 import {
     ATTEMPT_ID_ERROR, AttemptReusedError, MIN_GATE_QUESTIONS, readAttemptId, recordOnce, updateMasteryFromAttempt,
 } from '../mastery.js';
@@ -37,8 +38,8 @@ app.post('/api/ai/quiz', async (req, res) => {
     const { nodeId, questionCount = 5, questionType = 'both', includeGhosts = false } = req.body;
     let aiResponse = null;
     try {
-        const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, questionType);
-        aiResponse = await generateResponse(user, system, [], { operation: 'questions', callId: 'quiz.write' });
+        const { system, user, taught, manifest } = buildQuizPrompt(nodeId, questionCount, questionType, 'quiz.write');
+        aiResponse = await generateResponse(user, system, [], { operation: 'questions', callId: 'quiz.write', manifest });
         const quiz = finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays: getGateConfig().decayDays, questionType, fromLessons: !!taught });
         res.json(await vetQuiz(nodeId, quiz));
     } catch (error) {
@@ -79,8 +80,8 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
             }
         }, 2000);
 
-        const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, questionType);
-        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.35, think: true, job: 'questions', callId: 'quiz.stream' })) {
+        const { system, user, taught, manifest } = buildQuizPrompt(nodeId, questionCount, questionType, 'quiz.stream');
+        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.35, think: true, job: 'questions', callId: 'quiz.stream', manifest })) {
             if (part && (part.type === 'content' || part.type === 'thinking') && part.content) {
                 // First token of either channel means the model is loaded and
                 // actively generating — drop out of the "loading model" phase.
@@ -333,7 +334,7 @@ app.post('/api/ai/explain-question', async (req, res) => {
     if (!question) return res.status(400).json(apiError('question is required'));
     try {
         const node = nodeId ? db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId) : null;
-        const context = nodeId ? buildNodeContext(nodeId) : '';
+        const { text: context, manifest } = nodeId ? nodeContext(nodeId, { call: 'explain.question' }) : { text: '', manifest: [] };
         const { system, user } = AI_PROMPTS.explain_question(
             node?.title || 'this topic',
             context,
@@ -341,7 +342,7 @@ app.post('/api/ai/explain-question', async (req, res) => {
             correctAnswer || '',
             userAnswer || ''
         );
-        const explanation = await generateResponse(user, system, [], { operation: 'explain', callId: 'explain.question' });
+        const explanation = await generateResponse(user, system, [], { operation: 'explain', callId: 'explain.question', manifest });
         if (!explanation || !explanation.trim()) {
             return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));
         }
@@ -358,14 +359,14 @@ app.post('/api/ai/explain-question', async (req, res) => {
 // The client sends the selection, the sentence around it and the lesson part
 // it sits in, each bounded here as they are there (src/utils/lessonSelection.ts).
 // The course, its languages, the learner's profile and the topic's place come
-// from the library (buildNodeContext), so the answer fits this learner and
-// this lesson rather than the sentence alone.
+// from the library (nodeContext), so the answer fits this learner and this
+// lesson rather than the sentence alone. A one-to-three-sentence answer reads
+// at most its contract row's `context` of it (promptContract.js
+// 'explain.selection'), cut piece by piece in a fixed order, so a long
+// profile or Overview never pushes the topic's own lines out.
 export const EXPLAIN_SELECTION_MAX = 300;
 export const EXPLAIN_SENTENCE_MAX = 600;
 export const EXPLAIN_PART_MAX = 4000;
-// The course block (buildNodeContext) carries the learner's notes and the
-// overview uncapped; a one-to-three-sentence answer reads at most this much.
-export const EXPLAIN_CONTEXT_MAX = 6000;
 app.post('/api/ai/explain-selection', async (req, res) => {
     const squash = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
     const text = squash(req.body?.text);
@@ -389,9 +390,9 @@ app.post('/api/ai/explain-selection', async (req, res) => {
     const from = Math.min(Math.max(0, at - Math.floor(EXPLAIN_PART_MAX / 2)), Math.max(0, whole.length - EXPLAIN_PART_MAX));
     const part = whole.slice(from, from + EXPLAIN_PART_MAX);
     try {
-        const context = buildNodeContext(nodeId, { completedTopics: true }).slice(0, EXPLAIN_CONTEXT_MAX);
+        const { text: context, manifest } = nodeContext(nodeId, { call: 'explain.selection', completedTopics: true });
         const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part });
-        const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation', callId: 'explain.selection' });
+        const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation', callId: 'explain.selection', manifest });
         if (!explanation || !explanation.trim()) {
             return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));
         }

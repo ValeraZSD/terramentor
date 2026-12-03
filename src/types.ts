@@ -97,10 +97,14 @@ export interface Project {
     search_words?: string | null;
     /** The model that wrote `search_words`, or 'user'. */
     search_words_by?: string | null;
-    /** A SHORT COURSE's source, as JSON (server/shortCourses.js): where it was
-     *  made from, never its text. NULL for every other course. The strip on
-     *  Projects lists the ones still one level deep. */
+    /** Where a course made from a link, a file or a title came from, as JSON
+     *  (server/shortCourses.js), never its text; NULL for every other course.
+     *  Its card names the source (`projects/madeFrom.ts`). */
     made_from?: string | null;
+    /** A course made from `made_from` while its topics are written in one
+     *  call: `building`, then null; `failed` when none were written, so its
+     *  card offers Try again (`creationState`, server/projectSummary.js). */
+    creation_state?: 'building' | 'failed' | null;
     /** 0 while a course written in phases has not been finished (a run that
      *  stopped can be continued), 1 once it has; NULL for a course no run wrote. */
     creation_finished?: number | null;
@@ -114,6 +118,9 @@ export interface Project {
     /** …and how many of those are closed. `completed_count` counts every leaf,
      *  stages included, and is what tools/leaf-invariant.mjs pins. */
     completed_topic_count?: number;
+    /** Rows at the top of the course that hold topics; 0 for a course whose
+     *  topics all sit at its top (server/projectSummary.js). */
+    phase_count?: number;
     /** When a topic was last closed (ISO), null before the first: the Finished
      *  list's date and order. */
     last_done_at?: string | null;
@@ -164,6 +171,9 @@ export interface Node {
      *  server does (`topicDone` / `server/progress.js`). */
     cards?: number;
     seen?: number;
+    /** Of `cards`, those a lesson wrote (server/lessonCards.js): they add no
+     *  weight to the topic (`topicWeight`). */
+    lesson_cards?: number;
     /** The learner's own answers on this node in the mastery record — a seeded
      *  prior (placement, transfer) has none. With `seen`, what keeps a topic
      *  being worked on from reading "Not started" (`leafStatus`). */
@@ -1180,7 +1190,11 @@ export interface PlacementAnswerResult {
     correct: boolean;
     explanation: string;
     correctAnswer: string;
-    seeding: { seeded: number; considered: number; answers: number };
+    /** No verdict (the AI model could not be reached): nothing was recorded,
+     *  the question is still unanswered, and the key is not sent. */
+    ungraded?: boolean;
+    /** Absent with `ungraded`: nothing was seeded. */
+    seeding?: { seeded: number; considered: number; answers: number };
     probe: PlacementProbe;
 }
 

@@ -62,6 +62,8 @@ import ReadAloudButton from './ui/ReadAloudButton';
 import { speechAvailable } from '../utils/readAloud';
 import { questionHash } from '../utils/questionHash';
 import OwnLine from './ui/OwnLine';
+import { ConnectionLine } from './ConnectionLine';
+import { useServerDown } from '../hooks/useServerDown';
 
 interface Props {
     open: boolean;
@@ -572,6 +574,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // the composer's; one that went back to the composer is sent from there.
     const retryFiles = turnError ? turnError.files ?? (turnError.keptIn === 'chat' ? [] : undefined) : undefined;
     const [streaming, setStreaming] = useState(false);
+    const down = useServerDown();
     const [streamed, setStreamedNow] = useState('');
     // The arriving answer is drawn as one markdown document, parsed whole on
     // every render. One render per chunk kept the page's main thread busy for
@@ -1965,9 +1968,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // typed: AI turned off, or no model on the list a chat turn reads (the
     // server's `chatReady`, so a job with its own model is not held by an empty
     // main model). Every way to send waits, greyed, under the notice that says
-    // why, instead of failing after the press. A server that is only
-    // unreachable may be back by the next press, so it does not hold Send.
-    const cannotAnswer = status?.chatReady === false;
+    // why, instead of failing after the press. The computer known gone holds
+    // it too (the line says why, in the panel when it covers the header), and
+    // lets go the moment the computer answers again.
+    const cannotAnswer = status?.chatReady === false || down;
 
     const panel = (
         <aside
@@ -1979,6 +1983,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             aria-label={tr("Assistant")}
             {...dropProps}
         >
+            {/* Over the page (not docked beside it), the panel covers the
+                line under the header: it says itself why Send is greyed. */}
+            {!docked && <ConnectionLine />}
             {/* A file held over the panel: the whole panel says where it goes.
                 Pointer events pass through, so the drop lands on the panel. */}
             {dragging && (

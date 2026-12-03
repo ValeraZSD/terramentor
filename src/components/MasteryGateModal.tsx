@@ -7,7 +7,7 @@ import AnswerInput from './answer/AnswerInput';
 import AnswerReviewItem from './answer/AnswerReviewItem';
 import { formatOf, answerHint, defaultAnswer } from './answer/formats';
 import { isUnchecked, askedEntry } from './UncheckedKeyNote';
-import { gradeAnswer, type GradedAnswer } from '../utils/grading';
+import { gradeAnswer, notMarked, type GradedAnswer } from '../utils/grading';
 import { useStore } from '../store';
 import { aiRuntime, slowGenerationHint, timeoutHint } from '../utils/aiHints';
 import { failureText } from '../utils/failureText';
@@ -19,11 +19,15 @@ import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DialogFooter } from './ui/Dialog';
 import ReportItem, { reportedLine } from './ui/ReportItem';
+import { UncheckedNote } from './ConnectionLine';
+import { useServerDown } from '../hooks/useServerDown';
+import { gotNoAnswer, isSlowCheck } from '../utils/serverReach';
+import { holdReload } from '../utils/freshness';
 import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
 
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
-type CheckResult = { correct: boolean; partial?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -83,6 +87,20 @@ export default function MasteryGateModal({
     // replaces the questions with a failure screen: the answers stay on screen
     // and Submit sends the same sitting again.
     const [submitError, setSubmitError] = useState<string | null>(null);
+    // The computer cannot be reached: nothing can be checked or saved, so
+    // Submit is greyed out under the reason. `unreached`: one submit got no
+    // verdict (`lost`: no answer, `slow`: the check timed out) or no save
+    // (`unsaved`); the answers stay, unmarked, and Submit sends them again.
+    const down = useServerDown();
+    const [unreached, setUnreached] = useState<false | 'lost' | 'slow' | 'unsaved'>(false);
+    // The computer answering again says nothing about a save that got no
+    // answer: that note stays until a send settles it.
+    useEffect(() => { if (!down) setUnreached(u => (u === 'unsaved' ? u : false)); }, [down]);
+    // Answers given and not yet recorded live only in this dialog: an update's
+    // reload waits for them (`utils/freshness.ts`), or the computer coming
+    // back with a new build would wipe them.
+    const answering = isOpen && !submitted && Object.keys(answers).length > 0;
+    useEffect(() => (answering ? holdReload('mastery-check') : undefined), [answering]);
     const [generating, setGenerating] = useState<boolean | 'timeout'>(false);
     // Live count of characters the model has emitted while generating the quiz —
     // streamed over SSE so the loading state feels alive (as the Tutor chat does).
@@ -130,8 +148,16 @@ export default function MasteryGateModal({
     runtimeRef.current = runtime;
 
     const lastTriggerRef = useRef<string | null>(null);
-    // The attempt id of the check on screen, tied to the draw it answers.
-    const attemptRef = useRef<{ questions: DrawnQuestion[]; answers: string; id: string } | null>(null);
+    // The last send of the check on screen: the draw it answers, its answers
+    // and reports, how they were graded, and its attempt id. `mayBeStored`:
+    // a send of it got no answer in time, so it may be on the server; it
+    // sticks, so a later refusal of the same sitting is not read as "not saved".
+    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string; mayBeStored?: boolean } | null>(null);
+    // A send of the check on screen got no reply: it may have landed, so
+    // until a reply comes the answers stay as they were sent, and Submit
+    // sends that same sitting again (an edit would be a new sitting under a
+    // new id, which the server could record beside the first).
+    const [awaitingReply, setAwaitingReply] = useState(false);
 
     useEffect(() => {
         if (!isOpen || !nodeId) {
@@ -153,6 +179,7 @@ export default function MasteryGateModal({
         setAnswerResults({});
         setSubmitted(false);
         setResult(null);
+        setAwaitingReply(false);
         setCharCount(0);
         setThinkingChars(0);
         setLoadingModel(false);
@@ -440,11 +467,24 @@ export default function MasteryGateModal({
 
         setSubmitting(true);
         setSubmitError(null);
+        setUnreached(false);
+        let saving = false;
         try {
             const out = new Set(questions.flatMap((_, i) => (isReported(i) ? [i] : [])));
-            let correct = 0;
-            const results: Record<number, CheckResult> = {};
-            for (let i = 0; i < questions.length; i++) {
+            // One draw with one set of answers is one sitting. A send that
+            // failed may still have been recorded, so Submit pressed again
+            // resends exactly what was sent, under its id: never a regrade,
+            // which could score differently and, under a new id, record the
+            // sitting twice; under the old one, show a score the server did
+            // not store. A new draw (a retake), an answer changed or a report
+            // since that send is a new sitting, graded afresh.
+            // Keyed on each answer as it is graded: an ordering left as served
+            // and one moved and put back are the same answer.
+            const answerKey = JSON.stringify([questions.map((q, i) => answers[i] || defaultAnswer(q)), [...out]]);
+            const resend = sentRef.current?.questions === questions && sentRef.current.answers === answerKey ? sentRef.current : null;
+            let correct = resend ? resend.correct : 0;
+            const results: Record<number, CheckResult> = resend ? resend.results : {};
+            for (let i = 0; i < questions.length && !resend; i++) {
                 if (out.has(i)) continue;
                 const q = questions[i];
                 // Every format grades the way the practice quiz and the feed
@@ -458,12 +498,25 @@ export default function MasteryGateModal({
                 if (!userAnswer.trim()) { results[i] = { correct: false, explanation: q.explanation }; continue; }
                 const graded = await gradeAnswer(q, userAnswer, { nodeId: q.ghostNodeId ?? nodeId });
                 if (graded.correct) correct++;
-                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), explanation: graded.explanation, run: graded.run };
+                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true } : {}), explanation: graded.explanation, run: graded.run };
             }
             setAnswerResults(results);
 
-            const kept = questions.filter((_, i) => !out.has(i));
+            // An answer the checker gave no verdict on leaves the check the
+            // way a reported question does: not scored, not counted, not
+            // recorded as asked. Its row on the result says why.
+            const unmarked = new Set(questions.flatMap((_, i) => (results[i]?.unmarked ? [i] : [])));
+            const left = (i: number) => out.has(i) || unmarked.has(i);
+            const kept = questions.filter((_, i) => !left(i));
             const total = kept.length;
+            // Too few marked to make a check (below the minimum, the server
+            // judges none): nothing is sent, so nothing is recorded, and the
+            // answers stay for Submit to grade again.
+            if (unmarked.size > 0 && total < minQ) {
+                const tooFew = t("The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.", { marked: total, total: questions.length - out.size, min: minQ });
+                setSubmitError(`${tooFew} ${t("Your answers are still here: submit them again to try once more.")}`);
+                return;
+            }
 
             // Which bank entries this check asked, so the next draw asks the rest.
             // Paired with its result by position BEFORE filtering, so a list
@@ -471,27 +524,23 @@ export default function MasteryGateModal({
             // is named by its uuid: the server finds it by that, since a veto
             // in the background can move the position it was drawn at.
             const asked = questions
-                .flatMap((q, i) => (out.has(i) ? [] : [askedEntry(q, !!results[i]?.correct)]))
+                .flatMap((q, i) => (left(i) ? [] : [askedEntry(q, !!results[i]?.correct)]))
                 .filter(a => a.quizId != null);
-            // One draw with one set of answers is one sitting: Submit pressed again
-            // after a failed send resends its id. A new draw (a retake) or an
-            // answer changed since that send is a new one — the server answers a
-            // replayed id with the outcome it stored, which would not be this score.
-            // A report since a failed send changes what is sent: a new one too.
-            const answerKey = JSON.stringify([answers, [...out]]);
-            if (attemptRef.current?.questions !== questions || attemptRef.current.answers !== answerKey) {
-                attemptRef.current = { questions, answers: answerKey, id: newAttemptId() };
-            }
+            if (!resend) sentRef.current = { questions, answers: answerKey, results, correct, id: newAttemptId() };
+            const attemptId = sentRef.current!.id;
             // What this sitting showed and how each went, kept so it can be
             // opened again from the day's ledger (server/sittingReview.js).
-            const review = questions.flatMap((q, i) => (out.has(i) ? [] : [{
+            const review = questions.flatMap((q, i) => (left(i) ? [] : [{
                 question: q,
                 answer: answers[i] || defaultAnswer(q),
                 correct: !!results[i]?.correct,
                 ...(results[i]?.partial ? { partial: true } : {}),
                 ...(results[i]?.explanation ? { explanation: results[i].explanation } : {}),
             }]));
-            const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptRef.current.id, review);
+            saving = true;
+            const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptId, review);
+            setAwaitingReply(false);
+            setUnreached(false);
 
             // The server found too little checked among what was asked (fewer
             // than MIN_GATE_QUESTIONS, none at all included) and wrote no
@@ -521,12 +570,30 @@ export default function MasteryGateModal({
             // which re-reads the tree and the dashboard, tells the card that
             // opened the check and looks for a finished project.
         } catch (err: unknown) {
+            // A check got no answer from the computer: no verdicts are shown
+            // and nothing was recorded. A save that got no answer in time
+            // (none at all, or our own timeout, its body included) may be
+            // stored or not: the note says it could not be confirmed, never
+            // that it was not saved, and the answers WERE checked. So may a
+            // save the server accepted (200) whose body came back cut short
+            // and unreadable (`SyntaxError`).
+            const noAnswer = await gotNoAnswer(err);
+            const mayBeStored = saving && (noAnswer || (err as { timedOut?: unknown } | null)?.timedOut === true || err instanceof SyntaxError);
+            if (mayBeStored && sentRef.current) sentRef.current.mayBeStored = true;
+            // Such a save may have landed: the answers stay locked as sent until a
+            // reply of any kind (a refusal included) settles it.
+            setAwaitingReply(mayBeStored);
+            // A retry the server refused after an uncertain save: the first
+            // send may still be stored, so "not saved" could be false.
+            if (mayBeStored || (saving && sentRef.current?.mayBeStored)) { setUnreached('unsaved'); return; }
+            if (noAnswer) { setUnreached('lost'); return; }
+            if (!saving && isSlowCheck(err)) { setUnreached('slow'); return; }
             const reason = err instanceof Error ? err.message : String(err);
             setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason }));
         } finally {
             setSubmitting(false);
         }
-    }, [questions, answers, nodeId, projectId, onPassed, t, isReported]);
+    }, [questions, answers, nodeId, projectId, onPassed, t, isReported, minQ]);
 
     // Counted among the questions still in the check: a reported one is
     // neither answered nor waiting for an answer.
@@ -541,12 +608,14 @@ export default function MasteryGateModal({
         const ref = questions[currentQ] ? questionRef(questions[currentQ]) : null;
         return ref ? reports[ref] ?? null : null;
     })();
+    // Answers the checker gave no verdict on, left out of the score.
+    const unmarkedCount = Object.values(answerResults).filter(r => r.unmarked).length;
     // The result as it stands now: a question reported on the results screen
     // is taken out of the check on the server (re-scored, and below the
     // minimum no check at all), so the score here follows it.
     const shownResult = (() => {
         if (!result) return null;
-        const graded = questions.flatMap((_, i) => (i in answerResults && !isReported(i) ? [i] : []));
+        const graded = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !isReported(i) ? [i] : []));
         if (graded.length === result.total) return { ...result, tooFew: false };
         const score = graded.filter(i => answerResults[i].correct).length;
         const total = graded.length;
@@ -753,6 +822,9 @@ export default function MasteryGateModal({
                                                     question={q}
                                                     value={answers[currentQ] || ''}
                                                     onChange={(answer) => handleAnswer(currentQ, answer)}
+                                                    // Sent with no reply yet: what is on
+                                                    // screen is what Submit sends again.
+                                                    disabled={awaitingReply}
                                                 />
                                                 {answerHint(q, forgiveSpelling) && (
                                                     <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">{t(answerHint(q, forgiveSpelling)!)}</p>
@@ -836,13 +908,19 @@ export default function MasteryGateModal({
                                         )}
                                     </>
                                 )}
+                                {/* The score counts fewer than were answered: why, once. */}
+                                {!result.tooFew && unmarkedCount > 0 && (
+                                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
+                                        {t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
+                                    </p>
+                                )}
                             </div>
 
                             {/* Even on a pass, a few answers may be wrong — surface them
                                 with the correct answer + explanation so the learner leaves
                                 the mastery check having closed the gaps, not just cleared it. */}
                             {questions.length > 0 && Object.keys(answerResults).length > 0 && (() => {
-                                const wrongCount = questions.filter((_, i) => answerResults[i] && !answerResults[i].correct && !isReported(i)).length;
+                                const wrongCount = questions.filter((_, i) => answerResults[i] && !answerResults[i].correct && !answerResults[i].unmarked && !isReported(i)).length;
                                 return (
                                     <div className="mt-8 text-start">
                                         <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3">
@@ -863,6 +941,7 @@ export default function MasteryGateModal({
                                                     answer={answers[i] || defaultAnswer(q)}
                                                     correct={answerResults[i]?.correct ?? false}
                                                     partial={answerResults[i]?.partial}
+                                                    unmarked={answerResults[i]?.unmarked}
                                                     explanation={answerResults[i]?.explanation}
                                                     run={answerResults[i]?.run}
                                                     nodeId={nodeId}
@@ -976,7 +1055,9 @@ export default function MasteryGateModal({
                             always in the same spot and always reachable — on a
                             phone a four-option question would otherwise push
                             Submit below the fold. */}
-                        {submitError && (
+                        {/* The dialog covers the line under the header, so it
+                            says itself why Submit is greyed out. */}
+                        {down || unreached ? <UncheckedNote why={down ? 'down' : unreached || 'lost'} many className="mb-2" /> : submitError && (
                             <p role="alert" className="mb-2 text-sm text-amber-800 dark:text-amber-200">
                                 {submitError}
                             </p>
@@ -1009,7 +1090,7 @@ export default function MasteryGateModal({
                                         {t("Close")}
                                     </Button>
                                 ) : (
-                                    <Button variant="primary" onClick={handleSubmit} disabled={!allAnswered} busy={submitting}>
+                                    <Button variant="primary" onClick={handleSubmit} disabled={!allAnswered || down} busy={submitting}>
                                         {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                     </Button>
                                 )}

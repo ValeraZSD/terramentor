@@ -6,10 +6,11 @@
 import db from '../database.js';
 import { softDelete } from '../softDelete.js';
 import { generateResponse, streamResponse } from '../ai.js';
-import { buildFlashcardPrompt, finalizeFlashcards } from '../studyMaterial.js';
+import { buildFlashcardPrompt, finalizeFlashcards, taughtLanguage } from '../studyMaterial.js';
 import * as tasks from '../tasks.js';
 import { globalStudyQueue, studyQueue } from '../decks.js';
 import { writeCard } from '../cardWrite.js';
+import { lessonCardsOf } from '../lessonCards.js';
 import { attachTaskStream, nodeTaskInfo, requestOrigin } from './taskStream.js';
 import { requireProject } from './projectRows.js';
 import { routeTable } from './routeTable.js';
@@ -48,9 +49,9 @@ app.post('/api/ai/flashcards', async (req, res) => {
     const { nodeId, count = 10 } = req.body;
     let aiResponse = null;
     try {
-        const { system, user } = buildFlashcardPrompt(nodeId, count);
-        aiResponse = await generateResponse(user, system, [], { job: 'questions', callId: 'cards.write' });
-        res.json(await finalizeFlashcards(nodeId, aiResponse));
+        const { system, user, manifest, check } = buildFlashcardPrompt(nodeId, count, 'cards.write');
+        aiResponse = await generateResponse(user, system, [], { job: 'questions', callId: 'cards.write', manifest });
+        res.json(await finalizeFlashcards(nodeId, aiResponse, { check }));
     } catch (error) {
         console.error('Flashcard generation error:', error);
         res.status(500).json({
@@ -68,8 +69,8 @@ async function runFlashcardGeneration({ nodeId, count, emit, signal }) {
     let aiResponse = '';
     let thinkingChars = 0;
     try {
-        const { system, user } = buildFlashcardPrompt(nodeId, count);
-        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.5, think: true, job: 'questions', callId: 'cards.stream' })) {
+        const { system, user, manifest, check } = buildFlashcardPrompt(nodeId, count, 'cards.stream');
+        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.5, think: true, job: 'questions', callId: 'cards.stream', manifest })) {
             if (part && part.type === 'content' && part.content) {
                 aiResponse += part.content;
                 emit({ progress: aiResponse.length });
@@ -78,7 +79,7 @@ async function runFlashcardGeneration({ nodeId, count, emit, signal }) {
                 emit({ thinking: thinkingChars });
             }
         }
-        return await finalizeFlashcards(nodeId, aiResponse, { signal });
+        return await finalizeFlashcards(nodeId, aiResponse, { signal, check });
     } catch (error) {
         if (signal.aborted) return { cancelled: true };
         console.error('Flashcard generation error:', error);
@@ -113,6 +114,14 @@ export const generationRoutes = app.takeRoutes();
 app.get('/api/ai/flashcards/:nodeId', (req, res) => {
     const flashcards = db.prepare('SELECT * FROM live_flashcards flashcards WHERE node_id = ? ORDER BY created_at').all(req.params.nodeId);
     res.json(flashcards);
+});
+
+// The cards a topic's lesson made (server/lessonCards.js), as its end lists
+// them. `words`: the course teaches a language, so they are its glossed words
+// (the same test the card writer's prompt makes), not terms.
+app.get('/api/ai/flashcards/:nodeId/from-lesson', (req, res) => {
+    const nodeId = Number(req.params.nodeId);
+    res.json({ cards: lessonCardsOf(nodeId), words: !!taughtLanguage(nodeId) });
 });
 
 app.put('/api/ai/flashcards/:id', (req, res) => {

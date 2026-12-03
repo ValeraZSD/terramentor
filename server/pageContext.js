@@ -288,7 +288,7 @@ export function buildPageContext(context) {
             // The whole of what the topic's teaching is written from: Overview,
             // the learner's notes, subtopics, resources, what they have already
             // finished in this course and what genuinely comes next.
-            const known = buildNodeContext(node.id, { completedTopics: true, curriculumPosition: true, profile: false }).trim();
+            const known = buildNodeContext(node.id, { completedTopics: true, curriculumPosition: true, profile: false, goal: false }).trim();
             if (known) lines.push(`What the app holds on this topic:\n${known}`);
 
             const material = topicMaterial(node.id);

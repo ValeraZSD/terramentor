@@ -45,10 +45,10 @@ import {
     generateResponse,
     getAISettings,
     AI_PROMPTS,
-    buildNodeContext,
     questionSource,
     aiProvenance,
 } from './ai.js';
+import { nodeContext } from './promptContext.js';
 import { firstChoice } from './aiJobs.js';
 import { parseObjectResponse, LATEX_NR_COMMANDS } from './agentic.js';
 import { keyed, publicMessage } from './clientError.js';
@@ -250,13 +250,13 @@ function exerciseIsProof(exercise, feedItemId) {
  * mark (a mark consumes the card, so an earlier one stays uncounted).
  */
 export async function generatePaperExercise(nodeId, nodeTitle, { signal, priorFault = null } = {}) {
-    const context = buildNodeContext(nodeId);
+    const { text: context, manifest } = nodeContext(nodeId, { call: 'paper.write' });
     const source = questionSource(nodeId);
     const lang = getNodeLanguage(nodeId);
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             const { system, user } = AI_PROMPTS.paper_exercise(nodeTitle, context, { lang, priorFault });
-            const resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', callId: 'paper.write' });
+            const resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', callId: 'paper.write', manifest });
             const exercise = validatePaperExercise(parseObjectResponse(resp));
             if (!exercise) continue;
             const audit = await verifyQuestion(nodeTitle, paperAuditQuestion(exercise), { signal, source });
