@@ -353,9 +353,12 @@ function simulate(projectId, rawOps) {
     // writes: an empty new section refused above made its topic a topic again.
     // A topic's unread lessons were written from the old scope and go; a
     // section's stay.
+    // A section this block deletes still lists what it held (a delete detaches
+    // only the row named), and is still a section for its lessons.
+    const sectionAtEnd = (id) => (nodes.get(id).removed ? kids(id).some(c => !nodes.get(c).is_note) : isSection(id));
     for (const s of steps) {
         if (!s.ok || s.op !== 'describe') continue;
-        if (isSection(s.node)) feedKept.add(s.node);
+        if (sectionAtEnd(s.node)) feedKept.add(s.node);
         else s.clears = prep('SELECT COUNT(*) AS n FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').get(s.node).n;
     }
 

@@ -535,6 +535,17 @@ ok('a topic re-described beside a refused empty section inside it counts its unr
 const aScope = await apply(scopeOps, (await preview(scopeOps)).json.stamp);
 ok('...and Apply clears them', aScope.status === 200 && !feedRows(scopeTopic).some(r => r.id === scopeItem), JSON.stringify(feedRows(scopeTopic)));
 
+// A section re-described and then deleted in one block is still a section: its lessons stay.
+const goneSec = node(course, null, 'Gone section', 13);
+node(course, goneSec, 'Gone A', 0);
+node(course, goneSec, 'Gone B', 1);
+const goneItem = feed(goneSec, 1, false);
+const goneOps = [{ op: 'describe', node: goneSec, description: 'A scope it will not keep.' }, { op: 'remove', node: goneSec }];
+const goneSteps = (await preview(goneOps)).json?.steps ?? [];
+const aGoneSec = await apply(goneOps, (await preview(goneOps)).json.stamp);
+ok('a section re-described then deleted in one block counts no lessons cleared, and keeps them', goneSteps.every(s => s.ok) && goneSteps[0].clears === 0
+    && aGoneSec.status === 200 && feedRows(goneSec).some(r => r.id === goneItem), `${JSON.stringify(goneSteps)} ${JSON.stringify(feedRows(goneSec))}`);
+
 // A topic the learner restored from Recently deleted and deleted again: that delete is theirs.
 const reHome = node(course, null, 'Redelete home', 10);
 const reTopic = node(course, reHome, 'Redelete topic', 0);
@@ -683,6 +694,10 @@ const unguarded = feedWrites.filter((at, i) => {
 });
 ok('every lesson, question, exercise and plan a step writes is dropped when the topic\'s scope changed meanwhile', feedWrites.length >= 4 && unguarded.length === 0 && /scopeOf\(f\.nodeId\) === scope/.test(genOne),
     `${feedWrites.length} writes, ${unguarded.length} unguarded`);
+const genStep = genSrc.slice(genSrc.indexOf('async function generateStep('), genSrc.indexOf('\n}\n', genSrc.indexOf('async function generateStep(')));
+ok('...against the scope read before the first try, so a retry after a new scope is dropped too', /const scope = scopeOf\(target\.nodeId\)/.test(genStep)
+    && (genStep.match(/generateOne\(target, missing, signal, scope\)/g) ?? []).length === 2, genStep);
+ok('...and nothing is written for a topic deleted meanwhile (no scope is never "unchanged")', /if \(scope != null && scopeOf\(f\.nodeId\) === scope\) return false;/.test(genOne));
 
 server.close(); stub.close();
 try { db.close(); } catch { /* closing */ }
