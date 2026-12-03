@@ -206,6 +206,7 @@ const { authorProbeQuestion } = await import(B + 'placement.js');
 const { generatePaperExercise, gradeTranscription } = await import(B + 'paper.js');
 const { checkCards } = await import(B + 'assistantChecks.js');
 const { markExplanation } = await import(B + 'lessonPrompts.js');
+const { getNodeLanguage } = await import(B + 'language.js');
 const { estimatePromptTokens, ANSWER_ROOM, THINKING_ANSWER_ROOM } = await import(B + 'ollamaContext.js');
 const { createApp } = await import(B + 'app.js');
 
@@ -340,18 +341,28 @@ const scenarios = (C, tag) => [
     [`${tag}placement`, () => authorProbeQuestion({ node_id: C.topic, title: C.title, phase_title: C.phaseTitle }), bySignature()],
     [`${tag}paper`, () => generatePaperExercise(C.topic, C.title), bySignature()],
 ];
-/** The calls that do not read a topic: an item, an answer, a picture. */
+/**
+ * The calls that do not read a topic's material: an item, an answer, a
+ * picture. Each is driven the way the app sends it, with the topic it belongs
+ * to: through its route where it has one, so a route that drops the topic
+ * drops the course language with it.
+ */
+const ORIGIN = (C) => ({ surface: 'topic', detail: 'overview', nodeId: C.topic });
 const itemScenarios = (C) => [
-    ['grade', () => ai.checkAnswerWithAI('Why does a locked moon show one face?', KEY, 'Because it stopped spinning'), () => 'grade.answer'],
+    // A content task (no `testsForm`), as the feed and the quiz send it.
+    ['grade', () => post('/api/ai/check-answer', { question: 'Why does a locked moon show one face?', correctAnswer: KEY, userAnswer: 'Because it stopped spinning', nodeId: C.topic }), () => 'grade.answer'],
     ['explain back', () => markExplanation(C.lessonId, 'The pull on the bulge slows the spin until it matches the orbit.'), () => 'feed.explain_back'],
-    ['paper grade', () => gradeTranscription(PAPER, 'The moon spins once per orbit, so one side faces in.'), () => 'paper.grade_text'],
+    // With the topic's course language, as the submit path (paper.js
+    // `submitPaper`) hands it over.
+    ['paper grade', () => gradeTranscription(PAPER, 'The moon spins once per orbit, so one side faces in.', { lang: getNodeLanguage(C.topic) }), () => 'paper.grade_text'],
     ['card check', () => checkCards([
         { nodeId: C.topic, front: 'Locked moon', back: 'Spins once per orbit' },
         { nodeId: C.topic, front: 'Near side', back: 'Always faces the planet' },
     ]), (c, i) => (i === 0 ? 'verify.card' : 'verify.card_arbiter')],
-    ['caption', () => ai.captionVisual('mermaid', 'graph TD; A[Bulge] --> B[Torque] --> C[Spin slows]', LESSON_TWO), () => 'visual.caption'],
-    ['revise', async () => { for await (const _ of ai.streamReviseVisualSpec('mermaid', 'graph TD; A-->B', 'label the torque')) { /* drained */ } }, () => 'visual.revise'],
-    ['repair', async () => { for await (const _ of ai.streamRepairVisualSpec('mermaid', 'graph TD; A-->', 'Parse error')) { /* drained */ } }, () => 'visual.repair'],
+    ['caption', () => post('/api/ai/visual/caption', { kind: 'mermaid', spec: 'graph TD; A[Bulge] --> B[Torque] --> C[Spin slows]', nodeId: C.topic }), () => 'visual.caption'],
+    // A background task: the stream ends when the model call has.
+    ['revise', () => post('/api/ai/repair-visual', { kind: 'mermaid', code: 'graph TD; A-->B', feedback: 'label the torque', origin: ORIGIN(C) }), () => 'visual.revise'],
+    ['repair', () => post('/api/ai/repair-visual', { kind: 'mermaid', code: 'graph TD; A-->', error: 'Parse error', origin: ORIGIN(C) }), () => 'visual.repair'],
 ];
 
 // The rows not driven here, and why. A new row is driven or named here.
@@ -403,6 +414,20 @@ await run('outline cards', () => generateMaterial(N.topic, 'flashcards', { cardC
 const unnamed = [...SCENARIO_CALLS.values()].flat().filter(c => !c.callId);
 check('every recorded call is attributed to a row', unnamed.length === 0,
     unnamed.map(c => `[${c.scenario}] ${c.system.split('\n').find(l => l.trim())?.slice(0, 80)}`).join(' | '));
+// The course's language line is one wording (promptContext.js `languageLine`):
+// a prompt that holds it holds it once, and no call reads an older wording
+// beside it.
+{
+    const LINE = /Language of this course:/g;
+    const twice = [], older = [];
+    for (const c of [...SCENARIO_CALLS.values()].flat()) {
+        const text = `${c.system}\n${c.user}`;
+        if ((text.match(LINE) || []).length > 1) twice.push(`[${c.scenario}] ${c.callId}`);
+        if (/Language of this project/.test(text)) older.push(`[${c.scenario}] ${c.callId}`);
+    }
+    check('no prompt carries the course\'s language line twice', twice.length === 0, twice.join(', '));
+    check('...nor a second wording of it', older.length === 0, older.join(', '));
+}
 
 // ---- 1. present and absent ---------------------------------------------------------------
 console.log('\n--- 1. each driven call carries what its row asks for, and nothing it forbids ---');
@@ -602,7 +627,7 @@ if (pc?.fit && pc?.PIECE_TOKENS) {
     });
     const all = () => [
         pc.piece('project', 'Project: Moons\n'), pc.piece('goal', `\nCourse goal: ${'pass the resit on tides and orbits; '.repeat(4)}\n`),
-        pc.piece('language', 'Language of this project: Svenska.\n'),
+        pc.piece('language', 'Language of this course: Svenska.\n'),
         long('profile', 300), long('completed', 300), pc.piece('topic', '\nCurrent Topic: ZQKEEP\n'),
         long('overview', 600), long('notes', 300), long('subtopics', 300), long('filed', 300),
         long('resources', 300), long('media', 300), long('course', 300), long('passages', 300), long('next', 300),
