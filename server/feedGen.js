@@ -1,5 +1,5 @@
 import db, { NOT_REPORTED } from './database.js';
-import { generateResponse, getAISettings, AI_PROMPTS, buildNodeContext, questionSource, aiProvenanceFields, withAnswerScope } from './ai.js';
+import { generateResponse, getAISettings, AI_PROMPTS, questionSource, aiProvenanceFields, withAnswerScope } from './ai.js';
 import { parseObjectResponse, parseQuestionReply } from './agentic.js';
 import { getFocusNodes, normalizeModelQuestion, getFeedSettings, safeParse } from './feed.js';
 import { codeLanguageIn, countsProcedure, showsAssembly } from './answerFormats.js';
@@ -19,7 +19,7 @@ import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
 import { specFencesForReading } from './specFences.js';
-import { contextFor, coursePiece, nodeRecipe, passagesPiece } from './promptContext.js';
+import { contextBudget, contextFor, coursePiece, nodeContext, nodeRecipe, passagesPiece } from './promptContext.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, settleSlotRewrites } from './itemReports.js';
@@ -1163,7 +1163,7 @@ async function generateOne(f, missing, signal) {
         // Outline stays PINNED to this node (no completedTopics — quiz-gen rule),
         // but it DOES get the neighbouring topic titles, which are scope, not
         // prior knowledge: they tell it where its own topic ends.
-        const context = buildNodeContext(f.nodeId);
+        const { text: context, manifest } = nodeContext(f.nodeId, { call: 'feed.outline' });
         const actionNode = isActionNode(f.title);
         // A topic with a head start is planned as a REVIEW (headStart.js): a
         // lower ceiling, and a planner told why. The cap is enforced as well as
@@ -1177,7 +1177,7 @@ async function generateOne(f, missing, signal) {
         });
         let parts = null;
         for (let attempt = 0; attempt < 2 && !parts; attempt++) {
-            const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, job: 'courses', callId: 'feed.outline' });
+            const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, job: 'courses', callId: 'feed.outline', manifest });
             const parsed = parseObjectResponse(resp);
             const candidate = Array.isArray(parsed?.parts)
                 ? parsed.parts.map(normalizePart).filter(Boolean).slice(0, shape.cap)
@@ -1390,9 +1390,10 @@ async function generateOne(f, missing, signal) {
         const grounding = await lessonSourcesFor(f.nodeId, {
             topicTitle: f.title, partTitle: partInfo.title, partFocus: partInfo.focus,
         });
-        const lessonContext = contextFor(f.nodeId, [...nodeRecipe({ completedTopics: true }), 'course', 'passages'], {
+        const { text: lessonContext, manifest } = contextFor(f.nodeId, [...nodeRecipe({ completedTopics: true }), 'course', 'passages'], {
             given: { course: coursePiece(courseContextForNode(f.nodeId)), passages: passagesPiece(grounding) },
-        }).text;
+            budget: contextBudget('feed.lesson'),
+        });
         const priorParts = collectPriorParts(f.nodeId, missing.parts, missing.i);
         // A plan sized as a review is written as one, part by part. Read off
         // the PLAN, not the live head start: the parts must agree with the
@@ -1436,7 +1437,7 @@ async function generateOne(f, missing, signal) {
             );
             const answered = {};
             const candidate = stripSelfCertifyingCloser(
-                clampLesson(await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson' })),
+                clampLesson(await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson', manifest })),
                 lang,
             );
             writer = answered;
@@ -1556,7 +1557,7 @@ async function generateOne(f, missing, signal) {
     // Assessment context stays PINNED: the node's own curriculum (Overview
     // included — that is where a topic's real expectations live) and the
     // outline, but never the completed-topics list.
-    const qContext = buildNodeContext(f.nodeId);
+    const { text: qContext, manifest } = nodeContext(f.nodeId, { call: 'feed.question' });
     const verifySource = feedVerifySource(f.nodeId, partTitle, missing.lesson.content);
 
     let question = null;
@@ -1593,7 +1594,7 @@ async function generateOne(f, missing, signal) {
             language: type === 'code' ? qLanguage : null,
             priorFault: fault,
         });
-        const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', callId: 'feed.question' });
+        const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', callId: 'feed.question', manifest });
         const candidate = normalizeModelQuestion(parseQuestionReply(resp));
         if (!candidate) {
             fault = 'the previous attempt did not produce a valid JSON object in the required shape';
