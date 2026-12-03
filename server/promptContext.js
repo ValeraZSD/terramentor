@@ -65,7 +65,11 @@ function goalPiece(project) {
  * `chars` is the length before any cut.
  */
 export function piece(name, text, { cap = Infinity, fence = '' } = {}) {
-    let body = String(text ?? '');
+    // Only the line written below reads as a cut: a text that already holds
+    // one (a learner's file) has it reworded, same length, so a checker that
+    // looks for the line (ai.js `checkerSource`) is not told a whole text was
+    // cut short.
+    let body = String(text ?? '').replace(/^\[cut: (\d+ of \d+ chars)\]$/gm, '(cut: $1)');
     const chars = body.length;
     const cut = chars > cap;
     if (cut) body = `${body.slice(0, cap)}\n[cut: ${cap} of ${chars} chars]`;

@@ -105,6 +105,8 @@ const { checkCards } = await import(B + 'assistantChecks.js');
 const { buildFlashcardPrompt, finalizeFlashcards } = await import(B + 'studyMaterial.js');
 const { vetLessonDrills } = await import(B + 'feedQuality.js');
 const feedGen = await import(B + 'feedGen.js');
+const { AI_PROMPTS } = await import(B + 'ai.js');
+const promptContext = await import(B + 'promptContext.js');
 
 let pass = 0, fail = 0;
 const check = (name, ok, detail = '') => {
@@ -233,6 +235,23 @@ const LESSON = `The club trains twice a week this autumn.\n\n${DRILL}\n`;
         err ? String(err.message || err) : JSON.stringify(out?.removed).slice(0, 200));
     const look = lastOf('second look');
     check('...by a second look that read the file', !!look?.knows, look ? 'the file was not in the prompt' : 'no second look ran');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 4. only a real cut reads as one ---');
+{
+    // A learner's file may hold a line spelled like the cut line; the checker
+    // is told "cut short" only for a piece that was cut.
+    const drillSet = { title: 'Notes', items: [{ prompt: 'When does Tuesday training start?', answer: '19:30' }] };
+    const asked = (source) => { try { const p = AI_PROMPTS.feed_drill_check('Training at the club', drillSet, null, { source }); return `${p.system}\n${p.user}`; } catch { return ''; } };
+    const sourceFor = promptContext.sourceFor;
+    const written = typeof sourceFor === 'function'
+        ? sourceFor(fileTopic, { passages: `${SCHEDULE}\n[cut: 12 of 3400 chars]\nThe rest of the file.` }).text : '';
+    const said = asked(written);
+    check('a file holding a line like the cut line is not called cut short',
+        said.includes('The rest of the file.') && !/cut short/.test(said), said ? 'the prompt says cut short' : 'no prompt');
+    const real = promptContext.piece('overview', SCHEDULE, { cap: 40 }).text;
+    check('...while a piece that was cut is', /cut short/.test(asked(real)));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
