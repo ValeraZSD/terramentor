@@ -1884,6 +1884,8 @@
   "Look up on Wolfram MathWorld": "在 Wolfram MathWorld 上查阅",
   "Looked through your library": "查阅了你的资料库",
   "looked through your library {{count}} times_other": "在你的资料库中查找 {{count}} 次",
+  "Looked through your old chats": "查阅了你以前的对话",
+  "looked through your old chats {{count}} times_other": "在你以前的对话中查找 {{count}} 次",
   "looked up {{count}} projects_other": "查看了 {{count}} 个项目",
   "looked up {{names}}": "查看了 {{names}}",
   "Looks like a binary archive (ZIP/Office/jar). Only text-based files and PDF/DOCX/XLSX/PPTX are supported.": "这看起来是二进制压缩包（ZIP/Office/jar）。只支持文本文件和 PDF/DOCX/XLSX/PPTX。",
