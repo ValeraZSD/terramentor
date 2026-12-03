@@ -5375,3 +5375,14 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
         return ungraded();
     }
 }
+
+/**
+ * No verdict came from the checker: the model could not be reached, or its
+ * reply held none (`ungraded` above). Not the same as `unsure`, a verdict the
+ * checker gave. An assessment leaves such an answer out of its score and its
+ * total, as it does a reported question, unless the fallback comparison found
+ * it right; an `unsure` one it still reads as not correct.
+ */
+export function graderUnreached(res) {
+    return !!res && res.graded === false && res.unsure !== true;
+}
