@@ -259,7 +259,8 @@ const feedQ = db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, m
     .run(feedNode, JSON.stringify(stamped({ ...mc, question: 'FEED: when can the writer meet on Friday?', correct_answer: 'Friday morning' })),
         JSON.stringify({ partTitle: 'Why not Thursday', questionType: 'multiple_choice', verified: false })).lastInsertRowid;
 const feed = await import(B + 'feedGen.js');
-const firstSource = feed.feedVerifySource?.(feedNode, 'Why not Thursday', `The second paragraph says why: ${PART_MARK} and is back after dark.`) ?? '';
+// Part 1 of its plan: no part comes before it, so the material carries none.
+const firstSource = feed.feedVerifySource?.(feedNode, 'Why not Thursday', `The second paragraph says why: ${PART_MARK} and is back after dark.`, 1) ?? '';
 check('feed, first check: reads the lesson part, then the topic\'s material, without the profile',
     firstSource.startsWith('Lesson part "Why not Thursday":') && firstSource.includes(PART_MARK) && firstSource.includes(MARK)
     && firstSource.indexOf(PART_MARK) < firstSource.indexOf(MARK) && !firstSource.includes('PROFILE-LINE'));
@@ -296,7 +297,7 @@ const fromAt = feedText.indexOf('const verifySource =');
 const fnEnd = feedText.slice(fromAt).search(/\n(export )?(async )?function /);
 const firstCheck = fromAt < 0 ? '' : feedText.slice(fromAt, fnEnd < 0 ? undefined : fromAt + fnEnd);
 check('feed, first check in the burst: its text comes from feedVerifySource, and both of its calls pass it',
-    /const verifySource = feedVerifySource\(f\.nodeId, partTitle, missing\.lesson\.content\)/.test(feedText)
+    /const verifySource = feedVerifySource\(f\.nodeId, partTitle, missing\.lesson\.content, missing\.i\)/.test(feedText)
     && (firstCheck.match(/verifyQuestion\([^)]*source: verifySource \}\)/g) || []).length === 2);
 // Drive the real re-check: a draw that holds back a stamped bank question
 // wakes the background chain, which re-checks every due question on the topic.

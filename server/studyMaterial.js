@@ -194,20 +194,22 @@ export function taughtLanguage(nodeId) {
 /**
  * The card writer's prompt, sent as contract row `call`, with its context's
  * `manifest`, and as `check` what the cards' check reads
- * (`finalizeFlashcards`): the material the writer is handed, built at the same
- * moment, so the two read one topic.
+ * (`finalizeFlashcards`): the material the writer is handed, the topic's
+ * written lesson parts among it, built at the same moment, so the two read one
+ * topic.
  */
 export function buildFlashcardPrompt(nodeId, count, call = 'material.cards') {
-    const { text: context, manifest } = nodeContext(nodeId, { call });
+    const { text: context, manifest } = nodeContext(nodeId, { call, lessons: true });
     return { ...AI_PROMPTS.flashcard_generator(context, count, taughtLanguage(nodeId)), manifest, check: cardCheckSource(nodeId) };
 }
 
 /**
- * What a topic's card check reads: its material, the lesson the cards were
- * written from (`lessons`, when they were), and the course's language line
- * (promptContext.js).
+ * What a topic's card check reads: its material, the lesson (`lessons`: the
+ * text the cards were written from, or `true` for the topic's written parts
+ * as the one lesson reader gives them, the default), and the course's
+ * language line (promptContext.js).
  */
-export function cardCheckSource(nodeId, { lessons = '' } = {}) {
+export function cardCheckSource(nodeId, { lessons = true } = {}) {
     return { source: sourceFor(nodeId, { lessons }).text, language: languagePiece(nodeId).text };
 }
 
@@ -377,8 +379,10 @@ export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
     // The material the writer had (buildQuizPrompt), so a question about the
     // topic's own text is answered from that text; and for a bank written from
     // the lessons, those lessons, so a question they never taught is vetoed.
-    const material = questionSource(nodeId);
+    // A bank checked against its whole lesson (`taught`) is not sent the
+    // lesson a second time inside the material.
     const taught = bankLessons(quiz.id);
+    const material = questionSource(nodeId, { lessons: !taught });
 
     const verdicts = new Array(own.length);
     let finished = 0;
