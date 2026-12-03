@@ -99,11 +99,18 @@ console.log('\n--- the stand-in says when a model wrote it ---');
     check('a model-written Material note in it marks the stand-in',
         JSON.stringify(readCard(typed)?.writtenBy) === JSON.stringify({ model: 'gate-notes:3b' }), JSON.stringify(readCard(typed)?.writtenBy));
     const closed = mkTopic('Remainder estimates', 3);
-    db.prepare("UPDATE nodes SET generated_by = ?, status = 'completed', completed_at = ? WHERE id = ?").run(stamp('gate-writer:7b'), new Date().toISOString(), closed);
+    db.prepare("UPDATE nodes SET generated_by = ?, status = 'completed', completed_at = ? WHERE id = ?").run(stamp('gate-writer:7b'), '2026-11-01T10:00:00.000Z', closed);
     const reopened = readCard(closed);
     check('…and so does the Overview a finished topic shows in place of a saved lesson',
         reopened && JSON.stringify(reopened.writtenBy) === JSON.stringify({ model: 'gate-writer:7b' }), JSON.stringify(reopened ?? null));
-    db.prepare('DELETE FROM nodes WHERE id IN (?, ?, ?)').run(byModel, typed, closed);
+    // A blank stamp is no stamp; a bare model id (a question's own claim) names its model.
+    const blank = mkTopic('Power series', 4);
+    db.prepare("UPDATE nodes SET generated_by = '' WHERE id = ?").run(blank);
+    check('a blank stamp marks nothing', readCard(blank) && readCard(blank).writtenBy === undefined, JSON.stringify(readCard(blank)?.writtenBy));
+    const bare = mkTopic('Analytic functions', 5);
+    db.prepare("UPDATE nodes SET generated_by = 'gate-bare:1b' WHERE id = ?").run(bare);
+    check('a bare model id names that model', JSON.stringify(readCard(bare)?.writtenBy) === JSON.stringify({ model: 'gate-bare:1b' }), JSON.stringify(readCard(bare)?.writtenBy));
+    db.prepare('DELETE FROM nodes WHERE id IN (?, ?, ?, ?, ?)').run(byModel, typed, closed, blank, bare);
 }
 
 console.log('\n--- the real lesson is written while the page is open ---');

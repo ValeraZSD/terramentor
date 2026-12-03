@@ -802,11 +802,17 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
 
     // The topic's own material as one reading: its Overview, the learner's
     // notes and its note children. Composed live, never stored.
+    // Read once per topic: the reading and its mark both need them.
+    const notesBy = new Map();
+    const notesOf = (nodeId) => {
+        if (!notesBy.has(nodeId)) notesBy.set(nodeId, notesStmt.all(nodeId));
+        return notesBy.get(nodeId);
+    };
     const overviewOf = (f) => {
         const sections = [];
         if (f.description?.trim()) sections.push(f.description.trim());
         if (f.notes?.trim()) sections.push(`### Your notes\n\n${f.notes.trim()}`);
-        for (const note of notesStmt.all(f.nodeId)) {
+        for (const note of notesOf(f.nodeId)) {
             const body = [note.description, note.notes]
                 .map(s => s?.trim())
                 .filter(Boolean)
@@ -818,16 +824,20 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // Who wrote that reading, for its "Written by AI" mark: `{ model }` when a
     // model wrote the Overview or a Material note in it (`generated_by` covers
     // a row's description; the `notes` column is the learner's own), else null.
-    // The first stamp that names its model names it.
+    // The first stamp that names its model names it. A blank stamp is none
+    // (NULL = none); a stamp is the JSON `aiProvenance()` writes or a bare id.
+    const stampedModel = (s) => {
+        let v = s.trim();
+        if (v.startsWith('{')) { try { v = JSON.parse(v)?.model; } catch { v = null; } }
+        return typeof v === 'string' && v.trim() ? v.trim() : null;
+    };
     const overviewWriterOf = (f) => {
         const stamps = [];
         if (f.description?.trim()) stamps.push(nodeStampStmt.get(f.nodeId)?.generated_by);
-        for (const note of notesStmt.all(f.nodeId)) if (note.description?.trim()) stamps.push(note.generated_by);
-        const written = stamps.filter(s => s != null);
+        for (const note of notesOf(f.nodeId)) if (note.description?.trim()) stamps.push(note.generated_by);
+        const written = stamps.filter(s => typeof s === 'string' && s.trim());
         if (!written.length) return null;
-        const named = written.map(s => { try { return JSON.parse(s)?.model; } catch { return null; } })
-            .find(m => typeof m === 'string' && m.trim());
-        return { model: named ? named.trim() : null };
+        return { model: written.map(stampedModel).find(Boolean) ?? null };
     };
     const overviewCard = (f) => {
         const writtenBy = overviewWriterOf(f);
