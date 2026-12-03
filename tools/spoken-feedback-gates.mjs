@@ -219,6 +219,8 @@ try {
         reveal?.focus();
         await click(reveal);
         ok('the answer is shown in that region', /A lens/.test(live?.textContent ?? ''), live?.textContent);
+        // The line under an answer divides it from the card's notes; with no notes it divides nothing.
+        ok('a card with no notes draws no line under its answer', !live?.querySelector('hr'), live?.innerHTML.slice(-160));
         const group = m.host.querySelector('[role="group"]');
         ok('focus the Reveal button held moves to the ratings', !!group && doc.activeElement === group, doc.activeElement?.outerHTML.slice(0, 90));
         const good = m.host.querySelector('button[data-rating]:nth-child(3)') ?? buttonSaying(m.host, /^Good/);
@@ -237,7 +239,7 @@ try {
     {
         blur();
         let doneWith = null;
-        const feedCard = { key: 'k', kind: 'flashcard', card: card(3, 'Unit of focal power?', 'The dioptre', WITH_AUDIO), isNew: true };
+        const feedCard = { key: 'k', kind: 'flashcard', card: { ...card(3, 'Unit of focal power?', 'The dioptre', WITH_AUDIO), extra: 'One over the focal length in metres' }, isNew: true };
         const onDone = (k) => { doneWith = k; };
         const m = globalThis.__mount(h(C.FlashcardFeedCard, { card: feedCard, done: false, onDone }));
         await settle();
@@ -253,6 +255,7 @@ try {
         reveal?.focus();
         await click(reveal);
         ok('the answer is shown in that region', /dioptre/.test(live?.textContent ?? ''));
+        ok('a card with notes keeps the line between its answer and the notes', !!live?.querySelector('hr') && /focal length in metres/.test(live?.textContent ?? ''), live?.innerHTML.slice(-160));
         const group = m.host.querySelector('[role="group"]');
         ok('focus the Reveal button held moves to the ratings', !!group && doc.activeElement === group, doc.activeElement?.outerHTML.slice(0, 90));
         const easy = buttonSaying(m.host, /^Easy/);
