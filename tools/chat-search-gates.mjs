@@ -470,7 +470,7 @@ console.log('\n7. the drawer');
 {
     const drawer = readFileSync(new URL('../src/components/AssistantDrawer.tsx', import.meta.url), 'utf8');
     ok('a message is found under its SAVED id (one sent this session is drawn under a stand-in id)',
-        /data-message-id=\{savedId\}/.test(drawer) && /const savedId = dbIdRef\.current\.get\(m\.id\) \?\? m\.id/.test(drawer) && /foundMessageId === savedId/.test(drawer));
+        /data-message-id=\{savedId\}/.test(drawer) && /const savedId = dbIdRef\.current\.get\(m\.id\) \?\? m\.id/.test(drawer));
     ok('a failed search never shows the server\'s words, and offers Try again',
         !/search\.error|Could not search the conversations/.test(drawer) && /search\.failed[\s\S]{0,900}search\.retry/.test(drawer));
     ok('before the first answer the unfiltered list fades out and the panel says it is searching',
@@ -482,7 +482,7 @@ console.log('\n7. the drawer');
         /conversations\.length === 0\) \{\s*return <div ref=\{rootRef\}>/.test(drawer));
     ok('a pending jump is spent once the conversation is drawn, found or not',
         /jumpToRef\.current = null;\s*const el = content\.querySelector/.test(drawer)
-        && /if \(!el\) return;[\s\S]{0,700}scroll\.toRow\(el\b[^;]*\);\s*if \(.*\) setFoundMessageId\(id\);/.test(drawer));
+        && /if \(!el\) return;[\s\S]{0,700}scroll\.toRow\(el\b[^;]*\);\s*\}, \[open, showList, loadingHistory, messages, scroll, foundWords\]\);/.test(drawer));
 }
 
 // ---- 7b. the searched words, marked in the opened conversation -------------------------
@@ -596,15 +596,15 @@ console.log('\n7b. the searched words in the opened conversation');
     ok('the marks are redrawn when the panel is drawn anew (docked), and not walked for where they cannot show',
         /!content \|\| !canMarkFoundWords\(\)\)/.test(drawer) && /\}, \[foundWords, open, showList, loadingHistory, messages, scroll, docked\]\);/.test(drawer));
     ok('the marks go with the conversation: another one opened, a new chat, a question sent, a turn elsewhere followed, or a failed open',
-        /setFoundMessageId\(null\);\s*setFoundWords\(null\);/.test(drawer)
+        /jumpToRef\.current = null;\s*setFoundWords\(null\);/.test(drawer)
         && /scroll\.anchor\(lastQuestionId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer)
         && /switchTo\(target\);[\s\S]{0,120}setFoundWords\(null\);/.test(drawer)
         && /switchTo\(prevId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer));
-    ok('a marked word is the mark: the message is framed only when no word of it can be marked',
-        /if \(!hit \|\| !canMarkFoundWords\(\)\) setFoundMessageId\(id\);/.test(drawer));
-    ok('the marks are the solid accent with white text, turned over on a question\'s accent bubble, and system colours in forced colours (the bubble\'s rule included there, or its own colour wins)',
-        /^::highlight\(found-words\) \{\s*background-color: rgb\(var\(--accent-rgb\)\);\s*color: #fff;/m.test(css)
-        && /\.bg-accent ::highlight\(found-words\) \{\s*background-color: #fff;\s*color: rgb\(var\(--accent-rgb\)\);/.test(css)
+    ok('the marked word is the only mark: no message is framed or tinted for a search',
+        !/foundMessageId|FOUND_MARK_MS|outline-accent/.test(drawer));
+    ok('the marks are the accent at half strength under the text\'s own colour, darken a question\'s accent bubble instead, and are system colours in forced colours (the bubble\'s rule included there, or its own colour wins)',
+        /^::highlight\(found-words\) \{\s*background-color: rgb\(var\(--accent-rgb\) \/ 0\.5\);\s*\}/m.test(css)
+        && /\.bg-accent ::highlight\(found-words\) \{\s*background-color: rgb\(0 0 0 \/ 0\.35\);\s*\}/.test(css)
         && /forced-colors: active\)\s*\{\s*::highlight\(found-words\),\s*\.bg-accent::highlight\(found-words\),\s*\.bg-accent ::highlight\(found-words\)\s*\{\s*background-color: Mark;/.test(css));
 }
 

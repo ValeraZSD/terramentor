@@ -113,8 +113,6 @@ const MAX_REATTACH = 3;
 const REATTACH_DELAY_MS = 1500;
 /** How often an arriving answer is redrawn (see `setStreamed`). */
 const STREAM_PAINT_MS = 80;
-/** How long the message a search opened at stays marked if the reader does nothing. */
-const FOUND_MARK_MS = 10_000;
 /** Below this much room the search field scrolls with the list, so a whole result shows. */
 const PIN_FIELD_REM = 20;
 
@@ -525,7 +523,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** The message a search result opens at, until the conversation is on screen. */
     const jumpToRef = useRef<number | null>(null);
     /** The message just jumped to, marked for a moment so the eye finds it. */
-    const [foundMessageId, setFoundMessageId] = useState<number | null>(null);
     /** The searched words (folded) marked in the conversation a search opened, until it is left or a question is sent. */
     const [foundWords, setFoundWords] = useState<string[] | null>(null);
     // Whether "I'm behind" is offered: only when an active project's plan is at
@@ -997,16 +994,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const el = content.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
         if (!el) return;
         // Its first searched word must show, however long the message: in
-        // the message itself, never its date above it. A marked word is the
-        // mark; the message is framed only when no word of it can be (a word
-        // split by formatting, or a browser that cannot draw the marks).
+        // the message itself, never its date above it. The marked word is the
+        // only mark: the message around it is not framed.
         const hit = firstShown(foundRanges(el.querySelector('[data-read-turn]') ?? el, foundWords ?? []));
         scroll.toRow(el, hit);
-        if (!hit || !canMarkFoundWords()) setFoundMessageId(id);
     }, [open, showList, loadingHistory, messages, scroll, foundWords]);
     // The searched words are marked wherever they stand in the open
-    // conversation, like a find in the page, and stay while the reader reads
-    // (the tint above fades; these are what says where the words are). Redrawn
+    // conversation, like a find in the page, and stay while the reader reads. Redrawn
     // with the messages (a re-render replaces text nodes the marks were on)
     // and with `docked`, which draws the whole panel anew. Only the messages
     // themselves are read: a date above one is not its words.
@@ -1019,19 +1013,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         paintFoundWords([...content.querySelectorAll('[data-message-id] [data-read-turn]')].flatMap(el => foundRanges(el, foundWords)));
         return () => paintFoundWords([]);
     }, [foundWords, open, showList, loadingHistory, messages, scroll, docked]);
-    // The mark stays until the reader does something (scrolls, taps, types),
-    // or FOUND_MARK_MS pass: long enough to find it after looking away.
-    useEffect(() => {
-        if (foundMessageId == null) return;
-        const clear = () => setFoundMessageId(null);
-        const timer = setTimeout(clear, FOUND_MARK_MS);
-        const events = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
-        for (const e of events) window.addEventListener(e, clear, { passive: true });
-        return () => {
-            clearTimeout(timer);
-            for (const e of events) window.removeEventListener(e, clear);
-        };
-    }, [foundMessageId]);
 
     // A question sent from this panel goes to the top of the view, and its
     // answer is written below it; it carries a provisional (negative) id. The
@@ -1773,7 +1754,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         setStoppedPartial(false);
         setShowList(false);
         jumpToRef.current = null;
-        setFoundMessageId(null);
         setFoundWords(null);
         scroll.toTop();
     };
@@ -2199,16 +2179,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         {dayStarts.has(m.id) && <DateBlob iso={m.created_at} />}
                         {/* `relative`: "You said:" / "Assistant said:" are
                             `sr-only` (absolute); placed against the turn they
-                            stay inside the list's scroller. A tint across
-                            the row marks the message a search opened at,
-                            until the reader acts; the ring is the same colour
-                            and only widens it past the text, so nothing
-                            moves, and the outline round it keeps it visible
-                            on any accent and in forced colours (which drop
-                            the fill). Only the found row has an outline at
-                            all: forced colours paint a transparent one solid. */}
-                        <div className={`${m.role === 'user' ? 'relative flex justify-end' : 'group relative space-y-3'} rounded-lg transition-[background-color,box-shadow] duration-700 ${foundMessageId === savedId
-                            ? 'bg-accent/15 ring-[6px] ring-accent/15 outline outline-2 outline-offset-[6px] outline-accent/70 dark:bg-accent/25 dark:ring-accent/25 dark:outline-accent' : ''}`} data-read-turn>
+                            stay inside the list's scroller. */}
+                        <div className={m.role === 'user' ? 'relative flex justify-end' : 'group relative space-y-3'} data-read-turn>
                             {m.role === 'user' ? (
                                 // The files it was sent with sit above the question, as they were attached.
                                 <div className="flex flex-col items-end gap-1.5 w-full">

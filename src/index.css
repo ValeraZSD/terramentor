@@ -1595,18 +1595,17 @@ body > div[id^="dvisual-mermaid-"] {
 }
 
 /* The words a conversation search asked for, marked where they stand in the
-   opened conversation (src/utils/foundWords.ts), in the accent: solid, with
-   the white text the solid accent is kept dark enough to carry in both
-   themes. On a question's own accent bubble it turns over (white, accent
-   text), or the mark would vanish into the bubble. */
+   opened conversation (src/utils/foundWords.ts): the accent at half
+   strength under the text's own colour, which keeps it readable in both
+   themes (the solid accent is kept dark). On a question's own accent bubble
+   the accent would vanish, so there the bubble is darkened under the word,
+   keeping its white text readable. A highlight cannot round its corners. */
 ::highlight(found-words) {
-  background-color: rgb(var(--accent-rgb));
-  color: #fff;
+  background-color: rgb(var(--accent-rgb) / 0.5);
 }
 .bg-accent::highlight(found-words),
 .bg-accent ::highlight(found-words) {
-  background-color: #fff;
-  color: rgb(var(--accent-rgb));
+  background-color: rgb(0 0 0 / 0.35);
 }
 @media (forced-colors: active) {
   ::highlight(found-words),
