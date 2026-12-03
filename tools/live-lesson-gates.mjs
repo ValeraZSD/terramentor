@@ -82,6 +82,37 @@ const held = openPage(topic);
 check('the Overview stood in for the lesson', held.has(`read-${topic}`), JSON.stringify([...held]));
 check('and the checkpoint closed it', held.has(`checkpoint-${topic}`), JSON.stringify([...held]));
 
+console.log('\n--- the stand-in says when a model wrote it ---');
+{
+    // The Overview is the topic's text and its Material notes'; each row says
+    // who wrote it (`generated_by`). A learner's own text carries no mark.
+    const stamp = (model) => JSON.stringify({ provider: 'ollama', model });
+    const readCard = (nodeId) => composeFeed({ gate, nodeId, excludeKeys: new Set() }).items.find(c => c.key === `read-${nodeId}`);
+    const byModel = mkTopic('Taylor polynomials', 1);
+    db.prepare('UPDATE nodes SET generated_by = ? WHERE id = ?').run(stamp('gate-writer:7b'), byModel);
+    check('a model-written Overview names its model on the stand-in',
+        JSON.stringify(readCard(byModel)?.writtenBy) === JSON.stringify({ model: 'gate-writer:7b' }), JSON.stringify(readCard(byModel)?.writtenBy));
+    const typed = mkTopic('Radius of convergence', 2);
+    check('control: an Overview the learner typed carries no mark', readCard(typed) && readCard(typed).writtenBy === undefined, JSON.stringify(readCard(typed)?.writtenBy));
+    db.prepare("INSERT INTO nodes (project_id, parent_id, title, position, is_note, description, generated_by) VALUES (?, ?, 'Material', 0, 1, 'Model notes.', ?)")
+        .run(course, typed, stamp('gate-notes:3b'));
+    check('a model-written Material note in it marks the stand-in',
+        JSON.stringify(readCard(typed)?.writtenBy) === JSON.stringify({ model: 'gate-notes:3b' }), JSON.stringify(readCard(typed)?.writtenBy));
+    const closed = mkTopic('Remainder estimates', 3);
+    db.prepare("UPDATE nodes SET generated_by = ?, status = 'completed', completed_at = ? WHERE id = ?").run(stamp('gate-writer:7b'), '2026-11-01T10:00:00.000Z', closed);
+    const reopened = readCard(closed);
+    check('…and so does the Overview a finished topic shows in place of a saved lesson',
+        reopened && JSON.stringify(reopened.writtenBy) === JSON.stringify({ model: 'gate-writer:7b' }), JSON.stringify(reopened ?? null));
+    // A blank stamp is no stamp; a bare model id (a question's own claim) names its model.
+    const blank = mkTopic('Power series', 4);
+    db.prepare("UPDATE nodes SET generated_by = '' WHERE id = ?").run(blank);
+    check('a blank stamp marks nothing', readCard(blank) && readCard(blank).writtenBy === undefined, JSON.stringify(readCard(blank)?.writtenBy));
+    const bare = mkTopic('Analytic functions', 5);
+    db.prepare("UPDATE nodes SET generated_by = 'gate-bare:1b' WHERE id = ?").run(bare);
+    check('a bare model id names that model', JSON.stringify(readCard(bare)?.writtenBy) === JSON.stringify({ model: 'gate-bare:1b' }), JSON.stringify(readCard(bare)?.writtenBy));
+    db.prepare('DELETE FROM nodes WHERE id IN (?, ?, ?, ?, ?)').run(byModel, typed, closed, blank, bare);
+}
+
 console.log('\n--- the real lesson is written while the page is open ---');
 writePlan(topic, 2);
 const part1 = writeLesson(topic, 1, 2);
