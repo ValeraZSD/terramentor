@@ -2194,6 +2194,26 @@ export const VERIFY_SOURCE_TOKENS = 9200;
 // decided per piece (promptContext.js `piece`, `fit`), and a piece cut or left
 // out there carries one of these lines, which the checker is told about.
 const PIECE_CUT_LINE = /^\[cut: \d+ of \d+ chars\]$|left out here for length\.\]$/m;
+// One of those lines, read from where it starts (a learner's own text has its
+// `[cut:` lines reworded to `(cut: ...)` by `piece`, so it is not one).
+const PIECE_LINE_AT = /\[(?:cut: \d+ of \d+ chars|[^\]\n]* left out here for length\.)\]$/my;
+// What the cut's own line takes, in estimated tokens.
+const CUT_MARK_TOKENS = 20;
+
+/**
+ * How many characters of `text` a checker reads within `tokens`: room is held
+ * for the line that marks the cut, and a cut never goes through a line the
+ * text already carries (it goes before it), so the part shown never ends on
+ * half a marker.
+ */
+function sourceCut(text, tokens) {
+    const kept = charsWithin(text, tokens - CUT_MARK_TOKENS);
+    if (kept >= text.length) return text.length;
+    const start = text.lastIndexOf('\n', kept - 1) + 1;
+    PIECE_LINE_AT.lastIndex = start;
+    const line = PIECE_LINE_AT.exec(text);
+    return line && start + line[0].length > kept ? Math.max(0, start - 1) : kept;
+}
 
 /**
  * The text an item was written from, as a checker's prompt carries it: fenced
@@ -2206,7 +2226,7 @@ const PIECE_CUT_LINE = /^\[cut: \d+ of \d+ chars\]$|left out here for length\.\]
  */
 function checkerSource(source, { tokens = Infinity } = {}) {
     const whole = String(source || '').trim().replace(/<\s*(\/?)\s*source_text\b/gi, '<$1source-text');
-    const kept = Number.isFinite(tokens) ? charsWithin(whole, tokens) : whole.length;
+    const kept = Number.isFinite(tokens) ? sourceCut(whole, tokens) : whole.length;
     const text = kept < whole.length ? `${whole.slice(0, kept)}\n[cut: ${kept} of ${whole.length} chars]` : whole;
     const cut = PIECE_CUT_LINE.test(text);
     return {

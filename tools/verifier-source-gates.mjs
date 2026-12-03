@@ -176,6 +176,22 @@ check('a long source is capped, not sent whole', !!huge && huge.user.length < VE
 check('...and a question the cut text does not settle is judged by the subject, not called broken for that',
     !!huge && /cut short/.test(huge.user) && /cut short[^.]*judge it by the subject/i.test(huge.system));
 check('...and the cut reads as one line', !!huge && (huge.user.match(/\[cut: \d+ of \d+ chars\]/g) || []).length === 1, String(huge?.user.match(/\[cut:[^\]]*\]/g)));
+// A source that reaches the cap on a line a piece already wrote (a piece cut,
+// or one left out for length): the cut goes before that line, never through
+// it, and what is shown, its own cut line included, stays within the cap.
+{
+    const { tokensOf } = await import(B + 'ollamaContext.js');
+    const shown = (p) => (p?.user.match(/<source_text>\n([\s\S]*)\n<\/source_text>/) || [])[1] ?? '';
+    for (const line of ['[The Overview is left out here for length.]', '[cut: 4000 of 9000 chars]']) {
+        // The cap's point, holding room for the cut's line, falls 10 characters into `line`.
+        const head = 'a'.repeat(Math.floor((VERIFY_SOURCE_TOKENS - 20) * 3) - 10);
+        const p = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: `${head}\n${line}\n${'b '.repeat(5000)}` }); } catch { return null; } })();
+        const text = shown(p);
+        check(`a cap that falls inside a piece's own line ${JSON.stringify(line.slice(0, 12))} cuts before it, never through it`,
+            !!p && !text.includes(line.slice(0, 12)) && /a\n\[cut: \d+ of \d+ chars\]$/.test(text), text.slice(-60));
+        check('...and the part shown, its cut line included, stays within the cap', !!p && tokensOf(text) <= VERIFY_SOURCE_TOKENS, String(tokensOf(text)));
+    }
+}
 // A source within the cap is the text the writer read, whole.
 check('a source with no cut in it is not called "cut short"', !!closed && !/cut short/.test(closed.user) && !/cut short/i.test(closed.system));
 const piecewise = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: `${LETTER}\n[cut: 400 of 9000 chars]` }); } catch { return null; } })();
