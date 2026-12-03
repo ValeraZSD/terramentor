@@ -4024,6 +4024,7 @@ const OUTLINE_GUIDE = `- A CHANGE TO A COURSE'S TOPICS, when they ask to change 
 course: PROJECT_ID
 section: top | the title of a new section at the course's top level (or a section's nodeId instead of top, to put it inside that section)
 add: SECTION_ID | the title of a new topic | what it covers, in one sentence
+add: top | a new topic at the course's top level, beside the topics in no section | what it covers
 add: new | a topic in the new section made on the section line above
 move: NODE_ID | after NODE_ID
 move: NODE_ID | before NODE_ID
