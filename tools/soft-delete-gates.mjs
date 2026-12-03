@@ -795,6 +795,12 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     ok('…and to a course mock that asked it', (await served(mocked.hash)).every(s => s === 200), JSON.stringify(await served(mocked.hash)));
     ok('…but it is not listed or queued for a description, as no live card or bank shows it',
         !pendingDescriptions().map(p => p.hash).includes(sat.hash));
+    const unasked = bankPicture(keep, kTopic, `${LEAK}-unasked`);
+    ok('control: a live bank\'s picture is queued for a description', pendingDescriptions().map(p => p.hash).includes(unasked.hash));
+    SD.softDelete('quizzes', unasked.bank);
+    ok('a picture only a deleted bank showed, asked in no sitting, is a 404 and not queued',
+        (await served(unasked.hash)).every(s => s === 404) && !pendingDescriptions().map(p => p.hash).includes(unasked.hash),
+        JSON.stringify(await served(unasked.hash)));
     const { hash: goneHash } = mediaStorage.put(Buffer.from(`${LEAK} sat bank picture bytes`));
     ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, 'gone.png', 'image/png', 'image', 20)", lc, goneHash);
     kept(lTopic, { ...sat.question, media: [{ hash: goneHash, kind: 'image', name: 'gone.png' }] });
