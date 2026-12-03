@@ -128,6 +128,8 @@ export const CONTRACT = Object.freeze({
     // ---- study material ------------------------------------------------------
     'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
     'material.cards': row('WRITE-TEST', 'studyMaterial.js', 8192, { context: 3000, verifiedBy: 'verify.items' }),
+    // Cards written from the lessons a learner has read: a prompt of its own.
+    'material.lesson_cards': row('WRITE-TEST', 'studyMaterial.js', 8192, { context: 3000, verifiedBy: 'verify.items' }),
     'quiz.write': row('WRITE-TEST', 'routes/quizzes.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
     'quiz.stream': row('WRITE-TEST', 'routes/quizzes.js', 32768, { context: 5000, thinking: true, verifiedBy: 'verify.question', pieces: { profile: false } }),
     'cards.write': row('WRITE-TEST', 'routes/flashcards.js', 8192, { context: 3000, verifiedBy: 'verify.items' }),

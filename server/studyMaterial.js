@@ -16,7 +16,7 @@ import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
 import { questionSource, AI_PROMPTS, aiProvenance, generateResponse, TAUGHT_TEXT_CHARS } from './ai.js';
 import { languagePiece, nodeContext, sourceFor } from './promptContext.js';
-import { parseJsonWithRepair, escapeLatexBackslashes, normalizeChoice } from './agentic.js';
+import { parseJsonWithRepair, escapeLatexBackslashes } from './agentic.js';
 import { normalizeQuestionFormat } from './answerFormats.js';
 import { questionDefects, verifyQuestion, checkItemKeys } from './feedQuality.js';
 import { getGhostQuestions } from './dailyPlan.js';
@@ -29,6 +29,7 @@ import { KeyedError } from './clientError.js';
 import { rejected as turnedDown } from './failureFacts.js';
 import { getLanguage } from './language.js';
 import { normalizeSpeechMarks, speechMarksColumn, scriptsOf } from './speechMarks.js';
+import { lessonCardSource, lessonCardRoom, courseCardKeys, cardKey, knownTerms, LESSON_CARDS_MAX } from './lessonCards.js';
 
 const safeParse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
@@ -201,9 +202,33 @@ export function buildFlashcardPrompt(nodeId, count, call = 'material.cards') {
     return { ...AI_PROMPTS.flashcard_generator(context, count, taughtLanguage(nodeId)), manifest, check: cardCheckSource(nodeId) };
 }
 
-/** What a topic's card check reads: its material and the course's language line (promptContext.js). */
-export function cardCheckSource(nodeId) {
-    return { source: sourceFor(nodeId).text, language: languagePiece(nodeId).text };
+/**
+ * What a topic's card check reads: its material, the lesson the cards were
+ * written from (`lessons`, when they were), and the course's language line
+ * (promptContext.js).
+ */
+export function cardCheckSource(nodeId, { lessons = '' } = {}) {
+    return { source: sourceFor(nodeId, { lessons }).text, language: languagePiece(nodeId).text };
+}
+
+/**
+ * The card writer's prompt over the topic's written lesson (`lessonCardSource`),
+ * for `keep` cards. It is asked for more when the course already has cards
+ * (up to twice as many): a writer told "at most 12" spends some of them on
+ * words the course has, those are dropped, and the lesson's next words would
+ * never be written. What is kept is still the first `keep` new ones, in the
+ * writer's order, most useful first. `check` is what the cards' check reads:
+ * the topic's material and the same lesson text.
+ */
+export function buildLessonCardPrompt(nodeId, keep, lesson) {
+    const known = knownTerms(nodeId);
+    const ask = Math.min(keep * 2, keep + known.length);
+    const { text: context, manifest } = nodeContext(nodeId, { call: 'material.lesson_cards' });
+    return {
+        ...AI_PROMPTS.lesson_card_writer(context, lesson, ask, taughtLanguage(nodeId), known),
+        manifest,
+        check: cardCheckSource(nodeId, { lessons: lesson }),
+    };
 }
 
 /**
@@ -462,37 +487,60 @@ function writeVetVerdicts(nodeId, quizId, own, verdicts) {
 }
 
 /**
- * Persist generated flashcards. Duplicate fronts on the same node are skipped
- * rather than inserted: bulk generation is meant to be re-runnable ("fill in
- * whatever is missing"), and a second pass that doubles every card would make
- * the review queue worse than not running it.
+ * Persist generated flashcards. A card the COURSE already teaches is skipped
+ * rather than inserted (`courseCardKeys`: the front or the term of any card in
+ * the course, and a lesson card the learner removed): bulk generation is meant
+ * to be re-runnable ("fill in whatever is missing"), two lessons gloss the same
+ * word, and a second card for one word doubles its reviews for nothing.
  *
  * Every card is CHECKED first (`checkItemKeys`, the drill's cold check): the
  * verifier gets the fronts and the pool of backs, never the pairing, and a
  * card whose back it does not reproduce is not saved. One card alone (a
  * reported card written again) is checked cold, since a pool of one is its
- * back. A card is reviewed for
- * months on a schedule built to make it stick, so a wrong back is the most
- * durable mistake the app can teach. A
- * checker that cannot be asked keeps the cards — a card is practice, never
- * proof (cardEvidence.js keeps it out of the gate) — and says so in the log.
+ * back. A card is reviewed for months on a schedule built to make it stick, so a
+ * wrong back is the most durable mistake the app can teach. A checker that
+ * cannot be asked keeps the cards — a card is practice, never proof
+ * (cardEvidence.js keeps it out of the gate) — and says so in the log.
+ *
+ * `fromLesson`: written from the topic's lesson (`origin = 'lesson'`, its
+ * `term` and the lesson's sentence kept), at most `max` of them; a reply whose
+ * every card the course already has is a lesson with nothing new to teach,
+ * not a failure. `capped`: written ahead by the feed, so the topic's room
+ * (`lessonCardRoom`) holds too, read again as the cards are saved.
+ * `replacing`: one card a learner reported is being rewritten.
  */
-export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = null } = {}) {
+export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = null, fromLesson = false, max = Infinity, capped = false, replacing = false } = {}) {
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
     if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
 
     const parsed = parseJsonWithRepair(jsonMatch[0]);
     if (!Array.isArray(parsed)) throw turnedDown(new Error('Flashcard response was not a JSON array'), 'unusableReply');
 
+    const text = (v) => (typeof v === 'string' ? v.trim() : '');
     const drafts = parsed
         .map(card => ({
-            front: typeof card?.front === 'string' ? card.front.trim() : '',
-            back: typeof card?.back === 'string' ? card.back.trim() : '',
+            front: text(card?.front),
+            back: text(card?.back),
+            term: fromLesson ? text(card?.term).slice(0, 200) : '',
+            extra: text(card?.extra).slice(0, 1000),
             say: card?.say,
         }));
-    const usable = drafts.filter(c => c.front && c.back);
+    const known = courseCardKeys(nodeId);
+    let duplicates = 0;
+    const usable = [];
+    // Up to twice `max` go to the check, so a card it disputes is replaced
+    // by a spare draft when the writer returned more than may be kept;
+    // `max` is applied to what passes.
+    const toCheck = Number.isFinite(max) ? max * 2 : Infinity;
+    for (const c of drafts) {
+        if (!c.front || !c.back || usable.length >= toCheck) continue;
+        const keys = [cardKey(c.front), cardKey(c.term)].filter(Boolean);
+        if (keys.some(k => known.has(k))) { duplicates++; continue; }
+        keys.forEach(k => known.add(k));
+        usable.push(c);
+    }
     let rejected = 0;
-    let cards = drafts;
+    let cards = usable;
     if (usable.length) {
         const title = bankTitle(nodeId);
         const { gone, unchecked } = await checkItemKeys(title, {
@@ -504,47 +552,59 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
         }
         if (unchecked) console.warn(`[Flashcards] Cards on node ${nodeId} saved without a full check: ${unchecked}`);
         rejected = gone.size;
-        const keep = new Set(usable.filter((_, i) => !gone.has(i)));
-        cards = drafts.filter(c => keep.has(c));
+        cards = usable.filter((_, i) => !gone.has(i));
     }
 
-    const existing = new Set(
-        db.prepare('SELECT front FROM live_flashcards flashcards WHERE node_id = ?').all(nodeId)
-            .map(r => normalizeChoice(r.front))
-    );
-    const insertStmt = db.prepare('INSERT INTO flashcards (node_id, front, back, generated_by, say) VALUES (?, ?, ?, ?, ?)');
+    const insertStmt = db.prepare('INSERT INTO flashcards (node_id, front, back, extra, generated_by, say, origin, term) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     const provenance = aiProvenance({ job: 'questions' });
     // What each card says aloud, in a course that teaches a language: checked
     // against the card's own lines, a bad mark dropped and the card kept
     // (server/speechMarks.js). A course that teaches none stores no marks.
     const taught = taughtLanguage(nodeId);
-    const marksOf = (card, front, back) => {
+    const marksOf = (card) => {
         if (!taught) return null;
-        const { marks, dropped } = normalizeSpeechMarks(card.say, { front, back }, taught.code);
+        const { marks, dropped } = normalizeSpeechMarks(card.say, { front: card.front, back: card.back, extra: card.extra }, taught.code);
         if (dropped.length) {
             console.warn(`[Flashcards] Dropped ${dropped.length} speech mark(s) on node ${nodeId}: ${[...new Set(dropped.map(d => d.reason))].join('; ')}`);
         }
         return speechMarksColumn(marks);
     };
+    // The course's cards are read AGAIN as these are saved: the check above
+    // awaited a model, and another write of this course (the look-ahead, a
+    // bulk run, a report's rewrite) may have saved the same word meanwhile,
+    // or filled the topic's room. The transaction is synchronous, so nothing
+    // lands between this read and the inserts. `max` is applied here, not
+    // before: a checked spare takes the place of a card that write took.
     const insertedIds = [];
-    let skipped = 0;
-    const transaction = db.transaction(() => {
+    let crowded = 0;
+    db.transaction(() => {
+        const now = courseCardKeys(nodeId);
+        const room = Math.min(max, capped ? lessonCardRoom(nodeId) : Infinity);
         for (const card of cards) {
-            const front = typeof card?.front === 'string' ? card.front.trim() : '';
-            const back = typeof card?.back === 'string' ? card.back.trim() : '';
-            if (!front || !back) { skipped++; continue; }
-            const key = normalizeChoice(front);
-            if (existing.has(key)) { skipped++; continue; }
-            existing.add(key);
-            insertedIds.push(insertStmt.run(nodeId, front, back, provenance, marksOf(card, front, back)).lastInsertRowid);
+            const keys = [cardKey(card.front), cardKey(card.term)].filter(Boolean);
+            if (insertedIds.length >= room) { if (!insertedIds.length) crowded++; continue; }
+            if (keys.some(k => now.has(k))) { crowded++; continue; }
+            keys.forEach(k => now.add(k));
+            insertedIds.push(insertStmt.run(
+                nodeId, card.front, card.back, card.extra || null, provenance, marksOf(card),
+                fromLesson ? 'lesson' : null, card.term || null,
+            ).lastInsertRowid);
         }
-    });
-    transaction();
+    })();
+    const skipped = drafts.length - insertedIds.length - rejected;
 
-    if (insertedIds.length === 0 && drafts.length > 0) {
-        throw turnedDown(new Error(rejected
-            ? `A second check disputed ${rejected} of the cards and the rest were empty or already on this topic, so none were saved.`
-            : 'Every card the model returned was empty or already on this topic.'), rejected ? 'vetoed' : 'unusableReply');
+    // A report's replacement that came back as words the course has is not a
+    // replacement: it fails, as any rewrite that wrote nothing does.
+    const nothingNew = fromLesson && !replacing && !insertedIds.length && !rejected && duplicates + crowded > 0;
+    if (insertedIds.length === 0 && drafts.length > 0 && !nothingNew) {
+        const err = turnedDown(new Error(rejected
+            ? `A second check disputed ${rejected} of the cards and the rest were empty or already in this course, so none were saved.`
+            : 'Every card the model returned was empty or already in this course.'), rejected ? 'vetoed' : 'unusableReply');
+        // Nothing wrong was written: the course already has these cards. A
+        // learner who asked for new cards is told so; a bulk run counts the
+        // topic as covered, not as a failure (server/bulkGen.js).
+        if (!rejected && !replacing && duplicates + crowded > 0) err.alreadyCarded = true;
+        throw err;
     }
     return { count: insertedIds.length, ids: insertedIds, skipped, rejected };
 }
@@ -574,11 +634,12 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
  *
  * @param {number} nodeId
  * @param {'mastery_check'|'flashcards'} kind
- * @returns {Promise<{kind: string, count: number, replaced?: number}>} what was
- *   written, and for a check from the lessons how many older banks it replaced
- *   (`retireOutlineBanks`)
+ * @returns {Promise<{kind: string, count: number, replaced?: number, noLesson?: boolean}>}
+ *   what was written, for a check from the lessons how many older banks it
+ *   replaced (`retireOutlineBanks`), and for cards written ahead whether the
+ *   lesson had no text to write them from
  */
-export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null } = {}) {
+export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null, capped = false } = {}) {
     const withFault = (user) => priorFault
         ? `${user}\n\nA PREVIOUS VERSION WAS REPORTED BY THE LEARNER. Write a DIFFERENT one — not a reworded version of the same one — and do not repeat this fault:\n${priorFault}`
         : user;
@@ -590,9 +651,35 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
         return { kind, count, replaced: taught ? retireOutlineBanks(nodeId) : 0 };
     }
     if (kind === 'flashcards') {
+        // A topic whose lesson is written gets cards FROM it: what the learner
+        // read comes back. Written ahead by the feed (`capped`) they stop at
+        // the topic's cap; a count the learner asked for (the bulk dialog, a
+        // report's one replacement) is theirs. The outline-only writer stays
+        // for a topic with no lesson text (an imported course's, a reported one).
+        const lesson = lessonCardSource(nodeId);
+        if (lesson) {
+            const max = capped ? Math.min(cardCount, lessonCardRoom(nodeId)) : cardCount;
+            if (max <= 0) return { kind, count: 0 };
+            const { system, user, manifest, check } = buildLessonCardPrompt(nodeId, max, lesson);
+            const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.lesson_cards', manifest });
+            return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, check, fromLesson: true, max, capped, replacing: !!priorFault })).count };
+        }
+        // Written ahead for a lesson that has no readable text right now (every
+        // part reported since it was picked): nothing to card yet, and the
+        // outline writer would add cards the lesson's cap never counted.
+        if (capped) return { kind, count: 0, noLesson: true };
         const { system, user, manifest, check } = buildFlashcardPrompt(nodeId, cardCount, 'material.cards');
         const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.cards', manifest });
         return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, check })).count };
     }
     throw new Error(`Unknown material kind: ${kind}`);
+}
+
+/**
+ * A topic's lesson cards as the feed writes them ahead, once its lesson is
+ * written (feedGen `pendingLessonCards`): from the lesson, up to the topic's
+ * cap (`LESSON_CARDS_MAX`).
+ */
+export function writeLessonCards(nodeId, { signal } = {}) {
+    return generateMaterial(nodeId, 'flashcards', { cardCount: LESSON_CARDS_MAX, capped: true, signal });
 }

@@ -15,7 +15,8 @@
 // when the schedule's text is in its prompt (nothing billed):
 //   1. the assistant's card check calls a right card from a course file "ok",
 //      not "disputed", and its prompts carry the file and the course language;
-//   2. a card the card writer wrote from the topic's Overview is kept;
+//   2. a card the card writer wrote from the topic's Overview, or from its
+//      lesson, is kept;
 //   3. a lesson drill about the course file is kept whole when its checker
 //      is handed the text the lesson was written from;
 //   4. a card whose back the text contradicts still goes: the text decides
@@ -102,7 +103,7 @@ process.env.AI_API_KEY = 'stub-key';
 
 const { default: db } = await import(B + 'database.js');
 const { checkCards } = await import(B + 'assistantChecks.js');
-const { buildFlashcardPrompt, finalizeFlashcards } = await import(B + 'studyMaterial.js');
+const { buildFlashcardPrompt, buildLessonCardPrompt = () => ({}), finalizeFlashcards } = await import(B + 'studyMaterial.js');
 const { vetLessonDrills } = await import(B + 'feedQuality.js');
 const feedGen = await import(B + 'feedGen.js');
 const { AI_PROMPTS } = await import(B + 'ai.js');
@@ -213,6 +214,24 @@ console.log('\n--- 2. a card written from the topic\'s Overview is kept ---');
     check('the card the writer wrote from the Overview is saved', kept.includes('19:30'),
         err ? String(err.message || err) : `saved: ${JSON.stringify(kept)}, result ${JSON.stringify(out)?.slice(0, 120)}`);
     check('...because its checker read the Overview', checks.length > 0 && checks.every(c => c.knows), `${checks.filter(c => !c.knows).length} of ${checks.length} checks without it`);
+}
+{
+    // Cards written from the topic's lesson: the check reads that lesson too.
+    const lessonTopic = mkNode('Club evenings', 'What happens on a training evening.');
+    const lesson = `PART 1: The week\n${SCHEDULE}`;
+    let reading = null;
+    try { ({ check: reading } = buildLessonCardPrompt(lessonTopic, 1, lesson)); } catch { /* reported below */ }
+    check('the lesson card writer\'s prompt comes with its lesson for the check', (reading?.source || '').includes(SEEN));
+    checks.length = 0;
+    let out = null, err = null;
+    try {
+        out = await finalizeFlashcards(lessonTopic, JSON.stringify([{ front: 'Where is Tuesday training held?', back: 'Hall B', term: 'Tuesday hall' }]),
+            { check: reading, fromLesson: true, max: 1 });
+    } catch (e) { err = e; }
+    const kept = db.prepare('SELECT back FROM flashcards WHERE node_id = ? AND deleted_at IS NULL').all(lessonTopic).map(r => r.back);
+    check('the card the writer wrote from the lesson is saved', kept.includes('Hall B'),
+        err ? String(err.message || err) : `saved: ${JSON.stringify(kept)}, result ${JSON.stringify(out)?.slice(0, 120)}`);
+    check('...because its checker read the lesson', checks.length > 0 && checks.every(c => c.knows), `${checks.filter(c => !c.knows).length} of ${checks.length} checks without it`);
 }
 
 // ---------------------------------------------------------------------------
