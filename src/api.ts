@@ -1565,8 +1565,10 @@ export const api = {
                 question, correctAnswer, userAnswer, format: opts.format, language: opts.language,
                 // A code task's own inputs, for the checker to trace its code on.
                 ...(opts.tests?.length ? { tests: opts.tests } : {}),
-                // A task that tests form, and the topic whose course language it is judged in.
-                ...(opts.testsForm ? { testsForm: true, nodeId: opts.nodeId } : {}),
+                // A task that tests form is judged in the topic's course language,
+                // and every explanation is written in it.
+                ...(opts.testsForm ? { testsForm: true } : {}),
+                ...(opts.nodeId != null ? { nodeId: opts.nodeId } : {}),
             }),
         }),
 
@@ -1736,11 +1738,12 @@ export const api = {
     // show live repair progress; `onProgress` receives the running character
     // count of the model's output. Resolves with the final corrected spec.
     /** A drafted title + caption for a visual being saved as a file. */
-    captionVisual: async (kind: string, spec: string, context?: string): Promise<{ title: string; caption: string }> => {
+    /** `nodeId` is the topic the visual sits under: the caption is in its course's language. */
+    captionVisual: async (kind: string, spec: string, context?: string, nodeId?: number): Promise<{ title: string; caption: string }> => {
         const response = await apiFetch(`${SSE_BASE}/ai/visual/caption`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ kind, spec, context }),
+            body: JSON.stringify({ kind, spec, context, ...(nodeId != null ? { nodeId } : {}) }),
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(serverText(data) || `caption request failed (${response.status})`);

@@ -921,6 +921,24 @@ console.log('--- the drill ---');
     d.done();
 }
 {
+    // A drill under a topic names it to the checker, whose explanation is
+    // written in that topic's course language.
+    fresh();
+    let body = null;
+    reset('up', { '/api/ai/check-answer': (init) => { body = JSON.parse(init.body); return json({ correct: true, explanation: 'Fine.' }); } });
+    const spec = { nodeId: 9, modes: ['type'], items: [{ prompt: 'Wavelength gets longer', answer: 'Receding' }, { prompt: 'Siren pitch rises', answer: 'Approaching' }] };
+    const d = mount(h(M.DrillPlayer, { spec }));
+    await settle();
+    await act(async () => { [...d.host.querySelectorAll('button')].find(b => b.textContent.includes('Start drill'))?.click(); });
+    await settle();
+    const input = d.host.querySelector('input');
+    if (input) act(() => typeInto(input, 'it moves away'));
+    await act(async () => { buttons(d.host, 'Check')[0]?.click(); });
+    await settle();
+    check('a drill\'s answer check names the drill\'s topic', body?.nodeId === 9 && !('testsForm' in (body ?? {})), JSON.stringify(body));
+    d.done();
+}
+{
     // The checker's 200 came back cut short (JSON ends early, the connection
     // closed cleanly): no verdict, the answer kept for Try again.
     fresh();

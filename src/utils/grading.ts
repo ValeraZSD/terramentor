@@ -150,9 +150,11 @@ export async function gradeAnswer(
             format: question.type,
             language: question.language,
             tests: question.type === 'code' ? question.tests : undefined,
-            // Only for a task that tests form: the server then marks the form,
-            // in the language of the topic's course.
-            ...(form ? { testsForm: true, ...(nodeId ? { nodeId } : {}) } : {}),
+            // A task that tests form: the server then marks the form, in the
+            // language of the topic's course, the language every explanation
+            // is written in.
+            ...(form ? { testsForm: true } : {}),
+            ...(nodeId ? { nodeId } : {}),
         });
         return {
             correct: !!res.correct,
