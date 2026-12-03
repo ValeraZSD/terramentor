@@ -93,7 +93,7 @@ function answer(st, user) {
     if (st === 'thinking') return 'Plan: tenses first, then clauses.';
     // A summary that widens the goal, as a real one did.
     if (st === 'summary') return 'A course on English: reading, writing, speaking and listening.';
-    if (st === 'categories') return JSON.stringify({ size: 'short', categories: [
+    if (st === 'categories') return JSON.stringify({ size: 'small', categories: [
         { title: 'Tenses', description: 'Verb tenses' },
         { title: 'Clauses', description: 'Joining clauses' },
     ] });

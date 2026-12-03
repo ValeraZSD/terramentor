@@ -3,8 +3,8 @@
 // Run:  node tools/short-course-gates.mjs
 //
 // The learner pastes a link (a web page, a PDF, a YouTube video) or drops a
-// file on Projects, and gets a SMALL course of its own: one level of 3–8
-// topics sized by the source, lessons from the source's own pages, no
+// file on Projects, and gets a SMALL course of its own: one level of
+// topics sized by the source (SHORT_MIN to SHORT_MAX below), lessons from the source's own pages, no
 // schedule, a standing place in the feed. This asserts, with the network
 // replaced by fixtures (the reader's fetch is swapped through
 // `setReaderFetchForTest`), a stub model on loopback and a scratch library:
@@ -26,7 +26,7 @@
 //      members-only, a Short; no cookie is ever sent and no caption URL off
 //      youtube.com is ever fetched;
 //   6. the size of a source decides the course: too little is a note, a whole
-//      book is a full course or a few chapters, between them 3–8 topics;
+//      book is a full course or a few chapters, between them a short course;
 //   7. through the real routes: a read source is staged (not in the vault), a
 //      short course is created at once and built by ONE model call into one
 //      level of topics, each citing the source's parts (`node_sources`), with
@@ -274,7 +274,7 @@ const stub = createServer((req, res) => {
         if (isShort) {
             const proposed = (user.match(/PROPOSED TOPICS:\n([\s\S]*?)\n\n/)?.[1] || '').split('\n').map(l => l.replace(/^\d+\.\s*/, '').trim()).filter(Boolean);
             const titles = proposed.length ? proposed
-                : shortAnswer === 'twelve' ? Array.from({ length: 12 }, (_, i) => `Topic ${i + 1}`)
+                : shortAnswer === 'tooMany' ? Array.from({ length: SHORT_MAX + 3 }, (_, i) => `Topic ${i + 1}`)
                     : ['Why fees matter §2', 'What an index holds', 'Rebalancing once a year (§4)', 'Choosing a fund'].slice(0, shortAnswer === 'two' ? 2 : 4);
             content = JSON.stringify({
                 name: 'Index funds in a few days',
@@ -310,6 +310,12 @@ setSetting.run('pdf_math_recovery', 'off');
 setSetting.run('ui_language', 'en');
 const reader = await import('../server/linkReader.js');
 const short = await import('../server/shortCourses.js');
+// A short course holds 3 topics at least, and at most the fewest a Medium
+// course has (its fewest phases × sections × topics), so no size of course
+// falls between the New course window's Short and Medium.
+const { COURSE_SIZES } = await import('../server/courseSize.js');
+const SHORT_MIN = 3;
+const SHORT_MAX = COURSE_SIZES.medium.phases[0] * COURSE_SIZES.medium.sections[0] * COURSE_SIZES.medium.topics[0];
 const { getFocusNodes } = await import('../server/feed.js');
 const { default: vaultStorage } = await import('../server/vaultStorage.js');
 const { createApp } = await import('../server/app.js');
@@ -538,10 +544,12 @@ await yt('vidManual01');
 
 // ---- 6. size --------------------------------------------------------------------------
 section('6. the size of a source decides the course');
-ok('3 topics for a 12-minute video, 8 at most for a long one', short.topicCountFor(1800) === 3 && short.topicCountFor(15000) === 8);
+ok(`3 topics for a 12-minute video, 8 for a chapter, ${SHORT_MAX} at most for a long one`,
+    short.topicCountFor(1800) === 3 && short.topicCountFor(15000) === 8 && short.topicCountFor(40000) === SHORT_MAX,
+    [short.topicCountFor(1800), short.topicCountFor(15000), short.topicCountFor(40000)]);
 let mono = true;
-for (let w = 250, prev = 0; w < 50000; w += 250) { const n = short.topicCountFor(w); if (n < prev || n < 3 || n > 8) mono = false; prev = n; }
-ok('the count never falls as a source grows, and stays in 3–8', mono);
+for (let w = 250, prev = 0; w < 50000; w += 250) { const n = short.topicCountFor(w); if (n < prev || n < SHORT_MIN || n > SHORT_MAX) mono = false; prev = n; }
+ok(`the count never falls as a source grows, and stays in ${SHORT_MIN}–${SHORT_MAX}`, mono);
 ok('too little is a note, a book is too much, between is a short course', short.sizeOf(120) === 'too-small' && short.sizeOf(2000) === 'ok' && short.sizeOf(60000) === 'too-big');
 {
     // Hundreds of parts share the source's budget; they do not each claim a
@@ -568,7 +576,7 @@ ok('too little is a note, a book is too much, between is a short course', short.
 section('7. read, create, list, feed: through the real routes');
 let s = await api('POST', '/api/short-courses/read', { url: 'https://money.example/index-funds' });
 ok('a page is read and staged', s.status === 200 && s.json?.ok === true && typeof s.json.stagedId === 'string' && s.json.kind === 'page' && s.json.host === 'money.example', s.json);
-ok('the summary says its size: words, a short course of 3–8 topics', s.json.size === 'ok' && s.json.words > 250 && s.json.topics >= 3 && s.json.topics <= 8, s.json);
+ok(`the summary says its size: words, a short course of ${SHORT_MIN}–${SHORT_MAX} topics`, s.json.size === 'ok' && s.json.words > 250 && s.json.topics >= SHORT_MIN && s.json.topics <= SHORT_MAX, s.json);
 ok('nothing staged is in the vault', (await api('GET', '/api/documents')).json.length === 0);
 const fail1 = await api('POST', '/api/short-courses/read', { url: 'https://www.youtube.com/watch?v=vidNoCapts1' });
 ok('an unreadable link comes back with its reason and title, nothing staged', fail1.status === 200 && fail1.json.ok === false && fail1.json.reason === 'no_captions' && !fail1.json.stagedId && fail1.json.title === 'Robot arm build, timelapse', fail1.json);
@@ -604,7 +612,7 @@ ok('ONE model call built it', bodies.length === 1, bodies.length);
 const user0 = bodies[0]?.user || '';
 const open0 = user0.indexOf('<<<SOURCES'), close0 = user0.indexOf('SOURCES>>>');
 ok('the page reaches the model inside the SOURCES boundary, the injection with it', open0 >= 0 && close0 > open0 && user0.indexOf(SENTENCES[3]) > open0 && user0.indexOf(INJECTION) > open0 && user0.indexOf(INJECTION) < close0);
-ok('the prompt asks for the sized number of topics', new RegExp(`\\b${s.json.topics}\\b`).test(bodies[0]?.system || '') && /3[–-]8|between 3 and 8/.test(bodies[0]?.system || ''));
+ok('the prompt asks for the sized number of topics', new RegExp(`\\b${s.json.topics}\\b`).test(bodies[0]?.system || '') && (bodies[0]?.system || '').includes(`between ${SHORT_MIN} and ${SHORT_MAX}`));
 const nodes = db.prepare('SELECT * FROM nodes WHERE project_id = ? AND is_note = 0 ORDER BY position, id').all(pid);
 ok('one level: every topic sits at the top, four of them', nodes.length === 4 && nodes.every(n => n.parent_id === null), nodes.map(n => [n.title, n.parent_id]));
 ok('a § reference never reaches a title', nodes.every(n => !/§/.test(n.title)), nodes.map(n => n.title));
@@ -617,6 +625,9 @@ const proj = db.prepare('SELECT * FROM projects WHERE id = ?').get(pid);
 ok('no dates anywhere: not on the course, not on a topic', !proj.start_date && !proj.deadline
     && db.prepare('SELECT COUNT(*) c FROM nodes WHERE project_id = ? AND (scheduled_start IS NOT NULL OR scheduled_end IS NOT NULL)').get(pid).c === 0);
 ok('the course takes the model\'s description', /low cost/.test(proj.description), proj.description);
+// Written whole in one call, it is finished: nothing reads it as a run in
+// phases still going (server/creationState.js).
+ok('a course written in its one call is marked finished', proj.creation_finished === 1, proj.creation_finished);
 
 // While its one call is out, the learner can rename the course or delete it.
 const tasksMod = await import('../server/tasks.js');
@@ -699,11 +710,11 @@ ok('two presses of one card while its page is read make one course', p1.json?.pr
     && [p1, p2].filter(p => p.json?.existed).length === 1 && db.prepare('SELECT COUNT(*) c FROM projects').get().c === before2 + 1, [p1.json, p2.json]);
 await waitBuilt(p1.json.projectId);
 
-shortAnswer = 'twelve';
+shortAnswer = 'tooMany';
 let s2 = await api('POST', '/api/short-courses/read', { url: 'https://money.example/plain' });
 c = await api('POST', '/api/short-courses', { stagedId: s2.json.stagedId });
 await waitBuilt(c.json.projectId);
-ok('twelve topics from the model are cut to eight', db.prepare('SELECT COUNT(*) c FROM nodes WHERE project_id = ? AND is_note = 0').get(c.json.projectId).c === 8);
+ok(`${SHORT_MAX + 3} topics from the model are cut to ${SHORT_MAX}`, db.prepare('SELECT COUNT(*) c FROM nodes WHERE project_id = ? AND is_note = 0').get(c.json.projectId).c === SHORT_MAX);
 shortAnswer = 'four';
 const pid2 = c.json.projectId;
 
@@ -747,14 +758,16 @@ db.prepare('UPDATE nodes SET parent_id = NULL WHERE id = ?').run(nodes[0].id);
 db.prepare('DELETE FROM nodes WHERE id = ?').run(grow);
 ok('and counts none when it is one level again', (await projectRow(pid))?.phase_count === 0);
 
-// A busy library: one dated course with many overdue topics.
+// A busy library: one course in phases with many overdue topics (a course
+// with no phases and no dates holds a standing slot itself, feed.js isStanding).
 // Its dates and the feed's today come from one pinned instant, never the clock.
 const { studyToday } = await import('../server/studyDay.js');
 const NOW = Date.parse('2026-06-15T12:00:00Z');
 const dayFrom = (n) => new Date(Date.parse(`${studyToday({ now: NOW })}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const busy = (await api('POST', '/api/projects', { name: 'Busy course' })).json;
 // No window: a course with one derives its own topic dates (server/topicDates.js), so these stored dates stand for a course without one.
-for (let i = 0; i < 12; i++) db.prepare('INSERT INTO nodes (project_id, title, position, scheduled_start, scheduled_end) VALUES (?, ?, ?, ?, ?)').run(busy.id, `Overdue ${i}`, i, dayFrom(-60), dayFrom(-59));
+const busyPhase = Number(db.prepare('INSERT INTO nodes (project_id, title, position) VALUES (?, ?, 0)').run(busy.id, 'Phase 1').lastInsertRowid);
+for (let i = 0; i < 12; i++) db.prepare('INSERT INTO nodes (project_id, parent_id, title, position, scheduled_start, scheduled_end) VALUES (?, ?, ?, ?, ?, ?)').run(busy.id, busyPhase, `Overdue ${i}`, i, dayFrom(-60), dayFrom(-59));
 db.prepare('UPDATE projects SET status = ? WHERE id = ?').run('archived', pid2);
 db.prepare('UPDATE projects SET status = ? WHERE id = ?').run('archived', normal.id);
 const focus = getFocusNodes({ maxTotal: 6, maxPerProject: 6, now: NOW }).focus;
@@ -868,12 +881,12 @@ ok('another card with another name is another course', c.status === 200 && !c.js
 const look = (id) => db.prepare('SELECT icon, color FROM projects WHERE id = ?').get(id);
 ok('a course given no icon or colour gets the book and the default colour', look(linkCourse).icon === 'book' && look(linkCourse).color === '#3B82F6', look(linkCourse));
 ok('an icon as a model types it is the name it means; a word that is no colour is not kept', look(c.json.projectId).icon === 'testtube' && look(c.json.projectId).color === '#3B82F6', look(c.json.projectId));
-// Two topics sent are not a proposal: the model plans the course itself, 3 to 8.
+// Two topics sent are not a proposal: the model plans the course itself.
 bodies.length = 0;
 c = await api('POST', '/api/short-courses', { url: 'https://money.example/index-funds', name: 'Index funds, in two', topics: ['Only', 'Two'], once: true });
 const twoBuilt = c.status === 200 && await waitBuilt(c.json.projectId);
 const twoNodes = twoBuilt ? db.prepare('SELECT title FROM nodes WHERE project_id = ? AND is_note = 0').all(c.json.projectId).map(n => n.title) : [];
-ok('two topics sent are not kept: the course is planned with 3 to 8', twoBuilt && twoNodes.length >= 3 && !twoNodes.includes('Only') && !/PROPOSED TOPICS:/.test(bodies[0]?.user || ''), { c: c.json, twoNodes });
+ok(`two topics sent are not kept: the course is planned with ${SHORT_MIN} to ${SHORT_MAX}`, twoBuilt && twoNodes.length >= SHORT_MIN && !twoNodes.includes('Only') && !/PROPOSED TOPICS:/.test(bodies[0]?.user || ''), { c: c.json, twoNodes });
 const n0 = db.prepare('SELECT COUNT(*) c FROM projects').get().c;
 c = await api('POST', '/api/short-courses', { url: 'https://www.youtube.com/watch?v=vidNoCapts1', topics: ['A', 'B', 'C'] });
 ok('an unreadable link from the assistant makes nothing and says why', c.status === 422 && c.json?.reason === 'no_captions' && db.prepare('SELECT COUNT(*) c FROM projects').get().c === n0, c);
@@ -941,10 +954,12 @@ c = await api('POST', '/api/short-courses', { stagedId: againRead.stagedId, part
 const failedId = c.json?.projectId;
 ok('(its first call fails, leaving a course with no topics)', Number.isInteger(failedId) && await waitBuilt(failedId)
     && db.prepare('SELECT COUNT(*) c FROM nodes WHERE project_id = ?').get(failedId).c === 0, c);
+ok('…which is not marked finished', db.prepare('SELECT creation_finished FROM projects WHERE id = ?').pluck().get(failedId) == null);
 shortAnswer = 'four';
 bodies.length = 0;
 const retried = await api('POST', `/api/short-courses/${failedId}/retry`);
 ok('Retry writes it again', retried.status === 200 && await waitBuilt(failedId), retried);
+ok('…and marks it finished', db.prepare('SELECT creation_finished FROM projects WHERE id = ?').pluck().get(failedId) === 1);
 const retryPrompt = bodies[0]?.user || '';
 ok('…from the chapter picked, not the whole book', retryPrompt.includes('CHAPTER_TWO_MARK') && !/CHAPTER_(ONE|THREE)_MARK/.test(retryPrompt),
     ['ONE', 'TWO', 'THREE'].filter(w => retryPrompt.includes(`CHAPTER_${w}_MARK`)));
@@ -1170,9 +1185,9 @@ ok('the card\'s address is all of it: site, path and query, no scheme',
 const w = splitWriteBlocks('Yes.\n\n```short\nname: Leash walking\nfrom: file 12\nicon: heart\ntopics:\n- Why puppies pull\n- Reward the spot\n- Stop and go\n```\n');
 ok('a block gives its name, source and topics, and leaves the prose', w.shorts.length === 1 && w.shorts[0].name === 'Leash walking' && w.shorts[0].from === 'file 12' && w.shorts[0].topics.length === 3 && w.body.trim() === 'Yes.', w);
 ok('one topic is not a course', splitWriteBlocks('```short\nname: X\nfrom: https://a.example\ntopics:\n- One\n```').shorts.length === 0);
-ok('ten topics are cut to eight', splitWriteBlocks(`\`\`\`short\nname: X\nsource: https://a.example\ntopics:\n${Array.from({ length: 10 }, (_, i) => `${i + 1}. T${i}`).join('\n')}\n\`\`\``).shorts[0]?.topics.length === 8);
+ok(`${SHORT_MAX + 3} topics are cut to ${SHORT_MAX}`, splitWriteBlocks(`\`\`\`short\nname: X\nsource: https://a.example\ntopics:\n${Array.from({ length: SHORT_MAX + 3 }, (_, i) => `${i + 1}. T${i}`).join('\n')}\n\`\`\``).shorts[0]?.topics.length === SHORT_MAX);
 ok('no source, no course', splitWriteBlocks('```short\nname: X\ntopics:\n- A\n- B\n```').shorts.length === 0);
-// A short course has 3 to 8 topics: a card of two would be made as a course of two.
+// A short course has at least three topics: a card of two would be made as a course of two.
 ok('two topics are not a course', splitWriteBlocks('```short\nname: X\nfrom: https://a.example\ntopics:\n- One\n- Two\n```').shorts.length === 0);
 ok('three lines where two are the same title are two topics, not a course', splitWriteBlocks('```short\nname: X\nfrom: https://a.example\ntopics:\n- One\n- Two\n- One\n```').shorts.length === 0);
 // The server keeps a title's first 200 characters, then drops repeats.
