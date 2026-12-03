@@ -19,6 +19,9 @@ import { dayLabel } from '../utils/locale';
 import { RATING_ORDER } from './flashcards/ratingStyles';
 import { RatingButton } from './flashcards/RatingButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
+import { useServerDown } from '../hooks/useServerDown';
+import { RateLaterNote } from './ConnectionLine';
+import { lostWithServer, serverDown } from '../utils/serverReach';
 
 interface Props {
     flashcards: Flashcard[];
@@ -51,6 +54,10 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
     /** The rating write that failed, resent as-is if the same card gets the same rating (`retryOrNew`). */
     const unsent = useRef<UnsentRating | null>(null);
     const [saving, setSaving] = useState(false);
+    // Ratings are not kept for later while the computer is gone: a rating
+    // carries the card's next state, and sent later it could write over a
+    // review done on the computer meanwhile.
+    const down = useServerDown();
     const [editing, setEditing] = useState(false);
     const [edits, setEdits] = useState<Record<number, Flashcard>>({});
     const stored = flashcards[queue.index];
@@ -84,6 +91,8 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             queue.advance(null);
             return;
         }
+        // A rating that writes needs the computer (greyed out while it is gone).
+        if (serverDown()) return;
         writing.current = true;
         setSaving(true);
         try {
@@ -106,7 +115,9 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             undoSnapshots.current.push({ index: queue.index, snapshot });
             queue.advance(requeueAt(update));
         } catch (e: any) {
-            addToast('error', t("Failed to update card"), e?.message);
+            // The computer is gone: the line under the header says so and the
+            // ratings grey out until it answers. No toast per press.
+            if (!(await lostWithServer(e))) addToast('error', t("Failed to update card"), e?.message);
         } finally {
             writing.current = false;
             setSaving(false);
@@ -115,7 +126,8 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
 
     /** Put the previous card's schedule back and return to it. */
     const handleUndo = async () => {
-        if (writing.current || !queue.canGoBack) return;
+        // Undo writes too: greyed while the computer is gone, like the ratings.
+        if (writing.current || !queue.canGoBack || serverDown()) return;
         const step = undoSnapshots.current[undoSnapshots.current.length - 1];
         if (!step) return;
         const card = flashcards[step.index];
@@ -200,6 +212,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                             variant="quiet"
                             onClick={() => void handleUndo()}
                             busy={undoing}
+                            disabled={down}
                             aria-label={t("Undo the last rating")}
                             title={t("Go back to the previous card and take back its rating")}
                             icon={<Undo2 className="w-4 h-4" aria-hidden="true" />}
@@ -267,11 +280,15 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             {/* Actions */}
             {queue.flipped && (
                 <div className="space-y-3">
-                    <p className="text-center text-sm text-slate-500 dark:text-slate-400">
-                        {notDueYet
-                            ? t("Not due yet: if you knew it, it keeps its date.")
-                            : t("How well did you know this?")}
-                    </p>
+                    {/* Greyed ratings say why where the question stood; a card
+                        not due yet keeps its date on a known answer, unsent. */}
+                    {down && !notDueYet ? <RateLaterNote className="text-sm" /> : (
+                        <p className="text-center text-sm text-slate-500 dark:text-slate-400">
+                            {notDueYet
+                                ? t("Not due yet: if you knew it, it keeps its date.")
+                                : t("How well did you know this?")}
+                        </p>
+                    )}
                     <div className="flex gap-2">
                         {ratings.map(rating => (
                             <RatingButton
@@ -288,7 +305,9 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                                     : formatInterval(computeNextInterval(currentCard, rating, new Date(), retention).intervalDays, t)}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
-                                disabled={saving}
+                                // A rating that writes waits for the computer; a
+                                // "Knew it" that keeps the card's date writes nothing.
+                                disabled={saving || (down && !keepsItsDate(currentCard, rating))}
                                 className="flex-1"
                             />
                         ))}

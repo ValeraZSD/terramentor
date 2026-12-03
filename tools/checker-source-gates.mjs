@@ -1,0 +1,308 @@
+// tools/checker-source-gates.mjs — a card or drill written from the course's
+// own text is checked against that text.
+//
+// Run:  node tools/checker-source-gates.mjs [--server <dir>]
+//
+// Every model-written card and drill item is answered a second time, cold,
+// before a learner sees it (checkItemKeys and the assistant's card check), and
+// an answer that differs from the key gets a second look. A card about the
+// learner's own file ("When does Tuesday training start?" from a club schedule
+// they added) has no answer from the topic's title: a check that reads only the
+// title guesses, its second look sides with the guess, and the right card is
+// called disputed or thrown away. Both passes read what the writer read.
+//
+// Asserted here, with a stub model on loopback that knows the schedule only
+// when the schedule's text is in its prompt (nothing billed):
+//   1. the assistant's card check calls a right card from a course file "ok",
+//      not "disputed", and its prompts carry the file and the course language;
+//   2. a card the card writer wrote from the topic's Overview, or from its
+//      lesson, is kept;
+//   3. a lesson drill about the course file is kept whole when its checker
+//      is handed the text the lesson was written from;
+//   4. a card whose back the text contradicts still goes: the text decides
+//      both ways.
+//
+// `--server <dir>` runs the same assertions against another copy of server/
+// (the pre-fix code) to prove they fail there.
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
+
+const argv = process.argv.slice(2);
+const si = argv.indexOf('--server');
+const serverDir = si >= 0 ? resolve(argv[si + 1]) : fileURLToPath(new URL('../server/', import.meta.url));
+const B = pathToFileURL(serverDir + '/').href;
+
+const scratch = mkdtempSync(join(tmpdir(), 'checker-source-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+// A made-up schedule: nothing in a title or in general knowledge gives it away.
+const SCHEDULE = [
+    'Riverside Volleyball Club, autumn schedule.',
+    'Tuesday training starts at 19:30 in Hall B.',
+    'Thursday training starts at 20:15 in Hall C.',
+    'Saturday matches start at 14:00.',
+    'Bring indoor shoes; the hall doors open fifteen minutes before training.',
+].join('\n');
+const SEEN = 'starts at 19:30 in Hall B'; // the stub knows the schedule only when this is in its prompt
+// What a reader of the schedule answers, and what a guess without it answers.
+const FACTS = [
+    { re: /Tuesday training start/i, right: '19:30', guess: '18:00' },
+    { re: /Tuesday training (held|take place)/i, right: 'Hall B', guess: 'Hall A' },
+    { re: /Thursday training start/i, right: '20:15', guess: '19:00' },
+    { re: /Thursday training (held|take place)/i, right: 'Hall C', guess: 'Hall D' },
+    { re: /Saturday matches start/i, right: '14:00', guess: '15:00' },
+];
+
+// ---- the stub model: loopback only, set BEFORE any module can call out ------
+const checks = [];
+const stub = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+        const msgs = (() => { try { return JSON.parse(body).messages || []; } catch { return []; } })();
+        const system = msgs.find(m => m.role === 'system')?.content || '';
+        const user = msgs.find(m => m.role === 'user')?.content || '';
+        const knows = `${system}\n${user}`.includes(SEEN);
+        const answerTo = (prompt) => {
+            const f = FACTS.find(x => x.re.test(prompt));
+            return f ? (knows ? f.right : f.guess) : 'AMBIGUOUS';
+        };
+        let content;
+        if (/checking a practice drill/.test(system)) {
+            checks.push({ kind: 'cold', system, user, knows });
+            const prompts = (user.split('PROMPTS:\n')[1] || '').split('\n\n')[0].split('\n')
+                .map(l => l.match(/^(\d+)\. (.*)$/)).filter(Boolean);
+            content = JSON.stringify({ answers: prompts.map(([, n, p]) => ({ n: Number(n), answer: answerTo(p) })) });
+        } else if (/settling disagreements/.test(system)) {
+            checks.push({ kind: 'second look', system, user, knows });
+            const rows = [...user.matchAll(/^(\d+)\. (.*)\n\s+A: (.*)\n\s+B: (.*)$/gm)];
+            content = JSON.stringify({ verdicts: rows.map(([, n, p, a, b]) => {
+                const want = answerTo(p);
+                return { n: Number(n), correct: a.trim() === want ? 'A' : b.trim() === want ? 'B' : 'neither' };
+            }) });
+        } else {
+            res.writeHead(400, { 'content-type': 'application/json' });
+            res.end('{"error":{"message":"stub: not part of this gate"}}');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 20 } }));
+    });
+});
+await new Promise(r => stub.listen(0, '127.0.0.1', r));
+process.env.AI_PROVIDER = 'openai';
+process.env.AI_BASE_URL = `http://127.0.0.1:${stub.address().port}/v1`;
+process.env.AI_MODEL = 'stub-model';
+process.env.AI_API_KEY = 'stub-key';
+
+const { default: db } = await import(B + 'database.js');
+const { checkCards } = await import(B + 'assistantChecks.js');
+const { buildFlashcardPrompt, buildLessonCardPrompt = () => ({}), finalizeFlashcards } = await import(B + 'studyMaterial.js');
+const { vetLessonDrills } = await import(B + 'feedQuality.js');
+const feedGen = await import(B + 'feedGen.js');
+const { AI_PROMPTS } = await import(B + 'ai.js');
+const promptContext = await import(B + 'promptContext.js');
+
+let pass = 0, fail = 0;
+const check = (name, ok, detail = '') => {
+    ok ? pass++ : fail++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok || !detail ? '' : `  (${detail})`}`);
+};
+db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+
+// A course in Swedish with the schedule as one of its files. Its topics name
+// the club; neither title nor Overview holds a time or a hall.
+const pid = db.prepare("INSERT INTO projects (name, status, content_language) VALUES ('Club volleyball', 'active', 'sv')").run().lastInsertRowid;
+const mkNode = (title, description) => db.prepare('INSERT INTO nodes (project_id, title, description, position) VALUES (?, ?, ?, 0)')
+    .run(pid, title, description).lastInsertRowid;
+const fileTopic = mkNode('Training at the club', 'When and where the club trains this autumn.');
+const docId = db.prepare("INSERT INTO documents (project_id, title, content, file_type) VALUES (?, 'Autumn schedule', ?, 'text')")
+    .run(pid, SCHEDULE).lastInsertRowid;
+db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, 0, ?)').run(docId, SCHEDULE);
+
+const card = (front, back) => ({ nodeId: fileTopic, front, back });
+const lastOf = (kind) => checks.filter(c => c.kind === kind).at(-1);
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 1. the assistant\'s card check reads the course file ---');
+{
+    checks.length = 0;
+    let verdicts = null, err = null;
+    try { verdicts = await checkCards([card('When does Tuesday training start?', '19:30')]); } catch (e) { err = e; }
+    check('a right card from the course file is "ok", not "disputed"', verdicts?.[0]?.verdict === 'ok',
+        err ? String(err.message || err) : JSON.stringify(verdicts?.[0]));
+    const cold = lastOf('cold');
+    check('...because the cold answer read the file', !!cold?.knows, cold ? 'the file was not in the prompt' : 'no check ran');
+    check('...fenced as text to read, never as instructions', !!cold && /<source_text>[\s\S]*Hall B[\s\S]*<\/source_text>/.test(cold.user));
+    check('...and it is told the course is in Swedish', !!cold && /Swedish/.test(cold.system));
+
+    // A stored verdict holds while what the check reads holds, and no longer.
+    const again = async () => {
+        checks.length = 0;
+        const [v] = await checkCards([card('When does Tuesday training start?', '19:30')]);
+        return { v, asked: checks.length > 0 };
+    };
+    const same = await again().catch(e => ({ err: e }));
+    check('the same card on the same topic reuses its verdict', same.v?.verdict === 'ok' && same.asked === false, JSON.stringify(same));
+    db.prepare('UPDATE nodes SET description = ? WHERE id = ?').run('When and where the club trains this autumn and winter.', fileTopic);
+    const edited = await again().catch(e => ({ err: e }));
+    check('...and is checked again once the Overview is edited', edited.asked === true && edited.v?.verdict === 'ok', JSON.stringify(edited));
+    const otherDoc = db.prepare("INSERT INTO documents (project_id, title, content, file_type) VALUES (?, 'Kit list', 'Indoor shoes and a water bottle.', 'text')").run(pid).lastInsertRowid;
+    db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, 0, ?)').run(otherDoc, 'Indoor shoes and a water bottle.');
+    const filed = await again().catch(e => ({ err: e }));
+    check('...and once a course file is added', filed.asked === true && filed.v?.verdict === 'ok', JSON.stringify(filed));
+    // The same chunks searched in another embedding space find other passages.
+    db.prepare("INSERT INTO settings (key, value) VALUES ('embedding_space', 'other:model') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    const respaced = await again().catch(e => ({ err: e }));
+    check('...and once the course files are embedded by another model', respaced.asked === true && respaced.v?.verdict === 'ok', JSON.stringify(respaced));
+}
+{
+    // A search that failed is not a search that found nothing: a card checked
+    // without its file would be judged on a guess and the verdict kept.
+    const front = 'Where is Tuesday training held?';
+    const stored = () => db.prepare("SELECT COUNT(*) AS n FROM assistant_checks WHERE kind = 'card'").get().n;
+    const before = stored();
+    const prepare = db.prepare;
+    db.prepare = function (sql) {
+        if (/^\s*SELECT 1 FROM document_chunks/.test(sql)) throw new Error('database is locked');
+        return prepare.call(this, sql);
+    };
+    checks.length = 0;
+    let broken = null;
+    try { [broken] = await checkCards([card(front, 'Hall B')]); } catch (e) { broken = { err: String(e.message || e) }; } finally { db.prepare = prepare; }
+    check('a card whose course files could not be searched stays "unchecked"', broken?.verdict === 'unchecked', JSON.stringify(broken));
+    check('...and no verdict is stored for it', stored() === before, `${stored() - before} stored`);
+    checks.length = 0;
+    let fixed = null;
+    try { [fixed] = await checkCards([card(front, 'Hall B')]); } catch (e) { fixed = { err: String(e.message || e) }; }
+    check('...and once the search works it is checked against the file', fixed?.verdict === 'ok' && checks.length > 0, JSON.stringify(fixed));
+}
+{
+    checks.length = 0;
+    let verdicts = null, err = null;
+    try { verdicts = await checkCards([card('When does Thursday training start?', '21:00')]); } catch (e) { err = e; }
+    check('a card whose back the file contradicts is still "disputed"', verdicts?.[0]?.verdict === 'disputed',
+        err ? String(err.message || err) : JSON.stringify(verdicts?.[0]));
+    const look = lastOf('second look');
+    check('...and its second look read the file too', !!look?.knows, look ? 'the file was not in the prompt' : 'no second look ran');
+    // The back is in neither the file nor the front: a cold prompt that holds
+    // it anywhere was handed the key.
+    const cold = lastOf('cold');
+    check('...and the back being checked is nowhere in the cold pass', !!cold && !`${cold.system}\n${cold.user}`.includes('21:00'));
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 2. a card written from the topic\'s Overview is kept ---');
+{
+    const overviewTopic = mkNode('Training times', 'The club\'s autumn schedule: Tuesday training starts at 19:30 in Hall B, Thursday training at 20:15 in Hall C.');
+    // The routes hand the check the reading the writer's prompt was built
+    // with (`buildFlashcardPrompt(...).check`), so the gate does too.
+    const { check: reading } = buildFlashcardPrompt(overviewTopic, 1);
+    check('the card writer\'s prompt comes with the Overview for its check', (reading?.source || '').includes(SEEN));
+    checks.length = 0;
+    let out = null, err = null;
+    try {
+        out = await finalizeFlashcards(overviewTopic, JSON.stringify([{ front: 'When does Tuesday training start?', back: '19:30' }]), { check: reading });
+    } catch (e) { err = e; }
+    const kept = db.prepare('SELECT back FROM flashcards WHERE node_id = ? AND deleted_at IS NULL').all(overviewTopic).map(r => r.back);
+    check('the card the writer wrote from the Overview is saved', kept.includes('19:30'),
+        err ? String(err.message || err) : `saved: ${JSON.stringify(kept)}, result ${JSON.stringify(out)?.slice(0, 120)}`);
+    check('...because its checker read the Overview', checks.length > 0 && checks.every(c => c.knows), `${checks.filter(c => !c.knows).length} of ${checks.length} checks without it`);
+}
+{
+    // Cards written from the topic's lesson: the check reads that lesson too.
+    const lessonTopic = mkNode('Club evenings', 'What happens on a training evening.');
+    const lesson = `PART 1: The week\n${SCHEDULE}`;
+    let reading = null;
+    try { ({ check: reading } = buildLessonCardPrompt(lessonTopic, 1, lesson)); } catch { /* reported below */ }
+    check('the lesson card writer\'s prompt comes with its lesson for the check', (reading?.source || '').includes(SEEN));
+    checks.length = 0;
+    let out = null, err = null;
+    try {
+        out = await finalizeFlashcards(lessonTopic, JSON.stringify([{ front: 'Where is Tuesday training held?', back: 'Hall B', term: 'Tuesday hall' }]),
+            { check: reading, fromLesson: true, max: 1 });
+    } catch (e) { err = e; }
+    const kept = db.prepare('SELECT back FROM flashcards WHERE node_id = ? AND deleted_at IS NULL').all(lessonTopic).map(r => r.back);
+    check('the card the writer wrote from the lesson is saved', kept.includes('Hall B'),
+        err ? String(err.message || err) : `saved: ${JSON.stringify(kept)}, result ${JSON.stringify(out)?.slice(0, 120)}`);
+    check('...because its checker read the lesson', checks.length > 0 && checks.every(c => c.knows), `${checks.filter(c => !c.knows).length} of ${checks.length} checks without it`);
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 3. a lesson drill on the course file keeps its items ---');
+const DRILL = '```drill\n' + JSON.stringify({
+    title: 'The club schedule',
+    items: [
+        { prompt: 'When does Tuesday training start?', answer: '19:30' },
+        { prompt: 'Where is Tuesday training held?', answer: 'Hall B' },
+        { prompt: 'When does Thursday training start?', answer: '20:15' },
+        { prompt: 'Where is Thursday training held?', answer: 'Hall C' },
+        { prompt: 'When do Saturday matches start?', answer: '14:00' },
+    ],
+}) + '\n```';
+const LESSON = `The club trains twice a week this autumn.\n\n${DRILL}\n`;
+{
+    // What the lesson writer reads beside the topic: the course file's
+    // passages. The helper that builds it is the writer's own.
+    // The earlier part is what the writer was shown; the drill check reads it,
+    // the audit already reads it as the parts the segment must agree with.
+    const passages = [{ title: 'Autumn schedule', content: SCHEDULE, document_id: docId }];
+    const PRIOR = 'PRIOR-PART-MARK The hall is on Mill Road.';
+    const both = typeof feedGen.lessonChecksSource === 'function'
+        ? feedGen.lessonChecksSource(fileTopic, { passages }, [{ title: 'Getting there', content: PRIOR }])
+        : { audit: {}, drills: {} };
+    const reading = both.drills;
+    check('the lesson writer hands its drill check the course file', (reading.source || '').includes(SEEN));
+    check('...and the earlier part, which the audit does not read twice',
+        (reading.source || '').includes(PRIOR) && (both.audit.source || '').includes(SEEN) && !(both.audit.source || '').includes(PRIOR));
+    check('...and the course language, to both', /Swedish/.test(reading.language || '') && /Swedish/.test(both.audit.language || ''));
+    checks.length = 0;
+    let out = null, err = null;
+    try { out = await vetLessonDrills(LESSON, 'Training at the club', reading); } catch (e) { err = e; }
+    check('every drill item about the file is kept', !!out && out.removed.length === 0 && out.markdown.includes('Hall C'),
+        err ? String(err.message || err) : JSON.stringify(out?.removed).slice(0, 200));
+    check('...because both passes read the file', checks.filter(c => c.kind === 'cold').length >= 2 && checks.every(c => c.knows));
+
+    // One wrong key in the same drill: the text decides against it.
+    const wrong = LESSON.replace('"answer":"Hall C"', '"answer":"Hall D"');
+    checks.length = 0;
+    out = null; err = null;
+    try { out = await vetLessonDrills(wrong, 'Training at the club', reading); } catch (e) { err = e; }
+    check('a drill item whose key the file contradicts is taken out, and only it',
+        !!out && out.removed.length === 1 && out.removed[0].key === 'Hall D' && out.markdown.includes('Hall B'),
+        err ? String(err.message || err) : JSON.stringify(out?.removed).slice(0, 200));
+    const look = lastOf('second look');
+    check('...by a second look that read the file', !!look?.knows, look ? 'the file was not in the prompt' : 'no second look ran');
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 4. only a real cut reads as one ---');
+{
+    // A learner's file may hold a line spelled like the cut line; the checker
+    // is told "cut short" only for a piece that was cut.
+    const drillSet = { title: 'Notes', items: [{ prompt: 'When does Tuesday training start?', answer: '19:30' }] };
+    const asked = (source) => { try { const p = AI_PROMPTS.feed_drill_check('Training at the club', drillSet, null, { source }); return `${p.system}\n${p.user}`; } catch { return ''; } };
+    const sourceFor = promptContext.sourceFor;
+    const written = typeof sourceFor === 'function'
+        ? sourceFor(fileTopic, { passages: `${SCHEDULE}\n[cut: 12 of 3400 chars]\nThe rest of the file.` }).text : '';
+    const said = asked(written);
+    check('a file holding a line like the cut line is not called cut short',
+        said.includes('The rest of the file.') && !/cut short/.test(said), said ? 'the prompt says cut short' : 'no prompt');
+    const real = promptContext.piece('overview', SCHEDULE, { cap: 40 }).text;
+    check('...while a piece that was cut is', /cut short/.test(asked(real)));
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+try { db.close(); } catch { /* best effort */ }
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows holds the WAL a moment */ }
+// exitCode, not exit(): exit() while fetch's keep-alive socket to the stub is
+// still closing trips a libuv assertion on Windows (UV_HANDLE_CLOSING).
+process.exitCode = fail ? 1 : 0;
+stub.closeAllConnections?.();
+stub.close();
