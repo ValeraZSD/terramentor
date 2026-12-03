@@ -1601,8 +1601,10 @@ body > div[id^="dvisual-mermaid-"] {
    (the text accent is the bright one in dark). On a question's own accent
    bubble the tint would vanish: there the bubble is darkened under the word,
    with a light edge, and its white text stays readable. In forced colours
-   the box is an edge of the system Highlight colour with no fill, so the
-   word keeps the text colour the user's theme pairs with its background. */
+   the box is an outline of the system Highlight colour with no fill, so the
+   word keeps the text colour the user's theme pairs with its background; an
+   outline, because forced colours drop every box-shadow, and with no colour
+   takeover, which the app keeps for its few own controls. */
 .found-box {
   border-radius: 4px;
   background-color: rgb(var(--accent-fg-rgb) / 0.35);
@@ -1628,8 +1630,8 @@ body > div[id^="dvisual-mermaid-"] {
   .dark .found-box,
   .bg-accent > .found-layer > .found-box,
   .found-layer.found-over > .found-box {
-    forced-color-adjust: none;
     background-color: transparent;
-    box-shadow: inset 0 0 0 2px Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

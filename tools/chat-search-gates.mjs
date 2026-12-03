@@ -684,10 +684,11 @@ console.log('\n7b. the searched words in the opened conversation');
         && /loadHistory\(c\.id\)\s*\.catch\(e => \{\s*addToast\('error', tr\("Could not open the conversation"\), e\.message\);[\s\S]{0,200}if \(conversationIdRef\.current !== c\.id\) return;\s*jumpToRef\.current = null;\s*setFoundWords\(null\);\s*\}\)\s*\.finally\(\(\) => setLoadingHistory\(false\)\);\s*\}\s*return;/.test(drawer));
     ok('the marked word is the only mark: no message is framed or tinted for a search',
         !/foundMessageId|FOUND_MARK_MS|outline-accent/.test(drawer));
-    ok('the boxes are rounded tints of the text accent with an edge, darken a question\'s accent bubble instead, and are an edge of the system Highlight colour in forced colours',
+    ok('the boxes are rounded tints of the text accent with an edge, darken a question\'s accent bubble instead, and are an outline of the system Highlight colour in forced colours, with no colour takeover',
         /^\.found-box \{\s*border-radius: 4px;\s*background-color: rgb\(var\(--accent-fg-rgb\) \/ 0\.35\);\s*box-shadow: inset 0 0 0 1px rgb\(var\(--accent-fg-rgb\) \/ 0\.7\);/m.test(css)
         && /\.bg-accent > \.found-layer > \.found-box \{\s*background-color: rgb\(0 0 0 \/ 0\.3\);/.test(css) && /\.found-layer\.found-over > \.found-box \{\s*background-color: transparent;/.test(css)
-        && /forced-colors: active\)\s*\{\s*\.found-box,\s*\.dark \.found-box,\s*\.bg-accent > \.found-layer > \.found-box,\s*\.found-layer\.found-over > \.found-box\s*\{\s*forced-color-adjust: none;\s*background-color: transparent;\s*box-shadow: inset 0 0 0 2px Highlight;/.test(css)
+        && /forced-colors: active\)\s*\{\s*\.found-box,\s*\.dark \.found-box,\s*\.bg-accent > \.found-layer > \.found-box,\s*\.found-layer\.found-over > \.found-box\s*\{\s*background-color: transparent;\s*outline: 2px solid Highlight;\s*outline-offset: -2px;\s*\}/.test(css)
+        && !/\.found-[\s\S]{0,200}forced-color-adjust: none/.test(css.slice(css.indexOf('.found-box {')))
         && !/::highlight\(found-words\)/.test(css));
 }
 
