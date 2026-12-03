@@ -61,9 +61,10 @@ export function ColourChooser() {
     const themeTint = useStore(s => s.themeTint);
     const accentColor = useStore(s => s.accentColor);
     const appIcon = useStore(s => s.appIcon);
+    // One line per target, so the palette starts at the same height under all three.
     const line = target === 'page' ? tr("White is no tint at all.")
         : target === 'accent' ? tr("Projects keep their own colour.")
-        : null;
+        : tr("The tab and Windows shortcuts change now, the tray icon at the next start; the program file keeps its own icon.");
     const name: Record<Target, string> = {
         page: tr("Page colour"),
         accent: tr("Accent colour"),
@@ -82,7 +83,7 @@ export function ColourChooser() {
                     { value: 'icon', title: name.icon, label: <span className="inline-flex items-center gap-2"><span className="inline-flex rounded ring-1 ring-black/35 dark:ring-white/40"><IconPreview icon={appIcon} size={16} variant="tile" /></span>{tr("Icon")}</span> },
                 ]}
             />
-            {line && <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">{line}</p>}
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">{line}</p>
             <div className="mt-4" role="group" aria-label={name[target]}>
                 {target === 'page' && <ThemeTintField />}
                 {target === 'accent' && <AccentField />}

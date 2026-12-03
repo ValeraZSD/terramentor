@@ -4169,7 +4169,7 @@
   "The site your account and key were made on. Each region has its own keys.": "Le site où votre compte et votre clé ont été créés. Chaque région a ses propres clés.",
   "The source is no longer staged.": "La source n'est plus préparée.",
   "The stopped run is still stopping; try again in a moment": "L'exécution arrêtée est encore en train de s'arrêter ; réessayez dans un instant",
-  "The tab changes now, and on a desktop install so do the Start Menu, desktop and Startup shortcuts — the tray icon follows the next time the app starts. The program file's own icon is built in and keeps what it was packaged with, as does an already-installed web app until the system refreshes it.": "L'onglet change tout de suite, et sur une installation de bureau les raccourcis du menu Démarrer, du bureau et du démarrage automatique aussi — l'icône de la zone de notification suit au prochain lancement. L'icône du fichier programme est intégrée et garde celle de son empaquetage, tout comme une application web déjà installée jusqu'à ce que le système la rafraîchisse.",
+  "The tab and Windows shortcuts change now, the tray icon at the next start; the program file keeps its own icon.": "L'onglet et les raccourcis Windows changent tout de suite, l'icône de la zone de notification au prochain lancement ; le fichier programme garde sa propre icône.",
   "The time allowed must be a whole number of minutes, at least 1": "Le temps imparti doit être un nombre entier de minutes, d'au moins 1",
   "The time away must be a whole number of seconds, from 1 to a day": "Le temps d'absence doit être un nombre entier de secondes, de 1 à un jour",
   "The topic belongs to another project": "Le sujet appartient à un autre projet",

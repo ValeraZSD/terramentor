@@ -3932,7 +3932,7 @@
   "The site your account and key were made on. Each region has its own keys.": "Die Seite, auf der dein Konto und dein Schlüssel angelegt wurden. Jede Region hat ihre eigenen Schlüssel.",
   "The source is no longer staged.": "Die Quelle ist nicht mehr bereitgestellt.",
   "The stopped run is still stopping; try again in a moment": "Der gestoppte Lauf wird noch beendet; versuche es gleich noch einmal",
-  "The tab changes now, and on a desktop install so do the Start Menu, desktop and Startup shortcuts — the tray icon follows the next time the app starts. The program file's own icon is built in and keeps what it was packaged with, as does an already-installed web app until the system refreshes it.": "Der Tab ändert sich sofort, bei einer Desktop-Installation auch die Verknüpfungen im Startmenü, auf dem Desktop und im Autostart — das Symbol im Infobereich folgt beim nächsten Start. Das Symbol der Programmdatei ist fest eingebaut und bleibt so, wie es verpackt wurde; ebenso eine bereits installierte Web-App, bis das System sie auffrischt.",
+  "The tab and Windows shortcuts change now, the tray icon at the next start; the program file keeps its own icon.": "Der Tab und die Windows-Verknüpfungen ändern sich sofort, das Symbol im Infobereich beim nächsten Start; die Programmdatei behält ihr eigenes Symbol.",
   "The time allowed must be a whole number of minutes, at least 1": "Die erlaubte Zeit muss eine ganze Zahl von Minuten sein, mindestens 1",
   "The time away must be a whole number of seconds, from 1 to a day": "Die Abwesenheitszeit muss eine ganze Zahl von Sekunden sein, von 1 bis zu einem Tag",
   "The topic belongs to another project": "Das Thema gehört zu einem anderen Projekt",

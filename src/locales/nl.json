@@ -3932,7 +3932,7 @@
   "The site your account and key were made on. Each region has its own keys.": "De site waarop je account en sleutel zijn gemaakt. Elke regio heeft eigen sleutels.",
   "The source is no longer staged.": "De bron staat niet meer klaar.",
   "The stopped run is still stopping; try again in a moment": "De gestopte run is nog aan het stoppen; probeer het zo opnieuw",
-  "The tab changes now, and on a desktop install so do the Start Menu, desktop and Startup shortcuts — the tray icon follows the next time the app starts. The program file's own icon is built in and keeps what it was packaged with, as does an already-installed web app until the system refreshes it.": "Het tabblad verandert meteen, en bij een desktopinstallatie ook de snelkoppelingen in het startmenu, op het bureaublad en bij het opstarten — het pictogram in het systeemvak volgt de volgende keer dat de app start. Het pictogram van het programmabestand zelf zit ingebouwd en blijft zoals het is ingepakt, net als een al geïnstalleerde web-app tot het systeem die ververst.",
+  "The tab and Windows shortcuts change now, the tray icon at the next start; the program file keeps its own icon.": "Het tabblad en de Windows-snelkoppelingen veranderen meteen, het pictogram in het systeemvak bij de volgende start; het programmabestand houdt zijn eigen pictogram.",
   "The time allowed must be a whole number of minutes, at least 1": "De toegestane tijd moet een geheel aantal minuten zijn, minstens 1",
   "The time away must be a whole number of seconds, from 1 to a day": "De afwezige tijd moet een heel aantal seconden zijn, van 1 tot een dag",
   "The topic belongs to another project": "Het onderwerp hoort bij een ander project",

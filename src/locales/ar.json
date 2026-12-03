@@ -4880,7 +4880,7 @@
   "The site your account and key were made on. Each region has its own keys.": "الموقع الذي أنشئ عليه حسابك ومفتاحك. لكل منطقة مفاتيحها الخاصة.",
   "The source is no longer staged.": "لم يعد المصدر مجهزا.",
   "The stopped run is still stopping; try again in a moment": "لا يزال التشغيل الذي تم إيقافه قيد الإيقاف؛ يرجى إعادة المحاولة بعد قليل",
-  "The tab changes now, and on a desktop install so do the Start Menu, desktop and Startup shortcuts — the tray icon follows the next time the app starts. The program file's own icon is built in and keeps what it was packaged with, as does an already-installed web app until the system refreshes it.": "يتغير التبويب الآن، وفي التثبيت على الحاسوب تتغير أيضا اختصارات قائمة «ابدأ» وسطح المكتب وبدء التشغيل، وتتبعها أيقونة علبة النظام عند تشغيل التطبيق في المرة القادمة. أما أيقونة ملف البرنامج نفسه فمدمجة وتبقى كما حزمت، وكذلك تطبيق الويب المثبت مسبقا حتى يحدثها النظام.",
+  "The tab and Windows shortcuts change now, the tray icon at the next start; the program file keeps its own icon.": "يتغير التبويب واختصارات Windows الآن، وأيقونة علبة النظام عند التشغيل التالي؛ أما ملف البرنامج فيحتفظ بأيقونته.",
   "The time allowed must be a whole number of minutes, at least 1": "يجب أن يكون الوقت المسموح به عددا صحيحا من الدقائق، لا يقل عن 1",
   "The time away must be a whole number of seconds, from 1 to a day": "يجب أن يكون وقت الغياب عددا صحيحا من الثواني، من 1 إلى يوم كامل",
   "The topic belongs to another project": "الموضوع ينتمي إلى دورة أخرى",
