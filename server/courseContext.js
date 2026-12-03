@@ -1,7 +1,6 @@
 import db from './database.js';
-import { savedLessonParts } from './savedLessons.js';
+import { lessonReading } from './savedLessons.js';
 import { WORK_LEAF } from './today.js';
-import { teachingText } from './lessonSources.js';
 import { specFencesForReading } from './specFences.js';
 
 /**
@@ -237,14 +236,14 @@ function lastStudiedAt(nodeId) {
 
 /**
  * The previous topic's text: its served lessons, else its Overview + Material.
- * A lesson grounded in the course's documents is stored with a `Sources:` line
- * of document titles (lessonSources.js); that line is where the lesson came
- * from, not what it taught, and a writer shown it would cite a source it was
- * never given. `teachingText` takes it off, as it does for the question writer.
+ * The lessons are the parts the learner read, as the one lesson reader gives
+ * them (savedLessons.js `lessonReading`): without the `Sources:` line a
+ * lesson grounded in the course's documents is stored with, which says where
+ * the lesson came from, not what it taught (a writer shown it would cite a
+ * source it was never given).
  */
 function previousTopicText(nodeId) {
-    const shown = savedLessonParts(nodeId, { read: true }).map(p => teachingText(p.markdown || ''));
-    const lessons = shownLessonText(shown);
+    const lessons = lessonReading(nodeId, { read: true }).map(p => p.text).join('\n\n');
     if (lessons) return { source: 'shown', text: lessons };
 
     const node = db.prepare('SELECT description FROM live_nodes nodes WHERE id = ?').get(nodeId);
