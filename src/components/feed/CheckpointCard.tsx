@@ -6,6 +6,7 @@ import { Award, CheckCircle2, ShieldAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
 import ProgressBar from '../ui/ProgressBar';
+import LessonCardsList from './LessonCardsList';
 import { isReadyToProve } from '../../utils/tree';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
@@ -247,6 +248,8 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                     )}
                 </div>
             </div>
+
+            <LessonCardsList nodeId={card.nodeId} refresh={savedHere + gateClosedHere} />
 
             {/* Late and already known well enough to pass: this card IS the
                 check that closes it, so it says that, not "behind schedule"
