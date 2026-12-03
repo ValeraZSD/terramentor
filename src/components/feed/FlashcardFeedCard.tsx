@@ -271,13 +271,19 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                 </div>
             </div>
 
-            {!flipped && !locked && (
-                <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => setFlipped(true)} className="mt-3">
-                    {t("Reveal answer")}
-                </Button>
-            )}
-            {flipped && !locked && (
-                <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1} className="mt-3 grid grid-cols-4 gap-2 outline-none">
+            {/* Before the flip, Reveal answer covers the row the ratings will
+                fill, as in the review session: the card keeps its height when
+                it turns, and the ratings land where the button was. */}
+            {!locked && (
+                <div className="relative mt-3">
+                {!flipped && (
+                    <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => setFlipped(true)}
+                        className="absolute inset-0 z-10 h-full">
+                        {t("Reveal answer")}
+                    </Button>
+                )}
+                <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1} aria-hidden={!flipped}
+                    className={`grid grid-cols-4 gap-2 outline-none ${flipped ? '' : 'invisible'}`}>
                     {/* The sub-label is a MINUTE COUNT only where a minute count
                         means something, and in a feed it doesn't. A rating that
                         leaves the card on the (re)learning ladder schedules it
@@ -304,13 +310,15 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                                 spoken={next.learning ? undefined : words}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
-                                disabled={saving || down}
+                                disabled={!flipped || saving || down}
+                                tabIndex={flipped ? 0 : -1}
                                 title={next.learning
                                     ? t("{{label}} — comes back further down this feed (scheduled {{exact}})", { label: t(label), exact: words })
                                     : t("{{label}} — next review in {{exact}}", { label: t(label), exact: words })}
                             />
                         );
                     })}
+                </div>
                 </div>
             )}
             {/* Greyed ratings say why under them. */}

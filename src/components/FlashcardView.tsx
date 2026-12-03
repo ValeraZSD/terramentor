@@ -292,27 +292,30 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                 </div>
             </div>
 
-            {/* Actions. Before the flip, a real button turns the card: the
-                plate above is content. */}
-            {!queue.flipped && (
-                <div>
-                    <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => queue.setFlipped(true)}>
-                        {t("Reveal answer")}
-                    </Button>
-                </div>
-            )}
-            {queue.flipped && (
-                <div className="space-y-3">
+            {/* Actions. Before the flip, a real button turns the card (the
+                plate above is content) and covers the row the ratings will
+                fill, as in the review session: the card keeps its height when
+                it turns, and the ratings land where the button was. */}
+            <div className="space-y-3">
                     {/* Greyed ratings say why where the question stood; a card
-                        not due yet keeps its date on a known answer, unsent. */}
-                    {down && !notDueYet ? <RateLaterNote className="text-sm" /> : (
-                        <p className="text-center text-sm text-slate-500 dark:text-slate-400">
-                            {notDueYet
+                        not due yet keeps its date on a known answer, unsent.
+                        Before the flip the line only holds its height. */}
+                    {queue.flipped && down && !notDueYet ? <RateLaterNote className="text-sm" /> : (
+                        <p className="text-center text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
+                            {!queue.flipped ? ' ' : notDueYet
                                 ? t("Not due yet: if you knew it, it keeps its date.")
                                 : t("How well did you know this?")}
                         </p>
                     )}
-                    <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1} className="flex gap-2 outline-none">
+                    <div className="relative">
+                    {!queue.flipped && (
+                        <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => queue.setFlipped(true)}
+                            className="absolute inset-0 z-10 h-full">
+                            {t("Reveal answer")}
+                        </Button>
+                    )}
+                    <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1} aria-hidden={!queue.flipped}
+                        className={`flex gap-2 outline-none ${queue.flipped ? '' : 'invisible'}`}>
                         {ratings.map(rating => {
                             const days = notDueYet ? 0 : computeNextInterval(currentCard, rating, new Date(), retention).intervalDays;
                             return (
@@ -333,14 +336,15 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 // A rating that writes waits for the computer; a
                                 // "Knew it" that keeps the card's date writes nothing.
-                                disabled={saving || (down && !keepsItsDate(currentCard, rating))}
+                                disabled={!queue.flipped || saving || (down && !keepsItsDate(currentCard, rating))}
+                                tabIndex={queue.flipped ? 0 : -1}
                                 className="flex-1"
                             />
                             );
                         })}
                     </div>
-                </div>
-            )}
+                    </div>
+            </div>
 
             {/* Fix it where you met it — editing and deleting are the same
                 door, because a card you want gone and a card you want corrected

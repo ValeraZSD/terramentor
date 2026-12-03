@@ -160,6 +160,14 @@ const buttons = (host) => [...host.querySelectorAll('button')];
 const buttonSaying = (host, re) => buttons(host).find((b) => re.test(spoken(b)));
 /** A control inside a control: a screen reader reads the outer one's name and never reaches the inner. */
 const nested = (host) => host.querySelector('[role="button"] button, button button, [role="button"] [role="button"], button [role="button"]');
+/** Before the flip, Reveal answer lies over the ratings row it gives way to, so the card keeps its height when it turns. */
+const coversRatings = (reveal, host) => {
+    const group = host.querySelector('[role="group"]');
+    const tiles = group ? [...group.querySelectorAll('button[data-rating]')] : [];
+    return !!reveal && !!group && reveal.parentElement === group.parentElement && /\babsolute\b/.test(reveal.className)
+        && group.getAttribute('aria-hidden') === 'true' && /\binvisible\b/.test(group.className)
+        && tiles.length > 0 && tiles.every((b) => b.disabled && b.tabIndex === -1);
+};
 
 const COURSE = 7;
 // A recording on the question: its play button is the control a plate that was a button swallowed.
@@ -204,6 +212,7 @@ try {
         ok('no control inside another', !nested(m.host), nested(m.host)?.outerHTML.slice(0, 90));
         const reveal = buttonSaying(m.host, /^Reveal answer$/);
         ok('a real button says Reveal answer', !!reveal);
+        ok("…it covers the ratings row, hidden until the flip (the card keeps its height)", coversRatings(reveal, m.host), m.host.querySelector("[role=\"group\"]")?.outerHTML.slice(0, 120));
         const live = m.host.querySelector('[aria-live="polite"]');
         ok('the card face sits in a polite live region', !!live && /What bends light/.test(live.textContent), live?.outerHTML.slice(0, 90));
         ok('the old "Tap to reveal answer" line is gone (the button says it)', !/Tap to reveal/.test(m.host.textContent));
@@ -237,6 +246,7 @@ try {
         ok('no control inside another', !nested(m.host), nested(m.host)?.outerHTML.slice(0, 90));
         const reveal = buttonSaying(m.host, /^Reveal answer$/);
         ok('a real button says Reveal answer', !!reveal);
+        ok("…it covers the ratings row, hidden until the flip (the card keeps its height)", coversRatings(reveal, m.host), m.host.querySelector("[role=\"group\"]")?.outerHTML.slice(0, 120));
         const live = m.host.querySelector('[aria-live="polite"]');
         ok('the card face sits in a polite live region', !!live && /focal power/.test(live.textContent));
         ok('the old "Tap to reveal" line is gone', !/Tap to reveal/.test(m.host.textContent));
