@@ -1891,6 +1891,8 @@
   "Look up on Wolfram MathWorld": "Wolfram MathWorld で調べる",
   "Looked through your library": "ライブラリを調べました",
   "looked through your library {{count}} times_other": "ライブラリを{{count}}回検索",
+  "Looked through your old chats": "以前のチャットを調べました",
+  "looked through your old chats {{count}} times_other": "以前のチャットを{{count}}回検索",
   "looked up {{count}} projects_other": "{{count}}件のプロジェクトを参照",
   "looked up {{names}}": "{{names}}を参照",
   "Looks like a binary archive (ZIP/Office/jar). Only text-based files and PDF/DOCX/XLSX/PPTX are supported.": "バイナリのアーカイブ (ZIP/Office/jar) のようです。対応しているのはテキストファイルと PDF/DOCX/XLSX/PPTX だけです。",

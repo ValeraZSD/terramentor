@@ -694,7 +694,10 @@ may make up to `MAX_CALLS_PER_TURN` calls to read-only tools: `search_web` (only
 when "Let answers use the web" is on), `find_in_library` (local search over projects, topics, saved links
 and documents) and `project_state` (`server/projectState.js`: one course in depth,
 its progress, pace, open topics in order with their mastery, due cards and recent
-scores). An OpenAI-compatible endpoint gets native `tool_calls`; one that refuses
+scores), plus `find_in_chats` (`server/chatSearch.js`: the learner's other
+conversations, on the same index as the drawer's search, at most three quoted per
+lookup inside a fence marked as reference material; a deleted conversation is gone
+from the index with it). An OpenAI-compatible endpoint gets native `tool_calls`; one that refuses
 them, and Ollama, get a short text protocol whose parser is the safety boundary.
 The rounds are bounded too: at most `NATIVE_MAX_ROUNDS` with native tools, and
 `MAX_ROUNDS` of up to `MAX_CALLS_PER_ROUND` calls on the text protocol, all inside
