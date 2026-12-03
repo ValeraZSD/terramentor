@@ -170,6 +170,9 @@ export function lessonsPiece(nodeId, { before = Infinity, read = false, tokens =
     const render = (budget) => {
         if (!whole || tokensOf(full) <= budget) return full;
         const body = lessonText(parts, { tokens: budget - tokensOf(head) - MARK_TOKENS });
+        // A budget with no room for any part's text leaves only headings:
+        // the piece is dropped rather than sent as a list of titles.
+        if (body === lessonText(parts, { tokens: 0 })) return '';
         return body !== whole
             ? `${head}${body}\n[cut: ${body.length} of ${whole.length} chars]\n`
             : full;

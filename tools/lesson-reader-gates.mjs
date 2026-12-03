@@ -246,6 +246,12 @@ const CAP = pc.PIECE_TOKENS?.lessons;
     const short = tryOr(() => pc.lessonsPiece(T, { tokens: need - 1 }), null);
     check('...one token under it, cut and marked, and flagged cut', short?.cut === true && /\[cut: \d+ of \d+ chars\]/.test(short?.text ?? '') && short?.text !== all?.source);
     check('...within the cap it was given', tokensOf(short?.text ?? '') <= need - 1 + 10, `${tokensOf(short?.text ?? '')} of ${need - 1}`);
+    // A budget with no room for any part's text drops the piece, flagged cut,
+    // rather than sending the headings alone.
+    const tiny = tryOr(() => pc.lessonsPiece(L, { tokens: 60 }), null);
+    check('a budget with room for no part\'s text drops the piece, flagged cut', tiny?.text === '' && tiny?.cut === true, JSON.stringify(tiny?.text ?? null).slice(0, 160));
+    const roomy = tryOr(() => pc.lessonsPiece(L, { tokens: 400 }), null);
+    check('...a budget with some room keeps every part\'s start', [1, 2, 3].every(i => (roomy?.text ?? '').includes(`ZQLONG${i}START`)), (roomy?.text ?? '').slice(0, 200));
     const shares = text.split(/PART \d+: /).slice(1).map(s => s.length);
     check('...sharing the cap evenly over the parts', shares.length === 3 && Math.max(...shares) - Math.min(...shares) < 80, shares.join(' / '));
     const cjk = tryOr(() => pc.lessonsPiece(C), null);
