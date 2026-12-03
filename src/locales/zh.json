@@ -3734,6 +3734,7 @@
   "This card was reviewed again since, so that rating stays.": "这张卡片之后又被复习过，所以那次评分会保留。",
   "This change already gives it a new description.": "此更改已为它提供新的描述。",
   "This change puts something into “{{title}}”, so it is not deleted.": "此更改会向“{{title}}”中放入内容，因此不会删除它。",
+  "This change puts something into “{{title}}”, so it is not skipped.": "此更改会向“{{title}}”中放入内容，因此不会跳过它。",
   "This changed since the preview was drawn.": "自生成预览以来，这里已有变化。",
   "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.": "此 ChatGPT 账户无法在其他应用中使用其订阅。需要 ChatGPT Plus 或 Pro，工作账户可能不允许。",
   "This ChatGPT connection is being removed.": "这个 ChatGPT 连接正在被移除。",

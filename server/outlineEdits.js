@@ -57,7 +57,9 @@ const hasColumn = (table, col) => {
 
 // ---- what a step names ------------------------------------------------------------
 
+// A number or a string of digits; `true` or `[1]` would read as 1.
 const asId = (v) => {
+    if (typeof v !== 'number' && !(typeof v === 'string' && /^\s*\d+\s*$/.test(v))) return null;
     const n = Number(v);
     return Number.isInteger(n) && n > 0 ? n : null;
 };
@@ -178,6 +180,9 @@ function simulate(projectId, rawOps) {
     // What this block puts somewhere (new rows, moved rows) and the topics it re-describes.
     const placed = new Set();
     const described = new Set();
+    const newSections = new Set();
+    // Sections re-described: Apply leaves their lesson items alone, so Undo does too.
+    const feedKept = new Set();
     const refuse = (step, reason, params) => steps.push({ ...step, ok: false, reason, ...(params ? { params } : {}) });
 
     /** A node a step may name: live in this course, a topic or a section, not a note. */
@@ -194,7 +199,8 @@ function simulate(projectId, rawOps) {
         if (p.role !== 'topic') return k('That is a card section of a deck, not a part of the course outline.');
         // Under a topic the learner has started, it would stop being a topic and
         // its progress would leave every count.
-        if (!isSection(key) && p.hasState) return k('“{{title}}” is a topic you have started, so nothing can go inside it. Put new topics in a section instead.');
+        // A topic this block skips is closed too, as it would read in the next block.
+        if (!isSection(key) && (p.hasState || CLOSED.has(p.status))) return k('“{{title}}” is a topic you have started, so nothing can go inside it. Put new topics in a section instead.');
         return null;
     };
     /** Taking `id` out of its parent would leave a section with no topics. */
@@ -216,14 +222,18 @@ function simulate(projectId, rawOps) {
             if (op.op === 'add' && adds >= OUTLINE_MAX_ADDS) { refuse(base, k('At most {{max}} new topics at a time.'), { max: OUTLINE_MAX_ADDS }); continue; }
             const same = topicKids(parent).find(id => nodes.get(id).title.trim().toLowerCase() === title.toLowerCase());
             if (same) { refuse({ ...base, parent: label(parent) }, k('“{{title}}” is already there.'), { title }); continue; }
-            const description = op.op === 'add' && op.description ? topicDescription(op.description) : null;
+            const description = op.op === 'add' && op.description?.trim() ? topicDescription(op.description) : null;
+            // A scope given and refused is said, never dropped for an empty one.
+            if (op.op === 'add' && op.description?.trim() && !description) { refuse(base, k('A description is one or two sentences saying what the topic covers.')); continue; }
+            // Two new sections of one name: the preview could not tell them apart.
+            if (op.op === 'section' && newSections.has(title.toLowerCase())) { refuse({ ...base, parent: label(parent) }, k('“{{title}}” is already there.'), { title }); continue; }
             const becomesSection = parent !== null && !nodes.get(parent).fresh && !isSection(parent) ? label(parent) : null;
             const id = `new:${++tempId}`;
             nodes.set(id, { id, title, description: description ?? '', is_note: 0, role: 'topic', status: 'not_started', fresh: true, parent });
             attach(id, parent);
             placed.add(id);
             if (op.op === 'add') adds++;
-            else lastSection = id;
+            else { lastSection = id; newSections.add(title.toLowerCase()); }
             steps.push({ op: op.op, ok: true, temp: id, title, description, parent: label(parent), ...(becomesSection ? { becomesSection } : {}) });
             continue;
         }
@@ -276,6 +286,7 @@ function simulate(projectId, rawOps) {
             // One new description per topic and block: Undo restores the one before it.
             if (described.has(n.id)) { refuse(base, k('This change already gives it a new description.')); continue; }
             described.add(n.id);
+            if (isSection(n.id)) feedKept.add(n.id);
             const clears = isSection(n.id) ? 0 : prep('SELECT COUNT(*) AS n FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').get(n.id).n;
             steps.push({ op: 'describe', ok: true, node: n.id, title: n.title, parent: label(n.parent), was: n.description ?? '', description, clears, facts: factsOf(n) });
             n.description = description;
@@ -289,6 +300,13 @@ function simulate(projectId, rawOps) {
         // A note under it is someone's own text: it counts as the learner's.
         const notes = subtree(n.id).filter(id => typeof id === 'number' && !nodes.get(id).removed && nodes.get(id).is_note);
         const held = notes.length > 0 || under.some(id => nodes.get(id).hasState);
+        // Counted before its rows are marked removed, which empties it.
+        const wasSection = isSection(n.id);
+        // A topic this block adds here would stay open under a closed section.
+        if ((held || op.op === 'skip') && subtree(n.id).some(id => typeof id !== 'number' && !nodes.get(id).removed)) {
+            refuse(base, op.op === 'remove' ? k('This change puts something into “{{title}}”, so it is not deleted.') : k('This change puts something into “{{title}}”, so it is not skipped.'), { title: n.title });
+            continue;
+        }
         if (op.op === 'remove' && !held) {
             // What this block put there would go with it, unseen in the preview.
             if (subtree(n.id).some(id => placed.has(id))) { refuse(base, k('This change puts something into “{{title}}”, so it is not deleted.'), { title: n.title }); continue; }
@@ -297,7 +315,7 @@ function simulate(projectId, rawOps) {
             const where = label(n.parent);
             for (const id of subtree(n.id)) nodes.get(id).removed = true;
             detach(n.id);
-            steps.push({ op: 'remove', ok: true, node: n.id, title: n.title, parent: where, topics: leaves.length, section: isSection(n.id) || leaves.length > 1 });
+            steps.push({ op: 'remove', ok: true, node: n.id, title: n.title, parent: where, topics: leaves.length, section: wasSection });
             continue;
         }
         // Something of the learner's is here (or Skip was asked): close, never delete.
@@ -331,7 +349,7 @@ function simulate(projectId, rawOps) {
         .map(n => [n.id, n.parent_id, n.position, n.is_note, n.title]);
     const publicSteps = steps.map(({ temp, ...s }) => s);
     const stamp = createHash('sha256').update(JSON.stringify({ steps: publicSteps, shape: shape.sort((a, b) => a[0] - b[0]) })).digest('hex').slice(0, 32);
-    return { plan: { projectId: project.id, course: project.name, steps: publicSteps, stamp }, steps, nodes, order, original };
+    return { plan: { projectId: project.id, course: project.name, steps: publicSteps, stamp }, steps, nodes, order, original, feedKept };
 }
 
 /** The preview: what each step would do, and the stamp Apply must bring back. */
@@ -374,12 +392,13 @@ export function applyOutline({ projectId, ops, stamp, source = null }) {
             const id = Number(prep(`INSERT INTO nodes (project_id, parent_id, title, description, status, is_note, position, generated_by)
                 VALUES (?, ?, ?, ?, 'not_started', 0, 0, ?)`).run(pid, idOf(n.parent), n.title, n.description || '', provenance).lastInsertRowid);
             real.set(s.temp, id);
-            after.created.push({ id, title: n.title });
+            after.created.push({ id, title: n.title, description: n.description || '' });
         }
         for (const s of doable) {
             if (s.op === 'describe') {
                 const row = prep('SELECT uuid, description, generated_by FROM live_nodes nodes WHERE id = ?').get(s.node);
-                const feed = prep('SELECT * FROM feed_items WHERE node_id = ? AND consumed_at IS NULL ORDER BY id').all(s.node);
+                // null: Apply left the lesson items alone, and Undo leaves them too.
+                const feed = sim.feedKept.has(s.node) ? null : prep('SELECT * FROM feed_items WHERE node_id = ? AND consumed_at IS NULL ORDER BY id').all(s.node);
                 before.described[s.node] = { description: row.description ?? '', generated_by: row.generated_by ?? null, feed };
                 prep(`UPDATE nodes SET description = ?, generated_by = ?, updated_at = ${NOW_ISO} WHERE id = ?`).run(s.description, provenance ?? row.generated_by ?? null, s.node);
                 // A topic's lessons written from the old scope are stale: written again from the
@@ -484,8 +503,9 @@ export function undoOutline(rec) {
             // comes back under its own id (feed_items is AUTOINCREMENT, so a
             // deleted id is never handed out again). One whose slot (node, kind,
             // seq) a lesson read since has taken stays out: that one is read.
-            prep('DELETE FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').run(id);
-            for (const f of was.feed) {
+            // A section's items Apply left alone (feed null) are not touched here either.
+            if (was.feed) prep('DELETE FROM feed_items WHERE node_id = ? AND consumed_at IS NULL').run(id);
+            for (const f of was.feed ?? []) {
                 const cols = Object.keys(f);
                 prep(`INSERT OR IGNORE INTO feed_items (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map(c => f[c]));
             }
@@ -500,6 +520,8 @@ export function undoOutline(rec) {
         const above = prep(`WITH RECURSIVE up(id) AS (SELECT ? UNION SELECT n.parent_id FROM nodes /* with deleted */ n JOIN up ON n.id = up.id WHERE n.parent_id IS NOT NULL)
             SELECT 1 FROM up WHERE id = ?`).pluck();
         const moved = new Set(after.moved);
+        const putBack = new Set();
+        const lists = new Set();
         for (const [key, place] of Object.entries(after.shape)) {
             const id = Number(key);
             const was = before.shape[key];
@@ -512,7 +534,19 @@ export function undoOutline(rec) {
                 continue;
             }
             setPlace.run(was[0] ?? null, was[1], id);
+            putBack.add(id);
+            lists.add(was[0] ?? null);
             if (moved.has(id)) restored++;
+        }
+        // A list a row came back into is numbered 0…n again: a row the learner
+        // placed since may hold the number one came back to. On a tie the row
+        // put back goes first, so what the learner put after it stays after it.
+        const siblings = prep('SELECT id, position FROM live_nodes nodes WHERE project_id = ? AND parent_id IS ? ORDER BY position, id');
+        const renumber = prep(`UPDATE nodes SET position = ?, updated_at = ${NOW_ISO} WHERE id = ?`);
+        for (const parent of lists) {
+            const rows = siblings.all(pid, parent);
+            rows.sort((a, b) => a.position - b.position || (putBack.has(b.id) - putBack.has(a.id)) || a.id - b.id);
+            rows.forEach((r, i) => { if (r.position !== i) renumber.run(i, r.id); });
         }
         // New rows last, newest first: a section's topics go before the section.
         // One the learner has made theirs stays: started, renamed, holding
@@ -525,7 +559,11 @@ export function undoOutline(rec) {
         for (const c of [...after.created].reverse()) {
             const n = nodes.get(c.id);
             if (!n) continue;
-            if (n.title !== c.title || n.hasState || holds.get({ id: c.id })) { keep(c.id, n.title); continue; }
+            // Re-described or moved since (read before this Undo moved anything): theirs too.
+            const placed = after.shape[c.id];
+            const changed = (c.description != null && (n.description ?? '') !== c.description)
+                || (placed && ((n.parent_id ?? null) !== (placed[0] ?? null) || n.position !== placed[1]));
+            if (n.title !== c.title || n.hasState || changed || holds.get({ id: c.id })) { keep(c.id, n.title); continue; }
             softDelete('nodes', c.id, { by: BY_APP });
             restored++;
         }

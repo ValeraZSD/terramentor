@@ -3972,6 +3972,7 @@
   "This card was reviewed again since, so that rating stays.": "Bu kart o zamandan beri yeniden tekrar edildi, bu yüzden o puan kalıyor.",
   "This change already gives it a new description.": "Bu değişiklik ona zaten yeni bir açıklama veriyor.",
   "This change puts something into “{{title}}”, so it is not deleted.": "Bu değişiklik “{{title}}” içine bir şey koyuyor, bu yüzden silinmiyor.",
+  "This change puts something into “{{title}}”, so it is not skipped.": "Bu değişiklik “{{title}}” içine bir şey koyuyor, bu yüzden atlanmıyor.",
   "This changed since the preview was drawn.": "Önizleme çizildiğinden beri bu değişti.",
   "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.": "Bu ChatGPT hesabı planını diğer uygulamalarda kullanamaz. ChatGPT Plus veya Pro gerekir ve bir iş hesabı buna izin vermeyebilir.",
   "This ChatGPT connection is being removed.": "Bu ChatGPT bağlantısı kaldırılıyor.",

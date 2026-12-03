@@ -3734,6 +3734,7 @@
   "This card was reviewed again since, so that rating stays.": "このカードはその後もう一度復習されたため、その評価はそのまま残ります。",
   "This change already gives it a new description.": "この変更ですでに新しい説明を付けています。",
   "This change puts something into “{{title}}”, so it is not deleted.": "この変更で「{{title}}」に項目を入れるため、削除しません。",
+  "This change puts something into “{{title}}”, so it is not skipped.": "この変更で「{{title}}」に項目を入れるため、スキップしません。",
   "This changed since the preview was drawn.": "プレビューが表示された後に、これは変更されました。",
   "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.": "この ChatGPT アカウントは、ほかのアプリでプランを使えません。ChatGPT Plus または Pro が必要で、職場のアカウントでは許可されないことがあります。",
   "This ChatGPT connection is being removed.": "この ChatGPT 接続は削除されている途中です。",

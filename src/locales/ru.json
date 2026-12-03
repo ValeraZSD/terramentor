@@ -4448,6 +4448,7 @@
   "This card was reviewed again since, so that rating stays.": "С тех пор эту карточку уже повторили снова, поэтому та оценка остаётся.",
   "This change already gives it a new description.": "Это изменение уже задаёт ему новое описание.",
   "This change puts something into “{{title}}”, so it is not deleted.": "Это изменение добавляет что-то в «{{title}}», поэтому оно не удаляется.",
+  "This change puts something into “{{title}}”, so it is not skipped.": "Это изменение добавляет что-то в «{{title}}», поэтому оно не пропускается.",
   "This changed since the preview was drawn.": "Это изменилось с тех пор, как был построен предпросмотр.",
   "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.": "Этот аккаунт ChatGPT не может использовать подписку в других приложениях. Нужен ChatGPT Plus или Pro, а рабочий аккаунт может это запрещать.",
   "This ChatGPT connection is being removed.": "Это подключение ChatGPT удаляется.",

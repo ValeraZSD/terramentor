@@ -4448,6 +4448,7 @@
   "This card was reviewed again since, so that rating stays.": "Ta karta została od tego czasu powtórzona ponownie, więc ta ocena zostaje.",
   "This change already gives it a new description.": "Ta zmiana już nadaje mu nowy opis.",
   "This change puts something into “{{title}}”, so it is not deleted.": "Ta zmiana dodaje coś do „{{title}}”, więc nie jest usuwane.",
+  "This change puts something into “{{title}}”, so it is not skipped.": "Ta zmiana dodaje coś do „{{title}}”, więc nie jest pomijane.",
   "This changed since the preview was drawn.": "To zmieniło się od czasu przygotowania podglądu.",
   "This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.": "To konto ChatGPT nie może używać swojego planu w innych aplikacjach. Potrzebny jest ChatGPT Plus lub Pro, a konto firmowe może na to nie pozwalać.",
   "This ChatGPT connection is being removed.": "To połączenie z ChatGPT jest usuwane.",
