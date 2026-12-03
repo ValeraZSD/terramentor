@@ -16,6 +16,8 @@ import { canonicalRef, isOpenMockRef, listReports, resolveTarget } from './itemR
 // of the cross-project snapshot, so it has to stay a briefing, not a dump.
 const PAGE_MATERIAL_CHARS = 1800;
 const PAGE_LESSON_CHARS = 2500;
+// The topic's written lesson, in the topic block: estimated tokens.
+const PAGE_LESSONS_TOKENS = 2000;
 const PAGE_MISSES = 3;
 const PAGE_MISS_CHARS = 220;
 /** Enough of a course's description to rewrite it from. */
@@ -287,8 +289,10 @@ export function buildPageContext(context) {
             if (look) lines.push(look);
             // The whole of what the topic's teaching is written from: Overview,
             // the learner's notes, subtopics, resources, what they have already
-            // finished in this course and what genuinely comes next.
-            const known = buildNodeContext(node.id, { completedTopics: true, curriculumPosition: true, profile: false, goal: false }).trim();
+            // finished in this course and what genuinely comes next, and the
+            // lesson written for it so far (held to a smaller share: the
+            // assistant can open the whole topic with `read_topic`).
+            const known = buildNodeContext(node.id, { completedTopics: true, curriculumPosition: true, profile: false, goal: false, lessons: { tokens: PAGE_LESSONS_TOKENS } }).trim();
             if (known) lines.push(`What the app holds on this topic:\n${known}`);
 
             const material = topicMaterial(node.id);

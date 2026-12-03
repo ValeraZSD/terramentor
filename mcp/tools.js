@@ -204,7 +204,7 @@ export function buildServer({ version, appFor }) {
 
     server.registerTool('topic_material', {
         title: 'A topic\'s lesson text',
-        description: 'One topic as the course holds it: its Overview, its Material (the lesson text) and the topics under it. '
+        description: 'One topic as the course holds it: its Overview, its Material, the lesson written for it part by part, and the topics under it. '
             + 'Teach from this so you follow the course\'s own notation and level. The learner\'s private notes are never included. '
             + 'A long topic comes in parts: the answer says which "from" to ask for next.',
         inputSchema: z.object({

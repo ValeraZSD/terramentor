@@ -27,6 +27,7 @@
  */
 import db from './database.js';
 import { chunkPage } from './lessonSources.js';
+import { lessonReading } from './savedLessons.js';
 import { ambiguousProjectText, findProject } from './projectState.js';
 import { LEAF_STATUS } from './today.js';
 
@@ -449,8 +450,13 @@ export function findTopic(ref) {
  * (server/agentReads.js) is a program that reads the library from elsewhere,
  * which is the export contract's case, and private notes are opt-in there.
  * `next(nodeId, offset)` words the "read on" line for that reader's own tool.
+ *
+ * `lessons: true` adds the lesson written for the topic, part by part, as the
+ * one lesson reader gives it (savedLessons.js `lessonReading`: a part the
+ * learner reported is left out); a reader names it, so a caller that wants
+ * only the filing does not get it.
  */
-export function readTopic(arg, { budget = readBudget(), notes = true, next: nextCall = null } = {}) {
+export function readTopic(arg, { budget = readBudget(), notes = true, lessons = false, next: nextCall = null } = {}) {
     const ref = parseReadArg(arg);
     if (ref.id == null && !ref.title) {
         return { context: `"${arg}" does not name a topic. Call read_topic with a nodeId from project_state or find_in_library.`, count: 0, summary: 'nothing' };
@@ -469,6 +475,10 @@ export function readTopic(arg, { budget = readBudget(), notes = true, next: next
     const sections = [];
     if (String(node.description || '').trim()) sections.push(`OVERVIEW:\n${String(node.description).trim()}`);
     for (const m of material) sections.push(`MATERIAL "${m.title}":\n${String(m.description).trim()}`);
+    if (lessons) {
+        const parts = lessonReading(node.id);
+        if (parts.length) sections.push(`THE LESSON WRITTEN FOR THIS TOPIC (what the learner is taught, part by part):\n${parts.map(p => `PART ${p.partIndex}: ${p.title}\n${p.text}`).join('\n\n')}`);
+    }
     if (notes && String(node.notes || '').trim()) {
         sections.push(`THE LEARNER'S OWN PRIVATE NOTES on this topic (theirs — use them to understand what they think; never present them as a source):\n${String(node.notes).trim()}`);
     }
@@ -478,7 +488,7 @@ export function readTopic(arg, { budget = readBudget(), notes = true, next: next
     const header = `Topic "${node.title}" (nodeId ${node.id}, projectId ${node.project_id}) in project "${node.project_name}"${parent ? `, under "${parent.title}"` : ''} — status ${node.status || 'not_started'}${node.is_note ? ' (this is a piece of Material, not a topic)' : ''}.`;
     const body = sections.join('\n\n');
     if (!body) {
-        return { context: `${header}\nIt has no Overview, no Material${notes ? ' and no notes' : ''} yet — nothing is written on it. Say so.`, count: 1, label: node.title, summary: 'empty' };
+        return { context: `${header}\nIt has no Overview, no Material${lessons ? ', no lesson' : ''}${notes ? ' and no notes' : ''} yet — nothing is written on it. Say so.`, count: 1, label: node.title, summary: 'empty' };
     }
     const from = Math.min(Math.max(0, ref.from ?? 0), body.length);
     const text = cutAt(body.slice(from), room);

@@ -323,8 +323,8 @@ const readDocumentTool = (budget = readBudget()) => ({
 });
 
 /**
- * One topic's own text: Overview, Material, the learner's notes, and the
- * topics under a section. project_state names every topic; this one quotes
+ * One topic's own text: Overview, Material, the lesson written for it, the
+ * learner's notes, and the topics under a section. project_state names every topic; this one quotes
  * them, so "what does my course say about X" is not answered from a snippet.
  */
 const readTopicTool = (budget = readBudget()) => ({
@@ -332,10 +332,10 @@ const readTopicTool = (budget = readBudget()) => ({
     minArg: 1,
     param: 'topic',
     arg: 'a topic\'s nodeId (from project_state, find_in_library or the snapshot), optionally followed by "from N" to continue a long one',
-    why: 'what one topic of a course actually says — its Overview, its Material, the learner\'s own notes on it, and the topics under a section — when an answer needs the course\'s own text rather than its title',
+    why: 'what one topic of a course actually says — its Overview, its Material, the lesson written for it, the learner\'s own notes on it, and the topics under a section — when an answer needs the course\'s own text rather than its title',
     note: (q) => `Reading topic “${q}”`,
     async run(query) {
-        return readTopic(query, { budget });
+        return readTopic(query, { budget, lessons: true });
     },
 });
 
