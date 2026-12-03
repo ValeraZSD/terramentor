@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { usePortalAccent } from '../hooks/usePortalAccent';
 import { focusIsLost } from '../utils/a11y';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { useInertPage } from '../hooks/useInertPage';
 import { usePhysicalKeyboard } from '../utils/platform';
 import { api } from '../api';
 import { Flashcard } from '../types';
@@ -13,7 +14,7 @@ import { useStore } from '../store';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, formatInterval, requeueAt, isStaleUndo, retryOrNew, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, formatInterval, spokenInterval, requeueAt, isStaleUndo, retryOrNew, ReviewRating, UnsentRating } from '../utils/srs';
 import {
     ArrowLeft, RotateCcw, Brain,
     BookOpen, ChevronRight, CheckCircle2, Check,
@@ -145,6 +146,9 @@ function SessionSurface({ className = '', label, children }: { className?: strin
     // arrow, and a session is not something a stray key should end.
     // `data-owns-keyboard` keeps the app-wide `c` / `a` from opening a panel
     // UNDER the session and taking focus out of it.
+    // The page behind is inert as well: a screen reader's browse mode moves by
+    // its own keys, not by Tab, and walked out onto the page and pressed it.
+    useInertPage(true);
     const surfaceRef = useRef<HTMLDivElement>(null);
     useDialogFocus(true, surfaceRef);
     return (
@@ -980,11 +984,14 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         )}
                         <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1}
                             className={`grid grid-cols-4 gap-2 sm:gap-3 transition-opacity outline-none ${queue.flipped ? '' : 'invisible opacity-0'}`} aria-hidden={!queue.flipped}>
-                            {RATING_ORDER.map((rating, idx) => (
+                            {RATING_ORDER.map((rating, idx) => {
+                                const days = computeNextInterval(currentCard, rating, new Date(), retention).intervalDays;
+                                return (
                                 <RatingButton
                                     key={rating}
                                     rating={rating}
-                                    when={formatInterval(computeNextInterval(currentCard, rating, new Date(), retention).intervalDays, t)}
+                                    when={formatInterval(days, t)}
+                                    spoken={spokenInterval(days, t)}
                                     onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                     armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                     disabled={!queue.flipped || saving || down}
@@ -999,7 +1006,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                     // breakpoint).
                                     keycap={hasKeyboard ? String(idx + 1) : undefined}
                                 />
-                            ))}
+                                );
+                            })}
                         </div>
                         </div>
                         </>
