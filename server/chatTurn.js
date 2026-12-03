@@ -646,6 +646,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                     // the one that refused, which after a fallback is not the
                     // first choice (`failedOn`, ai.js).
                     nativeToolsRefused.add(e.failedOn ? endpointKey(e.failedOn) : nativeKey);
+                    // The native context left out the text protocol's lookup
+                    // lines; without them a turn told to run project_state cannot.
+                    // Once: a picture retry runs this branch again.
+                    const tail = toolTailRule(ragTools);
+                    if (!system.includes(tail)) system = `${system}${tail}`;
                     console.log('[tools] endpoint refused native tools; falling back to the text protocol');
                 } else {
                     // A turn that streamed and then died keeps its partial,

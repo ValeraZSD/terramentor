@@ -215,7 +215,9 @@ export function projectStateText(projectId, { markers = true } = {}) {
         // The rest by id and title only, so a change to the outline can name any
         // of them, and a long course still costs a few words a topic.
         const rest = open.slice(OPEN_TOPICS_LISTED, OPEN_TOPICS_NAMED);
-        if (rest.length) lines.push(`More open topics (nodeId · title): ${rest.map(t => `${t.id} · ${t.title}`).join('; ')}`);
+        // The section's id too: two sections may each hold a "Practice".
+        const inId = (t) => { const p = byNode.get(t.id)?.parent_id; return p != null && byNode.has(p) ? ` (in ${p})` : ''; };
+        if (rest.length) lines.push(`More open topics (nodeId · title (in sectionId)): ${rest.map(t => `${t.id} · ${t.title}${inId(t)}`).join('; ')}`);
         if (open.length > OPEN_TOPICS_NAMED) lines.push(`(${open.length - OPEN_TOPICS_NAMED} more open topics not listed)`);
     } else if (topics.length) {
         lines.push('', 'Every topic is closed.');
