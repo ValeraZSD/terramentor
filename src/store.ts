@@ -960,6 +960,8 @@ interface AppState {
      * (re)learning ladder. Appended, never inserted — see the implementation.
      */
     requeueFeedCard: (key: string, card: GlobalDueFlashcard, dueAt: number) => void;
+    /** Takes back the copies a rating of `key` put further down the stream (`requeueFeedCard`): its Undo. */
+    dropRequeuedFeedCards: (key: string) => void;
     updateFeedStats: (stats: FeedStats) => void;
     /** Deep-link into another project's tree at a specific node. */
     openProjectNode: (projectId: number, nodeId: number) => void;
@@ -2618,6 +2620,16 @@ export const useStore = create<AppState>((set, get) => ({
                 feedCards: [...state.feedCards.slice(0, end), again, ...state.feedCards.slice(end)],
             };
         });
+    },
+
+    dropRequeuedFeedCards: (key) => {
+        // Only copies of THIS rating: a copy's own requeue key starts with it
+        // too, and is dropped with it. A copy already rated cannot be here:
+        // that rating changed the card, so the server refused the undo first.
+        const prefix = `${key}-again`;
+        set(state => state.feedCards.some(c => c.key.startsWith(prefix))
+            ? { feedCards: state.feedCards.filter(c => !c.key.startsWith(prefix)) }
+            : {});
     },
 
     updateFeedStats: (stats) => {

@@ -1,14 +1,16 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import ReadAloudButton from '../ui/ReadAloudButton';
 import { useConfirmPress } from '../../hooks/useConfirmPress';
 import { api } from '../../api';
 import { useStore } from '../../store';
-import { onActivateKey } from '../../utils/a11y';
+import { focusIsLost } from '../../utils/a11y';
+import { Button } from '../ui/Button';
+import { Undo2 } from 'lucide-react';
 import FeedCardShell from './FeedCardShell';
 import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
 import { FeedFlashcardCard } from '../../types';
-import { computeSrsUpdate, computeNextInterval, formatInterval, requeueAt, retryOrNew, ReviewRating, UnsentRating } from '../../utils/srs';
+import { computeSrsUpdate, computeNextInterval, formatInterval, spokenInterval, requeueAt, retryOrNew, isStaleUndo, ReviewRating, UnsentRating } from '../../utils/srs';
 import { useServerDown } from '../../hooks/useServerDown';
 import { RateLaterNote } from '../ConnectionLine';
 import { lostWithServer, serverDown } from '../../utils/serverReach';
@@ -59,6 +61,10 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const down = useServerDown();
     /** The rating write that failed, resent as-is if the same rating is pressed again (`retryOrNew`). */
     const unsent = useRef<UnsentRating | null>(null);
+    /** The card's schedule before the rating that landed: what Undo writes back. */
+    const beforeRating = useRef<{ snapshot: Record<string, unknown>; isNew: boolean } | null>(null);
+    const [undoing, setUndoing] = useState(false);
+    const [refocus, setRefocus] = useState(false);
 
     // The text the learner corrected is the text shown, without a reload.
     const fc = edited ? { ...card.card, ...edited } : card.card;
@@ -79,6 +85,21 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const { aside, setAside } = useSetAside(ref, card.key, holds, release);
     const { done, locked } = feedCardLock({ feedDone, rated: ratedWith !== null, holds, deleted, setAsideHere: aside });
 
+    // The flip takes away the Reveal button that held focus, so focus moves to
+    // the ratings, and back to Reveal answer when the card is turned back from
+    // there. Only on a flip, never as a card scrolls in: a feed card never
+    // takes focus by arriving.
+    const revealRef = useRef<HTMLButtonElement>(null);
+    const ratingsRef = useRef<HTMLDivElement>(null);
+    const lastFlipped = useRef(flipped);
+    useEffect(() => {
+        if (lastFlipped.current === flipped) return;
+        lastFlipped.current = flipped;
+        const active = document.activeElement;
+        if (flipped) { if (focusIsLost(active)) ratingsRef.current?.focus(); }
+        else if (focusIsLost(active) || ratingsRef.current?.contains(active)) revealRef.current?.focus();
+    }, [flipped]);
+
     const handleSaved = (saved: Flashcard) => {
         setEdited(saved);
         // An edit settles the report on the server: ask, so the card opens again.
@@ -92,9 +113,10 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             // The write that failed, again, when the same rating is pressed
             // again: recomputed, it would carry a new review stamp and count a
             // review that did land (and only lost its reply) twice.
-            const { update } = retryOrNew(unsent, fc, rating, retention);
+            const { update, snapshot } = retryOrNew(unsent, fc, rating, retention);
             const saved = await api.updateFlashcard(fc.id, update);
             unsent.current = null;
+            beforeRating.current = { snapshot, isNew: !!card.isNew };
             setRatedWith(rating);
             // A rating that leaves the card on a (re)learning ladder schedules it
             // minutes away, so it belongs later in THIS scroll rather than in
@@ -122,6 +144,56 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
         }
     };
 
+    /**
+     * Take the rating back, as Undo does in a review session: a tap on the
+     * wrong tile (a phone, a thumb) is otherwise final. The card's schedule
+     * before the rating is written back, a copy the rating put further down
+     * the stream goes, the header's count steps back, and the ratings are
+     * offered again with focus on them.
+     */
+    const handleUndo = async () => {
+        const before = beforeRating.current;
+        if (!before || undoing || serverDown()) return;
+        setUndoing(true);
+        try {
+            const restored = await api.updateFlashcard(fc.id, before.snapshot as Partial<Flashcard>);
+            beforeRating.current = null;
+            setEdited({ ...fc, ...restored });
+            useStore.getState().dropRequeuedFeedCards(card.key);
+            const header = useStore.getState().feedHeader;
+            if (header) {
+                const s = header.stats;
+                updateFeedStats({
+                    ...s,
+                    itemsDoneToday: Math.max(0, s.itemsDoneToday - 1),
+                    cardsReviewedToday: Math.max(0, s.cardsReviewedToday - 1),
+                    newCardsIntroducedToday: Math.max(0, s.newCardsIntroducedToday - (before.isNew ? 1 : 0)),
+                });
+            }
+            setRatedWith(null);
+            unmarkFeedCardDone(card.key);
+            setRefocus(true);
+        } catch (e: any) {
+            if (await lostWithServer(e)) return;
+            if (isStaleUndo(e)) {
+                // Rated again since, here further down or on another device:
+                // that rating stands.
+                beforeRating.current = null;
+                addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
+            } else {
+                addToast('error', t("Couldn't undo that"), e?.message);
+            }
+        } finally {
+            setUndoing(false);
+        }
+    };
+    // The Undo button that held focus is gone: the ratings it brought back take it.
+    useEffect(() => {
+        if (!refocus || locked) return;
+        setRefocus(false);
+        if (focusIsLost(document.activeElement)) ratingsRef.current?.focus();
+    }, [refocus, locked]);
+
     return (
         <FeedCardShell
             projectColor={fc.project_color}
@@ -133,8 +205,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             subtitle={card.requeuedAt
                 ? t("Again — second look")
                 : card.isNew ? t("New card — first look") : t("Review")}
-            // The flag sits in the card's own top-right, beside its chip: the
-            // face below is one big button (tap to flip) and may not hold one.
+            // The flag sits in the card's own top-right, beside its chip, with
+            // the card's other controls outside the face it is about.
             badge={(
                 <>
                     {card.requeuedAt ? (
@@ -153,14 +225,15 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             // already says "Reported", and a tick beside it read as "fixed".
             done={done && !holds}
         >
+            {/* The face is CONTENT, not a button: a button's children are read
+                as one name, the face's own audio button sat inside it, and the
+                flip was said only as "pressed". A click still turns it, for the
+                pointer; the keyboard and a screen reader use Reveal answer. */}
+            {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a pointer shortcut; Reveal answer is the control */}
             <div
+                data-card-plate
                 onClick={() => !locked && setFlipped(f => !f)}
-                onKeyDown={onActivateKey(() => !locked && setFlipped(f => !f))}
-                role="button"
-                tabIndex={0}
-                // Named by the card's own words: a label would replace them.
-                aria-pressed={flipped}
-                className={`min-h-[120px] p-5 rounded-xl border-2 outline-none transition-colors duration-300 focus-visible:ring-2 focus-visible:ring-accent/70 bg-slate-50 dark:bg-slate-900/40 ${locked ? '' : 'cursor-pointer'} ${flipped
+                className={`min-h-[120px] p-5 rounded-xl border-2 transition-colors duration-300 bg-slate-50 dark:bg-slate-900/40 ${locked ? '' : 'cursor-pointer'} ${flipped
                     ? 'border-accent/40'
                     : 'border-slate-200 dark:border-slate-600'}`}
             >
@@ -173,8 +246,9 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                         because something drifted into view is hostile. The front's
                         clip has a button and waits to be pressed; the flip then
                         says the question first (`sayQuestion`), since nothing
-                        said it yet. */}
-                    <div ref={faceRef} className="contents">
+                        said it yet. The polite region reads the answer once
+                        on the flip. */}
+                    <div ref={faceRef} aria-live="polite" className="w-full">
                         <CardFace
                             front={fc.front}
                             back={fc.back}
@@ -188,14 +262,16 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                             size="feed"
                         />
                     </div>
-                    {!flipped && !locked && (
-                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">{t("Tap to reveal")}</p>
-                    )}
                 </div>
             </div>
 
+            {!flipped && !locked && (
+                <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => setFlipped(true)} className="mt-3">
+                    {t("Reveal answer")}
+                </Button>
+            )}
             {flipped && !locked && (
-                <div className="mt-3 grid grid-cols-4 gap-2">
+                <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1} className="mt-3 grid grid-cols-4 gap-2 outline-none">
                     {/* The sub-label is a MINUTE COUNT only where a minute count
                         means something, and in a feed it doesn't. A rating that
                         leaves the card on the (re)learning ladder schedules it
@@ -217,6 +293,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                                 key={rating}
                                 rating={rating}
                                 when={next.learning ? t("soon") : exact}
+                                spoken={next.learning ? undefined : spokenInterval(next.intervalDays, t)}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 disabled={saving || down}
@@ -237,16 +314,24 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 text-center">{t("Card deleted")}</p>
             )}
             {done && ratedWith && (
-                <p className="mt-2 text-sm text-slate-500 dark:text-slate-400 text-center">
-                    {requeueAt(computeSrsUpdate(fc, ratedWith, new Date(), retention)) !== null
-                        // "Next review in 10m" is true and useless here: it reads
-                        // as a date, and what the learner needs to know is that
-                        // the card is coming back before they finish scrolling.
-                        // The exact step was in brackets and is gone with the
-                        // minute counts on the buttons, for the same reason.
-                        ? t("Coming back later in this feed")
-                        : t("Next review in {{interval}}", { interval: formatInterval(computeNextInterval(fc, ratedWith, new Date(), retention).intervalDays, t) })}
-                </p>
+                <div className="mt-2 flex items-center justify-center gap-2">
+                    <p className="text-sm text-slate-500 dark:text-slate-400 text-center">
+                        {requeueAt(computeSrsUpdate(fc, ratedWith, new Date(), retention)) !== null
+                            // "Next review in 10m" is true and useless here: it reads
+                            // as a date, and what the learner needs to know is that
+                            // the card is coming back before they finish scrolling.
+                            // The exact step was in brackets and is gone with the
+                            // minute counts on the buttons, for the same reason.
+                            ? t("Coming back later in this feed")
+                            : t("Next review in {{interval}}", { interval: spokenInterval(computeNextInterval(fc, ratedWith, new Date(), retention).intervalDays, t) })}
+                    </p>
+                    {beforeRating.current && (
+                        <Button size="sm" variant="quiet" onClick={() => void handleUndo()} busy={undoing} disabled={down}
+                            icon={<Undo2 className="w-4 h-4" aria-hidden="true" />}>
+                            {t("Undo")}
+                        </Button>
+                    )}
+                </div>
             )}
             {editing && (
                 <FlashcardEditor
