@@ -679,6 +679,9 @@ console.log('\n7b. the searched words in the opened conversation');
         && /scroll\.anchor\(lastQuestionId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer)
         && /switchTo\(target\);[\s\S]{0,120}setFoundWords\(null\);/.test(drawer)
         && /switchTo\(prevId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer));
+    ok('the marks go when a question is sent even if it adds no row (the last stored question asked again), and when the same conversation cannot be read back to show the found message',
+        /const asksAgain = [\s\S]{0,400}if \(fromComposer\) setInput\(''\);[\s\S]{0,300}setFoundWords\(null\);\s*jumpToRef\.current = null;/.test(drawer)
+        && /loadHistory\(c\.id\)\s*\.catch\(e => \{\s*addToast\('error', tr\("Could not open the conversation"\), e\.message\);[\s\S]{0,200}if \(conversationIdRef\.current !== c\.id\) return;\s*jumpToRef\.current = null;\s*setFoundWords\(null\);\s*\}\)\s*\.finally\(\(\) => setLoadingHistory\(false\)\);\s*\}\s*return;/.test(drawer));
     ok('the marked word is the only mark: no message is framed or tinted for a search',
         !/foundMessageId|FOUND_MARK_MS|outline-accent/.test(drawer));
     ok('the boxes are rounded tints of the text accent with an edge, darken a question\'s accent bubble instead, and are an edge of the system Highlight colour in forced colours',

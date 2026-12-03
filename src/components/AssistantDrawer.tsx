@@ -1482,6 +1482,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             && lastShown?.role === 'user' && lastShown.id > 0 && lastShown.content === message;
         // A resent question was not in the composer: a draft typed since stays.
         if (fromComposer) setInput('');
+        // The conversation moves on: the searched words were for finding a
+        // place in it. Said here too because a question asked again adds no
+        // row, so the effect that clears them on a new question never runs.
+        setFoundWords(null);
+        jumpToRef.current = null;
         setStreamed('');
         setStreamingId(assistantId);
         contentStartedRef.current = false;
@@ -1802,7 +1807,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             if (messageId != null && !messagesRef.current.some(m => (dbIdRef.current.get(m.id) ?? m.id) === messageId)) {
                 setLoadingHistory(true);
                 loadHistory(c.id)
-                    .catch(e => addToast('error', tr("Could not open the conversation"), e.message))
+                    .catch(e => {
+                        addToast('error', tr("Could not open the conversation"), e.message);
+                        // The found message is not on screen: no jump, no marks
+                        // on a history that does not hold it.
+                        if (conversationIdRef.current !== c.id) return;
+                        jumpToRef.current = null;
+                        setFoundWords(null);
+                    })
                     .finally(() => setLoadingHistory(false));
             }
             return;
