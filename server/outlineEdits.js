@@ -199,8 +199,9 @@ function simulate(projectId, rawOps) {
         if (p.role !== 'topic') return k('That is a card section of a deck, not a part of the course outline.');
         // Under a topic the learner has started, it would stop being a topic and
         // its progress would leave every count.
+        if (!isSection(key) && p.hasState) return k('“{{title}}” is a topic you have started, so nothing can go inside it. Put new topics in a section instead.');
         // A topic this block skips is closed too, as it would read in the next block.
-        if (!isSection(key) && (p.hasState || CLOSED.has(p.status))) return k('“{{title}}” is a topic you have started, so nothing can go inside it. Put new topics in a section instead.');
+        if (!isSection(key) && CLOSED.has(p.status)) return k('“{{title}}” is already closed.');
         return null;
     };
     /** Taking `id` out of its parent would leave a section with no topics. */
@@ -225,8 +226,9 @@ function simulate(projectId, rawOps) {
             const description = op.op === 'add' && op.description?.trim() ? topicDescription(op.description) : null;
             // A scope given and refused is said, never dropped for an empty one.
             if (op.op === 'add' && op.description?.trim() && !description) { refuse(base, k('A description is one or two sentences saying what the topic covers.')); continue; }
-            // Two new sections of one name: the preview could not tell them apart.
-            if (op.op === 'section' && newSections.has(title.toLowerCase())) { refuse({ ...base, parent: label(parent) }, k('“{{title}}” is already there.'), { title }); continue; }
+            // Two new sections of one name, under any parents: the preview, which
+            // knows a new section only by its name, could not tell them apart.
+            if (op.op === 'section' && newSections.has(title.toLowerCase())) { refuse({ ...base, parent: label(parent) }, k('This change already makes a new section called “{{title}}”.'), { title }); continue; }
             const becomesSection = parent !== null && !nodes.get(parent).fresh && !isSection(parent) ? label(parent) : null;
             const id = `new:${++tempId}`;
             nodes.set(id, { id, title, description: description ?? '', is_note: 0, role: 'topic', status: 'not_started', fresh: true, parent });

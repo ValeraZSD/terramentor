@@ -4209,6 +4209,7 @@
   "This card was reviewed again after that rating, so the rating can no longer be taken back.": "Esta tarjeta se repasó de nuevo después de esa valoración, así que ya no se puede retirar.",
   "This card was reviewed again since, so that rating stays.": "Esta tarjeta se ha vuelto a repasar desde entonces, así que esa valoración se mantiene.",
   "This change already gives it a new description.": "Este cambio ya le da una descripción nueva.",
+  "This change already makes a new section called “{{title}}”.": "Este cambio ya crea una sección nueva llamada «{{title}}».",
   "This change puts something into “{{title}}”, so it is not deleted.": "Este cambio pone algo en «{{title}}», así que no se elimina.",
   "This change puts something into “{{title}}”, so it is not skipped.": "Este cambio pone algo en «{{title}}», así que no se omite.",
   "This changed since the preview was drawn.": "Esto ha cambiado desde que se creó la vista previa.",
