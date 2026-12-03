@@ -6,7 +6,8 @@
 // their topic or course) the row stays, so Restore has the file to show again.
 // Until then the file is not live content: it is not listed, described by a
 // model, served or exported. A row is in use while a live card or a live bank
-// of its own course names its hash.
+// of its own course names its hash. One exception, for serving only: a kept
+// sitting record of a live topic or course that names it (`shownMediaRow`).
 
 import db from './database.js';
 
@@ -45,7 +46,7 @@ let inUseStmt = null;
  */
 export function inUseMediaRow(hash, projectId = null) {
     inUseStmt ??= db.prepare(`
-        SELECT mf.project_id, mf.hash, mf.kind, mf.mime, mf.filename, mf.description, mf.described_by FROM media_files mf
+        SELECT mf.project_id, mf.hash, mf.kind, mf.mime, mf.filename, mf.size, mf.description, mf.described_by FROM media_files mf
         WHERE mf.hash = ? AND (
             EXISTS (SELECT 1 FROM live_nodes n JOIN live_flashcards f ON f.node_id = n.id
                     WHERE n.project_id = mf.project_id AND f.media IS NOT NULL AND instr(f.media, mf.hash) > 0)
@@ -59,3 +60,32 @@ export function inUseMediaRow(hash, projectId = null) {
 
 /** Whether a live card or question bank of a course holding this file names it. */
 export const mediaInUse = (hash) => !!inUseMediaRow(hash);
+
+// A sitting the learner can open again shows each question as it was asked:
+// a mastery check's or quiz's kept record (`sitting_reviews`, by its topic) and
+// a course mock's parts (`exam_paper_parts.item`, by its paper's course). The
+// study they record counts after its bank is deleted, so the record reads with
+// its pictures. Only for a live topic or course holding a copy of the file.
+let recordStmt = null;
+/**
+ * The `media_files` row a picture and its `/info` are served from: one in use
+ * (`inUseMediaRow`), else one a kept sitting record of a live course names.
+ * The second kind is served only: it is not listed, swept or described.
+ */
+export function shownMediaRow(hash) {
+    const inUse = inUseMediaRow(hash);
+    if (inUse) return inUse;
+    recordStmt ??= db.prepare(`
+        SELECT mf.project_id, mf.hash, mf.kind, mf.mime, mf.filename, mf.size, mf.description, mf.described_by FROM media_files mf
+        WHERE mf.hash = ? AND (
+            EXISTS (SELECT 1 FROM live_nodes n JOIN mastery_evidence me ON me.node_id = n.id
+                    JOIN sitting_reviews sr ON sr.evidence_id = me.id
+                    WHERE n.project_id = mf.project_id AND instr(sr.items, mf.hash) > 0)
+            OR EXISTS (SELECT 1 FROM live_projects p JOIN exam_papers ep ON ep.project_id = p.id
+                    JOIN exam_paper_parts pp ON pp.paper_id = ep.id
+                    WHERE p.id = mf.project_id AND pp.item IS NOT NULL AND instr(pp.item, mf.hash) > 0))
+        ORDER BY mf.id
+        LIMIT 1
+    `);
+    return recordStmt.get(String(hash ?? '')) ?? null;
+}

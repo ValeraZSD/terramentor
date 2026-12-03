@@ -115,8 +115,11 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
     const shown = block.sides.map(s => s.label || (s.role ? t(ROLE_LABELS[s.role]) : ''));
 
     const body = (side: CompareSide, i: number) => {
-        const runs = diff?.[i];
-        if (runs) return <MarkedText runs={runs} mark={order === null ? 'mark' : i === order ? 'del' : 'ins'} />;
+        if (diff) {
+            const marked = <MarkedText runs={diff.runs[i]} mark={order === null ? 'mark' : i === order ? 'del' : 'ins'} />;
+            // A translation or gloss written under the sentence keeps its own look.
+            return diff.rest[i] ? <>{marked}<div className="mt-2">{renderText(diff.rest[i])}</div></> : marked;
+        }
         if (side.kind === 'code') return renderCode(side.lang ?? '', side.text);
         return renderText(side.text);
     };
