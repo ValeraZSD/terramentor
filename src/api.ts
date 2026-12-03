@@ -2367,6 +2367,11 @@ export const api = {
     explainBack: (feedItemId: number, text: string) =>
         request<{ verdict: 'good' | 'weak' | 'unsure'; reason: string }>(`/feed/lessons/${feedItemId}/explain`, { method: 'POST', body: JSON.stringify({ text }) }),
 
+    // The cards the topic's lesson made, for the list at its end; `words` when
+    // the course teaches a language (glossed words, not terms).
+    getLessonCards: (nodeId: number) =>
+        request<{ cards: { id: number; term: string | null; front: string; back: string }[]; words: boolean }>(`/ai/flashcards/${nodeId}/from-lesson`),
+
     // A checkpoint card's numbers as they are now (CheckpointCard re-asks as
     // the learner answers the topic above it).
     getCheckpointFacts: (nodeId: number) =>
