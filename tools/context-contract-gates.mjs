@@ -619,20 +619,28 @@ if (pc?.fit && pc?.PIECE_TOKENS) {
     // A fenced piece carries its tags on top of its text and its cut line, so a
     // cut is held to the budget as sent, tags and line included. The fence names
     // are long so their tags weigh more than a guess for the cut line alone.
-    const fenced = () => all().map(p => p.name === 'next' || ORDER.includes(p.name)
+    const fenced = () => all().map(p => ORDER.includes(p.name)
         ? pc.piece(p.name, p.source, { fence: `${p.name}_material_from_the_course_files_as_written`, brief: p.brief })
         : p);
     const kept = fenced().filter(p => !ORDER.includes(p.name)).reduce((n, p) => n + T(p.text), 0);
     const wholeFenced = fenced().reduce((n, p) => n + T(p.text), 0);
     const overFenced = [];
+    const shortFenced = [];
     let fencedRuns = 0;
     for (let budget = wholeFenced - 7; budget > kept + 400; budget -= 61) {
         fencedRuns++;
-        const size = pc.fit(fenced(), budget).reduce((n, p) => n + T(p.text), 0);
+        const out = pc.fit(fenced(), budget);
+        const size = out.reduce((n, p) => n + T(p.text), 0);
         if (size > budget) overFenced.push(`${budget}: ${size.toFixed(1)} tokens`);
+        // When the last piece to give way was cut rather than left out, the
+        // context ends just under the budget, not far below it.
+        const last = [...ORDER].reverse().map(n => out.find(p => p.name === n)).find(p => p?.cut);
+        if (last && /\n\[cut: \d+ of \d+ chars\]/.test(last.text) && budget - size > 25) shortFenced.push(`${budget}: ${size.toFixed(1)} tokens, ${last.name} cut`);
     }
     check(`fenced pieces are cut to the budget as sent, tags and cut line included (${fencedRuns} budgets)`,
         fencedRuns > 20 && overFenced.length === 0, `${overFenced.length} over: ${overFenced.slice(0, 3).join(' | ')}`);
+    check('...and a piece cut rather than left out brings the context to within 25 tokens of the budget',
+        shortFenced.length === 0, `${shortFenced.length} short: ${shortFenced.slice(0, 3).join(' | ')}`);
     const tight = gone(400);
     check('far over budget, every piece in the order is left out but the Overview, whose head stays',
         ORDER.slice(0, -1).every(n => tight.left.includes(n)) && tight.out.find(p => p.name === 'overview').cut

@@ -139,7 +139,7 @@ const LEFT_OUT = {
 };
 // Below this many tokens a piece is left out rather than cut to a stub.
 const MIN_KEPT = 100;
-// What a cut's own marker line takes.
+// The first guess at what a cut's marker line takes; `fit` then measures the cut as sent.
 const MARK_TOKENS = 20;
 
 /**
