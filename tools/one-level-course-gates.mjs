@@ -318,7 +318,8 @@ await boardNames(phased, 'phase', Array(2).fill('Delete phase'));
 
 // ---- a course being written in phases: its phases start out empty ---------------
 
-const building = addProject('Being written in phases', { generating: 1 });
+// A run in phases writes `creation_finished` 0 as it starts (createProject.js).
+const building = addProject('Being written in phases', { generating: 1, finished: 0 });
 ['Phase 1', 'Phase 2', 'Phase 3'].forEach((t, i) => addNode(building, null, t, i));
 r = read(building);
 eq('empty phases of a course being written still show as phases', r.rows, 3);
@@ -373,7 +374,7 @@ check('…and asks for the first topic', emptySaid.text.includes('Add your first
 
 // ---- a full course the model is still writing, no rows yet: its rows will be phases ----
 
-const emptyWritten = addProject('Being written', { generating: 1 });
+const emptyWritten = addProject('Being written', { generating: 1, finished: 0 });
 const emptyWrittenSaid = await boardNames(emptyWritten, 'phase', []);
 check('a full course being written with no rows yet says it has no phases yet', emptyWrittenSaid.text.includes('No phases yet'), emptyWrittenSaid.text);
 const emptyStopped = addProject('Stopped before its phases', { finished: 0 });

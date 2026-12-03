@@ -18,6 +18,7 @@ import {
 } from '../creationStages.js';
 import { readSizeChoice, sizeForPhaseCount, sizeFromChoice, SIZE_CHOICES } from '../courseSize.js';
 import { decideCourseShape, shapeByChoice } from '../courseShape.js';
+import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
 import { asSourceRows, sourceWords, writeShortCourseNow } from '../shortCourses.js';
 import { readAverageMs, recordAverageMs } from '../durationAverages.js';
 import { getLanguage, getProjectLanguage, getUiLanguage, isSupportedLanguage, withLearning } from '../language.js';
@@ -136,13 +137,17 @@ function removeUnfinishedNotice(projectId) {
 }
 
 // The runs the last process was in the middle of when it ended: no catch
-// wrote their notice, so it is written now, once, as the app starts.
-// A short course (`made_from`) says so on its own strip and is written again
-// whole by its Retry, so it gets no notice.
-const isShortCourse = db.prepare('SELECT 1 FROM live_projects projects WHERE id = ? AND made_from IS NOT NULL').pluck();
+// wrote their notice, so it is written now, once, as the app starts. Only a
+// run in phases (server/creationState.js), which "Continue creating" can
+// finish: a course written in one call has no rows until its call is
+// answered, says so on its own strip and is written again whole by its Retry.
+// The flag is read here, once database.js has run every migration (its
+// backfill of older courses among them).
+const runState = db.prepare('SELECT creation_finished FROM live_projects projects WHERE id = ?');
+const hasPhase = db.prepare(`SELECT ${hasPhaseSql('?')}`).pluck();
 for (const id of interruptedCreations) {
     try {
-        if (isShortCourse.get(id)) continue;
+        if (!isWrittenInPhases(runState.get(id))) continue;
         upsertUnfinishedNotice(id, 'The app was closed while this course was being created.');
     } catch (e) {
         console.error('[AI Creation] Could not mark an interrupted creation:', e.message);
@@ -1122,12 +1127,14 @@ function creationUnfinished(projectId, finished) {
 app.get('/api/ai/continue-creation/:projectId', (req, res) => {
     const projectId = requestedId(req.params.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
-    const project = db.prepare('SELECT id, kind, creation_finished, made_from FROM live_projects projects WHERE id = ?').get(projectId);
+    const project = db.prepare('SELECT id, kind, creation_finished FROM live_projects projects WHERE id = ?').get(projectId);
     if (!project) return res.status(404).json(keyed('Project not found'));
     const running = activeGenerations.has(projectId);
-    // A short course is one flat list of topics by design: its topics are not
-    // phases waiting for sections.
-    const outlined = project.kind !== 'deck' && project.made_from == null;
+    // A card project has no outline. A course written in one call is finished
+    // once written (`writeCourse` writes 1, and the migrations mark older ones),
+    // so `creationUnfinished` says no to it: its topics are not phases waiting
+    // for sections, whatever it was made from.
+    const outlined = project.kind !== 'deck';
     res.json({ canContinue: !running && outlined && creationUnfinished(projectId, project.creation_finished), running });
 });
 
@@ -1155,10 +1162,20 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
 app.post('/api/ai/continue-creation', async (req, res) => {
     const projectId = requestedId(req.body?.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
-    const project = db.prepare('SELECT id, name, description, summary, color, kind, made_from, size_choice FROM live_projects projects WHERE id = ?').get(projectId);
+    const project = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished FROM live_projects projects WHERE id = ?').get(projectId);
     if (!project) return res.status(404).json(keyed('Project not found'));
     if (project.kind === 'deck') return res.status(400).json(keyed('A card project has no outline to continue'));
-    if (project.made_from != null) return res.status(400).json(keyed('A short course has no outline to continue'));
+    // A course with no phases (written in one call, one whose one call failed,
+    // a list of topics the learner made) is refused unless a run in phases left
+    // it unfinished, or an older one's outline says one did (the offer above):
+    // it has nothing for this run to fill, and the run would plan phases
+    // around its topics. A course in phases with nothing missing goes on (a
+    // second press from a page opened before the run ended), and is marked
+    // finished below without a model call.
+    if (!isWrittenInPhases(project) && !hasPhase.get(projectId)
+        && !creationUnfinished(projectId, project.creation_finished)) {
+        return res.status(400).json(keyed('This course has nothing left to write'));
+    }
     // A run stopped a moment ago may still be unwinding its last call: Stop
     // and then Continue is waited out, a run still going is not. While it
     // waits this request is in no registry a Stop could find, so a client
@@ -1282,7 +1299,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         // the phases still to be written are shown the sections before them
         // and must not repeat any section or topic the course has.
         // The learner's Size row holds as it did for the first run (Medium
-        // stays medium, Long never drops to short).
+        // stays medium, Long never drops to small).
         ctx.size ??= sizeFromChoice(ctx.sizeChoice, sizeForPhaseCount(phases.length));
         ctx.plan ??= phases.map(p => ({ title: p.title }));
         phases.forEach((p, ci) => rememberWritten(ctx, ci, p, kids(p.id), s => kids(s.id)));
