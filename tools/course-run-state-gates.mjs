@@ -210,7 +210,9 @@ for (const name of names(c => c.oneCall)) {
 for (const name of names(c => !c.oneCall)) {
     ok(`A. ${name}: its run record is left as it was`, row(ID[name]).creation_finished === (OLD[name].finished ?? null), row(ID[name]).creation_finished);
 }
-const strip = new Map(shortCourses.listShortCourses().map(s => [s.id, s.state]));
+const { loadProjectSummaries } = await import(`${S}projectSummary.js`);
+// The Projects card's state (server/projectSummary.js `creationState`).
+const strip = new Map(loadProjectSummaries().map(p => [p.id, p.creation_state]));
 ok('A. a course whose one call failed or was cut off keeps its Retry',
     names(c => c.oneCall && !topicsOf(c).length).every(n => strip.get(ID[n]) === 'failed'),
     JSON.stringify(Object.fromEntries(names(c => c.oneCall).map(n => [n, strip.get(ID[n])]))));
@@ -318,6 +320,31 @@ for (const [name, c] of Object.entries(every)) {
     ok(`B. ${name}: the feed serves only its topics${c.servedAlso ? ' and its childless rows' : ', never a phase or section waiting for them'}`,
         r.served.every(t => servable.includes(t)) && (topics.length === 0 || r.served.length > 0),
         `served ${JSON.stringify(r.served)}, topics ${JSON.stringify(servable)}`);
+}
+
+// The Projects card's "Writing the topics" / "could not be written" reads the
+// run state, not whether the course has topics today.
+const cardCourse = (name, finished, generating, phases) => {
+    const id = Number(appDb.prepare(`INSERT INTO projects (name, kind, position, made_from, ai_generating, creation_finished)
+        VALUES (?, 'curriculum', 0, ?, ?, ?)`).run(name, LINK, generating, finished).lastInsertRowid);
+    if (phases) {
+        const p = Number(appDb.prepare('INSERT INTO nodes (project_id, parent_id, title, position, generated_by) VALUES (?, NULL, ?, 0, ?)').run(id, 'Card: Phase 1', BY_MODEL).lastInsertRowid);
+        const s = Number(appDb.prepare('INSERT INTO nodes (project_id, parent_id, title, position, generated_by) VALUES (?, ?, ?, 0, ?)').run(id, p, 'Card: Section 1.1', BY_MODEL).lastInsertRowid);
+        appDb.prepare('INSERT INTO nodes (project_id, parent_id, title, position, generated_by) VALUES (?, ?, ?, 0, ?)').run(id, s, 'Card: topic one', BY_MODEL);
+    }
+    return id;
+};
+const cards = {
+    'a course from a link whose run in phases is writing its topics': [cardCourse('Card: phases with topics', 0, 1, true), null],
+    'a course from a link whose run in phases has written nothing yet': [cardCourse('Card: phases, no rows', 0, 0, false), null],
+    'a finished course from a link whose topics were all deleted': [cardCourse('Card: finished, emptied', 1, 0, false), null],
+    'a course from a link whose one call is running': [cardCourse('Card: one call running', null, 1, false), 'building'],
+    'a course from a link whose one call ended with no topics': [cardCourse('Card: one call failed', null, 0, false), 'failed'],
+};
+const stateOf = new Map(loadProjectSummaries().map(p => [p.id, p.creation_state]));
+for (const [label, [id, want]] of Object.entries(cards)) {
+    ok(`B. the Projects card reads ${JSON.stringify(want)} for ${label}`, stateOf.get(id) === want, JSON.stringify(stateOf.get(id)));
+    trash.softDelete('projects', id); // out of C's library
 }
 
 // ---- C. the feed's standing slot ---------------------------------------------------
