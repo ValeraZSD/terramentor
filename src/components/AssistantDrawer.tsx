@@ -8,7 +8,7 @@ import { splitSettingChanges } from '../utils/assistantSettings';
 import { inlineArrow, isRtl } from '../utils/direction';
 import { splitChecks, splitWriteBlocks } from '../utils/assistantWrites';
 import {
-    CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, ProjectChangeProposals,
+    CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, ProjectChangeProposals,
     ReportProposals, SaveProposals, TopicChangeProposals, WrongProposals,
 } from './AssistantProposals';
 import { CompareFootContext } from './CompareCard';
@@ -2153,7 +2153,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // answer is ever left out of both.
                     let choicesDrawn = choices.length === 0;
                     const prepared = writes.cards.length + writes.reports.length
-                        + writes.projects.length + writes.topics.length + writes.links.length + writes.courses.length
+                        + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
                         + writes.shorts.length + writes.saves.length + writes.wrongs.length + choices.length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
@@ -2322,6 +2322,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 and every card and page checked first. */}
                                             <ProjectChangeProposals projects={writes.projects} turnKey={turnKey} />
                                             <TopicChangeProposals topics={writes.topics} labels={labels} turnKey={turnKey} />
+                                            <OutlineProposals outlines={writes.outlines} turnKey={turnKey} />
                                             <LinkProposals links={writes.links} labels={labels} turnKey={turnKey} />
                                             {/* A file from this chat to keep in the library, with
                                                 the words the model wrote for it; saved on the press. */}
