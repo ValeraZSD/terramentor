@@ -36,6 +36,20 @@ export function relLum([r, g, b]: [number, number, number]): number {
     const f = (c: number) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
 }
+/**
+ * Accents that were the DEFAULT once and are not a chip now. A stored one is
+ * read as today's default: undoing an assistant's accent change wrote the
+ * in-memory value back, so a learner who never picked an accent can hold the
+ * old default in their library, and would see nothing ticked. The server's
+ * copy is `FORMER_DEFAULT_ACCENTS` in `server/assistantSettings.js`.
+ */
+export const FORMER_DEFAULT_ACCENTS: readonly string[] = ['#0e7490'];
+
+export function isFormerDefaultAccent(value: string | null | undefined): boolean {
+    const hex = parseCssColor(value);
+    return !!hex && FORMER_DEFAULT_ACCENTS.includes(hex);
+}
+
 /** The two inks a chosen colour chip's tick can be drawn in: white, or black
  *  (never a slate rung, which a theme tint re-colours). */
 export const TICK_INK = { light: '#ffffff', dark: '#000000' } as const;

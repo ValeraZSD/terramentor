@@ -241,6 +241,32 @@ ok('all three rows are the one ColorField',
     ok('the default icon tile is one of the tile chips', !!tile && tiles.includes(tile), `${tile || 'not found'}`);
 }
 
+// A FORMER DEFAULT STILL READS AS THE DEFAULT. A library can hold the old
+// default without the learner ever picking it (undoing an assistant's accent
+// change writes back the in-memory default), so both readers map it to
+// today's, and the client and server lists agree.
+{
+    const { isFormerDefaultAccent, FORMER_DEFAULT_ACCENTS } = await import(pathToFileURL(path.join(ROOT, 'src/utils/color.ts')).href);
+    const { readSettable } = await import(pathToFileURL(path.join(ROOT, 'server/assistantSettings.js')).href);
+    const theDefault = /const DEFAULT_ACCENT_COLOR = '(#[0-9a-fA-F]{6})'/.exec(read('src/store.ts'))?.[1].toLowerCase();
+    const serverList = /const FORMER_DEFAULT_ACCENTS = \[([^\]]*)\]/.exec(read('server/assistantSettings.js'))?.[1]
+        .match(/#[0-9a-fA-F]{6}/g)?.map((s) => s.toLowerCase()) || [];
+    ok('the client and the server know the same former default accents, and #0e7490 is one',
+        Array.isArray(FORMER_DEFAULT_ACCENTS) && FORMER_DEFAULT_ACCENTS.includes('#0e7490')
+            && serverList.join() === [...FORMER_DEFAULT_ACCENTS].join(),
+        `client ${FORMER_DEFAULT_ACCENTS} · server ${serverList}`);
+    ok('a stored former default reads as one (any case), a chosen colour does not',
+        isFormerDefaultAccent?.('#0E7490') === true && isFormerDefaultAccent('rgb(14 116 144)') === true
+            && isFormerDefaultAccent(theDefault) === false && isFormerDefaultAccent('#123456') === false);
+    ok('the store loads a stored former default as today\'s default',
+        /settings\.accent_color && !isFormerDefaultAccent\(settings\.accent_color\)\s*\?\s*settings\.accent_color : DEFAULT_ACCENT_COLOR/.test(read('src/store.ts')),
+        'src/store.ts must pass accent_color through isFormerDefaultAccent');
+    const row = (v) => readSettable((k) => (k === 'accent_color' ? v : null)).accent_color;
+    ok('the server reports a stored former default as today\'s default, and a chosen colour as itself',
+        row('#0E7490') === theDefault && row(null) === theDefault && row('#123456') === '#123456',
+        `#0E7490 -> ${row('#0E7490')}, none -> ${row(null)}, #123456 -> ${row('#123456')}`);
+}
+
 // AND THE THREE TARGETS LINE UP. Page and Accent each have one line under the
 // switch and the palette under it; the icon had none, so its palette jumped a
 // line up on every switch, and its one sentence (what a change reaches) trailed
