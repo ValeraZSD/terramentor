@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useArrivalFocus } from '../hooks/useArrivalFocus';
+import { focusIsLost } from '../utils/a11y';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
@@ -666,6 +667,20 @@ export default function MasteryGateModal({
         if (currentQ < questions.length - 1) { setTypeOn(true); setCurrentQ(currentQ + 1); }
         else if (allAnswered && !down && !submitting) void handleSubmit();
     };
+    // Moved on by Enter to a question with nothing to type in (a choice): its
+    // first option takes the focus the answer box held, as in a drill.
+    const answerArea = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!typeOn) return;
+        const id = requestAnimationFrame(() => {
+            if (focusIsLost(document.activeElement)) {
+                answerArea.current?.querySelector<HTMLElement>('[data-answer-option]:not([disabled]), input:not([disabled]), textarea:not([disabled])')?.focus();
+            }
+        });
+        return () => cancelAnimationFrame(id);
+    }, [typeOn, currentQ]);
+    // The footer's buttons move without the keyboard's promise of a box to type in.
+    const goTo = (n: number) => { setTypeOn(false); setCurrentQ(n); };
     const resultFocus = useArrivalFocus<HTMLDivElement>(submitted && shownResult && !submitting ? 'result' : '');
 
     if (!isOpen) return null;
@@ -810,7 +825,7 @@ export default function MasteryGateModal({
                                 const q = questions[currentQ];
                                 const ref = questionRef(q);
                                 return (
-                                    <div>
+                                    <div ref={answerArea}>
                                         <div className="flex items-start gap-2 mb-4">
                                             <div className="min-w-0 flex-1 text-slate-800 dark:text-slate-100 font-medium">
                                                 <QuestionStem content={q.question} nodeId={nodeId} surface="mastery-check" media={q.media} mediaSize="review" />
@@ -1094,11 +1109,11 @@ export default function MasteryGateModal({
                                 </Button>
                             )}
                             <div className="ms-auto flex gap-2">
-                                <Button onClick={() => setCurrentQ(Math.max(0, currentQ - 1))} disabled={currentQ === 0 || submitting}>
+                                <Button onClick={() => goTo(Math.max(0, currentQ - 1))} disabled={currentQ === 0 || submitting}>
                                     {t("Previous")}
                                 </Button>
                                 {currentQ < questions.length - 1 ? (
-                                    <Button variant="primary" onClick={() => setCurrentQ(currentQ + 1)} disabled={submitting}>
+                                    <Button variant="primary" onClick={() => goTo(currentQ + 1)} disabled={submitting}>
                                         {t("Next")}
                                     </Button>
                                 ) : nothingLeft ? (
