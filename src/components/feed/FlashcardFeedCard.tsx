@@ -65,6 +65,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const beforeRating = useRef<{ snapshot: Record<string, unknown>; isNew: boolean } | null>(null);
     const [undoing, setUndoing] = useState(false);
     const [refocus, setRefocus] = useState(false);
+    /** A rating or an Undo on its way: a second press before the first re-renders sends nothing. */
+    const writing = useRef(false);
 
     // The text the learner corrected is the text shown, without a reload.
     const fc = edited ? { ...card.card, ...edited } : card.card;
@@ -107,7 +109,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     };
 
     const handleRate = async (rating: ReviewRating) => {
-        if (locked || saving || serverDown()) return;
+        if (locked || saving || writing.current || serverDown()) return;
+        writing.current = true;
         setSaving(true);
         try {
             // The write that failed, again, when the same rating is pressed
@@ -140,6 +143,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             if (await lostWithServer(e)) return;
             addToast('error', t("Failed to save review"), e.message);
         } finally {
+            writing.current = false;
             setSaving(false);
         }
     };
@@ -153,7 +157,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
      */
     const handleUndo = async () => {
         const before = beforeRating.current;
-        if (!before || undoing || serverDown()) return;
+        if (!before || writing.current || serverDown()) return;
+        writing.current = true;
         setUndoing(true);
         try {
             const restored = await api.updateFlashcard(fc.id, before.snapshot as Partial<Flashcard>);
@@ -184,6 +189,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                 addToast('error', t("Couldn't undo that"), e?.message);
             }
         } finally {
+            writing.current = false;
             setUndoing(false);
         }
     };
@@ -288,18 +294,20 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                         const { label } = RATING_STYLES[rating];
                         const next = computeNextInterval(fc, rating, new Date(), retention);
                         const exact = formatInterval(next.intervalDays, t);
+                        // The hint is read as the button's description too: in words, not "1.8mo".
+                        const words = spokenInterval(next.intervalDays, t);
                         return (
                             <RatingButton
                                 key={rating}
                                 rating={rating}
                                 when={next.learning ? t("soon") : exact}
-                                spoken={next.learning ? undefined : spokenInterval(next.intervalDays, t)}
+                                spoken={next.learning ? undefined : words}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 disabled={saving || down}
                                 title={next.learning
-                                    ? t("{{label}} — comes back further down this feed (scheduled {{exact}})", { label: t(label), exact })
-                                    : t("{{label}} — next review in {{exact}}", { label: t(label), exact })}
+                                    ? t("{{label}} — comes back further down this feed (scheduled {{exact}})", { label: t(label), exact: words })
+                                    : t("{{label}} — next review in {{exact}}", { label: t(label), exact: words })}
                             />
                         );
                     })}
@@ -325,7 +333,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                             ? t("Coming back later in this feed")
                             : t("Next review in {{interval}}", { interval: spokenInterval(computeNextInterval(fc, ratedWith, new Date(), retention).intervalDays, t) })}
                     </p>
-                    {beforeRating.current && (
+                    {/* A report or a delete since takes the card out of reach: nothing to write back to. */}
+                    {beforeRating.current && !holds && !deleted && (
                         <Button size="sm" variant="quiet" onClick={() => void handleUndo()} busy={undoing} disabled={down}
                             icon={<Undo2 className="w-4 h-4" aria-hidden="true" />}>
                             {t("Undo")}
@@ -340,6 +349,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                     onSaved={handleSaved}
                     onDeleted={() => {
                         setDeleted(true);
+                        beforeRating.current = null;
                         if (ref) void useItemReports.getState().refresh([ref]);
                     }}
                 />
