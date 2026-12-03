@@ -58,7 +58,7 @@ export default function Radio({
                     peer-disabled:opacity-40
                     ${checked
                         ? 'border-accent bg-accent'
-                        : 'border-slate-300 bg-white dark:border-slate-500 dark:bg-slate-700/60'}`}
+                        : 'border-slate-500 bg-white dark:border-slate-400 dark:bg-slate-700/60'}`}
             >
                 {checked && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
             </span>
