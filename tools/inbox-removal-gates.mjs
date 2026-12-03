@@ -153,7 +153,7 @@ try {
     check('the app frame binds no `c` key and draws no Capture button; CaptureModal is gone',
         layout !== '' && !/key === 'c'/.test(layout) && !/CaptureModal|setCaptureOpen|t\("Capture"\)/.test(layout)
         && !existsSync(join(ROOT, 'src/components/CaptureModal.tsx')));
-    const client = read('src/api.ts') + read('src/components/shortCourses/ShortCourses.tsx') + read('src/components/AssistantProposals.tsx')
+    const client = read('src/api.ts') + read('src/components/ProjectCard.tsx') + read('src/components/AssistantProposals.tsx')
         + read('src/utils/taskPlace.ts') + read('src/components/feed/OnboardingCard.tsx')
         + read('src/components/settings/GeneralSettings.tsx');
     check('no client path saves to an Inbox: no api.capture, no "Save to Inbox" under a short source, no Inbox task place, no capture key in the shortcut list',
