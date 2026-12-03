@@ -676,6 +676,25 @@ const isWord = (t: string) => /[\p{L}\p{N}]/u.test(t);
 /** Markdown a side would lose if it were drawn as marked words. */
 const MARKDOWN_SIGNS = /[`$*_#|<>[\]~\\]|^\s*(?:[-+]|\d+[.)])\s|\n\s*\n/m;
 const DIFF_TOKENS_MAX = 300;
+/** Bold and italic around words: a model writing a fix tends to bold what it
+ *  changed, which the marks already show. */
+const STRONG = /(\*\*|__)(?=\S)([^*_\n]*?\S)\1/g;
+const EMPHASIS = /(?<![\p{L}\p{N}\\*_])([*_])(?=\S)([^*_\n]*?\S)\1(?![\p{L}\p{N}*_])/gu;
+
+/**
+ * Where a side's words can be marked: its first paragraph with bold and italic
+ * taken off (the marks say what changed instead), and the paragraphs after it,
+ * such as a translation of the sentence, drawn as written under it. Null when
+ * the first paragraph holds other markdown (maths, code, a link, a list), which
+ * marked words would lose.
+ */
+export function diffLead(text: string): { lead: string; rest: string } | null {
+    const cut = /\n[ \t]*\n/.exec(text);
+    const head = cut ? text.slice(0, cut.index) : text;
+    const rest = cut ? text.slice(cut.index + cut[0].length).trim() : '';
+    const lead = head.replace(STRONG, '$2').replace(EMPHASIS, '$2');
+    return MARKDOWN_SIGNS.test(lead) ? null : { lead, rest };
+}
 
 /**
  * The words each side has that the other lacks, when marking them helps: two
@@ -683,12 +702,17 @@ const DIFF_TOKENS_MAX = 300;
  * shares few, code is not words, and markdown would be lost, so those get
  * nothing (null) and are drawn as they are. GitHub marks changed words the same
  * way; the share is the readable-or-not test that keeps unrelated text quiet.
+ * Only the first paragraphs are compared (`diffLead`); two sides whose later
+ * paragraphs differ are left unmarked, since a mark only on the first would
+ * say the rest is the same.
  */
 export function wordDiff(a: CompareSide, b: CompareSide): [DiffRun[], DiffRun[]] | null {
     if (a.kind !== 'text' || b.kind !== 'text') return null;
-    if (MARKDOWN_SIGNS.test(a.text) || MARKDOWN_SIGNS.test(b.text)) return null;
-    const ta = a.text.match(TOKEN) ?? [];
-    const tb = b.text.match(TOKEN) ?? [];
+    const pa = diffLead(a.text);
+    const pb = diffLead(b.text);
+    if (!pa || !pb || (pa.rest && pb.rest && pa.rest !== pb.rest)) return null;
+    const ta = pa.lead.match(TOKEN) ?? [];
+    const tb = pb.lead.match(TOKEN) ?? [];
     if (!ta.length || !tb.length || ta.length > DIFF_TOKENS_MAX || tb.length > DIFF_TOKENS_MAX) return null;
     // Longest common subsequence over the tokens, case-sensitive: a capital
     // fixed is a change worth seeing.
@@ -734,7 +758,13 @@ export function wordDiff(a: CompareSide, b: CompareSide): [DiffRun[], DiffRun[]]
  * pair named as a fix (`wrong:` / `correct:`) stays marked whatever languages
  * its sides name.
  */
-export function markedWords(block: CompareBlock, ui = 'en', roleWords?: ReadonlyMap<string, SideRole>): [DiffRun[], DiffRun[]] | null {
+export function markedWords(block: CompareBlock, ui = 'en', roleWords?: ReadonlyMap<string, SideRole>): MarkedPair | null {
     if (editOrder(block, roleWords) === null && isTranslation(block, ui, roleWords)) return null;
-    return wordDiff(block.sides[0], block.sides[1]);
+    const runs = wordDiff(block.sides[0], block.sides[1]);
+    if (!runs) return null;
+    const rest = block.sides.map(s => diffLead(s.text)?.rest ?? '') as [string, string];
+    return { runs, rest };
 }
+
+/** A pair's marked first paragraphs, and each side's paragraphs after them. */
+export interface MarkedPair { runs: [DiffRun[], DiffRun[]]; rest: [string, string] }

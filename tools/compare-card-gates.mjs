@@ -524,8 +524,26 @@ section('what changed between two versions');
     check('two changes are two marks', two && two[1].filter(r => r.changed).map(r => r.text).join('|') === 'goes|day', JSON.stringify(two));
     check('a translation shares too few words to mark', wordDiff(side('I would like a coffee, please.'), side('Ik wil graag een koffie, alstublieft.')) === null);
     check('code is not marked word by word', wordDiff({ ...side('print(1)'), kind: 'code', lang: 'python' }, { ...side('print(2)'), kind: 'code', lang: 'python' }) === null);
-    check('markdown is not marked (its formatting would be lost)', wordDiff(side('The **cat** sat.'), side('The **dog** sat.')) === null
-        && wordDiff(side('Speed $v = d/t$.'), side('Speed $v = d \\cdot t$.')) === null);
+    check('maths, code and links are not marked (their formatting would be lost)', wordDiff(side('Speed $v = d/t$.'), side('Speed $v = d \\cdot t$.')) === null
+        && wordDiff(side('Call `f(1)` now.'), side('Call `f(2)` now.')) === null
+        && wordDiff(side('See [this](https://a.example) page.'), side('See [that](https://a.example) page.')) === null);
+    const words = (d, i) => d ? d[i].filter(r => r.changed).map(r => r.text).join('|') : null;
+    const bold = wordDiff(side('The **cat** sat.'), side('The *dog* sat.'));
+    check('bold and italic around words are taken off and the changed words marked',
+        words(bold, 0) === 'cat' && words(bold, 1) === 'dog' && bold[1].map(r => r.text).join('') === 'The dog sat.', JSON.stringify(bold));
+    check('…but an asterisk or underscore inside a word is not emphasis', wordDiff(side('Use snake_case here.'), side('Use snake_cases here.')) === null);
+    // What a model wrote on 3 Dec 2026: the changed words in bold, and a
+    // translation under the fix only. Unmarked, the learner saw no change.
+    const fix = parseCompare('wrong: with mistakes\nIk heb een **groote** huis en een **mooi** auto.\ncorrect: fixed\nIk heb een **groot** huis en een **mooie** auto.\n\n*(I have a big house and a nice car.)*');
+    const fixMarked = markedWords(fix);
+    check('a bolded fix with a translation under one side marks the changed words, and keeps the translation as written',
+        fixMarked && words(fixMarked.runs, 0) === 'groote|mooi' && words(fixMarked.runs, 1) === 'groot|mooie'
+        && fixMarked.rest[0] === '' && fixMarked.rest[1] === '*(I have a big house and a nice car.)*', JSON.stringify(fixMarked));
+    check('two sides whose later paragraphs differ are left unmarked',
+        wordDiff(side('She go home.\n\nThen she eat.'), side('She goes home.\n\nThen she eats.')) === null
+        && wordDiff(side('She go home.\n\nSame.'), side('She goes home.\n\nSame.')) !== null);
+    check('the card draws what follows the marked paragraph with the side\'s own renderer',
+        /diff\.rest\[i\][\s\S]{0,80}renderText\(diff\.rest\[i\]\)/.test(readFileSync(join(repoRoot, 'src/components/CompareCard.tsx'), 'utf8')));
     check('two identical sides mark nothing', wordDiff(side('Same words here.'), side('Same words here.')) === null);
     // Dutch and German share three of these four words: enough for wordDiff,
     // yet "ist" is a translation of "is", not a fix of it.
@@ -560,6 +578,10 @@ section('the prompt');
     check('it keeps a single text, a long text and a list of many things out of it', /one text|single/i.test(COMPARE_GUIDE) && /long/i.test(COMPARE_GUIDE));
     // A real run (Opus) wrote the Python snippet above the card and again in it.
     check('it asks for the two texts once, in the card, not also around it', /\bonce\b[^.]*\bcard\b[^.]*\baround\b/i.test(COMPARE_GUIDE));
+    // Not told, a model bolded its fixes, then said the card could not show a
+    // change and coloured words with \textcolor maths instead (3 Dec 2026).
+    check('it says the card marks a fix\'s changed words itself, so the sides stay plain and a translation goes in the note',
+        /card marks a fix's changed words itself/.test(COMPARE_GUIDE) && /no bold, colour or maths/.test(COMPARE_GUIDE) && /translation goes in the note/.test(COMPARE_GUIDE));
     check('it is short (under 1,600 characters, paid on every chat turn)', COMPARE_GUIDE.length < 1600, `${COMPARE_GUIDE.length} characters`);
     // Where lessons, feed items and questions are written, a card would be
     // drawn as dead source: they go through the five gates, and a card in a
