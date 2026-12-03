@@ -355,6 +355,28 @@ export interface Toast {
     timestamp: number;
     /** How many identical (same type + message) toasts have collapsed into this one. Starts at 1. */
     count: number;
+    /** One button on the toast (an Undo); pressing it runs `run` and closes the toast. */
+    action?: { label: string; run: () => void | Promise<void> };
+}
+
+/** A phase or section the server removed, or would remove, with a move or a delete that left it with nothing in it. */
+export interface EmptiedRow {
+    id: number;
+    title: string;
+    parent_id: number | null;
+}
+
+/**
+ * A studied topic a row was about to go under (the server's 409 `topic_has_work`):
+ * the wrap dialog offers to put the topic in a new phase or section first, then
+ * the row in after it. `add` is the title of a topic being added, `move` the id
+ * of a row being dropped, `moveTitle` its title.
+ */
+export interface WrapAsk {
+    topic: EmptiedRow;
+    add?: string;
+    move?: number;
+    moveTitle?: string;
 }
 
 export interface SearchResult {

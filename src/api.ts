@@ -11,7 +11,7 @@ import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { LessonWrite, LookBackOffer, ProjectUpdate, QuizQuestion, RetentionForecast } from './types';
+import type { EmptiedRow, LessonWrite, LookBackOffer, ProjectUpdate, QuizQuestion, RetentionForecast } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary } from './types';
 
@@ -965,13 +965,24 @@ export const api = {
 
     // Nodes
     getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`),
-    createNode: (nodeData: Partial<Node>) => request<Node>('/nodes', { method: 'POST', body: JSON.stringify(nodeData) }),
+    // `first_topic` makes a phase together with its first topic, in one write.
+    createNode: (nodeData: Partial<Node> & { first_topic?: string }) =>
+        request<Node & { first_topic?: Node }>('/nodes', { method: 'POST', body: JSON.stringify(nodeData) }),
     updateNode: (id: number, updates: Partial<Node> & { override?: boolean }) => request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
-    deleteNode: (id: number) => request<{ success: boolean }>(`/nodes/${id}`, { method: 'DELETE' }),
+    // `removed`: the phase or section that went with it, having held nothing else.
+    deleteNode: (id: number) => request<{ success: boolean; removed?: EmptiedRow | null }>(`/nodes/${id}`, { method: 'DELETE' }),
+    deleteEffect: (id: number) => request<{ removes: EmptiedRow | null }>(`/nodes/${id}/delete-effect`),
     moveNode: (id: number, parent_id: number | null, position: number) =>
         request<Node[]>(`/nodes/${id}/move`, { method: 'PUT', body: JSON.stringify({ parent_id, position }) }),
     reorderNodes: (nodeIds: number[], parentId: number | null) =>
-        request<{ success: boolean }>('/nodes/reorder', { method: 'PUT', body: JSON.stringify({ nodeIds, parentId }) }),
+        request<{ success: boolean; removed?: EmptiedRow[] }>('/nodes/reorder', { method: 'PUT', body: JSON.stringify({ nodeIds, parentId }) }),
+    // A topic into a new phase or section (it keeps its id), with a topic to
+    // add (`add`) or a row to move in (`move`) after it.
+    wrapNode: (id: number, body: { title: string; add?: string; move?: number }) =>
+        request<{ container: Node; nodes: Node[]; removed: EmptiedRow[] }>(`/nodes/${id}/wrap`, { method: 'POST', body: JSON.stringify(body) }),
+    // Takes back a move that removed an emptied phase or section (`restore`).
+    undoMove: (id: number, body: { parent_id: number; position: number; restore: number; from: number | null }) =>
+        request<Node[]>(`/nodes/${id}/undo-move`, { method: 'POST', body: JSON.stringify(body) }),
 
     // Resources
     getResources: (nodeId: number) => request<Resource[]>(`/nodes/${nodeId}/resources`),
