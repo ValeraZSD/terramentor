@@ -162,3 +162,13 @@ export async function gradeAnswer(
         return { correct: same, answer, gradedBy: 'fallback', explanation: question.explanation };
     }
 }
+
+/**
+ * No verdict came: the checker could not be reached, or gave none it could
+ * read, and the bare comparison behind it found no match. Not `unsure`, which
+ * is a verdict. An assessment leaves such an answer out of its score and its
+ * total, as it does a reported question; a drill offers it again.
+ */
+export function notMarked(graded: Pick<GradedAnswer, 'correct' | 'gradedBy' | 'unsure'>): boolean {
+    return graded.gradedBy === 'fallback' && !graded.unsure && !graded.correct;
+}
