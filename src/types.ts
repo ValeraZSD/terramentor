@@ -370,7 +370,8 @@ export interface EmptiedRow {
  * A studied topic a row was about to go under (the server's 409 `topic_has_work`):
  * the wrap dialog offers to put the topic in a new phase or section first, then
  * the row in after it. `add` is the title of a topic being added, `move` the id
- * of a row being dropped, `moveTitle` its title.
+ * of a row being dropped, `moveTitle` its title. Asked from the topic's own menu
+ * ("Put it in a phase"), it carries neither: the topic goes in alone.
  */
 export interface WrapAsk {
     topic: EmptiedRow;

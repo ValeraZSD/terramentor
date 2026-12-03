@@ -7,7 +7,8 @@ import {
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useStore } from '../store';
-import { getVisibleNodes, todayStr, isLeafNode, isOneLevelCourse, isReadyToProve } from '../utils/tree';
+import { getVisibleNodes, todayStr, isLeafNode, isReadyToProve } from '../utils/tree';
+import { drawnAsRow, outlineShape, type OutlineShape } from '../utils/outlineShape';
 import { hexToRgba } from '../utils/color';
 import {
     FlatItem, flattenVisible, removeDescendants, getProjection, getDropPosition, illegalParent,
@@ -31,8 +32,8 @@ import { IconButton } from './ui/Button';
 interface SidebarRowProps {
     item: FlatItem;
     projectColor: string;
-    /** The course has no phases (`isOneLevelCourse`): its top rows are topics. */
-    oneLevel: boolean;
+    /** How the Outline draws the course's top level (`outlineShape`): a top row it draws as a topic is one here too. */
+    shape: OutlineShape;
     isActive: boolean;
     /** Non-null only for the row being dragged: the live projected nesting depth. */
     projectedDepth: number | null;
@@ -42,7 +43,7 @@ interface SidebarRowProps {
     dropParentTitle?: string | null;
 }
 
-function SidebarRow({ item, projectColor, oneLevel, isActive, projectedDepth, isDropParent, dropParentTitle }: SidebarRowProps) {
+function SidebarRow({ item, projectColor, shape, isActive, projectedDepth, isDropParent, dropParentTitle }: SidebarRowProps) {
     const { t } = useTranslation();
     const { node, depth } = item;
     const expanded = useStore(s => s.expanded);
@@ -91,8 +92,9 @@ function SidebarRow({ item, projectColor, oneLevel, isActive, projectedDepth, is
     const isLeaf = isLeafNode(node);
     const isSelected = selectedNodeId === node.id;
     // A top row is a phase, drawn with the course badge, tint and percentage,
-    // unless the course has no phases: then it is a topic like any other.
-    const isRoot = shownDepth === 0 && !oneLevel;
+    // unless the Outline draws it as a topic (a course with no phases, or a
+    // loose topic between phases): then it is a topic like any other.
+    const isRoot = shownDepth === 0 && !drawnAsRow(node, shape);
     const isNote = !!node.is_note;
 
     const today = todayStr();
@@ -311,7 +313,7 @@ export default function Sidebar({ isDrawer = false, width, maxWidth }: { isDrawe
 
     const project = projects.find(p => p.id === currentProjectId);
     const projectColor = project?.color || '#8B5CF6';
-    const oneLevel = useMemo(() => isOneLevelCourse(tree, project), [tree, project]);
+    const shape = useMemo(() => outlineShape(tree, project), [tree, project]);
 
     // Keep the sidebar scrolled to whatever node is selected (from any view).
     useScrollToSelected(selectedNodeId, sidebarRef);
@@ -556,7 +558,7 @@ export default function Sidebar({ isDrawer = false, width, maxWidth }: { isDrawe
                                 key={item.id}
                                 item={item}
                                 projectColor={projectColor}
-                                oneLevel={oneLevel}
+                                shape={shape}
                                 isActive={activeId === item.id}
                                 projectedDepth={activeId === item.id && projection ? projection.depth : null}
                                 isDropParent={dropParentId != null && item.id === dropParentId}

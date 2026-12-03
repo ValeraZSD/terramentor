@@ -1147,6 +1147,8 @@ interface AppState {
      * `first_topic` makes a phase with its first topic in one write.
      */
     createNode: (nodeData: Partial<Node> & { first_topic?: string }) => Promise<Node | null>;
+    /** Open the wrap dialog on a topic, asked from its menu ("Put it in a phase", "Put it in a section"). */
+    askWrap: (topic: Pick<Node, 'id' | 'title' | 'parent_id'>) => void;
     /** Put the wrap dialog's topic in a new phase or section named `title`; false when it failed (a toast says so). */
     wrapTopic: (title: string) => Promise<boolean>;
     closeWrapAsk: () => void;
@@ -2842,8 +2844,7 @@ export const useStore = create<AppState>((set, get) => ({
     createNode: async (nodeData) => {
         const projectId = get().currentProjectId;
         if (!projectId) return null;
-        // Read before the insert: the new row changes the course's shape.
-        const toast = createdToast(get().tree, get().projects.find(p => p.id === projectId), nodeData.parent_id);
+        const toast = createdToast(nodeData);
         try {
             const created = await api.createNode({ ...nodeData, project_id: projectId });
             await get().refreshNodes();
@@ -2856,10 +2857,12 @@ export const useStore = create<AppState>((set, get) => ({
                 set({ wrapAsk: { topic, add: nodeData.title.trim() } });
                 return null;
             }
-            get().addToast('error', i18n.t('Failed to create item'), e.message);
+            get().addToast('error', i18n.t('Failed to create "{{title}}"', { title: nodeData.title ?? '' }), e.message);
             return null;
         }
     },
+
+    askWrap: (topic) => set({ wrapAsk: { topic: { id: topic.id, title: topic.title, parent_id: topic.parent_id } } }),
 
     wrapTopic: async (title) => {
         const ask = get().wrapAsk;
@@ -2948,7 +2951,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (selectedId === id) get().selectNode(null);
             await refreshCourse();
             if (!removed) {
-                get().addToast('success', i18n.t('Item deleted'));
+                get().addToast('success', i18n.t('"{{title}}" deleted', { title }));
                 return;
             }
             // The phase or section it was the last topic of went with it, as
@@ -2966,7 +2969,7 @@ export const useStore = create<AppState>((set, get) => ({
                 run: undo,
             });
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to delete item'), e.message);
+            get().addToast('error', i18n.t('Failed to delete "{{title}}"', { title }), e.message);
         }
     },
 
@@ -2996,7 +2999,7 @@ export const useStore = create<AppState>((set, get) => ({
                     endDropFlashIf(`node:${id}`, flash);
                 }
             },
-            i18n.t('Failed to move item'),
+            i18n.t('Failed to move "{{title}}"', { title: moving?.title ?? '' }),
             // Refused, so it goes back: its flash would point where it never went.
             () => endDropFlashIf(`node:${id}`, flash),
         );
@@ -3007,10 +3010,11 @@ export const useStore = create<AppState>((set, get) => ({
     reorderNodes: async (nodeIds, parentId, movedId) => {
         // Only the item that was dragged flashes; the others keep theirs.
         const flash = movedId == null ? undefined : dropFlashStart(`node:${movedId}`);
+        const moved = movedId == null ? undefined : get().nodes.find(n => n.id === movedId);
         await writeNodes()(
             nodesAfterReorder(get().nodes, nodeIds, parentId),
             () => api.reorderNodes(nodeIds, parentId),
-            i18n.t('Failed to reorder items'),
+            moved ? i18n.t('Failed to move "{{title}}"', { title: moved.title }) : i18n.t('Failed to save changes'),
             () => endDropFlashIf(`node:${movedId}`, flash),
         );
     },

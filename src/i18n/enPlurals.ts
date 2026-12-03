@@ -24,8 +24,6 @@ const enPlurals: Record<string, string> = {
     "\"{{title}}\": {{count}} pages re-read via {{method}}._other": "\"{{title}}\": {{count}} pages re-read via {{method}}.",
     "({{length}} chars)_one": "({{length}} char)",
     "({{length}} chars)_other": "({{length}} chars)",
-    "({{length}} items)_one": "({{length}} item)",
-    "({{length}} items)_other": "({{length}} items)",
     "({{length}} points)_one": "({{length}} point)",
     "({{length}} points)_other": "({{length}} points)",
     "({{weight}} marks)_one": "({{weight}} mark)",
