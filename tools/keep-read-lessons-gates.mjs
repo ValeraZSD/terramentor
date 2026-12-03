@@ -525,6 +525,29 @@ ok('…pressed again, it is written at once, in the old part\'s slot and as read
     JSON.stringify(rows(N.B, 'lesson').map(r => [r.seq, r.content.slice(0, 12), r.status])));
 await settle();
 
+// Practice pressed on a section's page: the press names the finished topic
+// under it (its revisit card's node), and the round is that topic's own.
+const unit = db.prepare('SELECT parent_id FROM nodes WHERE id = ?').get(N.A)?.parent_id;
+const onUnit = await feedOf(unit);
+const heldOnUnit = (onUnit.items || []).map(c => c.key).join(',');
+const unitRound = await feedOf(unit, `&exclude=${encodeURIComponent(heldOnUnit)}&practice=${N.A}&rounds=1`);
+const unitPractised = (unitRound.items || []).filter(c => c.kind === 'question' && c.nodeId === N.A && c.practice === true);
+ok('on its section\'s page: the finished topic\'s card, and Practice there asks five of its own bank',
+    Number.isInteger(unit) && unit !== N.A && !!revisitOf(onUnit, N.A) && unitPractised.length === 5
+    && unitPractised.every(c => bankStems.has(c.question?.question)),
+    JSON.stringify([unit, !!revisitOf(onUnit, N.A), (unitRound.items || []).map(c => [c.kind, c.nodeId])]));
+await settle();
+
+// The earlier version a new part keeps names the model that wrote it. The
+// insert throws here, so the swap rolls back and the part stays as it was.
+const { replaceLessonPart } = await import(`${B}savedLessons.js`);
+const aPart = rows(N.A, 'lesson')[0];
+let handedOver = null;
+try { replaceLessonPart(aPart.id, () => true, (previous) => { handedOver = previous; throw new Error('roll back'); }); } catch { /* expected */ }
+ok('a part written again keeps which model wrote the one it replaces', json(aPart.meta)?.model === 'stub-model'
+    && handedOver?.generatedBy?.model === 'stub-model', JSON.stringify([json(aPart.meta)?.model, handedOver?.generatedBy]));
+ok('…and a failed insert puts the old part back', rows(N.A, 'lesson')[0]?.id === aPart.id && rows(N.A, 'lesson')[0]?.content === aPart.content);
+
 server.close();
 stub.close();
 

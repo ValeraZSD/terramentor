@@ -112,7 +112,9 @@ export function replaceLessonPart(oldId, stillWanted, insert) {
         insert({
             content: row.content,
             partTitle: kept.partTitle ?? null,
-            generatedBy: kept.generated_by ?? null,
+            // Lesson rows name their writer as `provider` + `model` in meta
+            // (`aiProvenanceFields`); feed_items has no generated_by column.
+            generatedBy: kept.model ? { provider: kept.provider ?? null, model: kept.model } : null,
             status: row.status,
             readAt: row.status === 'consumed' ? row.consumed_at : null,
             result: parse(row.result),
