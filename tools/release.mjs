@@ -118,10 +118,14 @@ const AUTOMATIC = new Set(['schedule', 'workflow_run']);
  *  time, and must never be why a nightly is skipped. */
 async function failedRunOn(sha) {
     try {
-        const body = args['runs-file']
-            ? JSON.parse(readFileSync(args['runs-file'], 'utf8'))
-            : await github(`/actions/workflows/nightly.yml/runs?head_sha=${sha}&status=completed&per_page=50`);
-        const run = (body?.workflow_runs || [])
+        // One query per event, so runs by hand on the same commit never push an
+        // automatic one off the page. A run's head_sha is GITHUB_SHA, the commit
+        // the plan job checks out, for a Gates-started run as for a scheduled one.
+        const bodies = args['runs-file']
+            ? [JSON.parse(readFileSync(args['runs-file'], 'utf8'))]
+            : await Promise.all([...AUTOMATIC].map((event) =>
+                github(`/actions/workflows/nightly.yml/runs?head_sha=${sha}&event=${event}&status=completed&per_page=20`)));
+        const run = bodies.flatMap((body) => body?.workflow_runs || [])
             .filter((r) => AUTOMATIC.has(r.event) && ['failure', 'timed_out', 'startup_failure'].includes(r.conclusion))
             .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
         return run ? { url: run.html_url, at: run.created_at } : null;
