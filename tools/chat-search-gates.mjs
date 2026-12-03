@@ -478,7 +478,80 @@ console.log('\n7. the drawer');
         /conversations\.length === 0\) \{\s*return <div ref=\{rootRef\}>/.test(drawer));
     ok('a pending jump is spent once the conversation is drawn, found or not',
         /jumpToRef\.current = null;\s*const el = content\.querySelector/.test(drawer)
-        && /if \(!el\) return;\s*scroll\.toRow\(el\);\s*setFoundMessageId\(id\);/.test(drawer));
+        && /if \(!el\) return;[\s\S]{0,120}scroll\.toRow\(el\b[^;]*\);\s*setFoundMessageId\(id\);/.test(drawer));
+}
+
+// ---- 7b. the searched words, marked in the opened conversation -------------------------
+// A long answer opened at its message still hid WHERE the word was. The drawer
+// marks the words (src/utils/foundWords.ts) by the server's own rule: here the
+// two must find the same words in the same text, and the marking must skip
+// what a reader does not read as the message.
+console.log('\n7b. the searched words in the opened conversation');
+{
+    const src = new URL('../src/utils/foundWords.ts', import.meta.url);
+    let words = null;
+    try {
+        const esbuild = require('esbuild');
+        const { code } = await esbuild.transform(readFileSync(src, 'utf8'), { loader: 'ts', format: 'cjs' });
+        const mod = { exports: {} };
+        new Function('module', 'exports', 'require', code)(mod, mod.exports, require);
+        words = mod.exports;
+    } catch (e) { console.log(`  (src/utils/foundWords.ts did not load: ${e.message})`); }
+    ok('the drawer has a matcher for the searched words', Boolean(words?.wordHits && words?.queryParts && words?.foundRanges));
+
+    // Each pair: a message and a query; the server's snippet ranges of a short
+    // message are offsets into its whole readable text.
+    const cases = [
+        ['Physics and Maths B both end on the first.', 'math'],
+        ['Ze is geëmigreerd naar Canada.', 'geemigreerd'],
+        ['Всё ещё стоит ёлка.', 'еще ЕЛКА'],
+        ['Le CAFÉ crème est froid.', 'cafe'],
+        ['C++ and C# and Cobol and c.', 'c'],
+        ['日本語の勉強をする', '日'],
+        ['The mathematical heart of physics.', 'phys math'],
+        ['A cross-section of the beam.', 'cross-section'],
+    ];
+    if (words && search) {
+        for (const [text, q] of cases) {
+            const server = search.snippetOf(text, search.queryTerms(q)).ranges;
+            const client = words.wordHits(search.searchableText(text), words.queryParts(q));
+            ok(`the drawer marks the words the search matched: “${q}” in “${text}”`,
+                server.length > 0 && JSON.stringify(client) === JSON.stringify(server),
+                `server ${JSON.stringify(server)}, drawer ${JSON.stringify(client)}`);
+        }
+    }
+
+    if (words?.foundRanges) {
+        const { JSDOM } = require('jsdom');
+        const { window } = new JSDOM(`<div data-message-id="7">
+            <span class="sr-only">Assistant said: math</span>
+            <p>The <strong>Math</strong> B exam, and a sum.</p>
+            <span class="katex"><span class="katex-mathml">math</span><span class="katex-html">mathematics</span></span>
+            <button>Math</button><svg><text>math</text></svg>
+        </div>`);
+        const root = window.document.querySelector('[data-message-id]');
+        const marked = words.foundRanges(root, words.queryParts('math')).map(r => r.toString());
+        ok('the marks land on the words as drawn, matched by their start',
+            JSON.stringify(marked) === JSON.stringify(['Math', 'mathematics']), JSON.stringify(marked));
+        ok('nothing a reader does not read as the message is marked (screen-reader text, KaTeX\'s hidden copy, a button, a picture)',
+            !marked.includes('math'), JSON.stringify(marked));
+        ok('a query with no words marks nothing', words.foundRanges(root, words.queryParts(' "" ++ ')).length === 0);
+    }
+
+    const drawer = readFileSync(new URL('../src/components/AssistantDrawer.tsx', import.meta.url), 'utf8');
+    const scrollHook = readFileSync(new URL('../src/hooks/useReadingScroll.ts', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    ok('a result opens with its words marked across the conversation, and the first one in its message on screen',
+        /setFoundWords\(searched\.length \? searched : null\)/.test(drawer)
+        && /scroll\.toRow\(el, foundRanges\(el, foundWords \?\? \[\]\)\[0\]\)/.test(drawer)
+        && /paintFoundWords\(\[\.\.\.content\.querySelectorAll\('\[data-message-id\]'\)\]/.test(drawer)
+        && /const toRow = useCallback\(\(el: HTMLElement, spot\?/.test(scrollHook));
+    ok('the marks go with the conversation: another one opened, a new chat, or a question sent',
+        /setFoundMessageId\(null\);\s*setFoundWords\(null\);/.test(drawer)
+        && /scroll\.anchor\(lastQuestionId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer));
+    ok('the marks have a colour in light, dark and forced colours',
+        /^::highlight\(found-words\)/m.test(css) && /\.dark ::highlight\(found-words\)/.test(css)
+        && /forced-colors: active\)\s*\{\s*::highlight\(found-words\)\s*\{\s*background-color: Mark;/.test(css));
 }
 
 // A library busy for a moment (another writer holds it) is a failed request

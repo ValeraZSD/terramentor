@@ -190,14 +190,24 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
      * fits, so the turn before it shows above it; a taller one at the top.
      * Moved by hand: scrollIntoView would also scroll the page behind an overlay.
      */
-    const toRow = useCallback((el: HTMLElement) => {
+    const toRow = useCallback((el: HTMLElement, spot?: { getBoundingClientRect(): DOMRect }) => {
         release();
         const box = ref.current;
         if (!box) return;
+        const top = box.getBoundingClientRect().top;
         const at = el.getBoundingClientRect();
         const room = box.clientHeight - at.height;
         const offset = Math.max(16, Math.min(box.clientHeight / 3, room / 2));
-        box.scrollTop += at.top - box.getBoundingClientRect().top - offset;
+        let by = at.top - top - offset;
+        // A place inside the row that must show (the word a search found)
+        // and would not with the row placed: that place a third of the way
+        // down instead, so a long answer opens where the word is.
+        if (spot) {
+            const s = spot.getBoundingClientRect();
+            const lands = s.top - top - by;
+            if (lands < 16 || lands + s.height > box.clientHeight - 16) by = s.top - top - box.clientHeight / 3;
+        }
+        box.scrollTop += by;
     }, [release]);
 
     /**

@@ -53,6 +53,7 @@ import { Button, IconButton } from './ui/Button';
 import { Chip } from './ui/Chip';
 import { TextInput } from './ui/Field';
 import { searchFieldEscape } from '../utils/escapeKey';
+import { foundRanges, paintFoundWords, queryParts } from '../utils/foundWords';
 import type { TFunction } from 'i18next';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
@@ -525,6 +526,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const jumpToRef = useRef<number | null>(null);
     /** The message just jumped to, marked for a moment so the eye finds it. */
     const [foundMessageId, setFoundMessageId] = useState<number | null>(null);
+    /** The searched words (folded) marked in the conversation a search opened, until it is left or a question is sent. */
+    const [foundWords, setFoundWords] = useState<string[] | null>(null);
     // Whether "I'm behind" is offered: only when an active project's plan is at
     // least BEHIND_POINTS ahead of where the learner is, read off the schedule
     // overview's own pace (drift = expected − actual, in points).
@@ -993,9 +996,23 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         jumpToRef.current = null;
         const el = content.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
         if (!el) return;
-        scroll.toRow(el);
+        // Its first searched word must show, however long the message.
+        scroll.toRow(el, foundRanges(el, foundWords ?? [])[0]);
         setFoundMessageId(id);
-    }, [open, showList, loadingHistory, messages, scroll]);
+    }, [open, showList, loadingHistory, messages, scroll, foundWords]);
+    // The searched words are marked wherever they stand in the open
+    // conversation, like a find in the page, and stay while the reader reads
+    // (the tint above fades; these are what says where the words are). Redrawn
+    // with the messages: a re-render replaces text nodes the marks were on.
+    useEffect(() => {
+        const content = scroll.contentRef.current;
+        if (!foundWords?.length || !open || showList || loadingHistory || !content) {
+            paintFoundWords([]);
+            return;
+        }
+        paintFoundWords([...content.querySelectorAll('[data-message-id]')].flatMap(el => foundRanges(el, foundWords)));
+        return () => paintFoundWords([]);
+    }, [foundWords, open, showList, loadingHistory, messages, scroll]);
     // The mark stays until the reader does something (scrolls, taps, types),
     // or FOUND_MARK_MS pass: long enough to find it after looking away.
     useEffect(() => {
@@ -1033,6 +1050,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         sentRef.current = putBack ? null : content;
         placedRef.current = { id: lastQuestionId, content, after: storedBefore };
         scroll.anchor(lastQuestionId);
+        // The conversation moves on: the searched words were for finding a place in it.
+        setFoundWords(null);
     }, [lastQuestionId, lastQuestionText, storedBefore, scroll]);
 
     // The question the view was put under, followed when its row changes: its
@@ -1748,6 +1767,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         setShowList(false);
         jumpToRef.current = null;
         setFoundMessageId(null);
+        setFoundWords(null);
         scroll.toTop();
     };
 
@@ -1760,8 +1780,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
 
     const openConversation = (c: ChatConversation, messageId?: number) => {
         if (streaming) return;
+        // Opened from a search's answer: its words are marked where they stand.
+        const searched = queryParts(searchQuery);
         if (c.id === conversationIdRef.current) {
             jumpToRef.current = messageId ?? null;
+            setFoundWords(searched.length ? searched : null);
             setShowList(false);
             // A message sent this session is drawn under a stand-in id until
             // the conversation is read back; read it back to jump to it.
@@ -1787,6 +1810,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         switchTo(c.id);
         resetView();
         jumpToRef.current = messageId ?? null;
+        setFoundWords(searched.length ? searched : null);
         setLoadingHistory(true);
         loadHistory(c.id)
             .catch(e => {

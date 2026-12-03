@@ -1593,3 +1593,24 @@ body > div[id^="dvisual-mermaid-"] {
   font-size: 0.5em;
   margin-bottom: 0.15em;
 }
+
+/* The words a conversation search asked for, marked where they stand in the
+   opened conversation (src/utils/foundWords.ts). The same yellow as the
+   search's own snippet marks (AssistantDrawer MarkedSnippet), so the eye
+   links the two; on the accent bubble of a question it reads too. In dark
+   it is solid, as a browser's find is: the snippet's dim yellow sank into
+   the found message's tint in a long answer. */
+::highlight(found-words) {
+  background-color: #fef08a; /* yellow-200 */
+  color: #713f12; /* yellow-900 */
+}
+.dark ::highlight(found-words) {
+  background-color: #facc15; /* yellow-400 */
+  color: #422006; /* yellow-950 */
+}
+@media (forced-colors: active) {
+  ::highlight(found-words) {
+    background-color: Mark;
+    color: MarkText;
+  }
+}
