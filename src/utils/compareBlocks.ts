@@ -678,8 +678,8 @@ const MARKDOWN_SIGNS = /[`$*_#|<>[\]~\\]|^\s*(?:[-+]|\d+[.)])\s|\n\s*\n/m;
 const DIFF_TOKENS_MAX = 300;
 /** Bold and italic around words: a model writing a fix tends to bold what it
  *  changed, which the marks already show. */
-const STRONG = /(\*\*|__)(?=\S)([^*_\n]*?\S)\1/g;
-const EMPHASIS = /(?<![\p{L}\p{N}\\*_])([*_])(?=\S)([^*_\n]*?\S)\1(?![\p{L}\p{N}*_])/gu;
+const STRONG = /(?<![\p{L}\p{N}\\])(\*\*|__)(?=\S)([^*_\r\n]*?[^*_\s])\1(?![\p{L}\p{N}])/gu;
+const EMPHASIS = /(?<![\p{L}\p{N}\\*_])([*_])(?=\S)([^*_\r\n]*?[^*_\s])\1(?![\p{L}\p{N}*_])/gu;
 
 /**
  * Where a side's words can be marked: its first paragraph with bold and italic

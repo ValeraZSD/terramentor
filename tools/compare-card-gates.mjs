@@ -531,7 +531,15 @@ section('what changed between two versions');
     const bold = wordDiff(side('The **cat** sat.'), side('The *dog* sat.'));
     check('bold and italic around words are taken off and the changed words marked',
         words(bold, 0) === 'cat' && words(bold, 1) === 'dog' && bold[1].map(r => r.text).join('') === 'The dog sat.', JSON.stringify(bold));
-    check('…but an asterisk or underscore inside a word is not emphasis', wordDiff(side('Use snake_case here.'), side('Use snake_cases here.')) === null);
+    // Paired markers inside a word or between digits are literal: taking them
+    // off would show "2**3 + 2**4" as "23 + 24".
+    check('…but asterisks or underscores inside a word or a sum are not emphasis',
+        wordDiff(side('Use a_b_c here.'), side('Use a_b_d here.')) === null
+        && wordDiff(side('Compute 2*3 + 4*5.'), side('Compute 2*3 + 4*6.')) === null
+        && wordDiff(side('Use foo__bar__baz here.'), side('Use foo__qux__baz here.')) === null
+        && wordDiff(side('Compute 2**3 + 2**4.'), side('Compute 2**3 + 2**5.')) === null);
+    const triple = wordDiff(side('The ***cat*** sat.'), side('The ___dog___ sat.'));
+    check('…while bold italic around a word is still taken off', words(triple, 0) === 'cat' && words(triple, 1) === 'dog', JSON.stringify(triple));
     // What a model wrote on 3 Dec 2026: the changed words in bold, and a
     // translation under the fix only. Unmarked, the learner saw no change.
     const fix = parseCompare('wrong: with mistakes\nIk heb een **groote** huis en een **mooi** auto.\ncorrect: fixed\nIk heb een **groot** huis en een **mooie** auto.\n\n*(I have a big house and a nice car.)*');
