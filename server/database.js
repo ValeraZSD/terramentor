@@ -2707,6 +2707,29 @@ db.transaction(() => {
   `);
 })();
 
+// A course written in one call (server/shortCourses.js) is finished once its
+// topics are written, and `writeCourse` now writes `creation_finished` 1 with
+// them (server/creationState.js). One written before that still has NULL, and
+// a NULL course is read from its outline: model-written top rows with nothing
+// under them, which is how a stopped run's empty phases look. So older ones
+// with topics are marked finished here, after every column above exists and
+// before anything reads the flag (routes/createProject.js reads it as it
+// loads, for the notice of a run the app was closed in). One whose call failed
+// has no topics: it stays NULL, never written, and keeps its Retry. Topics in
+// Recently deleted count too: a course deleted with its topics may be restored
+// later, and must come back finished. Runs on every start and changes nothing
+// once no older course is left.
+try {
+  const marked = db.prepare(`
+    UPDATE projects SET creation_finished = 1
+    WHERE creation_finished IS NULL AND made_from IS NOT NULL
+      AND EXISTS (SELECT 1 FROM nodes n WHERE n.project_id = projects.id AND n.is_note = 0)
+  `).run().changes;
+  if (marked > 0) console.log(`[Migration] Marked ${marked} course(s) written in one call as finished`);
+} catch (e) {
+  console.error(`[Migration] Marking courses written in one call as finished failed (${e.code || 'error'}): ${e.message}`);
+}
+
 // The schema is now current for this build. Recorded LAST, after every CREATE
 // TABLE, every `addColumnIfMissing` and every table rebuild above — a stamp
 // written earlier would mark the database as migrated by a run that then threw

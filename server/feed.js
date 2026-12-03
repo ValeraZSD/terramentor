@@ -7,6 +7,7 @@ const HELD = new Set(['paused', 'waiting']);
 import { getGhostQuestions } from './dailyPlan.js';
 import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt, recordOnce } from './mastery.js';
 import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER } from './today.js';
+import { hasPhaseSql } from './creationState.js';
 import { sanitizeQuestionMedia } from './agentic.js';
 import { normalizeQuestionFormat } from './answerFormats.js';
 import { getAISettings } from './ai.js';
@@ -279,11 +280,12 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     const today = studyToday({ now });
     refreshTopicDates({ today });
     const projects = db.prepare(`
-        SELECT p.id, p.name, p.color, p.icon, p.start_date, p.deadline, p.made_from, p.ai_generating,
+        SELECT p.id, p.name, p.color, p.icon, p.start_date, p.deadline, p.ai_generating,
                EXISTS(
                    SELECT 1 FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
                    WHERE n.project_id = p.id
-               ) AS has_cards
+               ) AS has_cards,
+               ${hasPhaseSql('p.id')} AS has_phase
         FROM live_projects p
         WHERE COALESCE(p.status, 'active') = 'active'
           ${onlyProject ? 'AND p.id = ?' : ''}
@@ -365,12 +367,20 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     // from Anki". The card test stays right the moment a course is given cards
     // or a deck is given a deadline.
     //
-    // A SHORT COURSE (shortCourses.js, `made_from`) is the third: a few topics
-    // from one page or video, made to be studied now and never scheduled, so on
-    // a day of overdue work it would wait behind all of it.
+    // A COURSE WITH NO PHASES is the third: its top rows are its topics (a short
+    // course from one page or video, or a list of topics the learner made), a
+    // few topics to study now, so on a day of overdue work it would wait behind
+    // all of it. Here too what it HAS decides, not where it came from: a short
+    // course that grew a phase is a course in phases. (A course being written in
+    // phases has nothing to serve while its phases are empty, WAITING_CONTAINER,
+    // and a phase once it holds anything.) No bound on its size: the slots it
+    // can take are capped below. One whose topics carry dates that are due
+    // (overdue, or today's) has work it can be late on, and is served by them
+    // with the other courses: a standing slot serves only what is ahead.
     const undated = (p) => !(p.start_date && p.deadline);
-    const isStanding = (info) =>
-        (!!info.project.has_cards || !!info.project.made_from) && undated(info.project);
+    const hasDueTopics = (info) => info.overdue.length > 0 || info.todays.length > 0;
+    const isStanding = (info) => undated(info.project)
+        && (!!info.project.has_cards || (!info.project.has_phase && !hasDueTopics(info)));
 
     // ...and a standing slot has to be RESERVED, not merely last in line. Sorting
     // by urgency put the standing projects at the end (they have nothing overdue
@@ -382,8 +392,8 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     // Only one with a topic to serve: a short course still being written, or
     // one whose writing failed, would hold a slot and fill it with nothing.
     // An undated standing course keeps its slot while a dated one crowds the
-    // week (a deck's cards are another unit; a short course was made to be
-    // read now), but not once the learner paused it. One with a date still to
+    // week (a deck's cards are another unit; a course with no phases is a few
+    // topics to read now), but not once the learner paused it. One with a date still to
     // come (a deadline and no start) is ranked by that date, so when it waits
     // behind a nearer one it waits here too.
     const holdsSlot = (i) => {

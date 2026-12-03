@@ -58,7 +58,7 @@ const ok = (label, cond, extra = '') => {
 
 // ---- the stub model: always too much, always with repeats -----------------------
 const bodies = [];
-let sizeAnswer = 'short';     // what the phase plan says; null = says nothing
+let sizeAnswer = 'small';     // what the phase plan says; null = says nothing
 let brokenPhase = null;       // a phase whose sections come back unusable
 const stage = (system) =>
     system.includes('review the name and description') ? 'identity'
@@ -180,9 +180,9 @@ function outlineOf(projectId) {
 
 const PAYLOAD = { name: 'One chapter', description: 'I want to understand one chapter of a subject for my exam.', content_language: '' };
 
-// ---- 1-3. a short course, asked for too much ------------------------------------
-console.log('\n=== the plan says "short"; the model answers every level with too much ===');
-sizeAnswer = 'short';
+// ---- 1-3. a small course, asked for too much ------------------------------------
+console.log('\n=== the plan says "small"; the model answers every level with too much ===');
+sizeAnswer = 'small';
 let r = await stream('/api/ai/create-project', PAYLOAD);
 ok('the creation completes', r.frames.some(f => f.phase === 'complete'), JSON.stringify(r.frames.at(-1)));
 let tree = outlineOf(r.id);
@@ -192,11 +192,11 @@ console.log(`  (written: ${tree.length} phases, ${sections.length} sections, ${t
 
 const cats = r.bodies.find(b => b.stage === 'categories');
 ok('the phase plan offers the three sizes with their phase ranges',
-    /"short"[^\n]*2 to 4 phases/.test(cats?.system) && /"standard"[^\n]*3 to 6 phases/.test(cats?.system) && /"full"[^\n]*5 to 10 phases/.test(cats?.system),
+    /"small"[^\n]*2 to 4 phases/.test(cats?.system) && /"standard"[^\n]*3 to 6 phases/.test(cats?.system) && /"full"[^\n]*5 to 10 phases/.test(cats?.system),
     cats?.system.slice(0, 600));
 ok('the phase plan asks for "size" in its reply', /"size":/.test(cats?.system));
 
-ok('six phases offered, a short course keeps four', tree.length === 4, tree.map(p => p.title).join(', '));
+ok('six phases offered, a small course keeps four', tree.length === 4, tree.map(p => p.title).join(', '));
 ok('a repeated phase title is not written twice', new Set(tree.map(p => p.title)).size === tree.length);
 ok('no phase has more than four sections', tree.every(p => p.sections.length <= 4), tree.map(p => p.sections.length).join(','));
 ok('no section has more than five topics', sections.every(s => s.topics.length <= 5), sections.map(s => s.topics.length).join(','));
@@ -237,7 +237,7 @@ ok('…and a short topic label ("Worked examples") in every section that has it'
 ok('the per-section topics prompt lists the earlier phases\' sections too',
     one.some(b => phaseOf(b.user) === 'Beta' && b.user.includes('SECTIONS EARLIER PHASES ALREADY TEACH') && tree[0].sections.every(s => b.user.includes(s.title))),
     one[0]?.user.slice(0, 900));
-ok('the plan\'s format shows no size as the example\'s answer', !/"size": "(short|standard|full)"/.test(cats?.system || ''));
+ok('the plan\'s format shows no size as the example\'s answer', !/"size": "(small|standard|full)"/.test(cats?.system || ''));
 
 // ---- 4. a plan that names no size -----------------------------------------------
 console.log('\n=== the plan names no size ===');
@@ -250,7 +250,7 @@ ok('…and at most five a phase', tree.every(p => p.sections.length <= 5), tree.
 
 // ---- 5. a continued creation ----------------------------------------------------
 console.log('\n=== a creation stopped at a phase, then continued ===');
-sizeAnswer = 'short';
+sizeAnswer = 'small';
 brokenPhase = 'Gamma';
 r = await stream('/api/ai/create-project', { ...PAYLOAD, name: 'Continued' });
 ok('the first run ends with a phase left empty', r.frames.some(f => f.phase === 'error') && outlineOf(r.id).find(p => p.title === 'Gamma')?.sections.length === 0,
@@ -287,8 +287,8 @@ ok('…but keeps one of each sibling title in it',
     kept(['Working with series again', 'working with series again!', 'Bounding the remainder term'], ['working with series again', 'bounding the remainder term'])?.length === 2);
 ok('a specific title the course has is dropped, a fresh one beside it kept',
     JSON.stringify(kept(['Working with series again', 'Something new here'], ['working with series again'])) === '["Something new here"]');
-ok('a continued course of 5 phases is standard, of 7 full',
-    sizeForPhaseCount?.(4) === 'short' && sizeForPhaseCount?.(5) === 'standard' && sizeForPhaseCount?.(7) === 'full');
+ok('a continued course of 4 phases is small, of 5 standard, of 7 full',
+    sizeForPhaseCount?.(4) === 'small' && sizeForPhaseCount?.(5) === 'standard' && sizeForPhaseCount?.(7) === 'full');
 
 // With files: an item the cut leaves out keeps its parts on a kept one.
 let keepFiled = null;
