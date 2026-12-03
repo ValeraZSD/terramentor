@@ -312,6 +312,26 @@ const DEICTIC_RECORD = /\b(?:this|the current) (?:project|course|curriculum|road
 // about their own study history or about this course's running order.
 const LEARNER_HISTORY = /\b(?:when|how long ago) did (?:you|the learner) (?:last |first )?(?:finish|complete|study|start|read|review)\b|\bwhich (?:topic|lesson) (?:comes|came|is|was) (?:right |directly |immediately )?(?:before|after|next)\b|\b(?:previous|next|preceding|following) topic in (?:this|the) (?:course|curriculum|project)\b/i;
 
+// The question writers are handed the course goal the learner wrote (the
+// exam, the level, the chapters), as scope for what to stress. Asked about,
+// it becomes a question on the learner's own plans: "According to your goal,
+// which exam are you preparing for?", "What is the aim of this course?". Only
+// forms that cite the goal or point at THIS course fire: subjects ask about the
+// goal of a balance sheet, a function or a saving plan all the time.
+// A word problem states "your goal" ("According to your goal, you want to
+// retire at 60"), and "this course" can be a course of antibiotics, a course
+// marker or a golf course, so "your" alone is never enough and "this course"
+// counts only where the sentence ends with it.
+const COURSE_END = String.raw`(?:course|curriculum|study plan)(?=\s*(?:[?.,;:!)]|$))`;
+const LEARNER_GOAL = new RegExp([
+    // the goal cited as the source of truth
+    String.raw`\b(?:according to|based on|as (?:stated|described|given|set) in|per) (?:the learner'?s|your (?:stated|study|learning|course)|the course'?s?|this course'?s) (?:goal|aim|objective)s?\b(?!\s+of\b)`,
+    // the goal of THIS course
+    String.raw`\b(?:goal|aim|purpose|objective)s? (?:of|for) this ${COURSE_END}`,
+    String.raw`\bthis (?:course|curriculum)'?s (?:goal|aim|purpose|objective)s?\b`,
+    String.raw`\b(?:your|the learner'?s) (?:own )?(?:goal|aim)s? (?:for|in|with) this ${COURSE_END}`,
+].join('|'), 'i');
+
 // …and the standing phrases themselves as options: two of them means the
 // question's answer is a line of that block.
 const STANDING_OPTION = /^\s*(?:(?:finished|started,? last studied|last studied)\s+(?:today|yesterday|\d+\s+(?:days?|weeks?|months?|years?)\s+ago|over a year ago)|not (?:yet )?studied(?: yet)?|skipped)\s*\.?\s*$/i;
@@ -399,6 +419,9 @@ export function scaffoldingFaults(question, nodeId) {
             .filter(o => STANDING_OPTION.test(String(o))).length;
         if (LEARNER_HISTORY.test(raw) || standing >= 2) {
             return ['the question is about the learner\'s own study history or this course\'s running order, not about the subject — ask about the material instead'];
+        }
+        if (LEARNER_GOAL.test(raw)) {
+            return ['the question is about the learner\'s own goal for this course, not about the subject — ask about the material instead'];
         }
         if (optionsAreCurriculumTitles(question, nodeId)) {
             return ['the options are this course\'s own topic titles, so the question tests navigating the curriculum rather than knowing anything'];
