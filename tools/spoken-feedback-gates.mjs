@@ -71,6 +71,9 @@ await require('esbuild').build({
             import FlashcardFeedCard from '../src/components/feed/FlashcardFeedCard';
             import DrillPlayer from '../src/components/drills/DrillPlayer';
             import MasteryGateModal from '../src/components/MasteryGateModal';
+            import { useItemReports } from '../src/utils/itemReportStore';
+            import { cardRef } from '../src/utils/itemReports';
+            globalThis.__reports = { useItemReports, cardRef };
             globalThis.__act = React.act;
             globalThis.__store = useStore;
             globalThis.__t = i18n.t.bind(i18n);
@@ -159,9 +162,11 @@ const buttonSaying = (host, re) => buttons(host).find((b) => re.test(spoken(b)))
 const nested = (host) => host.querySelector('[role="button"] button, button button, [role="button"] [role="button"], button [role="button"]');
 
 const COURSE = 7;
-const card = (id, front, back) => ({
+// A recording on the question: its play button is the control a plate that was a button swallowed.
+const WITH_AUDIO = JSON.stringify({ front: [{ kind: 'audio', hash: 'a'.repeat(64) }], back: [] });
+const card = (id, front, back, media = null) => ({
     id, node_id: 1, project_id: COURSE, project_name: 'Optics', project_color: '#0369a1', node_title: 'Lenses',
-    front, back, difficulty: 0,
+    front, back, media, difficulty: 0,
     last_reviewed: null, next_review: null, review_count: 0, ease_factor: 2.5, last_interval: 0,
     stability: null, fsrs_difficulty: null, state: 0, lapses: 0, learning_steps: 0, created_at: '2026-09-01',
 });
@@ -192,10 +197,11 @@ try {
     section('a topic\'s own card list: the card is content, Reveal answer is the button');
     {
         blur();
-        const m = globalThis.__mount(h(C.FlashcardView, { flashcards: [card(1, 'What bends light?', 'A lens'), card(2, 'What is a prism?', 'A wedge of glass')], onClose() { }, onDelete() { } }));
+        const m = globalThis.__mount(h(C.FlashcardView, { flashcards: [card(1, 'What bends light?', 'A lens', WITH_AUDIO), card(2, 'What is a prism?', 'A wedge of glass')], onClose() { }, onDelete() { } }));
         await settle();
         ok('no role="button" plate', !m.host.querySelector('[role="button"]'), m.host.querySelector('[role="button"]')?.outerHTML.slice(0, 90));
-        ok('no control inside another', !nested(m.host));
+        ok('the face holds its recording\'s play button', !!m.host.querySelector('[aria-live="polite"] button'));
+        ok('no control inside another', !nested(m.host), nested(m.host)?.outerHTML.slice(0, 90));
         const reveal = buttonSaying(m.host, /^Reveal answer$/);
         ok('a real button says Reveal answer', !!reveal);
         const live = m.host.querySelector('[aria-live="polite"]');
@@ -222,12 +228,13 @@ try {
     {
         blur();
         let doneWith = null;
-        const feedCard = { key: 'k', kind: 'flashcard', card: card(3, 'Unit of focal power?', 'The dioptre'), isNew: true };
+        const feedCard = { key: 'k', kind: 'flashcard', card: card(3, 'Unit of focal power?', 'The dioptre', WITH_AUDIO), isNew: true };
         const onDone = (k) => { doneWith = k; };
         const m = globalThis.__mount(h(C.FlashcardFeedCard, { card: feedCard, done: false, onDone }));
         await settle();
         ok('no role="button" plate', !m.host.querySelector('[role="button"]'), m.host.querySelector('[role="button"]')?.outerHTML.slice(0, 90));
-        ok('no control inside another', !nested(m.host));
+        ok('the face holds its recording\'s play button', !!m.host.querySelector('[aria-live="polite"] button'));
+        ok('no control inside another', !nested(m.host), nested(m.host)?.outerHTML.slice(0, 90));
         const reveal = buttonSaying(m.host, /^Reveal answer$/);
         ok('a real button says Reveal answer', !!reveal);
         const live = m.host.querySelector('[aria-live="polite"]');
@@ -241,6 +248,8 @@ try {
         const easy = buttonSaying(m.host, /^Easy/);
         const inWords = /\b\d+(\.\d)? (days?|months?|years?)\b/;
         ok('a day-scale rating says its interval in words', /^Easy,? /.test(spoken(easy)) && inWords.test(spoken(easy)) && !/\dmo\b/.test(spoken(easy)), JSON.stringify(spoken(easy)));
+        // The hint is read as the button's description, after its name.
+        ok('…and its hint says it in words too', inWords.test(easy?.title ?? '') && !/\d(mo|m|h|d|y)\b/.test(easy?.title ?? ''), JSON.stringify(easy?.title));
         await click(easy);
         ok('the card is rated', doneWith === 'k');
         // The feed marks it done, as the feed does on onDone.
@@ -275,15 +284,36 @@ try {
         const stats = () => JSON.stringify(store.getState().feedHeader?.stats);
         const after = stats();
         undo?.focus();
-        await click(undo);
+        // Two presses before the first re-renders: one write back, not two.
+        await act(async () => {
+            undo?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+            undo?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        });
+        await settle();
         m.rerender(draw());
         await settle();
         const restore = writes[1] ?? {};
-        ok('Undo writes back the schedule from before the rating', writes.length === 2 && restore.state === 0 && restore.review_count === 0 && restore.last_reviewed === null, JSON.stringify(restore).slice(0, 160));
+        ok('a double press of Undo writes back once', writes.length === 2, `${writes.length} writes`);
+        ok('Undo writes back the schedule from before the rating', writes.length >= 2 && restore.state === 0 && restore.review_count === 0 && restore.last_reviewed === null, JSON.stringify(restore).slice(0, 160));
         ok('…the card is open again, not done', !store.getState().feedDone.u);
         ok('…the header count steps back', stats() === JSON.stringify({ itemsDoneToday: 4, cardsReviewedToday: 3, newCardsIntroducedToday: 2 }), `${after} -> ${stats()}`);
         const group = m.host.querySelector('[role="group"]');
         ok('…the ratings are offered again, and focus is on them', !!group && doc.activeElement === group && !buttonSaying(m.host, /^Undo$/), doc.activeElement?.outerHTML.slice(0, 90));
+        // Rated again, then reported: the report holds the card, and an Undo
+        // would write a schedule back under it.
+        await click(buttonSaying(m.host, /^Good/));
+        m.rerender(draw());
+        await settle();
+        const { useItemReports, cardRef } = globalThis.__reports;
+        const reportRef = cardRef(4);
+        await act(async () => { useItemReports.getState().setReport(reportRef, { id: 1, ref: reportRef, reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+        m.rerender(draw());
+        await settle();
+        // The rating's Undo sits beside "Coming back later"; the report's own undo is the flag's.
+        const nextLine = [...m.host.querySelectorAll('p')].find((p) => /Coming back later|Next review in/.test(p.textContent));
+        const ratingUndo = nextLine?.parentElement?.querySelector('button');
+        ok('a reported card offers no Undo of its rating', !!useItemReports.getState().byRef[reportRef] && !!nextLine && !ratingUndo, ratingUndo?.outerHTML.slice(0, 90) ?? 'no next-review line');
+        await act(async () => { useItemReports.getState().setReport(reportRef, null); });
         m.unmount();
         globalThis.__api.updateFlashcard = was;
         store.setState({ feedDone: {}, feedHeader: null });
@@ -357,6 +387,43 @@ try {
         await settle(60);
         const res = doc.activeElement;
         ok('the result takes focus and says it passed', !!res && /Mastery check passed/.test(spoken(res)), res?.outerHTML.slice(0, 120));
+        m.unmount();
+        delete globalThis.__api.drawMasteryCheck;
+        delete globalThis.__api.submitMasteryCheck;
+    }
+    section('the mastery check: Enter lands in a number box or on the first choice, Previous does not pull focus');
+    {
+        blur();
+        const base = { explanation: '' };
+        const questions = [
+            { ...base, uuid: '00000000-0000-4000-8000-000000000011', quizId: 111, question: 'Name the part: ___', type: 'fill_in', correct_answer: 'lens' },
+            { ...base, uuid: '00000000-0000-4000-8000-000000000012', quizId: 112, question: 'Focal length in cm?', type: 'numeric', correct_answer: '20', unit: 'cm' },
+            { ...base, uuid: '00000000-0000-4000-8000-000000000013', quizId: 113, question: 'Which bends light?', type: 'multiple_choice', options: ['A lens', 'A wall', 'A shadow'], correct_answer: 'A lens' },
+            { ...base, uuid: '00000000-0000-4000-8000-000000000014', quizId: 114, question: 'Name it: ___', type: 'fill_in', correct_answer: 'prism' },
+        ];
+        globalThis.__api.drawMasteryCheck = async () => ({ questions, bankSize: 4, status: 'in_progress', minQuestions: 4 });
+        globalThis.__api.submitMasteryCheck = async () => ({ passed: true, pass_threshold: 0.8, completed: true });
+        const m = globalThis.__mount(h(C.MasteryGateModal, { isOpen: true, onClose() { }, nodeId: 1, nodeTitle: 'Lenses', projectId: COURSE, onPassed() { } }));
+        await settle(80);
+        const at = () => (doc.body.textContent.match(/Question (\d) of 4/) ?? [])[1];
+        const first = doc.querySelector('[role="dialog"] input');
+        await typeInto(first, 'lens');
+        first.focus();
+        await pressKey(first, 'Enter');
+        await settle(60);
+        const num = doc.querySelector('[role="dialog"] input[inputmode="decimal"]');
+        ok('Enter onto a number question puts focus in its box', at() === '2' && !!num && doc.activeElement === num, doc.activeElement?.outerHTML.slice(0, 90));
+        await typeInto(num, '20');
+        num?.focus();
+        await pressKey(num, 'Enter');
+        await settle(60);
+        const option = doc.querySelector('[role="dialog"] [data-answer-option]');
+        ok('Enter onto a choice question puts focus on its first option', at() === '3' && !!option && doc.activeElement === option, doc.activeElement?.outerHTML.slice(0, 90));
+        const prev = [...doc.querySelectorAll('[role="dialog"] button')].find((b) => spoken(b) === 'Previous');
+        prev?.focus();
+        await click(prev);
+        await settle(60);
+        ok('Previous after Enter leaves focus where the press was', at() === '2' && doc.activeElement === prev, doc.activeElement?.outerHTML.slice(0, 90));
         m.unmount();
         delete globalThis.__api.drawMasteryCheck;
         delete globalThis.__api.submitMasteryCheck;
