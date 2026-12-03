@@ -10,6 +10,7 @@ import { FOCUS_RING } from './ui/vocabulary';
 import { centresSearch, fitHeader, type HeaderFit } from '../utils/headerFit';
 import ToastContainer from './Toast';
 import ConfirmDialog from './ConfirmDialog';
+import WrapTopicDialog from './WrapTopicDialog';
 import TaskDock from './TaskDock';
 import UpdateControl from './update/UpdateControl';
 import UpdateNotice from './update/UpdateNotice';
@@ -652,6 +653,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
             <ToastContainer />
             <ConfirmDialog />
+            <WrapTopicDialog />
 
             {/* The Mastery Gate ("mastery check") lives at the app root, not in the
                 workspace: the learning feed's checkpoint opens it in place, and

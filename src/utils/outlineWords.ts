@@ -38,6 +38,11 @@ const TOPIC_WORDS: TopLevelWords = {
 
 type CourseShape = Parameters<typeof isOneLevelCourse>[1];
 
+/** The board adds phases: each one is made with its first topic, so none starts empty. */
+export function addsPhases(words: TopLevelWords): boolean {
+    return words === PHASE_WORDS;
+}
+
 /**
  * The board's words for this course's top rows. A course with no rows at its
  * top yet is named by what its first row will be: a phase while the model

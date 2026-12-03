@@ -50,7 +50,9 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
         // else a status (announced when the reader is idle). The card is NOT the button —
         // a `role="button"` around the dismiss button nested one control in another — so
         // the text is the details button and the dismiss button is its sibling.
-        <div className="animate-slide-in" role={toast.type === 'error' ? 'alert' : 'status'}>
+        // The opaque base under the card: the dark tints are translucent, and a toast sits
+        // over the header, whose labels would otherwise show through it.
+        <div className="animate-slide-in rounded-xl bg-white dark:bg-slate-900" role={toast.type === 'error' ? 'alert' : 'status'}>
             <div
                 onMouseEnter={() => { hover.current = true; sync(); }}
                 onMouseLeave={() => { hover.current = false; sync(); }}
@@ -79,6 +81,16 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
                     <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-slate-900 dark:text-white">{toast.message}</p>
                     </div>
+                )}
+                {toast.action && (
+                    // Closed first, so a second press cannot run it twice.
+                    <Button
+                        size="sm"
+                        onClick={(e) => { e.stopPropagation(); const { run } = toast.action!; onDismiss(toast.id); void run(); }}
+                        className="shrink-0 -my-1.5"
+                    >
+                        {toast.action.label}
+                    </Button>
                 )}
                 {toast.count > 1 && (
                     <span
@@ -125,8 +137,13 @@ export default function ToastContainer() {
                 do nothing at all. It stays below ConfirmDialog (`z-[100]`),
                 which is modal and must not be talked over. */}
             <div
-                className="fixed safe-top-4 z-[60] flex flex-col gap-2 max-w-sm"
-                style={{ insetInlineEnd: 'calc(1rem + var(--assistant-w, 0px) + var(--safe-end))' }}
+                className="fixed safe-top-4 z-[60] flex flex-col gap-2"
+                // At most 24rem, and never wider than the screen less a 1rem
+                // margin each side: on a phone a long toast ran off the left edge.
+                style={{
+                    insetInlineEnd: 'calc(1rem + var(--assistant-w, 0px) + var(--safe-end))',
+                    maxWidth: 'min(24rem, calc(100vw - 2rem - var(--safe-start) - var(--safe-end)))',
+                }}
             >
                 {toasts.map(toast => (
                     <ToastItem

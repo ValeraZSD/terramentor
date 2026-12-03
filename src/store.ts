@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
@@ -829,6 +829,8 @@ interface AppState {
      *  is never narrowed by it. */
     numberFormat: string;
     toasts: Toast[];
+    /** A studied topic a row was about to go under: the wrap dialog is open on it. */
+    wrapAsk: WrapAsk | null;
     searchQuery: string;
     searchResults: SearchResults | null;
     /** The query `searchResults` answer — the box may already hold another. */
@@ -1139,8 +1141,15 @@ interface AppState {
     updateProject: (id: number, updates: ProjectUpdate) => Promise<boolean>;
     deleteProject: (id: number) => Promise<void>;
     reorderProjects: (projectIds: number[]) => Promise<void>;
-    /** The created node, or null when the write failed (a toast says so). */
-    createNode: (nodeData: Partial<Node>) => Promise<Node | null>;
+    /**
+     * The created node, or null when the write failed (a toast says so) or the
+     * parent is a studied topic (the wrap dialog opens on it instead).
+     * `first_topic` makes a phase with its first topic in one write.
+     */
+    createNode: (nodeData: Partial<Node> & { first_topic?: string }) => Promise<Node | null>;
+    /** Put the wrap dialog's topic in a new phase or section named `title`; false when it failed (a toast says so). */
+    wrapTopic: (title: string) => Promise<boolean>;
+    closeWrapAsk: () => void;
     updateNode: (id: number, updates: Partial<Node> & { override?: boolean }) => Promise<boolean>;
     skipNode: (id: number) => Promise<boolean>;
     deleteNode: (id: number) => Promise<void>;
@@ -1153,7 +1162,8 @@ interface AppState {
     updateResource: (id: number, updates: Partial<Resource>) => Promise<void>;
     deleteResource: (id: number) => Promise<void>;
     reorderResources: (resourceIds: number[]) => Promise<void>;
-    addToast: (type: Toast['type'], message: string, details?: string) => void;
+    /** `action`: one button on the toast (an Undo); such a toast stays 8 s and never merges with another. */
+    addToast: (type: Toast['type'], message: string, details?: string, action?: Toast['action']) => void;
     removeToast: (id: string) => void;
     pauseToast: (id: string) => void;
     resumeToast: (id: string) => void;
@@ -1234,6 +1244,59 @@ function writeNodes() {
     return nodeWriter;
 }
 
+/** The studied topic a 409 names when a row may not go under it, or null. */
+function topicRefusal(e: unknown): EmptiedRow | null {
+    const err = e as { status?: number; data?: { code?: string; topic?: EmptiedRow } };
+    return err?.status === 409 && err.data?.code === 'topic_has_work' && err.data.topic ? err.data.topic : null;
+}
+
+/**
+ * The phase or section a move took away with it: the highest row above where
+ * the moved row was (`parentId`) that the server's answer no longer lists.
+ */
+function emptiedBy(before: Node[], after: Node[], parentId: number | null): EmptiedRow | null {
+    const live = new Set(after.map(n => n.id));
+    const byId = new Map(before.map(n => [n.id, n]));
+    let top: Node | undefined;
+    for (let cur = parentId == null ? undefined : byId.get(parentId); cur && !live.has(cur.id); cur = cur.parent_id == null ? undefined : byId.get(cur.parent_id)) {
+        top = cur;
+    }
+    return top ? { id: top.id, title: top.title, parent_id: top.parent_id ?? null } : null;
+}
+
+/** Nodes, then the plan figures and the dashboard the course's shape feeds. */
+async function refreshCourse() {
+    const { refreshNodes, loadPaceData, loadDashboard, currentProjectId, projects } = useStore.getState();
+    await refreshNodes();
+    if (!currentProjectId) return;
+    const project = projects.find(p => p.id === currentProjectId);
+    if (project?.start_date && project?.deadline) loadPaceData(currentProjectId);
+    loadDashboard(currentProjectId);
+}
+
+/**
+ * Moving a phase's last topic out removed the phase. Say so, with Undo: the
+ * phase comes back with its id, place and name, and the topic goes back in it.
+ * `from` is where the move put the topic (null at the top level).
+ */
+function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
+    // It came out of the removed row, so it had a parent.
+    const parentId = moving.parent_id;
+    if (parentId == null) return;
+    const { addToast } = useStore.getState();
+    addToast('info', i18n.t('"{{title}}" had no topics left, so it was removed.', { title: removed.title }), undefined, {
+        label: i18n.t('Undo'),
+        run: async () => {
+            try {
+                await api.undoMove(moving.id, { parent_id: parentId, position: moving.position, restore: removed.id, from });
+            } catch (e) {
+                useStore.getState().addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
+            }
+            await refreshCourse();
+        },
+    });
+}
+
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
     theme: initialTheme(),
@@ -1287,6 +1350,7 @@ export const useStore = create<AppState>((set, get) => ({
     numberFormat: NUMBER_AUTO,
     uiLanguage: 'auto',
     toasts: [],
+    wrapAsk: null,
     searchQuery: '',
     searchResults: null,
     searchResultsQuery: null,
@@ -2786,10 +2850,38 @@ export const useStore = create<AppState>((set, get) => ({
             get().addToast('success', i18n.t(toast));
             return created;
         } catch (e: any) {
+            // Under a studied topic: offer to put the topic in a phase first.
+            const topic = topicRefusal(e);
+            if (topic && typeof nodeData.title === 'string') {
+                set({ wrapAsk: { topic, add: nodeData.title.trim() } });
+                return null;
+            }
             get().addToast('error', i18n.t('Failed to create item'), e.message);
             return null;
         }
     },
+
+    wrapTopic: async (title) => {
+        const ask = get().wrapAsk;
+        if (!ask) return false;
+        const before = get().nodes;
+        let wrapped: Awaited<ReturnType<typeof api.wrapNode>>;
+        try {
+            wrapped = await api.wrapNode(ask.topic.id, { title: title.trim(), add: ask.add, move: ask.move });
+        } catch (e) {
+            get().addToast('error', i18n.t('Failed to save changes'), failureText(e, '') || undefined);
+            return false;
+        }
+        // Written: a refetch that fails now must not say the wrap failed.
+        set({ wrapAsk: null });
+        await refreshCourse().catch(() => undefined);
+        get().addToast('success', ask.topic.parent_id == null ? i18n.t('Phase created') : i18n.t('Section created'));
+        const moved = ask.move == null ? undefined : before.find(n => n.id === ask.move);
+        if (moved && wrapped.removed?.[0]) offerUndoMove(moved, wrapped.removed[0], wrapped.container.id);
+        return true;
+    },
+
+    closeWrapAsk: () => set({ wrapAsk: null }),
 
     updateNode: async (id, updates) => {
         try {
@@ -2849,20 +2941,30 @@ export const useStore = create<AppState>((set, get) => ({
 
     deleteNode: async (id) => {
         const selectedId = get().selectedNodeId;
+        const title = get().nodes.find(n => n.id === id)?.title ?? '';
         try {
-            await api.deleteNode(id);
+            const { removed } = await api.deleteNode(id);
             // Drop the deleted node from the URL/selection if it was open.
             if (selectedId === id) get().selectNode(null);
-            await get().refreshNodes();
-            const projectId = get().currentProjectId;
-            if (projectId) {
-                const project = get().projects.find(p => p.id === projectId);
-                if (project?.start_date && project?.deadline) {
-                    get().loadPaceData(projectId);
-                }
-                get().loadDashboard(projectId);
+            await refreshCourse();
+            if (!removed) {
+                get().addToast('success', i18n.t('Item deleted'));
+                return;
             }
-            get().addToast('success', i18n.t('Item deleted'));
+            // The phase or section it was the last topic of went with it, as
+            // one entry in Recently deleted: Undo brings both back from there.
+            const undo = async () => {
+                try {
+                    await api.restoreDeleted('nodes', removed.id);
+                } catch (e) {
+                    get().addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
+                }
+                await refreshCourse();
+            };
+            get().addToast('success', i18n.t('"{{title}}" and "{{container}}" deleted', { title, container: removed.title }), undefined, {
+                label: i18n.t('Undo'),
+                run: undo,
+            });
         } catch (e: any) {
             get().addToast('error', i18n.t('Failed to delete item'), e.message);
         }
@@ -2873,16 +2975,33 @@ export const useStore = create<AppState>((set, get) => ({
         if (!projectId) return;
         // The flash this drop asked for, read before the write is queued.
         const flash = dropFlashStart(`node:${id}`);
+        const before = get().nodes;
+        const moving = before.find(n => n.id === id);
+        let refusedBy: EmptiedRow | null = null;
+        let emptied: EmptiedRow | null = null;
         // The row lands where it was dropped NOW; the refetch afterwards only
         // brings the server's figures. Waiting for it first put the row back
         // in its old place for a round trip and then jumped it.
         await writeNodes()(
-            nodesAfterMove(get().nodes, id, parentId, position),
-            () => api.moveNode(id, parentId, position),
+            nodesAfterMove(before, id, parentId, position),
+            async () => {
+                try {
+                    const rows = await api.moveNode(id, parentId, position);
+                    if (moving && moving.parent_id !== parentId) emptied = emptiedBy(before, rows, moving.parent_id);
+                } catch (e) {
+                    // Onto a studied topic: no failure to report. The refetch
+                    // puts the row back, and the wrap dialog asks instead.
+                    refusedBy = topicRefusal(e);
+                    if (!refusedBy) throw e;
+                    endDropFlashIf(`node:${id}`, flash);
+                }
+            },
             i18n.t('Failed to move item'),
             // Refused, so it goes back: its flash would point where it never went.
             () => endDropFlashIf(`node:${id}`, flash),
         );
+        if (refusedBy) set({ wrapAsk: { topic: refusedBy, move: id, moveTitle: moving?.title } });
+        else if (emptied && moving) offerUndoMove(moving, emptied, parentId);
     },
 
     reorderNodes: async (nodeIds, parentId, movedId) => {
@@ -2971,9 +3090,17 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
 
-    addToast: (type, message, details) => {
+    addToast: (type, message, details, action) => {
         // A write the person cancelled at the password question is no failure to report.
         if (type === 'error' && (isCancelledRefusal(details) || isCancelledRefusal(message))) return;
+        // A toast with an action (Undo) is its own: never folded into another,
+        // and up as long as an error, so there is time to reach the button.
+        if (action) {
+            const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+            set(state => ({ toasts: [...state.toasts, { id, type, message, details, action, timestamp: Date.now(), count: 1 }] }));
+            armToast(id, TOAST_ERROR_DURATION, () => { get().removeToast(id); });
+            return;
+        }
         // Collapse into an existing floating toast with the identical type + message:
         // bump its counter, keep the first one's details, and restart its countdown so it
         // lingers while duplicates keep arriving (the component re-blips on the count change).
