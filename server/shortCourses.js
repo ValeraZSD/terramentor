@@ -706,7 +706,16 @@ function topicsFrom(parsed, { src, proposed, shown }) {
         // A listed topic the model marked as comparing others keeps the mark,
         // its numbers turned from the model's list into the listed order.
         const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-        const matches = proposed.map((p, i) => items.find(t => norm(t.title) === norm(p)) || items[i] || null);
+        // Each answer item is one listed topic's at most: title matches claim
+        // theirs first, then a topic with none takes the item at its place,
+        // else the next one no title claimed, so one model number never
+        // stands for two listed topics.
+        const claimed = new Set();
+        const claim = (t) => { if (t) claimed.add(t); return t || null; };
+        const matches = proposed.map(p => claim(items.find(t => !claimed.has(t) && norm(t.title) === norm(p))));
+        matches.forEach((m, i) => {
+            if (!m) matches[i] = claim(items[i] && !claimed.has(items[i]) ? items[i] : items.find(t => !claimed.has(t)));
+        });
         const listed = new Map(matches.map((m, i) => [m?.n, i + 1]).filter(([n]) => n != null));
         items = proposed.map((p, i) => {
             const match = matches[i];

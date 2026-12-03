@@ -74,6 +74,10 @@ const ANSWERS = {
     // A listed outline answered in another order: the comparison first,
     // numbering the four as the model wrote them (2 to 5).
     listed: () => [topic(COMPARE_TITLE, { compares: [2, 3, 4, 5] }), ...TRADITIONS.map(t => topic(t))],
+    // The last of the four retitled by the model: its listed place (4) holds
+    // the model's item 4, which the third listed title already matched, so
+    // item 4 must not stand for two listed topics.
+    listedRetitled: () => [topic(COMPARE_TITLE, { compares: [2, 3, 4, 5] }), ...TRADITIONS.slice(0, 3).map(t => topic(t)), topic('Hanok and palaces')],
 };
 const stub = createServer((req, res) => {
     let raw = '';
@@ -197,6 +201,16 @@ try {
     ok('a listed outline is not asked for a topic on top', /Add no topic/.test(listedSystem) && !/on top of the count/.test(listedSystem));
     ok('a listed outline keeps the comparison the model marked', listedTopics.at(-1)?.title === COMPARE_TITLE
         && JSON.stringify(comparedOf(listedTopics.at(-1)?.id)) === JSON.stringify(TRADITIONS), JSON.stringify({ titles: listedTopics.map(t => t.title), compared: comparedOf(listedTopics.at(-1)?.id) }));
+
+    answer = 'listedRetitled';
+    const retitledRun = await short.createShortCourse({ name: 'Retitled architecture', fromTopic: { title: 'Asian architecture' }, topics: [...TRADITIONS, COMPARE_TITLE] });
+    for (let i = 0; i < 100 && topicsOf(retitledRun.projectId).length < 5; i++) await new Promise(r => setTimeout(r, 100));
+    const retitled = topicsOf(retitledRun.projectId);
+    const retitledCompared = comparedOf(retitled.at(-1)?.id);
+    ok('one model topic never stands for two listed ones: a retitled topic keeps its own number', retitled.at(-1)?.title === COMPARE_TITLE
+        && JSON.stringify(retitledCompared) === JSON.stringify(TRADITIONS), JSON.stringify({ titles: retitled.map(t => t.title), compared: retitledCompared }));
+    const retitledKorean = db.prepare('SELECT description FROM nodes WHERE id = ?').get(retitled.find(t => t.title === TRADITIONS[3])?.id)?.description || '';
+    ok('and its Overview is the retitled item\'s, not a neighbour\'s', retitledKorean.includes('Hanok and palaces'), retitledKorean);
 
     // ---- 3. what the writers read ---------------------------------------------------------
     section('3. every writer and checker of the comparison topic reads what it compares');
