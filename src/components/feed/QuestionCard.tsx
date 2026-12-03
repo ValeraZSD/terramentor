@@ -10,6 +10,8 @@ import { Button } from '../ui/Button';
 import ReportItem, { reportedLine } from '../ui/ReportItem';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useReportOn } from '../../utils/itemReportStore';
+import { useKeptFeedAnswer } from '../../utils/keptAnswers';
+import { KeptNote } from '../ConnectionLine';
 
 interface Props {
     card: FeedQuestionCard | FeedRecallCard;
@@ -51,10 +53,14 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
     const consumeFeedCard = useStore(s => s.consumeFeedCard);
     const openProjectNode = useStore(s => s.openProjectNode);
     const repairFeedVisual = useStore(s => s.repairFeedVisual);
-    const [graded, setGraded] = useState<GradedAnswer | null>(null);
+    // An answer kept on this device while the computer was gone (its save got
+    // no answer): the card shows it again on a remount, with the note, until
+    // it is sent (`utils/keptAnswers.ts`).
+    const kept = useKeptFeedAnswer(card.key, card.question.uuid);
+    const [graded, setGraded] = useState<GradedAnswer | null>(() => (kept?.shown as GradedAnswer | undefined) ?? null);
     // One answer on this card is one attempt: a retry of its save sends the
     // same id, so an answer that was stored and only lost its reply counts once.
-    const [attemptId] = useState(newAttemptId);
+    const [attemptId] = useState(() => kept?.id ?? newAttemptId());
 
     const isRecall = card.kind === 'recall';
 
@@ -67,7 +73,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         // A bank question is named by its uuid, not only by its key's
         // position: a sibling reported from this page moves the positions.
         ...(typeof card.question?.uuid === 'string' ? { uuid: card.question.uuid } : {}),
-    });
+    }, result);
 
     const handleGraded = (result: GradedAnswer) => {
         setGraded(result);
@@ -101,7 +107,8 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         <p className="text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, standing)}</p>
     );
 
-    const continueButton = graded && !done && (
+    // A kept answer is already on its way: no Continue to send it a second time.
+    const continueButton = kept ? <KeptNote className="mt-3" /> : graded && !done && (
         <div className="mt-4 flex justify-end">
             <Button variant="primary" onClick={() => void handleContinue()} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
                 {t("Continue")}
@@ -118,7 +125,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             <div>
                 {labelled && (
                     <p className="flex items-center gap-1.5 mb-3 text-2xs font-semibold text-accent-fg">
-                        {labelDone
+                        {labelDone && !kept
                             ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
                             : <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />}
                         {t("Check your understanding")}
@@ -149,7 +156,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                     {t("Recall")}
                 </span>
             ) : undefined}
-            done={done}
+            done={done && !kept}
             onOpenNode={() => openProjectNode(card.projectId, card.nodeId)}
         >
             <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}

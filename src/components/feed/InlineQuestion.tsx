@@ -10,7 +10,8 @@ import SpellingOffer from '../answer/SpellingOffer';
 import { formatOf, answerHint, defaultAnswer, answerIsComplete, answerAsText, correctVerdict } from '../answer/formats';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
-import { gradeAnswer, GradedAnswer, runsHere } from '../../utils/grading';
+import { gradeAnswer, GradedAnswer } from '../../utils/grading';
+import { holdReload } from '../../utils/freshness';
 import { QuizQuestion } from '../../types';
 import { X } from 'lucide-react';
 import { verdictKind, VERDICT_LOOK } from '../answer/verdict';
@@ -83,7 +84,14 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     const down = useServerDown();
     const [unreached, setUnreached] = useState<false | 'lost' | 'slow'>(false);
     useEffect(() => { if (!down) setUnreached(false); }, [down]);
-    const blocked = down && format.grading === 'ai' && !runsHere(question);
+    // A code question the runner grades needs the computer too: the runner
+    // page (`/runner.html`) is loaded from it on every run.
+    const blocked = down && format.grading === 'ai';
+    // An answer typed and not yet checked, or one whose check got no verdict,
+    // lives only on this screen: an update's reload waits for it
+    // (`utils/freshness.ts`), or it would be wiped when the computer is back.
+    const unsettled = (!!draft.trim() && (!result || retry === 'open')) || !!unreached;
+    useEffect(() => (unsettled ? holdReload('inline-question') : undefined), [unsettled]);
 
     /** A verdict, or null when there is none to give (no answer from the checker). */
     const check = async (answer: string): Promise<GradedAnswer | null> => {
