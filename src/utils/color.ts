@@ -36,6 +36,24 @@ export function relLum([r, g, b]: [number, number, number]): number {
     const f = (c: number) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
 }
+/** The two inks a chosen colour chip's tick can be drawn in: white, or black
+ *  (never a slate rung, which a theme tint re-colours). */
+export const TICK_INK = { light: '#ffffff', dark: '#000000' } as const;
+
+/**
+ * Which ink the tick on a chosen chip takes: whichever stands further off the
+ * chip. A tick in one fixed white measured 1:1 on the page's white chip, its
+ * own default (`palette-order-gates.mjs`). A colour that will not parse keeps
+ * the white tick.
+ */
+export function tickInkOn(color: string): keyof typeof TICK_INK {
+    const rgb = hexToRgb(parseCssColor(color) ?? '');
+    if (!rgb) return 'light';
+    const onLight = contrastRatio(rgb, hexToRgb(TICK_INK.light)!);
+    const onDark = contrastRatio(rgb, hexToRgb(TICK_INK.dark)!);
+    return onDark > onLight ? 'dark' : 'light';
+}
+
 function contrastRatio(a: [number, number, number], b: [number, number, number]): number {
     const l1 = relLum(a), l2 = relLum(b);
     const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1];
