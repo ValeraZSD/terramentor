@@ -66,13 +66,12 @@ export function foundRanges(root: Node, parts: string[]): Range[] {
         const text = node.nodeValue ?? '';
         if (!text.trim() || node.parentElement?.closest(SKIP)) continue;
         // Offsets index the node's own text: matched on it as it stands, so a
-        // decomposed accent is matched as written rather than moved.
-        for (const m of text.matchAll(WORD_RE)) {
-            const word = fold(m[0].normalize('NFC'));
-            if (!parts.some(p => wordAnswers(word, p))) continue;
+        // decomposed accent is matched as written rather than moved. A word
+        // split over two elements (a link around half of it) is not found.
+        for (const [a, b] of wordHits(text, parts)) {
             const r = doc.createRange();
-            r.setStart(node, m.index!);
-            r.setEnd(node, m.index! + m[0].length);
+            r.setStart(node, a);
+            r.setEnd(node, b);
             ranges.push(r);
         }
     }
@@ -80,11 +79,26 @@ export function foundRanges(root: Node, parts: string[]): Range[] {
 }
 
 const HIGHLIGHT = 'found-words';
+const registry = () => (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS?.highlights;
+
+/** Can this browser draw the marks? Without it there is nothing to walk the text for. */
+export function canMarkFoundWords(): boolean {
+    return Boolean(registry()) && typeof Highlight !== 'undefined';
+}
+
+/** The first range that is drawn somewhere (one inside a hidden element has no box). */
+export function firstShown(ranges: Range[]): Range | undefined {
+    return ranges.find(r => { const b = r.getBoundingClientRect(); return b.width > 0 || b.height > 0; });
+}
 
 /** Draw `ranges` as the found-words marks, replacing any drawn before; none clears them. */
 export function paintFoundWords(ranges: Range[]): void {
-    const registry = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS?.highlights;
-    if (!registry || typeof Highlight === 'undefined') return;
-    if (ranges.length) registry.set(HIGHLIGHT, new Highlight(...ranges));
-    else registry.delete(HIGHLIGHT);
+    const reg = registry();
+    if (!reg || typeof Highlight === 'undefined') return;
+    if (!ranges.length) { reg.delete(HIGHLIGHT); return; }
+    // One by one: a frequent word in a long conversation is tens of
+    // thousands of ranges, too many to spread as arguments.
+    const h = new Highlight();
+    for (const r of ranges) h.add(r);
+    reg.set(HIGHLIGHT, h);
 }

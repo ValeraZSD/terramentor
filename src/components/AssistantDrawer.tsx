@@ -53,7 +53,7 @@ import { Button, IconButton } from './ui/Button';
 import { Chip } from './ui/Chip';
 import { TextInput } from './ui/Field';
 import { searchFieldEscape } from '../utils/escapeKey';
-import { foundRanges, paintFoundWords, queryParts } from '../utils/foundWords';
+import { canMarkFoundWords, firstShown, foundRanges, paintFoundWords, queryParts } from '../utils/foundWords';
 import type { TFunction } from 'i18next';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
@@ -996,23 +996,26 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         jumpToRef.current = null;
         const el = content.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
         if (!el) return;
-        // Its first searched word must show, however long the message.
-        scroll.toRow(el, foundRanges(el, foundWords ?? [])[0]);
+        // Its first searched word must show, however long the message: in
+        // the message itself, never its date above it.
+        scroll.toRow(el, firstShown(foundRanges(el.querySelector('[data-read-turn]') ?? el, foundWords ?? [])));
         setFoundMessageId(id);
     }, [open, showList, loadingHistory, messages, scroll, foundWords]);
     // The searched words are marked wherever they stand in the open
     // conversation, like a find in the page, and stay while the reader reads
     // (the tint above fades; these are what says where the words are). Redrawn
-    // with the messages: a re-render replaces text nodes the marks were on.
+    // with the messages (a re-render replaces text nodes the marks were on)
+    // and with `docked`, which draws the whole panel anew. Only the messages
+    // themselves are read: a date above one is not its words.
     useEffect(() => {
         const content = scroll.contentRef.current;
-        if (!foundWords?.length || !open || showList || loadingHistory || !content) {
+        if (!foundWords?.length || !open || showList || loadingHistory || !content || !canMarkFoundWords()) {
             paintFoundWords([]);
             return;
         }
-        paintFoundWords([...content.querySelectorAll('[data-message-id]')].flatMap(el => foundRanges(el, foundWords)));
+        paintFoundWords([...content.querySelectorAll('[data-message-id] [data-read-turn]')].flatMap(el => foundRanges(el, foundWords)));
         return () => paintFoundWords([]);
-    }, [foundWords, open, showList, loadingHistory, messages, scroll]);
+    }, [foundWords, open, showList, loadingHistory, messages, scroll, docked]);
     // The mark stays until the reader does something (scrolls, taps, types),
     // or FOUND_MARK_MS pass: long enough to find it after looking away.
     useEffect(() => {
@@ -1331,6 +1334,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             switchTo(target);
             setShowList(false);
             setTurnError(null);
+            setFoundWords(null);
         }
         // Reload first: the server persists the question before it calls the
         // model, so on a device that has never seen this turn it is not in the
@@ -1780,8 +1784,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
 
     const openConversation = (c: ChatConversation, messageId?: number) => {
         if (streaming) return;
-        // Opened from a search's answer: its words are marked where they stand.
-        const searched = queryParts(searchQuery);
+        // Opened from a search's answer: the words of the answer on screen (a
+        // newer query may still be on its way) are marked where they stand.
+        // The whole list shown after a failed search marks nothing.
+        const shownAnswer = searchQuery.trim() && searchFailedQ !== searchQuery.trim() ? searchFound : null;
+        const searched = shownAnswer ? queryParts(shownAnswer.q) : [];
         if (c.id === conversationIdRef.current) {
             jumpToRef.current = messageId ?? null;
             setFoundWords(searched.length ? searched : null);
@@ -1819,6 +1826,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 switchTo(prevId);
                 messagesRef.current = prevMessages;
                 setMessages(prevMessages);
+                setFoundWords(null);
                 setReasoningByMsg(prevReasoning);
                 setTurnError(prevError);
                 setStoppedPartial(prevStopped);

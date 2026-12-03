@@ -482,7 +482,7 @@ console.log('\n7. the drawer');
         /conversations\.length === 0\) \{\s*return <div ref=\{rootRef\}>/.test(drawer));
     ok('a pending jump is spent once the conversation is drawn, found or not',
         /jumpToRef\.current = null;\s*const el = content\.querySelector/.test(drawer)
-        && /if \(!el\) return;[\s\S]{0,120}scroll\.toRow\(el\b[^;]*\);\s*setFoundMessageId\(id\);/.test(drawer));
+        && /if \(!el\) return;[\s\S]{0,240}scroll\.toRow\(el\b[^;]*\);\s*setFoundMessageId\(id\);/.test(drawer));
 }
 
 // ---- 7b. the searched words, marked in the opened conversation -------------------------
@@ -525,35 +525,84 @@ console.log('\n7b. the searched words in the opened conversation');
     }
 
     if (words?.foundRanges) {
+        // Each place holds a DIFFERENT word, so a mark in the wrong place
+        // shows by name, whatever its case.
         const { window } = new JSDOM(`<div data-message-id="7">
-            <span class="sr-only">Assistant said: math</span>
+            <span class="sr-only">Assistant said: mathsreader</span>
             <p>The <strong>Math</strong> B exam, and a sum.</p>
-            <span class="katex"><span class="katex-mathml">math</span><span class="katex-html">mathematics</span></span>
-            <button>Math</button><svg><text>math</text></svg>
+            <span class="katex"><span class="katex-mathml">mathhidden</span><span class="katex-html">mathematics</span></span>
+            <button>Mathbutton</button><div role="button">Mathrow</div><svg><text>mathpicture</text></svg>
         </div>`);
         const root = window.document.querySelector('[data-message-id]');
-        const marked = words.foundRanges(root, words.queryParts('math')).map(r => r.toString());
-        ok('the marks land on the words as drawn, matched by their start',
+        const ranges = words.foundRanges(root, words.queryParts('math'));
+        const marked = ranges.map(r => r.toString());
+        ok('the marks land on the words as drawn, matched by their start, and only there (not screen-reader text, KaTeX\'s hidden copy, a button, a picture)',
             JSON.stringify(marked) === JSON.stringify(['Math', 'mathematics']), JSON.stringify(marked));
-        ok('nothing a reader does not read as the message is marked (screen-reader text, KaTeX\'s hidden copy, a button, a picture)',
-            !marked.includes('math'), JSON.stringify(marked));
+        ok('each mark is the word\'s own text node, not a neighbour\'s',
+            ranges[0]?.startContainer.parentElement?.tagName === 'STRONG' && ranges[1]?.startContainer.parentElement?.className === 'katex-html');
         ok('a query with no words marks nothing', words.foundRanges(root, words.queryParts(' "" ++ ')).length === 0);
+
+        // Painting: one Highlight filled by add(), never a spread of every
+        // range as arguments (a frequent word in a long conversation is tens
+        // of thousands); none clears; no Highlight API is no error.
+        const reg = new Map();
+        globalThis.CSS = { highlights: reg };
+        globalThis.Highlight = class { constructor(...a) { if (a.length) throw new RangeError('spread'); this.n = 0; } add() { this.n++; } };
+        let painted = null;
+        try { words.paintFoundWords(Array.from({ length: 200_000 }, () => ranges[0])); painted = reg.get('found-words')?.n; } catch (e) { painted = e.message; }
+        ok('200,000 marks paint as one highlight without spreading them as arguments', painted === 200_000, String(painted));
+        words.paintFoundWords([]);
+        ok('no ranges clears the marks', !reg.has('found-words'));
+        ok('the drawer can tell the browser draws marks', words.canMarkFoundWords?.() === true);
+        delete globalThis.CSS; delete globalThis.Highlight;
+        let threw = null;
+        try { words.paintFoundWords(ranges); } catch (e) { threw = e.message; }
+        ok('without the Highlight API painting is a quiet no-op, and the drawer knows not to walk the text',
+            threw === null && words.canMarkFoundWords?.() === false, threw ?? '');
     }
+
+    // Where the view goes: rowScrollBy is the whole of toRow's arithmetic.
+    let place = null;
+    try {
+        const { code } = await esbuild.transform(readFileSync(new URL('../src/utils/rowPlacement.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' });
+        const mod = { exports: {} };
+        new Function('module', 'exports', 'require', code)(mod, mod.exports, require);
+        place = mod.exports.rowScrollBy;
+    } catch (e) { console.log(`  (src/utils/rowPlacement.ts did not load: ${e.message})`); }
+    if (place) {
+        // A view 600 tall at y=100; a 2,000-tall answer starting at y=900.
+        const view = [100, 600], row = { top: 900, height: 2000 };
+        const plain = place(...view, row);
+        ok('a long row with no spot puts its top 16 px from the view\'s top', plain === 900 - 100 - 16, String(plain));
+        const deep = place(...view, row, { top: 2700, height: 20, width: 40 });
+        ok('a found word deep in a long row lands a third of the way down',
+            deep === 2700 - 100 - 200 && 2700 - deep === 100 + 200, String(deep));
+        ok('a found word already on screen with the row placed leaves the row\'s placement',
+            place(...view, row, { top: 1100, height: 20, width: 40 }) === plain);
+        ok('a found word inside something hidden (no box) is ignored, never a scroll to the top',
+            place(...view, row, { top: 0, height: 0, width: 0 }) === plain);
+    } else ok('the row placement is a pure function the gate can measure', false);
 
     const drawer = readFileSync(new URL('../src/components/AssistantDrawer.tsx', import.meta.url), 'utf8');
     const scrollHook = readFileSync(new URL('../src/hooks/useReadingScroll.ts', import.meta.url), 'utf8');
     const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-    ok('a result opens with its words marked across the conversation, and the first one in its message on screen',
+    ok('a result opens with its words marked in the messages (never their date), the first shown one on screen',
         /setFoundWords\(searched\.length \? searched : null\)/.test(drawer)
-        && /scroll\.toRow\(el, foundRanges\(el, foundWords \?\? \[\]\)\[0\]\)/.test(drawer)
-        && /paintFoundWords\(\[\.\.\.content\.querySelectorAll\('\[data-message-id\]'\)\]/.test(drawer)
-        && /const toRow = useCallback\(\(el: HTMLElement, spot\?/.test(scrollHook));
-    ok('the marks go with the conversation: another one opened, a new chat, or a question sent',
+        && /scroll\.toRow\(el, firstShown\(foundRanges\(el\.querySelector\('\[data-read-turn\]'\) \?\? el,/.test(drawer)
+        && /paintFoundWords\(\[\.\.\.content\.querySelectorAll\('\[data-message-id\] \[data-read-turn\]'\)\]/.test(drawer)
+        && /rowScrollBy\([^;]*spot\?\.getBoundingClientRect\(\)\)/.test(scrollHook));
+    ok('the words come from the answer on screen, never a query still on its way or a failed one',
+        /const shownAnswer = searchQuery\.trim\(\) && searchFailedQ !== searchQuery\.trim\(\) \? searchFound : null;\s*const searched = shownAnswer \? queryParts\(shownAnswer\.q\) : \[\];/.test(drawer));
+    ok('the marks are redrawn when the panel is drawn anew (docked), and not walked for where they cannot show',
+        /!content \|\| !canMarkFoundWords\(\)\)/.test(drawer) && /\}, \[foundWords, open, showList, loadingHistory, messages, scroll, docked\]\);/.test(drawer));
+    ok('the marks go with the conversation: another one opened, a new chat, a question sent, a turn elsewhere followed, or a failed open',
         /setFoundMessageId\(null\);\s*setFoundWords\(null\);/.test(drawer)
-        && /scroll\.anchor\(lastQuestionId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer));
-    ok('the marks have a colour in light, dark and forced colours',
+        && /scroll\.anchor\(lastQuestionId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer)
+        && /switchTo\(target\);[\s\S]{0,120}setFoundWords\(null\);/.test(drawer)
+        && /switchTo\(prevId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer));
+    ok('the marks have a colour in light, dark and forced colours (dark included there, or its own colour wins)',
         /^::highlight\(found-words\)/m.test(css) && /\.dark ::highlight\(found-words\)/.test(css)
-        && /forced-colors: active\)\s*\{\s*::highlight\(found-words\)\s*\{\s*background-color: Mark;/.test(css));
+        && /forced-colors: active\)\s*\{\s*::highlight\(found-words\),\s*\.dark ::highlight\(found-words\)\s*\{\s*background-color: Mark;/.test(css));
 }
 
 // A library busy for a moment (another writer holds it) is a failed request

@@ -1609,7 +1609,8 @@ body > div[id^="dvisual-mermaid-"] {
   color: #1c1917; /* stone-900 */
 }
 @media (forced-colors: active) {
-  ::highlight(found-words) {
+  ::highlight(found-words),
+  .dark ::highlight(found-words) {
     background-color: Mark;
     color: MarkText;
   }
