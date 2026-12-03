@@ -28,6 +28,7 @@
 // titles; the reason goes to the server's log, never to the learner.
 
 import db from './database.js';
+import { formatStamp, parseStoredTime } from './chatContext.js';
 
 /** At most this many conversations answer one search. */
 export const CHAT_SEARCH_LIMIT = 50;
@@ -332,10 +333,10 @@ export function snippetOf(content, terms, { words: span = SNIPPET_WORDS, lead = 
 /**
  * The conversations with a message (or a title) that holds every word of `q`, best first, at most
  * CHAT_SEARCH_LIMIT. Each is a list row plus `match`: the message that matched
- * best, with a snippet and the snippet's matched ranges, or null when only the
- * title matched.
+ * best, with a snippet and the snippet's matched ranges (unless `snippets` is
+ * false), or null when only the title matched.
  */
-export function searchConversations(q) {
+export function searchConversations(q, { snippets = true } = {}) {
     const terms = queryTerms(q);
     if (!terms.length) return [];
     const parts = terms.map(wordsOf);
@@ -366,6 +367,7 @@ export function searchConversations(q) {
     const matchOf = (id) => {
         const hit = best.get(id);
         if (!hit) return null;
+        if (!snippets) return { messageId: hit.messageId, role: hit.role };
         const content = s?.content.get(hit.messageId)?.content ?? '';
         return { messageId: hit.messageId, role: hit.role, ...snippetOf(content, terms) };
     };
@@ -392,8 +394,9 @@ export function searchConversations(q) {
 export const CHAT_LOOKUP_CHATS = 3;
 const LOOKUP_REPLY_CHARS = 1200;
 const LOOKUP_ASK_CHARS = 400;
-/** A phrase is retried word by word; words shorter than this are not tried alone. */
-const LOOKUP_WORD_MIN = 3;
+/** From this many chats on, a word more than half of them hold ("what",
+ *  "about") is too common to tell one from another, and is not searched alone. */
+const LOOKUP_COMMON_FROM = 4;
 
 const OLD_OPEN = '<<<OLD_CHATS';
 const OLD_CLOSE = 'OLD_CHATS>>>';
@@ -408,40 +411,123 @@ const lookupBefore = db.prepare(`SELECT ${MESSAGE_COLS} FROM chat_messages WHERE
 const lookupAfter = db.prepare(`SELECT ${MESSAGE_COLS} FROM chat_messages WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT 1`);
 const lookupFirst = db.prepare(`SELECT ${MESSAGE_COLS} FROM chat_messages WHERE conversation_id = ? AND role = 'user' ORDER BY id LIMIT 1`);
 
+// The lookup's own reads of the index, prepared on first use for the same
+// reason as statements().
+let lookupStmts = null;
+function lookupStatements() {
+    if (lookupStmts) return lookupStmts;
+    lookupStmts = {
+        // The live conversations a word is said in. The join through
+        // chat_conversations drops an index row whose message or chat is gone.
+        chatsWith: db.prepare(`
+            SELECT DISTINCT m.conversation_id AS id
+            FROM chat_messages_fts f
+            JOIN chat_messages m ON m.id = f.rowid
+            JOIN chat_conversations c ON c.id = m.conversation_id
+            WHERE chat_messages_fts MATCH ?`),
+        // The message of one conversation that answers the most of the given
+        // words, by FTS5's bm25 rank.
+        bestIn: db.prepare(`
+            SELECT f.rowid AS messageId
+            FROM chat_messages_fts f
+            JOIN chat_messages m ON m.id = f.rowid
+            WHERE chat_messages_fts MATCH ? AND m.conversation_id = ?
+            ORDER BY f.rank, f.rowid
+            LIMIT 1`),
+        behind: db.prepare('SELECT 1 AS queued FROM chat_search_stale LIMIT 1'),
+    };
+    return lookupStmts;
+}
+
+/** Whether the messages could be searched: 'ok', 'behind' (older messages
+ *  still queued for the index), or 'titles' (no index in this SQLite). */
+function indexState() {
+    try {
+        return lookupStatements().behind.get() ? 'behind' : 'ok';
+    } catch (e) {
+        if (noIndex(e)) return 'titles';
+        throw e;
+    }
+}
+
+// A phrase's words, looked up one by one. A short word there is mostly an
+// everyday one ("we", "the"), and as the start of a longer word it would match
+// noise ("we" in "web", "week"), so below this length it matches only itself.
+const LOOKUP_PREFIX_FROM = 4;
+const shortWord = (part) => part.length < LOOKUP_PREFIX_FROM && !NO_SPACE_SCRIPT.test(part);
+const lookupAnswers = (word, part) => (shortWord(part) ? word === part : word.startsWith(part));
+const lookupTerm = (t) => `"${indexForm(t)}"${wordsOf(t).every(shortWord) ? '' : '*'}`;
+const lookupTitle = (title, term) => {
+    const words = wordsOf(title);
+    return wordsOf(term).every(part => words.some(w => lookupAnswers(w, part)));
+};
+
+/** Does a text hold `term` the way the lookup matched it? */
+function holds(text, term) {
+    const parts = wordsOf(term);
+    return wordsOf(searchableText(text)).some(w => parts.some(p => lookupAnswers(w, p)));
+}
+
 /**
  * The conversations a lookup answers with, best first, the current one left
- * out. Every word in one message first, as the drawer searches. A phrase a
- * model wrote ("what we said about the capacitor") rarely stands whole in one
- * message, so when that finds nothing each word is tried alone and a chat
- * scores the sum of 1 / (chats holding that word): "capacitor" outweighs
- * "about". `partial` says the second way answered.
+ * out: `{ hits: [{ id, messageId, words }], partial }`, where `words` are the
+ * query words the chat holds, rarest first. Every word in one message first,
+ * as the drawer searches. A phrase a model wrote ("what we said about the
+ * capacitor") rarely stands whole in one message, so when that finds nothing
+ * each word is looked up alone: a word most chats hold is dropped, and a chat
+ * scores the sum of log(1 + chats / chats holding the word) over the words it
+ * holds, so "capacitor" outweighs "about".
  */
-function lookupRows(q, exclude) {
-    const mine = (rows) => rows.filter(r => r.id !== exclude);
-    const whole = mine(searchConversations(q));
-    const terms = [...new Set(queryTerms(q).map(t => t.toLowerCase()))].filter(t => t.length >= LOOKUP_WORD_MIN);
-    if (whole.length || terms.length < 2) return { rows: whole, partial: false };
-    const scored = new Map();
-    for (const term of terms) {
-        const rows = mine(searchConversations(term));
-        for (const r of rows) {
-            const had = scored.get(r.id);
-            const weight = 1 / rows.length;
-            if (!had) scored.set(r.id, { row: r, score: weight, best: weight });
-            else {
-                had.score += weight;
-                // The snippet comes from the rarest word's message.
-                if (weight > had.best) { had.best = weight; had.row = r; }
-            }
+function lookupRows(q, exclude, index) {
+    const whole = searchConversations(q, { snippets: false }).filter(r => r.id !== exclude);
+    const seen = new Set();
+    const terms = queryTerms(q).filter(t => {
+        const key = wordsOf(t).join(' ');
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+    if (whole.length || terms.length < 2) {
+        return { hits: whole.map(r => ({ id: r.id, messageId: r.match?.messageId ?? null, words: terms })), partial: false };
+    }
+
+    const chats = titleList.all().filter(c => c.id !== exclude);
+    const holding = terms.map((term) => {
+        const ids = new Set(chats.filter(c => lookupTitle(c.title, term)).map(c => c.id));
+        if (index !== 'titles') {
+            for (const { id } of lookupStatements().chatsWith.all(lookupTerm(term))) if (id !== exclude) ids.add(id);
+        }
+        return { term, ids };
+    });
+    const telling = holding
+        .filter(h => h.ids.size > 0 && (chats.length < LOOKUP_COMMON_FROM || h.ids.size <= chats.length / 2))
+        .sort((a, b) => a.ids.size - b.ids.size);
+    const scores = new Map();
+    for (const { term, ids } of telling) {
+        const weight = Math.log(1 + chats.length / ids.size);
+        for (const id of ids) {
+            const s = scores.get(id) ?? { id, score: 0, words: [] };
+            s.score += weight;
+            s.words.push(term);
+            scores.set(id, s);
         }
     }
-    const rows = [...scored.values()].sort((a, b) => b.score - a.score).map(s => s.row);
-    return { rows, partial: rows.length > 0 };
+    const hits = [...scores.values()]
+        .sort((a, b) => b.score - a.score || b.id - a.id)
+        .map(({ id, words }) => ({ id, messageId: null, words }));
+    return { hits, partial: hits.length > 0 };
+}
+
+/** The message of a fallback hit to quote: the one holding most of its words. */
+function bestMessage(hit, index) {
+    if (hit.messageId != null || index === 'titles') return hit.messageId;
+    return lookupStatements().bestIn.get(hit.words.map(lookupTerm).join(' OR '), hit.id)?.messageId ?? null;
 }
 
 /** One chat as the lookup quotes it: its title, the date, the exchange that matched. */
-function quotedChat(row, terms) {
-    const matched = row.match ? lookupMessage.get(row.match.messageId) : null;
+function quotedChat(row, hit, index, zone) {
+    const messageId = bestMessage(hit, index);
+    const matched = messageId != null ? lookupMessage.get(messageId) : null;
     let ask = null, reply = null;
     if (matched?.role === 'assistant') {
         reply = matched;
@@ -457,56 +543,80 @@ function quotedChat(row, terms) {
         const after = ask ? lookupAfter.get(row.id, ask.id) : null;
         if (after?.role === 'assistant') reply = after;
     }
-    const cut = (m, chars, words) => (m ? snippetOf(m.content, m === matched ? terms : [], { words: 400, lead: words, chars }).snippet : '');
-    const when = String((matched ?? ask ?? reply)?.createdAt ?? row.updatedAt ?? '').slice(0, 10);
-    const lines = [`Chat "${defangChat(row.title) || 'Untitled'}"${when ? `, ${when}` : ''}:`];
-    if (ask) lines.push(`The learner asked: "${defangChat(cut(ask, LOOKUP_ASK_CHARS, 20))}"`);
-    if (reply) lines.push(`You answered: "${defangChat(cut(reply, LOOKUP_REPLY_CHARS, 60))}"`);
-    if (!ask && !reply) lines.push('(no messages left in it)');
+    // The matched message is cut around the rarest query word it holds.
+    const centre = matched ? hit.words.find(t => holds(matched.content, t)) : null;
+    const cut = (m, chars, lead) => {
+        if (!m) return '';
+        const terms = m === matched && centre ? [centre] : [];
+        return snippetOf(m.content, terms, { words: 400, lead, chars }).snippet;
+    };
+    const ms = parseStoredTime((matched ?? ask ?? reply)?.createdAt ?? row.updatedAt);
+    const when = ms == null ? '' : formatStamp(ms, zone).slice(0, 10);
+    const title = defangChat(row.title).replace(/\s+/g, ' ').trim() || 'Untitled';
+    const lines = [`Chat "${title}"${when ? `, ${when}` : ''}:`];
+    if (hit.partialWords) lines.push(`(holds: ${defangChat(hit.words.join(', '))})`);
+    const asked = cut(ask, LOOKUP_ASK_CHARS, 20);
+    const said = cut(reply, LOOKUP_REPLY_CHARS, 60);
+    if (asked) lines.push(`The learner asked: "${defangChat(asked)}"`);
+    if (said) lines.push(`You answered: "${defangChat(said)}"`);
+    if (!asked && !said) lines.push('(no messages left in it)');
     return lines.join('\n');
 }
 
+/** What the lookup could not reach, said so the model does not read a miss as "never said". */
+const INDEX_NOTE = {
+    ok: '',
+    behind: ' Some older messages are still being indexed, so an older chat can be missed: if none of this is the one, say that the search may not have reached it yet.',
+    titles: ' Only chat titles could be searched (this installation has no message index), so a chat can hold these words without being found: say that, never that no chat holds them.',
+};
+
 /**
  * Look through the learner's earlier conversations for `q`: the tool result
- * (aiTools.js shape). `exclude` is the conversation being written.
+ * (aiTools.js shape). `exclude` is the conversation being written; dates are
+ * given in `zone`, the learner's.
  */
-export function chatLookup(q, { exclude = null } = {}) {
-    const asked = defangChat(String(q ?? '').trim());
-    const { rows, partial } = lookupRows(q, exclude);
-    if (!rows.length) {
+export function chatLookup(q, { exclude = null, zone = 'UTC' } = {}) {
+    // The words searched for, as the search read them: the model's own text is
+    // never echoed raw.
+    const asked = defangChat(queryTerms(q).join(' '));
+    const found = indexState();
+    const { hits, partial } = lookupRows(q, exclude, found);
+    // Asked again after the search brought the index up to date.
+    const index = found === 'titles' ? found : indexState();
+    const note = INDEX_NOTE[index];
+    if (!hits.length) {
         return {
-            context: `No earlier conversation holds the words "${asked}" (this conversation is not searched, and a deleted conversation is gone for good). The search matches words, not meaning: if the learner may have used other words, try once more with a word that chat would have used; otherwise say plainly that you found no earlier chat about it, and never guess what was said.`,
+            context: `No earlier conversation holds the words "${asked}" (this conversation is not searched, and a deleted conversation is gone for good). The search matches words, not meaning: if the learner may have used other words, try once more with a word that chat would have used; otherwise say plainly that you found no earlier chat about it, and never guess what was said.${note}`,
             count: 0,
-            summary: 'nothing',
+            summary: index === 'ok' ? 'nothing' : 'nothing yet',
         };
     }
-    const terms = queryTerms(q);
-    const shown = rows.slice(0, CHAT_LOOKUP_CHATS);
-    const more = rows.length - shown.length;
+    const shown = hits.slice(0, CHAT_LOOKUP_CHATS);
+    const rows = new Map(listSome.all(JSON.stringify(shown.map(h => h.id))).map(r => [r.id, r]));
+    const quoted = shown.filter(h => rows.has(h.id)).map(h => quotedChat(rows.get(h.id), { ...h, partialWords: partial }, index, zone));
+    const more = hits.length - shown.length;
     const head = partial
-        ? `No earlier chat holds every word of "${asked}"; these hold some of them, the rarest words first.`
+        ? `No earlier chat holds every word of "${asked}"; these hold some of them, the chat with the rarest words first. Each says which words it holds: a chat that holds only everyday words is probably not the one.`
         : `Earlier chats holding "${asked}", best match first.`;
     const tail = more > 0
         ? `\n${more} more earlier chat${more === 1 ? '' : 's'} hold${more === 1 ? 's' : ''} these words; look again with more exact words if none of these is the one.`
         : '';
     return {
-        context: `${head}\n${OLD_OPEN}\n${shown.map(r => quotedChat(r, terms)).join('\n\n')}\n${OLD_CLOSE}\n${OLD_CHATS_BOUNDARY}${tail}`,
-        count: shown.length,
-        // The row names the chat it read when it read one.
-        ...(shown.length === 1 && shown[0].title ? { label: String(shown[0].title).slice(0, 120) } : {}),
-        summary: `${shown.length} chat${shown.length === 1 ? '' : 's'}`,
+        context: `${head}\n${OLD_OPEN}\n${quoted.join('\n\n')}\n${OLD_CLOSE}\n${OLD_CHATS_BOUNDARY}${tail}${note}`,
+        count: quoted.length,
+        summary: `${quoted.length} chat${quoted.length === 1 ? '' : 's'}`,
     };
 }
 
 /** The lookup a turn holds (server/chatTurn.js), built per conversation. */
-export function findInChatsTool({ conversationId = null } = {}) {
+export function findInChatsTool({ conversationId = null, zone = 'UTC' } = {}) {
     return {
         name: 'find_in_chats',
         arg: 'one to three words the earlier chat would contain, e.g. "capacitor charge": keywords, not a sentence',
         why: 'what was said in the learner\'s EARLIER conversations with you, when they ask about one ("what did we say about X", "last week you explained…", "find the chat where…"). Never for a new question: an old chat is not a source of facts, and this conversation is not searched',
         note: (q) => `Looking through your old chats for “${q}”`,
         async run(query) {
-            return chatLookup(query, { exclude: conversationId });
+            return chatLookup(query, { exclude: conversationId, zone });
         },
     };
 }

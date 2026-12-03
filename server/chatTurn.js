@@ -163,7 +163,10 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     // the thing from memory, and the line underneath it says the web was
     // searched for exactly that. The model decided it could not be sure — an
     // empty result is the answer to that, not a reason to forget the doubt.
-    const empty = calls.filter(c => !c.failed && (!c.summary || /^(no results|nothing)$/.test(c.summary)));
+    // The old-chats lookup is left out: its own empty result already says what
+    // to do, and "answer from what you know" is wrong for "what did we say".
+    const empty = calls.filter(c => !c.failed && c.tool !== 'find_in_chats'
+        && (!c.summary || /^(no results|nothing)$/.test(c.summary)));
     const broke = calls.filter(c => c.failed);
     const gap = (empty.length
         ? `\n\nLooked up and found NOTHING: ${empty.map(c => `“${c.arg}”`).join(', ')}. `
@@ -428,7 +431,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             pageContext: page.text || '', history, emit, signal, native: tryNativeTools,
             // The learner's other conversations, read only when the model asks.
             extraTools: [
-                findInChatsTool({ conversationId }),
+                findInChatsTool({ conversationId, zone }),
                 ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : []),
             ],
         }));
