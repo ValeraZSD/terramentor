@@ -649,14 +649,17 @@ export function isTransient(err, signal) {
  * the rows that were deleted to make room for it.
  */
 async function generateStep(target, missing, signal) {
+    // Read once for both tries: the retry reuses what was read for the first
+    // (its parts, its lesson), so a scope changed in between drops it too.
+    const scope = scopeOf(target.nodeId);
     try {
-        await generateOne(target, missing, signal);
+        await generateOne(target, missing, signal, scope);
     } catch (err) {
         if (!isTransient(err, signal)) throw err;
         console.warn(`[FeedGen] Transient failure on "${target.title}" (${missing.type}), retrying once: ${err.message}`);
         await new Promise(r => setTimeout(r, RETRY_DELAY_MS));
         if (signal?.aborted) throw err;
-        await generateOne(target, missing, signal);
+        await generateOne(target, missing, signal, scope);
     }
 }
 
@@ -1152,7 +1155,23 @@ export function writePlan(nodeId, parts, meta, { replace = false } = {}) {
 }
 
 /** Generate exactly one missing item for a focus node. Throws on hard failure. */
-async function generateOne(f, missing, signal) {
+/** What a topic's lessons are written from: its title and what it covers. */
+function scopeOf(nodeId) {
+    const row = db.prepare('SELECT title, description FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    return row ? `${row.title}
+${row.description ?? ''}` : null;
+}
+
+async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
+    // The scope as the step started. A new scope applied while it is writing
+    // (server/outlineEdits.js clears the unread items written before it) makes
+    // what it wrote stale: it stores nothing, and the next step writes anew.
+    const scopeMoved = () => {
+        // A topic deleted meanwhile has no scope: nothing is written for it.
+        if (scope != null && scopeOf(f.nodeId) === scope) return false;
+        console.warn(`[FeedGen] Dropped a ${missing.type} for "${f.title}": its topic changed while it was written`);
+        return true;
+    };
     // A second verdict on a question already written: no teaching context.
     if (missing.type === 'verify') {
         await reverifyOne(f, missing.entry, signal);
@@ -1250,6 +1269,7 @@ async function generateOne(f, missing, signal) {
                 },
             } : {}),
         };
+        if (scopeMoved()) return;
         if (writePlan(f.nodeId, parts, meta, { replace: !!missing.replace }) && missing.replace) {
             console.log(`[FeedGen] Re-planned "${f.title}" as ${shape.review ? `a review of ≤${shape.cap} parts` : 'a full sequence'} (its head start changed before it was started)`);
         }
@@ -1421,6 +1441,7 @@ async function generateOne(f, missing, signal) {
             if (priorFault) settleSlotRewrites(f.nodeId, 'paper', PRACTICE_SEQ, 'failed');
             return;
         }
+        if (scopeMoved()) return;
         db.prepare(`
             INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
             VALUES (?, 'practice', ?, ?, ?, 'ready')
@@ -1592,6 +1613,7 @@ async function generateOne(f, missing, signal) {
         // The markers become a Sources line of document titles, exactly as a
         // chat answer's do; one naming a passage that was not offered is
         // dropped. A lesson written without passages is stored as written.
+        if (scopeMoved()) return;
         const { text: stored, cited } = resolveLessonCitations(vetted ? vetted.markdown : md, grounding.sources);
         db.prepare(`
             INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
@@ -1759,6 +1781,7 @@ async function generateOne(f, missing, signal) {
     // said so too; unchecked, it waits for the re-check with the rest.
     const settled = settleFormFlag(question, questionCheck);
     const storedQuestion = unchecked ? markUnverified(settled, questionCheck.reason) : settled;
+    if (scopeMoved()) return;
     db.prepare(`
         INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
         VALUES (?, 'question', ?, ?, ?, 'ready')

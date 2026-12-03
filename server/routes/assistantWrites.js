@@ -4,6 +4,7 @@
 import { addAssistantCard, undoAssistantCard } from '../assistantWrites.js';
 import { applyAssistantEdit, currentValues, editBySource, EditError, saveAssistantAttachment, saveAssistantLink, undoAssistantEdit } from '../assistantEdits.js';
 import { checkCards, checkLink, peekLink } from '../assistantChecks.js';
+import { applyOutline, planOutline } from '../outlineEdits.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
@@ -90,6 +91,28 @@ app.post('/api/assistant/edits', (req, res) => {
 app.post('/api/assistant/edits/:id/undo', (req, res) => {
     try {
         res.json(undoAssistantEdit(req.params.id));
+    } catch (e) {
+        sendEditError(res, e);
+    }
+});
+
+// A change to a course's outline (server/outlineEdits.js): the preview is the
+// plan judged against the course now, with a stamp; Apply brings the stamp
+// back and is refused (409, the new plan attached) when the plan differs.
+// Undo goes through /api/assistant/edits/:id/undo like every other change.
+app.post('/api/assistant/outline/preview', (req, res) => {
+    const { projectId, ops } = req.body || {};
+    try {
+        res.json(planOutline(projectId, ops));
+    } catch (e) {
+        sendEditError(res, e);
+    }
+});
+
+app.post('/api/assistant/outline', (req, res) => {
+    const { projectId, ops, stamp, source } = req.body || {};
+    try {
+        res.json(applyOutline({ projectId, ops, stamp, source }));
     } catch (e) {
         sendEditError(res, e);
     }
