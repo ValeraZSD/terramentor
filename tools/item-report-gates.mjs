@@ -976,7 +976,7 @@ ok('…a report undone while it was on screen opens it to rate again, and a rati
     JSON.stringify([lock({ feedDone: true, setAsideHere: true }), lock({ feedDone: true, setAsideHere: true, rated: true })]));
 const feedCardSrc = src('src/components/feed/FlashcardFeedCard.tsx');
 ok('…and the card rates, flips and draws its buttons by that lock',
-    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving( \|\| serverDown\(\))?\) return;/.test(feedCardSrc) && /\{flipped && !locked && \(/.test(feedCardSrc),
+    /feedCardLock\(/.test(feedCardSrc) && /if \(locked \|\| saving( \|\| writing\.current)?( \|\| serverDown\(\))?\) return;/.test(feedCardSrc) && /\{(flipped && )?!locked && \(/.test(feedCardSrc),
     'FlashcardFeedCard.tsx');
 
 // A reported lesson stays on screen (its Undo is there) but is not "Read".
@@ -1145,7 +1145,8 @@ ok('…the feed card and the lesson set it aside only when not done yet, and giv
     && /useSetAside\(ref, card\.key, holds, release\)/.test(feedCardSrc) && /setAsideHere: aside/.test(feedCardSrc) && /onReported=\{\(\) => \{ if \(!done\) setAside\(\); onDone\(card\.key\); \}\}/.test(feedCardSrc)
     && /useSetAside\(reportRef, card\.key, !!reported, release\)/.test(lessonSrc) && /onReported=\{\(\) => \{ if \(!done\) setAside\(\); onDone\(card\.key\); \}\}/.test(lessonSrc)
     && /const read = done && !aside;/.test(lessonSrc)
-    && (src('src/components/feed/FlashcardFeedCard.tsx') + lessonSrc).match(/unmarkFeedCardDone\(card\.key\)/g)?.length === 2,
+    // Each gives the mark back on release (the feed card's Undo gives it back too).
+    && [feedCardSrc, lessonSrc].every((s) => /const release = useCallback\(\(\) => unmarkFeedCardDone\(card\.key\), \[unmarkFeedCardDone, card\.key\]\);/.test(s)),
     'FlashcardFeedCard.tsx, LessonCard.tsx, store.ts');
 
 // A send whose answer was lost may still have filed the report: the dialog

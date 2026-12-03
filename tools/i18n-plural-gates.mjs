@@ -170,10 +170,14 @@ const SAME_SINCE_PLURAL_SWEEP = {
         // The server's refusals (2026-11-21): "Zeichen" again.
         'At most {{count}} characters', 'New password must be at least', 'Password must be at least'],
     fr: ['({{length}} chars)', '{{chars}} chars', '{{rows}} of {{max}} events', '{{times}} times',
-        'Writing search words for {{count}} courses'],
+        'Writing search words for {{count}} courses',
+        // "mois" is the same word in the plural.
+        '{{count}} months'],
     it: ['{{width}} × {{height}} pixels', 'Add {{length}} files', 'One loop,',
         'A message may carry at most', 'Attach at most', 'Reading {{count}} files'],
-    nl: ['{{resourceCount}} links', '{{times}} times', '{{totalResources}} links', 'It moved on {{count}} times'],
+    nl: ['{{resourceCount}} links', '{{times}} times', '{{totalResources}} links', 'It moved on {{count}} times',
+        // "uur" and "jaar" after a number stay singular: "3 uur", "2 jaar".
+        '{{count}} hours or less', '{{count}} years'],
     // Polish "z {{count}} części": "części" is the genitive singular and plural alike.
     pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards', '{{read}} of {{count}} parts read'],
     ru: ['({{length}} chars)', '{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
