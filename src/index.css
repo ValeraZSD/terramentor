@@ -1595,22 +1595,23 @@ body > div[id^="dvisual-mermaid-"] {
 }
 
 /* The words a conversation search asked for, marked where they stand in the
-   opened conversation (src/utils/foundWords.ts). The same yellow as the
-   search's own snippet marks (AssistantDrawer MarkedSnippet), so the eye
-   links the two; on the accent bubble of a question it reads too. In dark
-   it is solid amber: the snippet's dim yellow sank into the found message's
-   tint in a long answer, and a bright yellow glared beside the list's marks. */
+   opened conversation (src/utils/foundWords.ts), in the accent: solid, with
+   the white text the solid accent is kept dark enough to carry in both
+   themes. On a question's own accent bubble it turns over (white, accent
+   text), or the mark would vanish into the bubble. */
 ::highlight(found-words) {
-  background-color: #fef08a; /* yellow-200 */
-  color: #713f12; /* yellow-900 */
+  background-color: rgb(var(--accent-rgb));
+  color: #fff;
 }
-.dark ::highlight(found-words) {
-  background-color: #ca8a04; /* yellow-600 */
-  color: #1c1917; /* stone-900 */
+.bg-accent::highlight(found-words),
+.bg-accent ::highlight(found-words) {
+  background-color: #fff;
+  color: rgb(var(--accent-rgb));
 }
 @media (forced-colors: active) {
   ::highlight(found-words),
-  .dark ::highlight(found-words) {
+  .bg-accent::highlight(found-words),
+  .bg-accent ::highlight(found-words) {
     background-color: Mark;
     color: MarkText;
   }

@@ -482,7 +482,7 @@ console.log('\n7. the drawer');
         /conversations\.length === 0\) \{\s*return <div ref=\{rootRef\}>/.test(drawer));
     ok('a pending jump is spent once the conversation is drawn, found or not',
         /jumpToRef\.current = null;\s*const el = content\.querySelector/.test(drawer)
-        && /if \(!el\) return;[\s\S]{0,240}scroll\.toRow\(el\b[^;]*\);\s*setFoundMessageId\(id\);/.test(drawer));
+        && /if \(!el\) return;[\s\S]{0,700}scroll\.toRow\(el\b[^;]*\);\s*if \(.*\) setFoundMessageId\(id\);/.test(drawer));
 }
 
 // ---- 7b. the searched words, marked in the opened conversation -------------------------
@@ -588,7 +588,7 @@ console.log('\n7b. the searched words in the opened conversation');
     const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
     ok('a result opens with its words marked in the messages (never their date), the first shown one on screen',
         /setFoundWords\(searched\.length \? searched : null\)/.test(drawer)
-        && /scroll\.toRow\(el, firstShown\(foundRanges\(el\.querySelector\('\[data-read-turn\]'\) \?\? el,/.test(drawer)
+        && /const hit = firstShown\(foundRanges\(el\.querySelector\('\[data-read-turn\]'\) \?\? el, foundWords \?\? \[\]\)\);\s*scroll\.toRow\(el, hit\);/.test(drawer)
         && /paintFoundWords\(\[\.\.\.content\.querySelectorAll\('\[data-message-id\] \[data-read-turn\]'\)\]/.test(drawer)
         && /rowScrollBy\([^;]*spot\?\.getBoundingClientRect\(\)\)/.test(scrollHook));
     ok('the words come from the answer on screen, never a query still on its way or a failed one',
@@ -600,9 +600,12 @@ console.log('\n7b. the searched words in the opened conversation');
         && /scroll\.anchor\(lastQuestionId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer)
         && /switchTo\(target\);[\s\S]{0,120}setFoundWords\(null\);/.test(drawer)
         && /switchTo\(prevId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer));
-    ok('the marks have a colour in light, dark and forced colours (dark included there, or its own colour wins)',
-        /^::highlight\(found-words\)/m.test(css) && /\.dark ::highlight\(found-words\)/.test(css)
-        && /forced-colors: active\)\s*\{\s*::highlight\(found-words\),\s*\.dark ::highlight\(found-words\)\s*\{\s*background-color: Mark;/.test(css));
+    ok('a marked word is the mark: the message is framed only when no word of it can be marked',
+        /if \(!hit \|\| !canMarkFoundWords\(\)\) setFoundMessageId\(id\);/.test(drawer));
+    ok('the marks are the solid accent with white text, turned over on a question\'s accent bubble, and system colours in forced colours (the bubble\'s rule included there, or its own colour wins)',
+        /^::highlight\(found-words\) \{\s*background-color: rgb\(var\(--accent-rgb\)\);\s*color: #fff;/m.test(css)
+        && /\.bg-accent ::highlight\(found-words\) \{\s*background-color: #fff;\s*color: rgb\(var\(--accent-rgb\)\);/.test(css)
+        && /forced-colors: active\)\s*\{\s*::highlight\(found-words\),\s*\.bg-accent::highlight\(found-words\),\s*\.bg-accent ::highlight\(found-words\)\s*\{\s*background-color: Mark;/.test(css));
 }
 
 // A library busy for a moment (another writer holds it) is a failed request

@@ -997,9 +997,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const el = content.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
         if (!el) return;
         // Its first searched word must show, however long the message: in
-        // the message itself, never its date above it.
-        scroll.toRow(el, firstShown(foundRanges(el.querySelector('[data-read-turn]') ?? el, foundWords ?? [])));
-        setFoundMessageId(id);
+        // the message itself, never its date above it. A marked word is the
+        // mark; the message is framed only when no word of it can be (a word
+        // split by formatting, or a browser that cannot draw the marks).
+        const hit = firstShown(foundRanges(el.querySelector('[data-read-turn]') ?? el, foundWords ?? []));
+        scroll.toRow(el, hit);
+        if (!hit || !canMarkFoundWords()) setFoundMessageId(id);
     }, [open, showList, loadingHistory, messages, scroll, foundWords]);
     // The searched words are marked wherever they stand in the open
     // conversation, like a find in the page, and stay while the reader reads
