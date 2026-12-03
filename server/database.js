@@ -2540,6 +2540,13 @@ addColumnIfMissing('review_log', 'stability_fast_after', 'REAL DEFAULT NULL');
 // continued creation writes its remaining phases at the size the learner
 // asked for. NULL on courses from before the row, and on hand-made ones: Auto.
 addColumnIfMissing('projects', 'size_choice', 'TEXT DEFAULT NULL');
+// The parts of a learner's message they did not type themselves (text pasted
+// or dropped into the composer, a screen's prefilled question, an answer
+// tapped under the assistant's question), as a JSON array of those texts. Read
+// by server/rememberLine.js only: a sentence offered for About you must come
+// from words they typed. `[]`: all of it was typed. NULL: a row from before
+// this column, or not the learner's; nothing in it counts as typed.
+addColumnIfMissing('chat_messages', 'untyped', 'TEXT DEFAULT NULL');
 // A topic's misses and right answers in time order, read per topic by the slip
 // rule (fading.js SLIPPED_TOPIC) on every recall round and by recallOrder's
 // "right since"; surface last, since the "right since" reads name none.

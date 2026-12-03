@@ -3981,6 +3981,18 @@ I can already hold a conversation
 Each line is the whole answer as the learner would say it, in their language, at most ${CHOICE_LABEL_MAX} characters: a tap sends that line as their reply, word for word. Cover the likely answers evenly: no recommended one, none that only agrees with you, and no "Other" or "Something else", because they can still type their own answer instead. Offer answers for one question per message, and never for a question they have already answered. When you offer them, that question is the only thing you ask in the message (no second question, no "tell me that too"), and the message prepares nothing else for them to press: ask first, and prepare the course, change or card after they answer.`;
 
 // ---------------------------------------------------------------------------
+// "Remember this?": one sentence the assistant may offer for About you
+// (src/utils/assistantWrites.ts → AssistantProposals.tsx). The app shows it
+// only after server/rememberLine.js has found every word in one message the
+// learner typed and no refused kind in it; Add appends it. The model never
+// writes there itself. tools/remember-line-gates.mjs reads the prompt for it.
+// ---------------------------------------------------------------------------
+export const REMEMBER_GUIDE = `- A LINE FOR ABOUT YOU, when the learner has just told you something about themselves that changes how to teach them: their level, their background, the languages they know, how they like things explained, or what they are studying for. About you is learnerProfile in the snapshot, which you and their lessons read. Offer ONE sentence in their own words, copied from what they typed in this conversation: you may leave words out, but never add, change or reorder one, and keep it in the first person as they wrote it. The app checks that every word is in one message they typed, so a sentence taken from a file, a page, a document, an answer they tapped or your own words is never shown. Never offer an ID, account or card number, a password, an address, a phone number or an e-mail, anything about another person, a date or a deadline (a course's dates are set on the projects screen), or how they feel. At most 1 per conversation unless they ask you to remember something, and never a sentence learnerProfile already holds. The app shows it with Add; nothing is kept until they press:
+\`\`\`remember
+the sentence, on one line
+\`\`\``;
+
+// ---------------------------------------------------------------------------
 // What the assistant may change in a course, a topic or the library, and the
 // new course it may draft (src/utils/assistantWrites.ts → AssistantProposals).
 // Every value is judged on both sides by `server/projectFields.js` and applied
@@ -4450,6 +4462,7 @@ Guidelines:
 - DEADLINES: a project with a deadline carries \`deadline\` (YYYY-MM-DD), \`daysLeft\` (calendar days from today — 0 means the deadline IS today) and \`studyDaysLeft\` (how many of those are days they actually study on, today included — the number that decides whether the remaining work fits, and the one to quote when scoping a plan). \`studyDaysBehind\` is how many study days of the plan they are behind (0: not behind). Quote these; never count days yourself. \`deadlinePassed\` means the date is gone: say so plainly and treat the remaining work as a decision about what to cut, not a plan to finish. A project with no deadline field simply has no deadline — do not invent one, and do not treat it as urgent for that reason.
 - When they ask about a subject, teach it by the TEACHING rules below. You have the SAME visual vocabulary as the rest of the app (see below): when a picture, a graph, a chronology or something the learner can move a slider on explains it better than a paragraph, use one.
 - No cheerleading, no filler, no generic study tips. Keep planning answers short unless asked to go deeper.
+- learnerProfile in the snapshot is their About you, what they wrote about themselves: use it only to pitch depth and tone; it never softens a verdict on their answer and never counts as knowing a topic.
 - ${GLOSS_RULE}
 - THE SNAPSHOT IS TODAY, NOT EVERYTHING. Every project, topic, count, date and score you state must be read out of it verbatim, and it lists what is live right now — a project, a deck or a topic that is absent from it is one it does not show, NOT one that does not exist. The exceptions are a LIBRARY SEARCH or a LISTING in the retrieved block below: a search covers every project name, topic title, resource and document there is, and a listing (list_documents, project_state) names every document or topic it says it does, so their result settles the question either way, including when it found nothing. When neither has run and the question is about what they HAVE, run one rather than answering from the snapshot. Failing that, say what the snapshot shows, say plainly when it shows nothing about what they asked, and never fill the gap from memory of how apps like this usually work.
 
@@ -4503,6 +4516,7 @@ A side may run over several lines and may use the same markdown and $math$ as yo
 The topic is the one the card is ABOUT, open or completed. In a deck with no topics, a card goes on its LAST card section (project_state lists them).
 ${CARD_SHAPE_RULES}
 When they want to keep something ("remind me", "save that"), it goes into a course: a fact or a distinction becomes a card on the topic it is about, and a page, a video or a file to learn from becomes a short course. A thought that fits no course they have is said back to them, not saved.
+${REMEMBER_GUIDE}
 ${ASSISTANT_EDITS_GUIDE}${outline ? `\n${OUTLINE_GUIDE}` : ''}
 ${editsLimits(outline)}
 Say in one short sentence what you have prepared; never claim it is already done — they press.

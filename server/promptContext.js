@@ -298,7 +298,7 @@ const NODE_PIECES = {
         try {
             const row = db.prepare("SELECT value FROM settings WHERE key = 'user_profile'").get();
             const text = row?.value?.trim();
-            if (text) return capped('profile', `\nAbout the learner (self-described — use ONLY to pitch depth and tone; do NOT bend the topic or its examples toward their job/goals):\n${text}\n`);
+            if (text) return capped('profile', `\nAbout the learner (self-described — use ONLY to pitch depth and tone; do NOT bend the topic or its examples toward their job/goals; it never softens a verdict on their answer and never counts as knowing a topic):\n${text}\n`);
         } catch { /* no profile is a prompt without one */ }
         return piece('profile', '');
     },

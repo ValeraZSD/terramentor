@@ -398,6 +398,7 @@ const NOT_DRIVEN = {
     'assistant.native': 'the assistant',
     'assistant.continue': 'the assistant',
     'assistant.lookup_decision': 'the assistant',
+    'remember.check': 'one sentence offered for About you, no topic context: tools/remember-line-gates.mjs',
 };
 
 console.log('--- the calls, on a library where every piece is marked ---');

@@ -5,6 +5,7 @@ import { addAssistantCard, undoAssistantCard } from '../assistantWrites.js';
 import { applyAssistantEdit, currentValues, editBySource, EditError, saveAssistantAttachment, saveAssistantLink, undoAssistantEdit } from '../assistantEdits.js';
 import { checkCards, checkLink, peekLink } from '../assistantChecks.js';
 import { applyOutline, planOutline } from '../outlineEdits.js';
+import { addRememberLine, checkRememberLine, undoRememberLine } from '../rememberLine.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
@@ -144,6 +145,36 @@ app.post('/api/assistant/attachments/:id/save', (req, res) => {
         res.json(saveAssistantAttachment({ attachmentId: req.params.id, projectId, nodeId, title, description, conversationId, source }));
     } catch (e) {
         sendEditError(res, e);
+    }
+});
+
+// "Remember this?" (server/rememberLine.js): one sentence for About you. The
+// preview asks the check first and draws nothing unless it is `ok`; Add runs
+// it again, so a sentence it refuses is never written, whatever was pressed.
+app.post('/api/assistant/remember/check', async (req, res) => {
+    const { conversationId, sentence } = req.body || {};
+    try {
+        res.json(await checkRememberLine({ conversationId, sentence }));
+    } catch (e) {
+        res.status(500).json(errorBody(e));
+    }
+});
+
+app.post('/api/assistant/remember', async (req, res) => {
+    const { conversationId, sentence } = req.body || {};
+    try {
+        res.json(await addRememberLine({ conversationId, sentence }));
+    } catch (e) {
+        const status = e?.status || 500;
+        res.status(status).json({ ...errorBody(e, status), ...(e?.why ? { why: e.why } : {}) });
+    }
+});
+
+app.post('/api/assistant/remember/undo', (req, res) => {
+    try {
+        res.json(undoRememberLine({ sentence: req.body?.sentence }));
+    } catch (e) {
+        res.status(500).json(errorBody(e));
     }
 });
 
