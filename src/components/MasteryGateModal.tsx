@@ -19,6 +19,9 @@ import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DialogFooter } from './ui/Dialog';
 import ReportItem, { reportedLine } from './ui/ReportItem';
+import { UncheckedNote } from './ConnectionLine';
+import { useServerDown } from '../hooks/useServerDown';
+import { gotNoAnswer, isSlowCheck } from '../utils/serverReach';
 import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
 
@@ -83,6 +86,15 @@ export default function MasteryGateModal({
     // replaces the questions with a failure screen: the answers stay on screen
     // and Submit sends the same sitting again.
     const [submitError, setSubmitError] = useState<string | null>(null);
+    // The computer cannot be reached: nothing can be checked or saved, so
+    // Submit is greyed out under the reason. `unreached`: one submit got no
+    // verdict (`lost`: no answer, `slow`: the check timed out) or no save
+    // (`unsaved`); the answers stay, unmarked, and Submit sends them again.
+    const down = useServerDown();
+    const [unreached, setUnreached] = useState<false | 'lost' | 'slow' | 'unsaved'>(false);
+    // The computer answering again says nothing about a save that got no
+    // answer: that note stays until a send settles it.
+    useEffect(() => { if (!down) setUnreached(u => (u === 'unsaved' ? u : false)); }, [down]);
     const [generating, setGenerating] = useState<boolean | 'timeout'>(false);
     // Live count of characters the model has emitted while generating the quiz —
     // streamed over SSE so the loading state feels alive (as the Tutor chat does).
@@ -131,8 +143,10 @@ export default function MasteryGateModal({
 
     const lastTriggerRef = useRef<string | null>(null);
     // The last send of the check on screen: the draw it answers, its answers
-    // and reports, how they were graded, and its attempt id.
-    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string } | null>(null);
+    // and reports, how they were graded, and its attempt id. `mayBeStored`:
+    // a send of it got no answer in time, so it may be on the server; it
+    // sticks, so a later refusal of the same sitting is not read as "not saved".
+    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string; mayBeStored?: boolean } | null>(null);
 
     useEffect(() => {
         if (!isOpen || !nodeId) {
@@ -441,6 +455,8 @@ export default function MasteryGateModal({
 
         setSubmitting(true);
         setSubmitError(null);
+        setUnreached(false);
+        let saving = false;
         try {
             const out = new Set(questions.flatMap((_, i) => (isReported(i) ? [i] : [])));
             // One draw with one set of answers is one sitting. A send that
@@ -509,7 +525,9 @@ export default function MasteryGateModal({
                 ...(results[i]?.partial ? { partial: true } : {}),
                 ...(results[i]?.explanation ? { explanation: results[i].explanation } : {}),
             }]));
+            saving = true;
             const result = await api.submitMasteryCheck(projectId, nodeId, correct, total, kept, asked, attemptId, review);
+            setUnreached(false);
 
             // The server found too little checked among what was asked (fewer
             // than MIN_GATE_QUESTIONS, none at all included) and wrote no
@@ -539,6 +557,21 @@ export default function MasteryGateModal({
             // which re-reads the tree and the dashboard, tells the card that
             // opened the check and looks for a finished project.
         } catch (err: unknown) {
+            // A check got no answer from the computer: no verdicts are shown
+            // and nothing was recorded. A save that got no answer in time
+            // (none at all, or our own timeout, its body included) may be
+            // stored or not: the note says it could not be confirmed, never
+            // that it was not saved, and the answers WERE checked. So may a
+            // save the server accepted (200) whose body came back cut short
+            // and unreadable (`SyntaxError`).
+            const noAnswer = await gotNoAnswer(err);
+            const mayBeStored = saving && (noAnswer || (err as { timedOut?: unknown } | null)?.timedOut === true || err instanceof SyntaxError);
+            if (mayBeStored && sentRef.current) sentRef.current.mayBeStored = true;
+            // A retry the server refused after an uncertain save: the first
+            // send may still be stored, so "not saved" could be false.
+            if (mayBeStored || (saving && sentRef.current?.mayBeStored)) { setUnreached('unsaved'); return; }
+            if (noAnswer) { setUnreached('lost'); return; }
+            if (!saving && isSlowCheck(err)) { setUnreached('slow'); return; }
             const reason = err instanceof Error ? err.message : String(err);
             setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason }));
         } finally {
@@ -1003,7 +1036,9 @@ export default function MasteryGateModal({
                             always in the same spot and always reachable — on a
                             phone a four-option question would otherwise push
                             Submit below the fold. */}
-                        {submitError && (
+                        {/* The dialog covers the line under the header, so it
+                            says itself why Submit is greyed out. */}
+                        {down || unreached ? <UncheckedNote why={down ? 'down' : unreached || 'lost'} many className="mb-2" /> : submitError && (
                             <p role="alert" className="mb-2 text-sm text-amber-800 dark:text-amber-200">
                                 {submitError}
                             </p>
@@ -1036,7 +1071,7 @@ export default function MasteryGateModal({
                                         {t("Close")}
                                     </Button>
                                 ) : (
-                                    <Button variant="primary" onClick={handleSubmit} disabled={!allAnswered} busy={submitting}>
+                                    <Button variant="primary" onClick={handleSubmit} disabled={!allAnswered || down} busy={submitting}>
                                         {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                     </Button>
                                 )}

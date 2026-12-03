@@ -6,7 +6,7 @@
 // Every model-written question is answered by a second pass before it is
 // served (verifyQuestion, server/feedQuality.js). That pass used to get the
 // topic's TITLE and nothing else, while the writer had the topic's whole
-// material: its Overview, the learner's text in the notes, the lesson part.
+// material: its Overview (here a letter to read), the lesson part.
 // A question about that material ("which day can the writer of this mail
 // come?") cannot be answered from a title, so the verifier called it broken
 // and it was deleted. On a topic built around one text, the mastery check
@@ -119,8 +119,11 @@ db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'true') ON C
 db.prepare("INSERT INTO settings (key, value) VALUES ('user_profile', 'PROFILE-LINE runs a bakery') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
 
 const pid = db.prepare("INSERT INTO projects (name, status) VALUES ('Business letters', 'archived')").run().lastInsertRowid;
+// The letter is the topic's Overview, which writer and checker both read. The
+// learner's private notes reach neither (server/promptContract.js, notes: false).
+const NOTE_MARK = 'PRIVATE-NOTE ask Tomas about the van';
 const mkNode = (title) => db.prepare('INSERT INTO nodes (project_id, title, description, notes, position) VALUES (?, ?, ?, ?, 0)')
-    .run(pid, title, 'Read a short business letter: who writes, why, and what they ask.', LETTER).lastInsertRowid;
+    .run(pid, title, `Read a short business letter: who writes, why, and what they ask.\n\n${LETTER}`, NOTE_MARK).lastInsertRowid;
 
 // ---------------------------------------------------------------------------
 // 1. the prompt
@@ -167,14 +170,16 @@ for (const [name, q] of Object.entries(otherKey)) {
 const closed = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: LETTER }); } catch { return null; } })();
 check('"eliminable" counts what a learner throws away without reading the text', !!closed && /without (having )?read(ing)? the (source )?text/i.test(closed.system));
 const huge = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: 'word '.repeat(10000) + 'TAIL-MARK' }); } catch { return null; } })();
-// The source is the text the writer read, and the writer's pieces are capped
-// where they are built (promptContext.js): the verifier gets it whole, so it
-// never reads less than the question was written from.
-check('a long source is sent whole, the same text the writer read', !!huge && huge.user.includes('TAIL-MARK'), String(huge?.user.length));
-check('...and with no cut in it the text decides, nothing is "cut short"',
-    !!huge && !/cut short/.test(huge.user) && !/cut short/i.test(huge.system));
+// The cap is in tokens (server/ai.js VERIFY_SOURCE_TOKENS): about three ASCII characters each.
+const { VERIFY_SOURCE_TOKENS = 4000 } = await import(B + 'ai.js');
+check('a long source is capped, not sent whole', !!huge && huge.user.length < VERIFY_SOURCE_TOKENS * 3 + 2000 && !huge.user.includes('TAIL-MARK'), String(huge?.user.length));
+check('...and a question the cut text does not settle is judged by the subject, not called broken for that',
+    !!huge && /cut short/.test(huge.user) && /cut short[^.]*judge it by the subject/i.test(huge.system));
+check('...and the cut reads as one line', !!huge && (huge.user.match(/\[cut: \d+ of \d+ chars\]/g) || []).length === 1, String(huge?.user.match(/\[cut:[^\]]*\]/g)));
+// A source within the cap is the text the writer read, whole.
+check('a source with no cut in it is not called "cut short"', !!closed && !/cut short/.test(closed.user) && !/cut short/i.test(closed.system));
 const piecewise = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: `${LETTER}\n[cut: 400 of 9000 chars]` }); } catch { return null; } })();
-check('a source a piece was cut from says so, and a question the cut text does not settle is judged by the subject, not called broken for that',
+check('a source a piece was cut from says so, and a question the cut text does not settle is judged by the subject',
     !!piecewise && /cut short/.test(piecewise.user) && /cut short[^.]*judge it by the subject/i.test(piecewise.system));
 // The text is fenced, read after the question, and its rule is a numbered
 // rule like the others, before the closing "LAST" one.
@@ -209,9 +214,9 @@ const quizNode = mkNode('A letter that moves a meeting');
 const raw = JSON.stringify([{ ...mc, question: 'QUIZ: when can the writer meet on Friday?', correct_answer: 'Friday morning', explanation: 'Only before noon.' }]);
 try { await vetQuiz(quizNode, finalizeQuiz(quizNode, raw, false)); } catch (err) { console.log(`  (vetQuiz threw: ${err.message})`); }
 const quizPrompt = lastFor(/QUIZ: when can/);
-check('mastery check / practice quiz (vetQuiz): the verifier sees the notes', !!quizPrompt && quizPrompt.user.includes(MARK));
-check('...and the Overview', !!quizPrompt && quizPrompt.user.includes('who writes, why, and what they ask'));
-check('...but not the learner profile', !!quizPrompt && !quizPrompt.user.includes('PROFILE-LINE'));
+check('mastery check / practice quiz (vetQuiz): the verifier sees the text in the Overview', !!quizPrompt && quizPrompt.user.includes(MARK)
+    && quizPrompt.user.includes('who writes, why, and what they ask'));
+check('...but not the learner profile, nor the private notes', !!quizPrompt && !quizPrompt.user.includes('PROFILE-LINE') && !quizPrompt.user.includes(NOTE_MARK));
 
 const probeNode = mkNode('Letters: probe');
 try { await authorProbeQuestion({ node_id: probeNode, title: 'Letters: probe', phase_title: 'Reading' }); } catch (err) { console.log(`  (probe threw: ${err.message})`); }

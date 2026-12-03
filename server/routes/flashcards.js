@@ -48,8 +48,8 @@ app.post('/api/ai/flashcards', async (req, res) => {
     const { nodeId, count = 10 } = req.body;
     let aiResponse = null;
     try {
-        const { system, user, check } = buildFlashcardPrompt(nodeId, count);
-        aiResponse = await generateResponse(user, system, [], { job: 'questions', callId: 'cards.write' });
+        const { system, user, manifest, check } = buildFlashcardPrompt(nodeId, count, 'cards.write');
+        aiResponse = await generateResponse(user, system, [], { job: 'questions', callId: 'cards.write', manifest });
         res.json(await finalizeFlashcards(nodeId, aiResponse, { check }));
     } catch (error) {
         console.error('Flashcard generation error:', error);
@@ -68,8 +68,8 @@ async function runFlashcardGeneration({ nodeId, count, emit, signal }) {
     let aiResponse = '';
     let thinkingChars = 0;
     try {
-        const { system, user, check } = buildFlashcardPrompt(nodeId, count);
-        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.5, think: true, job: 'questions', callId: 'cards.stream' })) {
+        const { system, user, manifest, check } = buildFlashcardPrompt(nodeId, count, 'cards.stream');
+        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.5, think: true, job: 'questions', callId: 'cards.stream', manifest })) {
             if (part && part.type === 'content' && part.content) {
                 aiResponse += part.content;
                 emit({ progress: aiResponse.length });

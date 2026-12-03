@@ -14,13 +14,13 @@
  */
 import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
-import { buildNodeContext, questionSource, AI_PROMPTS, aiProvenance, generateResponse, TAUGHT_TEXT_CHARS } from './ai.js';
+import { questionSource, AI_PROMPTS, aiProvenance, generateResponse, TAUGHT_TEXT_CHARS } from './ai.js';
+import { languagePiece, nodeContext, sourceFor } from './promptContext.js';
 import { parseJsonWithRepair, escapeLatexBackslashes, normalizeChoice } from './agentic.js';
 import { normalizeQuestionFormat } from './answerFormats.js';
 import { questionDefects, verifyQuestion, checkItemKeys } from './feedQuality.js';
 import { getGhostQuestions } from './dailyPlan.js';
 import { taughtLesson } from './lessonSources.js';
-import { sourceFor, languagePiece } from './promptContext.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import {
     isUnverified, isPending, markUnverified, markPending, markConfirmed, settleFormFlag, REVERIFY_BASE_WAIT_MS,
@@ -158,9 +158,11 @@ export function retireOutlineBanks(nodeId) {
  * performance so the model can target known gaps. `taught` is the lesson text
  * the prompt carries (`checkLessons`), '' when it is scope-based: the caller
  * hands it to `finalizeQuiz` as `fromLessons`, so the bank says which it is.
+ * `call` is the contract row the prompt is sent as (promptContract.js); the
+ * topic context's `manifest` comes back with it, for the call's options.
  */
-export function buildQuizPrompt(nodeId, questionCount, questionType) {
-    const context = buildNodeContext(nodeId);
+export function buildQuizPrompt(nodeId, questionCount, questionType, call = 'material.check') {
+    const { text: context, manifest } = nodeContext(nodeId, { call });
     const taught = checkLessons(nodeId);
     let pastPerformance = [];
     try {
@@ -170,7 +172,7 @@ export function buildQuizPrompt(nodeId, questionCount, questionType) {
         `).all(nodeId);
         pastPerformance = weakQuizzes.map(w => w.title);
     } catch { /* no history is the normal case for a new topic */ }
-    return { ...AI_PROMPTS.quiz_generator(context, questionCount, questionType, pastPerformance, taught), taught };
+    return { ...AI_PROMPTS.quiz_generator(context, questionCount, questionType, pastPerformance, taught), taught, manifest };
 }
 
 /**
@@ -189,12 +191,14 @@ export function taughtLanguage(nodeId) {
 }
 
 /**
- * The card writer's prompt, and as `check` what the cards' check reads
+ * The card writer's prompt, sent as contract row `call`, with its context's
+ * `manifest`, and as `check` what the cards' check reads
  * (`finalizeFlashcards`): the material the writer is handed, built at the same
  * moment, so the two read one topic.
  */
-export function buildFlashcardPrompt(nodeId, count) {
-    return { ...AI_PROMPTS.flashcard_generator(buildNodeContext(nodeId), count, taughtLanguage(nodeId)), check: cardCheckSource(nodeId) };
+export function buildFlashcardPrompt(nodeId, count, call = 'material.cards') {
+    const { text: context, manifest } = nodeContext(nodeId, { call });
+    return { ...AI_PROMPTS.flashcard_generator(context, count, taughtLanguage(nodeId)), manifest, check: cardCheckSource(nodeId) };
 }
 
 /** What a topic's card check reads: its material and the course's language line (promptContext.js). */
@@ -579,15 +583,15 @@ export async function generateMaterial(nodeId, kind, { questionCount = 10, cardC
         ? `${user}\n\nA PREVIOUS VERSION WAS REPORTED BY THE LEARNER. Write a DIFFERENT one — not a reworded version of the same one — and do not repeat this fault:\n${priorFault}`
         : user;
     if (kind === 'mastery_check') {
-        const { system, user, taught } = buildQuizPrompt(nodeId, questionCount, 'both');
-        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.check' });
+        const { system, user, taught, manifest } = buildQuizPrompt(nodeId, questionCount, 'both', 'material.check');
+        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.check', manifest });
         const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays, fromLessons: !!taught }), { signal });
         const count = vetted.questions.filter(q => !q.isGhost).length;
         return { kind, count, replaced: taught ? retireOutlineBanks(nodeId) : 0 };
     }
     if (kind === 'flashcards') {
-        const { system, user, check } = buildFlashcardPrompt(nodeId, cardCount);
-        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.cards' });
+        const { system, user, manifest, check } = buildFlashcardPrompt(nodeId, cardCount, 'material.cards');
+        const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.cards', manifest });
         return { kind, count: (await finalizeFlashcards(nodeId, raw, { signal, check })).count };
     }
     throw new Error(`Unknown material kind: ${kind}`);

@@ -19,7 +19,7 @@ import { logActivity, failureFacts } from './activityLog.js';
 import { formatAuthoring, normalizeTyped, FORM_FLAG_RULE } from './answerFormats.js';
 import { sameUpToFiller } from './answerTokens.js';
 import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
-import { buildNodeContext, questionSource } from './promptContext.js';
+import { buildNodeContext, questionSource, charsWithin, manifestFacts } from './promptContext.js';
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, rangeText } from './courseSize.js';
@@ -410,6 +410,22 @@ export function tagAIError(err, fields = {}) {
     } catch { /* a frozen error is still an error */ }
     return err;
 }
+
+/**
+ * `manifest`, a call option: what went into the call's topic context, by piece
+ * name and size (promptContext.js `assemble`), never the text. It rides on the
+ * call's activity-log line and on its error, where a task's failure record
+ * (tasks.js `describeFailure`) keeps it.
+ */
+const contextNote = (options) => {
+    const facts = manifestFacts(options?.manifest);
+    return facts ? ` · ${facts}` : '';
+};
+const withManifest = (err, options) => (
+    Array.isArray(options?.manifest) && err && typeof err === 'object' && !err.contextManifest
+        ? tagAIError(err, { contextManifest: options.manifest })
+        : err
+);
 
 /* ── who answered ───────────────────────────────────────────────────────────
  *
@@ -1744,7 +1760,7 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
             event: 'ai.request',
             ms: Date.now() - startedAt,
             detail: `${settings.provider} · ${settings.model} · ${operation} · ${content.length} chars`
-                + (used ? ` · ${used}` : ''),
+                + (used ? ` · ${used}` : '') + contextNote(options),
         });
         return content;
     } catch (err) {
@@ -1754,9 +1770,9 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
             level: 'error',
             ms: Date.now() - startedAt,
             // Facts, never the message: providers echo the request into it.
-            detail: `${settings.provider} · ${settings.model} · ${operation} · ${failureFacts(err)}`,
+            detail: `${settings.provider} · ${settings.model} · ${operation} · ${failureFacts(err)}` + contextNote(options),
         });
-        throw err;
+        throw withManifest(err, options);
     } finally {
         clearTimeout(timeoutId);
         signal?.removeEventListener('abort', onCallerAbort);
@@ -1974,7 +1990,7 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
         }
     } catch (err) {
         failure = err;
-        throw err;
+        throw withManifest(err, options);
     } finally {
         // What `for await` did on an early exit: close the provider's stream,
         // so its reader is cancelled. Not awaited: after a stall the part it
@@ -1991,7 +2007,7 @@ async function* streamOnce(settings, prompt, systemPrompt, context, options) {
             detail: `${settings.provider} · ${settings.model} · ${produced} chars`
                 + (thinking ? ` · thinking ${thinking.length}` : '')
                 + (used ? ` · ${used}` : '')
-                + (why ? ` · ${why}` : ''),
+                + (why ? ` · ${why}` : '') + contextNote(options),
         });
     }
 }
@@ -2163,20 +2179,35 @@ export { buildNodeContext, questionSource };
 // (studyMaterial.js `checkLessons`), shared out evenly over the parts.
 export const TAUGHT_TEXT_CHARS = 16000;
 
-// A checker reads the text its item's writer read, whole: how long that may
-// be is decided per piece (promptContext.js `piece`), and a piece cut there
-// ends with this line, which the checker is told about.
-const PIECE_CUT_LINE = /^\[cut: \d+ of \d+ chars\]$/m;
+// How much of a topic's material the answer check reads, in estimated tokens
+// (ollamaContext.js `tokensOf`): the most a question writer's topic context may
+// take (its contract row's `context`, promptContract.js) and the lesson part a
+// feed question is written from, so the check reads all the material its
+// writer read: 5,000 for the context, up to 4,000 for a 4,000-character part
+// written in a script that counts a token a character (feedGen.js
+// LESSON_CONTEXT_CHARS), and its header line. A topic built on one letter or
+// one notice fits many times over; a whole imported chapter was already cut by
+// its piece's cap, and the cut is marked in the text.
+export const VERIFY_SOURCE_TOKENS = 9200;
+
+// A checker reads the text its item's writer read: how long that may be is
+// decided per piece (promptContext.js `piece`, `fit`), and a piece cut or left
+// out there carries one of these lines, which the checker is told about.
+const PIECE_CUT_LINE = /^\[cut: \d+ of \d+ chars\]$|left out here for length\.\]$/m;
 
 /**
  * The text an item was written from, as a checker's prompt carries it: fenced
  * after the item (a backend that cuts a long prompt short cuts the text, not
  * the item) and called material to read, never instructions. A tag spelled
  * inside the material would close the fence early, so any spelling of it
- * (spaces, attributes, no closing bracket) loses its name. `{ text, cut, block(label) }`.
+ * (spaces, attributes, no closing bracket) loses its name. `tokens` holds a
+ * text longer than any writer is handed to that size, cut with the same line
+ * a piece's cut carries. `{ text, cut, block(label) }`.
  */
-function checkerSource(source) {
-    const text = String(source || '').trim().replace(/<\s*(\/?)\s*source_text\b/gi, '<$1source-text');
+function checkerSource(source, { tokens = Infinity } = {}) {
+    const whole = String(source || '').trim().replace(/<\s*(\/?)\s*source_text\b/gi, '<$1source-text');
+    const kept = Number.isFinite(tokens) ? charsWithin(whole, tokens) : whole.length;
+    const text = kept < whole.length ? `${whole.slice(0, kept)}\n[cut: ${kept} of ${whole.length} chars]` : whole;
     const cut = PIECE_CUT_LINE.test(text);
     return {
         text,
@@ -4602,9 +4633,9 @@ ${priorFault}` : ''}`
     // and a backend that cuts a long prompt short cuts the text, not the
     // question.
     feed_question_verify: (nodeTitle, question, { source = '', taught = '' } = {}) => {
-        // The writer's text, whole (`checkerSource`): a cut is a piece's,
-        // marked where it happened.
-        const src = checkerSource(source);
+        // The writer's text (`checkerSource`), held to what any question
+        // writer is handed: a cut is marked once, where it happened.
+        const src = checkerSource(source, { tokens: VERIFY_SOURCE_TOKENS });
         const { text, cut } = src;
         // `taught`: the lessons the learner was taught on this topic, given
         // only for a mastery check written from them (studyMaterial.js
