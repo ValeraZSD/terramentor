@@ -2654,6 +2654,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
                             <button
                                 type="button"
+                                data-link
                                 onClick={openAboutYou}
                                 aria-label={tr("Edit About you")}
                                 className={`inline-flex min-h-6 items-center rounded px-0.5 text-accent-fg hover:underline ${FOCUS_RING}`}
