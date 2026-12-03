@@ -496,7 +496,7 @@ section('7c. ids, scopes, closed topics, section deletes and Undo against later 
 const badIds = await Promise.all([true, [basics], { id: basics }].map(v => preview([{ op: 'remove', node: v }])));
 ok('true, an array or an object is no node id (true would read as 1)', badIds.every(r => r.status === 400), badIds.map(r => r.status).join(','));
 const skipThenAdd = await reasonsOf([{ op: 'skip', node: colours }, { op: 'add', parent: colours, title: 'Shades' }]);
-ok('a topic this block skips takes no new topic under it, as the next block would refuse', skipThenAdd[0] === 'ok' && /you have started/.test(skipThenAdd[1] ?? ''), skipThenAdd.join(' / '));
+ok('a topic this block skips takes no new topic under it, as the next block would refuse', skipThenAdd[0] === 'ok' && /already closed/.test(skipThenAdd[1] ?? ''), skipThenAdd.join(' / '));
 const longScope = await reasonsOf([{ op: 'add', parent: travel, title: 'Long scope', description: 'word '.repeat(200) }]);
 ok('a new topic whose scope is refused is refused, not added without it', /one or two sentences/.test(longScope[0] ?? ''), longScope.join(' / '));
 ok('...a topic with no scope given is still fine', (await reasonsOf([{ op: 'add', parent: travel, title: 'No scope' }]))[0] === 'ok');
@@ -510,7 +510,12 @@ const twins = await reasonsOf([
     { op: 'section', parent: null, title: 'Grammar' }, { op: 'add', parent: 'new', title: 'Articles' },
     { op: 'section', parent: 'new', title: 'Grammar' }, { op: 'add', parent: 'new', title: 'Plurals' },
 ]);
-ok('a second new section with the name of one this block makes is refused (the preview could not tell them apart)', twins[0] === 'ok' && /already there/.test(twins[2] ?? ''), twins.join(' / '));
+ok('a second new section with the name of one this block makes is refused (the preview could not tell them apart)', twins[0] === 'ok' && /already makes a new section called/.test(twins[2] ?? ''), twins.join(' / '));
+const cousins = await reasonsOf([
+    { op: 'section', parent: null, title: 'Spanish' }, { op: 'section', parent: 'new', title: 'Practice' }, { op: 'add', parent: 'new', title: 'Drills' },
+    { op: 'section', parent: null, title: 'French' }, { op: 'section', parent: 'new', title: 'Practice' }, { op: 'add', parent: 'new', title: 'Dictation' },
+]);
+ok('...under another parent too, saying so (nothing of that name is in that parent yet)', /already makes a new section called/.test(cousins[4] ?? '') && !/already there/.test(cousins[4] ?? ''), cousins.join(' / '));
 
 // Undo of a section's new scope leaves its lesson items alone, as Apply did.
 const travelOps = [{ op: 'describe', node: travel, description: 'Trains, buses and tickets.' }];
@@ -609,7 +614,8 @@ ok('the prompt never promises that Undo restores everything', /never promise tha
 const { readFileSync } = await import('node:fs');
 const turnSrc = readFileSync(join(ROOT, 'server/chatTurn.js'), 'utf8');
 const fallback = turnSrc.slice(turnSrc.indexOf('isToolRefusalError(e) && !nativeSawOutput'), turnSrc.indexOf('A turn that streamed and then died'));
-ok('a turn whose endpoint refuses native tools gets the text lookup lines (so it can still run project_state)', /system = `\$\{system\}\$\{tail\}`/.test(fallback) && /toolTailRule\(ragTools\)/.test(fallback), fallback.slice(0, 300));
+ok('a turn whose endpoint refuses native tools gets the text lookup lines (so it can still run project_state)', /system = `\$\{system\}\$\{toolTailRule\(ragTools\)\}`/.test(fallback) && /nativeRefusedNow = true/.test(fallback), fallback.slice(0, 300));
+ok('...and a picture retry in the same turn does not try native tools again with those lines in its prompt', /if \(tryNativeTools && !nativeRefusedNow && ragTools\.length\)/.test(turnSrc));
 
 server.close(); stub.close();
 try { db.close(); } catch { /* closing */ }
