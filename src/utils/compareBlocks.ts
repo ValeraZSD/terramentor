@@ -692,7 +692,13 @@ export function diffLead(text: string): { lead: string; rest: string } | null {
     const cut = /\r?\n[ \t\r]*\n/.exec(text);
     const head = cut ? text.slice(0, cut.index) : text;
     const rest = cut ? text.slice(cut.index + cut[0].length).trim() : '';
-    const lead = head.replace(STRONG, '$2').replace(EMPHASIS, '$2');
+    // Italic inside bold (`**very *big* dog**`) comes off in a second pass.
+    let lead = head;
+    for (let pass = 0; pass < 3; pass++) {
+        const next = lead.replace(STRONG, '$2').replace(EMPHASIS, '$2');
+        if (next === lead) break;
+        lead = next;
+    }
     return MARKDOWN_SIGNS.test(lead) ? null : { lead, rest };
 }
 

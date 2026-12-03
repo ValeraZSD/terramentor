@@ -532,7 +532,9 @@ section('what changed between two versions');
     check('bold and italic around words are taken off and the changed words marked',
         words(bold, 0) === 'cat' && words(bold, 1) === 'dog' && bold[1].map(r => r.text).join('') === 'The dog sat.', JSON.stringify(bold));
     // Paired markers inside a word or between digits are literal: taking them
-    // off would show "2**3 + 2**4" as "23 + 24".
+    // off would show "2**3 + 2**4" as "23 + 24". A guard for the stripping
+    // above, not a reproduction of the old defect: main left these unmarked
+    // too; dropping the regexes' word-boundary lookarounds turns it red.
     check('…but asterisks or underscores inside a word or a sum are not emphasis',
         wordDiff(side('Use a_b_c here.'), side('Use a_b_d here.')) === null
         && wordDiff(side('Compute 2*3 + 4*5.'), side('Compute 2*3 + 4*6.')) === null
@@ -540,6 +542,8 @@ section('what changed between two versions');
         && wordDiff(side('Compute 2**3 + 2**4.'), side('Compute 2**3 + 2**5.')) === null);
     const triple = wordDiff(side('The ***cat*** sat.'), side('The ___dog___ sat.'));
     check('…while bold italic around a word is still taken off', words(triple, 0) === 'cat' && words(triple, 1) === 'dog', JSON.stringify(triple));
+    const nested = wordDiff(side('The **very *big* dog** sat.'), side('The **very *small* dog** sat.'));
+    check('…and italic inside bold too', words(nested, 0) === 'big' && words(nested, 1) === 'small', JSON.stringify(nested));
     // What a model wrote on 3 Dec 2026: the changed words in bold, and a
     // translation under the fix only. Unmarked, the learner saw no change.
     const fix = parseCompare('wrong: with mistakes\nIk heb een **groote** huis en een **mooi** auto.\ncorrect: fixed\nIk heb een **groot** huis en een **mooie** auto.\n\n*(I have a big house and a nice car.)*');
