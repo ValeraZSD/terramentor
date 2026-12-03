@@ -329,16 +329,20 @@ eq(reStamp('hand written'), null, 'an Anki import leaves an untagged card unstam
 // A shared deck's tags are anyone's: the claim is bounded as a course file's is.
 const { splitAiWrittenTag } = await import('../server/ankiAiTag.js');
 eq(splitAiWrittenTag(['AI-Written::m:1', 'verbs']), { model: 'm:1', tags: ['verbs'] }, 'the tag is read whatever its case');
-eq(splitAiWrittenTag([`ai-written::${'x'.repeat(201)}`, 'ai-written::second:2']), { model: 'second:2', tags: [] },
+const { LIMITS: CURRICULUM_LIMITS } = await import('../server/curriculumSchema.js');
+const MODEL_MAX = CURRICULUM_LIMITS.modelName;
+eq(splitAiWrittenTag([`ai-written::${'x'.repeat(MODEL_MAX + 1)}`, 'ai-written::second:2']), { model: 'second:2', tags: [] },
     'a name longer than a course file may claim is no claim, and every ai-written tag leaves the deck\'s tags');
+eq(splitAiWrittenTag([`ai-written::${'x'.repeat(MODEL_MAX)}`]).model, 'x'.repeat(MODEL_MAX),
+    'a name as long as a course file may claim is read whole');
 eq(splitAiWrittenTag(['ai-written::evil\u202emodel\u0007']).model, 'evilmodel', 'control and direction characters are dropped from the name');
 eq(splitAiWrittenTag(['ai-written::', 'ai-written::\u200b']), { model: null, tags: [] }, 'an empty name claims nothing');
-// A settings row may name a model in 256 characters; the importer reads 200.
+// A stamp names the model whole; a name longer than the importer reads is cut.
 const { aiWrittenTag } = await import('../server/ankiAiTag.js');
-const longName = 'm'.repeat(250);
-eq(splitAiWrittenTag([aiWrittenTag(JSON.stringify({ model: longName }))]).model, 'm'.repeat(200),
+const longName = 'm'.repeat(MODEL_MAX + 50);
+eq(splitAiWrittenTag([aiWrittenTag(JSON.stringify({ model: longName }))]).model, 'm'.repeat(MODEL_MAX),
     'a model name longer than the importer reads is cut on export, so the card keeps its mark');
-eq(aiWrittenTag(JSON.stringify({ model: `${'m'.repeat(199)}:${'x'.repeat(50)}` })), `ai-written::${'m'.repeat(199)}`,
+eq(aiWrittenTag(JSON.stringify({ model: `${'m'.repeat(MODEL_MAX - 1)}:${'x'.repeat(50)}` })), `ai-written::${'m'.repeat(MODEL_MAX - 1)}`,
     'a cut that ends on a colon drops it, so the tag adds no empty level');
 
 await new Promise(r => server.close(r));

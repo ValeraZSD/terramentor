@@ -124,7 +124,9 @@ export const LIMITS = {
     cardSide: 4000,
     cardExtra: 4000,
     mediaName: 200,
-    modelName: 200,
+    // As long as a model id Settings accept (settingsSchema.js MODEL_ID): the
+    // app stamps its writing with that id, and its export must import marked.
+    modelName: 256,
 };
 
 /**
