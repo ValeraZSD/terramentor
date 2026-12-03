@@ -817,7 +817,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
 
     // A FINISHED (or skipped) topic opened again. Its page shows the lesson the
     // learner was taught, as it was, read-only: the saved parts in order
-    // (server/savedLessons.js), or its Overview when nothing was saved. Then
+    // (server/savedLessons.js), or its Overview when nothing was saved. Every
+    // written part is shown, read or not: a topic closed part-way through
+    // shows the rest of its lesson without a model call, and only a part with
+    // a read date says "Read on" (LessonCard.tsx). Then
     // one card that offers Practice from the topic's own bank and a new
     // version of the lesson, then the checkpoint as before. Nothing is asked
     // of the writer and nothing is counted: a part shown here is not read

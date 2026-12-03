@@ -1277,8 +1277,8 @@ try {
   }
   // A closed topic asks nothing more, so its unanswered questions and its
   // paper exercise go. Its LESSON stays, and the outline its parts were
-  // written from: Study on a finished topic shows the parts the learner read,
-  // the next topic's writer reads them, and a part missing from its slot is
+  // written from: Study on a finished topic shows its parts, read or not,
+  // the next topic's writer reads the read ones, and a part missing from its slot is
   // one the writer would write again (server/savedLessons.js).
   db.prepare(`
     DELETE FROM feed_items

@@ -548,6 +548,15 @@ ok('a part written again keeps which model wrote the one it replaces', json(aPar
     && handedOver?.generatedBy?.model === 'stub-model', JSON.stringify([json(aPart.meta)?.model, handedOver?.generatedBy]));
 ok('…and a failed insert puts the old part back', rows(N.A, 'lesson')[0]?.id === aPart.id && rows(N.A, 'lesson')[0]?.content === aPart.content);
 
+// A finished topic's parts written but not read are part of its lesson too:
+// Study shows them in their slots, read-only, with no read date.
+const eSaved = rows(N.E, 'lesson');
+const eShown = lessonCards(await feedOf(N.E), N.E);
+ok('a finished topic\'s parts not read yet are shown, read-only and with no read date',
+    eSaved.length === 2 && eSaved.every(r => r.status === 'ready' && r.consumed_at == null)
+    && JSON.stringify(eShown.map(c => [c.feedItemId, c.saved, c.readAt ?? null])) === JSON.stringify(eSaved.map(r => [r.id, true, null])),
+    JSON.stringify([eSaved.map(r => [r.id, r.status]), eShown.map(c => [c.feedItemId, c.saved, c.readAt])]));
+
 server.close();
 stub.close();
 
