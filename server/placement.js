@@ -708,7 +708,7 @@ function normalizeProbeQuestion(raw, type, nodeId = null) {
  */
 export async function authorProbeQuestion(target, { signal, lang = null, index = 0 } = {}) {
     const type = questionTypeFor(index);
-    const { text: context, manifest } = nodeContext(target.node_id, { call: 'placement.write' });
+    const { text: context, manifest } = nodeContext(target.node_id, { call: 'placement.write', lessons: true });
     const source = questionSource(target.node_id);
     let priorFault = null;
 

@@ -18,13 +18,12 @@ import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
-import { specFencesForReading } from './specFences.js';
 import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES } from './lessonCards.js';
 import { contextBudget, contextFor, coursePiece, languagePiece, nodeContext, nodeRecipe, passagesPiece, sourceFor } from './promptContext.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, rewriteAskedFor, setRewrite, settleSlotRewrites } from './itemReports.js';
-import { askNewVersion, newVersionPending, replaceLessonPart, savedLessonParts } from './savedLessons.js';
+import { askNewVersion, lessonReading, newVersionPending, replaceLessonPart } from './savedLessons.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
 import { rejected } from './failureFacts.js';
@@ -474,15 +473,16 @@ function heldBackTargets() {
 
 /**
  * What the answer check reads for a feed question: the lesson part it was
- * written from, then the topic's material, as the writer had them but without
- * the learner profile. The part goes first, so the check's length cap cuts the
- * topic's material before the part.
+ * written from, then the topic's material with the parts before it
+ * (`partIndex`), as the writer had them but without the learner profile.
+ * The part goes first, so the check's length cap cuts the topic's material
+ * before the part.
  *
  * Exported for `tools/verifier-source-gates.mjs`.
  */
-export function feedVerifySource(nodeId, partTitle, lessonContent) {
+export function feedVerifySource(nodeId, partTitle, lessonContent, partIndex = Infinity) {
     const lessonText = teachingText(lessonContent || '').slice(0, LESSON_CONTEXT_CHARS);
-    const material = questionSource(nodeId);
+    const material = questionSource(nodeId, { lessons: { before: partIndex } });
     if (!lessonText) return material;
     return `${partTitle ? `Lesson part "${partTitle}"` : 'Lesson part'}:\n${lessonText}\n\n${material}`;
 }
@@ -513,7 +513,9 @@ export function feedQuestionSource(feedItemId) {
     if (!partTitle && lesson) {
         try { partTitle = JSON.parse(lesson.meta || '{}')?.partTitle || ''; } catch { /* no part title then */ }
     }
-    return feedVerifySource(row.node_id, partTitle, lesson?.content);
+    let partIndex = Math.ceil(row.seq / 2);
+    try { partIndex = JSON.parse(row.meta || '{}')?.partIndex ?? partIndex; } catch { /* the slot names the part then */ }
+    return feedVerifySource(row.node_id, partTitle, lesson?.content, partIndex);
 }
 
 /**
@@ -529,9 +531,10 @@ async function reverifyOne(f, entry, signal) {
     const practice = entry.kind === 'practice';
     // What the first check read: a paper exercise was written from the
     // topic's material alone, a feed question from its lesson part as well.
-    const source = entry.where === 'feed' && !practice ? feedQuestionSource(entry.feedItemId) : questionSource(entry.nodeId ?? f.nodeId);
-    // A bank written from the lessons is re-checked against them as well.
+    // A bank written from the lessons is re-checked against them as well, and
+    // is then not sent the lesson a second time inside the material (vetQuiz).
     const taught = entry.where === 'bank' ? bankLessons(entry.quizId) : '';
+    const source = entry.where === 'feed' && !practice ? feedQuestionSource(entry.feedItemId) : questionSource(entry.nodeId ?? f.nodeId, { lessons: !taught });
     const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source, taught });
     const outcome = applyVerdict(entry, verdict);
     console.log(`[FeedGen] Re-verified a ${practice ? 'paper exercise' : `${entry.where} question`} on "${f.title}": ${outcome}${verdict.available ? '' : ` (${verdict.reason})`}`);
@@ -852,17 +855,12 @@ function normalizePart(p) {
  * tools/drill-reading-gates.mjs.
  */
 export function collectPriorParts(nodeId, parts, curIndex) {
-    // Gather every earlier part that actually has taught text.
-    const collected = [];
-    // A part the learner reported is not taught text the next part builds on
-    // (`savedLessonParts` leaves it out).
-    for (const part of savedLessonParts(nodeId, { before: curIndex })) {
-        // Without its sources line: a later part shown a finished source list
-        // writes one of its own instead of leaving it to the app.
-        const content = specFencesForReading(teachingText(part.markdown || '')).trim();
-        if (!content) continue;
-        collected.push({ title: parts[part.partIndex - 1]?.title || `Part ${part.partIndex}`, content });
-    }
+    // Every earlier part with taught text, as the one lesson reader gives it:
+    // a part the learner reported is not taught text the next part builds on,
+    // and a later part shown a finished source list writes one of its own
+    // instead of leaving it to the app (savedLessons.js `lessonReading`).
+    const collected = lessonReading(nodeId, { before: curIndex })
+        .map(part => ({ title: parts[part.partIndex - 1]?.title || part.title, content: part.text }));
     if (collected.length === 0) return [];
     // Even split: each part gets total / n, truncated (never dropped).
     const perPart = Math.max(1, Math.floor(PRIOR_PARTS_TOTAL / collected.length));
@@ -1767,8 +1765,11 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     // Assessment context stays PINNED: the node's own curriculum (Overview
     // included — that is where a topic's real expectations live) and the
     // outline, but never the completed-topics list.
-    const { text: qContext, manifest } = nodeContext(f.nodeId, { call: 'feed.question' });
-    const verifySource = feedVerifySource(f.nodeId, partTitle, missing.lesson.content);
+    // The parts before this one ride in the context (the `lessons` piece), so
+    // a question on part 3 may build on what parts 1 and 2 taught; this
+    // part's own text is the prompt's lesson.
+    const { text: qContext, manifest } = nodeContext(f.nodeId, { call: 'feed.question', lessons: { before: missing.i } });
+    const verifySource = feedVerifySource(f.nodeId, partTitle, missing.lesson.content, missing.i);
 
     let question = null;
     let veto = null;

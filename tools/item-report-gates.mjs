@@ -511,7 +511,8 @@ const feedSrc = readFileSync(join(ROOT, 'server/feed.js'), 'utf8');
 const feedGenSrc = readFileSync(join(ROOT, 'server/feedGen.js'), 'utf8');
 ok('…nor a lesson done today in the feed\'s header, nor a part the generator builds the next one on',
     /lessonsDone[\s\S]{0,400}?NOT_REPORTED\('fi\.result'\)/.test(feedSrc)
-    && /function collectPriorParts[\s\S]{0,1500}?savedLessonParts\(/.test(feedGenSrc)
+    && /function collectPriorParts[\s\S]{0,1500}?lessonReading\(/.test(feedGenSrc)
+    && /export function lessonReading[\s\S]{0,1500}?savedLessonParts\(/.test(readFileSync(join(ROOT, 'server/savedLessons.js'), 'utf8'))
     && /export function savedLessonParts[\s\S]{0,400}?kind = 'lesson' AND \$\{NOT_REPORTED\(\)\}/.test(readFileSync(join(ROOT, 'server/savedLessons.js'), 'utf8')));
 await undo(rl2.json?.report?.id);
 ok('Undo: it is taught text again', same(taughtText(), taughtBefore), JSON.stringify(taughtText()));
