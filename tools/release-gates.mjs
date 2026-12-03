@@ -977,22 +977,44 @@ ok('the moving image tags move after the release is published, from the plan',
 ok('no checkout leaves the token in .git/config',
     (releaseYml.match(/uses: actions\/checkout@/g) || []).length === (releaseYml.match(/persist-credentials: false/g) || []).length
     && (nightlyYml.match(/uses: actions\/checkout@/g) || []).length === (nightlyYml.match(/persist-credentials: false/g) || []).length);
-ok('nightly and stable queue separately, so a scheduled tick cannot replace a pending stable run',
-    /group: release-\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.channel \|\| 'nightly' \}\}/.test(nightlyYml));
+// The concurrency group and the plan job's `if` are GitHub expressions; their
+// operators (== != && || and parentheses, quoted strings) read the same in JS,
+// so they are evaluated here over the events that matter rather than matched
+// as text, which would pass with an operator or a parenthesis changed.
+const expression = (text) => text.replace(/\s+/g, ' ').trim();
+const evaluate = (expr, github, inputs = {}) =>
+    new Function('github', 'inputs', 'format', `return (${expr});`)(github, inputs, (f, ...a) => f.replace(/\{(\d+)\}/g, (_, i) => String(a[i])));
+const groupText = /\n {2}group: >-\n((?: {4}.*\n)+)/.exec(nightlyYml)?.[1] || '';
+const groupExpr = expression(/^\s*release-\$\{\{([\s\S]*)\}\}\s*$/.exec(groupText)?.[1] || 'null');
+const planIf = expression(/\n {2}plan:\n {4}if: >-\n((?: {6}.*\n)+)/.exec(nightlyYml)?.[1] || 'null');
+const gatesRun = (over = {}) => ({
+    event_name: 'workflow_run', repository: 'o/r', run_id: 99,
+    event: { workflow_run: { conclusion: 'success', head_branch: 'main', head_repository: { full_name: 'o/r' }, event: 'push', ...over } },
+});
+const events = {
+    'the schedule': [{ event_name: 'schedule', repository: 'o/r', run_id: 99 }, true],
+    'a passing push run on main': [gatesRun(), true],
+    'a passing dispatched run on main (the merge robot)': [gatesRun({ event: 'workflow_dispatch' }), true],
+    'a failed run on main': [gatesRun({ conclusion: 'failure' }), false],
+    'a cancelled run on main': [gatesRun({ conclusion: 'cancelled' }), false],
+    'a fork\'s pull request from its own branch named main': [gatesRun({ head_repository: { full_name: 'fork/r' }, event: 'pull_request' }), false],
+    'a fork\'s branch named main, even if the event read push': [gatesRun({ head_repository: { full_name: 'fork/r' } }), false],
+    'a pull request run of this repository': [gatesRun({ event: 'pull_request' }), false],
+    'a run on another branch': [gatesRun({ head_branch: 'release/1.7' }), false],
+};
+for (const [name, [github, goes]] of Object.entries(events)) {
+    check(`plan ${goes ? 'goes on' : 'is skipped'} after ${name}`, !!evaluate(planIf, github), goes);
+    check(`…and its run queues ${goes ? 'as the nightly' : 'in a group of its own'}`,
+        evaluate(groupExpr, github), goes ? 'nightly' : 'turned-away-99');
+}
+const dispatch = { event_name: 'workflow_dispatch', repository: 'o/r', run_id: 99 };
+check('nightly and stable queue separately, so a scheduled tick cannot replace a pending stable run',
+    [evaluate(groupExpr, dispatch, { channel: 'stable' }), evaluate(groupExpr, dispatch, { channel: 'nightly' })], ['stable', 'nightly']);
+check('a run by hand always plans', !!evaluate(planIf, dispatch), true);
 ok('every automatic run asks for the nightly channel, by hand only the input picks',
     nightlyYml.includes("CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'nightly' }}"));
 ok('nightly also starts when Gates finishes on main',
     /\n {2}workflow_run:\n(?: {4}#.*\n)* {4}workflows: \[Gates\]\n {4}types: \[completed\]\n {4}branches: \[main\]\n/.test(nightlyYml));
-// A fork can open a pull request from a branch it named `main`; its Gates run
-// matches the trigger's branch filter. Only this repository's own passing push
-// or dispatch on main may go on to plan.
-const planJob = nightlyYml.slice(nightlyYml.indexOf('\n  plan:'), nightlyYml.indexOf('\n    runs-on:', nightlyYml.indexOf('\n  plan:')));
-ok('…and only after this repository\'s own passing run on main',
-    planJob.includes("github.event_name != 'workflow_run' ||")
-    && planJob.includes("github.event.workflow_run.conclusion == 'success'")
-    && planJob.includes("github.event.workflow_run.head_branch == 'main'")
-    && planJob.includes('github.event.workflow_run.head_repository.full_name == github.repository')
-    && planJob.includes("github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'"));
 ok('a build is stamped with its version before it is packaged',
     (releaseYml.match(/tools\/release\.mjs stamp/g) || []).length >= 2);
 

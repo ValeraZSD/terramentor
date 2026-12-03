@@ -74,8 +74,20 @@ on:
 # Nightly and stable queue separately because GitHub keeps one PENDING run per
 # group and a newer one replaces it: in a shared group, the next hourly tick
 # would silently cancel a stable release waiting behind a nightly build.
+#
+# A Gates run that the plan job below turns away (it failed, or it is not this
+# repository's own run on main) gets a group of its own: in `release-nightly`
+# it would replace a pending run there, a nightly asked for by hand included.
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'nightly' }}
+  group: >-
+    release-${{ github.event_name == 'workflow_dispatch' && inputs.channel
+    || (github.event_name != 'workflow_run' || (
+    github.event.workflow_run.conclusion == 'success'
+    && github.event.workflow_run.head_branch == 'main'
+    && github.event.workflow_run.head_repository.full_name == github.repository
+    && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    && 'nightly'
+    || format('turned-away-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions:
@@ -85,10 +97,10 @@ jobs:
   plan:
     if: >-
       github.event_name != 'workflow_run' || (
-        github.event.workflow_run.conclusion == 'success'
-        && github.event.workflow_run.head_branch == 'main'
-        && github.event.workflow_run.head_repository.full_name == github.repository
-        && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-latest
     permissions:
       contents: read

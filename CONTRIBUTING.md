@@ -324,7 +324,7 @@ To cut a stable release:
    CI **fails a release that disagrees with it**, because an app that reports one version while
    the update check compares another leaves every install believing it is permanently out of
    date.
-4. Once that pull request is merged, let a nightly build it (the next scheduled one, or run
+4. Once that pull request is merged, let a nightly build it (the next automatic one, or run
    **Nightly** by hand with **nightly**) and try that build. On Windows,
    `tools/windows-sandbox-check.ps1 -Tag <the nightly's tag>` tries its zip the way someone
    who has never run Terramentor would ([docs/DESKTOP.md](docs/DESKTOP.md#how-it-is-built)).
