@@ -16,6 +16,24 @@ import { canonicalRef, isOpenMockRef, listReports, resolveTarget } from './itemR
 // of the cross-project snapshot, so it has to stay a briefing, not a dump.
 const PAGE_MATERIAL_CHARS = 1800;
 const PAGE_LESSON_CHARS = 2500;
+// The topic's written lesson, in the topic block: estimated tokens.
+const PAGE_LESSONS_TOKENS = 2000;
+
+/**
+ * Which lesson parts the topic block reads beside the feed card open in front
+ * of the learner: the parts before a lesson card (the card itself is quoted
+ * whole below it), the parts up to a question's own part, and never a part
+ * written ahead of the card. Parts are numbered from 1; a part sits at seq
+ * 2i - 1 and its question at 2i, unless the row names its part. With no card,
+ * every written part.
+ */
+function lessonsBefore(feedItem) {
+    if (feedItem?.kind !== 'lesson' && feedItem?.kind !== 'question') return Infinity;
+    let partIndex = null;
+    try { partIndex = JSON.parse(feedItem.meta || '{}')?.partIndex ?? null; } catch { /* the slot names the part then */ }
+    if (!Number.isInteger(partIndex)) partIndex = Math.ceil(feedItem.seq / 2);
+    return feedItem.kind === 'lesson' ? partIndex : partIndex + 1;
+}
 const PAGE_MISSES = 3;
 const PAGE_MISS_CHARS = 220;
 /** Enough of a course's description to rewrite it from. */
@@ -270,7 +288,7 @@ export function buildPageContext(context) {
     let focusNodeId = Number.isInteger(nodeId) ? nodeId : null;
     let feedItem = null;
     if (!focusNodeId && Number.isInteger(feedItemId)) {
-        feedItem = db.prepare('SELECT id, node_id, kind, content FROM feed_items WHERE id = ?').get(feedItemId);
+        feedItem = db.prepare('SELECT id, node_id, kind, seq, content, meta FROM feed_items WHERE id = ?').get(feedItemId);
         if (feedItem) focusNodeId = feedItem.node_id;
     }
 
@@ -287,8 +305,10 @@ export function buildPageContext(context) {
             if (look) lines.push(look);
             // The whole of what the topic's teaching is written from: Overview,
             // the learner's notes, subtopics, resources, what they have already
-            // finished in this course and what genuinely comes next.
-            const known = buildNodeContext(node.id, { completedTopics: true, curriculumPosition: true, profile: false, goal: false }).trim();
+            // finished in this course and what genuinely comes next, and the
+            // lesson written for it so far (held to a smaller share: the
+            // assistant can open the whole topic with `read_topic`).
+            const known = buildNodeContext(node.id, { completedTopics: true, curriculumPosition: true, profile: false, goal: false, lessons: { tokens: PAGE_LESSONS_TOKENS, before: lessonsBefore(feedItem) } }).trim();
             if (known) lines.push(`What the app holds on this topic:\n${known}`);
 
             const material = topicMaterial(node.id);

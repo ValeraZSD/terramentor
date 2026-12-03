@@ -16,7 +16,7 @@ import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
 import { heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
-import { accentSolidTriplet, accentFgTriplet, parseCssColor } from './utils/color';
+import { accentSolidTriplet, accentFgTriplet, isFormerDefaultAccent, parseCssColor } from './utils/color';
 import { accentTextSurface } from './utils/accentVars';
 import { themeVars, themeColorFor, themeRamp } from './utils/themeRamp';
 import { type A11yPrefs, A11Y_KEYS, applyA11yToDom, cachedA11yPrefs, readA11yPrefs, resolveContrast, storedA11yValue, systemPrefersDark, watchSystemPreferences } from './utils/accessibility';
@@ -157,8 +157,9 @@ export interface RouteState {
     nodeId?: number | null;
 }
 
-/** Default global accent (cyan-700) — matches the fallback in index.css. */
-const DEFAULT_ACCENT_COLOR = '#0E7490';
+/** Default global accent: Sky (sky-700), `ACCENT_COLORS[0]`, so Settings ticks it. Matches the
+ *  fallback in index.css, `DEFAULT_ACCENT_RGB` and the server's copy (`palette-order-gates.mjs`). */
+const DEFAULT_ACCENT_COLOR = '#0369a1';
 
 /**
  * Mirror of the resolved theme, read by the boot script in index.html BEFORE
@@ -960,6 +961,8 @@ interface AppState {
      * (re)learning ladder. Appended, never inserted — see the implementation.
      */
     requeueFeedCard: (key: string, card: GlobalDueFlashcard, dueAt: number) => void;
+    /** Takes back the copies a rating of `key` put further down the stream (`requeueFeedCard`): its Undo. */
+    dropRequeuedFeedCards: (key: string) => void;
     updateFeedStats: (stats: FeedStats) => void;
     /** Deep-link into another project's tree at a specific node. */
     openProjectNode: (projectId: number, nodeId: number) => void;
@@ -1910,7 +1913,9 @@ export const useStore = create<AppState>((set, get) => ({
                 || legacy?.tint || DEFAULT_THEME_TINT;
             const sidebarWidth = settings.sidebarWidth ? parseInt(settings.sidebarWidth) : 256;
             const detailPanelWidth = settings.detailPanelWidth ? parseInt(settings.detailPanelWidth) : 420;
-            const accentColor = settings.accent_color || DEFAULT_ACCENT_COLOR;
+            // A stored former default reads as today's (`FORMER_DEFAULT_ACCENTS`).
+            const accentColor = settings.accent_color && !isFormerDefaultAccent(settings.accent_color)
+                ? settings.accent_color : DEFAULT_ACCENT_COLOR;
             const appIcon = normalizeIcon({
                 style: settings[ICON_KEYS.style],
                 background: settings[ICON_KEYS.background],
@@ -2618,6 +2623,16 @@ export const useStore = create<AppState>((set, get) => ({
                 feedCards: [...state.feedCards.slice(0, end), again, ...state.feedCards.slice(end)],
             };
         });
+    },
+
+    dropRequeuedFeedCards: (key) => {
+        // Only copies of THIS rating: a copy's own requeue key starts with it
+        // too, and is dropped with it. A copy already rated cannot be here:
+        // that rating changed the card, so the server refused the undo first.
+        const prefix = `${key}-again`;
+        set(state => state.feedCards.some(c => c.key.startsWith(prefix))
+            ? { feedCards: state.feedCards.filter(c => !c.key.startsWith(prefix)) }
+            : {});
     },
 
     updateFeedStats: (stats) => {

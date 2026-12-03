@@ -16,7 +16,7 @@ import {
 import { masteryCheckTarget } from '../today.js';
 import { normalizeCodeTests } from '../answerFormats.js';
 import {
-    drawFromNode, drawFromQuiz, logAsked, MAX_CHECK_SIZE, PRACTICE_SESSION_SIZE,
+    drawForCheck, drawFromQuiz, logAsked, MAX_CHECK_SIZE, PRACTICE_SESSION_SIZE,
 } from '../questionLog.js';
 import { provenSitting } from '../questionTrust.js';
 import { getNodeLanguage } from '../language.js';
@@ -176,8 +176,9 @@ app.get('/api/ai/quizzes/:nodeId', (req, res) => {
 
 /**
  * The questions a mastery check ASKS: `mastery_check_size` of them, never-asked
- * first, then least recently asked, drawn from every quiz row the node owns.
- * Empty when the node has no bank — the client generates one then and draws
+ * first, then least recently asked, drawn from every quiz row the node owns
+ * (and, for a topic that compares others, theirs in turn: questionLog.js
+ * `drawForCheck`). Empty when the node has no bank — the client generates one then and draws
  * again. Each question names where it lives (`quizId`, `index`) so the
  * submission can say which were asked; nothing about the node's other
  * questions leaves the server.
@@ -188,7 +189,7 @@ app.get('/api/nodes/:nodeId/mastery-check/draw', (req, res) => {
     const target = masteryCheckTarget(nodeId);
     if (target.refused) return res.status(target.httpStatus).json({ ...keyed(target.refused), code: target.code });
     const size = getGateConfig().checkSize;
-    const { bankSize, unverified, questions } = drawFromNode(nodeId, size);
+    const { bankSize, unverified, questions } = drawForCheck(nodeId, size);
     // `status` tells the check whether this is a retake: a completed topic
     // stays completed whatever the score, and is never offered Skip.
     // `unverified` counts the questions held back for want of a verdict, so an
@@ -334,7 +335,7 @@ app.post('/api/ai/explain-question', async (req, res) => {
     if (!question) return res.status(400).json(apiError('question is required'));
     try {
         const node = nodeId ? db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId) : null;
-        const { text: context, manifest } = nodeId ? nodeContext(nodeId, { call: 'explain.question' }) : { text: '', manifest: [] };
+        const { text: context, manifest } = nodeId ? nodeContext(nodeId, { call: 'explain.question', lessons: true }) : { text: '', manifest: [] };
         const { system, user } = AI_PROMPTS.explain_question(
             node?.title || 'this topic',
             context,

@@ -45,6 +45,7 @@ import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
 import { KeyedError, k } from './clientError.js';
 import { SHORT_TOPICS } from './courseSize.js';
+import { placeComparison, saveComparison, topicNumber } from './comparisonTopics.js';
 
 /** The bounds of a short course. Under `minWords` a source is too little for
  *  a course; over `maxWords` it is a book, which wants a full course or a few of
@@ -686,25 +687,43 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
 
 /** The topics from the model's answer: titles clean of § marks, cut to SHORT.maxTopics,
  *  each citing parts of the source (in order, when the model cited none).
+ *  A topic that compares others comes last and carries `compares`
+ *  (comparisonTopics.js `placeComparison`).
  *  `shown`: the § ids the model was shown, when the source was cut short. */
 function topicsFrom(parsed, { src, proposed, shown }) {
     const raw = Array.isArray(parsed?.topics) ? parsed.topics : Array.isArray(parsed) ? parsed : [];
-    let items = raw.map(t => ({
+    let items = raw.map((t, i) => ({
+        n: i + 1,
         title: cleanLine(withoutSourceRefs(typeof t === 'string' ? t : t?.title, src), 200),
         description: String(withoutSourceRefs(t?.description ?? '', src)).trim().slice(0, 2000),
         sections: sectionRefs(t?.sections, src),
+        compares: t?.compares,
     })).filter(t => t.title);
     if (proposed.length) {
         // The assistant's titles are the ones the learner said yes to; the
         // model's answer gives their Overviews and parts, matched by title,
         // else by position.
+        // A listed topic the model marked as comparing others keeps the mark,
+        // its numbers turned from the model's list into the listed order.
         const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        // Each answer item is one listed topic's at most: title matches claim
+        // theirs first, then a topic with none takes the item at its place,
+        // else the next one no title claimed, so one model number never
+        // stands for two listed topics.
+        const claimed = new Set();
+        const claim = (t) => { if (t) claimed.add(t); return t || null; };
+        const matches = proposed.map(p => claim(items.find(t => !claimed.has(t) && norm(t.title) === norm(p))));
+        matches.forEach((m, i) => {
+            if (!m) matches[i] = claim(items[i] && !claimed.has(items[i]) ? items[i] : items.find(t => !claimed.has(t)));
+        });
+        const listed = new Map(matches.map((m, i) => [m?.n, i + 1]).filter(([n]) => n != null));
         items = proposed.map((p, i) => {
-            const match = items.find(t => norm(t.title) === norm(p)) || items[i] || null;
-            return { title: p, description: match?.description || '', sections: match?.sections || [] };
+            const match = matches[i];
+            const compares = Array.isArray(match?.compares) ? match.compares.map(c => listed.get(topicNumber(c))).filter(Boolean) : undefined;
+            return { n: i + 1, title: p, description: match?.description || '', sections: match?.sections || [], compares };
         });
     }
-    items = items.slice(0, SHORT.maxTopics);
+    items = placeComparison(items, SHORT.maxTopics);
     if (hasSources(src)) {
         // A topic that cites nothing is given the parts at its place in the
         // reading order, so its lesson is still taught from the source: only
@@ -729,13 +748,18 @@ function writeCourse({ projectId, items, parsed, keepName, startName, src, docum
     const name = cleanLine(parsed?.name, 200);
     const description = String(parsed?.description ?? '').trim().slice(0, 5000);
     db.transaction(() => {
+        const ids = [];
         items.forEach((it, idx) => {
             const nodeId = insertNode.run(projectId, it.title, it.description, idx, provenance).lastInsertRowid;
+            ids.push(Number(nodeId));
             if (hasSources(src)) {
                 for (const r of sourceRanges(src, it.sections, documentIdOf)) {
                     insertSource.run(nodeId, r.documentId, r.pageFrom, r.pageTo, r.charFrom, r.charTo);
                 }
             }
+        });
+        items.forEach((it, idx) => {
+            if (Array.isArray(it.compares)) saveComparison(ids[idx], it.compares.map(i => ids[i]));
         });
         const fields = [];
         const prev = db.prepare('SELECT generated_by, description FROM live_projects projects WHERE id = ?').get(projectId);

@@ -14,6 +14,8 @@ import { failureText } from '../utils/failureText';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { useArrivalFocus } from '../hooks/useArrivalFocus';
+import { focusIsLost } from '../utils/a11y';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
@@ -67,6 +69,8 @@ export default function MasteryGateModal({
     // the answers the review screen just showed.
     const [drawSeq, setDrawSeq] = useState(0);
     const [currentQ, setCurrentQ] = useState(0);
+    /** Reached by Enter in an answer box: the next one takes the caret. */
+    const [typeOn, setTypeOn] = useState(false);
     const [answers, setAnswers] = useState<Record<number, string>>({});
     // Per-question correctness + explanation, so the results screen can show the
     // learner exactly which questions they missed (they can pass with a few wrong).
@@ -175,6 +179,7 @@ export default function MasteryGateModal({
         setSubmitError(null);
         setQuestions([]);
         setCurrentQ(0);
+        setTypeOn(false);
         setAnswers({});
         setAnswerResults({});
         setSubmitted(false);
@@ -654,6 +659,30 @@ export default function MasteryGateModal({
         { enabled: isOpen, layer: 'session' },
     );
 
+    // Enter in a one-line answer goes on to the next question, its box ready
+    // to type in, and on the last one submits the check, as the footer's
+    // buttons do. The result then takes the focus the answer box held, so a
+    // screen reader says whether it passed.
+    const answerOnEnter = () => {
+        if (currentQ < questions.length - 1) { setTypeOn(true); setCurrentQ(currentQ + 1); }
+        else if (allAnswered && !down && !submitting) void handleSubmit();
+    };
+    // Moved on by Enter to a question with nothing to type in (a choice): its
+    // first option takes the focus the answer box held, as in a drill.
+    const answerArea = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!typeOn) return;
+        const id = requestAnimationFrame(() => {
+            if (focusIsLost(document.activeElement)) {
+                answerArea.current?.querySelector<HTMLElement>('[data-answer-option]:not([disabled]), input:not([disabled]), textarea:not([disabled])')?.focus();
+            }
+        });
+        return () => cancelAnimationFrame(id);
+    }, [typeOn, currentQ]);
+    // The footer's buttons move without the keyboard's promise of a box to type in.
+    const goTo = (n: number) => { setTypeOn(false); setCurrentQ(n); };
+    const resultFocus = useArrivalFocus<HTMLDivElement>(submitted && shownResult && !submitting ? 'result' : '');
+
     if (!isOpen) return null;
 
     // z-[55]: above the assistant's phone overlay (z-50, later in the tree),
@@ -796,7 +825,7 @@ export default function MasteryGateModal({
                                 const q = questions[currentQ];
                                 const ref = questionRef(q);
                                 return (
-                                    <div>
+                                    <div ref={answerArea}>
                                         <div className="flex items-start gap-2 mb-4">
                                             <div className="min-w-0 flex-1 text-slate-800 dark:text-slate-100 font-medium">
                                                 <QuestionStem content={q.question} nodeId={nodeId} surface="mastery-check" media={q.media} mediaSize="review" />
@@ -825,6 +854,8 @@ export default function MasteryGateModal({
                                                     // Sent with no reply yet: what is on
                                                     // screen is what Submit sends again.
                                                     disabled={awaitingReply}
+                                                    onSubmit={answerOnEnter}
+                                                    autoFocus={typeOn}
                                                 />
                                                 {answerHint(q, forgiveSpelling) && (
                                                     <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">{t(answerHint(q, forgiveSpelling)!)}</p>
@@ -849,7 +880,7 @@ export default function MasteryGateModal({
                     )}
 
                     {submitted && shownResult && (() => { const result = shownResult; return (
-                        <div className="py-6">
+                        <div ref={resultFocus.ref} tabIndex={-1} className="py-6 outline-none">
                             <div className="text-center">
                                 {result.tooFew ? (
                                     <>
@@ -1078,11 +1109,11 @@ export default function MasteryGateModal({
                                 </Button>
                             )}
                             <div className="ms-auto flex gap-2">
-                                <Button onClick={() => setCurrentQ(Math.max(0, currentQ - 1))} disabled={currentQ === 0 || submitting}>
+                                <Button onClick={() => goTo(Math.max(0, currentQ - 1))} disabled={currentQ === 0 || submitting}>
                                     {t("Previous")}
                                 </Button>
                                 {currentQ < questions.length - 1 ? (
-                                    <Button variant="primary" onClick={() => setCurrentQ(currentQ + 1)} disabled={submitting}>
+                                    <Button variant="primary" onClick={() => goTo(currentQ + 1)} disabled={submitting}>
                                         {t("Next")}
                                     </Button>
                                 ) : nothingLeft ? (

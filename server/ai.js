@@ -2176,8 +2176,12 @@ export async function readPlanningNotes(parts, show) {
 export { buildNodeContext, questionSource };
 
 // How much lesson text a mastery check's writer and its answer check read
-// (studyMaterial.js `checkLessons`), shared out evenly over the parts.
+// (studyMaterial.js `checkLessons`), shared out evenly over the parts: at most
+// this many characters and this many estimated tokens (ollamaContext.js
+// `tokensOf`), so Latin script is held by the first and a script of a token a
+// character (Chinese, Japanese, Korean) by the second.
 export const TAUGHT_TEXT_CHARS = 16000;
+export const TAUGHT_TEXT_TOKENS = 5400;
 
 // How much of a topic's material the answer check reads, in estimated tokens
 // (ollamaContext.js `tokensOf`): the most a question writer's topic context may
@@ -3793,6 +3797,13 @@ const NOTATION_RULE = `NOTATION FOLLOWS THE CURRICULUM, NEVER YOUR OWN INVENTION
  */
 const DESCRIPTION_MATH_RULE = `MATHS (only where the subject has formulas; a subject with no maths has none to write, so add none): a "description" is shown to the learner as Markdown with KaTeX, so write every formula, expression and symbol in it as inline TeX between single dollar signs ($…$), never as plain text: "the coefficients have the form $f^{(n)}(a)/n!$", not "f^(n)(a)/n!"; "$e^x$, $\\\\sin x$, $\\\\frac{1}{1-x}$", not "e^x, sin x, 1/(1-x)". Inside the JSON every TeX backslash is doubled, as in those examples. Use single $…$ only: no $$ and no backslash-parenthesis delimiters. Every "title" stays plain words with no $ and no TeX, because titles are drawn as plain text. Money is written with its currency code (500 USD), never a bare $ sign, and a $ that belongs to code ($HOME, $"{name}") goes inside backticks.`;
 
+// A course for telling things apart ends with a topic that compares them
+// (server/comparisonTopics.js): the short course writer marks it, and the code
+// puts it last and keeps one.
+const comparisonTopicRule = (listed) => (listed
+    ? 'When the course is for telling several things apart (their differences, how to recognise each, which one is which) and one of the PROPOSED TOPICS sets the others side by side, give that topic "compares": [the numbers of the topics it compares, as numbered in the list]. Add no topic. In any other course no topic has "compares".'
+    : 'When the course is for telling several things apart (their differences, how to recognise each, which one is which), give each of them its own topic, then add ONE last topic that sets them side by side, with "compares": [the numbers of the topics it compares, the first topic being 1]. It comes on top of the count above. In any other course no topic has "compares".');
+
 /**
  * Language rule appended to the curriculum-generation prompts.
  *
@@ -4073,7 +4084,7 @@ Ik wil graag een koffie, alstublieft.
 note: "Graag" is what makes it polite.
 topic: PROJECT_ID:NODE_ID
 \`\`\`
-Two sides, each named for what it is (a language, a version, a programming language). When one text was MADE from the other (a correction, a rewrite or a translation the learner asked for), name the sides for that: before: / after: or wrong: / correct: for a fix, "original: English" / "translation: Dutch" for a translation, the earlier one first; the card draws an arrow from it. Two texts that only stand side by side (formal and informal, Python and JavaScript) are each side: with a name, and get no arrow. A side holds markdown and $math$, or code in its own fence with its language. The title, note and topic lines are optional: the note says in one line WHY the two differ, and a topic (an id you have, as for a flashcard) adds an Add card button that keeps the pair as a card, the first side asking. Use it where seeing both at once helps; a single text, a long passage, or a list of many items reads better as ordinary text. Write the two texts once, in the card, never also in the answer around it. Up to 3 cards in one message.`;
+Two sides, each named for what it is (a language, a version, a code language). When one text was MADE from the other (a fix, a rewrite, a translation they asked for), name the sides for that: before: / after: or wrong: / correct: for a fix, "original: English" / "translation: Dutch" for a translation, the earlier one first; the card draws an arrow from it. The card marks a fix's changed words itself (red where wrong, green where fixed): write both sides plain, no bold, colour or maths; a translation goes in the note. Two texts that only stand side by side (formal and informal, Python and JavaScript) are each side: with a name, no arrow. A side holds markdown and $math$, or code in its own fence with its language. Title, note and topic are optional: the note says in one line WHY the two differ; a topic (an id you have, as for a flashcard) adds an Add card button, the first side asking. Use it where seeing both at once helps; a single text, a long passage or a long list reads better as plain text. Write the two texts once, in the card, never also in the answer around it. Up to 3 cards in one message.`;
 
 export const AI_PROMPTS = {
     // The lookup pass that runs BEFORE a chat turn answers (server/aiTools.js).
@@ -5157,7 +5168,8 @@ Rules:
 3. Titles are specific to this subject: never "Introduction", "Overview", "Conclusion", "Summary" or "Review".
 4. "name" names the course after what it teaches, in a few words. "description" is one or two sentences: what the learner can do after it.
 5. ${fromTopic ? 'There is no source material: write the topics from what the subject itself needs. Name no video, channel, website or author.' : 'Teach the subject of the source, not the source: never "In this video" or "the article says".'}
-${String(goal || '').trim() ? '6. Choose and order the topics for the learner\'s GOAL.\n' : ''}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
+${String(goal || '').trim() ? '6. Choose and order the topics for the learner\'s GOAL.\n' : ''}${String(goal || '').trim() ? '7' : '6'}. ${comparisonTopicRule(proposed.length > 0)}
+${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `${fromTopic ? 'SUBJECT' : 'SOURCE TITLE'}: ${String(title || '').replace(/\s+/g, ' ').trim().slice(0, 300)}${String(goal || '').trim() ? `\nGOAL: ${String(goal).replace(/\s+/g, ' ').trim().slice(0, 600)}` : ''}${proposed.length ? `\n\nPROPOSED TOPICS:\n${proposed.map((t, i) => `${i + 1}. ${String(t).replace(/\s+/g, ' ').trim().slice(0, 200)}`).join('\n')}\n\n` : ''}${sources?.user || ''}`,
     }),
     generate_sub_elements: (projectName, projectSummary, projectDescription, categoryTitle, categoryDescription, allElements, elementTitle, elementDescription, { lang = null, sources = null, size = null, earlier = null } = {}) => ({

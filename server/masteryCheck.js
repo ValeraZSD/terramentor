@@ -10,6 +10,7 @@ import { provenSitting } from './questionTrust.js';
 import { getGateConfig } from './settingsStore.js';
 import { saveSittingReview } from './sittingReview.js';
 import { WORK_LEAF } from './today.js';
+import { checkNodeIds } from './comparisonTopics.js';
 
 // A pass finishes its topic: an open (or skipped) topic becomes completed, a
 // completed one keeps its date. Only a topic, never a section or a note.
@@ -55,7 +56,11 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
         // Nothing is written then — the answers are still logged above, so
         // the next check asks the rest — and the check says it could not
         // be run, not that it was failed.
-        const proven = provenSitting({ nodeId: Number(nodeId), asked: Array.isArray(asked) ? asked : null, score, total });
+        // A topic that compares others draws from their banks too
+        // (comparisonTopics.js), so their questions are its proof as well.
+        const proven = provenSitting({
+            nodeId: Number(nodeId), nodeIds: checkNodeIds(nodeId), asked: Array.isArray(asked) ? asked : null, score, total,
+        });
         const { checkPass } = getGateConfig();
         if (proven.total < MIN_GATE_QUESTIONS) {
             return {

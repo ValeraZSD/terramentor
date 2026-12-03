@@ -17,11 +17,54 @@
 // as its previous version, which nothing shows.
 
 import db, { NOT_REPORTED } from './database.js';
+import { SOURCES_TAIL } from './citations.js';
+import { specFencesForReading } from './specFences.js';
 
 const parse = (text) => {
     if (!text) return null;
     try { return JSON.parse(text); } catch { return null; }
 };
+
+/**
+ * A stored lesson without its sources line: what a writer or a checker is
+ * shown. A question about which document said what tests the filing, not the
+ * subject (feedQuality.js `citationFaults`), and a later part shown a finished
+ * source list would write one of its own.
+ */
+export function teachingText(markdown) {
+    return String(markdown ?? '').replace(SOURCES_TAIL, '');
+}
+
+let planStmt = null;
+
+/**
+ * A topic's lesson as a model reads it, part by part: the one reader behind
+ * every prompt that carries a topic's lessons (promptContext.js
+ * `lessonsPiece`, the mastery check's `taughtLesson`, the card writer's
+ * `lessonCardSource`, the next part's writer, the course around a topic, the
+ * assistant's topic page and `read_topic`). `[{ partIndex, title, text }]` in
+ * reading order: a part the learner reported is left out (`savedLessonParts`),
+ * so is a part with no text; each is without its sources line, built visuals
+ * read `[visual]` and drills read as their pairs (specFences.js). The title is
+ * the plan's, else the one the part was written under.
+ *
+ * `read` and `before` are `savedLessonParts`'s.
+ */
+export function lessonReading(nodeId, { read = false, before = Infinity } = {}) {
+    planStmt ??= db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`);
+    const planned = parse(planStmt.get(nodeId)?.content)?.parts;
+    const titles = Array.isArray(planned) ? planned : [];
+    return savedLessonParts(nodeId, { read, before })
+        .map((p) => {
+            const t = titles[p.partIndex - 1];
+            return {
+                partIndex: p.partIndex,
+                title: (typeof t === 'string' ? t : t?.title) || p.partTitle || `Part ${p.partIndex}`,
+                text: specFencesForReading(teachingText(p.markdown || '')).trim(),
+            };
+        })
+        .filter(p => p.text);
+}
 
 let partsStmt = null;
 

@@ -88,7 +88,7 @@ so the key stays out of the arguments. In Claude Desktop, for example:
 | `project_state` | Every project, or one project's outline, with real ids, status, dates and progress | no |
 | `find_in_library` | Search projects, topics, saved links and documents for a word or two. Never your private notes | no |
 | `get_due` | Today's work in your own day: overdue and planned topics, cards due, deadlines and pace | no |
-| `topic_material` | A topic's Overview and Material, in parts if it is long. Never your private notes | no |
+| `topic_material` | A topic's Overview, Material and the lesson written for it, in parts if it is long. Never your private notes | no |
 | `get_mastery` | A topic's estimated mastery, whether it passed the gate, the measured evidence, the claims, and the questions you missed in its last mastery check | no |
 | `record_claim` | Record that you answered the agent's question on a topic right or wrong | adds a claim |
 | `mastery_check` | Open a topic's mastery check: in the agent's window where it can show it, as one form where it can ask you to fill one in, otherwise a link to the topic in Terramentor | your answers, once you submit |

@@ -515,6 +515,55 @@ console.log('\n--- a delete or a restore reaches what is worked out from the row
     SD.softDelete('projects', ankiDeck);
     const again = importAnkiRevlog(revlog, () => ankiNew);
     ok('a review on a card whose deck is deleted moves to the card imported again', again.imported === 1 && holder(revlog[0].id) === ankiNew, JSON.stringify(again));
+
+    // Undo of that second import removes its deck for good (AnkiImportModal:
+    // delete, then purge). The reviews it took over go back to the deleted
+    // deck's card, so restoring that deck brings its history.
+    const undoLog = [{ cid: 2, id: 1_700_000_500_000, ease: 3, type: 1, lastIvl: 1 }];
+    const firstDeck = project('Anki deck to undo');
+    const firstCard = card(node(firstDeck, null, 'First import topic'), 'Anki card, first import');
+    importAnkiRevlog(undoLog, () => firstCard);
+    SD.softDelete('projects', firstDeck);
+    const redo = project('Anki deck to undo, imported again');
+    const redoCard = card(node(redo, null, 'Second import topic'), 'Anki card, second import');
+    const taken = importAnkiRevlog(undoLog, () => redoCard);
+    ok('control: the second import takes the review from the deleted deck', taken.imported === 1 && holder(undoLog[0].id) === redoCard, JSON.stringify(taken));
+    SD.softDelete('projects', redo);
+    const purged = SD.purge('projects', redo);
+    ok('Undo of an import that took a deleted deck\'s review gives it back to that deck\'s card', purged.purged === true && holder(undoLog[0].id) === firstCard,
+        `${JSON.stringify(purged)} holder ${holder(undoLog[0].id)}`);
+    SD.restore('projects', firstDeck);
+    ok('…so restoring that deck brings its imported review', !raw('projects', firstDeck).deleted_at && holder(undoLog[0].id) === firstCard);
+    // A review the app logged on the second import's card is that card's own:
+    // it goes with the purge.
+    const ownDeck = project('Anki deck, own reviews');
+    const ownCard = card(node(ownDeck, null, 'Own topic'), 'Anki card reviewed here');
+    db.prepare("INSERT INTO review_log (card_id, reviewed_at, rating, source) VALUES (?, '2026-11-01T10:00:00.000Z', 3, 'app')").run(ownCard);
+    SD.softDelete('projects', ownDeck);
+    SD.purge('projects', ownDeck);
+    ok('control: a purge still removes the reviews logged on its own cards',
+        db.prepare('SELECT COUNT(*) FROM review_log WHERE card_id = ?').pluck().get(ownCard) === 0);
+    // Imported three times, the first two copies deleted: the review keeps the
+    // first copy's card, so emptying the second copy and then undoing the
+    // third still leaves it with the first.
+    const chainLog = [{ cid: 3, id: 1_700_000_600_000, ease: 3, type: 1, lastIvl: 1 }];
+    const copy = (n) => {
+        const p = project(`Anki deck, copy ${n}`);
+        const c = card(node(p, null, `Copy ${n} topic`), `Anki card, copy ${n}`);
+        importAnkiRevlog(chainLog, () => c);
+        return { p, c };
+    };
+    const copy1 = copy(1);
+    SD.softDelete('projects', copy1.p);
+    const copy2 = copy(2);
+    SD.softDelete('projects', copy2.p);
+    const copy3 = copy(3);
+    ok('control: the third copy holds the review', holder(chainLog[0].id) === copy3.c);
+    SD.purge('projects', copy2.p);
+    SD.softDelete('projects', copy3.p);
+    SD.purge('projects', copy3.p);
+    ok('…and with the second copy emptied, Undo of the third gives it back to the first copy\'s card',
+        holder(chainLog[0].id) === copy1.c, `holder ${holder(chainLog[0].id)}`);
 }
 
 // ============================================================================
@@ -527,6 +576,8 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     // Runs on each request before the stub answers: a row below deletes a
     // topic while its file's embedding call is out.
     let onRequest = null;
+    // A vision model's answer, when a row below wants one.
+    let chatReply = null;
     const stub = createServer((req, res) => {
         let body = '';
         req.on('data', c => { body += c; });
@@ -537,7 +588,10 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
             try { input = JSON.parse(body || '{}').input ?? []; } catch { }
             const texts = Array.isArray(input) ? input : [input];
             res.setHeader('content-type', 'application/json');
-            res.end(JSON.stringify({ embeddings: texts.map(() => [0.5, 0.5, 0.5, 0.5]) }));
+            res.end(JSON.stringify({
+                embeddings: texts.map(() => [0.5, 0.5, 0.5, 0.5]),
+                ...(chatReply ? { choices: [{ message: { role: 'assistant', content: chatReply } }] } : {}),
+            }));
         });
     });
     await new Promise(r => stub.listen(0, '127.0.0.1', r));
@@ -590,6 +644,12 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, 'twice.png', 'image/png', 'image', 20)", keep, hTwice);
     ins('INSERT INTO flashcards (node_id, front, back, media) VALUES (?, ?, ?, ?)', kTopic, 'twice card', 'back',
         JSON.stringify({ front: [{ hash: hTwice, kind: 'image', name: 'twice.png' }] }));
+    // One in the course about to be deleted and in a live English course, its
+    // rows undescribed: the description race below.
+    const hRace = picture(lc, lTopic, 'race');
+    const raceCourse = project('Race course');
+    db.prepare("UPDATE projects SET content_language = 'en' WHERE id = ?").run(raceCourse);
+    picture(raceCourse, node(raceCourse, null, 'Race topic'), 'race');
     // And one in two live courses: the first course's card was deleted and its
     // row has a description, the second course's card is live and its row has none.
     const hMoved = picture(keep, kTopic, 'moved', { deleteCard: true });
@@ -722,8 +782,21 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     process.env.AI_BASE_URL = `http://127.0.0.1:${stub.address().port}/v1`;
     set.run('ai_enabled', 'true');
     const moved = await describeMedia(hMoved, { model: 'stub' });
+    // While the model works on a picture, the live course's author writes its
+    // description. The author's text wins, and the model's answer must not
+    // land on the deleted course's row and report itself stored.
+    const raceRow = (p) => db.prepare('SELECT description, described_by FROM media_files WHERE hash = ? AND project_id = ?').get(hRace, p);
+    const priorHook = onRequest;
+    chatReply = 'A red circle on a white background, with a black arrow pointing at it from the left side.';
+    onRequest = () => db.prepare("UPDATE media_files SET description = 'Written by the author', described_by = 'author' WHERE hash = ? AND project_id = ?").run(hRace, raceCourse);
+    const raced = await describeMedia(hRace, { model: 'stub' });
+    onRequest = priorHook;
+    chatReply = null;
     set.run('ai_enabled', 'false');
     process.env.AI_BASE_URL = closedPort;
+    ok('a description an author wrote while the model worked wins, and the deleted course\'s row is left as it was',
+        raced.reason === 'already described' && raced.description === 'Written by the author' && !raceRow(lc)?.description,
+        `${JSON.stringify(raced)} deleted row ${JSON.stringify(raceRow(lc))}`);
     ok('…and one in two live courses from the row of the course whose card shows it',
         moved.reason !== 'already described' && moved.reason !== 'no such media' && !String(moved.description ?? '').includes(LEAK), JSON.stringify(moved));
     const askedIn = sent.slice(sentBefore).join('\n');
@@ -734,6 +807,66 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     ok('control: a live card\'s picture is served', (await served(hLive)).every(s => s === 200));
     ok('…and one of a deleted course or of only a deleted card is a 404', [...await served(hCourse), ...await served(hCard)].every(s => s === 404),
         JSON.stringify([await served(hCourse), await served(hCard)]));
+    const twiceInfo = await call('GET', `/api/media/${hTwice}/info`);
+    ok('a picture also in a live course reads its info from the live course\'s row, not the deleted one\'s',
+        twiceInfo.status === 200 && twiceInfo.json?.project_id === keep && !twiceInfo.text.includes(LEAK),
+        `${twiceInfo.status} ${twiceInfo.text.slice(0, 200)}`);
+
+    // A sitting the learner can open again shows each question as it was
+    // asked, picture included, after its bank was deleted: the study it
+    // records still counts, so the record still reads. Kept records are a
+    // mastery check's or quiz's (`sitting_reviews`) and a course mock's parts.
+    const bankPicture = (p, n, name) => {
+        const { hash } = mediaStorage.put(Buffer.from(`${name} bank picture bytes`));
+        ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, 'image/png', 'image', 20)", p, hash, `${name}.png`);
+        const question = { type: 'multiple_choice', question: `${name}?`, options: ['a', 'b'], correct_answer: 'a', media: [{ hash, kind: 'image', name: `${name}.png` }] };
+        const bank = ins('INSERT INTO quizzes (node_id, title, questions) VALUES (?, ?, ?)', n, `${name} bank`, JSON.stringify([question]));
+        return { hash, bank, question };
+    };
+    const kept = (n, question) => {
+        const ev = ins("INSERT INTO mastery_evidence (node_id, evidence_type, score, total) VALUES (?, 'quiz', 1, 1)", n);
+        ins('INSERT INTO sitting_reviews (evidence_id, items) VALUES (?, ?)', ev, JSON.stringify([{ question, answer: 'a', correct: true }]));
+    };
+    const sat = bankPicture(keep, kTopic, 'sat');
+    kept(kTopic, sat.question);
+    const mocked = bankPicture(keep, kTopic, 'mocked');
+    const paper = ins("INSERT INTO exam_papers (project_id, title, minutes, source) VALUES (?, 'From this course', 5, 'course')", keep);
+    ins("INSERT INTO exam_paper_parts (paper_id, position, question, part, points, node_id, item) VALUES (?, 0, '1', '', 1, ?, ?)", paper, kTopic, JSON.stringify(mocked.question));
+    ok('control: a bank\'s picture is served while the bank is live', (await served(sat.hash)).every(s => s === 200));
+    SD.softDelete('quizzes', sat.bank);
+    SD.softDelete('quizzes', mocked.bank);
+    ok('a picture of a deleted bank is still served to the kept record of a sitting that asked it',
+        (await served(sat.hash)).every(s => s === 200), JSON.stringify(await served(sat.hash)));
+    ok('…and to a course mock that asked it', (await served(mocked.hash)).every(s => s === 200), JSON.stringify(await served(mocked.hash)));
+    // The same file in a deleted course too, that row first: a kept record of
+    // the live course reads the live course's own row and description.
+    const { hash: twinHash } = mediaStorage.put(Buffer.from('twin sat bank picture bytes'));
+    ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by) VALUES (?, ?, 'twin.png', 'image/png', 'image', 20, ?, 'author')",
+        lc, twinHash, `${LEAK} deleted course's description`);
+    ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by) VALUES (?, ?, 'twin.png', 'image/png', 'image', 20, 'Live course text', 'author')",
+        keep, twinHash);
+    kept(kTopic, { ...sat.question, media: [{ hash: twinHash, kind: 'image', name: 'twin.png' }] });
+    const twinInfo = await call('GET', `/api/media/${twinHash}/info`);
+    ok('…its info read from the live course\'s row, never a deleted course\'s copy',
+        twinInfo.status === 200 && twinInfo.json?.project_id === keep && twinInfo.json?.description === 'Live course text' && !twinInfo.text.includes(LEAK),
+        `${twinInfo.status} ${twinInfo.text.slice(0, 200)}`);
+    const listedNow = ((await call('GET', '/api/media-descriptions?limit=200')).json?.items || []).map(i => i.hash);
+    const queuedNow = pendingDescriptions().map(p => p.hash);
+    ok('…but neither is listed or queued for a description, as no live card or bank shows them',
+        [sat.hash, mocked.hash].every(h => !listedNow.includes(h) && !queuedNow.includes(h)), JSON.stringify({ listedNow, queuedNow }));
+    const unasked = bankPicture(keep, kTopic, `${LEAK}-unasked`);
+    ok('control: a live bank\'s picture is queued for a description', pendingDescriptions().map(p => p.hash).includes(unasked.hash));
+    SD.softDelete('quizzes', unasked.bank);
+    ok('a picture only a deleted bank showed, asked in no sitting, is a 404 and not queued',
+        (await served(unasked.hash)).every(s => s === 404) && !pendingDescriptions().map(p => p.hash).includes(unasked.hash),
+        JSON.stringify(await served(unasked.hash)));
+    const { hash: goneHash } = mediaStorage.put(Buffer.from(`${LEAK} sat bank picture bytes`));
+    ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, 'gone.png', 'image/png', 'image', 20)", lc, goneHash);
+    kept(lTopic, { ...sat.question, media: [{ hash: goneHash, kind: 'image', name: 'gone.png' }] });
+    ok('a sitting of a deleted course does not serve its pictures', (await served(goneHash)).every(s => s === 404), JSON.stringify(await served(goneHash)));
+    const elsewhere = project('Course that never showed it');
+    kept(node(elsewhere, null, 'Topic'), { ...sat.question, media: [{ hash: goneHash, kind: 'image', name: 'gone.png' }] });
+    ok('…nor does a sitting of a course that holds no copy of the file', (await served(goneHash)).every(s => s === 404), JSON.stringify(await served(goneHash)));
 
     // 4. The course file carries only the files its live cards show.
     const bundle = await fetch(`${base}/api/export/${keep}/bundle`);

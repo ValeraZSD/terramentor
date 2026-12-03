@@ -84,7 +84,7 @@ export default function Checkbox({
                     peer-disabled:opacity-40
                     ${on
                         ? 'border-accent bg-accent text-white'
-                        : 'border-slate-300 bg-white dark:border-slate-500 dark:bg-slate-700/60'}`}
+                        : 'border-slate-500 bg-white dark:border-slate-400 dark:bg-slate-700/60'}`}
             >
                 {/* Rendered only when it is on — not drawn transparent. An
                     invisible tick still in the DOM is a tick as far as any
