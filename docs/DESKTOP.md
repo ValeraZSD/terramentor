@@ -237,6 +237,12 @@ lessons, slowly.
 Change it any time in Settings → AI & Models. Without a model the app still opens
 your saved courses and flashcards.
 
+While a course is being built, Windows and macOS do not put the computer to sleep
+on their own, so you can lock it or walk away and the course keeps building. The
+screen still turns off. Closing a laptop's lid or choosing Sleep yourself still puts it to
+sleep. Some Windows laptops running on battery sleep anyway a few minutes after
+their usual sleep time; plugged in, they stay awake until the course is built.
+
 ### Something is wrong
 
 The log is `logs/app.log` in the data folder. On Windows, `Terramentor.cmd`
@@ -319,6 +325,18 @@ Design decisions worth knowing before changing it:
   tailnet shutting the app down, and a menu item must not need an exception to
   it. The pipe works both ways: kill the tray icon and the server goes with it,
   so there is no orphan holding the port.
+- **Awake while a course is built, through a helper that dies with the server.**
+  Node has no call to keep a computer awake, so `server/keepAwake.js` starts
+  one small process while any creation run holds a model slot: PowerShell
+  calling `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on
+  Windows (defined at run time, no compiler), `caffeinate -i -w <server pid>`
+  on macOS, a logind idle inhibitor on Linux (never a sleep lock, which would
+  refuse a suspend the person asks for; a desktop's own suspend timer may not
+  consult it). The screen may still turn off. On Windows and Linux the helper
+  waits on a pipe the server holds, and on macOS `-w` watches the server, so a
+  crashed server cannot leave the request behind. A helper that stops while
+  still wanted is logged, and the next run starts another. Desktop app only;
+  `tools/keep-awake-gates.mjs`.
 - **Single instance by probe, not by lock file.** Before starting, the launcher
   asks `/api/desktop/status` on each port the app could be on; a running
   Terramentor on the same data directory gets a new window instead of a second
