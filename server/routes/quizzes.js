@@ -334,7 +334,7 @@ app.post('/api/ai/explain-question', async (req, res) => {
     if (!question) return res.status(400).json(apiError('question is required'));
     try {
         const node = nodeId ? db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId) : null;
-        const { text: context, manifest } = nodeId ? nodeContext(nodeId, { call: 'explain.question' }) : { text: '', manifest: [] };
+        const { text: context, manifest } = nodeId ? nodeContext(nodeId, { call: 'explain.question', lessons: true }) : { text: '', manifest: [] };
         const { system, user } = AI_PROMPTS.explain_question(
             node?.title || 'this topic',
             context,

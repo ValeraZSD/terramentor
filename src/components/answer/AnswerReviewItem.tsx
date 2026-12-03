@@ -12,6 +12,7 @@ import SpellingOffer from './SpellingOffer';
 import { formatOf, answerAsText } from './formats';
 import { ReportLink, ReportScope } from '../ui/ReportItem';
 import type { RunResult } from '../../runner/protocol';
+import { questionTopic } from '../../utils/questionTopic';
 
 /**
  * One answered question, read back: the verdict, the question, what the
@@ -55,6 +56,8 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
     const said = unmarked ? '' : explanation || question.explanation;
     const look = VERDICT_LOOK[kind];
     const Mark = look.icon;
+    // A review question from another topic is explained from that topic.
+    const helpTopic = questionTopic(question, { nodeId, nodeTitle });
     return (
         // One row is one item: its flag and the line under a wrong answer open
         // the same dialog. A row with no flag (the day's ledger) has no line.
@@ -125,8 +128,8 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                             term — offered on the answers that actually went wrong. */}
                         {missed && nodeTitle && (
                             <AnswerHelp
-                                nodeId={nodeId}
-                                nodeTitle={nodeTitle}
+                                nodeId={helpTopic.nodeId}
+                                nodeTitle={helpTopic.nodeTitle ?? nodeTitle}
                                 question={question.question}
                                 correctAnswer={answerAsText(question, question.correct_answer)}
                                 userAnswer={answerAsText(question, answer)}
