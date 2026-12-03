@@ -53,7 +53,7 @@ import { Button, IconButton } from './ui/Button';
 import { Chip } from './ui/Chip';
 import { TextInput } from './ui/Field';
 import { searchFieldEscape } from '../utils/escapeKey';
-import { canMarkFoundWords, drawFoundBoxes, firstShown, foundRanges, queryParts } from '../utils/foundWords';
+import { canMarkFoundWords, drawFoundBoxes, firstShown, FOUND_MAX, foundRanges, queryParts } from '../utils/foundWords';
 import type { TFunction } from 'i18next';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
@@ -1007,18 +1007,35 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         const content = scroll.contentRef.current;
         if (!foundWords?.length || !open || showList || loadingHistory || !content || !canMarkFoundWords()) return;
-        // The boxes are placed in pixels, so a change of the panel's width
-        // (a resize, a font arriving, a picture loading) draws them again.
+        // The boxes are placed in pixels and live outside React's own nodes,
+        // so they are drawn again, once a frame at most, when the panel
+        // changes width (a resize, a picture loading), when the fonts arrive,
+        // and when anything under the messages changes that is not a box
+        // layer (a part of an answer redrawn on its own can drop a layer).
         let clear = () => {};
         const draw = () => {
             clear();
-            clear = drawFoundBoxes(content, [...content.querySelectorAll('[data-message-id] [data-read-turn]')].flatMap(el => foundRanges(el, foundWords)));
+            const ranges: Range[] = [];
+            for (const el of content.querySelectorAll('[data-message-id] [data-read-turn]')) {
+                ranges.push(...foundRanges(el, foundWords, FOUND_MAX - ranges.length));
+                if (ranges.length >= FOUND_MAX) break;
+            }
+            clear = drawFoundBoxes(content, ranges);
         };
-        draw();
         let frame = 0;
-        const resized = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); });
+        const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); };
+        draw();
+        const isLayer = (n: Node) => n instanceof HTMLElement && n.classList.contains('found-layer');
+        const changed = new MutationObserver(records => {
+            if (records.some(r => r.type !== 'childList' || ![...r.addedNodes, ...r.removedNodes].every(isLayer))) later();
+        });
+        changed.observe(content, { childList: true, subtree: true, characterData: true });
+        let sized = false;
+        const resized = new ResizeObserver(() => { if (sized) later(); sized = true; });
         resized.observe(content);
-        return () => { resized.disconnect(); cancelAnimationFrame(frame); clear(); };
+        let live = true;
+        document.fonts?.ready.then(() => { if (live) later(); });
+        return () => { live = false; changed.disconnect(); resized.disconnect(); cancelAnimationFrame(frame); clear(); };
     }, [foundWords, open, showList, loadingHistory, messages, scroll, docked]);
 
     // A question sent from this panel goes to the top of the view, and its

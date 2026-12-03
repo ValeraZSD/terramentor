@@ -57,10 +57,10 @@ export function wordHits(text: string, parts: string[]): [number, number][] {
 // a word of the answer), drawn pictures, and form fields.
 const SKIP = '.sr-only, .katex-mathml, button, [role="button"], svg, script, style, textarea, input, select';
 
-/** Ranges over every word answering `parts` in the text under `root`. */
-export function foundRanges(root: Node, parts: string[]): Range[] {
+/** Ranges over every word answering `parts` in the text under `root`, at most `limit` of them. */
+export function foundRanges(root: Node, parts: string[], limit = Infinity): Range[] {
     const doc = root.ownerDocument ?? (root as Document);
-    if (!parts.length || !doc?.createTreeWalker) return [];
+    if (!parts.length || limit <= 0 || !doc?.createTreeWalker) return [];
     const ranges: Range[] = [];
     const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -74,6 +74,7 @@ export function foundRanges(root: Node, parts: string[]): Range[] {
             r.setStart(node, a);
             r.setEnd(node, b);
             ranges.push(r);
+            if (ranges.length >= limit) return ranges;
         }
     }
     return ranges;
@@ -89,9 +90,9 @@ export function firstShown(ranges: Range[]): Range | undefined {
     return ranges.find(r => { const b = r.getBoundingClientRect(); return b.width > 0 || b.height > 0; });
 }
 
-// Past this many boxes the rest stay unmarked: a frequent word in a very long
+// Past this many words the rest stay unmarked: a frequent word in a very long
 // conversation would otherwise add tens of thousands of elements at once.
-const BOXES_MAX = 4000;
+export const FOUND_MAX = 4000;
 // How far a box reaches past its word, in px: room for the rounded corners
 // without covering the space to the next word.
 const PAD_X = 1.5;
@@ -104,11 +105,19 @@ function paints(colour: string): boolean {
 
 /**
  * Draw a rounded box under each of `ranges`, inside `root`. Returns the
- * function that removes them. A box goes into the nearest element (up to
- * `root`) that paints a background, in a layer below that element's content:
- * a word in a question bubble or a code block is marked on the bubble, not
- * hidden behind it. Every position is read before anything is written, so
- * the page is laid out once however many boxes there are.
+ * function that removes them.
+ *
+ * A box goes into a layer below the content of its SURFACE: the nearest
+ * block (up to `root`) that paints a background, so a word in a question
+ * bubble or a code block is marked on it rather than hidden behind it; or
+ * that clips or scrolls (a wide table's scroller), so the box is clipped and
+ * scrolls with its word. An inline element (`code` in a sentence) is never a
+ * surface: its fragments are no box to place against.
+ *
+ * Boxes are placed against the layer's own drawn rectangle, divided by its
+ * drawn-to-laid-out scale, so borders, scrolling, right-to-left and a scaled
+ * panel need no arithmetic of their own. Reads and writes are batched: the
+ * page is laid out once for the layers, once for the boxes.
  */
 export function drawFoundBoxes(root: HTMLElement, ranges: Range[]): () => void {
     const doc = root.ownerDocument;
@@ -121,58 +130,74 @@ export function drawFoundBoxes(root: HTMLElement, ranges: Range[]): () => void {
         if (found) return found;
         found = root;
         for (let el: HTMLElement | null = parent as HTMLElement; el && el !== root; el = el.parentElement) {
-            if (paints(view.getComputedStyle(el).backgroundColor)) { found = el; break; }
+            const cs = view.getComputedStyle(el);
+            const clips = (cs.overflowX && cs.overflowX !== 'visible') || (cs.overflowY && cs.overflowY !== 'visible');
+            if (cs.display !== 'inline' && (clips || paints(cs.backgroundColor))) { found = el; break; }
         }
         surfaceOfParent.set(parent, found);
         return found;
     };
-    // Read: every box, placed against its surface's padding box (scrolled
-    // content included, so a box in a scrolled code block moves with it).
-    const plan = new Map<HTMLElement, { x: number; y: number; w: number; h: number }[]>();
-    const origin = new Map<HTMLElement, { x: number; y: number }>();
-    let count = 0;
-    for (const r of ranges) {
-        if (count >= BOXES_MAX) break;
+    // Read: which surface each word is drawn on, and whether it is positioned.
+    const words = new Map<HTMLElement, Range[]>();
+    for (const r of ranges.slice(0, FOUND_MAX)) {
         const surface = surfaceOf(r.startContainer);
-        let o = origin.get(surface);
-        if (!o) {
-            const b = surface.getBoundingClientRect();
-            o = { x: b.left + surface.clientLeft - surface.scrollLeft, y: b.top + surface.clientTop - surface.scrollTop };
-            origin.set(surface, o);
-            plan.set(surface, []);
-        }
-        for (const b of Array.from(r.getClientRects())) {
-            if (!b.width || !b.height) continue;
-            plan.get(surface)!.push({ x: b.left - o.x - PAD_X, y: b.top - o.y - PAD_Y, w: b.width + 2 * PAD_X, h: b.height + 2 * PAD_Y });
-            if (++count >= BOXES_MAX) break;
-        }
+        let list = words.get(surface);
+        if (!list) words.set(surface, list = []);
+        list.push(r);
     }
-    // Write: one layer per surface. `isolation` makes the surface a stacking
-    // context, so the layer's z-index -1 sits above the surface's own
+    const unpositioned = new Set([...words.keys()].filter(el => view.getComputedStyle(el).position === 'static'));
+    // Write: one empty layer per surface. `isolation` makes the surface a
+    // stacking context, so the layer's z-index -1 sits above the surface's own
     // background and below its text. Inline margin 0: a `space-y-*` parent
     // would push an absolute child down by its gap.
+    const layers = new Map<HTMLElement, HTMLElement>();
     const undo: (() => void)[] = [];
-    for (const [surface, boxes] of plan) {
-        if (!boxes.length) continue;
+    for (const surface of words.keys()) {
         const was = { position: surface.style.position, isolation: surface.style.isolation };
-        if (view.getComputedStyle(surface).position === 'static') surface.style.position = 'relative';
+        const position = unpositioned.has(surface) ? 'relative' : surface.style.position;
+        surface.style.position = position;
         surface.style.isolation = 'isolate';
         const layer = doc.createElement('span');
         layer.className = 'found-layer';
         layer.setAttribute('aria-hidden', 'true');
         layer.style.cssText = 'position:absolute;inset:0;margin:0;z-index:-1;pointer-events:none;user-select:none';
+        surface.appendChild(layer);
+        layers.set(surface, layer);
+        undo.push(() => {
+            layer.remove();
+            // Only what is still ours goes back: a style React set since is kept.
+            if (surface.style.position === position) surface.style.position = was.position;
+            if (surface.style.isolation === 'isolate') surface.style.isolation = was.isolation;
+        });
+    }
+    // Read: every word's boxes, against its layer.
+    const plan: [HTMLElement, { x: number; y: number; w: number; h: number }[]][] = [];
+    for (const [surface, rs] of words) {
+        const layer = layers.get(surface)!;
+        const at = layer.getBoundingClientRect();
+        const scale = layer.offsetWidth && at.width ? at.width / layer.offsetWidth : 1;
+        const boxes: { x: number; y: number; w: number; h: number }[] = [];
+        for (const r of rs) {
+            for (const b of Array.from(r.getClientRects())) {
+                if (!b.width || !b.height) continue;
+                boxes.push({
+                    x: (b.left - at.left) / scale - PAD_X,
+                    y: (b.top - at.top) / scale - PAD_Y,
+                    w: b.width / scale + 2 * PAD_X,
+                    h: b.height / scale + 2 * PAD_Y,
+                });
+            }
+        }
+        plan.push([layer, boxes]);
+    }
+    // Write: the boxes.
+    for (const [layer, boxes] of plan) {
         for (const b of boxes) {
             const box = doc.createElement('span');
             box.className = 'found-box';
             box.style.cssText = `position:absolute;left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
             layer.appendChild(box);
         }
-        surface.appendChild(layer);
-        undo.push(() => {
-            layer.remove();
-            surface.style.position = was.position;
-            surface.style.isolation = was.isolation;
-        });
     }
     return () => { for (const u of undo) u(); };
 }
