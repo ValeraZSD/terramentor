@@ -66,23 +66,32 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
     return out;
 }
 
+// Every lesson row of a topic, a part reported as wrong included: a new
+// version writes those again too, so a topic whose only part was reported
+// gets a lesson from the press rather than nothing.
+let lessonRowsStmt = null;
+const lessonRows = (nodeId) => {
+    lessonRowsStmt ??= db.prepare("SELECT id, meta FROM feed_items WHERE node_id = ? AND kind = 'lesson' ORDER BY seq");
+    return lessonRowsStmt.all(nodeId);
+};
+let setMetaStmt = null;
+
 /**
- * Ask for a new version of a topic's saved lesson: every part is marked, and
- * the writer writes each one again in its slot (`nextMissing` in feedGen.js),
- * from the same outline, so the part numbers stay. Until a part's new text is
- * written the old one is still the one shown. Returns how many parts were
- * marked.
+ * Ask for a new version of a topic's saved lesson: every part is marked, a
+ * part reported as wrong included, and the writer writes each one again in
+ * its slot (`nextMissing` in feedGen.js), from the same outline, so the part
+ * numbers stay. Until a part's new text is written the old one is still the
+ * one shown. Returns how many parts were marked.
  */
 export function askNewVersion(nodeId) {
     const at = new Date().toISOString();
-    const metaOf = db.prepare('SELECT meta FROM feed_items WHERE id = ?');
-    const setMeta = db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?');
+    setMetaStmt ??= db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?');
     return db.transaction(() => {
         let marked = 0;
-        for (const p of savedLessonParts(nodeId, { withText: false })) {
-            if (p.newVersionAsked) continue;
-            const meta = parse(metaOf.get(p.feedItemId)?.meta) || {};
-            setMeta.run(JSON.stringify({ ...meta, newVersionAsked: at }), p.feedItemId);
+        for (const r of lessonRows(nodeId)) {
+            const meta = parse(r.meta) || {};
+            if (meta.newVersionAsked) continue;
+            setMetaStmt.run(JSON.stringify({ ...meta, newVersionAsked: at }), r.id);
             marked++;
         }
         return marked;
@@ -91,7 +100,7 @@ export function askNewVersion(nodeId) {
 
 /** Is a new version of this topic's lesson still being written? */
 export function newVersionPending(nodeId) {
-    return savedLessonParts(nodeId, { withText: false }).some(p => p.newVersionAsked);
+    return lessonRows(nodeId).some(r => !!parse(r.meta)?.newVersionAsked);
 }
 
 /**

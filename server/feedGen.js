@@ -312,10 +312,11 @@ export function writeClosedLesson(nodeId) {
     // Pressed again after a failed try: its backoff ends now, as Try again's
     // does (`retryLessonWrite`).
     if (lastFailure?.nodeId === nodeId) backoffUntil = 0;
-    if (savedLessonParts(nodeId, { withText: false }).length) {
-        // A version already asked for is picked up where it stopped, never
-        // asked again over the parts it has already replaced.
-        if (!newVersionPending(nodeId)) askNewVersion(nodeId);
+    // A version already asked for is picked up where it stopped, never asked
+    // again over the parts it has already replaced. A topic whose only parts
+    // were reported as wrong has nothing saved to show, but its parts are
+    // marked and written again in their slots all the same.
+    if (newVersionPending(nodeId) || askNewVersion(nodeId) > 0) {
         requestNode(nodeId);
         return { newVersion: true, lessonWrite: null };
     }
@@ -1046,11 +1047,13 @@ export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
         const lesson = bySeq.get(i * 2 - 1);
         if (!lesson) return { type: 'lesson', i, parts, plan };
         // A part the learner reported as wrong is not taught text: no
-        // question is written from it. A rewrite asked writes it again.
+        // question is written from it. A rewrite asked writes it again, and
+        // so does a new version asked on a finished topic (`askNewVersion`
+        // marks a reported part too).
         const reported = !!safeParse(lesson.result)?.reported;
         const reportId = reported ? rewriteAskedFor(lesson) : null;
         if (reportId != null) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id, reportId } };
-        if (!reported && safeParse(lesson.meta)?.newVersionAsked) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id } };
+        if (safeParse(lesson.meta)?.newVersionAsked) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id } };
         if (lessonsOnly) continue;
         if (checkFirst && !bankWritten) return { type: 'material', kind: 'mastery_check', plan };
         if (reported) continue;
@@ -1704,9 +1707,12 @@ async function generateOne(f, missing, signal) {
         // On a finished topic the new part takes the old one's place as read,
         // when the old one was read (not now: nothing was read today): the
         // stream never serves it as new, and it stays part of the lesson the
-        // next topic's writer reads and a course update leaves alone.
+        // next topic's writer reads and a course update leaves alone. Not
+        // when the old one was reported as wrong: its text was never taught
+        // (a report closes an unread part with the report's time), so the new
+        // one is shown unread.
         const insert = (previous) => {
-            const read = !!(f.closed && previous?.status === 'consumed' && previous.readAt);
+            const read = !!(f.closed && previous?.status === 'consumed' && previous.readAt && !previous.result?.reported);
             db.prepare(`
                 INSERT INTO feed_items (node_id, kind, seq, content, meta, status, consumed_at)
                 VALUES (?, 'lesson', ?, ?, ?, ?, ?)

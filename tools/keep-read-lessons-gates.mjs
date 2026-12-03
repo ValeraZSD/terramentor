@@ -557,6 +557,28 @@ ok('a finished topic\'s parts not read yet are shown, read-only and with no read
     && JSON.stringify(eShown.map(c => [c.feedItemId, c.saved, c.readAt ?? null])) === JSON.stringify(eSaved.map(r => [r.id, true, null])),
     JSON.stringify([eSaved.map(r => [r.id, r.status]), eShown.map(c => [c.feedItemId, c.saved, c.readAt])]));
 
+// A finished topic whose only part was reported as wrong (a report closes the
+// row with the report's time) has nothing saved to show. The press writes that
+// part again in its slot, and the new text is shown unread: the reported text
+// was never taught.
+const [bReported] = rows(N.B, 'lesson');
+db.prepare('UPDATE feed_items SET result = ? WHERE id = ?').run(JSON.stringify({ reported: true }), bReported.id);
+const bBefore = lessonCards(await feedOf(N.B), N.B);
+ok('fixture: the skipped topic\'s one part is reported, so nothing is saved to show', rows(N.B, 'lesson').length === 1
+    && !bBefore.some(c => c.feedItemId != null) && bReported.status === 'consumed',
+    JSON.stringify([rows(N.B, 'lesson').map(r => [r.id, r.seq, r.status]), bBefore.map(c => [c.key, c.feedItemId])]));
+const bAgain = await call('POST', `/api/feed/nodes/${N.B}/lesson/write`);
+await until(() => !rows(N.B, 'lesson').some(r => r.id === bReported.id), 8000);
+const bNew = rows(N.B, 'lesson');
+ok('pressed: the reported part is written again in its slot, one row, shown unread',
+    bAgain.json?.newVersion === true && bNew.length === 1 && bNew[0].id !== bReported.id && bNew[0].seq === bReported.seq
+    && bNew[0].status === 'ready' && bNew[0].consumed_at == null && !json(bNew[0].result)?.reported,
+    JSON.stringify([bAgain.json, bNew.map(r => [r.id, r.seq, r.status, r.consumed_at, r.result])]));
+const bShown = lessonCards(await feedOf(N.B), N.B);
+ok('…and the page shows it, with no read date', bShown.length === 1 && bShown[0].feedItemId === bNew[0]?.id && bShown[0].readAt == null,
+    JSON.stringify(bShown.map(c => [c.feedItemId, c.readAt])));
+await settle();
+
 server.close();
 stub.close();
 
