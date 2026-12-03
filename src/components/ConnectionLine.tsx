@@ -1,4 +1,4 @@
-import { Hourglass, WifiOff } from 'lucide-react';
+import { CloudUpload, Hourglass, WifiOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
 
@@ -36,6 +36,35 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
     );
 }
 
+/**
+ * Said on a feed card whose save got no answer because the computer is gone:
+ * the answer is kept on this device (`utils/keptAnswers.ts`) and sent by
+ * itself once the computer answers again, when this goes.
+ */
+export function KeptNote({ className = '' }: { className?: string }) {
+    const { t } = useTranslation();
+    return (
+        <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
+            <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">{t("Not saved yet. It will be saved when your computer can be reached again.")}</span>
+        </p>
+    );
+}
+
+/**
+ * Said where a card's ratings are greyed out because the computer is gone: a
+ * rating writes the card's next date there, so it waits for the computer.
+ */
+export function RateLaterNote({ className = '' }: { className?: string }) {
+    const { t } = useTranslation();
+    return (
+        <p data-rate-later role="status" className={`flex items-start justify-center gap-1.5 text-amber-800 dark:text-amber-200 ${className}`}>
+            <WifiOff className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">{t("Rate this card once your computer can be reached.")}</span>
+        </p>
+    );
+}
+
 /** Why an answer has no verdict: the computer is known gone (`down`), one
  *  check got no answer (`lost`), one check timed out with the computer there
  *  (`slow`), or every answer was checked but the save got no answer in time,
@@ -48,9 +77,13 @@ export type Unchecked = 'down' | 'lost' | 'slow' | 'unsaved';
  * the others can be tried again at once. `many`: a whole set of answers waits
  * behind one button.
  */
-export function UncheckedNote({ why, many = false, className = '' }: { why: Unchecked; many?: boolean; className?: string }) {
+export function UncheckedNote({ why, many = false, brief = false, className = '' }: { why: Unchecked; many?: boolean; brief?: boolean; className?: string }) {
     const { t } = useTranslation();
-    const text = why === 'down'
+    // `brief`: the connection line stands right above (a sheet that carries
+    // its own), so the note says only what became of the answer.
+    const text = brief && why !== 'slow' && !many
+        ? t("Not checked yet.")
+        : why === 'down'
         ? t("Answers can't be checked while your computer can't be reached.")
         : why === 'unsaved'
             ? t("Couldn't confirm that your answers were saved.")

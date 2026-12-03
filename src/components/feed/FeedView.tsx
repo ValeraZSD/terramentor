@@ -29,6 +29,7 @@ import { Button } from '../ui/Button';
 import { findNode, getNodePath } from '../../utils/tree';
 import { feedCardActivity, type StudyActivity } from '../../utils/studyTime';
 import { useStudyClock } from '../../hooks/useStudyClock';
+import { useServerDown } from '../../hooks/useServerDown';
 import { ContentLang } from '../../utils/contentLang';
 import { motionReduced } from '../../utils/accessibility';
 import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
@@ -308,6 +309,19 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // The computer could not be reached, so the stream came back empty: it is
+    // loaded again the moment the computer answers, rather than left saying
+    // there is nothing to study.
+    const down = useServerDown();
+    const wasDown = useRef(false);
+    useEffect(() => {
+        if (down) { wasDown.current = true; return; }
+        if (!wasDown.current) return;
+        wasDown.current = false;
+        const s = useStore.getState();
+        if (s.feedCards.length === 0 && !s.feedLoading) void loadFeed(s.feedScope);
+    }, [down, loadFeed]);
+
     // Pick up lessons as the generator writes them, instead of making the reader
     // reload the page to discover them. The task's detail line changes when it
     // moves to the next item — which means the previous one just landed — so it
@@ -448,6 +462,22 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 {leadWrite.state === 'failed'
                     ? <LessonWriteFailed write={leadWrite} title={leadCard.nodeTitle} onRetry={() => retryStreamLessonWrite(leadWrite.nodeId)} />
                     : <LessonBeingWritten title={leadCard.nodeTitle} />}
+            </div>
+        );
+    }
+
+    // Empty because the computer could not be reached, not because the course
+    // has nothing: the line under the header says why, and this says only
+    // what happens next.
+    if (scoped && feedCards.length === 0 && down) {
+        return (
+            <div className="h-full flex flex-col page-canvas">
+                {studyHeader}
+                <div className="flex-1 flex items-center justify-center">
+                    <p className="max-w-sm px-6 text-center text-sm text-slate-500 dark:text-slate-400">
+                        {tr("This loads once your computer can be reached again.")}
+                    </p>
+                </div>
             </div>
         );
     }
