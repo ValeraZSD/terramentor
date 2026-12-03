@@ -355,6 +355,36 @@ const keptList = (p) => JSON.parse(p.w.localStorage.getItem(KEPT_KEY) || '[]');
     check('control: on its own question it is', KEPT.test(same.host.textContent), same.host.textContent.slice(0, 200));
     p.close();
 }
+{
+    // The start's send of a kept answer and a feed load run at once. The
+    // stream was composed before the send landed, so it serves the card again.
+    const race = async (status) => {
+        let answerSend, answerFeed;
+        const routes = {
+            [CONSUME]: () => new Promise(r => { answerSend = () => r(status === 200 ? json({ ok: true, stats: STATS }) : json({ error: 'Card not found' }, status)); }),
+            '/api/feed': () => new Promise(r => { answerFeed = () => r(json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD], exhausted: true })); }),
+        };
+        const p = page({ storage: { [KEPT_KEY]: JSON.stringify([keptFeed('race1', QCARD.key)]) }, routes });
+        await p.wait(50);
+        let loading;
+        await p.g.act(async () => { loading = p.g.useStore.getState().loadFeed(); });
+        await p.wait(30);
+        await p.g.act(async () => { answerSend?.(); });
+        await p.wait(30);
+        await p.g.act(async () => { answerFeed?.(); await loading; });
+        await p.wait(30);
+        const done = !!p.g.useStore.getState().feedDone[QCARD.key];
+        const fired = !!answerSend && !!answerFeed;
+        p.close();
+        return { done, fired };
+    };
+    const refused = await race(404);
+    check('a kept answer refused for good while the feed loads leaves its card open, not done',
+        refused.fired && !refused.done, JSON.stringify(refused));
+    const saved = await race(200);
+    check('control: one saved while the feed loads is done on the stream composed before it landed',
+        saved.fired && saved.done, JSON.stringify(saved));
+}
 
 // ---------------------------------------------------------------------------
 console.log('--- flashcards ---');
@@ -710,14 +740,17 @@ console.log('--- the drill route writes a round once, however often it is sent -
     const base = `http://127.0.0.1:${server.address().port}`;
     // node:http with no agent: Node's own fetch keeps a pool alive, and exiting
     // with it open trips a libuv assertion on Windows.
-    const post = (node, body) => new Promise((done, failed) => {
+    const send = (node, body) => new Promise((done, failed) => {
         const req = httpRequest(`${base}/api/nodes/${node}/mastery/drill`, { method: 'POST', agent: false, headers: { 'content-type': 'application/json' } }, (res) => {
-            res.resume();
-            res.on('end', () => done(res.statusCode));
+            let text = '';
+            res.setEncoding('utf8');
+            res.on('data', (c) => { text += c; });
+            res.on('end', () => done({ status: res.statusCode, text }));
         });
         req.on('error', failed);
         req.end(JSON.stringify(body));
     });
+    const post = async (node, body) => (await send(node, body)).status;
     const rounds = (node) => db.prepare("SELECT COUNT(*) AS n FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'drill'").get(node).n;
     const round = { score: 3, total: 4, attemptId: 'round0001' };
     const first = await post(a, round), second = await post(a, round);
@@ -730,6 +763,18 @@ console.log('--- the drill route writes a round once, however often it is sent -
     check('the same id for another topic is refused, nothing written', reused === 409 && rounds(b) === 0, `${reused}, ${rounds(b)} rounds`);
     const gone = await post(999999, { score: 1, total: 2, attemptId: 'round0002' });
     check('a round for a topic that is gone is refused for good (404), not failed as a 500 the phone would retry', gone === 404, `${gone}`);
+    // A round the server wrote, whose reply never reached the phone, is sent
+    // again after its topic was deleted: it answers with what was recorded.
+    const c = addNode('Articles');
+    const kept = { score: 2, total: 3, attemptId: 'round0003' };
+    const written = await send(c, kept);
+    db.prepare('UPDATE nodes SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), c);
+    const again = await send(c, kept);
+    check('a recorded round resent after its topic was deleted gets its stored outcome (200), not a 404',
+        written.status === 200 && again.status === 200 && again.text === written.text && rounds(c) === 1,
+        `${written.status} ${written.text.slice(0, 80)} / ${again.status} ${again.text.slice(0, 80)}, ${rounds(c)} rounds`);
+    const fresh = await send(c, { score: 1, total: 3, attemptId: 'round0004' });
+    check('control: a NEW round for the deleted topic is still refused (404)', fresh.status === 404 && rounds(c) === 1, `${fresh.status}, ${rounds(c)} rounds`);
     server.closeAllConnections?.();
     await new Promise(r => server.close(r));
     db.close();

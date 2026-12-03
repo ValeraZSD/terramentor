@@ -48,6 +48,9 @@ const REFUSED_FOR_GOOD = new Set([400, 404, 409, 413, 422]);
 let sendingKept: Promise<void> | null = null;
 /** Asked to send while a run was under way: it makes one more pass. */
 let sendAgain = false;
+/** Kept answers let go (refused, or failed too often): a feed load's snapshot
+ *  taken before one was let go must not mark its card done again. */
+const letGoIds = new Set<string>();
 
 /**
  * A feed card's answer was saved (when given, or later from the kept list):
@@ -2168,6 +2171,8 @@ export const useStore = create<AppState>((set, get) => ({
             // A slower load — for another scope, or an older load of this one —
             // must not land on the stream that replaced it.
             if (seq !== feedSeq) return;
+            // One let go while the load ran was never saved: its card is open.
+            const keptBefore = keptAtStart.filter(a => !letGoIds.has(a.id));
             set({
                 feedCards: res.items,
                 feedHeader: res.header,
@@ -2182,7 +2187,7 @@ export const useStore = create<AppState>((set, get) => ({
                 // A card answered while the computer was gone is done on this
                 // device: the server does not know it yet, so it served it again.
                 feedDone: Object.fromEntries(res.items
-                    .filter(c => keptFeedAnswer(c.key, feedCardUuid(c)) || keptFeedAnswer(c.key, feedCardUuid(c), keptAtStart))
+                    .filter(c => keptFeedAnswer(c.key, feedCardUuid(c)) || keptFeedAnswer(c.key, feedCardUuid(c), keptBefore))
                     .map(c => [c.key, true])),
                 feedFocusItemId: null,
                 feedLoading: false,
@@ -2388,6 +2393,7 @@ export const useStore = create<AppState>((set, get) => ({
         // after this pass read the list is not left for the next start.
         if (sendingKept) { sendAgain = true; return sendingKept; }
         const letGo = (kept: KeptAnswer, e: unknown) => {
+            letGoIds.add(kept.id);
             forgetAnswer(kept.id);
             if (kept.kind === 'feed') {
                 set(state => {
