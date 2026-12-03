@@ -49,7 +49,34 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 // lessons and files. A verdict the check before it gave (on the title alone)
 // is not reused, so a right card it disputed is checked again.
 const CARD_CHECK_GENERATION = 2;
-export const cardCheckKey = (nodeId, front, back) => sha(`card\u0000${CARD_CHECK_GENERATION}\u0000${Number(nodeId)}\u0000${String(front).trim()}\u0000${String(back).trim()}`);
+// `reading`: a stamp of what the check reads (cardReadingStamp), so a verdict
+// is reused only while the topic's text, lessons, language and the course's
+// files are as they were when it was given.
+export const cardCheckKey = (nodeId, front, back, reading = '') => sha(`card\u0000${CARD_CHECK_GENERATION}\u0000${Number(nodeId)}\u0000${String(front).trim()}\u0000${String(back).trim()}\u0000${reading}`);
+
+let courseFilesStmt = null;
+/**
+ * What a card check of one topic reads, as a stamp: its material and lessons
+ * (`sourceFor`), the course language, and which of the course's files hold
+ * text (how many chunks, the newest). A file added, removed or read again, an
+ * Overview or a lesson edited: the cards are checked again rather than keep a
+ * verdict given on what the topic said before. Synchronous and model-free;
+ * the passages themselves are found only when a check runs.
+ */
+export function cardReadingStamp(nodeId) {
+    const projectId = db.prepare('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId)?.project_id ?? null;
+    courseFilesStmt ??= db.prepare(`
+        SELECT COUNT(*) AS n, COALESCE(MAX(dc.id), 0) AS last
+        FROM document_chunks dc JOIN live_documents d ON d.id = dc.document_id
+        WHERE d.project_id = ? OR d.node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)
+    `);
+    const files = projectId == null ? { n: 0, last: 0 } : courseFilesStmt.get(projectId, projectId);
+    return sha([
+        sourceFor(nodeId, { lessons: taughtLesson(nodeId, TAUGHT_TEXT_CHARS) }).text,
+        languagePiece(nodeId).text,
+        files.n, files.last,
+    ].join('\u0000'));
+}
 export const linkCheckKey = (url) => sha(`link\u0000${String(url).trim()}`);
 
 const readStmt = () => db.prepare('SELECT verdict, reason, detail FROM assistant_checks WHERE key = ?');
@@ -93,8 +120,13 @@ const once = (key, run) => {
 export async function checkCards(cards, { signal } = {}) {
     const out = new Array(cards.length).fill(null);
     const todo = [];
+    const stamps = new Map();
+    const stampOf = (nodeId) => {
+        if (!stamps.has(nodeId)) stamps.set(nodeId, cardReadingStamp(nodeId));
+        return stamps.get(nodeId);
+    };
     cards.forEach((c, i) => {
-        const key = cardCheckKey(c.nodeId, c.front, c.back);
+        const key = cardCheckKey(c.nodeId, c.front, c.back, stampOf(c.nodeId));
         const stored = storedVerdict(key);
         if (stored) out[i] = stored;
         else todo.push({ ...c, i, key });

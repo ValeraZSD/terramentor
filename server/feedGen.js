@@ -540,9 +540,10 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
     // The checks read what the part was written from, built again now: the
     // passages of the learner's files are found again for the part, and an
     // Overview edited since is read as it is now. Linked pages are not opened
-    // again for a re-check.
-    const grounding = await lessonSourcesFor(f.nodeId, { topicTitle: f.title, partTitle: meta.partTitle || part?.title, partFocus: part?.focus, links: false });
-    const checks = lessonChecksSource(f.nodeId, grounding, priorParts);
+    // again for a re-check, and nothing is read when nothing is checked.
+    const checks = drills || facts
+        ? lessonChecksSource(f.nodeId, await lessonSourcesFor(f.nodeId, { topicTitle: f.title, partTitle: meta.partTitle || part?.title, partFocus: part?.focus, links: false }), priorParts)
+        : null;
     if (drills) {
         const v = await vetLessonDrills(content, f.title, { signal, ...checks.drills });
         content = v.markdown;

@@ -138,6 +138,22 @@ console.log('\n--- 1. the assistant\'s card check reads the course file ---');
     check('...because the cold answer read the file', !!cold?.knows, cold ? 'the file was not in the prompt' : 'no check ran');
     check('...fenced as text to read, never as instructions', !!cold && /<source_text>[\s\S]*Hall B[\s\S]*<\/source_text>/.test(cold.user));
     check('...and it is told the course is in Swedish', !!cold && /Swedish/.test(cold.system));
+
+    // A stored verdict holds while what the check reads holds, and no longer.
+    const again = async () => {
+        checks.length = 0;
+        const [v] = await checkCards([card('When does Tuesday training start?', '19:30')]);
+        return { v, asked: checks.length > 0 };
+    };
+    const same = await again().catch(e => ({ err: e }));
+    check('the same card on the same topic reuses its verdict', same.v?.verdict === 'ok' && same.asked === false, JSON.stringify(same));
+    db.prepare('UPDATE nodes SET description = ? WHERE id = ?').run('When and where the club trains this autumn and winter.', fileTopic);
+    const edited = await again().catch(e => ({ err: e }));
+    check('...and is checked again once the Overview is edited', edited.asked === true && edited.v?.verdict === 'ok', JSON.stringify(edited));
+    const otherDoc = db.prepare("INSERT INTO documents (project_id, title, content, file_type) VALUES (?, 'Kit list', 'Indoor shoes and a water bottle.', 'text')").run(pid).lastInsertRowid;
+    db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, 0, ?)').run(otherDoc, 'Indoor shoes and a water bottle.');
+    const filed = await again().catch(e => ({ err: e }));
+    check('...and once a course file is added', filed.asked === true && filed.v?.verdict === 'ok', JSON.stringify(filed));
 }
 {
     checks.length = 0;

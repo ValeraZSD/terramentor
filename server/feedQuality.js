@@ -1296,7 +1296,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
  * whole (drillCheck.js). A verifier that cannot be asked keeps the drill,
  * unchecked and reported.
  */
-export async function vetLessonDrills(markdown, nodeTitle, { signal, source: reading = '', language = '' } = {}) {
+export async function vetLessonDrills(markdown, nodeTitle, { signal, source = '', language = '' } = {}) {
     let text = String(markdown || '');
     const removed = [];
     const unchecked = [];
@@ -1304,9 +1304,9 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal, source: rea
         const parsed = parseDrillBody(drill.body);
         // The player cannot read it either and serves nothing: no key to check.
         if (!parsed || parsed.items.length < 2) continue;
-        let { gone, misfit, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal, fit: true, source: reading, language });
+        let { gone, misfit, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal, fit: true, source, language });
         let target = parsed;
-        let source = drill;
+        let fence = drill;
         if (misfit.size > parsed.items.length / 2 && parsed.items.every((_, i) => misfit.has(i) || gone.has(i))) {
             // No item asks the drill's question: the QUESTION is the wrong
             // half. It comes off, and the items' keys are checked again
@@ -1315,9 +1315,9 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal, source: rea
             delete obj.prompt_label;
             delete obj.promptLabel;
             target = { ...parsed, obj, promptLabel: '' };
-            source = { ...drill, block: `\`\`\`${drill.lang}\n${JSON.stringify(obj)}\n\`\`\`` };
+            fence = { ...drill, block: `\`\`\`${drill.lang}\n${JSON.stringify(obj)}\n\`\`\`` };
             removed.push({ drill: parsed.title, label: parsed.promptLabel.slice(0, 120), reason: 'no item asks the drill\'s question, so the question was taken off and the items checked again without it' });
-            ({ gone, unchecked: why } = await checkItemKeys(nodeTitle, target, { signal, source: reading, language }));
+            ({ gone, unchecked: why } = await checkItemKeys(nodeTitle, target, { signal, source, language }));
         } else {
             // A few items do not ask a question the rest answer: those ITEMS
             // are the wrong half, and go like a wrong key.
@@ -1325,13 +1325,13 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal, source: rea
         }
         if (why) unchecked.push({ drill: parsed.title, reason: why });
         if (!gone.size) {
-            if (source !== drill) text = replaceDrill(text, drill.block, source.block);
+            if (fence !== drill) text = replaceDrill(text, drill.block, fence.block);
             continue;
         }
         for (const [i, reason] of gone) {
             removed.push({ drill: parsed.title, prompt: parsed.items[i].prompt.slice(0, 120), key: parsed.items[i].answer.slice(0, 120), reason });
         }
-        const replacement = rewriteDrill(source, target, [...gone.keys()]);
+        const replacement = rewriteDrill(fence, target, [...gone.keys()]);
         if (replacement == null) removed.push({ drill: parsed.title, reason: `${gone.size} of ${parsed.items.length} items failed — the whole drill was removed` });
         text = replaceDrill(text, drill.block, replacement);
     }
