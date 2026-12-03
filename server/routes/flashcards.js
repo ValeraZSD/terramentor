@@ -6,10 +6,11 @@
 import db from '../database.js';
 import { softDelete } from '../softDelete.js';
 import { generateResponse, streamResponse } from '../ai.js';
-import { buildFlashcardPrompt, finalizeFlashcards } from '../studyMaterial.js';
+import { buildFlashcardPrompt, finalizeFlashcards, taughtLanguage } from '../studyMaterial.js';
 import * as tasks from '../tasks.js';
 import { globalStudyQueue, studyQueue } from '../decks.js';
 import { writeCard } from '../cardWrite.js';
+import { lessonCardsOf } from '../lessonCards.js';
 import { attachTaskStream, nodeTaskInfo, requestOrigin } from './taskStream.js';
 import { requireProject } from './projectRows.js';
 import { routeTable } from './routeTable.js';
@@ -113,6 +114,14 @@ export const generationRoutes = app.takeRoutes();
 app.get('/api/ai/flashcards/:nodeId', (req, res) => {
     const flashcards = db.prepare('SELECT * FROM live_flashcards flashcards WHERE node_id = ? ORDER BY created_at').all(req.params.nodeId);
     res.json(flashcards);
+});
+
+// The cards a topic's lesson made (server/lessonCards.js), as its end lists
+// them. `words`: the course teaches a language, so they are its glossed words
+// (the same test the card writer's prompt makes), not terms.
+app.get('/api/ai/flashcards/:nodeId/from-lesson', (req, res) => {
+    const nodeId = Number(req.params.nodeId);
+    res.json({ cards: lessonCardsOf(nodeId), words: !!taughtLanguage(nodeId) });
 });
 
 app.put('/api/ai/flashcards/:id', (req, res) => {

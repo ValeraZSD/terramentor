@@ -63,6 +63,7 @@ export const api = new Proxy({
     drawMasteryCheck: async (id) => h().draw(id),
     streamGenerateQuiz: async () => { throw new Error('No model selected'); },
     submitMasteryCheck: async (...a) => h().submit(...a),
+    getLessonCards: async () => ({ cards: [], words: false }),
 }, { get: (t, k) => k in t ? t[k] : record(String(k)) });
 export default api;
 `;
