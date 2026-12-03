@@ -70,9 +70,16 @@
  *
  * Shards. CI splits the suites over several runners so no one of them waits for
  * the slowest suites in turn. Every suite is in exactly one shard:
- *   axe      tools/axe-gates.mjs, the slowest suite, on a runner of its own;
- *   browser  the other browser suites;
- *   rest     everything else, the jsdom harnesses included.
+ *   axe             tools/axe-gates.mjs, on a runner of its own;
+ *   browser-scroll  page-scroll-gates, the slowest browser suite after axe;
+ *   browser-layout  panel-fit-gates and larger-ui-gates;
+ *   browser-other   the other browser suites (BROWSER_SHARD_OF names each one);
+ *   rest-1, rest-2  everything else, the jsdom harnesses included, split by a
+ *                   hash of the file (a harness: folder) name, so a new suite
+ *                   lands in one of them without moving the others. The
+ *                   halves are even in count, not tuned by time.
+ * `browser` names the three browser shards and `rest` the two halves, for a
+ * runner that takes them all: `--shard axe,browser` is every browser suite.
  * tools/ci-shard-gates.mjs holds the shards and .github/workflows/gates.yml to that.
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -89,8 +96,23 @@ const WINDOWS = process.platform === 'win32';
 /** jsdom harnesses: mount real components and drive real events. Slow (esbuild). */
 const HARNESSES = ['harness', 'anki-harness', 'vault-harness', 'dock-harness'];
 
-/** Suites that build dist/ and open screens in a browser: minutes, not seconds. */
-const BROWSER_SUITES = ['assistant-scroll-gates.mjs', 'axe-gates.mjs', 'larger-ui-gates.mjs', 'page-scroll-gates.mjs', 'panel-fit-gates.mjs', 'perf-budget-gates.mjs', 'plan-views-gates.mjs'];
+/**
+ * Suites that build dist/ and open screens in a browser: minutes, not seconds.
+ * Each names the CI shard it runs on (see Shards above), placed by hand so the
+ * three browser shards take about as long as each other on CI's Windows runner.
+ * Each suite's time is on its PASS line in a Gates job log; re-place them from
+ * those when one shard's job runs well past the others.
+ */
+const BROWSER_SHARD_OF = {
+    'axe-gates.mjs': 'axe',
+    'page-scroll-gates.mjs': 'browser-scroll',
+    'panel-fit-gates.mjs': 'browser-layout',
+    'larger-ui-gates.mjs': 'browser-layout',
+    'perf-budget-gates.mjs': 'browser-other',
+    'assistant-scroll-gates.mjs': 'browser-other',
+    'plan-views-gates.mjs': 'browser-other',
+};
+const BROWSER_SUITES = Object.keys(BROWSER_SHARD_OF).sort();
 
 /**
  * Suites nothing else may run beside, one by one before the pool:
@@ -118,14 +140,28 @@ const WATCHDOG = pathToFileURL(join(toolsDir, 'lib', 'suiteWatchdog.mjs')).href;
 const TASKKILL = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
 
 /** The shards CI runs on separate runners; a suite's shard follows from its name alone. */
-const SHARDS = ['axe', 'browser', 'rest'];
-const shardOf = (name, harness) => {
-    if (harness) return 'rest';
-    if (name === 'axe-gates.mjs') return 'axe';
-    return BROWSER_SUITES.includes(name) ? 'browser' : 'rest';
+const SHARDS = ['axe', 'browser-scroll', 'browser-layout', 'browser-other', 'rest-1', 'rest-2'];
+/** Names for several shards at once, for a runner that takes them all. */
+const SHARD_GROUPS = { browser: ['browser-scroll', 'browser-layout', 'browser-other'], rest: ['rest-1', 'rest-2'] };
+
+/** FNV-1a, 32 bits: a split that does not move the other suites when one is added. */
+function fnv1a(text) {
+    let h = 0x811c9dc5;
+    for (const byte of Buffer.from(text, 'utf8')) h = Math.imul(h ^ byte, 0x01000193) >>> 0;
+    return h;
+}
+/**
+ * A harness is keyed by its folder, a suite by its file name. Bit 16, not bit 0:
+ * the prime is odd, so bit 0 is only the parity of the bytes' low bits, and a
+ * one-letter rename would move a suite to the other half.
+ */
+const shardOf = (name, harness, key) => {
+    if (!harness && Object.hasOwn(BROWSER_SHARD_OF, name)) return BROWSER_SHARD_OF[name];
+    return (fnv1a(key) >>> 16) & 1 ? 'rest-2' : 'rest-1';
 };
 
-const USAGE = 'usage: node tools/run-gates.mjs [--quick] [--jobs N] [--suites-dir DIR] [--timeout-ms N] [--shard axe,browser,rest] [--list] [SUITE ...]';
+const USAGE = 'usage: node tools/run-gates.mjs [--quick] [--jobs N] [--suites-dir DIR] [--timeout-ms N] [--shard SHARD,...] [--list] [SUITE ...]\n'
+    + `shards: ${SHARDS.join(', ')}; ${Object.entries(SHARD_GROUPS).map(([g, m]) => `${g} = ${m.join(' + ')}`).join('; ')}`;
 
 function usageError(message) {
     process.stderr.write(`run-gates: ${message}\n${USAGE}\n`);
@@ -155,10 +191,11 @@ function parseArgs(argv) {
         else if (name === '--timeout-ms') opts.timeoutMs = positiveInt(value(), name);
         else if (name === '--shard') {
             const raw = value();
-            const picked = raw.split(',').map((s) => s.trim()).filter(Boolean);
-            if (!picked.length || picked.some((s) => !SHARDS.includes(s))) {
-                usageError(`--shard takes one or more of ${SHARDS.join(', ')}, comma-separated, not "${raw}"`);
+            const named = raw.split(',').map((s) => s.trim()).filter(Boolean);
+            if (!named.length || named.some((s) => !SHARDS.includes(s) && !SHARD_GROUPS[s])) {
+                usageError(`--shard takes one or more of ${[...SHARDS, ...Object.keys(SHARD_GROUPS)].join(', ')}, comma-separated, not "${raw}"`);
             }
+            const picked = named.flatMap((s) => SHARD_GROUPS[s] ?? [s]);
             opts.shards = new Set([...(opts.shards ?? []), ...picked]);
         }
         else if (name === '--list') opts.list = true;
@@ -208,7 +245,7 @@ const targets = [...suites, ...harnesses].map((script) => {
     const browser = !harness && BROWSER_SUITES.includes(name);
     return {
         script, label: labelOf(script), harness, browser,
-        shard: shardOf(name, harness),
+        shard: shardOf(name, harness, harness ? basename(dirname(script)) : name),
         alone: !harness && ALONE_SUITES.includes(name),
         timeoutMs: browser ? BROWSER_TIMEOUT_MS : (opts.timeoutMs ?? TIMEOUT_MS),
     };
