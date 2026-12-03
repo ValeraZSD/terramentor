@@ -125,11 +125,11 @@ export function onlyFoundMarks(records: MutationRecord[]): boolean {
         || (r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(isFoundLayer)));
 }
 
-/** Can a `display` value hold a box layer? Inline fragments are no box to
- *  place against, and a table's inner parts (rows, row groups) take no
- *  other children; a cell can. */
+/** Can a `display` value hold a box layer? Inline fragments and `contents`
+ *  are no box to place against, and a table and its inner parts (rows, row
+ *  groups) take no other children; a cell can. */
 function holdsLayer(display: string): boolean {
-    return display !== 'inline' && !(display.startsWith('table') && display !== 'table-cell');
+    return display === 'table-cell' || !(display === 'inline' || display === 'contents' || display.includes('table'));
 }
 
 /**
@@ -146,14 +146,17 @@ function holdsLayer(display: string): boolean {
  * The layer lies under the text. Where an element between the word and its
  * surface paints its own background (inline `code`, a table's header row),
  * that background would cover a box under it, so those words go in a layer
- * over the text instead: the fill is see-through and the text reads under it.
+ * over the text instead (`found-over`), drawn as an edge with no fill so the
+ * text keeps its own contrast.
  *
  * Boxes are placed against the layer's own drawn rectangle, divided by its
  * drawn-to-laid-out scale, so borders, scrolling, right-to-left and a scaled
  * panel need no arithmetic of their own. Reads and writes are batched: the
  * page is laid out once for the layers, once for the boxes. A layer is the
  * surface's FIRST child, so `:last-child` rules (the last paragraph's margin)
- * still find the content's own last block.
+ * still find the content's own last block, and it carries `hidden` (shown
+ * by its inline `display`), so `space-y-*` (`:not([hidden]) ~ :not([hidden])`)
+ * does not give the block after it a gap.
  */
 export function drawFoundBoxes(root: HTMLElement, ranges: Range[]): () => void {
     const doc = root.ownerDocument;
@@ -209,9 +212,10 @@ export function drawFoundBoxes(root: HTMLElement, ranges: Range[]): () => void {
             pair.forEach((rs, over) => {
                 if (!rs.length) return;
                 const layer = doc.createElement('span');
-                layer.className = 'found-layer';
+                layer.className = over ? 'found-layer found-over' : 'found-layer';
                 layer.setAttribute('aria-hidden', 'true');
-                layer.style.cssText = `position:absolute;inset:0;margin:0;z-index:${over ? 1 : -1};pointer-events:none;user-select:none`;
+                layer.hidden = true;
+                layer.style.cssText = `display:block;position:absolute;inset:0;margin:0;z-index:${over ? 1 : -1};pointer-events:none;user-select:none`;
                 surface.prepend(layer);
                 undo.push(() => layer.remove());
                 layers.push([layer, rs]);
@@ -222,10 +226,12 @@ export function drawFoundBoxes(root: HTMLElement, ranges: Range[]): () => void {
         let left = FOUND_MAX;
         const plan: [HTMLElement, { x: number; y: number; w: number; h: number }[]][] = [];
         for (const [layer, rs] of layers) {
+            if (left <= 0) break;
             const at = layer.getBoundingClientRect();
             const scale = layer.offsetWidth && at.width ? at.width / layer.offsetWidth : 1;
             const boxes: { x: number; y: number; w: number; h: number }[] = [];
             for (const r of rs) {
+                if (left <= 0) break;
                 for (const b of Array.from(r.getClientRects())) {
                     if (!b.width || !b.height || left <= 0) continue;
                     left--;
@@ -239,7 +245,9 @@ export function drawFoundBoxes(root: HTMLElement, ranges: Range[]): () => void {
             }
             plan.push([layer, boxes]);
         }
-        // Write: the boxes, one insertion per layer.
+        // Write: the boxes, one insertion per layer; a layer left empty (past
+        // the cap, or every word in a shut collapsible) goes.
+        for (const [layer] of layers) if (!plan.some(([l, boxes]) => l === layer && boxes.length)) layer.remove();
         for (const [layer, boxes] of plan) {
             const all = doc.createDocumentFragment();
             for (const b of boxes) {

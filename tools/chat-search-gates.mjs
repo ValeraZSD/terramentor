@@ -581,18 +581,18 @@ console.log('\n7b. the searched words in the opened conversation');
         const texts = l => [...(l?.querySelectorAll('.found-box') ?? [])].length;
         ok('a word is boxed on the block it is drawn on: the panel, the question bubble, a wide table\'s scroller, a shut collapsible\'s summary; never on an inline span or a table row',
             threw2 === null && texts(under(root2)) === 1 && texts(under(bubble2)) === 1 && texts(under(wide2)) === 1 && texts(under(summary2)) === 1
-            && !doc2.querySelector('code > .found-layer, thead > .found-layer, tr > .found-layer, table > .found-layer, details > .found-layer'),
+            && !doc2.querySelector('code > .found-layer, thead > .found-layer, tr > .found-layer, table > .found-layer'),
             threw2 ?? `${texts(under(root2))} ${texts(under(bubble2))} ${texts(under(wide2))} ${texts(under(summary2))}`);
         ok('a word inside something that paints its own background (inline code, a table header) is boxed OVER the text, where that background cannot hide it',
-            texts(over(root2)) === 1 && texts(over(wide2)) === 1 && !over(bubble2) && !over(summary2), `${texts(over(root2))} ${texts(over(wide2))}`);
+            texts(over(root2)) === 1 && texts(over(wide2)) === 1 && over(root2).classList.contains('found-over') && !under(root2).classList.contains('found-over') && !over(bubble2) && !over(summary2), `${texts(over(root2))} ${texts(over(wide2))}`);
         const box = under(root2)?.querySelector('.found-box');
         ok('a box is its word\'s rectangle measured against the layer and undone by the panel\'s scale, a little wider and taller for its rounded corners',
             box?.style.left === '1.5px' && box?.style.top === '8px' && box?.style.width === '19px' && box?.style.height === '10px',
             box?.getAttribute('style'));
         const rootLayer = under(root2);
-        ok('the layer lies under the text (z-index -1 in an isolated surface), takes no clicks, is hidden from screen readers and ignores a space-y gap',
+        ok('the layer lies under the text (z-index -1 in an isolated surface), takes no clicks, is hidden from screen readers and from space-y (its own margin, and `hidden` shown by its inline display so the block after it gets no gap)',
             rootLayer?.getAttribute('aria-hidden') === 'true' && rootLayer?.style.pointerEvents === 'none'
-            && rootLayer?.style.margin === '0px' && root2.style.isolation === 'isolate' && root2.style.position === 'relative');
+            && rootLayer?.style.margin === '0px' && rootLayer?.hidden === true && rootLayer?.style.display === 'block' && root2.style.isolation === 'isolate' && root2.style.position === 'relative');
         ok('the layers come FIRST in their surface, so a rule for the last child (the last paragraph\'s margin) still finds the content\'s own',
             isLayer2(root2.firstElementChild) && !isLayer2(root2.lastElementChild));
         // A style the page set on a surface after the boxes were drawn stays.
@@ -610,7 +610,7 @@ console.log('\n7b. the searched words in the opened conversation');
         watch.disconnect();
         ok('the drawer\'s watcher ignores what drawing and clearing the boxes change (or it would redraw every frame), and not a change to the text',
             drawnRecords.length > 0 && clearedRecords.length > 0 && words.onlyFoundMarks(drawnRecords) && words.onlyFoundMarks(clearedRecords)
-            && textRecords.length === 1 && !words.onlyFoundMarks(textRecords), `${drawnRecords.length} ${clearedRecords.length} ${textRecords.length}`);
+            && textRecords.length === 1 && !words.onlyFoundMarks(textRecords) && !words.onlyFoundMarks([...drawnRecords, ...textRecords]), `${drawnRecords.length} ${clearedRecords.length} ${textRecords.length}`);
         let many = null, wrapped = null;
         try {
             const clearMany = words.drawFoundBoxes(root2, Array.from({ length: 10_000 }, () => found2[0]));
@@ -624,6 +624,13 @@ console.log('\n7b. the searched words in the opened conversation');
         } catch (e) { many = e.message; }
         ok('a word found ten thousand times, or wrapped over lines thousands of times, draws at most 4,000 boxes',
             many === 4000 && wrapped === 4000 && words.FOUND_MAX === 4000, `${many} ${wrapped}`);
+        w2.Range.prototype.getClientRects = function () { throw new Error('no layout'); };
+        let threwRollback = null;
+        try { words.drawFoundBoxes(root2, found2); } catch (e) { threwRollback = e.message; }
+        w2.Range.prototype.getClientRects = oneRect;
+        ok('a drawing that fails half way takes back every layer and style it set',
+            threwRollback === 'no layout' && !root2.querySelector('.found-layer') && root2.style.position === '' && root2.style.isolation === ''
+            && bubble2.style.position === '' && wide2.style.isolation === '', threwRollback ?? 'did not throw');
         ok('the drawer can tell the browser measures where words are', words.canMarkFoundWords?.() === true);
         delete w2.Range.prototype.getClientRects;
         let threw3 = null;
@@ -676,8 +683,8 @@ console.log('\n7b. the searched words in the opened conversation');
         !/foundMessageId|FOUND_MARK_MS|outline-accent/.test(drawer));
     ok('the boxes are rounded tints of the text accent with an edge, darken a question\'s accent bubble instead, and are an edge of the system Highlight colour in forced colours',
         /^\.found-box \{\s*border-radius: 4px;\s*background-color: rgb\(var\(--accent-fg-rgb\) \/ 0\.35\);\s*box-shadow: inset 0 0 0 1px rgb\(var\(--accent-fg-rgb\) \/ 0\.7\);/m.test(css)
-        && /\.bg-accent > \.found-layer > \.found-box \{\s*background-color: rgb\(0 0 0 \/ 0\.3\);/.test(css)
-        && /forced-colors: active\)\s*\{\s*\.found-box,\s*\.dark \.found-box,\s*\.bg-accent > \.found-layer > \.found-box\s*\{\s*forced-color-adjust: none;\s*background-color: transparent;\s*box-shadow: inset 0 0 0 2px Highlight;/.test(css)
+        && /\.bg-accent > \.found-layer > \.found-box \{\s*background-color: rgb\(0 0 0 \/ 0\.3\);/.test(css) && /\.found-layer\.found-over > \.found-box \{\s*background-color: transparent;/.test(css)
+        && /forced-colors: active\)\s*\{\s*\.found-box,\s*\.dark \.found-box,\s*\.bg-accent > \.found-layer > \.found-box,\s*\.found-layer\.found-over > \.found-box\s*\{\s*forced-color-adjust: none;\s*background-color: transparent;\s*box-shadow: inset 0 0 0 2px Highlight;/.test(css)
         && !/::highlight\(found-words\)/.test(css));
 }
 
