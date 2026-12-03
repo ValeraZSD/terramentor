@@ -695,7 +695,8 @@ app.post('/api/nodes/:id/undo-move', (req, res) => {
     }
     const failed = db.transaction(() => {
         const back = restore('nodes', removedId, { app: true });
-        if (back.refused) return keyed('That can no longer be undone.');
+        // Every refusal throws, so the transaction rolls back whatever ran.
+        if (back.refused) throw new UndoRefused(keyed('That can no longer be undone.'));
         if (!lineOf(parent_id).has(removedId) || nestRefusal(parent_id, node.is_note)) throw new UndoRefused(keyed('That can no longer be undone.'));
         const bad = reparentError(node.id, parent_id);
         if (bad) throw new UndoRefused(keyed(bad));
