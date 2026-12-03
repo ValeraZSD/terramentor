@@ -25,6 +25,7 @@ import { ANSWER_FORMATS, hasUsableKey } from './answerFormats.js';
 import { drawFromNode } from './questionLog.js';
 import { headStartFor } from './headStart.js';
 import { AI_PROMPTS, aiProvenance, generateResponse } from './ai.js';
+import { getNodeLanguage } from './language.js';
 import { readReplyObject } from './jsonRepair.js';
 import { feedRowIsProof } from './questionTrust.js';
 import { apiError } from './clientError.js';
@@ -186,7 +187,8 @@ export async function markExplanation(feedItemId, explanation) {
     if (!row) return { missing: true };
     let meta = {};
     try { meta = JSON.parse(row.meta || '{}') || {}; } catch { /* no meta */ }
-    const { system, user } = AI_PROMPTS.explain_back(row.title, meta.partTitle || '', partProse(row.content), explanation);
+    // The reason is read by the learner: in the language of the topic's course.
+    const { system, user } = AI_PROMPTS.explain_back(row.title, meta.partTitle || '', partProse(row.content), explanation, { lang: getNodeLanguage(row.node_id) });
     // Low temperature, as every verdict call: "Check again" on the same text
     // must not flip between good and weak.
     const reply = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1, callId: 'feed.explain_back' });

@@ -283,18 +283,12 @@ const NODE_PIECES = {
 
     goal: (f) => goalPiece(f.project),
 
-    // Declared study language. Stated here rather than only in the authoring
-    // prompts so it reaches every surface that takes node context — the tutor,
-    // quiz and flashcard generation, answer checking — without each of them
-    // having to thread it through separately.
+    // The course's language line (`languageLine`), the same words every call
+    // that takes one reads, so it reaches every surface that takes node
+    // context without each of them threading it through.
     language: (f) => {
-        const projectLang = getProjectLanguage(f.node.project_id);
-        if (projectLang?.learning) {
-            const l = projectLang.learning;
-            return piece('language', `Language of this project: it is explained in ${projectLang.name} (${projectLang.endonym}) and teaches ${l.name} (${l.endonym}). Every ${l.name} word, phrase and example sentence stays in ${l.name}, with its ${projectLang.name} meaning beside it; everything else is ${projectLang.name}.\n`);
-        }
-        if (projectLang) return piece('language', `Language of this project: ${projectLang.name} (${projectLang.endonym}). All material for it is written and studied in ${projectLang.name}.\n`);
-        return piece('language', '');
+        const line = languageLine(getProjectLanguage(f.node.project_id));
+        return piece('language', line ? `${line}\n` : '');
     },
 
     // Learner profile (global `user_profile` setting, written from Settings →
@@ -549,20 +543,26 @@ export function sourceFor(nodeId, { lessons = '', passages = '' } = {}) {
 }
 
 /**
- * The course's language as a checker needs it: what language an item and its
- * answers are in, and in a course that teaches a language, which of the two
- * an answer is due in. A checker answering in another language than the key
- * disputes a right key, and one that does not know the course teaches a
- * language reads a word beside its meaning in the other as a slip. Empty for a
- * course with no language set.
+ * The course's language line, in the one wording every call that takes one
+ * reads (the topic context's `language` piece, `languagePiece`, the drawing
+ * calls): what language the course and its items are in, and in a course that
+ * teaches a language, which of the two a word, an answer or an explanation is
+ * due in. A checker answering in another language than the key disputes a
+ * right key, and one that does not know the course teaches a language reads a
+ * word beside its meaning in the other as a slip. `lang` is language.js
+ * `getProjectLanguage`; empty for a course with no language set.
  */
-export function languagePiece(nodeId) {
-    const projectId = stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId)?.project_id;
-    const lang = getProjectLanguage(projectId);
-    if (!lang) return piece('language', '');
+export function languageLine(lang) {
+    if (!lang) return '';
     if (lang.learning) {
         const l = lang.learning;
-        return piece('language', `Language of this course: it is explained in ${lang.name} (${lang.endonym}) and teaches ${l.name} (${l.endonym}). An item may hold both: a ${l.name} word, phrase or sentence stays in ${l.name}, with its meaning given in ${lang.name}, and that pairing is how the course teaches, never a slip. An answer is due in the language the prompt asks for: a ${l.name} word, form or sentence in ${l.name}, a meaning or an explanation in ${lang.name}. A word the reply format fixes (a verdict, a letter, a key) stays exactly as the format writes it.`);
+        return `Language of this course: it is explained in ${lang.name} (${lang.endonym}) and teaches ${l.name} (${l.endonym}). A ${l.name} word, phrase or sentence stays in ${l.name}, with its meaning given in ${lang.name} beside it: that pairing is how the course teaches, never a slip. Everything else is in ${lang.name}. An answer is due in the language the prompt asks for: a ${l.name} word, form or sentence in ${l.name}, a meaning or an explanation in ${lang.name}. A word the reply format fixes (a verdict, a letter, a key) stays exactly as the format writes it.`;
     }
-    return piece('language', `Language of this course: ${lang.name} (${lang.endonym}). Its items and their answers are written in ${lang.name}, and an answer you write is in ${lang.name} too. A word the reply format fixes (a verdict, a letter, a key) stays exactly as the format writes it.`);
+    return `Language of this course: ${lang.name} (${lang.endonym}). Its material, its items and their answers are written in ${lang.name}, and everything you write is in ${lang.name} too. A word the reply format fixes (a verdict, a letter, a key) stays exactly as the format writes it.`;
+}
+
+/** The topic's course language line as a piece (`languageLine`). */
+export function languagePiece(nodeId) {
+    const projectId = stmt('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId)?.project_id;
+    return piece('language', languageLine(getProjectLanguage(projectId)));
 }

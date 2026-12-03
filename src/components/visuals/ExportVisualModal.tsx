@@ -45,6 +45,8 @@ interface Props {
     /** The renderer's stage, holding the live <svg>/<canvas>. */
     stage: HTMLElement | null;
     palette: VisualPalette;
+    /** The topic the visual sits under: the drafted caption is in its course's language. */
+    nodeId?: number;
 }
 
 const WIDTHS = [
@@ -53,7 +55,7 @@ const WIDTHS = [
     { label: k("Large"), px: 800 },
 ];
 
-export default function ExportVisualModal({ open, onClose, kind, code, stage, palette }: Props) {
+export default function ExportVisualModal({ open, onClose, kind, code, stage, palette, nodeId }: Props) {
     const { t: tr } = useTranslation();
     const num = useNumberFormat();
     const target = useMemo(() => (open ? findExportable(stage) : null), [open, stage]);
@@ -143,7 +145,7 @@ export default function ExportVisualModal({ open, onClose, kind, code, stage, pa
         setDrafting(true);
         setNote(null);
         try {
-            const res = await api.captionVisual(kind, code);
+            const res = await api.captionVisual(kind, code, undefined, nodeId);
             if (run !== draftRun.current) return;
             // Read the fields as they are NOW: the reply may land after the
             // learner typed into them.

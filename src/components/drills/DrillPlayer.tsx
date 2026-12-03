@@ -255,7 +255,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         setChecking(true);
         try {
             const q = `${currentItem.context || spec.promptLabel || 'What is the answer for'}: ${currentItem.prompt}`;
-            const res = await api.checkAnswer(q, currentItem.answer, given);
+            const res = await api.checkAnswer(q, currentItem.answer, given, { nodeId: spec.nodeId });
             if (checkSeq.current !== mine) return;
             setUnreached(false);
             if (res.graded === false && !res.correct) {

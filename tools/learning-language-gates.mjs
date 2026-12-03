@@ -390,7 +390,7 @@ check('a project that learns nothing has no `learning`', lang.getProjectLanguage
 check('learning the language it is explained in is no learning', lang.getProjectLanguage(sameBoth)?.learning === undefined);
 check('an unknown stored code is ignored', lang.getProjectLanguage(bogus)?.learning === undefined && lang.getProjectLanguage(bogus)?.code === 'ru');
 check('the topic context tells every surface (cards, tutor, quiz)', buildNodeContext(nlInRuLeaf).includes('teaches Dutch'), buildNodeContext(nlInRuLeaf).slice(0, 400));
-check('...and a plain course reads as it always did', buildNodeContext(ruLeaf).includes('All material for it is written and studied in Russian.'));
+check('...and a plain course is named in its own language', buildNodeContext(ruLeaf).includes('Language of this course: Russian (Русский). Its material, its items and their answers are written in Russian'), buildNodeContext(ruLeaf).slice(0, 400));
 
 const kanaFault = (faults) => faults.some(f => /Kana|Han/.test(f));
 check('kana in a Japanese course explained in English is not leakage', !kanaFault(lessonDefects(LESSONS.ja, jaLeaf)), lessonDefects(LESSONS.ja, jaLeaf).join('; '));

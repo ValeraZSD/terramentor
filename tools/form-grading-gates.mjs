@@ -16,7 +16,8 @@
 //
 // Asserted here, with a stub model on loopback (nothing billed):
 //   1. the checker's prompt: a content task is marked exactly as before
-//      (spelling and grammar ignored, with or without a course language); a
+//      (spelling and grammar ignored, with or without a course language,
+//      which only names the language of its explanation); a
 //      form task marks them, names the language, and asks for a hint that does
 //      not hand over the corrected form;
 //   2. checkAnswerWithAI: a form task never takes the quick "you named the key
@@ -152,11 +153,17 @@ check('...and an empty options object changes nothing', plain.system === plainEm
 const CONTENT_PROMPT_SHA = '9136fc24d2cee62f668a1c0245babec0710a7957fb5994b76b41537756da410b';
 check('a content task\'s prompt is byte for byte the one before form tasks',
     createHash('sha256').update(`${plain.system}\n\u0000\n${plain.user}`).digest('hex') === CONTENT_PROMPT_SHA);
+// On a course the content prompt gains one line, the language its explanation
+// is written in, and nothing else: the marking rules are the ones above.
 const contentOnCourse = checker({ lang: ruNl });
-check('a content task on a course that teaches Dutch is marked exactly as before (a typo still passes)',
-    contentOnCourse.system === plain.system && contentOnCourse.user === plain.user);
+const REPLY_LINE = /\nReply in Russian \(Русский\)\. The explanation is read by the learner, so it is in Russian even when the question or their answer is not\./;
+check('a content task on a course that teaches Dutch is marked by the same rules (a typo still passes)',
+    REPLY_LINE.test(contentOnCourse.system || '') && contentOnCourse.system.replace(REPLY_LINE, '') === plain.system && contentOnCourse.user === plain.user,
+    contentOnCourse.system?.slice(-400));
+check('...and its explanation is written in Russian, the language the course is explained in, never Dutch',
+    /Reply in Russian/.test(contentOnCourse.system || '') && !/Dutch/.test(contentOnCourse.system || ''));
 const contentFalse = checker({ testsForm: false, lang: ruNl });
-check('...and so is one whose writer said it does not test form', contentFalse.system === plain.system);
+check('...and so is one whose writer said it does not test form', contentFalse.system === contentOnCourse.system);
 const form = checker({ testsForm: true, lang: ruNl });
 const fs = form.system || '';
 check('a form task: no longer told to ignore spelling and grammar', !!form.system && !IGNORE.test(fs), form.threw);
@@ -312,7 +319,10 @@ check('...and the reply carries the form miss and the hint', r.body?.formMiss ==
 r = await post({ ...base, testsForm: 'true', nodeId });
 check('a flag that is not the boolean true is no flag', r.status === 200 && IGNORE.test(lastChecker()?.system || ''));
 r = await post({ ...base, nodeId });
-check('a content task through the route: the prompt is the one it always was', r.status === 200 && lastChecker()?.system === plain.system);
+check('a content task through the route: marked by the content rules, explained in the course\'s language',
+    r.status === 200 && lastChecker()?.system === contentOnCourse.system, lastChecker()?.system?.slice(-300));
+r = await post(base);
+check('...and with no topic named, the prompt is the one it always was', r.status === 200 && lastChecker()?.system === plain.system);
 // Each request must ask the checker itself: the prompt read is its own.
 let askedSoFar = seen.checker.length;
 r = await post({ ...base, testsForm: true, nodeId: 999999 });
@@ -609,7 +619,8 @@ let g = gradeAnswer ? await gradeAnswer({ ...shortRaw, tests_form: true }, 'Ik h
 check('gradeAnswer: a form task sends the flag and the topic', sent.at(-1)?.[3]?.testsForm === true && sent.at(-1)?.[3]?.nodeId === 42, JSON.stringify(sent.at(-1)?.[3]));
 check('...and hands back the form miss and its hint', g?.formMiss === true && g?.hint === 'Kijk naar het onderwerp.' && g?.correct === false, JSON.stringify(g));
 g = gradeAnswer ? await gradeAnswer(shortRaw, 'Ik heb naar huis gelopen.', { nodeId: 42 }) : null;
-check('...a content task sends neither, and has no form miss even if the reply says so', !('testsForm' in (sent.at(-1)?.[3] || {})) && !('nodeId' in (sent.at(-1)?.[3] || {})) && !g?.formMiss, JSON.stringify(sent.at(-1)?.[3]));
+check('...a content task sends no flag, still the topic (its course language is the explanation\'s), and has no form miss even if the reply says so',
+    !('testsForm' in (sent.at(-1)?.[3] || {})) && sent.at(-1)?.[3]?.nodeId === 42 && !g?.formMiss, JSON.stringify(sent.at(-1)?.[3]));
 g = gradeAnswer ? await gradeAnswer({ ...shortRaw, tests_form: true, unverified: { tries: 0 } }, 'x', { nodeId: 42 }) : null;
 check('...a form task still unchecked is graded as content', !('testsForm' in (sent.at(-1)?.[3] || {})) && !g?.formMiss);
 const calls = sent.length;

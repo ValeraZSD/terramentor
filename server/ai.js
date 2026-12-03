@@ -19,7 +19,7 @@ import { logActivity, failureFacts } from './activityLog.js';
 import { formatAuthoring, normalizeTyped, FORM_FLAG_RULE } from './answerFormats.js';
 import { sameUpToFiller } from './answerTokens.js';
 import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
-import { buildNodeContext, questionSource, charsWithin, manifestFacts } from './promptContext.js';
+import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageLine } from './promptContext.js';
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText } from './courseSize.js';
@@ -3039,9 +3039,17 @@ export function stripCodeFence(text) {
     return (m ? m[1] : text).trim();
 }
 
-function repairVisualPrompt(kind, code, errorMessage) {
+/**
+ * The course's language line (promptContext.js `languageLine`) for a call that
+ * repairs, revises or captions a drawing of a topic: its labels and words are
+ * in the course's language. Only in the system prompt, so a drawing's cache
+ * key (its kind and brief) stays as it was. Empty with no course language.
+ */
+const drawingLanguage = (lang) => (lang ? `\n\n${languageLine(lang)}` : '');
+
+function repairVisualPrompt(kind, code, errorMessage, { lang = null } = {}) {
     const hint = VISUAL_REPAIR_HINTS[kind] || 'Output a corrected, valid spec.';
-    const system = `You fix broken "${kind}" visual specs for a study app. ${hint} Return ONLY the corrected spec — no prose, no explanation, no markdown fences.`;
+    const system = `You fix broken "${kind}" visual specs for a study app. ${hint} Return ONLY the corrected spec — no prose, no explanation, no markdown fences.${drawingLanguage(lang)}`;
     const user = `This ${kind} spec failed to render with error:\n${errorMessage || 'unknown error'}\n\nBroken spec:\n${code}\n\nReturn the corrected ${kind} spec only.`;
     return { system, user };
 }
@@ -3090,7 +3098,7 @@ function readerColourNote(theme) {
  * revision — change what was asked about and leave the rest alone. Trailing,
  * for the reason every hard constraint in this file is trailing.
  */
-export function reviseVisualPrompt(kind, code, feedback, { brief = false, theme = '' } = {}) {
+export function reviseVisualPrompt(kind, code, feedback, { brief = false, theme = '', lang = null } = {}) {
     const note = String(feedback).slice(0, 2000);
     // A FINISHED animation or sketch is revised by the SPECIALIST that builds
     // the kind, not by the one-paragraph repair hint. The hint lists the ways a
@@ -3100,12 +3108,12 @@ export function reviseVisualPrompt(kind, code, feedback, { brief = false, theme 
     const specialist = !brief && VISUAL_SPECIALIST_SYSTEM[kind];
     if (specialist) {
         const what = kind === 'p5' ? 'sketch' : 'animation';
-        const system = `${specialist}\n\nREVISION MODE: you are given a FINISHED ${what} that renders, and a reader's words about what is wrong with it. Make the change they ask for, keep everything they did not mention exactly as it is, and then re-check EVERY rule above against the result — a revision that fixes one thing and breaks the clock, the z-order or a label is worse than no revision. Output the whole revised ${kind === 'p5' ? 'sketch' : '<svg> element'} and nothing else.`;
+        const system = `${specialist}\n\nREVISION MODE: you are given a FINISHED ${what} that renders, and a reader's words about what is wrong with it. Make the change they ask for, keep everything they did not mention exactly as it is, and then re-check EVERY rule above against the result — a revision that fixes one thing and breaks the clock, the z-order or a label is worse than no revision. Output the whole revised ${kind === 'p5' ? 'sketch' : '<svg> element'} and nothing else.${drawingLanguage(lang)}`;
         const user = `A reader looked at this ${what} and said:\n"""\n${note}\n"""\n\n${readerColourNote(theme)}\n\nCurrent ${what}:\n${code}\n\nRevise it as they ask. Output only the ${kind === 'p5' ? 'sketch' : '<svg> element'}.`;
         return { system, user };
     }
     const hint = brief ? VISUAL_BRIEF_REVISE_HINT : (VISUAL_REPAIR_HINTS[kind] || 'Output a corrected, valid spec.');
-    const system = `You revise "${kind}" ${brief ? 'scene briefs' : 'visual specs'} for a study app. The ${brief ? 'brief' : 'spec'} you are given is VALID and renders — a reader has told you what is wrong with what it produced, and your job is to make that specific change. ${hint} Return ONLY the revised ${brief ? 'brief' : 'spec'} — no prose, no explanation, no markdown fences.`;
+    const system = `You revise "${kind}" ${brief ? 'scene briefs' : 'visual specs'} for a study app. The ${brief ? 'brief' : 'spec'} you are given is VALID and renders — a reader has told you what is wrong with what it produced, and your job is to make that specific change. ${hint} Return ONLY the revised ${brief ? 'brief' : 'spec'} — no prose, no explanation, no markdown fences.${drawingLanguage(lang)}`;
     const user = `A reader looked at this ${kind} and said:\n"""\n${note}\n"""\n\nCurrent ${brief ? 'brief' : 'spec'}:\n${code}\n\nMake the change they asked for and change NOTHING else: everything they did not mention must come back exactly as it is. ${brief
         ? 'If the brief already says what they are asking for, return it word for word — the drawing is corrected separately from their words, and padding the brief with restatements only makes the next drawing worse.'
         : `If what they ask for is impossible in this format, get as close as the format allows rather than returning the spec unchanged.`} Return the revised ${kind} ${brief ? 'brief' : 'spec'} only.`;
@@ -3119,14 +3127,14 @@ export function reviseVisualPrompt(kind, code, feedback, { brief = false, theme 
  * carry a line of context — what this is, what to notice. Plain text: it is
  * painted onto a canvas, where markdown and LaTeX would print literally.
  */
-export function visualCaptionPrompt(kind, spec, context = '') {
-    const system = `You write the title and caption printed under a ${kind} visual when a learner saves it as an image. Answer with STRICT JSON only: {"title": "…", "caption": "…"}. The title is at most 7 words naming what the picture shows. The caption is one or two plain sentences, at most 45 words, saying what to notice in it — the one thing it teaches — for a reader who has not read the lesson. Plain text only: no markdown, no LaTeX, no quotation marks inside the strings, no mention of the app, the format or the AI.`;
+export function visualCaptionPrompt(kind, spec, context = '', { lang = null } = {}) {
+    const system = `You write the title and caption printed under a ${kind} visual when a learner saves it as an image. Answer with STRICT JSON only: {"title": "…", "caption": "…"}. The title is at most 7 words naming what the picture shows. The caption is one or two plain sentences, at most 45 words, saying what to notice in it — the one thing it teaches — for a reader who has not read the lesson. Plain text only: no markdown, no LaTeX, no quotation marks inside the strings, no mention of the app, the format or the AI.${drawingLanguage(lang)}`;
     const user = `${context ? `Context (the topic or the words around the picture):\n${String(context).slice(0, 1500)}\n\n` : ''}The ${kind} spec:\n${String(spec).slice(0, 6000)}\n\nReturn the JSON only.`;
     return { system, user };
 }
 
-export async function captionVisual(kind, spec, context = '', options = {}) {
-    const { system, user } = visualCaptionPrompt(kind, spec, context);
+export async function captionVisual(kind, spec, context = '', { lang = null, ...options } = {}) {
+    const { system, user } = visualCaptionPrompt(kind, spec, context, { lang });
     const out = await generateResponse(user, system, [], { temperature: 0.3, operation: 'chat', job: 'courses', callId: 'visual.caption', ...options });
     // The first {...} block, or nothing.
     const text = stripCodeFence(out);
@@ -3167,7 +3175,7 @@ export async function* streamReviseVisualSpec(kind, code, feedback, options = {}
  * the chunks and runs {@link stripCodeFence} on the full text.
  */
 export async function* streamRepairVisualSpec(kind, code, errorMessage, options = {}) {
-    const { system, user } = repairVisualPrompt(kind, code, errorMessage);
+    const { system, user } = repairVisualPrompt(kind, code, errorMessage, { lang: options.lang });
     let thinking = 0;
     for await (const part of streamResponse(user, system, [], { signal: options.signal, temperature: 0.1, job: 'courses', callId: 'visual.repair' })) {
         if (part && typeof part === 'object' && part.type === 'content' && part.content) {
@@ -3657,6 +3665,17 @@ REPLY LANGUAGE: write your reply in ${lang.name} (${lang.endonym}). The learner 
 // or it calls OVERDUE what the page beside it does not.
 const READY_TO_PROVE_RULE = `An overdue topic marked readyToProve (or READY TO PROVE) is one the learner already knows well enough to pass its mastery check: call it ready to prove, never just overdue, and point them at the check rather than at studying it again. It still counts as behind schedule.`;
 const GLOSS_RULE =`FOREIGN WORDS ARE GLOSSED. Any word or phrase you write in a language other than the one you are writing in — a word of the language being studied, a borrowed term, a quoted example — is followed the FIRST time it appears by its meaning in brackets, in the language you are writing in: "frequentie (частота)", "quiz (тест)", "de baby (младенец)". A whole example sentence gets its translation the same way, after it. Not for names of people, places or products, not inside code or formulas, and never where the learner's task is to recall that very meaning (a card or question asking what a word means must not print the answer beside it).`;
+
+/**
+ * The language line of a call that marks a learner's answer: the mark is read
+ * by the learner, so `what` is written in the language they read the course
+ * in (`lang`, language.js `getProjectLanguage`). It names the reply's language
+ * only: a content answer is never marked on the language it is written in.
+ * Empty with no course language, leaving the prompt as it was.
+ */
+const explanationLanguage = (lang, what = 'The explanation') => (lang
+    ? `\n${languageDirectiveForResponse(lang)} ${what} is read by the learner, so it is in ${lang.name} even when the question or their answer is not.`
+    : '');
 
 // How every card is written, on every path a model writes one (the card
 // generator, the assistant's card block). A front that reads only
@@ -4235,8 +4254,9 @@ ${CARD_RULES}${speech ? `\n${speechMarkRules(speech)}` : ''}`,
     // (`tests_form`, confirmed by the verifier: answerFormats.js
     // `formTested`): then a wrong verb form, ending, article, agreement, word
     // order or spelling is a wrong answer, judged in the language the course
-    // teaches. A content task gets exactly the prompt it always had, course
-    // language or not, so one typo never fails an answer about the subject.
+    // teaches. A content task is marked by the same rules, course language or
+    // not, so one typo never fails an answer about the subject; the course
+    // language only names the language its explanation is written in.
     answer_checker: (question, correctAnswer, userAnswer, { testsForm = false, lang = null } = {}) => (testsForm === true
         ? formAnswerChecker(question, correctAnswer, userAnswer, lang)
         : {
@@ -4257,14 +4277,14 @@ Writing the explanation (2-4 sentences, plain prose, no bullet points, no headin
 3. Then teach the rest. If their answer was right but thin, add the piece a complete answer would have — the reason behind it, the precise statement, the condition they left implicit. If it was partial, open on the part they got right, then name the part the question asked for that is missing and give it. If it was wrong, give the correct idea and name the specific misconception that produced their version.
 4. Do not restate the expected answer verbatim as your whole explanation, do not praise ("great job", "well done"), do not hedge, and do not narrate your marking ("the answer demonstrates...").
 ${NOTATION_RULE}
-${GLOSS_RULE}
+${GLOSS_RULE}${explanationLanguage(lang)}
 Write every sentence as if speaking to them directly.`,
         user: `Mark this answer and write the explanation to the person who wrote it.\n\nQuestion: ${question}\nExpected answer: ${correctAnswer}\nTheir answer: ${userAnswer}\n\nOutput ONLY JSON: {"correct": true/false/"unsure", "partial": true/false, "explanation": "..."}\nIn the explanation, address them as "you" — never "the student".`
     }),
     // Explain-it-back (server/lessonPrompts.js): the learner's own account of a
     // lesson part they just read, marked against that part's text. A verdict
     // on understanding, not a key: "weak" sends them back to the part.
-    explain_back: (topic, partTitle, partText, explanation) => ({
+    explain_back: (topic, partTitle, partText, explanation, { lang = null } = {}) => ({
         system: `You read a learner's explanation, in their own words, of a lesson part they have just read, and reply TO THEM.
 CRITICAL: Output ONLY a JSON object: {"verdict": "good" | "weak" | "unsure", "reason": "..."}
 
@@ -4274,7 +4294,7 @@ Marking, against the lesson part below and nothing else:
 - "unsure": the text is too short or off-topic to judge either way.
 Ignore spelling, grammar and language; never mark down for them.
 
-The reason (1-2 sentences, plain prose, addressed as "you"): for "good", name what they got right and the one piece a fuller answer would add; for "weak", name exactly what is missing or wrong and WHERE in the part to look again (its idea or step, in a few words). Never praise, never hedge, never narrate your marking. Write it in the language the learner wrote in.
+The reason (1-2 sentences, plain prose, addressed as "you"): for "good", name what they got right and the one piece a fuller answer would add; for "weak", name exactly what is missing or wrong and WHERE in the part to look again (its idea or step, in a few words). Never praise, never hedge, never narrate your marking. ${lang ? explanationLanguage(lang, 'The reason').trim() : 'Write it in the language the learner wrote in.'}
 ${GLOSS_RULE}
 ${NOTATION_RULE}`,
         user: `Topic: ${topic}${partTitle ? `\nPart: ${partTitle}` : ''}\n\nThe lesson part:\n"""\n${partText}\n"""\n\nTheir explanation:\n"""\n${explanation}\n"""\n\nOutput ONLY JSON: {"verdict": "good" | "weak" | "unsure", "reason": "..."}`
@@ -4287,7 +4307,7 @@ ${NOTATION_RULE}`,
     // `tests` are the task's own inputs (answerFormats.js `normalizeCodeTests`):
     // the cases its author said the program must handle, so the checker
     // traces those rather than guessing which inputs the task means.
-    answer_checker_code: (question, referenceSolution, userCode, language, tests = []) => ({
+    answer_checker_code: (question, referenceSolution, userCode, language, tests = [], { lang = null } = {}) => ({
         system: `You mark a learner's CODE against a programming task and reply TO THEM.
 CRITICAL: Output ONLY a JSON object: {"correct": true/false/"unsure", "explanation": "..."}
 
@@ -4300,7 +4320,7 @@ Writing the explanation (2-4 sentences, plain prose, no bullet points, no headin
 1. Address the learner as "you". NEVER write "the student", "the user", "the learner" or "their code".
 2. Open with what YOUR READER's code actually does — name the line or construct you are judging so it is unmistakably about their program. If it fails, give the concrete input on which it fails and what it produces there instead of the required result.
 3. If it works, say what makes it work and add the one thing a stronger version would do (an edge case, a cost, a clearer construct) — without pretending that was required.
-4. Do not paste the reference solution, do not praise ("great job"), do not hedge, and do not narrate your marking.
+4. Do not paste the reference solution, do not praise ("great job"), do not hedge, and do not narrate your marking.${explanationLanguage(lang)}
 Write every sentence as if speaking to them directly.`,
         user: `Mark this code and write the explanation to the person who wrote it.\n\nTask: ${question}\n\nReference solution (one correct way, for your comparison only):\n${referenceSolution}${codeTestList(tests)}\n\nTheir code:\n${userCode}\n\nOutput ONLY JSON: {"correct": true/false/"unsure", "explanation": "..."}\nIn the explanation, address them as "you" — never "the student".`
     }),
@@ -5370,7 +5390,9 @@ export function parseAnswerVerdict(text) {
 /**
  * `testsForm` is answerFormats.js `formTested(question)`: the task tests a
  * form, so the form counts; `lang` is the course's content language
- * (language.js `getNodeLanguage`), read only then. A miss on form alone comes
+ * (language.js `getNodeLanguage`): on a form task the language the form is
+ * judged in, on every task the language the explanation is written in. Every
+ * caller with a topic passes it. A miss on form alone comes
  * back as `formMiss` with a `hint` ('' when the model's hint gave the answer
  * away) for one more try; a content task never has one.
  */
@@ -5435,7 +5457,7 @@ export async function checkAnswerWithAI(question, correctAnswer, userAnswer, { f
     });
     try {
         const { system, user } = code
-            ? AI_PROMPTS.answer_checker_code(question, correctAnswer, userAnswer, language, tests)
+            ? AI_PROMPTS.answer_checker_code(question, correctAnswer, userAnswer, language, tests, { lang })
             : AI_PROMPTS.answer_checker(question, correctAnswer, userAnswer, { testsForm: form, lang });
         // A verdict, not prose: the same answer must get the same mark twice.
         const response = await generateResponse(user, system, [], { job: 'checks', callId: 'grade.answer', temperature: 0.1 });
