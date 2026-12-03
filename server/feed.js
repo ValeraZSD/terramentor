@@ -779,8 +779,9 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         WHERE node_id = ? AND ${IN_DAY('created_at')} AND metadata LIKE '%"source":"feed"%'
     `);
     const notesStmt = db.prepare(`
-        SELECT title, description, notes FROM live_nodes nodes WHERE parent_id = ? AND is_note = 1 ORDER BY position ASC
+        SELECT title, description, notes, generated_by FROM live_nodes nodes WHERE parent_id = ? AND is_note = 1 ORDER BY position ASC
     `);
+    const nodeStampStmt = db.prepare('SELECT generated_by FROM live_nodes nodes WHERE id = ?');
 
     let anyDegradedServed = false;
     let aiEnabled = false;
@@ -813,6 +814,24 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             if (body) sections.push(`### ${note.title}\n\n${body}`);
         }
         return sections.join('\n\n');
+    };
+    // Who wrote that reading, for its "Written by AI" mark: `{ model }` when a
+    // model wrote the Overview or a Material note in it (`generated_by` covers
+    // a row's description; the `notes` column is the learner's own), else null.
+    // The first stamp that names its model names it.
+    const overviewWriterOf = (f) => {
+        const stamps = [];
+        if (f.description?.trim()) stamps.push(nodeStampStmt.get(f.nodeId)?.generated_by);
+        for (const note of notesStmt.all(f.nodeId)) if (note.description?.trim()) stamps.push(note.generated_by);
+        const written = stamps.filter(s => s != null);
+        if (!written.length) return null;
+        const named = written.map(s => { try { return JSON.parse(s)?.model; } catch { return null; } })
+            .find(m => typeof m === 'string' && m.trim());
+        return { model: named ? named.trim() : null };
+    };
+    const overviewCard = (f) => {
+        const writtenBy = overviewWriterOf(f);
+        return writtenBy ? { writtenBy } : {};
     };
 
     // A FINISHED (or skipped) topic opened again. Its page shows the lesson the
@@ -859,6 +878,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     markdown: readingMd,
                     degraded: true,
                     source: 'authored',
+                    ...overviewCard(f),
                     saved: true,
                     readAt: null,
                     ...(previousTopic ? { previousTopic } : {}),
@@ -1087,6 +1107,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     markdown: readingMd,
                     degraded: true,
                     source: 'authored',
+                    ...overviewCard(f),
                     ...(previousTopic ? { previousTopic } : {}),
                 });
                 anyDegradedServed = true;

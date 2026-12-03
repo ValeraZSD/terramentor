@@ -496,6 +496,43 @@ ok(/This is wrong/.test(noneHtml), 'and still carries its flag');
     globalThis.fetch = realFetch;
 }
 
+// The Overview card has no row and no flag; the server says who wrote it.
+// Its own bundle, loaded last: the card's modules start loads of their own,
+// which would count in the asks above.
+{
+    const overviewBundle = join(SCRATCH, 'overview-card.mjs');
+    await build({
+        stdin: {
+            contents: `
+                import React from 'react';
+                import { createRoot } from 'react-dom/client';
+                import LessonCard from './components/feed/LessonCard';
+                export function overview(card) {
+                    const el = document.createElement('div');
+                    const root = createRoot(el);
+                    React.act(() => root.render(React.createElement(LessonCard, { card, done: false, onDone: () => {} })));
+                    const html = el.innerHTML;
+                    React.act(() => root.unmount());
+                    return html;
+                }
+            `,
+            resolveDir: join(repoRoot, 'src'), loader: 'tsx',
+        },
+        bundle: true, format: 'esm', platform: 'node', outfile: overviewBundle, logLevel: 'silent', jsx: 'automatic',
+        banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+        loader: { '.css': 'empty', '.svg': 'text', '.png': 'dataurl', '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty' },
+        define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true', 'import.meta.env.MODE': '"production"', 'import.meta.env.BASE_URL': '"/"' },
+    });
+    const O = await import(pathToFileURL(overviewBundle).href);
+    const overviewCard = (extra) => ({
+        key: 'read-9', kind: 'lesson', feedItemId: null, nodeId: 9, projectId: 1, projectName: 'C', projectColor: '#3B82F6', nodeTitle: 'T',
+        partIndex: 1, partCount: 1, partTitle: null, markdown: 'The topic, as written.', degraded: true, source: 'authored', saved: true, readAt: null, ...extra,
+    });
+    const modelOverview = readMark(O.overview(overviewCard({ writtenBy: { model: 'gate-model:9b' } })));
+    eq([modelOverview?.seen, modelOverview?.hover], ['Written by AI', 'Written by AI (gate-model:9b)'], 'a model-written Overview card shows the mark and names the model');
+    ok(!/Written by AI/.test(O.overview(overviewCard({}))), 'an Overview the learner wrote says nothing about AI');
+}
+
 db.close();
 rmSync(SCRATCH, { recursive: true, force: true });
 
@@ -506,3 +543,5 @@ if (failures.length) {
     process.exit(1);
 }
 console.log(`\n${passed} passed, 0 failed`);
+// The mounted lesson card's modules leave timers behind; they hold no result.
+process.exit(0);
