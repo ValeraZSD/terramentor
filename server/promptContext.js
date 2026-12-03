@@ -166,9 +166,20 @@ export function fit(pieces, budget = Infinity) {
             }
             continue;
         }
-        const keep = Math.floor(tokensOf(p.text) - over - MARK_TOKENS);
-        if (keep >= MIN_KEPT) {
-            out[i] = { ...piece(name, p.source, { tokens: keep, fence: p.fence }), chars: p.chars, cut: true };
+        // The cut is measured as sent, its marker line and fence tags
+        // included, and cut again by whatever is still over.
+        const target = tokensOf(p.text) - over;
+        let keep = Math.floor(target - MARK_TOKENS);
+        let cut = null;
+        while (keep >= MIN_KEPT) {
+            cut = { ...piece(name, p.source, { tokens: keep, fence: p.fence }), chars: p.chars, cut: true };
+            const still = tokensOf(cut.text) - target;
+            if (still <= 0) break;
+            keep -= Math.ceil(still);
+            cut = null;
+        }
+        if (cut) {
+            out[i] = cut;
             continue;
         }
         const stub = `\n[${LEFT_OUT[name] ?? name} is left out here for length.]\n`;
