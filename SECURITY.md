@@ -524,8 +524,9 @@ different cases, covered with the other limits under "What is NOT protected".
   stops and asks you to choose again rather than falling back to the main model. With nothing
   chosen, every request goes to the connection in use, as above. The job that checks answers is
   sent the topic's material with each question it checks, as the job that wrote the question was:
-  the topic's Overview, your notes on it and, for a feed question, its lesson part (up to 12,000
-  characters), so a model you choose for checking receives that text too. Each key still goes
+  the topic's Overview, the notes filed under it and, for a feed question, its lesson part (cut
+  to fit 9,200 tokens, each cut marked), so a model you choose for checking receives that text
+  too; your private notes on the topic are not sent to it, nor to the job that wrote the question. Each key still goes
   only to its own service. Beside each model on that screen the server shows its price and, for
   the job that reads pictures, whether the model can, asked of that model's own connection only:
   OpenRouter's public model list and its `/models/<id>/endpoints` route, or a local Ollama's own model details.
@@ -710,8 +711,9 @@ These are the edges of what the app can promise, and what to do at each one.
   on, the topic and part title of each such lesson also goes to the embedding endpoint to rank
   the passages. Text you select in a lesson goes there when you press Explain on it, with the
   sentence around it, up to 4,000 characters of the lesson part it sits in, and the topic's
-  context, at most 6,000 characters: the course's name and languages, the topic's place in the
-  course, its overview, subtopics, resource titles and your notes on it, the descriptions of the
+  context, cut to fit 2,000 tokens with each cut marked: the course's name and languages, the
+  topic's place in the course, its overview, subtopics, the notes filed under it, resource titles
+  and your notes on it, the descriptions of the
   pictures on its cards, the titles of topics you completed, and your learner profile. Nothing
   goes when you only select it; the answer is not stored. A file you attach in the assistant
   goes there too: a picture as itself, to the

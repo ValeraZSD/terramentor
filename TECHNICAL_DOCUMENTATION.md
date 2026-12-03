@@ -651,7 +651,11 @@ One client abstraction over Ollama and OpenAI-compatible endpoints. Owns
 `AI_PROMPTS`, `buildNodeContext`, `chunkText`, URL validation,
 `visionAvailability` and the hybrid retrieval fusion.
 
-`buildNodeContext` injects the **learner profile** into every AI context. Chat
+`buildNodeContext` injects the **learner profile** into the AI contexts that teach
+or explain; the mastery check, the quiz writer, placement and the answer check
+leave it out, and the question writers and the answer check leave out the
+learner's private notes (`server/promptContract.js`). Each call's context is held
+to its row's token budget, every cut marked (`nodeContext(nodeId, { call })`). Chat
 surfaces additionally get the project's completed leaf titles; quiz and flashcard
 generation deliberately do not: it distracts small models from the current node,
 and the mastery check must stay a pure per-node assessment.
@@ -706,7 +710,7 @@ The assistant holds all three on every turn; only the web is a setting.
 
 **One assistant, the page decides** (`server/pageContext.js`). The client sends
 where the learner is as ids; the server reads what is there. With a topic open,
-the prompt carries that topic's whole context (`buildNodeContext`: Overview,
+the prompt carries that topic's context, each piece held to its cap (`buildNodeContext`: Overview,
 the learner's notes, subtopics, finished topics, the next topic with its id),
 the card on screen and recent wrong answers, and the vault search starts with
 that topic's and course's documents before the whole library. The teaching
