@@ -1152,7 +1152,23 @@ export function writePlan(nodeId, parts, meta, { replace = false } = {}) {
 }
 
 /** Generate exactly one missing item for a focus node. Throws on hard failure. */
+/** What a topic's lessons are written from: its title and what it covers. */
+function scopeOf(nodeId) {
+    const row = db.prepare('SELECT title, description FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    return row ? `${row.title}
+${row.description ?? ''}` : null;
+}
+
 async function generateOne(f, missing, signal) {
+    // The scope as this step starts. A new scope applied while it is writing
+    // (server/outlineEdits.js clears the unread items written before it) makes
+    // what it wrote stale: it stores nothing, and the next step writes anew.
+    const scope = scopeOf(f.nodeId);
+    const scopeMoved = () => {
+        if (scopeOf(f.nodeId) === scope) return false;
+        console.warn(`[FeedGen] Dropped a ${missing.type} for "${f.title}": its topic changed while it was written`);
+        return true;
+    };
     // A second verdict on a question already written: no teaching context.
     if (missing.type === 'verify') {
         await reverifyOne(f, missing.entry, signal);
@@ -1250,6 +1266,7 @@ async function generateOne(f, missing, signal) {
                 },
             } : {}),
         };
+        if (scopeMoved()) return;
         if (writePlan(f.nodeId, parts, meta, { replace: !!missing.replace }) && missing.replace) {
             console.log(`[FeedGen] Re-planned "${f.title}" as ${shape.review ? `a review of ≤${shape.cap} parts` : 'a full sequence'} (its head start changed before it was started)`);
         }
@@ -1421,6 +1438,7 @@ async function generateOne(f, missing, signal) {
             if (priorFault) settleSlotRewrites(f.nodeId, 'paper', PRACTICE_SEQ, 'failed');
             return;
         }
+        if (scopeMoved()) return;
         db.prepare(`
             INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
             VALUES (?, 'practice', ?, ?, ?, 'ready')
@@ -1592,6 +1610,7 @@ async function generateOne(f, missing, signal) {
         // The markers become a Sources line of document titles, exactly as a
         // chat answer's do; one naming a passage that was not offered is
         // dropped. A lesson written without passages is stored as written.
+        if (scopeMoved()) return;
         const { text: stored, cited } = resolveLessonCitations(vetted ? vetted.markdown : md, grounding.sources);
         db.prepare(`
             INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
@@ -1759,6 +1778,7 @@ async function generateOne(f, missing, signal) {
     // said so too; unchecked, it waits for the re-check with the rest.
     const settled = settleFormFlag(question, questionCheck);
     const storedQuestion = unchecked ? markUnverified(settled, questionCheck.reason) : settled;
+    if (scopeMoved()) return;
     db.prepare(`
         INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
         VALUES (?, 'question', ?, ?, ?, 'ready')
