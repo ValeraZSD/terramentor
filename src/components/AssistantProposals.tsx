@@ -2,8 +2,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2, Loader2,
-    Folder, FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, SkipForward, Trash2, Undo2,
+    Folder, FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound,
 } from 'lucide-react';
+import { refreshAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
 import { ItemQuote, ReportedNote, reasonLabel, reportedLine, undoItemReport } from './ui/ReportItem';
 import { keyWasShown, reportWriteMark, useItemReports } from '../utils/itemReportStore';
@@ -1469,6 +1470,118 @@ export function SaveProposals({ saves, attachments, labels, turnKey, conversatio
             {shown.map(x => (
                 <SavePreview key={x.i} save={x.s} attachment={x.att} heading={x.heading} turnKey={turnKey} index={x.i} conversationId={conversationId} onOpen={onOpen} />
             ))}
+        </div>
+    );
+}
+
+type RememberCheck = Awaited<ReturnType<typeof api.checkRememberLine>>;
+/** The check and the press, per offered sentence, for the life of the page (like `outcomes`). */
+const rememberChecks = new Map<string, RememberCheck>();
+const rememberOutcomes = new Map<string, 'added' | 'undone'>();
+
+/**
+ * A sentence the learner wrote about themselves, offered as a line of About
+ * you. The server decides whether it may be offered at all: words the learner
+ * typed in this conversation, none of the kinds About you never holds. Until
+ * it says yes, nothing is drawn, and a refusal or a failed check draws nothing
+ * either: a sentence that was not theirs is never put in front of them.
+ */
+export function RememberProposals({ remembers, turnKey, conversationId, onEdit }: {
+    remembers: string[];
+    turnKey: string;
+    conversationId: number | null;
+    /** Open About you in Settings. */
+    onEdit: () => void;
+}) {
+    if (!remembers.length || conversationId == null) return null;
+    return (
+        <div className="space-y-2">
+            {remembers.map((sentence, i) => (
+                <RememberPreview key={i} sentence={sentence} turnKey={turnKey} index={i} conversationId={conversationId} onEdit={onEdit} />
+            ))}
+        </div>
+    );
+}
+
+function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
+    sentence: string; turnKey: string; index: number; conversationId: number; onEdit: () => void;
+}) {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    const key = `${conversationId}:${turnKey}:remember:${index}:${sentence}`;
+    const [check, setCheckState] = useState<RememberCheck | undefined>(() => rememberChecks.get(key));
+    const setCheck = (c: RememberCheck) => { rememberChecks.set(key, c); setCheckState(c); };
+    const [outcome, setOutcomeState] = useState(() => rememberOutcomes.get(key));
+    const setOutcome = (o: 'added' | 'undone') => { rememberOutcomes.set(key, o); setOutcomeState(o); };
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+        if (rememberChecks.has(key)) return;
+        let live = true;
+        api.checkRememberLine({ conversationId, sentence })
+            .then(r => { rememberChecks.set(key, r); if (live) setCheckState(r); })
+            .catch(() => { /* no verdict, no offer */ });
+        return () => { live = false; };
+    }, [key, conversationId, sentence]);
+    if (check?.verdict !== 'ok') return null;
+
+    const add = async () => {
+        setBusy(true);
+        try {
+            const r = await api.addRememberLine({ conversationId, sentence });
+            if (r.existed) setCheck({ verdict: 'ok', existed: true });
+            else setOutcome('added');
+            refreshAboutYou();
+        } catch (e) {
+            // Refused on the second look (a sentence checked before the
+            // rules changed): it goes, with the reason in the toast.
+            if ((e as { status?: number })?.status === 409 && (e as { data?: { why?: string } })?.data?.why) setCheck({ verdict: 'refused' });
+            addToast('error', t("Could not add it to About you"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
+    const undo = async () => {
+        setBusy(true);
+        try {
+            await api.undoRememberLine(sentence);
+            setOutcome('undone');
+            refreshAboutYou();
+        } catch (e) {
+            addToast('error', t("Could not take it out of About you"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
+    const editButton = (
+        <Button size="sm" variant="quiet" icon={<Pencil className="w-3.5 h-3.5" aria-hidden="true" />} onClick={onEdit}>{t("Edit")}</Button>
+    );
+
+    return (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
+                <UserRound className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0">{t("Remember this?")}</span>
+            </div>
+            <p className="px-3 py-2 text-sm leading-6 font-medium text-slate-800 dark:text-slate-100 break-words">{sentence}</p>
+            <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+                {check.existed && outcome !== 'added' ? (
+                    <>
+                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
+                            <Check className="w-4 h-4" aria-hidden="true" />{t("Already in About you")}
+                        </span>
+                        {editButton}
+                    </>
+                ) : outcome === 'added' ? (
+                    <>
+                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
+                            <Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{t("Added to About you")}
+                        </span>
+                        <Button size="sm" variant="quiet" icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={undo}>{t("Undo")}</Button>
+                        {editButton}
+                    </>
+                ) : (
+                    <>
+                        <Button size="sm" variant="neutral" icon={<Plus className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={add}>{t("Add to About you")}</Button>
+                        {outcome === 'undone' && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Removed")}</span>}
+                    </>
+                )}
+            </div>
         </div>
     );
 }
