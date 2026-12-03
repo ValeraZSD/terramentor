@@ -165,6 +165,13 @@ console.log('--- 2. a feed question\'s answer check ---');
     check('...and not the reported part', !src.includes(P2));
     const bare = tryOr(() => feedGen.feedVerifySource(T, 'Time', `${P3}: the time to lock grows with distance.`));
     check('a check told no part number reads no other part: not part 1, not its own part twice', bare.includes(P3) && !bare.includes(P1) && count(bare, P3) === 1, `${count(bare, P3)} times`);
+    // A row that names its part as text (written by hand or another tool) is
+    // read by its slot's number, not left without the earlier parts.
+    const setMeta = db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?');
+    setMeta.run(JSON.stringify({ partIndex: '3', partTitle: 'Time' }), Q3);
+    const textual = tryOr(() => feedGen.feedQuestionSource(Q3));
+    setMeta.run(JSON.stringify({ partIndex: 3, partTitle: 'Time' }), Q3);
+    check('...a question whose row names its part as text still reads part 1', textual.includes(P1) && count(textual, P3) === 1, textual.slice(0, 120));
 }
 
 // ---- 3. the next part, the next topic ------------------------------------------------
@@ -184,6 +191,11 @@ console.log('--- 4. the topic readers ---');
 {
     readsTheLesson('read_topic asked for the lesson', tryOr(() => readTopic(String(T), { lessons: true }).context));
     check('...and a read that does not ask gets none', !tryOr(() => readTopic(String(T)).context).includes(P1));
+    // The lesson comes last, so a part written between two page reads only
+    // lengthens the end: the text before it keeps its offsets.
+    const withLesson = tryOr(() => readTopic(String(T), { lessons: true }).context);
+    const at = (s) => withLesson.indexOf(s);
+    check('...the lesson after the notes and the topics under it, so new parts do not move a page offset', at('THE LESSON WRITTEN') > at('PRIVATE NOTES') && at('PRIVATE NOTES') >= 0, `${at('PRIVATE NOTES')} / ${at('THE LESSON WRITTEN')}`);
     const aiToolsSrc = readFileSync(join(ROOT, 'server/aiTools.js'), 'utf8');
     check('the assistant\'s read_topic tool asks for it', /name: 'read_topic'[\s\S]{0,1200}?readTopic\([^)]*lessons: true/.test(aiToolsSrc));
     const agent = tryOr(() => agentTopic(String(T)).text);

@@ -514,8 +514,12 @@ export function feedQuestionSource(feedItemId) {
     if (!partTitle && lesson) {
         try { partTitle = JSON.parse(lesson.meta || '{}')?.partTitle || ''; } catch { /* no part title then */ }
     }
+    // The part the row names, when it names a whole number; else its slot.
     let partIndex = Math.ceil(row.seq / 2);
-    try { partIndex = JSON.parse(row.meta || '{}')?.partIndex ?? partIndex; } catch { /* the slot names the part then */ }
+    try {
+        const named = Number(JSON.parse(row.meta || '{}')?.partIndex);
+        if (Number.isInteger(named) && named > 0) partIndex = named;
+    } catch { /* the slot names the part then */ }
     return feedVerifySource(row.node_id, partTitle, lesson?.content, partIndex);
 }
 

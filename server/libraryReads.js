@@ -475,15 +475,17 @@ export function readTopic(arg, { budget = readBudget(), notes = true, lessons = 
     const sections = [];
     if (String(node.description || '').trim()) sections.push(`OVERVIEW:\n${String(node.description).trim()}`);
     for (const m of material) sections.push(`MATERIAL "${m.title}":\n${String(m.description).trim()}`);
-    if (lessons) {
-        const parts = lessonReading(node.id);
-        if (parts.length) sections.push(`THE LESSON WRITTEN FOR THIS TOPIC (what the learner is taught, part by part):\n${parts.map(p => `PART ${p.partIndex}: ${p.title}\n${p.text}`).join('\n\n')}`);
-    }
     if (notes && String(node.notes || '').trim()) {
         sections.push(`THE LEARNER'S OWN PRIVATE NOTES on this topic (theirs — use them to understand what they think; never present them as a source):\n${String(node.notes).trim()}`);
     }
     if (children.length) {
         sections.push(`TOPICS UNDER IT (nodeId · title · status):\n${children.map(c => `- ${c.id} · ${c.title} · ${c.status || 'not_started'}`).join('\n')}`);
+    }
+    // Last: parts are written while the learner studies, so a new part only
+    // lengthens the end and a `from` offset read earlier still points where it did.
+    if (lessons) {
+        const parts = lessonReading(node.id);
+        if (parts.length) sections.push(`THE LESSON WRITTEN FOR THIS TOPIC (what the learner is taught, part by part):\n${parts.map(p => `PART ${p.partIndex}: ${p.title}\n${p.text}`).join('\n\n')}`);
     }
     const header = `Topic "${node.title}" (nodeId ${node.id}, projectId ${node.project_id}) in project "${node.project_name}"${parent ? `, under "${parent.title}"` : ''} — status ${node.status || 'not_started'}${node.is_note ? ' (this is a piece of Material, not a topic)' : ''}.`;
     const body = sections.join('\n\n');
