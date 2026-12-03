@@ -1475,8 +1475,13 @@ export function SaveProposals({ saves, attachments, labels, turnKey, conversatio
 }
 
 type RememberCheck = Awaited<ReturnType<typeof api.checkRememberLine>>;
-/** The check and the press, per offered sentence, for the life of the page (like `outcomes`). */
+/**
+ * The check and the press, per offered sentence, for the life of the page (like
+ * `outcomes`). "Already in About you" is not kept: Settings may take the line
+ * out, so a card drawn again asks again.
+ */
 const rememberChecks = new Map<string, RememberCheck>();
+const keepCheck = (key: string, c: RememberCheck) => { if (!c.existed) rememberChecks.set(key, c); };
 /** `gone`: Undo found the line already taken out; Add is offered again, with no "Removed". */
 const rememberOutcomes = new Map<string, 'added' | 'undone' | 'gone'>();
 
@@ -1511,7 +1516,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
     const addToast = useStore(s => s.addToast);
     const key = `${conversationId}:${turnKey}:remember:${index}:${sentence}`;
     const [check, setCheckState] = useState<RememberCheck | undefined>(() => rememberChecks.get(key));
-    const setCheck = (c: RememberCheck) => { rememberChecks.set(key, c); setCheckState(c); };
+    const setCheck = (c: RememberCheck) => { keepCheck(key, c); setCheckState(c); };
     const [outcome, setOutcomeState] = useState(() => rememberOutcomes.get(key));
     const setOutcome = (o: 'added' | 'undone' | 'gone') => { rememberOutcomes.set(key, o); setOutcomeState(o); };
     const [busy, setBusy] = useState(false);
@@ -1519,7 +1524,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
         if (rememberChecks.has(key)) return;
         let live = true;
         api.checkRememberLine({ conversationId, sentence })
-            .then(r => { rememberChecks.set(key, r); if (live) setCheckState(r); })
+            .then(r => { keepCheck(key, r); if (live) setCheckState(r); })
             .catch(() => { /* no verdict, no offer */ });
         return () => { live = false; };
     }, [key, conversationId, sentence]);

@@ -2597,6 +2597,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         value={input}
                         onChange={e => {
                             if (!e.target.value.trim()) untypedRef.current = [];
+                            // Undo or redo can bring back a paste the list
+                            // already forgot (cleared, then Ctrl+Z): what it
+                            // restores counts as not typed, all of it.
+                            const how = (e.nativeEvent as InputEvent).inputType;
+                            if (how === 'historyUndo' || how === 'historyRedo') noteUntyped(e.target.value);
                             setInput(e.target.value);
                         }}
                         onKeyDown={e => {

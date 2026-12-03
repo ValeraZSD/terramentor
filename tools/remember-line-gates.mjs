@@ -154,6 +154,9 @@ ok('a word they never wrote is not ("a big chemistry fan")', !(await offered(A, 
 ok('text they PASTED is not theirs to offer', !(await offered(A, 'I am a certified data scientist')));
 ok('an answer they TAPPED under a question is not typed', !(await offered(A, 'I already know the basics')));
 ok('a pasted span they edited afterwards still does not count', !(await offered(A, 'I really study medicine')));
+const glued = conversation();
+say(glued, 'user', 'I study microbiology at school', ['biology']);
+ok('a pasted word they typed onto ("micro" + "biology") does not count either', !(await offered(glued, 'I study microbiology')), JSON.stringify(await check(glued, 'I study microbiology')));
 ok('a file attached to the conversation is not theirs', !(await offered(A, 'I am an expert in quantum computing')));
 ok('a library document is not theirs', !(await offered(A, 'I lecture organic chemistry at a university')));
 ok('words the assistant said (a web page it read) are not theirs', !(await offered(A, 'I am a senior engineer at a bank')));
@@ -200,6 +203,7 @@ for (const line of [
     'I go to church on Sundays',
     'Anna helped me with chemistry last year',
     'I feel sad about maths today',
+    'I like to add numbers in my head',
     'my student number is ４８２１９３７ at school',
     'my student number is ٤٨٢١٩٣٧ at school',
     'I am a feminist and I like debates',
@@ -223,6 +227,7 @@ ok('locally, a learning need of their own is theirs to keep', await refusedAs('I
 await loadExtension(strictFile);
 ok('on a strict copy, health is refused', await refusedAs('I have dyslexia so short sentences help') === 'sensitive', await refusedAs('I have dyslexia so short sentences help'));
 ok('on a strict copy, religion is refused', await refusedAs('I go to church on Sundays') === 'sensitive', await refusedAs('I go to church on Sundays'));
+ok('on a strict copy, an everyday word ("add") is not a health word', await refusedAs('I like to add numbers') === 'offered', await refusedAs('I like to add numbers'));
 ok('on a strict copy, what only the model check sees (politics) is refused', await refusedAs('I am a feminist and I like debates') === 'sensitive', await refusedAs('I am a feminist and I like debates'));
 await loadExtension(plainFile);
 ok('a sentence with no refused kind still goes (control)', await refusedAs('I study law') === 'offered', await refusedAs('I study law'));
@@ -361,7 +366,8 @@ ok('a Copy carries the sentence', writeBlocksAsText(msg).includes("I'm a nurse a
 ok('a conversation search reads the block as words', /'remember'/.test(read('server/chatSearch.js').match(/WRITE_FENCES = new Set\(\[[^\]]*\]/)?.[0] || ''));
 const drawer = read('src/components/AssistantDrawer.tsx');
 ok('the drawer says when About you is in use, with a way to edit it', /Uses About you/.test(drawer) && /\bEdit\b/.test(drawer.slice(drawer.indexOf('Uses About you') - 400, drawer.indexOf('Uses About you') + 1200)));
-const handler = (name) => { const at = drawer.indexOf(`${name}={`); return at < 0 ? '' : drawer.slice(at, drawer.indexOf('}}', at)); };
+const handler = (name) => { const at = drawer.indexOf(`${name}={`, drawer.indexOf('ref={inputRef}')); return at < 0 ? '' : drawer.slice(at, drawer.indexOf('}}', at)); };
+ok('text an Undo puts back in the composer counts as not typed', /historyUndo/.test(handler('onChange')) && /noteUntyped\(/.test(handler('onChange')), handler('onChange').slice(0, 300));
 ok('the composer notes pasted text as untyped', /noteUntyped\(/.test(handler('onPaste')), handler('onPaste').slice(0, 200));
 ok('...and dropped text', /noteUntyped\(/.test(handler('onDrop')), handler('onDrop').slice(0, 200));
 ok('every send says what it did not type', /untyped: sentUntyped/.test(drawer) && /sentUntyped = untypedOfSend\(/.test(drawer));

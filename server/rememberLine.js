@@ -66,12 +66,12 @@ const runAt = (words, at, run) => run.every((w, k) => words[at + k] === w);
  * word they did not type, so the words either side of a span never read as
  * one stretch. A span is cut as words wherever it stands, every copy of it.
  * The list holds one entry per paste, so a span pasted N times must still be
- * found N times: one found fewer times (a copy edited after the paste) takes
- * every word it held out of the whole message, so an edited paste never counts.
+ * found N times. One found fewer times was edited after the paste, perhaps
+ * typed onto ("micro" + a pasted "biology"), and where its words went cannot
+ * be told: then nothing in the message counts as typed.
  */
 export function typedWords(content, untyped) {
     let words = wordsOf(content);
-    const lost = new Set();
     const pastes = new Map();
     for (const span of untyped) {
         const cut = wordsOf(span);
@@ -86,9 +86,9 @@ export function typedWords(content, untyped) {
             if (runAt(words, i, cut)) { kept.push(null); i += cut.length; found++; } else kept.push(words[i++]);
         }
         words = kept;
-        if (found < times) for (const w of cut) lost.add(w);
+        if (found < times) return words.map(() => null);
     }
-    return words.map(w => (w !== null && lost.has(w) ? null : w));
+    return words;
 }
 
 /** `run` as one unbroken stretch of `words`. */
@@ -136,7 +136,7 @@ const PEOPLE = new Set(('mother mom mum mommy father dad daddy sister sisters br
 const STREET = /(straat|laan|weg|plein|gracht|kade|singel|dijk|strasse|straße|gasse|street|avenue|road|lane|boulevard)$/;
 const STREET_WORDS = new Set(['st', 'rd', 'ave', 'rue', 'calle', 'avenida', 'улица', 'ул', 'проспект', 'via']);
 // The plain cases on a strict copy; the model check sorts the rest.
-const SENSITIVE = new Set(('dyslexia dyslexic dyscalculia adhd add autism autistic asperger diabetes diabetic depression depressed anxiety '
+const SENSITIVE = new Set(('dyslexia dyslexic dyscalculia adhd autism autistic asperger diabetes diabetic depression depressed anxiety '
     + 'pregnant pregnancy disability disabled deaf blind epilepsy cancer illness ill sick therapy medication chronic '
     + 'dyslexie zwanger autisme depressie ziekte gehandicapt beperking '
     + 'church mosque synagogue temple muslim christian catholic protestant jewish hindu buddhist sikh atheist ramadan pray prayer '

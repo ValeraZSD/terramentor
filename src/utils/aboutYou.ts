@@ -10,13 +10,19 @@ import { api } from '../api';
  */
 export const useAboutYou = create<{ filled: boolean | null }>(() => ({ filled: null }));
 
+// Each note or read takes a number; a read's answer lands only if nothing
+// newer came first, so a slow read never puts back what a save just changed.
+let latest = 0;
+
 /** About you was just saved as `text`. */
 export function noteAboutYou(text: string): void {
+    latest++;
     useAboutYou.setState({ filled: !!text.trim() });
 }
 
 export function refreshAboutYou(): void {
+    const mine = ++latest;
     api.getSettings()
-        .then(s => useAboutYou.setState({ filled: !!String(s.user_profile ?? '').trim() }))
+        .then(s => { if (mine === latest) useAboutYou.setState({ filled: !!String(s.user_profile ?? '').trim() }); })
         .catch(() => { /* the line waits for the next read */ });
 }

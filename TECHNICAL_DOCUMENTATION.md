@@ -778,8 +778,12 @@ do files, library documents or the assistant's own words. Code then refuses ID,
 account and card numbers, passwords, contact details, other people and dates, and
 a model call sorts the rest (moods too); no readable verdict, no offer. A copy
 whose extension sets `rememberStrict` also refuses health, religion, origin,
-sexuality and politics. Graders, verifiers and question sources never receive
-About you (`promptContract.js`); `tools/remember-line-gates.mjs` holds all of it.
+sexuality and politics. A span edited after it was pasted makes the whole
+message count as not typed. Graders and verifiers never receive About you, nor
+do the answer check's question source (`questionSource`), the mastery check, the
+quiz and placement (`promptContract.js`); the other question and card writers
+(WRITE-TEST rows) read it to fit practice to the learner.
+`tools/remember-line-gates.mjs` holds all of it.
 
 **Answers to tap** (`server/chatChoices.js`, `src/utils/assistantChoices.ts`). When
 its question has a few short answers, the assistant may end the message with a
