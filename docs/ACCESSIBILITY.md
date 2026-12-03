@@ -222,16 +222,18 @@ started by hand or when its own files change; it is not part of every build. It 
 Windows machine where a screen reader may take over the screen and the speakers for several
 minutes, which is why it runs on a CI runner and not in `npm test`.
 
-Latest result, 23 November 2026, NVDA 2026.3 with Microsoft Edge:
+Latest result, 3 December 2026, NVDA 2026.3 with Microsoft Edge (14 of 14 checks pass):
 
-- Card review: after Reveal answer NVDA reads the answer ("A lens"); a rating is not confirmed
-  aloud, but the next question is read. In browse mode it also reads, and can press, the page behind
-  the review.
+- Card review: browse mode starts at the review itself ("Close review", the course, "1 of 6
+  cards"); the page behind it is not read. After Reveal answer NVDA reads the answer and the
+  ratings with when each brings the card back, in words ("Good 10 minutes or less", "Easy 1.8
+  months"). A rating is not confirmed aloud; the next question is read instead.
 - Quiz: an option is read with its text and its pressed state, and choosing one is answered
-  by "Correct". The first option is 20 presses of Tab from the top of the page; Skip to content shortens
-  that.
+  by "Correct" and the answer. The first option is 20 presses of Tab from the top of the page;
+  Skip to content shortens that.
 - Maths: ten to the power minus two is read as "10 to the negative 2 power" and one
-  thousandth as "1 over 1000". In a topic's own card list, turning a card over says only "pressed".
+  thousandth as "1 over 1000". In a topic's own card list, Reveal answer reads the answer,
+  maths included.
 - Reordering: the handle explains how to move it, and each move ("is over Light and
   telescopes") and the drop ("Dropped The night sky at Light and telescopes") are read.
 
