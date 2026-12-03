@@ -2099,6 +2099,20 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_node_sources_document ON node_sources(document_id);
 `);
 
+// A topic that sets other topics of its course side by side
+// (server/comparisonTopics.js): a course for telling things apart ends with
+// one. One row per topic it compares, `position` their course order. Goes
+// with either node.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS topic_comparisons (
+    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    compared_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (node_id, compared_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_topic_comparisons_compared ON topic_comparisons(compared_id);
+`);
+
 // The assistant's conversations (server/chatConversations.js). The per-topic
 // tutor and the one global thread became one assistant with a list of threads;
 // the migration files every existing message into one, so nothing said before

@@ -51,6 +51,7 @@ const TABLE_LIST = [
     ['chat_conversations', { class: 'content', uuid: true, derive: D([['node_id', 'nodes']], 'created_at') }],
     ['media_files', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at', ['hash']) }],
     ['node_sources', { class: 'content', uuid: true, derive: D([['node_id', 'nodes'], ['document_id', 'documents']], null, ['page_from', 'page_to', 'char_from', 'char_to']) }],
+    ['topic_comparisons', { class: 'content', uuid: true, derive: D([['node_id', 'nodes'], ['compared_id', 'nodes']], null) }],
     // A probe's questions and answers are rewritten while it runs (placement.js).
     ['placement_probes', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at') }],
     // A past paper the learner added, and its points table (server/mockExams.js).

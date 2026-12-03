@@ -287,7 +287,9 @@ export function bankHoldsUnverified({ quizId = null, nodeId = null } = {}) {
  * `[{ quizId?, index, uuid?, stem?, ghost?, ghostNodeId?, correct }]` (a
  * practice sitting's entries name no quiz — they are all from `quizId`; a
  * mastery check passes `nodeId`, and an entry naming another topic's row is
- * not its proof). Each entry is found in the stored bank by `locateAsked`.
+ * not its proof; a topic that compares others passes them too, as `nodeIds`,
+ * since its check draws from their banks: comparisonTopics.js `checkNodeIds`).
+ * Each entry is found in the stored bank by `locateAsked`.
  * The proven score and total are COUNTED from the entries: an own question
  * that is stamped unverified, gone (vetoed since it was drawn) or cannot be
  * identified leaves both, and one question named twice counts once. The
@@ -304,10 +306,15 @@ export function bankHoldsUnverified({ quizId = null, nodeId = null } = {}) {
  *
  * @returns {{score: number, total: number, removed: number, ghostResults: Array, items?: Array}}
  */
-export function provenSitting({ quizId = null, nodeId = null, asked = null, score, total, ghostResults = null }) {
+export function provenSitting({ quizId = null, nodeId = null, nodeIds = null, asked = null, score, total, ghostResults = null }) {
+    const named = [...(nodeId == null ? [] : [nodeId]), ...(Array.isArray(nodeIds) ? nodeIds : [])].map(Number);
+    const owners = named.length ? new Set(named) : null;
     const ghosts = Array.isArray(ghostResults) ? ghostResults.map(g => ({ ...g })) : ghostResults;
     if (!Array.isArray(asked) || asked.length === 0) {
-        if (!bankHoldsUnverified({ quizId, nodeId })) return { score, total, removed: 0, ghostResults: ghosts };
+        const stamped = quizId != null || owners == null
+            ? bankHoldsUnverified({ quizId, nodeId })
+            : [...owners].some(id => bankHoldsUnverified({ nodeId: id }));
+        if (!stamped) return { score, total, removed: 0, ghostResults: ghosts };
         return { score: 0, total: 0, removed: total, ghostResults: ghosts };
     }
     const cache = new Map();
@@ -330,7 +337,7 @@ export function provenSitting({ quizId = null, nodeId = null, asked = null, scor
     for (const a of asked) {
         const qid = Number(a?.quizId ?? quizId);
         const row = Number.isInteger(qid) ? rowOf(qid) : null;
-        const own = row && (nodeId == null || Number(row.nodeId) === Number(nodeId));
+        const own = row && (owners == null || owners.has(Number(row.nodeId)));
         const at = own ? locateAsked(row.qs, a) : -1;
         const q = at >= 0 ? row.qs[at] : null;
         const correct = a?.correct ? 1 : 0;
