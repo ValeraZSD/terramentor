@@ -16,6 +16,7 @@ import {
 } from './aiTools.js';
 import { getUiLanguage } from './language.js';
 import { passageTitle } from './libraryReads.js';
+import { findInChatsTool } from './chatSearch.js';
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, readSettable, settingsBefore } from './assistantSettings.js';
 import {
@@ -103,7 +104,8 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     // always on — listing, reading and searching the learner's own documents and
     // topics is local, free and needs no permission, so there is no switch for
     // it (the tutor's "Use docs" was one, and it only ever took answers away).
-    // Plus what this conversation alone has — open_attachment, when it holds files.
+    // Plus the per-conversation ones: find_in_chats (every other conversation)
+    // and open_attachment, when this one holds files.
     const tools = [...chatTools({ web: webSearchEnabled(), library: true }), ...extraTools];
 
     // The excerpts are three PASSAGES ranked by the question's wording, and a
@@ -424,7 +426,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     ({ text: ragContext, sources: ragSources, calls: toolCalls = [], tools: ragTools, items: ragItems, context: ragLooked, images: ragImages = [] } = await buildSourceContext(
         page.nodeId ?? null, page.projectId ?? null, searchText, {
             pageContext: page.text || '', history, emit, signal, native: tryNativeTools,
-            extraTools: convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : [],
+            // The learner's other conversations, read only when the model asks.
+            extraTools: [
+                findInChatsTool({ conversationId }),
+                ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : []),
+            ],
         }));
     // The snapshot names the projects it leaves out, and the tool that reads
     // one of them when this turn holds it.
