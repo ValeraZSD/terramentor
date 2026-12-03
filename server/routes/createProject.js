@@ -31,6 +31,7 @@ import { scheduleNodeSync } from '../nodeEmbeddings.js';
 import { scheduleSearchWords } from '../searchWords.js';
 import { getSetting } from '../settingsStore.js';
 import { activeGenerations } from '../creationRuns.js';
+import { keepAwake } from '../keepAwake.js';
 import { claimStaged, filesLanguage as filesLanguageOf, loadStaged, StagedClaimedError } from '../stagedDocuments.js';
 import {
     briefBlock, creationSources, hasSources, languageCheckBlock, sourceRanges, sourcesSummary, thinkBlock,
@@ -389,6 +390,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     const isCancelled = () => userCancelled && abortController.signal.aborted;
 
     let releaseSlot = null;
+    // The computer stays awake while this run builds (server/keepAwake.js).
+    let releaseAwake = null;
     // The topics this run wrote (or was handed) whose link pass has not
     // finished: kept on the project if the run stops, so a continuation knows
     // exactly which to search (creationStages.js writeTopics / linkTopic).
@@ -405,6 +408,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         clearKeepAlive();
         releaseSlot?.();
         releaseSlot = null;
+        releaseAwake?.();
+        releaseAwake = null;
         activeGenerations.delete(pendingGenKey);
         if (projectId) activeGenerations.delete(projectId);
         markSettled();
@@ -468,6 +473,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
                         queuePosition: position,
                     }));
                     if (completed) { releaseSlot(); releaseSlot = null; return; }
+                    releaseAwake = keepAwake.hold();
                     await body(run);
                 } catch (error) {
                     console.error(`[AI Creation] Error:`, error.message);
@@ -520,7 +526,14 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
 
                     finish();
                 }
-            })();
+            })().catch((err) => {
+                // The catch above threw before it reached finish(): the run is
+                // over all the same, and must not keep the computer awake.
+                console.error('[AI Creation] Ending the run failed:', err?.message);
+                releaseAwake?.();
+                releaseAwake = null;
+                try { if (!completed) finish(); } catch { /* logged above */ }
+            });
         },
     };
     return run;
