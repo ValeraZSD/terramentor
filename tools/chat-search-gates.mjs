@@ -542,23 +542,50 @@ console.log('\n7b. the searched words in the opened conversation');
             ranges[0]?.startContainer.parentElement?.tagName === 'STRONG' && ranges[1]?.startContainer.parentElement?.className === 'katex-html');
         ok('a query with no words marks nothing', words.foundRanges(root, words.queryParts(' "" ++ ')).length === 0);
 
-        // Painting: one Highlight filled by add(), never a spread of every
-        // range as arguments (a frequent word in a long conversation is tens
-        // of thousands); none clears; no Highlight API is no error.
-        const reg = new Map();
-        globalThis.CSS = { highlights: reg };
-        globalThis.Highlight = class { constructor(...a) { if (a.length) throw new RangeError('spread'); this.n = 0; } add() { this.n++; } };
-        let painted = null;
-        try { words.paintFoundWords(Array.from({ length: 200_000 }, () => ranges[0])); painted = reg.get('found-words')?.n; } catch (e) { painted = e.message; }
-        ok('200,000 marks paint as one highlight without spreading them as arguments', painted === 200_000, String(painted));
-        words.paintFoundWords([]);
-        ok('no ranges clears the marks', !reg.has('found-words'));
-        ok('the drawer can tell the browser draws marks', words.canMarkFoundWords?.() === true);
-        delete globalThis.CSS; delete globalThis.Highlight;
-        let threw = null;
-        try { words.paintFoundWords(ranges); } catch (e) { threw = e.message; }
-        ok('without the Highlight API painting is a quiet no-op, and the drawer knows not to walk the text',
-            threw === null && words.canMarkFoundWords?.() === false, threw ?? '');
+        // Drawing: JSDOM lays nothing out, so each range is given a box from
+        // its offset (8 px a letter) and each element none. A box goes under
+        // its word, on the nearest element that paints a background.
+        const { window: w2 } = new JSDOM(`<div id="root"><p>The <strong>Math</strong> B</p>
+            <p id="bubble" style="background-color: rgb(14, 116, 144)">Maths here</p></div>`);
+        const doc2 = w2.document;
+        const root2 = doc2.getElementById('root');
+        w2.Range.prototype.getClientRects = function () {
+            return [{ left: 10 + this.startOffset * 8, top: 20, width: (this.endOffset - this.startOffset) * 8, height: 16 }];
+        };
+        const hadRange = globalThis.Range;
+        globalThis.Range = w2.Range;
+        const found2 = words.foundRanges(root2, words.queryParts('math'));
+        let clear2 = null, threw2 = null;
+        try { clear2 = words.drawFoundBoxes(root2, found2); } catch (e) { threw2 = e.message; }
+        const rootLayer = [...root2.children].find(el => el.classList.contains('found-layer'));
+        const bubbleLayer = doc2.getElementById('bubble').querySelector(':scope > .found-layer');
+        ok('a found word gets a box on the element whose background it is drawn on: the panel, or the question bubble',
+            threw2 === null && rootLayer?.querySelectorAll('.found-box').length === 1 && bubbleLayer?.querySelectorAll('.found-box').length === 1,
+            threw2 ?? `${rootLayer?.childElementCount} ${bubbleLayer?.childElementCount}`);
+        const box = rootLayer?.querySelector('.found-box');
+        ok('the box is the word\'s own rectangle, a little wider and taller for its rounded corners',
+            box?.style.left === '8.5px' && box?.style.top === '19px' && box?.style.width === '35px' && box?.style.height === '18px',
+            box?.getAttribute('style'));
+        ok('the layer lies under the text (z-index -1 in an isolated surface), takes no clicks, is hidden from screen readers and ignores a space-y gap',
+            rootLayer?.getAttribute('aria-hidden') === 'true' && rootLayer?.style.zIndex === '-1' && rootLayer?.style.pointerEvents === 'none'
+            && rootLayer?.style.margin === '0px' && root2.style.isolation === 'isolate' && root2.style.position === 'relative');
+        clear2?.();
+        ok('clearing removes every box and gives the surfaces back their own style',
+            !root2.querySelector('.found-layer') && root2.style.isolation === '' && root2.style.position === '' && doc2.getElementById('bubble').style.position === '');
+        let many = null;
+        try {
+            const clearMany = words.drawFoundBoxes(root2, Array.from({ length: 10_000 }, () => found2[0]));
+            many = root2.querySelectorAll('.found-box').length;
+            clearMany();
+        } catch (e) { many = e.message; }
+        ok('a word found ten thousand times draws at most 4,000 boxes', many === 4000, String(many));
+        ok('the drawer can tell the browser measures where words are', words.canMarkFoundWords?.() === true);
+        delete w2.Range.prototype.getClientRects;
+        let threw3 = null;
+        try { words.drawFoundBoxes(root2, found2)(); } catch (e) { threw3 = e.message; }
+        ok('a browser that cannot measure ranges draws nothing, quietly, and the drawer knows not to walk the text',
+            threw3 === null && !root2.querySelector('.found-layer') && words.canMarkFoundWords?.() === false, threw3 ?? '');
+        if (hadRange === undefined) delete globalThis.Range; else globalThis.Range = hadRange;
     }
 
     // Where the view goes: rowScrollBy is the whole of toRow's arithmetic.
@@ -589,12 +616,12 @@ console.log('\n7b. the searched words in the opened conversation');
     ok('a result opens with its words marked in the messages (never their date), the first shown one on screen',
         /setFoundWords\(searched\.length \? searched : null\)/.test(drawer)
         && /const hit = firstShown\(foundRanges\(el\.querySelector\('\[data-read-turn\]'\) \?\? el, foundWords \?\? \[\]\)\);\s*scroll\.toRow\(el, hit\);/.test(drawer)
-        && /paintFoundWords\(\[\.\.\.content\.querySelectorAll\('\[data-message-id\] \[data-read-turn\]'\)\]/.test(drawer)
+        && /drawFoundBoxes\(content, \[\.\.\.content\.querySelectorAll\('\[data-message-id\] \[data-read-turn\]'\)\]/.test(drawer)
         && /rowScrollBy\([^;]*spot\?\.getBoundingClientRect\(\)\)/.test(scrollHook));
     ok('the words come from the answer on screen, never a query still on its way or a failed one',
         /const shownAnswer = searchQuery\.trim\(\) && searchFailedQ !== searchQuery\.trim\(\) \? searchFound : null;\s*const searched = shownAnswer \? queryParts\(shownAnswer\.q\) : \[\];/.test(drawer));
-    ok('the marks are redrawn when the panel is drawn anew (docked), and not walked for where they cannot show',
-        /!content \|\| !canMarkFoundWords\(\)\)/.test(drawer) && /\}, \[foundWords, open, showList, loadingHistory, messages, scroll, docked\]\);/.test(drawer));
+    ok('the marks are redrawn when the panel is drawn anew (docked) or changes width, and not walked for where they cannot show',
+        /!content \|\| !canMarkFoundWords\(\)\) return;/.test(drawer) && /new ResizeObserver\([\s\S]{0,80}requestAnimationFrame\(draw\)[\s\S]{0,120}resized\.observe\(content\);/.test(drawer) && /\}, \[foundWords, open, showList, loadingHistory, messages, scroll, docked\]\);/.test(drawer));
     ok('the marks go with the conversation: another one opened, a new chat, a question sent, a turn elsewhere followed, or a failed open',
         /jumpToRef\.current = null;\s*setFoundWords\(null\);/.test(drawer)
         && /scroll\.anchor\(lastQuestionId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer)
@@ -602,10 +629,11 @@ console.log('\n7b. the searched words in the opened conversation');
         && /switchTo\(prevId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer));
     ok('the marked word is the only mark: no message is framed or tinted for a search',
         !/foundMessageId|FOUND_MARK_MS|outline-accent/.test(drawer));
-    ok('the marks are the accent at half strength under the text\'s own colour, darken a question\'s accent bubble instead, and are system colours in forced colours (the bubble\'s rule included there, or its own colour wins)',
-        /^::highlight\(found-words\) \{\s*background-color: rgb\(var\(--accent-rgb\) \/ 0\.5\);\s*\}/m.test(css)
-        && /\.bg-accent ::highlight\(found-words\) \{\s*background-color: rgb\(0 0 0 \/ 0\.35\);\s*\}/.test(css)
-        && /forced-colors: active\)\s*\{\s*::highlight\(found-words\),\s*\.bg-accent::highlight\(found-words\),\s*\.bg-accent ::highlight\(found-words\)\s*\{\s*background-color: Mark;/.test(css));
+    ok('the boxes are rounded tints of the text accent with an edge, darken a question\'s accent bubble instead, and are the system Mark colour in forced colours',
+        /^\.found-box \{\s*border-radius: 4px;\s*background-color: rgb\(var\(--accent-fg-rgb\) \/ 0\.35\);\s*box-shadow: inset 0 0 0 1px rgb\(var\(--accent-fg-rgb\) \/ 0\.7\);/m.test(css)
+        && /\.bg-accent > \.found-layer > \.found-box \{\s*background-color: rgb\(0 0 0 \/ 0\.3\);/.test(css)
+        && /forced-colors: active\)\s*\{\s*\.found-box,\s*\.dark \.found-box,\s*\.bg-accent > \.found-layer > \.found-box\s*\{\s*forced-color-adjust: none;\s*background-color: Mark;/.test(css)
+        && !/::highlight\(found-words\)/.test(css));
 }
 
 // A library busy for a moment (another writer holds it) is a failed request

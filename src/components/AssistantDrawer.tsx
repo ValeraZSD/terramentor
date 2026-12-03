@@ -53,7 +53,7 @@ import { Button, IconButton } from './ui/Button';
 import { Chip } from './ui/Chip';
 import { TextInput } from './ui/Field';
 import { searchFieldEscape } from '../utils/escapeKey';
-import { canMarkFoundWords, firstShown, foundRanges, paintFoundWords, queryParts } from '../utils/foundWords';
+import { canMarkFoundWords, drawFoundBoxes, firstShown, foundRanges, queryParts } from '../utils/foundWords';
 import type { TFunction } from 'i18next';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
@@ -1006,12 +1006,19 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // themselves are read: a date above one is not its words.
     useEffect(() => {
         const content = scroll.contentRef.current;
-        if (!foundWords?.length || !open || showList || loadingHistory || !content || !canMarkFoundWords()) {
-            paintFoundWords([]);
-            return;
-        }
-        paintFoundWords([...content.querySelectorAll('[data-message-id] [data-read-turn]')].flatMap(el => foundRanges(el, foundWords)));
-        return () => paintFoundWords([]);
+        if (!foundWords?.length || !open || showList || loadingHistory || !content || !canMarkFoundWords()) return;
+        // The boxes are placed in pixels, so a change of the panel's width
+        // (a resize, a font arriving, a picture loading) draws them again.
+        let clear = () => {};
+        const draw = () => {
+            clear();
+            clear = drawFoundBoxes(content, [...content.querySelectorAll('[data-message-id] [data-read-turn]')].flatMap(el => foundRanges(el, foundWords)));
+        };
+        draw();
+        let frame = 0;
+        const resized = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); });
+        resized.observe(content);
+        return () => { resized.disconnect(); cancelAnimationFrame(frame); clear(); };
     }, [foundWords, open, showList, loadingHistory, messages, scroll, docked]);
 
     // A question sent from this panel goes to the top of the view, and its
