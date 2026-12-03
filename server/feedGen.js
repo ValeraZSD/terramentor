@@ -1,5 +1,5 @@
 import db, { NOT_REPORTED } from './database.js';
-import { generateResponse, getAISettings, AI_PROMPTS, buildNodeContext, questionSource, aiProvenanceFields, withAnswerScope } from './ai.js';
+import { generateResponse, getAISettings, AI_PROMPTS, questionSource, aiProvenanceFields, withAnswerScope } from './ai.js';
 import { parseObjectResponse, parseQuestionReply } from './agentic.js';
 import { getFocusNodes, normalizeModelQuestion, getFeedSettings, safeParse } from './feed.js';
 import { codeLanguageIn, countsProcedure, showsAssembly } from './answerFormats.js';
@@ -10,7 +10,7 @@ import {
     vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
-import { generateMaterial, checkLessons, checkWantsLessons, bankLessons, retireOutlineBanks } from './studyMaterial.js';
+import { generateMaterial, writeLessonCards, checkLessons, checkWantsLessons, bankLessons, retireOutlineBanks } from './studyMaterial.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
@@ -19,7 +19,8 @@ import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText } from './lessonSources.js';
 import { specFencesForReading } from './specFences.js';
-import { contextFor, coursePiece, nodeRecipe, passagesPiece } from './promptContext.js';
+import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES } from './lessonCards.js';
+import { contextBudget, contextFor, coursePiece, nodeContext, nodeRecipe, passagesPiece } from './promptContext.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, rewriteAskedFor, setRewrite, settleSlotRewrites } from './itemReports.js';
@@ -69,10 +70,9 @@ const MAX_PARTS = 5;             // a deep topic may earn up to five
 const PRACTICE_SEQ = 100;
 // What the look-ahead writes per topic. The bank matches what the gate asks for
 // when it generates one itself (MasteryGateModal requests 10), so a prepared
-// check and a waited-for check are the same assessment; the card count matches
-// the bulk dialog's default.
+// check and a waited-for check are the same assessment. Its cards are the
+// lesson's (LESSON_CARDS_MAX, server/lessonCards.js).
 const MATERIAL_QUESTIONS = 10;
-const MATERIAL_CARDS = 8;
 const LESSON_MAX_CHARS = 12000;  // DB growth cap per lesson card (a lesson with
                                  // rich ```animation runs 4–6k — see clampLesson)
 const LESSON_CONTEXT_CHARS = 4000; // lesson text fed back into question gen
@@ -1118,6 +1118,8 @@ function ownedQuestions(nodeId, { provable = false } = {}) {
 export function pendingMaterial(nodeId) {
     const fs = getFeedSettings();
     if (!fs.prepareCheck && !fs.prepareCards) return null;
+    const cards = pendingLessonCards(nodeId);
+    if (cards) return cards;
     if (nextMissing(nodeId)) return null; // still being taught
     const plan = db.prepare(`SELECT id, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
     if (!plan) return null;
@@ -1130,12 +1132,25 @@ export function pendingMaterial(nodeId) {
     // ask from the one `skippedCheck` closed (that was a bank from the outline),
     // so it does not stop this one.
     if (fs.prepareCheck && !meta.lessonCheck && checkWantsLessons(nodeId)) return { type: 'material', kind: 'mastery_check', plan };
-
-    if (fs.prepareCards && !meta.skippedCards) {
-        const has = db.prepare(`SELECT 1 FROM live_flashcards flashcards WHERE node_id = ? LIMIT 1`).get(nodeId);
-        if (!has) return { type: 'material', kind: 'flashcards', plan };
-    }
     return null;
+}
+
+/**
+ * The cards a topic's lesson makes (server/lessonCards.js), due as soon as
+ * every planned part is written: before the topic's questions, paper and
+ * bank, because they are served in the topic's own stream before its
+ * checkpoint. Once per topic, whatever cards it already holds (an older
+ * outline-only set, an import: the course-wide dedupe keeps them apart). A
+ * failure waits and is asked again (`lessonCardsFailed`), and only a run of
+ * them stops it; the `skippedCards` an older version wrote is not read.
+ */
+export function pendingLessonCards(nodeId) {
+    if (!getFeedSettings().prepareCards) return null;
+    const plan = db.prepare(`SELECT id, content, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
+    if (!plan || planIsStale(nodeId, plan)) return null;
+    if (!lessonCardsDue(safeParse(plan.meta))) return null;
+    if (!lessonPartsWritten(nodeId, plan.content)) return null;
+    return { type: 'material', kind: 'flashcards', plan };
 }
 
 /**
@@ -1238,7 +1253,7 @@ async function generateOne(f, missing, signal) {
         // Outline stays PINNED to this node (no completedTopics — quiz-gen rule),
         // but it DOES get the neighbouring topic titles, which are scope, not
         // prior knowledge: they tell it where its own topic ends.
-        const context = buildNodeContext(f.nodeId);
+        const { text: context, manifest } = nodeContext(f.nodeId, { call: 'feed.outline' });
         const actionNode = isActionNode(f.title);
         // A topic with a head start is planned as a REVIEW (headStart.js): a
         // lower ceiling, and a planner told why. The cap is enforced as well as
@@ -1252,7 +1267,7 @@ async function generateOne(f, missing, signal) {
         });
         let parts = null;
         for (let attempt = 0; attempt < 2 && !parts; attempt++) {
-            const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, job: 'courses', callId: 'feed.outline' });
+            const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, job: 'courses', callId: 'feed.outline', manifest });
             const parsed = parseObjectResponse(resp);
             const candidate = Array.isArray(parsed?.parts)
                 ? parsed.parts.map(normalizePart).filter(Boolean).slice(0, shape.cap)
@@ -1343,6 +1358,46 @@ async function generateOne(f, missing, signal) {
         return;
     }
 
+    if (missing.type === 'material' && missing.kind === 'flashcards') {
+        // The lesson's cards: written once, and a failure is asked again
+        // after a wait (`lessonCardsFailed`), until a run of failures says
+        // the lesson cannot be carded. A lesson the course already holds
+        // every card of is written too.
+        const record = (next) => {
+            const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
+            if (row) db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(next(safeParse(row.meta) || {})), missing.plan.id);
+        };
+        try {
+            const { count, noLesson } = await writeLessonCards(f.nodeId, { signal });
+            if (noLesson) {
+                // The lesson is being rewritten: its cards wait for it, no try used.
+                record(meta => lessonCardsWait(meta));
+                console.log(`[FeedGen] Cards from the lesson of "${f.title}" wait: no lesson text to write them from`);
+                return;
+            }
+            record(meta => lessonCardsWritten(meta, count));
+            console.log(`[FeedGen] Wrote ${count} cards from the lesson of "${f.title}"`);
+        } catch (err) {
+            if (signal?.aborted || err?.final === true) throw err;
+            if (isTransient(err, signal)) {
+                // Retried once by generateStep; a second failure leaves this
+                // wait in place (a success overwrites it).
+                record(meta => lessonCardsWait(meta));
+                throw err;
+            }
+            let gaveUp = false;
+            record(meta => {
+                const next = lessonCardsFailed(meta);
+                gaveUp = !!next.lessonCards.gaveUp;
+                return next;
+            });
+            console.warn(gaveUp
+                ? `[FeedGen] Cards from the lesson of "${f.title}" failed ${LESSON_CARD_TRIES} times in a row and are not asked for again (the topic's card panel still writes them): ${err.message}`
+                : `[FeedGen] Cards from the lesson of "${f.title}" failed, asked again later: ${err.message}`);
+        }
+        return;
+    }
+
     if (missing.type === 'material') {
         // A check written from the lessons is tried once per topic
         // (`pendingMaterial`): recorded however it ends, unless the burst ends
@@ -1359,20 +1414,18 @@ async function generateOne(f, missing, signal) {
         };
         try {
             const { count } = await generateMaterial(f.nodeId, missing.kind, {
-                questionCount: MATERIAL_QUESTIONS, cardCount: MATERIAL_CARDS, signal,
+                questionCount: MATERIAL_QUESTIONS, signal,
             });
-            console.log(`[FeedGen] Prepared ${count} ${missing.kind === 'flashcards' ? 'cards' : 'questions'} ahead of "${f.title}"`);
+            console.log(`[FeedGen] Prepared ${count} questions ahead of "${f.title}"`);
             // A write that left the bank short (the vetting kept too few) would
             // be asked for again on every burst: count it as a skip too.
-            const short = missing.kind === 'flashcards'
-                ? !count
-                : ownedQuestions(f.nodeId) < MIN_GATE_QUESTIONS;
+            const short = ownedQuestions(f.nodeId) < MIN_GATE_QUESTIONS;
             if (short || fromLessons) {
                 markPlan({
-                    ...(short ? { [missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck']: true } : {}),
+                    ...(short ? { skippedCheck: true } : {}),
                     ...(fromLessons ? { lessonCheck: true } : {}),
                 });
-                if (short) console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
+                if (short) console.warn(`[FeedGen] The check for "${f.title}" came out short; not asked for again`);
             }
         } catch (err) {
             // A final refusal is no verdict on the topic either: it ends the burst, unrecorded.
@@ -1390,12 +1443,12 @@ async function generateOne(f, missing, signal) {
             // otherwise spend the whole background budget on itself.
             // A failed check from the lessons on a topic that still holds a bank
             // closes only that ask: `skippedCheck` is for a topic left with none.
-            const holdsBank = missing.kind === 'mastery_check' && ownedQuestions(f.nodeId) >= MIN_GATE_QUESTIONS;
+            const holdsBank = ownedQuestions(f.nodeId) >= MIN_GATE_QUESTIONS;
             markPlan({
-                ...(holdsBank ? {} : { [missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck']: true }),
+                ...(holdsBank ? {} : { skippedCheck: true }),
                 ...(fromLessons ? { lessonCheck: true } : {}),
             });
-            console.warn(`[FeedGen] Skipped ${missing.kind} for "${f.title}": ${err.message}`);
+            console.warn(`[FeedGen] Skipped the check for "${f.title}": ${err.message}`);
         }
         return;
     }
@@ -1465,9 +1518,10 @@ async function generateOne(f, missing, signal) {
         const grounding = await lessonSourcesFor(f.nodeId, {
             topicTitle: f.title, partTitle: partInfo.title, partFocus: partInfo.focus,
         });
-        const lessonContext = contextFor(f.nodeId, [...nodeRecipe({ completedTopics: true }), 'course', 'passages'], {
+        const { text: lessonContext, manifest } = contextFor(f.nodeId, [...nodeRecipe({ completedTopics: true }), 'course', 'passages'], {
             given: { course: coursePiece(courseContextForNode(f.nodeId)), passages: passagesPiece(grounding) },
-        }).text;
+            budget: contextBudget('feed.lesson'),
+        });
         const priorParts = collectPriorParts(f.nodeId, missing.parts, missing.i);
         // A plan sized as a review is written as one, part by part. Read off
         // the PLAN, not the live head start: the parts must agree with the
@@ -1511,7 +1565,7 @@ async function generateOne(f, missing, signal) {
             );
             const answered = {};
             const candidate = stripSelfCertifyingCloser(
-                clampLesson(await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson' })),
+                clampLesson(await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson', manifest })),
                 lang,
             );
             writer = answered;
@@ -1654,7 +1708,7 @@ async function generateOne(f, missing, signal) {
     // Assessment context stays PINNED: the node's own curriculum (Overview
     // included — that is where a topic's real expectations live) and the
     // outline, but never the completed-topics list.
-    const qContext = buildNodeContext(f.nodeId);
+    const { text: qContext, manifest } = nodeContext(f.nodeId, { call: 'feed.question' });
     const verifySource = feedVerifySource(f.nodeId, partTitle, missing.lesson.content);
 
     let question = null;
@@ -1691,7 +1745,7 @@ async function generateOne(f, missing, signal) {
             language: type === 'code' ? qLanguage : null,
             priorFault: fault,
         });
-        const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', callId: 'feed.question' });
+        const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', callId: 'feed.question', manifest });
         const candidate = normalizeModelQuestion(parseQuestionReply(resp));
         if (!candidate) {
             fault = 'the previous attempt did not produce a valid JSON object in the required shape';
@@ -1837,10 +1891,13 @@ async function runBurst() {
             const creating = interactiveWorkActive();
             // A finished topic is on the list only for the lesson the learner
             // asked for, and drops off once it is written: no questions, no
-            // material, no re-checks.
+            // material, no lesson cards, no re-checks. Once taught, an open
+            // topic's lesson cards come next: they are served on its page
+            // before its checkpoint.
             let hit = pickTarget(wanted, f => {
                 const step = nextMissing(f.nodeId, { lessonsOnly: f.closed });
-                return creating && step && !TEACHING_STEPS.has(step.type) ? null : step;
+                if (creating) return step && !TEACHING_STEPS.has(step.type) ? null : step;
+                return step ?? (f.closed ? null : pendingLessonCards(f.nodeId));
             }, f => {
                 if (f.closed) { requested.delete(f.nodeId); closedAsked.delete(f.nodeId); }
                 else if (!creating && !pendingMaterial(f.nodeId)) requested.delete(f.nodeId);
@@ -1879,6 +1936,12 @@ async function runBurst() {
             // run whatever the buffer says.
             if (!hit) {
                 hit = pickTarget([...wantedOpen, ...teachable], f => pendingLessonCheck(f.nodeId));
+            }
+            // A written lesson's cards: served in the topic's stream before its
+            // checkpoint, so they go before anything only that checkpoint
+            // needs, and never wait behind other topics' widgets and paper.
+            if (!hit) {
+                hit = pickTarget([...wantedOpen, ...teachable], f => pendingLessonCards(f.nodeId));
             }
             // The check (and the cards) of a topic the learner opened on
             // purpose. The focus window's topics wait for the last tier, because

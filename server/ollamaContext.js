@@ -35,7 +35,7 @@ function textOf(content) {
  * Chinese, Japanese and Korean, whose tokenizers spend a token or more on
  * most characters.
  */
-function tokensOf(text) {
+export function tokensOf(text) {
     let ascii = 0, other = 0, cjk = 0;
     for (const ch of text) {
         const c = ch.codePointAt(0);

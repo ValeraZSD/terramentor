@@ -1748,6 +1748,15 @@ addColumnIfMissing('flashcards', 'stability_fast', 'REAL DEFAULT NULL');
 // (`spokenLine`) decide its speakers. `[]` = marked, nothing to say.
 addColumnIfMissing('flashcards', 'say', 'TEXT DEFAULT NULL');
 
+// **Where a model-written card came from** (server/lessonCards.js): `lesson` =
+// written from the topic's own lesson text, so the lesson's end lists it and a
+// learner can take it out there. NULL = any other path (a hand-made card, an
+// import, a card written from the outline alone). `term` is the word, phrase or
+// term the card teaches, as the lesson wrote it: the key the course-wide dedupe
+// compares, so "What does de fiets mean?" and "Translate: de fiets" are one card.
+addColumnIfMissing('flashcards', 'origin', 'TEXT DEFAULT NULL');
+addColumnIfMissing('flashcards', 'term', 'TEXT DEFAULT NULL');
+
 // **What this node IS**: `topic` (something that can be taught, proven, embedded
 // and drawn on the map) or `pagination` (a slice the importer cut out of a
 // deck's card order, named "Stage 7", which is a place in a sequence and not a
