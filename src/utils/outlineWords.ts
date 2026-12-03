@@ -5,10 +5,12 @@ import { isOneLevelCourse, isWrittenInPhases } from './tree';
 /**
  * What the Outline board calls the rows at the top of a course: its phases,
  * the name course creation, the plan and the dashboard give them, or its
- * topics in a course with no phases (`isOneLevelCourse`, the rule the sidebar
- * and the dashboard follow). Each entry is a key; the render site does `t()`.
+ * topics in a course with no phases (`isOneLevelCourse`, the rule the dashboard
+ * follows). Each entry is a key; the render site does `t()`.
+ * The board's Add button always adds a phase: a topic is added by the list's
+ * own last row.
  */
-const PHASE_WORDS = {
+export const PHASE_WORDS = {
     heading: k('Phases'),
     add: k('Add phase'),
     create: k('Create phase'),
@@ -55,10 +57,14 @@ export function topLevelWords(tree: TreeNode[], project?: CourseShape): TopLevel
     return isOneLevelCourse(tree, project) ? TOPIC_WORDS : PHASE_WORDS;
 }
 
+/** The heading over a board holding phases and topics at its top, side by side. */
+export const MIXED_HEADING = k('Phases and topics');
+
 /**
- * The toast for a new row, read from the course as it was before the row went
- * in: a row at the top is named as the board's Add button named it.
+ * The toast for a new row: a phase is made with its first topic, so a row
+ * that comes with one is a phase; any other row added is a topic, whichever
+ * door added it (the list's last row, a phase card, a section's menu).
  */
-export function createdToast(tree: TreeNode[], project: CourseShape, parentId: number | null | undefined): string {
-    return parentId == null ? topLevelWords(tree, project).created : k('Item created');
+export function createdToast(nodeData: { first_topic?: string | null }): string {
+    return nodeData.first_topic != null ? PHASE_WORDS.created : TOPIC_WORDS.created;
 }
