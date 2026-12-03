@@ -527,7 +527,9 @@ function parseOutline(text: string): OutlineProposal | null {
     const ops: OutlineOp[] = [];
     for (const line of text.split('\n')) {
         const m = line.match(OUTLINE_LINE_RE);
-        const verb = m ? OUTLINE_VERBS[m[1].trim().toLowerCase().replace(/\s+/g, ' ')] : undefined;
+        const word = m ? m[1].trim().toLowerCase().replace(/\s+/g, ' ') : '';
+        // Own keys only: `constructor:` would read Object.prototype's.
+        const verb = m && Object.prototype.hasOwnProperty.call(OUTLINE_VERBS, word) ? OUTLINE_VERBS[word] : undefined;
         if (!m || !verb) continue;
         if (verb === 'course') { projectId ??= asId(m[2]); continue; }
         const op = parseOutlineLine(verb, m[2]);
@@ -753,6 +755,7 @@ export function similarFront(proposed: string, existing: string[]): string | nul
  */
 export function writeBlocksAsText(content: string): string {
     if (!content.includes('`')) return content;
+    let outlinesCopied = 0;
     const asText = (kind: string, inner: string) => {
         if (kind.toLowerCase() === 'card') {
             const card = parseCard(inner);
@@ -780,7 +783,9 @@ export function writeBlocksAsText(content: string): string {
         // nothing outside this app, so it is said as what it is.
         if (kind.toLowerCase() === 'outline') {
             const o = parseOutline(inner);
-            if (!o) return '';
+            // One outline a message, as the preview offers: a second is not carried.
+            if (!o || outlinesCopied >= MAX_OUTLINES) return '';
+            outlinesCopied++;
             return o.ops.map(op => (op.op === 'section' ? `New section: ${op.title}`
                 : op.op === 'add' ? `New topic: ${op.title}${op.description ? ` (${op.description})` : ''}`
                     : op.op === 'describe' ? `New description: ${op.description}`
