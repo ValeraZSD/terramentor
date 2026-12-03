@@ -403,7 +403,7 @@ function useAppliedChange({ kind, targetId, projectId, changes, outcomeKey, sour
         if (!editOutcomes.has(outcomeKey) && source) {
             api.getAssistantEdit(source)
                 .then(({ edit }) => {
-                    if (!live || !edit) return;
+                    if (!live || !edit || edit.kind === 'outline') return;
                     setOutcome({ state: edit.undone ? 'undone' : 'applied', editId: edit.id, before: edit.before });
                 })
                 .catch(() => { /* no record is a fresh preview */ });
@@ -1214,7 +1214,7 @@ function LinkPreview({ link, label, turnKey, index, check: previewed }: { link: 
         if (linkOutcomes.has(key) || !source) return;
         let live = true;
         api.getAssistantEdit(source)
-            .then(({ edit }) => { if (live && edit) setOutcome({ state: edit.undone ? 'undone' : 'saved', editId: edit.id, title: String(edit.after.title ?? '') }); })
+            .then(({ edit }) => { if (live && edit && edit.kind !== 'outline') setOutcome({ state: edit.undone ? 'undone' : 'saved', editId: edit.id, title: String(edit.after.title ?? '') }); })
             .catch(() => { });
         return () => { live = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1341,7 +1341,7 @@ function SavePreview({ save, attachment, heading, turnKey, index, conversationId
         let live = true;
         api.getAssistantEdit(source)
             .then(({ edit }) => {
-                if (!live || !edit) return;
+                if (!live || !edit || edit.kind === 'outline') return;
                 setOutcome(edit.undone && edit.kept?.length && edit.current
                     ? { state: 'kept', editId: edit.id, projectId: edit.current.projectId, nodeId: edit.current.nodeId }
                     : { state: edit.undone ? 'undone' : 'saved', editId: edit.id, projectId: Number(edit.after.projectId), nodeId: edit.after.nodeId == null ? null : Number(edit.after.nodeId) });

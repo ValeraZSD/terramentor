@@ -540,18 +540,30 @@ export interface AssistantEditResult {
     current: Record<string, string | number>;
 }
 
-export interface AssistantEditRecord {
+interface AssistantEditRecordBase {
     id: number;
-    kind: AssistantEditKind | 'link' | 'attachment' | 'outline';
     targetId: number;
-    before: Record<string, string | number | null>;
-    /** An outline change's record holds the steps it applied instead of fields. */
-    after: Record<string, string | number> & { steps?: OutlineStep[] };
     undone: boolean;
     /** A saved file whose Undo kept it (renamed or moved since), and where it is now. */
     kept?: string[];
     current?: { projectId: number; nodeId: number | null };
 }
+
+/** A change of fields: what each field was and what it became. */
+interface FieldEditRecord extends AssistantEditRecordBase {
+    kind: AssistantEditKind | 'link' | 'attachment';
+    before: Record<string, string | number | null>;
+    after: Record<string, string | number>;
+}
+
+/** An outline change: its record holds the steps it applied instead of fields. */
+interface OutlineEditRecord extends AssistantEditRecordBase {
+    kind: 'outline';
+    before: Record<string, unknown>;
+    after: { steps?: OutlineStep[] };
+}
+
+export type AssistantEditRecord = FieldEditRecord | OutlineEditRecord;
 
 /** A place in a course's outline as a step names it; `new` = a section the same block makes. */
 export interface OutlinePlace { id: number | null; title: string; new?: boolean }
