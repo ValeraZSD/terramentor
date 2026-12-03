@@ -649,14 +649,17 @@ export function isTransient(err, signal) {
  * the rows that were deleted to make room for it.
  */
 async function generateStep(target, missing, signal) {
+    // Read once for both tries: the retry reuses what was read for the first
+    // (its parts, its lesson), so a scope changed in between drops it too.
+    const scope = scopeOf(target.nodeId);
     try {
-        await generateOne(target, missing, signal);
+        await generateOne(target, missing, signal, scope);
     } catch (err) {
         if (!isTransient(err, signal)) throw err;
         console.warn(`[FeedGen] Transient failure on "${target.title}" (${missing.type}), retrying once: ${err.message}`);
         await new Promise(r => setTimeout(r, RETRY_DELAY_MS));
         if (signal?.aborted) throw err;
-        await generateOne(target, missing, signal);
+        await generateOne(target, missing, signal, scope);
     }
 }
 
@@ -1159,13 +1162,13 @@ function scopeOf(nodeId) {
 ${row.description ?? ''}` : null;
 }
 
-async function generateOne(f, missing, signal) {
-    // The scope as this step starts. A new scope applied while it is writing
+async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
+    // The scope as the step started. A new scope applied while it is writing
     // (server/outlineEdits.js clears the unread items written before it) makes
     // what it wrote stale: it stores nothing, and the next step writes anew.
-    const scope = scopeOf(f.nodeId);
     const scopeMoved = () => {
-        if (scopeOf(f.nodeId) === scope) return false;
+        // A topic deleted meanwhile has no scope: nothing is written for it.
+        if (scope != null && scopeOf(f.nodeId) === scope) return false;
         console.warn(`[FeedGen] Dropped a ${missing.type} for "${f.title}": its topic changed while it was written`);
         return true;
     };
