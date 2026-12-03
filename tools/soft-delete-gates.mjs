@@ -543,6 +543,27 @@ console.log('\n--- a delete or a restore reaches what is worked out from the row
     SD.purge('projects', ownDeck);
     ok('control: a purge still removes the reviews logged on its own cards',
         db.prepare('SELECT COUNT(*) FROM review_log WHERE card_id = ?').pluck().get(ownCard) === 0);
+    // Imported three times, the first two copies deleted: the review keeps the
+    // first copy's card, so emptying the second copy and then undoing the
+    // third still leaves it with the first.
+    const chainLog = [{ cid: 3, id: 1_700_000_600_000, ease: 3, type: 1, lastIvl: 1 }];
+    const copy = (n) => {
+        const p = project(`Anki deck, copy ${n}`);
+        const c = card(node(p, null, `Copy ${n} topic`), `Anki card, copy ${n}`);
+        importAnkiRevlog(chainLog, () => c);
+        return { p, c };
+    };
+    const copy1 = copy(1);
+    SD.softDelete('projects', copy1.p);
+    const copy2 = copy(2);
+    SD.softDelete('projects', copy2.p);
+    const copy3 = copy(3);
+    ok('control: the third copy holds the review', holder(chainLog[0].id) === copy3.c);
+    SD.purge('projects', copy2.p);
+    SD.softDelete('projects', copy3.p);
+    SD.purge('projects', copy3.p);
+    ok('…and with the second copy emptied, Undo of the third gives it back to the first copy\'s card',
+        holder(chainLog[0].id) === copy1.c, `holder ${holder(chainLog[0].id)}`);
 }
 
 // ============================================================================
@@ -555,6 +576,8 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     // Runs on each request before the stub answers: a row below deletes a
     // topic while its file's embedding call is out.
     let onRequest = null;
+    // A vision model's answer, when a row below wants one.
+    let chatReply = null;
     const stub = createServer((req, res) => {
         let body = '';
         req.on('data', c => { body += c; });
@@ -565,7 +588,10 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
             try { input = JSON.parse(body || '{}').input ?? []; } catch { }
             const texts = Array.isArray(input) ? input : [input];
             res.setHeader('content-type', 'application/json');
-            res.end(JSON.stringify({ embeddings: texts.map(() => [0.5, 0.5, 0.5, 0.5]) }));
+            res.end(JSON.stringify({
+                embeddings: texts.map(() => [0.5, 0.5, 0.5, 0.5]),
+                ...(chatReply ? { choices: [{ message: { role: 'assistant', content: chatReply } }] } : {}),
+            }));
         });
     });
     await new Promise(r => stub.listen(0, '127.0.0.1', r));
@@ -618,6 +644,12 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     ins("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, 'twice.png', 'image/png', 'image', 20)", keep, hTwice);
     ins('INSERT INTO flashcards (node_id, front, back, media) VALUES (?, ?, ?, ?)', kTopic, 'twice card', 'back',
         JSON.stringify({ front: [{ hash: hTwice, kind: 'image', name: 'twice.png' }] }));
+    // One in the course about to be deleted and in a live English course, its
+    // rows undescribed: the description race below.
+    const hRace = picture(lc, lTopic, 'race');
+    const raceCourse = project('Race course');
+    db.prepare("UPDATE projects SET content_language = 'en' WHERE id = ?").run(raceCourse);
+    picture(raceCourse, node(raceCourse, null, 'Race topic'), 'race');
     // And one in two live courses: the first course's card was deleted and its
     // row has a description, the second course's card is live and its row has none.
     const hMoved = picture(keep, kTopic, 'moved', { deleteCard: true });
@@ -750,8 +782,21 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     process.env.AI_BASE_URL = `http://127.0.0.1:${stub.address().port}/v1`;
     set.run('ai_enabled', 'true');
     const moved = await describeMedia(hMoved, { model: 'stub' });
+    // While the model works on a picture, the live course's author writes its
+    // description. The author's text wins, and the model's answer must not
+    // land on the deleted course's row and report itself stored.
+    const raceRow = (p) => db.prepare('SELECT description, described_by FROM media_files WHERE hash = ? AND project_id = ?').get(hRace, p);
+    const priorHook = onRequest;
+    chatReply = 'A red circle on a white background, with a black arrow pointing at it from the left side.';
+    onRequest = () => db.prepare("UPDATE media_files SET description = 'Written by the author', described_by = 'author' WHERE hash = ? AND project_id = ?").run(hRace, raceCourse);
+    const raced = await describeMedia(hRace, { model: 'stub' });
+    onRequest = priorHook;
+    chatReply = null;
     set.run('ai_enabled', 'false');
     process.env.AI_BASE_URL = closedPort;
+    ok('a description an author wrote while the model worked wins, and the deleted course\'s row is left as it was',
+        raced.reason === 'already described' && raced.description === 'Written by the author' && !raceRow(lc)?.description,
+        `${JSON.stringify(raced)} deleted row ${JSON.stringify(raceRow(lc))}`);
     ok('…and one in two live courses from the row of the course whose card shows it',
         moved.reason !== 'already described' && moved.reason !== 'no such media' && !String(moved.description ?? '').includes(LEAK), JSON.stringify(moved));
     const askedIn = sent.slice(sentBefore).join('\n');
@@ -793,8 +838,10 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     ok('a picture of a deleted bank is still served to the kept record of a sitting that asked it',
         (await served(sat.hash)).every(s => s === 200), JSON.stringify(await served(sat.hash)));
     ok('…and to a course mock that asked it', (await served(mocked.hash)).every(s => s === 200), JSON.stringify(await served(mocked.hash)));
-    ok('…but it is not listed or queued for a description, as no live card or bank shows it',
-        !pendingDescriptions().map(p => p.hash).includes(sat.hash));
+    const listedNow = ((await call('GET', '/api/media-descriptions?limit=200')).json?.items || []).map(i => i.hash);
+    const queuedNow = pendingDescriptions().map(p => p.hash);
+    ok('…but neither is listed or queued for a description, as no live card or bank shows them',
+        [sat.hash, mocked.hash].every(h => !listedNow.includes(h) && !queuedNow.includes(h)), JSON.stringify({ listedNow, queuedNow }));
     const unasked = bankPicture(keep, kTopic, `${LEAK}-unasked`);
     ok('control: a live bank\'s picture is queued for a description', pendingDescriptions().map(p => p.hash).includes(unasked.hash));
     SD.softDelete('quizzes', unasked.bank);

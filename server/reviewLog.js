@@ -49,9 +49,15 @@ const insertStmt = db.prepare(`
 // new card (as the deck's uuids do, softDelete.js releaseUuid). A card deleted
 // inside a live deck keeps its reviews for its own restore. The review keeps
 // the card it came from, so a purge of the new card (Undo of the import) hands
-// it back (database.js, flashcards_reclaimed_reviews_back).
+// it back (database.js, flashcards_reclaimed_reviews_back). Taken again by a
+// third import, it keeps the first card while that card is still kept, so a
+// later purge of the copy in between does not take the review with it.
 const reclaimStmt = db.prepare(`
-    UPDATE review_log SET card_id = ?, reclaimed_from = card_id WHERE source = 'anki' AND external_id = ?
+    UPDATE review_log SET card_id = ?,
+        reclaimed_from = CASE WHEN reclaimed_from IS NOT NULL
+                                   AND EXISTS (SELECT 1 FROM flashcards f /* with deleted */ WHERE f.id = review_log.reclaimed_from)
+                              THEN reclaimed_from ELSE card_id END
+      WHERE source = 'anki' AND external_id = ?
       AND card_id IN (SELECT f.id FROM flashcards f /* with deleted */
                       JOIN nodes n /* with deleted */ ON n.id = f.node_id
                       JOIN projects p /* with deleted */ ON p.id = n.project_id

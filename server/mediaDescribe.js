@@ -279,8 +279,11 @@ export async function describeMedia(hash, { force = false, model, signal, projec
     // tutor are both quoting downstream.
     // The model took up to 90 s; a person may have written a description in
     // that time. Their text wins, so the write only lands where none stands.
+    // A deleted course's row is left as it was: it is not described, and a
+    // write there must not read as this picture's description landing.
     const wrote = db.prepare(`UPDATE media_files SET description = ?, described_by = ?, generated_by = ?
-        WHERE hash = ? AND (description IS NULL OR description = '' OR described_by = 'vision')`)
+        WHERE hash = ? AND (description IS NULL OR description = '' OR described_by = 'vision')
+          AND project_id IN (SELECT id FROM live_projects)`)
         .run(clean, 'vision', aiProvenance({ job: 'vision' }), hash);
     if (wrote.changes === 0) {
         // The text that won, not the one read before the model was asked.

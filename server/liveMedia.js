@@ -6,7 +6,8 @@
 // their topic or course) the row stays, so Restore has the file to show again.
 // Until then the file is not live content: it is not listed, described by a
 // model, served or exported. A row is in use while a live card or a live bank
-// of its own course names its hash.
+// of its own course names its hash. One exception, for serving only: a kept
+// sitting record of a live topic or course that names it (`shownMediaRow`).
 
 import db from './database.js';
 
@@ -67,7 +68,7 @@ export const mediaInUse = (hash) => !!inUseMediaRow(hash);
 // its pictures. Only for a live topic or course holding a copy of the file.
 let recordStmt = null;
 /**
- * The `media_files` row a picture is served and described from: one in use
+ * The `media_files` row a picture and its `/info` are served from: one in use
  * (`inUseMediaRow`), else one a kept sitting record of a live course names.
  * The second kind is served only: it is not listed, swept or described.
  */
