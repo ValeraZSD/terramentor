@@ -284,7 +284,7 @@ export async function describeMedia(hash, { force = false, model, signal, projec
         .run(clean, 'vision', aiProvenance({ job: 'vision' }), hash);
     if (wrote.changes === 0) {
         // The text that won, not the one read before the model was asked.
-        const now = db.prepare('SELECT description FROM media_files WHERE hash = ? LIMIT 1').get(hash);
+        const now = inUseMediaRow(hash, row.project_id);
         return { ok: true, description: now?.description ?? null, reason: 'already described' };
     }
     return { ok: true, description: clean };

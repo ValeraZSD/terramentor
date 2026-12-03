@@ -515,6 +515,34 @@ console.log('\n--- a delete or a restore reaches what is worked out from the row
     SD.softDelete('projects', ankiDeck);
     const again = importAnkiRevlog(revlog, () => ankiNew);
     ok('a review on a card whose deck is deleted moves to the card imported again', again.imported === 1 && holder(revlog[0].id) === ankiNew, JSON.stringify(again));
+
+    // Undo of that second import removes its deck for good (AnkiImportModal:
+    // delete, then purge). The reviews it took over go back to the deleted
+    // deck's card, so restoring that deck brings its history.
+    const undoLog = [{ cid: 2, id: 1_700_000_500_000, ease: 3, type: 1, lastIvl: 1 }];
+    const firstDeck = project('Anki deck to undo');
+    const firstCard = card(node(firstDeck, null, 'First import topic'), 'Anki card, first import');
+    importAnkiRevlog(undoLog, () => firstCard);
+    SD.softDelete('projects', firstDeck);
+    const redo = project('Anki deck to undo, imported again');
+    const redoCard = card(node(redo, null, 'Second import topic'), 'Anki card, second import');
+    const taken = importAnkiRevlog(undoLog, () => redoCard);
+    ok('control: the second import takes the review from the deleted deck', taken.imported === 1 && holder(undoLog[0].id) === redoCard, JSON.stringify(taken));
+    SD.softDelete('projects', redo);
+    const purged = SD.purge('projects', redo);
+    ok('Undo of an import that took a deleted deck\'s review gives it back to that deck\'s card', purged.purged === true && holder(undoLog[0].id) === firstCard,
+        `${JSON.stringify(purged)} holder ${holder(undoLog[0].id)}`);
+    SD.restore('projects', firstDeck);
+    ok('…so restoring that deck brings its imported review', !raw('projects', firstDeck).deleted_at && holder(undoLog[0].id) === firstCard);
+    // A review the app logged on the second import's card is that card's own:
+    // it goes with the purge.
+    const ownDeck = project('Anki deck, own reviews');
+    const ownCard = card(node(ownDeck, null, 'Own topic'), 'Anki card reviewed here');
+    db.prepare("INSERT INTO review_log (card_id, reviewed_at, rating, source) VALUES (?, '2026-11-01T10:00:00.000Z', 3, 'app')").run(ownCard);
+    SD.softDelete('projects', ownDeck);
+    SD.purge('projects', ownDeck);
+    ok('control: a purge still removes the reviews logged on its own cards',
+        db.prepare('SELECT COUNT(*) FROM review_log WHERE card_id = ?').pluck().get(ownCard) === 0);
 }
 
 // ============================================================================
@@ -734,6 +762,10 @@ console.log('\n--- what a deleted course or topic holds is sent, served and expo
     ok('control: a live card\'s picture is served', (await served(hLive)).every(s => s === 200));
     ok('…and one of a deleted course or of only a deleted card is a 404', [...await served(hCourse), ...await served(hCard)].every(s => s === 404),
         JSON.stringify([await served(hCourse), await served(hCard)]));
+    const twiceInfo = await call('GET', `/api/media/${hTwice}/info`);
+    ok('a picture also in a live course reads its info from the live course\'s row, not the deleted one\'s',
+        twiceInfo.status === 200 && twiceInfo.json?.project_id === keep && !twiceInfo.text.includes(LEAK),
+        `${twiceInfo.status} ${twiceInfo.text.slice(0, 200)}`);
 
     // 4. The course file carries only the files its live cards show.
     const bundle = await fetch(`${base}/api/export/${keep}/bundle`);
