@@ -101,6 +101,12 @@ ok('no course line, no proposal', splitWriteBlocks('```outline\nadd: 12 | X\n```
 const copy = writeBlocksAsText(BLOCK);
 ok('a Copy carries the new titles and words, no ids', copy.includes('Ordering in a café') && copy.includes('Greetings, introductions and small talk')
     && !/\b(41|44|46)\b/.test(copy) && !copy.includes('```'), copy);
+const twoBlocks = '```outline\ncourse: 7\nadd: 12 | First block topic\n```\n\n```outline\ncourse: 7\nadd: 12 | Second block topic\n```';
+const twoCopy = writeBlocksAsText(twoBlocks);
+ok('a Copy carries the one outline the preview offers, not a second', splitWriteBlocks(twoBlocks).outlines?.length === 1
+    && twoCopy.includes('First block topic') && !twoCopy.includes('Second block topic'), twoCopy);
+const inherited = splitWriteBlocks('```outline\ncourse: 7\nconstructor: 5\ntoString: 6\nskip: 8\n```').outlines?.[0]?.ops;
+ok('a line named like an inherited property (constructor:, toString:) is no step', JSON.stringify(inherited) === JSON.stringify([{ op: 'skip', node: 8 }]), JSON.stringify(inherited));
 
 // ---- stub model ---------------------------------------------------------------------------
 const modelCalls = [];
@@ -485,6 +491,64 @@ ok('a deleted topic emptied from Recently deleted before the Undo is named, not 
 const pHolder = (await preview([{ op: 'remove', node: holder }])).json?.steps?.[0];
 ok('a topic with a note under it is skipped, not deleted with the note', pHolder?.ok && pHolder.op === 'skip' && pHolder.asked === 'remove', JSON.stringify(pHolder));
 
+// ---- 7c. edges a review found ----------------------------------------------------------------
+section('7c. ids, scopes, closed topics, section deletes and Undo against later edits');
+const badIds = await Promise.all([true, [basics], { id: basics }].map(v => preview([{ op: 'remove', node: v }])));
+ok('true, an array or an object is no node id (true would read as 1)', badIds.every(r => r.status === 400), badIds.map(r => r.status).join(','));
+const skipThenAdd = await reasonsOf([{ op: 'skip', node: colours }, { op: 'add', parent: colours, title: 'Shades' }]);
+ok('a topic this block skips takes no new topic under it, as the next block would refuse', skipThenAdd[0] === 'ok' && /you have started/.test(skipThenAdd[1] ?? ''), skipThenAdd.join(' / '));
+const longScope = await reasonsOf([{ op: 'add', parent: travel, title: 'Long scope', description: 'word '.repeat(200) }]);
+ok('a new topic whose scope is refused is refused, not added without it', /one or two sentences/.test(longScope[0] ?? ''), longScope.join(' / '));
+ok('...a topic with no scope given is still fine', (await reasonsOf([{ op: 'add', parent: travel, title: 'No scope' }]))[0] === 'ok');
+const addThenDrop = await reasonsOf([{ op: 'add', parent: travel, title: 'Into a held section' }, { op: 'remove', node: travel }]);
+ok('a section holding progress is not skipped while this block adds a topic to it (the new one would stay open)', addThenDrop[0] === 'ok' && /puts something into/.test(addThenDrop[1] ?? ''), addThenDrop.join(' / '));
+const addThenSkip = await reasonsOf([{ op: 'add', parent: spare, title: 'Into a skipped section' }, { op: 'skip', node: spare }]);
+ok('...nor one a skip names', addThenSkip[0] === 'ok' && /not skipped/.test(addThenSkip[1] ?? ''), addThenSkip.join(' / '));
+const loneStep = (await preview([{ op: 'remove', node: lone }])).json?.steps?.[0];
+ok('a section with one topic is deleted as a section, with everything in it', loneStep?.ok && loneStep.op === 'remove' && loneStep.section === true, JSON.stringify(loneStep));
+const twins = await reasonsOf([
+    { op: 'section', parent: null, title: 'Grammar' }, { op: 'add', parent: 'new', title: 'Articles' },
+    { op: 'section', parent: 'new', title: 'Grammar' }, { op: 'add', parent: 'new', title: 'Plurals' },
+]);
+ok('a second new section with the name of one this block makes is refused (the preview could not tell them apart)', twins[0] === 'ok' && /already there/.test(twins[2] ?? ''), twins.join(' / '));
+
+// Undo of a section's new scope leaves its lesson items alone, as Apply did.
+const travelOps = [{ op: 'describe', node: travel, description: 'Trains, buses and tickets.' }];
+const aTravel = await apply(travelOps, (await preview(travelOps)).json.stamp);
+const laterItem = feed(travel, 7, false);
+await undo(aTravel.json.id);
+ok('Undo of a section\'s new scope keeps a lesson item made since', feedRows(travel).some(r => r.id === laterItem), JSON.stringify(feedRows(travel)));
+db.prepare('DELETE FROM feed_items WHERE id = ?').run(laterItem);
+
+// Undo writes a list it puts a row back into in one order: what the learner
+// placed after a restored row since stays after it.
+const ordHome = node(course, null, 'Order home', 7);
+const ordD = node(course, ordHome, 'Order D', 0);
+node(course, ordHome, 'Order keeps', 1);
+const ordPart = node(course, null, 'Order part', 8);
+const ordA = node(course, ordPart, 'Order A', 0);
+node(course, ordPart, 'Order B', 1);
+const ordOps = [{ op: 'move', node: ordA, under: ordHome }];
+const aOrd = await apply(ordOps, (await preview(ordOps)).json.stamp);
+db.prepare('UPDATE nodes SET parent_id = ?, position = 1 WHERE id = ?').run(ordPart, ordD);
+await undo(aOrd.json.id);
+ok('Undo keeps a topic placed since after the one it was put after', titlesUnder(ordPart).join('|') === 'Order A|Order B|Order D'
+    && positionsUnder(ordPart).join(',') === '0,1,2', `${titlesUnder(ordPart).join('|')} @ ${positionsUnder(ordPart).join(',')}`);
+
+// A new topic re-described or moved since its Apply is the learner's now.
+const madeOps = [{ op: 'add', parent: basics, title: 'Made then edited', description: 'As the assistant wrote it.' }, { op: 'add', parent: basics, title: 'Made then moved' }];
+const aMade = await apply(madeOps, (await preview(madeOps)).json.stamp);
+const [madeEdited, madeMoved] = aMade.json.created;
+db.prepare("UPDATE nodes SET description = 'In my own words.' WHERE id = ?").run(madeEdited);
+db.prepare('UPDATE nodes SET parent_id = ?, position = 9 WHERE id = ?').run(travel, madeMoved);
+const uMade = await undo(aMade.json.id);
+ok('Undo keeps a new topic the learner re-described or moved since, and names both', !!live(madeEdited) && !!live(madeMoved)
+    && uMade.json?.kept?.includes('Made then edited') && uMade.json.kept.includes('Made then moved'), JSON.stringify(uMade.json));
+const aPlain = await apply([{ op: 'add', parent: basics, title: 'Made untouched', description: 'Left alone.' }], (await preview([{ op: 'add', parent: basics, title: 'Made untouched', description: 'Left alone.' }])).json.stamp);
+await undo(aPlain.json.id);
+ok('...one left alone still goes', !live(aPlain.json.created[0]));
+for (const id of [madeEdited, madeMoved]) db.prepare("UPDATE nodes SET deleted_at = '2026-12-01T00:00:00.000Z' WHERE id = ?").run(id);
+
 // ---- 8. refusals ----------------------------------------------------------------------------
 section('8. what no rule allows is refused and named, never applied');
 const pr = await preview([
@@ -540,6 +604,12 @@ const longTopics = Array.from({ length: 60 }, (_, i) => node(long, longPart, `Lo
 const longState = projectStateText(long);
 ok('in a 60-topic course, the 30th and the 60th topic carry their ids', longState.includes(`${longTopics[29]} · Long topic 30`) && longState.includes(`${longTopics[59]} · Long topic 60`)
     && !/more open topics not listed/.test(longState), longState.slice(-600));
+ok('...and a topic past the detailed rows names its section by id', longState.includes(`${longTopics[59]} · Long topic 60 (in ${longPart})`), longState.slice(-300));
+ok('the prompt never promises that Undo restores everything', /never promise that Undo restores everything/.test(withOutline) && !/Undo puts the course back\./.test(withOutline));
+const { readFileSync } = await import('node:fs');
+const turnSrc = readFileSync(join(ROOT, 'server/chatTurn.js'), 'utf8');
+const fallback = turnSrc.slice(turnSrc.indexOf('isToolRefusalError(e) && !nativeSawOutput'), turnSrc.indexOf('A turn that streamed and then died'));
+ok('a turn whose endpoint refuses native tools gets the text lookup lines (so it can still run project_state)', /system = `\$\{system\}\$\{tail\}`/.test(fallback) && /toolTailRule\(ragTools\)/.test(fallback), fallback.slice(0, 300));
 
 server.close(); stub.close();
 try { db.close(); } catch { /* closing */ }
