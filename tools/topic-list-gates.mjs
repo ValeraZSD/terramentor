@@ -358,6 +358,51 @@ eq('…a refused add keeps what was typed', refused?.value, 'Rotation');
         input && [calls.filter((c) => c[0] === 'createNode').length, input.value], [0, '回転']);
     b.unmount();
 }
+{
+    // Two Enters with no render between them (a fast double press) still add one topic.
+    let finish = () => { };
+    const b = await mountBoard(topics, {
+        createNode: (data) => { calls.push(['createNode', data]); return new Promise((r) => { finish = () => r({ id: 9999, ...data }); }); },
+    });
+    const input = b.host.querySelector('input[data-add-topic]');
+    const setValue = Object.getOwnPropertyDescriptor(b.window.HTMLInputElement.prototype, 'value').set;
+    if (input) {
+        b.act(() => { input.focus(); setValue.call(input, 'Rotation'); input.dispatchEvent(new b.window.Event('input', { bubbles: true })); });
+        b.act(() => {
+            input.dispatchEvent(new b.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            input.dispatchEvent(new b.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        });
+        await b.act(async () => { finish(); await new Promise((r) => setTimeout(r, 0)); });
+    }
+    eq('…two Enters before a render add the topic once', input && calls.filter((c) => c[0] === 'createNode').length, 1);
+    b.unmount();
+}
+
+// ---- renaming a row ----------------------------------------------------------------------
+
+{
+    // A press on another control blurs the field: the save keeps the last
+    // keystroke, typed in the same tick as the blur.
+    const b = await mountBoard(topics, { updateNode: async (id, patch) => { calls.push(['updateNode', id, patch]); } });
+    try {
+        const energy = topicRows(b.host).find((r) => rowTitle(r) === 'Energy');
+        await pressMenuItem(b, energy, 'Rename');
+        const input = energy?.querySelector('input[aria-label="Topic title"]');
+        const setValue = Object.getOwnPropertyDescriptor(b.window.HTMLInputElement.prototype, 'value').set;
+        if (input) {
+            await b.act(async () => {
+                setValue.call(input, 'Energy and work');
+                input.dispatchEvent(new b.window.Event('input', { bubbles: true }));
+                input.dispatchEvent(new b.window.FocusEvent('focusout', { bubbles: true }));
+                await new Promise((r) => setTimeout(r, 0));
+            });
+        }
+        eq('…a blur right after the last keystroke saves that keystroke',
+            calls.filter((c) => c[0] === 'updateNode').map((c) => c[2]), [{ title: 'Energy and work' }]);
+    } finally {
+        b.unmount();
+    }
+}
 
 // ---- the next topic when none is under way ---------------------------------------------
 

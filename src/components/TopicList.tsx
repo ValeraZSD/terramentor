@@ -78,14 +78,19 @@ function AddTopicRow() {
     const { t } = useTranslation();
     const createNode = useStore(s => s.createNode);
     const [title, setTitle] = useState('');
-    const [busy, setBusy] = useState(false);
+    // A ref, not state: two Enters before a re-render must still add one topic.
+    const busy = useRef(false);
     const inputRef = useRef<HTMLInputElement>(null);
     const add = async () => {
         const text = title.trim();
-        if (!text || busy) return;
-        setBusy(true);
-        const created = await createNode({ title: text, parent_id: null });
-        setBusy(false);
+        if (!text || busy.current) return;
+        busy.current = true;
+        let created;
+        try {
+            created = await createNode({ title: text, parent_id: null });
+        } finally {
+            busy.current = false;
+        }
         // A failed write keeps what was typed; the toast says why.
         if (!created) return;
         setTitle('');
