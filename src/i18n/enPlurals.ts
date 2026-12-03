@@ -400,6 +400,8 @@ const enPlurals: Record<string, string> = {
     "Longer than {{count}} characters_other": "Longer than {{count}} characters",
     "looked through your library {{count}} times_one": "looked through your library {{count}} time",
     "looked through your library {{count}} times_other": "looked through your library {{count}} times",
+    "looked through your old chats {{count}} times_one": "looked through your old chats {{count}} time",
+    "looked through your old chats {{count}} times_other": "looked through your old chats {{count}} times",
     "looked up {{count}} projects_one": "looked up {{count}} project",
     "looked up {{count}} projects_other": "looked up {{count}} projects",
     "Make {{count}} cards_one": "Make {{count}} card",

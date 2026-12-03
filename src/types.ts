@@ -613,7 +613,8 @@ export interface OutlinePlan { projectId: number; course: string; steps: Outline
  */
 export interface AiAction {
     /** Registry name: `search_web`, `find_in_library`, `project_state`,
-     *  `list_documents`, `read_document`, `read_topic`. Unknown ones still render. */
+     *  `list_documents`, `read_document`, `read_topic`, `find_in_chats`,
+     *  `open_attachment`. Unknown ones still render. */
     tool: string;
     /** What was looked for — the model's own words, never the learner's verbatim. */
     arg: string;
