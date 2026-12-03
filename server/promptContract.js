@@ -125,6 +125,8 @@ export const CONTRACT = Object.freeze({
     // ---- study material ------------------------------------------------------
     'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
     'material.cards': row('WRITE-TEST', 'studyMaterial.js', 8192, { context: 3000, verifiedBy: 'verify.items' }),
+    // Cards written from the lessons a learner has read: a prompt of its own.
+    'material.lesson_cards': row('WRITE-TEST', 'studyMaterial.js', 8192, { context: 3000, verifiedBy: 'verify.items' }),
     'quiz.write': row('WRITE-TEST', 'routes/quizzes.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
     'quiz.stream': row('WRITE-TEST', 'routes/quizzes.js', 32768, { context: 5000, thinking: true, verifiedBy: 'verify.question', pieces: { profile: false } }),
     'cards.write': row('WRITE-TEST', 'routes/flashcards.js', 8192, { context: 3000, verifiedBy: 'verify.items' }),
@@ -200,7 +202,7 @@ export const KNOWN_GAPS = Object.freeze([
     // The question checker does not read the lessons and drills the feed's
     // writer read.
     ...otherSource('verify.question', ['feed.question']),
-    ...otherSource('verify.items', ['material.cards', 'cards.write']),
+    ...otherSource('verify.items', ['material.cards', 'material.lesson_cards', 'cards.write']),
     // The lesson check reads the part, not the Overview and passages it was written from.
     ...otherSource('verify.lesson', ['feed.lesson']),
 ]);

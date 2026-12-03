@@ -4112,6 +4112,37 @@ ${fault}`,
             ? `Based on the learning material, generate exactly ${count} flashcards.\n\nMaterial:\n${context}\n\nOutput ONLY a JSON array:\n[\n  {\n    "front": "Question/Term",\n    "back": "Answer/Explanation",\n    "say": [{"at": "the line, copied", "text": "the ${speech.name} words of it", "lang": "${speech.code}", "voices": 2}]\n  }\n]`
             : `Based on the learning material, generate exactly ${count} flashcards.\n\nMaterial:\n${context}\n\nOutput ONLY a JSON array:\n[\n  {\n    "front": "Question/Term",\n    "back": "Answer/Explanation"\n  }\n]`
     }),
+    // Cards from the lesson the learner READ (server/lessonCards.js), so what
+    // it taught comes back for review. `speech` as above: a course that
+    // teaches a language gets the words its lesson glossed (GLOSS_RULE wrote
+    // them "word (meaning)"); any other course the terms and facts its lesson
+    // taught. `known`: terms the course's cards already teach.
+    lesson_card_writer: (context, lesson, max, speech = null, known = []) => {
+        const what = speech
+            ? `WHAT BECOMES A CARD: the ${speech.name} words and phrases this lesson taught: the ones it glossed with their meaning in brackets on first use ("de fiets (the bicycle)"), that a learner needs to remember. One card per word or phrase. Not names of people, places or products, not a word the lesson only mentioned without its meaning, nothing the lesson did not teach.
+Each card:
+- "term": the ${speech.name} word or phrase exactly as the lesson wrote it, with its article if it had one.
+- "front": what the learner must do with it, in the language the lesson is explained in, with the term in it (What does 'de fiets' mean?).
+- "back": its meaning, as the lesson gave it.
+- "extra": the lesson's own sentence that uses the word, copied exactly, with its translation if the lesson gave one; "" when it has none.`
+            : `WHAT BECOMES A CARD: the key terms and facts this lesson taught: a term it defined, a fact, rule or formula it stated, a distinction it drew. One card per term or fact. Only what the lesson's text teaches; nothing from general knowledge it did not cover.
+Each card:
+- "term": the term itself as the lesson named it ("Stomata"); for a fact with no name, the thing it is about in 2-5 words ("Products of photosynthesis"), never a heading such as "Role of …".
+- "front": one clear question or instruction in the lesson's language, asking ONE thing; two things the lesson taught are two cards.
+- "back": the concise, complete answer the lesson gives.
+- "extra": the lesson's own sentence that teaches it, copied exactly; "" when there is none.`;
+        const shape = speech
+            ? `{"term": "...", "front": "...", "back": "...", "extra": "...", "say": [{"at": "the line, copied", "text": "the ${speech.name} words of it", "lang": "${speech.code}", "voices": 2}]}`
+            : `{"term": "...", "front": "...", "back": "...", "extra": "..."}`;
+        return {
+            system: `You are a flashcard creator. You turn ONE lesson the learner has just read into cards, so that what it taught comes back for review.
+CRITICAL: Output ONLY a valid JSON array.
+${what}
+At most ${max} cards, the most useful first; fewer when the lesson taught fewer. Never a card for anything listed under ALREADY CARDS.
+${CARD_RULES}${speech ? `\n${speechMarkRules(speech)}` : ''}`,
+            user: `Material:\n${context}\n\nTHE LESSON (what the learner read):\n${lesson}${known.length ? `\n\nALREADY CARDS IN THIS COURSE (do not write these again): ${known.join('; ')}` : ''}\n\nOutput ONLY a JSON array of at most ${max} cards:\n[\n  ${shape}\n]`,
+        };
+    },
     // Marks a free-text answer. The `explanation` is read by the LEARNER, on
     // their own answer, seconds after writing it — so it is addressed to them,
     // not written about them. Left in the third person the model reports to an

@@ -76,6 +76,7 @@ function statements() {
         SELECT n.project_id AS projectId, n.id AS nodeId, n.status AS status,
                COUNT(f.id) AS cards,
                SUM(CASE WHEN f.review_count > 0 AND f.last_reviewed IS NOT NULL THEN 1 ELSE 0 END) AS seen,
+               SUM(CASE WHEN f.origin = 'lesson' THEN 1 ELSE 0 END) AS lesson_cards,
                ${TAUGHT_SQL} AS taught
         FROM live_nodes n
         LEFT JOIN live_flashcards f ON f.node_id = n.id
@@ -96,10 +97,13 @@ function statements() {
 
 /**
  * One topic's weight in its project's total: 1 if taught, else its cards (min 1).
+ * Cards a lesson wrote (`lesson_cards`, server/lessonCards.js) add none: they
+ * arrive with the lesson, before its bank, and twelve unseen ones made an open
+ * topic weigh twelve and pulled its course's progress down.
  */
 export function topicWeight(row) {
     if (Number(row?.taught)) return 1;
-    return Math.max(1, Number(row?.cards) || 0);
+    return Math.max(1, (Number(row?.cards) || 0) - (Number(row?.lesson_cards) || 0));
 }
 
 /**
