@@ -1705,7 +1705,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // The ref at once, not at the next render: a history load
                 // started below, or already on its way, reads it to keep the
                 // question in the log.
-                setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, noModel: failedNoModel, untyped: sentUntyped });
+                setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, untyped: sentUntyped, noModel: failedNoModel });
                 if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question

@@ -293,27 +293,37 @@ export async function addRememberLine({ conversationId, sentence, signal } = {})
     // What Add wrote is a row in `assistant_edits` (kind `about_you`), so
     // Undo takes back only a line Add appended, never the same words the
     // learner wrote themselves. The generic edit undo reads this kind as gone.
-    db.transaction(() => {
+    const edit = db.transaction(() => {
         writeProfile(next);
+        // Add writes only when the line is absent, so an older Add of the same
+        // words was taken out meanwhile (in Settings): its card's Undo has
+        // nothing left to take back, and must not take this one.
+        supersededStmt ||= db.prepare("UPDATE assistant_edits SET undone_at = ? WHERE kind = 'about_you' AND after = ? AND undone_at IS NULL");
+        supersededStmt.run(new Date().toISOString(), JSON.stringify(line));
         addedStmt ||= db.prepare("INSERT INTO assistant_edits (kind, target_id, source, before, after, applied_at) VALUES ('about_you', ?, NULL, ?, ?, ?)");
-        addedStmt.run(Number(conversationId), JSON.stringify(''), JSON.stringify(line), new Date().toISOString());
+        return Number(addedStmt.run(Number(conversationId), JSON.stringify(''), JSON.stringify(line), new Date().toISOString()).lastInsertRowid);
     })();
-    return { added: true, line };
+    return { added: true, line, edit };
 }
 
-let addedStmt = null, lastAddedStmt = null, undoneStmt = null;
+let addedStmt = null, supersededStmt = null, addedByIdStmt = null, undoneStmt = null;
 
 /**
- * Undo: only a line Add wrote and nothing has taken back yet; the last line
- * that is still exactly this sentence goes, anything else stays.
+ * Undo: the line THIS Add wrote (`edit`, the id it returned), if nothing has
+ * taken it back yet; the last line that is still exactly it goes, anything
+ * else stays. Another card's Add of the same words is its own edit, so an
+ * old card never takes back a later one.
  */
-export function undoRememberLine({ sentence } = {}) {
-    const line = rememberSentence(sentence);
-    if (!line) return { gone: true };
-    lastAddedStmt ||= db.prepare("SELECT id FROM assistant_edits WHERE kind = 'about_you' AND after = ? AND undone_at IS NULL ORDER BY id DESC LIMIT 1");
+export function undoRememberLine({ edit } = {}) {
+    const id = Number(edit);
+    if (!Number.isInteger(id)) return { gone: true };
+    addedByIdStmt ||= db.prepare("SELECT id, after FROM assistant_edits WHERE id = ? AND kind = 'about_you' AND undone_at IS NULL");
     undoneStmt ||= db.prepare('UPDATE assistant_edits SET undone_at = ? WHERE id = ?');
-    const added = lastAddedStmt.get(JSON.stringify(line));
+    const added = addedByIdStmt.get(id);
     if (!added) return { gone: true };
+    let line;
+    try { line = JSON.parse(added.after); } catch { line = null; }
+    if (typeof line !== 'string' || !line) return { gone: true };
     const lines = String(getSetting('user_profile', '') ?? '').split('\n');
     let at = -1;
     for (let i = lines.length - 1; i >= 0; i--) if (lines[i].trim() === line) { at = i; break; }

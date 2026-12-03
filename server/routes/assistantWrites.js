@@ -173,7 +173,7 @@ app.post('/api/assistant/remember', async (req, res) => {
 
 app.post('/api/assistant/remember/undo', (req, res) => {
     try {
-        res.json(undoRememberLine({ sentence: req.body?.sentence }));
+        res.json(undoRememberLine({ edit: req.body?.edit }));
     } catch (e) {
         const status = e?.status || 500;
         res.status(status).json(errorBody(e, status));

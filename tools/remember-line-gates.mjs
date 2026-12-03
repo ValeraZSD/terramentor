@@ -263,9 +263,9 @@ setSetting.run('user_profile', 'x'.repeat(2990));
 const full = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
 ok('About you stays under its cap', full.status === 409 && profile().length === 2990 && !!full.json?.messageKey, `${full.status} ${JSON.stringify(full.json)}`);
 setSetting.run('user_profile', 'I study in the evenings.\nI am new to statistics');
-const undo = await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
-ok('Undo removes the line it added', undo.status === 200 && undo.json?.removed === true && profile() === 'I study in the evenings.', `${undo.status} ${JSON.stringify(undo.json)} ${JSON.stringify(profile())}`);
-const again = await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
+const undo = await call('POST', '/api/assistant/remember/undo', { edit: add1.json?.edit });
+ok('Undo removes the line it added', Number.isInteger(add1.json?.edit) && undo.status === 200 && undo.json?.removed === true && profile() === 'I study in the evenings.', `${undo.status} ${JSON.stringify(undo.json)} ${JSON.stringify(profile())}`);
+const again = await call('POST', '/api/assistant/remember/undo', { edit: add1.json?.edit });
 ok('Undo of a line no longer there changes nothing', again.json?.gone === true && profile() === 'I study in the evenings.', JSON.stringify(again.json));
 setSetting.run('user_profile', 'I study in the evenings.');
 const bell = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new\u0007 to statistics' });
@@ -278,23 +278,42 @@ await loadExtension(keptFile);
 const keptAdd = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
 ok('Add honours an extension\'s refusal of About you', keptAdd.status === 403 && profile() === 'I study in the evenings.', `${keptAdd.status} ${JSON.stringify(keptAdd.json)}`);
 await loadExtension(plainFile);
-await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
+const keptLine = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
 await loadExtension(keptFile);
-const keptUndo = await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
+const keptUndo = await call('POST', '/api/assistant/remember/undo', { edit: keptLine.json?.edit });
 ok('...and so does Undo', keptUndo.status === 403 && profile().endsWith('I am new to statistics'), `${keptUndo.status} ${JSON.stringify(keptUndo.json)}`);
 await loadExtension(plainFile);
-await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
+await call('POST', '/api/assistant/remember/undo', { edit: keptLine.json?.edit });
 // Undo takes back only a line Add wrote: never one the learner wrote themselves.
 setSetting.run('user_profile', 'I study in the evenings.\nI am new to statistics');
-const ownUndo = await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
+const ownUndo = await call('POST', '/api/assistant/remember/undo', { edit: add1.json?.edit });
 ok('Undo never removes the same line the learner wrote themselves', ownUndo.json?.gone === true && profile() === 'I study in the evenings.\nI am new to statistics', `${JSON.stringify(ownUndo.json)} ${JSON.stringify(profile())}`);
 const sameAdd = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
-const sameUndo = await call('POST', '/api/assistant/remember/undo', { sentence: 'I am new to statistics' });
+const sameUndo = await call('POST', '/api/assistant/remember/undo', { edit: sameAdd.json?.edit });
 ok('...nor one Add found already there', sameAdd.json?.existed === true && sameUndo.json?.gone === true && profile().endsWith('I am new to statistics'), `${JSON.stringify(sameAdd.json)} ${JSON.stringify(sameUndo.json)}`);
+// A card's Undo takes back its own Add, never a later card's Add of the same
+// words: line added, taken out in Settings, added again from another card.
+setSetting.run('user_profile', 'I study in the evenings.');
+const firstCard = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
+setSetting.run('user_profile', 'I study in the evenings.');
+const secondCard = await call('POST', '/api/assistant/remember', { conversationId: C, sentence: 'I am new to statistics' });
+const oldUndo = await call('POST', '/api/assistant/remember/undo', { edit: firstCard.json?.edit });
+ok('an old card\'s Undo leaves a later card\'s line alone', oldUndo.json?.gone === true && profile() === 'I study in the evenings.\nI am new to statistics', `${JSON.stringify(oldUndo.json)} ${JSON.stringify(profile())}`);
+const newUndo = await call('POST', '/api/assistant/remember/undo', { edit: secondCard.json?.edit });
+ok('...and that card\'s Undo takes it back', newUndo.json?.removed === true && profile() === 'I study in the evenings.', `${JSON.stringify(newUndo.json)} ${JSON.stringify(profile())}`);
 setSetting.run('user_profile', 'I study in the evenings.');
 const proposals = read('src/components/AssistantProposals.tsx');
 ok('the card tells an Undo of a line already gone apart from a removal', /\.gone\b/.test(proposals.slice(proposals.indexOf('function RememberPreview'))));
 ok('a check that could not run keeps the card; only a refusal takes it away', /why\s*!==\s*'unchecked'/.test(proposals.slice(proposals.indexOf('function RememberPreview'))));
+{
+    // A docked drawer stays open beside Settings: a save there must make an
+    // "Already in About you" card ask again, and the card's Undo names its edit.
+    const card = proposals.slice(proposals.indexOf('function RememberPreview'));
+    const store = read('src/utils/aboutYou.ts');
+    ok('a save of About you makes the card ask again; Undo sends the card\'s own edit',
+        /saves: s\.saves \+ 1/.test(store) && /useAboutYou\(s => s\.saves\)/.test(card)
+        && /\[key, conversationId, sentence, saves\]/.test(card) && /api\.undoRememberLine\(edit\)/.test(card));
+}
 
 // ---- 4. About you never reaches a grader, a verifier or a question source ------------
 section('4. About you never reaches a grader, a verifier or a question source');

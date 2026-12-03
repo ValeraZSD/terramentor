@@ -4,7 +4,7 @@ import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2, Loader2,
     Folder, FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound,
 } from 'lucide-react';
-import { refreshAboutYou } from '../utils/aboutYou';
+import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
 import { ItemQuote, ReportedNote, reasonLabel, reportedLine, undoItemReport } from './ui/ReportItem';
 import { keyWasShown, reportWriteMark, useItemReports } from '../utils/itemReportStore';
@@ -1484,6 +1484,8 @@ const rememberChecks = new Map<string, RememberCheck>();
 const keepCheck = (key: string, c: RememberCheck) => { if (!c.existed) rememberChecks.set(key, c); };
 /** `gone`: Undo found the line already taken out; Add is offered again, with no "Removed". */
 const rememberOutcomes = new Map<string, 'added' | 'undone' | 'gone'>();
+/** The edit each card's Add wrote: its Undo takes back that line, never another card's. */
+const rememberEdits = new Map<string, number>();
 
 /**
  * A sentence the learner wrote about themselves, offered as a line of About
@@ -1520,6 +1522,9 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
     const [outcome, setOutcomeState] = useState(() => rememberOutcomes.get(key));
     const setOutcome = (o: 'added' | 'undone' | 'gone') => { rememberOutcomes.set(key, o); setOutcomeState(o); };
     const [busy, setBusy] = useState(false);
+    // A save of About you elsewhere (Settings beside a docked drawer) may have
+    // taken the line out: an "Already in About you" card asks again.
+    const saves = useAboutYou(s => s.saves);
     useEffect(() => {
         if (rememberChecks.has(key)) return;
         let live = true;
@@ -1527,7 +1532,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
             .then(r => { keepCheck(key, r); if (live) setCheckState(r); })
             .catch(() => { /* no verdict, no offer */ });
         return () => { live = false; };
-    }, [key, conversationId, sentence]);
+    }, [key, conversationId, sentence, saves]);
     if (check?.verdict !== 'ok') return null;
 
     const add = async () => {
@@ -1535,7 +1540,10 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
         try {
             const r = await api.addRememberLine({ conversationId, sentence });
             if (r.existed) setCheck({ verdict: 'ok', existed: true });
-            else setOutcome('added');
+            else {
+                if (r.edit != null) rememberEdits.set(key, r.edit);
+                setOutcome('added');
+            }
             refreshAboutYou();
         } catch (e) {
             // Refused on the second look (a sentence checked before the
@@ -1550,7 +1558,8 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
     const undo = async () => {
         setBusy(true);
         try {
-            const r = await api.undoRememberLine(sentence);
+            const edit = rememberEdits.get(key);
+            const r = edit == null ? { gone: true } : await api.undoRememberLine(edit);
             // Already taken out (in Settings, meanwhile): nothing was removed
             // now, so the card says so instead of "Removed".
             if (r.gone) addToast('info', t("That line was no longer in About you"));

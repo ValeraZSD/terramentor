@@ -1640,17 +1640,17 @@ export const api = {
 
     /** Add the sentence as a line of About you; checked again first. */
     addRememberLine: (body: { conversationId: number; sentence: string }) =>
-        request<{ added?: boolean; existed?: boolean; line: string }>('/assistant/remember', {
+        request<{ added?: boolean; existed?: boolean; line: string; edit?: number }>('/assistant/remember', {
             method: 'POST',
             body: JSON.stringify(body),
             timeout: 120000,
         }),
 
-    /** Take the added line back out of About you. */
-    undoRememberLine: (sentence: string) =>
+    /** Take the line one Add wrote (`edit`, its id) back out of About you. */
+    undoRememberLine: (edit: number) =>
         request<{ removed?: boolean; gone?: boolean }>('/assistant/remember/undo', {
             method: 'POST',
-            body: JSON.stringify({ sentence }),
+            body: JSON.stringify({ edit }),
         }),
 
     /** The checks behind the assistant's previews: one verdict per card and per
