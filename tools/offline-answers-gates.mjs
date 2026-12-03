@@ -400,7 +400,7 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     const c = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
     await p.wait();
     await p.goAway();
-    await p.click(c.host.querySelector('[role="button"]'));
+    await p.click(c.host.querySelector('[data-card-plate]'));
     await p.wait();
     const rates = ratingButtons(c.host);
     check('fixture: the feed flashcard flips to its four ratings', rates.length === 4, `${rates.length} ratings`);
@@ -423,7 +423,7 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     const p = page({ routes: { '/api/ai/flashcards/9': () => { calls++; if (calls === 1) gone(); return json(FC); } } });
     const c = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
     await p.wait();
-    await p.click(c.host.querySelector('[role="button"]'));
+    await p.click(c.host.querySelector('[data-card-plate]'));
     await p.wait();
     const good = () => ratingButtons(c.host).find(b => /Good/.test(b.textContent));
     await p.click(good());

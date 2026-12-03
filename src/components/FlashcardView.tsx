@@ -1,7 +1,7 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { api } from '../api';
 import { useStore } from '../store';
-import { onActivateKey } from '../utils/a11y';
+import { focusIsLost } from '../utils/a11y';
 import { Flashcard } from '../types';
 import { parseCardMedia } from './CardMedia';
 import CardFace from './CardFace';
@@ -12,7 +12,7 @@ import ProgressBar from './ui/ProgressBar';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, formatInterval, requeueAt, isStaleUndo, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, formatInterval, spokenInterval, requeueAt, isStaleUndo, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
@@ -159,6 +159,19 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
         }
     };
 
+    // Focus follows the run for a keyboard, as in the review session: the flip
+    // takes away the Reveal button that held it, so it moves to the ratings,
+    // and a rating brings the next card's Reveal button. Only from where the
+    // run left it, never out of a control the learner moved to.
+    const revealRef = useRef<HTMLButtonElement>(null);
+    const ratingsRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const active = document.activeElement;
+        const lost = focusIsLost(active);
+        if (queue.flipped) { if (lost) ratingsRef.current?.focus(); }
+        else if (lost || ratingsRef.current?.contains(active)) revealRef.current?.focus();
+    }, [queue.flipped, currentCard?.id]);
+
     useFlashcardKeys({
         enabled: !editing,
         flipped: queue.flipped,
@@ -231,16 +244,17 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                 last card is rated. */}
             <ProgressBar value={queue.reviewedCount} max={flashcards.length} decorative />
 
-            {/* Card */}
+            {/* Card. CONTENT, not a button, as in the review session: a
+                button's children are read as one name, the card's own audio
+                button sat inside it (a control inside a control), and turning
+                it over was said only as "pressed". A click still turns it, for
+                the pointer; the keyboard and a screen reader use Reveal answer
+                below, or Space. */}
+            {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a pointer shortcut; Reveal answer is the control */}
             <div
+                data-card-plate
                 onClick={() => queue.setFlipped(f => !f)}
-                onKeyDown={onActivateKey(() => queue.setFlipped(f => !f))}
-                role="button"
-                tabIndex={0}
-                // Named by the card's own words, not "Flip flashcard": a label
-                // replaces the content, and the content is the card.
-                aria-pressed={queue.flipped}
-                className="flex-1 min-h-[12.5rem] cursor-pointer select-none rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                className="flex-1 min-h-[12.5rem] cursor-pointer select-none rounded-2xl"
             >
                 {/* One surface in the theme's colour on both sides — accent is
                     for the answer line and the controls, not for the plate. */}
@@ -258,39 +272,53 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                         </span>
                         {/* A dedicated review session is the one place Anki's
                             autoplay is right: the learner opened it, and on a
-                            listening card the clip IS the question. */}
-                        <CardFace
-                            front={currentCard.front}
-                            back={currentCard.back}
-                            extra={currentCard.extra}
-                            extraFront={currentCard.extra_front}
-                            say={currentCard.say}
-                            flipped={queue.flipped}
-                            media={media}
-                            autoPlay
-                            size="review"
-                        />
-                        {!queue.flipped && (
-                            <p className="text-sm text-slate-500 dark:text-slate-400 mt-4">{t("Tap to reveal answer")}</p>
-                        )}
+                            listening card the clip IS the question. The polite
+                            region reads each new card, and its answer on the
+                            flip, once. */}
+                        <div aria-live="polite" className="w-full">
+                            <CardFace
+                                front={currentCard.front}
+                                back={currentCard.back}
+                                extra={currentCard.extra}
+                                extraFront={currentCard.extra_front}
+                                say={currentCard.say}
+                                flipped={queue.flipped}
+                                media={media}
+                                autoPlay
+                                size="review"
+                            />
+                        </div>
                     </div>
                 </div>
             </div>
 
-            {/* Actions */}
-            {queue.flipped && (
-                <div className="space-y-3">
+            {/* Actions. Before the flip, a real button turns the card (the
+                plate above is content) and covers the row the ratings will
+                fill, as in the review session: the card keeps its height when
+                it turns, and the ratings land where the button was. */}
+            <div className="space-y-3">
                     {/* Greyed ratings say why where the question stood; a card
-                        not due yet keeps its date on a known answer, unsent. */}
-                    {down && !notDueYet ? <RateLaterNote className="text-sm" /> : (
-                        <p className="text-center text-sm text-slate-500 dark:text-slate-400">
-                            {notDueYet
+                        not due yet keeps its date on a known answer, unsent.
+                        Before the flip the line only holds its height. */}
+                    {queue.flipped && down && !notDueYet ? <RateLaterNote className="text-sm" /> : (
+                        <p className="text-center text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
+                            {!queue.flipped ? ' ' : notDueYet
                                 ? t("Not due yet: if you knew it, it keeps its date.")
                                 : t("How well did you know this?")}
                         </p>
                     )}
-                    <div className="flex gap-2">
-                        {ratings.map(rating => (
+                    <div className="relative">
+                    {!queue.flipped && (
+                        <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => queue.setFlipped(true)}
+                            className="absolute inset-0 z-10 h-full">
+                            {t("Reveal answer")}
+                        </Button>
+                    )}
+                    <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1} aria-hidden={!queue.flipped}
+                        className={`flex gap-2 outline-none ${queue.flipped ? '' : 'invisible'}`}>
+                        {ratings.map(rating => {
+                            const days = notDueYet ? 0 : computeNextInterval(currentCard, rating, new Date(), retention).intervalDays;
+                            return (
                             <RatingButton
                                 key={rating}
                                 rating={rating}
@@ -302,18 +330,21 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                                     ? (rating === 'again'
                                         ? t("Back in this run")
                                         : t("Still due {{day}}", { day: dayLabel(currentCard.next_review ?? '') }))
-                                    : formatInterval(computeNextInterval(currentCard, rating, new Date(), retention).intervalDays, t)}
+                                    : formatInterval(days, t)}
+                                spoken={notDueYet ? undefined : spokenInterval(days, t)}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 // A rating that writes waits for the computer; a
                                 // "Knew it" that keeps the card's date writes nothing.
-                                disabled={saving || (down && !keepsItsDate(currentCard, rating))}
+                                disabled={!queue.flipped || saving || (down && !keepsItsDate(currentCard, rating))}
+                                tabIndex={queue.flipped ? 0 : -1}
                                 className="flex-1"
                             />
-                        ))}
+                            );
+                        })}
                     </div>
-                </div>
-            )}
+                    </div>
+            </div>
 
             {/* Fix it where you met it — editing and deleting are the same
                 door, because a card you want gone and a card you want corrected
