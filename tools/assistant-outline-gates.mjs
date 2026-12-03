@@ -699,6 +699,29 @@ ok('...against the scope read before the first try, so a retry after a new scope
     && (genStep.match(/generateOne\(target, missing, signal, scope\)/g) ?? []).length === 2, genStep);
 ok('...and nothing is written for a topic deleted meanwhile (no scope is never "unchanged")', /if \(scope != null && scopeOf\(f\.nodeId\) === scope\) return false;/.test(genOne));
 
+// A new scope leaves the lesson a learner was taught or has started
+// (`WRITTEN_FROM_OLD_TEXT`, server/savedLessons.js): a finished topic keeps its
+// parts, read or not, and its outline; an open one keeps its outline once a
+// part of it is read, and only its unread parts go.
+section('DESCRIBE keeps a finished topic\'s lesson and a started lesson\'s outline');
+const outlineOf = (nid) => Number(db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, status) VALUES (?, 'plan', 0, '{}', 'ready')").run(nid).lastInsertRowid);
+const finishedTopic = node(course, basics, 'Finished topic', 10, { status: 'completed', description: 'Its old scope.' });
+const finishedRows = [feed(finishedTopic, 1, true), feed(finishedTopic, 3, false), outlineOf(finishedTopic)];
+const startedTopic = node(course, basics, 'Started topic', 11, { status: 'in_progress', description: 'Its old scope.' });
+const startedRead = feed(startedTopic, 1, true);
+const startedUnread = feed(startedTopic, 3, false);
+const startedOutline = outlineOf(startedTopic);
+const taughtOps = [{ op: 'describe', node: finishedTopic, description: 'A new scope.' }, { op: 'describe', node: startedTopic, description: 'A new scope.' }];
+const pKeep = await preview(taughtOps);
+ok('the preview counts only what goes: none of the finished topic\'s, the started one\'s unread part',
+    pKeep.json?.steps?.[0]?.ok && pKeep.json.steps[0].clears === 0 && pKeep.json.steps[1]?.clears === 1, JSON.stringify(pKeep.json?.steps));
+const aKeep = await apply(taughtOps, pKeep.json?.stamp);
+const idsOf = (nid) => feedRows(nid).map(r => r.id).sort((a, b) => a - b);
+ok('Apply keeps the finished topic\'s parts, read or not, and its outline', aKeep.status === 200
+    && JSON.stringify(idsOf(finishedTopic)) === JSON.stringify([...finishedRows].sort((a, b) => a - b)), JSON.stringify(feedRows(finishedTopic)));
+ok('...and the started lesson\'s outline; only its unread part goes', JSON.stringify(idsOf(startedTopic)) === JSON.stringify([startedRead, startedOutline])
+    && !idsOf(startedTopic).includes(startedUnread), JSON.stringify(feedRows(startedTopic)));
+
 server.close(); stub.close();
 try { db.close(); } catch { /* closing */ }
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the file a moment */ }

@@ -66,6 +66,19 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
     return out;
 }
 
+/**
+ * SQL condition: a row of `feed_items` (named so in the statement) that goes
+ * when its topic's text changes (a course update, the assistant's new scope),
+ * because it was written from the old text and waits unread. Not the outline
+ * of a lesson the learner has started reading: its next parts are written
+ * from it, so they follow on from the parts read. Nor a finished or skipped
+ * topic's lesson and outline: that is the lesson it was taught, read or not.
+ */
+export const WRITTEN_FROM_OLD_TEXT = `feed_items.consumed_at IS NULL
+    AND NOT (feed_items.kind = 'plan' AND EXISTS (SELECT 1 FROM feed_items part
+        WHERE part.node_id = feed_items.node_id AND part.kind = 'lesson' AND part.status = 'consumed'))
+    AND NOT (feed_items.kind IN ('lesson', 'plan') AND feed_items.node_id IN (SELECT id FROM live_nodes nodes WHERE status IN ('completed', 'skipped')))`;
+
 // Every lesson row of a topic, a part reported as wrong included: a new
 // version writes those again too, so a topic whose only part was reported
 // gets a lesson from the press rather than nothing.
