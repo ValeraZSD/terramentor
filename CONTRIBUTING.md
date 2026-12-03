@@ -294,8 +294,9 @@ Three channels, and no infrastructure beyond what GitHub gives you:
 - **`main`** is green at all times; CI runs the full guard suite on every push and pull
   request, on Node 24. This is the contributor channel.
 - **Nightly** is `main` published as a GitHub prerelease named `X.Y.Z-nightly.YYYYMMDD.N` by
-  `.github/workflows/nightly.yml`. Every hour it checks two things: `main` has commits the last
-  nightly lacks, and that nightly is at least six hours old. When both hold, it publishes.
+  `.github/workflows/nightly.yml`. Every hour, and each time the guard suite passes on `main`,
+  it checks two things: `main` has commits the last nightly lacks, and that nightly is at least
+  six hours old. When both hold, it publishes.
   X.Y.Z is the next minor after the newest stable tag, or `package.json`'s version when that is
   further ahead. The image is tagged `nightly`, never `latest`, and only installs set to the
   Nightly update channel are offered it. A commit whose nightly failed is not retried every
@@ -323,7 +324,7 @@ To cut a stable release:
    CI **fails a release that disagrees with it**, because an app that reports one version while
    the update check compares another leaves every install believing it is permanently out of
    date.
-4. Once that pull request is merged, let a nightly build it (the next scheduled one, or run
+4. Once that pull request is merged, let a nightly build it (the next automatic one, or run
    **Nightly** by hand with **nightly**) and try that build. On Windows,
    `tools/windows-sandbox-check.ps1 -Tag <the nightly's tag>` tries its zip the way someone
    who has never run Terramentor would ([docs/DESKTOP.md](docs/DESKTOP.md#how-it-is-built)).
