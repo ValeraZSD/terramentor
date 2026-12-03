@@ -16,6 +16,8 @@ import { Button } from '../ui/Button';
 import { UncheckedNote } from '../ConnectionLine';
 import { gotNoAnswer, serverDown } from '../../utils/serverReach';
 import { useServerDown } from '../../hooks/useServerDown';
+import { useArrivalFocus } from '../../hooks/useArrivalFocus';
+import { focusIsLost } from '../../utils/a11y';
 import ProgressBar from '../ui/ProgressBar';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import CardMedia, { CardAudioProvider, parseCardMedia } from '../CardMedia';
@@ -332,6 +334,22 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [phase, itemMode, pos, feedback, checking]);
 
+    // For a keyboard and a screen reader the round moves the way the eye
+    // does. The verdict takes the focus the graded answer held (a picked
+    // option is disabled, so it holds none) and is read out; the next item's
+    // first option takes it from there; the results take it at the end. Only
+    // when focus is lost, never out of a control the learner moved to, and not
+    // while the report dialog is open.
+    const verdict = useArrivalFocus<HTMLDivElement>(feedback && !currentOut ? `${pos}:${order.length}:${feedback.correct}` : '');
+    const score = useArrivalFocus<HTMLDivElement>(phase === 'results' ? `results:${answered.length}` : '');
+    const firstOption = useRef<HTMLButtonElement | null>(null);
+    useEffect(() => {
+        if (phase !== 'playing' || itemMode !== 'choice' || feedback || asking) return;
+        const active = document.activeElement;
+        if (focusIsLost(active)) firstOption.current?.focus({ preventScroll: true });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [phase, itemMode, pos, order, feedback]);
+
     // ── Intro ────────────────────────────────────────────────────────────────
     if (phase === 'intro') {
         // What the clock will give, in the mode and scale chosen right now. A
@@ -436,7 +454,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         const strong = pct >= 80;
         return (
             <div className="py-2">
-                <div className="text-center">
+                <div ref={score.ref} tabIndex={-1} className="text-center outline-none">
                     <div className={`mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl ${strong
                         ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
                         : 'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300'}`}
@@ -452,7 +470,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                         const item = bank[a.itemIndex];
                         const out = isOut(a.itemIndex);
                         return (
-                            <li key={i} className={`flex items-start gap-2 rounded-lg ps-3 pe-1 py-1 text-sm ${out
+                            <li key={i} className={`relative flex items-start gap-2 rounded-lg ps-3 pe-1 py-1 text-sm ${out
                                 ? 'bg-slate-50 dark:bg-slate-900/40'
                                 : a.correct
                                 ? 'bg-emerald-50 dark:bg-emerald-900/15'
@@ -461,6 +479,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                 {a.correct
                                     ? <Check className="mt-2 h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />
                                     : <X className="mt-2 h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />}
+                                {/* The tick and the colour, in words. */}
+                                <span className="sr-only">{a.correct ? t("Correct") : t("Not quite")}{' '}</span>
                                 <span className="min-w-0 flex-1 py-1 text-slate-700 dark:text-slate-200">
                                     <span className="font-medium"><MathText content={item.prompt} /></span>
                                     <span className="text-slate-500 dark:text-slate-400"> → </span>
@@ -542,7 +562,12 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         // One item on screen: its flag and the line under "Not quite" open the
         // same dialog (and the flag's `onAsking` holds the clock for both).
         <ReportScope>
-            <div className="py-1">
+            <div className="relative py-1">
+                {/* The verdict, said: there from the first item, so the words
+                    are a change a screen reader reads, emptied for the next. */}
+                <p className="sr-only" role="status">
+                    {feedback && !currentOut ? (feedback.correct ? t("Correct") : (feedback.given ? t("Not quite") : t("Time!"))) : ''}
+                </p>
                 <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
                     <span dir="ltr" className="tabular-nums">{pos + 1} / {order.length}</span>
                     {seconds && (
@@ -611,6 +636,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                             return (
                                 <button
                                     key={idx}
+                                    ref={idx === 0 ? firstOption : undefined}
                                     type="button"
                                     data-answer-option
                                     onClick={() => gradeChoice(option, idx)}
@@ -680,7 +706,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                 )}
 
                 {feedback && !currentOut && (
-                    <div className={`mt-4 rounded-xl border p-3 ${feedback.correct
+                    <div ref={verdict.ref} tabIndex={-1} className={`mt-4 rounded-xl border p-3 outline-none ${feedback.correct
                         ? 'bg-emerald-50 dark:bg-emerald-900/15 border-emerald-200 dark:border-emerald-800/50'
                         : 'bg-red-50 dark:bg-red-900/15 border-red-200 dark:border-red-800/50'}`}
                     >

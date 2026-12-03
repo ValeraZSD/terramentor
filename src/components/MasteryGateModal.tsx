@@ -14,6 +14,7 @@ import { failureText } from '../utils/failureText';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { useArrivalFocus } from '../hooks/useArrivalFocus';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
@@ -67,6 +68,8 @@ export default function MasteryGateModal({
     // the answers the review screen just showed.
     const [drawSeq, setDrawSeq] = useState(0);
     const [currentQ, setCurrentQ] = useState(0);
+    /** Reached by Enter in an answer box: the next one takes the caret. */
+    const [typeOn, setTypeOn] = useState(false);
     const [answers, setAnswers] = useState<Record<number, string>>({});
     // Per-question correctness + explanation, so the results screen can show the
     // learner exactly which questions they missed (they can pass with a few wrong).
@@ -175,6 +178,7 @@ export default function MasteryGateModal({
         setSubmitError(null);
         setQuestions([]);
         setCurrentQ(0);
+        setTypeOn(false);
         setAnswers({});
         setAnswerResults({});
         setSubmitted(false);
@@ -654,6 +658,16 @@ export default function MasteryGateModal({
         { enabled: isOpen, layer: 'session' },
     );
 
+    // Enter in a one-line answer goes on to the next question, its box ready
+    // to type in, and on the last one submits the check, as the footer's
+    // buttons do. The result then takes the focus the answer box held, so a
+    // screen reader says whether it passed.
+    const answerOnEnter = () => {
+        if (currentQ < questions.length - 1) { setTypeOn(true); setCurrentQ(currentQ + 1); }
+        else if (allAnswered && !down && !submitting) void handleSubmit();
+    };
+    const resultFocus = useArrivalFocus<HTMLDivElement>(submitted && shownResult && !submitting ? 'result' : '');
+
     if (!isOpen) return null;
 
     // z-[55]: above the assistant's phone overlay (z-50, later in the tree),
@@ -825,6 +839,8 @@ export default function MasteryGateModal({
                                                     // Sent with no reply yet: what is on
                                                     // screen is what Submit sends again.
                                                     disabled={awaitingReply}
+                                                    onSubmit={answerOnEnter}
+                                                    autoFocus={typeOn}
                                                 />
                                                 {answerHint(q, forgiveSpelling) && (
                                                     <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">{t(answerHint(q, forgiveSpelling)!)}</p>
@@ -849,7 +865,7 @@ export default function MasteryGateModal({
                     )}
 
                     {submitted && shownResult && (() => { const result = shownResult; return (
-                        <div className="py-6">
+                        <div ref={resultFocus.ref} tabIndex={-1} className="py-6 outline-none">
                             <div className="text-center">
                                 {result.tooFew ? (
                                     <>
