@@ -64,23 +64,29 @@ const runAt = (words, at, run) => run.every((w, k) => words[at + k] === w);
 /**
  * The words of one learner message, in order, with `null` in place of every
  * word they did not type, so the words either side of a span never read as
- * one stretch. A span is cut as words wherever it stands, every copy of it; a
- * span no longer found as it was (edited after the paste) takes every word it
- * held out of the whole message, so an edited paste never counts.
+ * one stretch. A span is cut as words wherever it stands, every copy of it.
+ * The list holds one entry per paste, so a span pasted N times must still be
+ * found N times: one found fewer times (a copy edited after the paste) takes
+ * every word it held out of the whole message, so an edited paste never counts.
  */
 export function typedWords(content, untyped) {
     let words = wordsOf(content);
     const lost = new Set();
+    const pastes = new Map();
     for (const span of untyped) {
         const cut = wordsOf(span);
         if (!cut.length) continue;
+        const key = cut.join('\u0000');
+        pastes.set(key, { cut, times: (pastes.get(key)?.times ?? 0) + 1 });
+    }
+    for (const { cut, times } of pastes.values()) {
         const kept = [];
-        let found = false;
+        let found = 0;
         for (let i = 0; i < words.length;) {
-            if (runAt(words, i, cut)) { kept.push(null); i += cut.length; found = true; } else kept.push(words[i++]);
+            if (runAt(words, i, cut)) { kept.push(null); i += cut.length; found++; } else kept.push(words[i++]);
         }
         words = kept;
-        if (!found) for (const w of cut) lost.add(w);
+        if (found < times) for (const w of cut) lost.add(w);
     }
     return words.map(w => (w !== null && lost.has(w) ? null : w));
 }
@@ -242,7 +248,7 @@ function writeProfile(value) {
     setSettingValue('user_profile', checked);
 }
 
-const profileLines = (text) =>String(text ?? '').split('\n').map(l => l.trim());
+const profileLines = (text) => String(text ?? '').split('\n').map(l => l.trim());
 const sameLine = (a, b) => a.toLowerCase() === b.toLowerCase();
 
 /**

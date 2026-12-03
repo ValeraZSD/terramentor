@@ -332,6 +332,12 @@ ok('a span that is not text is not kept; a message all typed says so', plain?.un
 await turn({ message: 'I really study medicine now', untyped: ['I study medicine'] });
 const edited = db.prepare("SELECT untyped FROM chat_messages WHERE role = 'user' ORDER BY id DESC LIMIT 1").get();
 ok('a paste edited afterwards is still kept as untyped', edited?.untyped === JSON.stringify(['I study medicine']), JSON.stringify(edited));
+// The same text pasted twice, one copy edited afterwards: the edited copy's
+// words are all pasted, so nothing from either copy may be offered.
+await turn({ message: 'I study physics at school. I study physics at home.', untyped: ['I study physics at school.', 'I study physics at school.'] });
+const twiceRow = db.prepare("SELECT conversation_id, untyped FROM chat_messages WHERE role = 'user' ORDER BY id DESC LIMIT 1").get();
+ok('a text pasted twice is kept twice', JSON.parse(twiceRow?.untyped ?? '[]').length === 2, JSON.stringify(twiceRow));
+ok('pasted twice and one copy edited: nothing from it is offered', !(await offered(twiceRow.conversation_id, 'I study physics')), JSON.stringify(await check(twiceRow.conversation_id, 'I study physics')));
 await turn({ message: 'A client that says nothing about typing' });
 const silent = db.prepare("SELECT untyped FROM chat_messages WHERE role = 'user' ORDER BY id DESC LIMIT 1").get();
 ok('a message sent without the field is not taken as typed (NULL)', silent && silent.untyped === null, JSON.stringify(silent));
