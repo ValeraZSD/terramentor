@@ -541,7 +541,8 @@ section('what changed between two versions');
         && fixMarked.rest[0] === '' && fixMarked.rest[1] === '*(I have a big house and a nice car.)*', JSON.stringify(fixMarked));
     check('two sides whose later paragraphs differ are left unmarked',
         wordDiff(side('She go home.\n\nThen she eat.'), side('She goes home.\n\nThen she eats.')) === null
-        && wordDiff(side('She go home.\n\nSame.'), side('She goes home.\n\nSame.')) !== null);
+        && wordDiff(side('She go home.\n\nSame.'), side('She goes home.\n\nSame.')) !== null
+        && wordDiff(side('She go home.\r\n\r\nThen she eat.'), side('She goes home.\r\n\r\nThen she eats.')) === null);
     check('the card draws what follows the marked paragraph with the side\'s own renderer',
         /diff\.rest\[i\][\s\S]{0,80}renderText\(diff\.rest\[i\]\)/.test(readFileSync(join(repoRoot, 'src/components/CompareCard.tsx'), 'utf8')));
     check('two identical sides mark nothing', wordDiff(side('Same words here.'), side('Same words here.')) === null);

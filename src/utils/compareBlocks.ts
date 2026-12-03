@@ -689,7 +689,7 @@ const EMPHASIS = /(?<![\p{L}\p{N}\\*_])([*_])(?=\S)([^*_\n]*?\S)\1(?![\p{L}\p{N}
  * marked words would lose.
  */
 export function diffLead(text: string): { lead: string; rest: string } | null {
-    const cut = /\n[ \t]*\n/.exec(text);
+    const cut = /\r?\n[ \t\r]*\n/.exec(text);
     const head = cut ? text.slice(0, cut.index) : text;
     const rest = cut ? text.slice(cut.index + cut[0].length).trim() : '';
     const lead = head.replace(STRONG, '$2').replace(EMPHASIS, '$2');
