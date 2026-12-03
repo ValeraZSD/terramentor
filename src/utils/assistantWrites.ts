@@ -94,9 +94,9 @@ export function splitChecks(content: string, streaming = false): { body: string;
  *  `capture` is read only to be undone: older answers offered a note for an
  *  Inbox, which no longer exists, so its words go back into the answer as a
  *  paragraph and it proposes nothing. */
-const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
+const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
 /** An opener with no closer after it: still arriving, or never closed. */
-const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong)[ \t]*(?:\n([\s\S]*))?$/i;
+const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*(?:\n([\s\S]*))?$/i;
 /** A fence opener still being typed at the very end of a stream (`` ``ca ``). */
 const PARTIAL_OPENER_RE = /(^|\n)[ \t]*`{1,3}[a-z]*$/i;
 
@@ -638,6 +638,42 @@ function parseWrong(text: string): WrongProposal | null {
     return { ref, reason, note, rewrite: /^(yes|true|y|1)$/i.test((f.rewrite ?? '').trim()) };
 }
 
+/** Matches the server's `REMEMBER_MAX` (server/rememberLine.js). */
+const REMEMBER_MAX = 200;
+const MAX_REMEMBERS = 1;
+
+/**
+ * What a message the drawer sends holds that the learner did not type, sent
+ * with it as `untyped` (server/routes/chat.js) so the server never offers those
+ * words back for About you (server/rememberLine.js):
+ *   - `given`: text the app wrote for them (a starter chip, "continue"), whole;
+ *   - `picked`: a tapped answer; the server takes it as untyped whole, so the
+ *     composer's notes (which belong to the draft still in it) stay out;
+ *   - `retry`: a question sent again whose spans are not known counts as not
+ *     typed at all;
+ *   - otherwise what the composer noted as pasted or dropped.
+ */
+export function untypedOfSend({ message, composer = [], given, picked = false, retry = false }: {
+    message: string; composer?: string[]; given?: string[]; picked?: boolean; retry?: boolean;
+}): string[] {
+    if (picked) return [];
+    if (given) return given;
+    if (retry) return [message];
+    return composer;
+}
+
+/**
+ * A sentence for About you: one line, or nothing. Whether it may be offered
+ * (their own typed words, no refused kind) is the server's check, asked
+ * before the preview draws anything.
+ */
+function parseRemember(text: string): string | null {
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    if (lines.length !== 1) return null;
+    const line = lines[0].replace(/^(sentence|line)\s*:\s*/i, '').replace(/\s+/g, ' ');
+    return line && line.length <= REMEMBER_MAX ? line : null;
+}
+
 /**
  * Split card, report and the other prepared blocks out of an assistant message.
  *
@@ -659,10 +695,12 @@ export interface WriteBlocks {
     saves: SaveProposal[];
     wrongs: WrongProposal[];
     outlines: OutlineProposal[];
+    /** A sentence offered for About you, at most one. */
+    remembers: string[];
 }
 
 export function splitWriteBlocks(content: string, streaming = false): WriteBlocks {
-    const none = { cards: [], reports: [], projects: [], topics: [], links: [], courses: [], shorts: [], saves: [], wrongs: [], outlines: [] };
+    const none = { cards: [], reports: [], projects: [], topics: [], links: [], courses: [], shorts: [], saves: [], wrongs: [], outlines: [], remembers: [] };
     if (!content.includes('`')) return { body: content, ...none };
     const cards: CardProposal[] = [];
     const reports: ReportProposal[] = [];
@@ -674,6 +712,7 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     const saves: SaveProposal[] = [];
     const wrongs: WrongProposal[] = [];
     const outlines: OutlineProposal[] = [];
+    const remembers: string[] = [];
     // What the block leaves in the answer: nothing, except an old note's words.
     const take = (kind: string, inner: string): string => {
         const k = kind.toLowerCase();
@@ -681,7 +720,10 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
             const note = inner.trim();
             return note ? `\n\n${note}\n\n` : '';
         }
-        if (k === 'wrong') {
+        if (k === 'remember') {
+            const r = parseRemember(inner);
+            if (r && remembers.length < MAX_REMEMBERS) remembers.push(r);
+        } else if (k === 'wrong') {
             const w = parseWrong(inner);
             if (w && wrongs.length < MAX_WRONGS) wrongs.push(w);
         } else if (k === 'save') {
@@ -722,7 +764,7 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     if (streaming) body = body.replace(PARTIAL_OPENER_RE, '$1');
     // Tidied only where something came out: a blank line inside someone's
     // code block is theirs.
-    return { body: body === content ? content : tidy(body), cards, reports, projects, topics, links, courses, shorts, saves, wrongs, outlines };
+    return { body: body === content ? content : tidy(body), cards, reports, projects, topics, links, courses, shorts, saves, wrongs, outlines, remembers };
 }
 
 const words = (s: string) => new Set((s.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []));
@@ -809,6 +851,8 @@ export function writeBlocksAsText(content: string): string {
         // The ref names an item in this library only; the note is what a
         // person would have written. A copy is text with no press behind it,
         // so it says what was suggested, never that a report was filed.
+        // The sentence is the learner's own words; a Copy carries it as is.
+        if (kind.toLowerCase() === 'remember') return parseRemember(inner) ?? '';
         if (kind.toLowerCase() === 'wrong') {
             const w = parseWrong(inner);
             if (!w) return '';

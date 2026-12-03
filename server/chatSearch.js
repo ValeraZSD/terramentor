@@ -61,7 +61,7 @@ export const DRAWN_FENCES = new Set([
 const MATH_FENCES = new Set(['math', 'latex', 'katex', 'tex']);
 // The app's prepared blocks (src/utils/assistantWrites.ts BLOCK_RE): lines of
 // `field: value`, shown as a preview of their values.
-const WRITE_FENCES = new Set(['card', 'capture', 'report', 'project', 'topic', 'link', 'course', 'short', 'save', 'wrong']);
+const WRITE_FENCES = new Set(['card', 'capture', 'report', 'project', 'topic', 'link', 'course', 'short', 'save', 'wrong', 'remember']);
 // Fields of a prepared block that hold ids or settings, never words.
 const MACHINE_FIELDS = new Set(['topic', 'ref', 'id', 'kind', 'reason', 'undo', 'rewrite', 'attachment', 'project', 'node', 'status']);
 

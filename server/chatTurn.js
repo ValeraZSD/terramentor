@@ -339,7 +339,7 @@ const CHAT_TEMPERATURE = 0.35;
 // goes into the prompt and its ids scope the first vault search. With a topic
 // open, that text carries the topic's whole context — which is all the old
 // per-topic tutor had that this did not.
-async function runChatTurn({ conversationId, message, page = {}, attachments = [], emit: emitFrame, signal, timeZone = undefined }) {
+async function runChatTurn({ conversationId, message, page = {}, attachments = [], untyped = null, emit: emitFrame, signal, timeZone = undefined }) {
     // Said first, before anything can be slow: a turn that started a new
     // conversation has to tell the device that asked which one it is in.
     emitFrame({ conversationId });
@@ -462,8 +462,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
 
     const touch = () => db.prepare('UPDATE chat_conversations SET updated_at = ? WHERE id = ?')
         .run(new Date().toISOString(), conversationId);
-    const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, ?, ?)')
-        .run(conversationId, 'user', message).lastInsertRowid);
+    // `untyped`: what in it the learner did not type (routes/chat.js); `[]`
+    // says all of it was typed, null that nobody said (server/rememberLine.js
+    // then counts none of it as theirs).
+    const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, untyped) VALUES (?, ?, ?, ?)')
+        .run(conversationId, 'user', message, Array.isArray(untyped) ? JSON.stringify(untyped) : null).lastInsertRowid);
     touch();
     emit({ userMessageId });
 

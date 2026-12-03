@@ -14,6 +14,7 @@ import { LanguageRow, ThemeCards, autoLanguageLabel } from '../settings/Appearan
 import ExplainStyleChoices, { StyleChoicesBlock } from '../ExplainStyleChoices';
 import ConnectModel from './ConnectModel';
 import PrivacyNote from './PrivacyNote';
+import { noteAboutYou } from '../../utils/aboutYou';
 
 /**
  * The first screen of a new library, before the app itself.
@@ -105,6 +106,7 @@ export default function WelcomeFlow() {
             setProfileError(null);
             try {
                 await api.setSetting('user_profile', text);
+                noteAboutYou(text);
                 setSavedProfile(text);
                 setFreeProfile(text);
             } catch (e: any) {

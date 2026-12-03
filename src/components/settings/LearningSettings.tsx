@@ -14,6 +14,7 @@ import MasteryTuningPanel from './MasteryTuningPanel';
 import ProvingModeCards from './ProvingModeCards';
 import { StyleChoicesBlock } from '../ExplainStyleChoices';
 import type { SettingsSnapshot } from './settingsSnapshot';
+import { noteAboutYou } from '../../utils/aboutYou';
 
 // About You: hard character cap (mirrored server-side when injecting into AI
 // context) and the fill level at which the counter becomes visible.
@@ -70,6 +71,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         try {
             await api.setSetting('user_profile', userProfile);
             savedProfileRef.current = userProfile;
+            noteAboutYou(userProfile);
             addToast('success', tr("Learner profile updated"), tr("The AI tutor will use it from your next message."));
         } catch (e: any) {
             addToast('error', tr("Failed to save learner profile"), e?.message);
@@ -88,6 +90,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         try {
             await api.setSetting('user_profile', next);
             savedProfileRef.current = next;
+            noteAboutYou(next);
         } catch (e: any) {
             setUserProfile(cur => cur === next ? before : cur);
             addToast('error', tr("Failed to save learner profile"), e?.message);

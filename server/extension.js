@@ -56,6 +56,11 @@
 //                             The native Ollama client does not use it: a
 //                             module that must see every call refuses that
 //                             provider (modelChain or settingRefusal).
+//   rememberStrict            true: a sentence the assistant offers for About
+//                             you (rememberLine.js) is also refused when it
+//                             is about health, religion, origin, sexuality or
+//                             politics, for a deployment that holds the
+//                             learner's data as a controller.
 //
 // A name that is not on this list, or a member of the wrong type, stops the
 // server from starting: a misspelt or mistyped hook would otherwise be a hook
@@ -83,6 +88,7 @@ const HOOK_TYPES = Object.freeze({
     startProblem: 'function', listenPath: 'string', stopOnSignals: 'boolean', quietStart: 'boolean',
     trustProxy: 'trust', requestGuard: 'function', authenticate: 'function', setupCode: 'function',
     settingRefusal: 'function', serverControls: 'boolean', modelChain: 'function', modelFetch: 'function',
+    rememberStrict: 'boolean',
 });
 export const EXTENSION_HOOKS = Object.freeze(Object.keys(HOOK_TYPES));
 
