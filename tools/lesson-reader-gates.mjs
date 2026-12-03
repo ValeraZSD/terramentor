@@ -134,12 +134,24 @@ readsTheLesson('the card writer\'s lesson source (lessonCardSource)', tryOr(() =
     readsTheLesson('...and its card check\'s source', typeof p === 'object' && p ? p.check?.source : p);
 }
 {
-    // Part 2 is reported, so not every planned part is written: the quiz is
-    // written from the outline, and reads the parts so far in its context.
+    // Every planned slot of T holds a part (part 2's is reported, and a
+    // reported part still fills its slot: studyMaterial.js `checkLessons`), so
+    // the check is written from the whole lesson, handed in once as taught
+    // text and not again inside its topic context.
     const p = tryOr(() => sm.buildQuizPrompt(T, 3, 'both', 'material.check'), null);
     const text = typeof p === 'object' && p ? `${p.system}\n${p.user}` : String(p);
     readsTheLesson('the check writer\'s prompt (material.check)', text);
     check('...the lesson once, not as context and again as taught text', count(text, P1) === 1, `${count(text, P1)} times`);
+}
+{
+    // A check written before the last planned part exists is scope-based: it
+    // gets no part of the lesson at all, neither as taught text nor as context.
+    const H = mkNode(pid, 'Half written', section, 4, { description: 'A topic whose lesson is half written.' });
+    mkPlan(H, ['First', 'Second']);
+    mkPart(H, 1, 'ZQHALFPART: the first of two parts.', { title: 'First' });
+    const p = tryOr(() => sm.buildQuizPrompt(H, 3, 'both', 'material.check'), null);
+    const text = typeof p === 'object' && p ? `${p.system}\n${p.user}` : String(p);
+    check('a check on a half-written lesson gets no part of it', typeof p === 'object' && p && p.taught === '' && !text.includes('ZQHALFPART'), text.slice(0, 200));
 }
 readsTheLesson('the answer check\'s source (questionSource)', tryOr(() => ai.questionSource(T)));
 check('...and none when its prompt carries the lesson already (lessons: false)', !tryOr(() => ai.questionSource(T, { lessons: false })).includes(P1));
@@ -151,6 +163,8 @@ console.log('--- 2. a feed question\'s answer check ---');
     check('a part-3 question\'s check reads part 1, written before it', src.includes(P1), src.slice(0, 200));
     check('...its own part once', count(src, P3) === 1, `${count(src, P3)} times`);
     check('...and not the reported part', !src.includes(P2));
+    const bare = tryOr(() => feedGen.feedVerifySource(T, 'Time', `${P3}: the time to lock grows with distance.`));
+    check('a check told no part number reads no other part: not part 1, not its own part twice', bare.includes(P3) && !bare.includes(P1) && count(bare, P3) === 1, `${count(bare, P3)} times`);
 }
 
 // ---- 3. the next part, the next topic ------------------------------------------------
@@ -176,6 +190,22 @@ console.log('--- 4. the topic readers ---');
     readsTheLesson('the agent API\'s topic read', agent);
     check('...still without the private notes', !agent.includes(NOTES));
     readsTheLesson('the assistant\'s topic page', tryOr(() => buildPageContext({ nodeId: T }).text));
+    // Open on a feed card: the parts before it, the card itself quoted once,
+    // and no part written ahead of it.
+    const slot = (seq) => db.prepare('SELECT id FROM feed_items WHERE node_id = ? AND seq = ?').get(T, seq)?.id;
+    const onPart1 = tryOr(() => buildPageContext({ feedItemId: slot(1) }).text);
+    check('the assistant on the part-1 card: the card once, part 3 (written ahead) not at all', count(onPart1, P1) === 1 && !onPart1.includes(P3), `${count(onPart1, P1)} / ${count(onPart1, P3)}`);
+    const onPart3 = tryOr(() => buildPageContext({ feedItemId: slot(5) }).text);
+    check('...on the part-3 card: part 1 before it, the card once', onPart3.includes(P1) && count(onPart3, P3) === 1, `${count(onPart3, P3)} times`);
+    const onQ3 = tryOr(() => buildPageContext({ feedItemId: Q3 }).text);
+    check('...on the part-3 question: parts 1 and 3', onQ3.includes(P1) && onQ3.includes(P3) && !onQ3.includes(P2));
+    // A topic in the bin has no lesson to read, as it has no other piece.
+    const G = mkNode(pid, 'Gone topic', section, 5, { description: 'A topic that was deleted.' });
+    mkPlan(G, ['Only']);
+    mkPart(G, 1, 'ZQGONEPART: a part of a deleted topic.', { title: 'Only' });
+    db.prepare("UPDATE nodes SET deleted_at = '2026-11-01T10:00:00.000Z' WHERE id = ?").run(G);
+    const gone = [tryOr(() => pc.nodeContext(G, { lessons: true }).text), tryOr(() => pc.sourceFor(G, { lessons: true }).text), tryOr(() => ai.questionSource(G))];
+    check('a deleted topic\'s lesson reaches no prompt', gone.every(t => !String(t).includes('ZQGONEPART')), gone.map(t => String(t).slice(0, 60)).join(' | '));
 }
 
 // ---- 5. caps -------------------------------------------------------------------------
@@ -194,6 +224,16 @@ const CAP = pc.PIECE_TOKENS?.lessons;
     check('a long lesson piece holds every part\'s start', [1, 2, 3].every(i => text.includes(`ZQLONG${i}START`)), text.slice(0, 200));
     check('...within its cap', Number.isFinite(CAP) && tokensOf(text) <= CAP + 10, `${tokensOf(text)} tokens, cap ${CAP}`);
     check('...and says where it cut', /\[cut: \d+ of \d+ chars\]/.test(text));
+    check('...and its manifest says so', piece?.cut === true);
+    // At the edge: a lesson that just fits is sent whole and unmarked, one
+    // token short of fitting it is cut and marked, and the flag follows the text.
+    const all = tryOr(() => pc.lessonsPiece(T, { tokens: Infinity }), null);
+    const need = tokensOf(all?.source ?? '');
+    const fits = tryOr(() => pc.lessonsPiece(T, { tokens: need }), null);
+    check('a lesson exactly at its cap is sent whole, unmarked', fits?.text === all?.source && fits?.cut === false && !/\[cut:/.test(fits?.text ?? ''), `${need} tokens`);
+    const short = tryOr(() => pc.lessonsPiece(T, { tokens: need - 1 }), null);
+    check('...one token under it, cut and marked, and flagged cut', short?.cut === true && /\[cut: \d+ of \d+ chars\]/.test(short?.text ?? '') && short?.text !== all?.source);
+    check('...within the cap it was given', tokensOf(short?.text ?? '') <= need - 1 + 10, `${tokensOf(short?.text ?? '')} of ${need - 1}`);
     const shares = text.split(/PART \d+: /).slice(1).map(s => s.length);
     check('...sharing the cap evenly over the parts', shares.length === 3 && Math.max(...shares) - Math.min(...shares) < 80, shares.join(' / '));
     const cjk = tryOr(() => pc.lessonsPiece(C), null);
