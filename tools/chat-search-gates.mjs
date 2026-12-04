@@ -40,6 +40,10 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');
+// Loaded before the server starts: read cold mid-run they paused the requests
+// for seconds, past the server's keep-alive, and the next one hit a closed socket.
+const esbuild = require('esbuild');
+const { JSDOM } = require('jsdom');
 
 const scratch = mkdtempSync(join(tmpdir(), 'chat-search-gates-'));
 const DB_FILE = join(scratch, 'test.db');
@@ -466,7 +470,7 @@ console.log('\n7. the drawer');
 {
     const drawer = readFileSync(new URL('../src/components/AssistantDrawer.tsx', import.meta.url), 'utf8');
     ok('a message is found under its SAVED id (one sent this session is drawn under a stand-in id)',
-        /data-message-id=\{savedId\}/.test(drawer) && /const savedId = dbIdRef\.current\.get\(m\.id\) \?\? m\.id/.test(drawer) && /foundMessageId === savedId/.test(drawer));
+        /data-message-id=\{savedId\}/.test(drawer) && /const savedId = dbIdRef\.current\.get\(m\.id\) \?\? m\.id/.test(drawer));
     ok('a failed search never shows the server\'s words, and offers Try again',
         !/search\.error|Could not search the conversations/.test(drawer) && /search\.failed[\s\S]{0,900}search\.retry/.test(drawer));
     ok('before the first answer the unfiltered list fades out and the panel says it is searching',
@@ -478,7 +482,214 @@ console.log('\n7. the drawer');
         /conversations\.length === 0\) \{\s*return <div ref=\{rootRef\}>/.test(drawer));
     ok('a pending jump is spent once the conversation is drawn, found or not',
         /jumpToRef\.current = null;\s*const el = content\.querySelector/.test(drawer)
-        && /if \(!el\) return;\s*scroll\.toRow\(el\);\s*setFoundMessageId\(id\);/.test(drawer));
+        && /if \(!el\) return;[\s\S]{0,700}scroll\.toRow\(el\b[^;]*\);\s*\}, \[open, showList, loadingHistory, messages, scroll, foundWords\]\);/.test(drawer));
+}
+
+// ---- 7b. the searched words, marked in the opened conversation -------------------------
+// A long answer opened at its message still hid WHERE the word was. The drawer
+// marks the words (src/utils/foundWords.ts) by the server's own rule: here the
+// two must find the same words in the same text, and the marking must skip
+// what a reader does not read as the message.
+console.log('\n7b. the searched words in the opened conversation');
+{
+    const src = new URL('../src/utils/foundWords.ts', import.meta.url);
+    let words = null;
+    try {
+        const { code } = await esbuild.transform(readFileSync(src, 'utf8'), { loader: 'ts', format: 'cjs' });
+        const mod = { exports: {} };
+        new Function('module', 'exports', 'require', code)(mod, mod.exports, require);
+        words = mod.exports;
+    } catch (e) { console.log(`  (src/utils/foundWords.ts did not load: ${e.message})`); }
+    ok('the drawer has a matcher for the searched words', Boolean(words?.wordHits && words?.queryParts && words?.foundRanges));
+
+    // Each pair: a message and a query; the server's snippet ranges of a short
+    // message are offsets into its whole readable text.
+    const cases = [
+        ['Physics and Maths B both end on the first.', 'math'],
+        ['Ze is geëmigreerd naar Canada.', 'geemigreerd'],
+        ['Всё ещё стоит ёлка.', 'еще ЕЛКА'],
+        ['Le CAFÉ crème est froid.', 'cafe'],
+        ['C++ and C# and Cobol and c.', 'c'],
+        ['日本語の勉強をする', '日'],
+        ['The mathematical heart of physics.', 'phys math'],
+        ['A cross-section of the beam.', 'cross-section'],
+    ];
+    if (words && search) {
+        for (const [text, q] of cases) {
+            const server = search.snippetOf(text, search.queryTerms(q)).ranges;
+            const client = words.wordHits(search.searchableText(text), words.queryParts(q));
+            ok(`the drawer marks the words the search matched: “${q}” in “${text}”`,
+                server.length > 0 && JSON.stringify(client) === JSON.stringify(server),
+                `server ${JSON.stringify(server)}, drawer ${JSON.stringify(client)}`);
+        }
+    }
+
+    if (words?.foundRanges) {
+        // Each place holds a DIFFERENT word, so a mark in the wrong place
+        // shows by name, whatever its case.
+        const { window } = new JSDOM(`<div data-message-id="7">
+            <span class="sr-only">Assistant said: mathsreader</span>
+            <p>The <strong>Math</strong> B exam, and a sum.</p>
+            <span class="katex"><span class="katex-mathml">mathhidden</span><span class="katex-html">mathematics</span></span>
+            <button>Mathbutton</button><div role="button">Mathrow</div><svg><text>mathpicture</text></svg>
+        </div>`);
+        const root = window.document.querySelector('[data-message-id]');
+        const ranges = words.foundRanges(root, words.queryParts('math'));
+        const marked = ranges.map(r => r.toString());
+        ok('the marks land on the words as drawn, matched by their start, and only there (not screen-reader text, KaTeX\'s hidden copy, a button, a picture)',
+            JSON.stringify(marked) === JSON.stringify(['Math', 'mathematics']), JSON.stringify(marked));
+        ok('each mark is the word\'s own text node, not a neighbour\'s',
+            ranges[0]?.startContainer.parentElement?.tagName === 'STRONG' && ranges[1]?.startContainer.parentElement?.className === 'katex-html');
+        ok('a query with no words marks nothing', words.foundRanges(root, words.queryParts(' "" ++ ')).length === 0);
+
+        // Drawing: JSDOM lays nothing out, so each range is given a rect from
+        // its offset (8 px a letter), each box layer a rect at (4, 2) drawn
+        // at twice its laid-out width (a scaled panel), every other element none.
+        const { window: w2 } = new JSDOM(`<div id="root"><p>The <strong>Math</strong> B and <code style="background-color: rgb(200, 200, 200)">mathcode</code></p>
+            <p id="bubble" style="background-color: rgb(14, 116, 144)">Maths here</p>
+            <div id="wide" style="overflow-x: auto"><table><thead style="background-color: rgb(240, 240, 240)"><tr><th>Mathhead</th></tr></thead><tbody><tr><td>Mathtable</td></tr></tbody></table></div>
+            <details id="more" style="overflow: hidden; background-color: rgb(250, 250, 250)"><summary>Math shut</summary><p>body</p></details></div>`);
+        const doc2 = w2.document;
+        const root2 = doc2.getElementById('root');
+        const bubble2 = doc2.getElementById('bubble');
+        const wide2 = doc2.getElementById('wide');
+        const summary2 = doc2.querySelector('summary');
+        const isLayer2 = el => el.classList?.contains('found-layer');
+        const oneRect = function () {
+            return [{ left: 10 + this.startOffset * 8, top: 20, width: (this.endOffset - this.startOffset) * 8, height: 16 }];
+        };
+        w2.Range.prototype.getClientRects = oneRect;
+        const zero = { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+        w2.HTMLElement.prototype.getBoundingClientRect = function () { return isLayer2(this) ? { ...zero, left: 4, top: 2, width: 200 } : zero; };
+        Object.defineProperty(w2.HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return isLayer2(this) ? 100 : 0; } });
+        const hadRange = globalThis.Range;
+        globalThis.Range = w2.Range;
+        const found2 = words.foundRanges(root2, words.queryParts('math'));
+        ok('the words are capped where they are found, not only where they are drawn',
+            found2.length === 6 && words.foundRanges(root2, words.queryParts('math'), 1).length === 1, String(found2.length));
+        // A real MutationObserver watches the drawing, as the drawer's does.
+        const seen = [];
+        const watch = new w2.MutationObserver(records => seen.push(...records));
+        watch.observe(root2, { childList: true, subtree: true, characterData: true });
+        let clear2 = null, threw2 = null;
+        try { clear2 = words.drawFoundBoxes(root2, found2); } catch (e) { threw2 = e.message; }
+        await new Promise(r => setTimeout(r, 0));
+        const drawnRecords = seen.splice(0);
+        const layersIn = el => [...el.children].filter(isLayer2);
+        const under = el => layersIn(el).find(l => l.style.zIndex === '-1');
+        const over = el => layersIn(el).find(l => l.style.zIndex === '1');
+        const texts = l => [...(l?.querySelectorAll('.found-box') ?? [])].length;
+        ok('a word is boxed on the block it is drawn on: the panel, the question bubble, a wide table\'s scroller, a shut collapsible\'s summary; never on an inline span or a table row',
+            threw2 === null && texts(under(root2)) === 1 && texts(under(bubble2)) === 1 && texts(under(wide2)) === 1 && texts(under(summary2)) === 1
+            && !doc2.querySelector('code > .found-layer, thead > .found-layer, tr > .found-layer, table > .found-layer'),
+            threw2 ?? `${texts(under(root2))} ${texts(under(bubble2))} ${texts(under(wide2))} ${texts(under(summary2))}`);
+        ok('a word inside something that paints its own background (inline code, a table header) is boxed OVER the text, where that background cannot hide it',
+            texts(over(root2)) === 1 && texts(over(wide2)) === 1 && over(root2).classList.contains('found-over') && !under(root2).classList.contains('found-over') && !over(bubble2) && !over(summary2), `${texts(over(root2))} ${texts(over(wide2))}`);
+        const box = under(root2)?.querySelector('.found-box');
+        ok('a box is its word\'s rectangle measured against the layer and undone by the panel\'s scale, a little wider and taller for its rounded corners',
+            box?.style.left === '1.5px' && box?.style.top === '8px' && box?.style.width === '19px' && box?.style.height === '10px',
+            box?.getAttribute('style'));
+        const rootLayer = under(root2);
+        ok('the layer lies under the text (z-index -1 in an isolated surface), takes no clicks, is hidden from screen readers and from space-y (its own margin, and `hidden` shown by its inline display so the block after it gets no gap)',
+            rootLayer?.getAttribute('aria-hidden') === 'true' && rootLayer?.style.pointerEvents === 'none'
+            && rootLayer?.style.margin === '0px' && rootLayer?.hidden === true && rootLayer?.style.display === 'block' && root2.style.isolation === 'isolate' && root2.style.position === 'relative');
+        ok('the layers come FIRST in their surface, so a rule for the last child (the last paragraph\'s margin) still finds the content\'s own',
+            isLayer2(root2.firstElementChild) && !isLayer2(root2.lastElementChild));
+        // A style the page set on a surface after the boxes were drawn stays.
+        bubble2.style.isolation = 'auto';
+        clear2?.();
+        await new Promise(r => setTimeout(r, 0));
+        const clearedRecords = seen.splice(0);
+        ok('clearing removes every box and gives the surfaces back their own style, keeping one set since',
+            !root2.querySelector('.found-layer') && root2.style.isolation === '' && root2.style.position === ''
+            && bubble2.style.position === '' && bubble2.style.isolation === 'auto');
+        bubble2.style.isolation = '';
+        doc2.querySelector('details p').firstChild.data = 'body two';
+        await new Promise(r => setTimeout(r, 0));
+        const textRecords = seen.splice(0);
+        watch.disconnect();
+        ok('the drawer\'s watcher ignores what drawing and clearing the boxes change (or it would redraw every frame), and not a change to the text',
+            drawnRecords.length > 0 && clearedRecords.length > 0 && words.onlyFoundMarks(drawnRecords) && words.onlyFoundMarks(clearedRecords)
+            && textRecords.length === 1 && !words.onlyFoundMarks(textRecords) && !words.onlyFoundMarks([...drawnRecords, ...textRecords]), `${drawnRecords.length} ${clearedRecords.length} ${textRecords.length}`);
+        let many = null, wrapped = null;
+        try {
+            const clearMany = words.drawFoundBoxes(root2, Array.from({ length: 10_000 }, () => found2[0]));
+            many = root2.querySelectorAll('.found-box').length;
+            clearMany();
+            w2.Range.prototype.getClientRects = function () { const [b] = oneRect.call(this); return [b, { ...b, top: 40 }]; };
+            const clearWrapped = words.drawFoundBoxes(root2, Array.from({ length: 3_000 }, () => found2[0]));
+            wrapped = root2.querySelectorAll('.found-box').length;
+            clearWrapped();
+            w2.Range.prototype.getClientRects = oneRect;
+        } catch (e) { many = e.message; }
+        ok('a word found ten thousand times, or wrapped over lines thousands of times, draws at most 4,000 boxes',
+            many === 4000 && wrapped === 4000 && words.FOUND_MAX === 4000, `${many} ${wrapped}`);
+        w2.Range.prototype.getClientRects = function () { throw new Error('no layout'); };
+        let threwRollback = null;
+        try { words.drawFoundBoxes(root2, found2); } catch (e) { threwRollback = e.message; }
+        w2.Range.prototype.getClientRects = oneRect;
+        ok('a drawing that fails half way takes back every layer and style it set',
+            threwRollback === 'no layout' && !root2.querySelector('.found-layer') && root2.style.position === '' && root2.style.isolation === ''
+            && bubble2.style.position === '' && wide2.style.isolation === '', threwRollback ?? 'did not throw');
+        ok('the drawer can tell the browser measures where words are', words.canMarkFoundWords?.() === true);
+        delete w2.Range.prototype.getClientRects;
+        let threw3 = null;
+        try { words.drawFoundBoxes(root2, found2)(); } catch (e) { threw3 = e.message; }
+        ok('a browser that cannot measure ranges draws nothing, quietly, and the drawer knows not to walk the text',
+            threw3 === null && !root2.querySelector('.found-layer') && words.canMarkFoundWords?.() === false, threw3 ?? '');
+        if (hadRange === undefined) delete globalThis.Range; else globalThis.Range = hadRange;
+    }
+
+    // Where the view goes: rowScrollBy is the whole of toRow's arithmetic.
+    let place = null;
+    try {
+        const { code } = await esbuild.transform(readFileSync(new URL('../src/utils/rowPlacement.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'cjs' });
+        const mod = { exports: {} };
+        new Function('module', 'exports', 'require', code)(mod, mod.exports, require);
+        place = mod.exports.rowScrollBy;
+    } catch (e) { console.log(`  (src/utils/rowPlacement.ts did not load: ${e.message})`); }
+    if (place) {
+        // A view 600 tall at y=100; a 2,000-tall answer starting at y=900.
+        const view = [100, 600], row = { top: 900, height: 2000 };
+        const plain = place(...view, row);
+        ok('a long row with no spot puts its top 16 px from the view\'s top', plain === 900 - 100 - 16, String(plain));
+        const deep = place(...view, row, { top: 2700, height: 20, width: 40 });
+        ok('a found word deep in a long row lands a third of the way down',
+            deep === 2700 - 100 - 200 && 2700 - deep === 100 + 200, String(deep));
+        ok('a found word already on screen with the row placed leaves the row\'s placement',
+            place(...view, row, { top: 1100, height: 20, width: 40 }) === plain);
+        ok('a found word inside something hidden (no box) is ignored, never a scroll to the top',
+            place(...view, row, { top: 0, height: 0, width: 0 }) === plain);
+    } else ok('the row placement is a pure function the gate can measure', false);
+
+    const drawer = readFileSync(new URL('../src/components/AssistantDrawer.tsx', import.meta.url), 'utf8');
+    const scrollHook = readFileSync(new URL('../src/hooks/useReadingScroll.ts', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    ok('a result opens with its words marked in the messages (never their date), the first shown one on screen',
+        /setFoundWords\(searched\.length \? searched : null\)/.test(drawer)
+        && /const hit = firstShown\(foundRanges\(el\.querySelector\('\[data-read-turn\]'\) \?\? el, foundWords \?\? \[\]\)\);\s*scroll\.toRow\(el, hit\);/.test(drawer)
+        && /foundRanges\(el, foundWords, FOUND_MAX - ranges\.length\)[\s\S]{0,120}clear = drawFoundBoxes\(content, ranges\);/.test(drawer)
+        && /rowScrollBy\([^;]*spot\?\.getBoundingClientRect\(\)\)/.test(scrollHook));
+    ok('the words come from the answer on screen, never a query still on its way or a failed one',
+        /const shownAnswer = searchQuery\.trim\(\) && searchFailedQ !== searchQuery\.trim\(\) \? searchFound : null;\s*const searched = shownAnswer \? queryParts\(shownAnswer\.q\) : \[\];/.test(drawer));
+    ok('the marks are redrawn when the panel is drawn anew (docked), changes width, gets its fonts or has a part redrawn (never on their own layers), and not walked for where they cannot show',
+        /!content \|\| !canMarkFoundWords\(\)\) return;/.test(drawer) && /new MutationObserver\(records => \{ if \(!onlyFoundMarks\(records\)\) later\(\); \}\);\s*changed\.observe\(content, \{ childList: true, subtree: true, characterData: true \}\);/.test(drawer) && /resized\.observe\(content\);/.test(drawer) && /document\.fonts\.status !== 'loaded'\) document\.fonts\.ready\.then/.test(drawer) && /return \(\) => \{ live = false; changed\.disconnect\(\); resized\.disconnect\(\); cancelAnimationFrame\(frame\); clear\(\); \};/.test(drawer) && /\}, \[foundWords, open, showList, loadingHistory, messages, scroll, docked\]\);/.test(drawer));
+    ok('the marks go with the conversation: another one opened, a new chat, a question sent, a turn elsewhere followed, or a failed open',
+        /jumpToRef\.current = null;\s*setFoundWords\(null\);/.test(drawer)
+        && /scroll\.anchor\(lastQuestionId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer)
+        && /switchTo\(target\);[\s\S]{0,120}setFoundWords\(null\);/.test(drawer)
+        && /switchTo\(prevId\);[\s\S]{0,160}setFoundWords\(null\);/.test(drawer));
+    ok('the marks go when a question is sent even if it adds no row (the last stored question asked again), and when the same conversation cannot be read back to show the found message',
+        /const asksAgain = [\s\S]{0,400}if \(fromComposer\) setInput\(''\);[\s\S]{0,300}setFoundWords\(null\);\s*jumpToRef\.current = null;/.test(drawer)
+        && /loadHistory\(c\.id\)\s*\.catch\(e => \{\s*addToast\('error', tr\("Could not open the conversation"\), e\.message\);[\s\S]{0,200}if \(conversationIdRef\.current !== c\.id\) return;\s*jumpToRef\.current = null;\s*setFoundWords\(null\);\s*\}\)\s*\.finally\(\(\) => setLoadingHistory\(false\)\);\s*\}\s*return;/.test(drawer));
+    ok('the marked word is the only mark: no message is framed or tinted for a search',
+        !/foundMessageId|FOUND_MARK_MS|outline-accent/.test(drawer));
+    ok('the boxes are rounded tints of the text accent with an edge, darken a question\'s accent bubble instead, and are an outline of the system Highlight colour in forced colours, with no colour takeover',
+        /^\.found-box \{\s*border-radius: 4px;\s*background-color: rgb\(var\(--accent-fg-rgb\) \/ 0\.35\);\s*box-shadow: inset 0 0 0 1px rgb\(var\(--accent-fg-rgb\) \/ 0\.7\);/m.test(css)
+        && /\.bg-accent > \.found-layer > \.found-box \{\s*background-color: rgb\(0 0 0 \/ 0\.3\);/.test(css) && /\.found-layer\.found-over > \.found-box \{\s*background-color: transparent;/.test(css)
+        && /forced-colors: active\)\s*\{\s*\.found-box,\s*\.dark \.found-box,\s*\.bg-accent > \.found-layer > \.found-box,\s*\.found-layer\.found-over > \.found-box\s*\{\s*background-color: transparent;\s*outline: 2px solid Highlight;\s*outline-offset: -2px;\s*\}/.test(css)
+        && !/\.found-[\s\S]{0,200}forced-color-adjust: none/.test(css.slice(css.indexOf('.found-box {')))
+        && !/::highlight\(found-words\)/.test(css));
 }
 
 // A library busy for a moment (another writer holds it) is a failed request
