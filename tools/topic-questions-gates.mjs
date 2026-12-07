@@ -334,7 +334,7 @@ console.log('--- the two lists are read on their own ---');
     questionsFail = false;
     if (failed) await click(button(failed, 'Try again'));
     const rows = [...m.el.querySelectorAll('[data-section="questions"] li')].map(li => li.textContent);
-    check('...Try again reads them', rows.length === 1 && /4 questions/.test(rows[0]) && !m.el.querySelector('[role="alert"]'), JSON.stringify(rows));
+    check('...Try again reads them', rows.length === 1 && /4 questions/.test(rows[0]) && !m.el.querySelector('[data-section="questions"] [data-load-failed]'), JSON.stringify(rows));
     m.unmount();
 }
 {
@@ -395,7 +395,7 @@ console.log('--- the two lists are read on their own ---');
         JSON.stringify(deleted) === '[["card",2],["card",3],["card",4]]' && /Couldn't load these cards/.test(failed?.textContent ?? '') && !!button(failed, 'Try again'),
         JSON.stringify({ deleted, alert: failed?.textContent ?? null }));
     if (failed) await click(button(failed, 'Try again'));
-    check('...and Try again reads it', !m.el.querySelector('[data-section="cards"] [role="alert"]')
+    check('...and Try again reads it', !m.el.querySelector('[data-section="cards"] [data-load-failed]')
         && /Front 5/.test(m.el.querySelector('[data-section="cards"]')?.textContent ?? ''), m.el.querySelector('[data-section="cards"]')?.textContent?.slice(0, 200));
     m.unmount();
 }

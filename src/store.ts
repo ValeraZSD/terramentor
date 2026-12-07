@@ -2384,6 +2384,8 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrites: pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq),
                     feedExhausted: res.exhausted,
                     feedLoading: false,
+                    // The page came after all: a failure said earlier is over.
+                    feedLoadError: null,
                 };
             });
         } catch {

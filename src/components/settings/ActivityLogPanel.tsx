@@ -94,20 +94,26 @@ export default function ActivityLogPanel() {
     const shownRef = useRef(false);
     shownRef.current = events.length > 0;
 
+    /** Only the latest read speaks: an older filter's answer, or its failure,
+     *  arriving after a newer one's would put the wrong list on screen. */
+    const readSeq = useRef(0);
     const load = useCallback(async (level: 'all' | 'problems') => {
+        const mine = ++readSeq.current;
         setLoading(true);
         try {
             const r = await api.getActivity({ limit: PAGE, level: level === 'problems' ? 'problems' : undefined });
+            if (mine !== readSeq.current) return;
             setEvents(r.events);
             setStats(r.stats);
             setLoadError(null);
         } catch (e: any) {
+            if (mine !== readSeq.current) return;
             setLoadError(e ?? new Error(''));
             // Rows already on screen stay; a refresh that did not happen is
             // still said (a toast the computer being gone holds back).
             if (shownRef.current) addToast('error', tr("Couldn't read the activity log"), e?.message);
         } finally {
-            setLoading(false);
+            if (mine === readSeq.current) setLoading(false);
         }
     }, [addToast, tr]);
 

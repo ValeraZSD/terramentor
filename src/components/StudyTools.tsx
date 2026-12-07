@@ -104,7 +104,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     // predates the change and would bring a deleted card or set back.
     const latestRead = useRef<Record<ListKind, number>>({ questions: 0, cards: 0 });
     const writes = useRef<Record<ListKind, number>>({ questions: 0, cards: 0 });
-    const [failed, setFailed] = useState<Record<ListKind, boolean>>({ questions: false, cards: false });
+    /** Each list's failure, for its reason; null while the list is good. */
+    const [failed, setFailed] = useState<Record<ListKind, unknown>>({ questions: null, cards: null });
     const readList = async (kind: ListKind) => {
         for (let attempt = 0; attempt < 3; attempt++) {
             const read = ++latestRead.current[kind];
@@ -115,18 +116,18 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 if (writes.current[kind] !== revision) continue;
                 if (kind === 'questions') setQuizzes(data as Quiz[]);
                 else setFlashcards(data as Flashcard[]);
-                setFailed(prev => ({ ...prev, [kind]: false }));
+                setFailed(prev => ({ ...prev, [kind]: null }));
                 return;
             } catch (error) {
                 if (latestRead.current[kind] !== read) return;
                 console.error(`Failed to load the topic's ${kind}:`, error);
-                setFailed(prev => ({ ...prev, [kind]: true }));
+                setFailed(prev => ({ ...prev, [kind]: error ?? new Error('') }));
                 return;
             }
         }
         // Every attempt was voided by a write made while it was out: the list
         // on screen may be stale, so offer the retry rather than leave it.
-        setFailed(prev => ({ ...prev, [kind]: true }));
+        setFailed(prev => ({ ...prev, [kind]: new Error('') }));
     };
     const noteWrite = (kind: ListKind) => { writes.current[kind]++; };
 
@@ -136,7 +137,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         await Promise.all(kinds.map(readList));
     };
     // A list the computer never answered for comes back by itself with it.
-    useReloadOnReturn(failed.questions || failed.cards, () => loadData());
+    useReloadOnReturn(failed.questions != null || failed.cards != null, () => loadData());
     const loadFirst = async () => {
         setLoading(true);
         await loadData();
@@ -398,11 +399,11 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     </div>
                 )}
 
-                {failed.questions && (
-                    <LoadFailed compact title={t("Couldn't load these questions")} waiting={t("Waiting for these questions")} onRetry={() => loadData('questions')} />
+                {failed.questions != null && (
+                    <LoadFailed compact title={t("Couldn't load these questions")} waiting={t("Waiting for these questions")} error={failed.questions} onRetry={() => loadData('questions')} />
                 )}
                 {quizzes.length === 0 ? (
-                    !showQuizOptions && !failed.questions && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No questions yet")}</p>
+                    !showQuizOptions && failed.questions == null && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No questions yet")}</p>
                 ) : (
                     <ul className="space-y-2">
                         {quizzes.map(quiz => {
@@ -481,11 +482,11 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     : t("Study shows each card on the day it is due."))}
                 {generationCounter('cards')}
 
-                {failed.cards && (
-                    <LoadFailed compact title={t("Couldn't load these cards")} waiting={t("Waiting for these cards")} onRetry={() => loadData('cards')} />
+                {failed.cards != null && (
+                    <LoadFailed compact title={t("Couldn't load these cards")} waiting={t("Waiting for these cards")} error={failed.cards} onRetry={() => loadData('cards')} />
                 )}
                 {flashcards.length === 0 ? (
-                    !failed.cards && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No flashcards yet")}</p>
+                    failed.cards == null && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No flashcards yet")}</p>
                 ) : (
                     // No inner scroll box and no height cap: the tab that
                     // hosts this is already `flex-1 overflow-auto`, so a

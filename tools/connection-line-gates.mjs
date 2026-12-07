@@ -1116,6 +1116,11 @@ console.log('--- loads and the Projects page with the computer gone ---');
     // activity log", details "Failed to fetch", over the line.
     {
         const p = storePage(gone);
+        // The clock is pinned: the window is a second, so a real clock would
+        // make the cases below depend on how long the run took.
+        const T0 = Date.UTC(2026, 0, 5, 9);
+        const realNow = p.w.Date.now;
+        p.w.Date.now = () => T0;
         await p.act(async () => { await p.useStore.getState().loadProjects({ silent: true }); });
         await p.flush();
         const wentDown = p.serverDown();
@@ -1129,8 +1134,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         check('...an error with a reason of its own still is', p.toasts().join('|') === 'Could not read that image', p.toasts().join(' | ') || 'none');
         // A local error with no details, well after the last unanswered request,
         // is not the line's: shown even while the line is up.
-        const realNow = p.w.Date.now;
-        p.w.Date.now = () => realNow.call(p.w.Date) + 10_000;
+        p.w.Date.now = () => T0 + 10_000;
         p.useStore.getState().addToast('error', 'Could not copy the link', '');
         await p.flush();
         p.w.Date.now = realNow;
@@ -1215,9 +1219,12 @@ console.log('--- loads and the Projects page with the computer gone ---');
     {
         // A screen whose code did not download because the computer was gone:
         // it waits, and asks again by itself when the computer answers, never
-        // ending on "This screen needs a reload" (that is for an update).
+        // ending on "This screen needs a reload" (that is for an update). The
+        // browser holds a failed import as failed, so asking again is a reload
+        // (`reloadOntoNewBuild` empties the caches first: that is what is seen).
         let back = false;
         let loads = 0;
+        let reloads = 0;
         const p = storePage((path) => { if (!back) gone(); return json(path === '/api/projects' ? [] : { build: 'x' }); });
         const Screen = () => p.createElement('p', null, 'The screen arrived');
         const load = () => {
@@ -1225,6 +1232,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
             return back ? Promise.resolve({ default: Screen }) : Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/gate.js'));
         };
         const quietErrors = p.w.console.error; p.w.console.error = () => { };
+        p.w.caches = { keys: async () => { reloads++; return []; }, delete: async () => true };
         p.show(p.el, p.createElement(p.RouteChunk, { name: 'gate-chunk', load }));
         await p.flush(); await p.flush();
         const wentDown = p.serverDown();
@@ -1233,9 +1241,9 @@ console.log('--- loads and the Projects page with the computer gone ---');
         await p.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
         await p.flush(); await p.flush();
         p.w.console.error = quietErrors;
-        check('a screen whose code did not come while the computer was gone waits, then loads by itself when it answers',
-            wentDown && waited && loads === 2 && /The screen arrived/.test(p.el.textContent) && !/needs a reload/.test(p.el.textContent),
-            `went down: ${wentDown}; waited: ${waited}; loads: ${loads}; ${p.el.textContent.slice(0, 120)}`);
+        check('a screen whose code did not come while the computer was gone waits, then reloads by itself when it answers',
+            wentDown && waited && reloads === 1,
+            `went down: ${wentDown}; waited: ${waited}; reloads: ${reloads}; loads: ${loads}; ${p.el.textContent.slice(0, 120)}`);
         p.close();
     }
     {
@@ -1277,11 +1285,13 @@ console.log('--- loads and the Projects page with the computer gone ---');
         // failures are no screen's, so they must not keep the "a request just
         // got no answer" window open and swallow a local error's toast.
         const p = storePage(gone);
+        const T0 = Date.UTC(2026, 0, 5, 9);
+        const realNow = p.w.Date.now;
+        p.w.Date.now = () => T0;
         await p.act(async () => { await p.useStore.getState().loadProjects({ silent: true }); });
         await p.flush();
         const wentDown = p.serverDown();
-        const realNow = p.w.Date.now;
-        p.w.Date.now = () => realNow.call(p.w.Date) + 10_000;
+        p.w.Date.now = () => T0 + 10_000;
         await p.act(async () => { try { await p.api.streamTaskList(() => { }); } catch { /* the computer is gone */ } });
         p.useStore.getState().addToast('error', 'Could not copy the link', '');
         await p.flush();

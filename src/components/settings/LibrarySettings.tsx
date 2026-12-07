@@ -14,6 +14,7 @@ import RecentlyDeletedSection from './RecentlyDeletedSection';
 import AboutSection from './AboutSection';
 import { useReloadOnReturn } from '../LoadFailed';
 import { useServerDown } from '../../hooks/useServerDown';
+import { failureText } from '../../utils/failureText';
 
 /** Settings → Library & about: import and export, Anki, Recently deleted, where the library
  *  lives on this computer, the two local records, and the version. */
@@ -45,16 +46,16 @@ export default function LibrarySettings({ active }: { active: boolean }) {
     const [visualFeedback, setVisualFeedback] = useState<{ count: number; bytes: number; path: string; lastAt: string | null } | null>(null);
     // A read that failed says so, not "Checking…" for good, and is read again
     // once the computer answers.
-    const [feedbackFailed, setFeedbackFailed] = useState(false);
+    const [feedbackFailed, setFeedbackFailed] = useState<unknown>(null);
     const down = useServerDown();
     const [feedbackAttempt, setFeedbackAttempt] = useState(0);
     useEffect(() => {
         if (!active) return;
         api.visualFeedbackSummary()
-            .then(summary => { setVisualFeedback(summary); setFeedbackFailed(false); })
-            .catch(() => setFeedbackFailed(true));
+            .then(summary => { setVisualFeedback(summary); setFeedbackFailed(null); })
+            .catch(e => setFeedbackFailed(e ?? new Error('')));
     }, [active, feedbackAttempt]);
-    useReloadOnReturn(feedbackFailed && visualFeedback === null, () => setFeedbackAttempt(n => n + 1));
+    useReloadOnReturn(feedbackFailed != null && visualFeedback === null, () => setFeedbackAttempt(n => n + 1));
 
     const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -259,8 +260,8 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                         // is none yet.
                                         <p>
                                             {visualFeedback === null
-                                                ? feedbackFailed
-                                                    ? (down ? tr("It loads by itself once your computer can be reached.") : tr("Couldn't check"))
+                                                ? feedbackFailed != null
+                                                    ? (down ? tr("It loads by itself once your computer can be reached.") : failureText(feedbackFailed, tr("Couldn't check")))
                                                     : tr("Checking…")
                                                 : tr("Nothing reported yet")}
                                         </p>

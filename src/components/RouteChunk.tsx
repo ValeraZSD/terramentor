@@ -6,7 +6,7 @@ import { ErrorBoundary, DefaultErrorFallback } from './ErrorBoundary';
 import { checkFreshness, reloadOntoNewBuild } from '../utils/freshness';
 import { confirmUnreachable } from '../utils/serverReach';
 import { useServerDown } from '../hooks/useServerDown';
-import { LoadFailed, useReloadOnReturn } from './LoadFailed';
+import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
 
 /**
  * A route downloaded when first opened, with an error screen that offers the only
@@ -106,17 +106,17 @@ export function preloadRouteChunk<P>(name: string, load: () => Promise<{ default
  * nothing either, and the screen is one more that did not load (`LoadFailed`),
  * asked for again when the computer answers.
  */
-function ChunkFailureScreen({ onReload, onRetry }: { onReload: () => void; onRetry: () => void }) {
+function ChunkFailureScreen({ onReload }: { onReload: () => void }) {
     const { t } = useTranslation();
     const down = useServerDown();
     // Always waiting: this screen IS the failure. Passing `down` would read
     // false at the very moment the computer comes back, and never reload.
-    useReloadOnReturn(true, onRetry);
+    // A reload, not a remount: the browser holds the failed import as failed
+    // (above), so only a reload asks for the module again.
+    useReloadOnReturn(true, onReload);
     if (down) {
         return (
-            <div className="h-full flex items-center justify-center page-canvas">
-                <LoadFailed title={t("Couldn't open this screen")} waiting={t("Waiting for this screen")} onRetry={onRetry} />
-            </div>
+            <LoadFailedPage title={t("Couldn't open this screen")} waiting={t("Waiting for this screen")} onRetry={onReload} />
         );
     }
     return (
@@ -177,7 +177,7 @@ export default function RouteChunk<P extends object>({ name, load, props, fallba
             onReset={() => { remountChunk(name, load as Loader); rerender(); }}
             fallback={(error, reset) => (
                 isChunkLoadError(error)
-                    ? <ChunkFailureScreen onReload={() => { void reloadOntoNewBuild(); }} onRetry={reset} />
+                    ? <ChunkFailureScreen onReload={() => { void reloadOntoNewBuild(); }} />
                     : fallback
                         ? fallback(error, reset)
                         : <DefaultErrorFallback error={error} componentName={name} onReset={reset} />
