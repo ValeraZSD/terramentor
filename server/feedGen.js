@@ -18,7 +18,7 @@ import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
-import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES } from './lessonCards.js';
+import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES, withdrawUnseenLessonCards } from './lessonCards.js';
 import { contextBudget, contextFor, coursePiece, languagePiece, nodeContext, nodeRecipe, passagesPiece, sourceFor } from './promptContext.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
@@ -1214,7 +1214,8 @@ function clampLesson(md) {
 
 /**
  * Store a topic's lesson plan. With `replace`, the plan it supersedes goes
- * first, with every lesson and question written from it — in one transaction,
+ * first, with every lesson and question written from it and the lesson cards
+ * no review has met (`withdrawUnseenLessonCards`) — in one transaction,
  * and only if the topic is STILL unstarted: the new plan took a model call to
  * produce, and a learner who began the old sequence meanwhile keeps it.
  * Practice and the question bank are left alone; neither was written from the
@@ -1228,6 +1229,7 @@ export function writePlan(nodeId, parts, meta, { replace = false } = {}) {
         if (replace) {
             if (teachingStarted(nodeId)) return false;
             db.prepare(`DELETE FROM feed_items WHERE node_id = ? AND kind IN ('plan', 'lesson', 'question')`).run(nodeId);
+            withdrawUnseenLessonCards(nodeId);
         }
         db.prepare(`
             INSERT INTO feed_items (node_id, kind, seq, content, meta, status)

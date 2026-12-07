@@ -50,3 +50,15 @@ const PDI = String.fromCharCode(0x2069);
 export function isolate(text: string | null | undefined): string {
     return text ? FSI + text + PDI : '';
 }
+
+/** A letter of a script written right to left. */
+const RTL_LETTER = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
+
+/** The direction a piece of course text is written in, read from its first
+ *  letter as a browser's `dir="auto"` does; `undefined` when it has none
+ *  (a number, a formula's symbols). For a box that holds the text with other
+ *  lines that should line up with it (an Arabic word over its meaning). */
+export function textDirection(text: string | null | undefined): 'rtl' | 'ltr' | undefined {
+    const first = String(text ?? '').match(/\p{L}/u)?.[0];
+    return first ? (RTL_LETTER.test(first) ? 'rtl' : 'ltr') : undefined;
+}

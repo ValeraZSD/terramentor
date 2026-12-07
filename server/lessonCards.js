@@ -9,6 +9,7 @@
  * `generateMaterial` (server/studyMaterial.js); the timing is feedGen's.
  */
 import db from './database.js';
+import { BY_APP, softDelete } from './softDelete.js';
 import { lessonReading } from './savedLessons.js';
 import { lessonText } from './promptContext.js';
 
@@ -67,12 +68,20 @@ export function lessonPartsWritten(nodeId, planContent) {
 
 /**
  * What two cards are compared by: a front or a term, with case, spacing,
- * surrounding quotes and end punctuation aside. Nothing inside the text is
- * dropped: "B-cell" and "cell" are two cards, "a.u.b." is not "u.b.".
+ * surrounding quotes and end punctuation aside, and the card markup a deck
+ * writes (src/utils/cardText.ts): `**emphasis**` and a kana reading after its
+ * kanji (`猫[ねこ]`), so an imported `猫[ねこ]` is the lesson's `猫`. Nothing
+ * else inside the text is dropped: "B-cell" and "cell" are two cards, "a.u.b."
+ * is not "u.b.".
  */
 export function cardKey(s) {
     return String(s ?? '')
         .normalize('NFC')
+        .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1')
+        // The space a deck sets before a base with a reading (`時[じ] 間[かん]`) is
+        // only a separator: the card shows 時間, as cardText.ts draws it.
+        .replace(/[ 　](?=[\p{Script=Han}々〆ヶ0-9０-９]+\[[ぁ-ゟ゠-ヿㇰ-ㇿｦ-ﾟ]{1,12}\])/gu, '')
+        .replace(/(?<=[\p{Script=Han}々〆ヶ0-9０-９])\[[ぁ-ゟ゠-ヿㇰ-ㇿｦ-ﾟ]{1,12}\]/gu, '')
         .toLowerCase()
         .replace(/\s+/g, ' ')
         .trim()
@@ -95,11 +104,19 @@ const COURSE_CARDS = `
     WHERE n.project_id = (SELECT project_id FROM live_nodes WHERE id = ?)
       AND (f.deleted_at IS NULL OR (f.origin = 'lesson' AND f.deleted_by IS NULL))`;
 
-/** Everything the course already teaches as a card (`COURSE_CARDS`), as the `cardKey`s of each one's front and term. */
-export function courseCardKeys(nodeId) {
+/**
+ * Everything the course already teaches as a card (`COURSE_CARDS`), as the
+ * `cardKey`s of each one's front and term. `answers`, for a course that
+ * teaches a language: each card's back too, since there a card asked the
+ * other way ("Translate into Dutch: the desk" -> "het bureau", a deck's
+ * meaning-first cards) already teaches the word its answer is. Elsewhere a
+ * back is no word of its own: "Water" answering one card is not a card about
+ * water.
+ */
+export function courseCardKeys(nodeId, { answers = false } = {}) {
     const keys = new Set();
-    for (const r of stmt(`SELECT f.front, f.term ${COURSE_CARDS}`).all(nodeId)) {
-        for (const v of [r.front, r.term]) {
+    for (const r of stmt(`SELECT f.front, f.term, f.back ${COURSE_CARDS}`).all(nodeId)) {
+        for (const v of answers ? [r.front, r.term, r.back] : [r.front, r.term]) {
             const k = cardKey(v);
             if (k) keys.add(k);
         }
@@ -135,6 +152,23 @@ export function knownTerms(nodeId) {
 export function lessonCardRoom(nodeId) {
     const have = stmt(`SELECT COUNT(*) AS n FROM live_flashcards flashcards WHERE node_id = ? AND origin = 'lesson'`).get(nodeId).n;
     return Math.max(0, LESSON_CARDS_MAX - have);
+}
+
+/**
+ * A topic's lesson cards no review has met, withdrawn by the app: its plan is
+ * being replaced before the learner opened it (feedGen `writePlan`), so they
+ * came from a lesson nobody read and would test words it never taught. A card
+ * the learner reviewed stays. Withdrawn by the app, they block no card of the
+ * new lesson (`COURSE_CARDS`) and free the topic's room. Returns how many.
+ */
+export function withdrawUnseenLessonCards(nodeId) {
+    const ids = stmt(`
+        SELECT f.id FROM live_flashcards f
+        WHERE f.node_id = ? AND f.origin = 'lesson' AND f.last_reviewed IS NULL
+          AND NOT EXISTS (SELECT 1 FROM review_log r WHERE r.card_id = f.id)
+    `).pluck().all(nodeId);
+    for (const id of ids) softDelete('flashcards', id, { by: BY_APP });
+    return ids.length;
 }
 
 /** The cards a topic's lesson made, as its end lists them. */
