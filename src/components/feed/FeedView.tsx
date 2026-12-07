@@ -36,7 +36,7 @@ import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
 import { useItemReports } from '../../utils/itemReportStore';
 import { feedRowRef } from '../../utils/itemReports';
 import OwnLine from '../ui/OwnLine';
-import { LoadFailed } from '../LoadFailed';
+import { LoadFailedPage } from '../LoadFailed';
 
 /**
  * The home page: a vertical learning feed, read like a book.
@@ -435,6 +435,26 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         );
     }
 
+    // Empty because the load failed or the computer could not be reached, not
+    // because the course has nothing: the same state as every other screen,
+    // under the course's own header. The store toasts no failure with no
+    // cards on screen, so "Nothing to study" here would hide it. Before the
+    // spinner: with the computer gone a course's scope never resolves, and
+    // "Building your feed…" would spin for the whole outage.
+    const failedPage = (
+        <LoadFailedPage className={scoped ? 'flex-1' : 'h-full'} title={tr("Couldn't load your feed")} waiting={tr("Waiting for your feed")} error={feedLoadError} onRetry={() => loadFeed(useStore.getState().feedScope)} />
+    );
+    const failedHere = feedCards.length === 0 && (down || (feedLoadError != null && !feedLoading && (!scoped || scopeMatches)));
+    if (failedHere && scoped) {
+        return (
+            <div className="h-full flex flex-col page-canvas">
+                {studyHeader}
+                {failedPage}
+            </div>
+        );
+    }
+    if (failedHere && !feedHeader) return failedPage;
+
     if ((feedLoading && feedCards.length === 0) || (scoped && !scopeMatches)) {
         return (
             <div className="h-full flex items-center justify-center page-canvas">
@@ -468,21 +488,6 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         );
     }
 
-    // Empty because the load failed or the computer could not be reached, not
-    // because the course has nothing: the same state as every other screen,
-    // under the course's own header. The store toasts no failure with no
-    // cards on screen, so "Nothing to study" here would hide it.
-    if (scoped && feedCards.length === 0 && (down || feedLoadError != null)) {
-        return (
-            <div className="h-full flex flex-col page-canvas">
-                {studyHeader}
-                <div className="flex-1 flex items-center justify-center">
-                    <LoadFailed title={tr("Couldn't load your feed")} waiting={tr("Waiting for your feed")} error={feedLoadError} onRetry={() => loadFeed(useStore.getState().feedScope)} />
-                </div>
-            </div>
-        );
-    }
-
     if (scoped && feedCards.length === 0) {
         return (
             <div className="h-full flex flex-col page-canvas">
@@ -512,13 +517,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         );
     }
 
-    if (!feedHeader && feedCards.length === 0) {
-        return (
-            <div className="h-full flex items-center justify-center page-canvas">
-                <LoadFailed title={tr("Couldn't load your feed")} waiting={tr("Waiting for your feed")} error={feedLoadError} onRetry={() => loadFeed(useStore.getState().feedScope)} />
-            </div>
-        );
-    }
+    if (!feedHeader && feedCards.length === 0) return failedPage;
 
     // No cards at all with a healthy header = nothing to study and no projects
     // (composeFeed emits an all-clear notice whenever projects exist).

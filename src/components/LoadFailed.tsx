@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertCircle, Hourglass, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { useServerDown } from '../hooks/useServerDown';
-import { isUnreached } from '../utils/serverReach';
+import { confirmUnreachable, isUnreached } from '../utils/serverReach';
 import { failureText } from '../utils/failureText';
 
 /**
@@ -47,7 +47,19 @@ export function LoadFailed({ title, waiting, error, onRetry, compact = false, on
 }) {
     const { t } = useTranslation();
     const down = useServerDown();
-    const unreached = down || isUnreached(error);
+    // This request got no answer, but the computer may still be there (a
+    // dropped connection, a request that timed out): the probe says which.
+    // Answered, nothing will bring the screen back by itself, so it says it
+    // did not load, with Try again, rather than waiting for a return that
+    // never comes.
+    const [answered, setAnswered] = useState<unknown>(null);
+    useEffect(() => {
+        if (down || !isUnreached(error)) return;
+        let live = true;
+        void confirmUnreachable().then(gone => { if (live && !gone) setAnswered(error); });
+        return () => { live = false; };
+    }, [down, error]);
+    const unreached = down || (isUnreached(error) && answered !== error);
     const [busy, setBusy] = useState(false);
     const alive = useRef(true);
     // Set on every mount: StrictMode mounts twice, and a ref left false by the
@@ -87,7 +99,7 @@ export function LoadFailed({ title, waiting, error, onRetry, compact = false, on
         <div data-load-failed role="status" className="w-full max-w-sm mx-auto px-6 text-center">
             <Icon className="w-12 h-12 mx-auto mb-4 text-slate-400 dark:text-slate-500" aria-hidden="true" />
             <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{heading}</h2>
-            {reason && <p className="mt-1 text-slate-600 dark:text-slate-300 break-words">{reason}</p>}
+            {reason && <p className="mt-1 text-balance text-slate-600 dark:text-slate-300 break-words">{reason}</p>}
             {onClose ? (
                 <div className="mt-5 flex flex-col gap-2">
                     {/* The session's own screens stack a filled action over a
@@ -107,6 +119,48 @@ export function LoadFailed({ title, waiting, error, onRetry, compact = false, on
 }
 
 /**
+ * The full-screen case, as a page draws it in place of its content: always at
+ * the same spot, the middle of the app's content area (`#main-content`, under
+ * the header and the line), whatever a page puts above it (a course's own
+ * header, a tab strip). Centred in each page's own leftover room instead, it sat
+ * higher on Today than in a course and moved on every switch between pages.
+ * Too little room under a page's header for that spot: it centres in what there is.
+ */
+export function LoadFailedPage({ className = 'h-full', ...props }: Parameters<typeof LoadFailed>[0] & {
+    /** How the page's room is filled: `h-full` by default, `flex-1` under a header of its own. */
+    className?: string;
+}) {
+    const box = useRef<HTMLDivElement>(null);
+    const state = useRef<HTMLDivElement>(null);
+    const [top, setTop] = useState<number | null>(null);
+    useLayoutEffect(() => {
+        const el = box.current;
+        const main = document.getElementById('main-content');
+        if (!el || !main) return;
+        const place = () => {
+            const b = el.getBoundingClientRect();
+            const m = main.getBoundingClientRect();
+            const half = (state.current?.offsetHeight ?? 0) / 2;
+            const y = m.top + m.height / 2 - b.top;
+            setTop(m.height && y - half >= 0 && y + half <= b.height ? Math.round(y) : null);
+        };
+        place();
+        const watch = new ResizeObserver(place);
+        watch.observe(el);
+        watch.observe(main);
+        if (state.current) watch.observe(state.current);
+        return () => watch.disconnect();
+    }, []);
+    return (
+        <div ref={box} data-load-failed-page className={`relative min-h-0 w-full page-canvas ${className}`}>
+            <div ref={state} className="absolute inset-x-0 -translate-y-1/2" style={{ top: top ?? '50%' }}>
+                <LoadFailed {...props} />
+            </div>
+        </div>
+    );
+}
+
+/**
  * Run `reload` once when the computer can be reached again after it could
  * not, while `waiting` (the screen has nothing to show). The line under the
  * header going away is the sign; nobody should have to press Try again for a
@@ -117,10 +171,12 @@ export function useReloadOnReturn(waiting: boolean, reload: () => unknown): void
     const wasDown = useRef(down);
     const latest = useRef(reload);
     latest.current = reload;
+    // Not waiting at the return (a load was still out): the return is kept, so
+    // a load that then fails for want of the computer is asked for again.
     useEffect(() => {
         if (down) { wasDown.current = true; return; }
-        if (!wasDown.current) return;
+        if (!wasDown.current || !waiting) return;
         wasDown.current = false;
-        if (waiting) void latest.current();
+        void latest.current();
     }, [down, waiting]);
 }

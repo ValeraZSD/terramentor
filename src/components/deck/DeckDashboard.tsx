@@ -9,7 +9,7 @@ import { fmt } from './deckPalette';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../ui/Button';
 import OwnLine from '../ui/OwnLine';
-import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
+import { LoadFailedPage, useReloadOnReturn } from '../LoadFailed';
 
 /**
  * The page for a project whose content is CARDS.
@@ -84,9 +84,7 @@ export default function DeckDashboard() {
     }
     if (!deck && loadError != null && currentProjectId != null) {
         return (
-            <div className="flex flex-1 items-center justify-center page-canvas">
-                <LoadFailed title={t("Couldn't load this deck")} waiting={t("Waiting for this deck")} error={loadError} onRetry={() => setReloadKey(k => k + 1)} />
-            </div>
+            <LoadFailedPage className="flex-1" title={t("Couldn't load this deck")} waiting={t("Waiting for this deck")} error={loadError} onRetry={() => setReloadKey(k => k + 1)} />
         );
     }
     if (!deck || currentProjectId == null) {

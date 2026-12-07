@@ -26,7 +26,7 @@ import { headStartConsequence } from './feed/HeadStartBanner';
 import ContinueCreationCard from './creation/ContinueCreationOffer';
 import { MISSES, VerdictPill, verdictLine } from './plan/verdict';
 import { useNumberFormat } from '../hooks/useNumberFormat';
-import { LoadFailed, useReloadOnReturn } from './LoadFailed';
+import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
 
 /**
  * `paceInHeader`: the course header has room for the verdict's sentence
@@ -105,9 +105,7 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
 
     if (unloaded) {
         return (
-            <div className="flex-1 flex items-center justify-center page-canvas">
-                <LoadFailed title={tr("Couldn't load your study hub")} waiting={tr("Waiting for your study hub")} error={loadError} onRetry={() => setAttempt(n => n + 1)} />
-            </div>
+            <LoadFailedPage className="flex-1" title={tr("Couldn't load your study hub")} waiting={tr("Waiting for your study hub")} error={loadError} onRetry={() => setAttempt(n => n + 1)} />
         );
     }
 

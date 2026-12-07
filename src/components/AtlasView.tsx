@@ -31,7 +31,7 @@ import {
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { motionReduced } from '../utils/accessibility';
 import { failureText } from '../utils/failureText';
-import { LoadFailed, useReloadOnReturn } from './LoadFailed';
+import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
 
 /**
  * The atlas: the whole library as one space instead of one tree per course.
@@ -623,9 +623,7 @@ export default function AtlasView() {
 
     if (error) {
         return (
-            <div className="h-full flex items-center justify-center page-canvas">
-                <LoadFailed title={tr("Couldn't load the atlas")} waiting={tr("Waiting for the atlas")} error={error} onRetry={() => load()} />
-            </div>
+            <LoadFailedPage title={tr("Couldn't load the atlas")} waiting={tr("Waiting for the atlas")} error={error} onRetry={() => load()} />
         );
     }
 
