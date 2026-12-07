@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { Explain } from '../ui/Disclosure';
+import CardText from '../CardText';
+import { textDirection } from '../../utils/direction';
 
 type LessonCard = Awaited<ReturnType<typeof api.getLessonCards>>['cards'][number];
 
@@ -12,6 +14,35 @@ type LessonCard = Awaited<ReturnType<typeof api.getLessonCards>>['cards'][number
  */
 function secondLine(c: LessonCard, words: boolean): string {
     return words || !c.term ? c.back : c.front;
+}
+
+/** A word with more letters than this in one run takes a whole row of a word list, so it is not cut mid-word. */
+const LONG_WORD = 12;
+
+/** Is a run of letters in this text longer than `LONG_WORD`? ("arbeidsongeschiktheidsverzekering") */
+function hasLongWord(text: string): boolean {
+    return text.split(/\s+/).some(w => Array.from(w).length > LONG_WORD);
+}
+
+/**
+ * One card of the list. Its lines are card text, drawn as a card draws them
+ * (CardText): a formula, an emphasised word, a reading over its kanji, never
+ * the `$`, `**` or brackets they are written with. The tile is written in its
+ * word's direction (`textDirection`), so an Arabic or Hebrew word and its
+ * meaning both sit on the right whatever the interface language; the meaning
+ * still reads in its own direction (an inline `dir="auto"`, isolated), so
+ * "house (bayt)" keeps its brackets where they belong. In a word list a long
+ * word takes the whole row.
+ */
+export function LessonCardTile({ card: c, words }: { card: LessonCard; words: boolean }) {
+    const head = c.term || c.front;
+    const dir = textDirection(head);
+    return (
+        <li dir={dir} className={`min-w-0 rounded-lg bg-accent/10 px-3 py-2 ${words && hasLongWord(head) ? 'col-span-full' : ''}`}>
+            <div className="font-medium text-slate-800 [overflow-wrap:anywhere] dark:text-slate-100"><CardText content={head} /></div>
+            <div className="[overflow-wrap:anywhere]"><span dir="auto"><CardText content={secondLine(c, words)} /></span></div>
+        </li>
+    );
 }
 
 /**
@@ -51,16 +82,12 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
                 : t("{{count}} terms added to your daily review", { count })}
         >
             {/* Words are short, so more fit a row (two on a phone); a term carries its question.
+                A long word's row leaves no hole: a later short word fills it (dense).
                 Flat tinted tiles, no border: they show cards, they are not buttons. */}
             <ul className={`grid gap-2 ${words
-                ? '[grid-template-columns:repeat(auto-fill,minmax(min(calc(50%_-_0.25rem),8rem),1fr))]'
+                ? 'grid-flow-row-dense [grid-template-columns:repeat(auto-fill,minmax(min(calc(50%_-_0.25rem),8rem),1fr))]'
                 : '[grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr))]'}`}>
-                {cards.map(c => (
-                    <li key={c.id} className="min-w-0 rounded-lg bg-accent/10 px-3 py-2">
-                        <p className="font-medium text-slate-800 [overflow-wrap:anywhere] dark:text-slate-100">{c.term || c.front}</p>
-                        <p className="[overflow-wrap:anywhere]">{secondLine(c, words)}</p>
-                    </li>
-                ))}
+                {cards.map(c => <LessonCardTile key={c.id} card={c} words={words} />)}
             </ul>
         </Explain>
     );
