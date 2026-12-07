@@ -27,15 +27,16 @@ import { Button, IconButton } from './ui/Button';
  * `unreached`: the send got no answer because the computer cannot be reached.
  * That is no error of the assistant's and nothing alarming, so it takes the
  * connection line's own calm look (neutral strip, amber WifiOff) rather than
- * the red card, and is a status, not an alert. The text it would have sent is
- * back in the composer, so the drawer passes `showRetry={false}` there (Send is
- * the retry) and clears the card once the computer answers.
+ * the red card, and is a status, not an alert. It shows only when the text
+ * could not go back to the composer (a newer draft holds the box); a turn whose
+ * text did go back gets no card at all, since the connection line says why and
+ * Send stays greyed out until the computer answers.
  *
  * `action` takes the retry's place when sending again cannot work yet: with no
  * model connected the way on is to connect one, not to send the same question
  * into the same refusal.
  */
-export default function ChatTurnError({ message, onRetry, onDismiss, retryDisabled = false, unreached = false, showRetry = true, action }: {
+export default function ChatTurnError({ message, onRetry, onDismiss, retryDisabled = false, unreached = false, action }: {
     /** Why it failed, as the server or the transport put it. */
     message: string;
     onRetry: () => void;
@@ -44,8 +45,6 @@ export default function ChatTurnError({ message, onRetry, onDismiss, retryDisabl
     retryDisabled?: boolean;
     /** The computer gave no answer (`utils/serverReach.ts`). */
     unreached?: boolean;
-    /** False when the text is already back where Send can take it again. */
-    showRetry?: boolean;
     /** Shown instead of "Try again". */
     action?: ReactNode;
 }) {
@@ -63,11 +62,11 @@ export default function ChatTurnError({ message, onRetry, onDismiss, retryDisabl
                 : <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" aria-hidden="true" />}
             <div className="flex-1 min-w-0 space-y-1.5">
                 <p className="font-medium text-slate-900 dark:text-white break-words">{message}</p>
-                {action ?? (showRetry && (
+                {action ?? (
                     <Button size="sm" onClick={onRetry} disabled={retryDisabled} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}>
                         {t("Try again")}
                     </Button>
-                ))}
+                )}
             </div>
             <IconButton size="sm" onClick={onDismiss} label={t("Dismiss")} tooltip={false} icon={<X className="w-4 h-4" />} className="-m-1.5" />
         </div>

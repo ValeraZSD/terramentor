@@ -543,6 +543,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         return () => { live = false; };
     }, [open, messages.length]);
     const [input, setInput] = useState('');
+    // The box's text as last drawn, read where the textarea may be gone (the
+    // drawer closed while a turn was out): an absent box is not an empty one.
+    const inputNow = useRef(input);
+    inputNow.current = input;
     // Text in the composer the learner did not type: what they pasted or
     // dropped, and what a screen filled in. Sent with the message so the
     // server never offers those words back as theirs (server/rememberLine.js).
@@ -577,7 +581,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // never went back to the composer, so Try again sends them again.
     // `stopped`: the card of a turn the app stopped under (a kept record), raised
     // only while its question is the conversation's unanswered last message.
-    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean; untyped?: string[]; unreached?: boolean; inBox?: boolean } | null>(null);
+    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean; untyped?: string[]; unreached?: boolean } | null>(null);
     // For a history load, which replaces the log: the question kept beside
     // this card has no stored row, so the load puts it back under the rows.
     const turnErrorRef = useRef(turnError);
@@ -588,12 +592,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const retryFiles = turnError ? turnError.files ?? (turnError.keptIn === 'chat' ? [] : undefined) : undefined;
     const [streaming, setStreaming] = useState(false);
     const down = useServerDown();
-    // An unsent turn whose text went back to the composer or the choices is
-    // done with once the computer answers: Send takes it from there. One whose
-    // text is only on its card (a newer draft held the box) stays, Try again with it.
-    useEffect(() => {
-        if (!down) setTurnError(prev => (prev?.unreached && (prev.inBox || prev.keptIn === 'choices') ? null : prev));
-    }, [down]);
     const [streamed, setStreamedNow] = useState('');
     // The arriving answer is drawn as one markdown document, parsed whole on
     // every render. One render per chunk kept the page's main thread busy for
@@ -1742,7 +1740,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // with the question, and the draft and files there stay theirs.
                 // A newer draft typed while this one was out keeps the box, so
                 // this text did NOT go back: its card keeps Try again.
-                const inBox = fromComposer && !terminal && !keepComposer && !inputRef.current?.value.trim();
+                const inBox = fromComposer && !terminal && !keepComposer && !inputNow.current.trim();
                 if (fromComposer && !terminal) {
                     setInput(cur => {
                         if (cur.trim()) return cur;
@@ -1757,10 +1755,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // The ref at once, not at the next render: a history load
                 // started below, or already on its way, reads it to keep the
                 // question in the log.
-                // An unsent turn back in the composer says where it is; the
-                // connection line already says why.
-                if (failedUnreached && inBox) failed = tr("Not sent. Your message is back in the box below.");
-                setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, untyped: sentUntyped, unreached: failedUnreached, inBox, noModel: failedNoModel });
+                // No answer from the computer, and the text is back where Send
+                // takes it: no card. The line under the header says why, and
+                // Send and the suggestions are greyed out until it can answer,
+                // as every other control that needs the computer is.
+                if (failedUnreached && (inBox || keepComposer)) setTurnError(turnErrorRef.current = null);
+                else setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, untyped: sentUntyped, unreached: failedUnreached, noModel: failedNoModel });
                 if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question
@@ -2520,7 +2520,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             way to Settings beside a button that goes there. */
                         message={noModelCard ? tr("No AI model is connected.") : turnError.message}
                         unreached={!noModelCard && !!turnError.unreached}
-                        showRetry={noModelCard || !turnError.unreached || !(turnError.inBox || turnError.keptIn === 'choices')}
                         /* A followed turn whose question text did not survive in the
                             task's meta has nothing to retry — an empty send would
                             silently do nothing. */

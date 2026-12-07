@@ -244,7 +244,7 @@ try {
         ok('what is said is the readable answer (no app markers)', /speakable\(readableAnswer\(content\)\)/.test(src));
         // An unsent turn with no answer from the computer is a calm status (the
         // connection line is the alert); every other failed turn is an alert.
-        ok('a failed turn is a role="alert" card (said on arrival)', /role="alert"|role=\{unreached \? 'status' : 'alert'\}/.test(read('src/components/ChatTurnError.tsx')));
+        ok('a failed turn is a role="alert" card (said on arrival), an unreached one a status', /role=\{unreached \? 'status' : 'alert'\}/.test(read('src/components/ChatTurnError.tsx')));
     }
 
     // -----------------------------------------------------------------------
