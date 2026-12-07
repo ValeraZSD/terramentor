@@ -56,9 +56,14 @@ const FORMULA_REPLY = `[
 const card = (term, back) => ({ term, front: `What does '${term}' mean?`, back, extra: '' });
 const REPLIES = {
     'Energy of motion': FORMULA_REPLY,
-    Animals: JSON.stringify([card('猫', 'cat'), card('鳥', 'bird')]),
+    Animals: JSON.stringify([card('猫', 'cat'), card('時間', 'time'), card('鳥', 'bird')]),
     'At the corner': JSON.stringify([card('de bel', 'the bell'), card('de hoek', 'the corner')]),
     'At work': JSON.stringify([card('het bureau', 'the desk'), card('het contract', 'the contract')]),
+    // One reply asking the same word both ways, as a deck's two directions do.
+    'In the kitchen': JSON.stringify([
+        { term: '', front: 'de stoel', back: 'the chair', extra: '' },
+        { term: '', front: 'the chair', back: 'de stoel', extra: '' },
+    ]),
     Photosynthesis: JSON.stringify([{ term: 'Glucose', front: 'What is glucose?', back: 'The sugar a plant builds from carbon dioxide and water.', extra: '' }]),
 };
 const backOf = new Map();
@@ -160,10 +165,12 @@ console.log('\n--- a card written with markup is the same card ---');
 const ja = project('Japanese for beginners', 'ja');
 const imported = topic(ja, 'Imported deck');
 cardRow(imported, '猫[ねこ]', 'cat');
+// A deck sets a space between bases that carry readings; the card shows 時間.
+cardRow(imported, '時[じ] 間[かん]', 'time');
 const animals = topic(ja, 'Animals');
-taught(animals, '猫（ねこ, cat）and 鳥（とり, bird）.');
+taught(animals, '猫（ねこ, cat）, 時間（じかん, time）and 鳥（とり, bird）.');
 await tryWrite(animals);
-ok('an imported 猫[ねこ] is the lesson\'s 猫: only 鳥 is written', lessonCards(animals).map(c => c.term), ['鳥']);
+ok('an imported 猫[ねこ] is the lesson\'s 猫, and 時[じ] 間[かん] its 時間: only 鳥 is written', lessonCards(animals).map(c => c.term), ['鳥']);
 
 const nl = project('Dutch in town', 'nl');
 const street = topic(nl, 'In the street');
@@ -182,6 +189,11 @@ const work = topic(nl, 'At work');
 taught(work, 'You sit at het bureau (the desk) and sign het contract (the contract).');
 await tryWrite(work);
 ok('"het bureau", the answer of a card asked the other way, is not written again', lessonCards(work).map(c => c.term), ['het contract']);
+
+const kitchen = topic(nl, 'In the kitchen');
+taught(kitchen, 'Sit on de stoel (the chair).');
+await tryWrite(kitchen);
+ok('one reply asking a word both ways keeps one card', lessonCards(kitchen).map(c => c.front), ['de stoel']);
 
 const bio = project('Biology');
 const sugar = topic(bio, 'Plant sugar');
@@ -284,7 +296,7 @@ console.log('\n--- the end list draws each card as a card ---');
     ok('…while the meaning reads in its own direction, so "house (bayt)" keeps its brackets', [rtl.lines[1]?.firstElementChild?.getAttribute('dir'), rtl.lines[1]?.firstElementChild?.textContent], ['auto', 'house (bayt)']);
     const dutch = await drawn(5);
     ok("a Dutch word's tile is written left to right", dutch.lis.map(l => l.getAttribute('dir')), ['ltr', 'ltr']);
-    ok('a word too long for one cell takes two, so it is not cut mid-word', dutch.lis.map(l => l.classList.contains('col-span-2')), [true, false]);
+    ok('a word too long for one cell takes the whole row, so it is not cut mid-word', dutch.lis.map(l => l.classList.contains('col-span-full')), [true, false]);
 }
 
 console.log(`\n${fail ? 'FAILED' : 'PASSED'} — ${pass} passed, ${fail} failed`);
