@@ -493,7 +493,8 @@ function writeVetVerdicts(nodeId, quizId, own, verdicts) {
 /**
  * Persist generated flashcards. A card the COURSE already teaches is skipped
  * rather than inserted (`courseCardKeys`: the front or the term of any card in
- * the course, and a lesson card the learner removed): bulk generation is meant
+ * the course, its back too in a course that teaches a language, and a lesson
+ * card the learner removed): bulk generation is meant
  * to be re-runnable ("fill in whatever is missing"), two lessons gloss the same
  * word, and a second card for one word doubles its reviews for nothing.
  *
@@ -517,7 +518,10 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
     if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
 
-    const parsed = parseJsonWithRepair(jsonMatch[0]);
+    // A card states a formula as often as a question does: read its TeX the
+    // way `finalizeQuiz` does, or `\frac` arrives as a form feed and `\sqrt`
+    // (no JSON escape at all) loses the whole reply.
+    const parsed = parseJsonWithRepair(escapeLatexBackslashes(jsonMatch[0], { lineBreaks: true }));
     if (!Array.isArray(parsed)) throw turnedDown(new Error('Flashcard response was not a JSON array'), 'unusableReply');
 
     const text = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -529,7 +533,9 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
             extra: text(card?.extra).slice(0, 1000),
             say: card?.say,
         }));
-    const known = courseCardKeys(nodeId);
+    // In a course that teaches a language, a word a card already gives as its answer is taught too.
+    const answers = !!taughtLanguage(nodeId);
+    const known = courseCardKeys(nodeId, { answers });
     let duplicates = 0;
     const usable = [];
     // Up to twice `max` go to the check, so a card it disputes is replaced
@@ -582,7 +588,7 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
     const insertedIds = [];
     let crowded = 0;
     db.transaction(() => {
-        const now = courseCardKeys(nodeId);
+        const now = courseCardKeys(nodeId, { answers });
         const room = Math.min(max, capped ? lessonCardRoom(nodeId) : Infinity);
         for (const card of cards) {
             const keys = [cardKey(card.front), cardKey(card.term)].filter(Boolean);
