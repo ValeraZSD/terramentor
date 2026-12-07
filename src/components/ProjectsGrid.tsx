@@ -49,6 +49,7 @@ import { api } from '../api';
 import { usePointerVerb } from '../utils/platform';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
+import { LoadFailedPage } from './LoadFailed';
 import { useDragA11y, useDragKeyboard, useMovedSay, projectName } from '../hooks/useDragA11y';
 import { takeDraft, type CreationInput } from './creation/creationRuns';
 import { forgetOpenedCourseLink, onOpenedCourseLink, openedCourseLink } from '../utils/openedCourseLink';
@@ -113,6 +114,7 @@ export default function ProjectsGrid() {
     const pointerVerb = usePointerVerb();
     const projects = useStore(s => s.projects);
     const projectsLoaded = useStore(s => s.projectsLoaded);
+    const projectsLoadError = useStore(s => s.projectsLoadError);
     const setProjects = useStore(s => s.setProjects);
     const loadProjects = useStore(s => s.loadProjects);
     const addToast = useStore(s => s.addToast);
@@ -355,6 +357,15 @@ export default function ProjectsGrid() {
     // RENDER
     // ------
 
+    // No list has come yet and the last load failed (or the computer is gone).
+    // The list is unknown, not empty, so the page says what became of it (and
+    // loads it by itself once the computer answers, in the store) rather than
+    // looking like an empty library; at the spot every page puts it, with no
+    // heading, subtitle or New course over cards that are not there.
+    const unloaded = !projectsLoaded && (serverDown || projectsLoadError != null);
+    if (unloaded) {
+        return <LoadFailedPage title={t("Couldn't load your courses")} waiting={t("Waiting for your courses")} error={projectsLoadError} onRetry={() => loadProjects()} />;
+    }
     return (
         <>
             {/* The classes are the widest column and its veil; a smaller library
