@@ -326,9 +326,9 @@ console.log('--- the two lists are read on their own ---');
     const m = globalThis.__mount({ nodeId: 11, topicTitle: 'Lists' });
     await flush(); await flush();
     console.error = logError;
-    const failed = m.el.querySelector('[data-section="questions"] [role="alert"]');
+    const failed = m.el.querySelector('[data-section="questions"] [data-load-failed]');
     check('questions that cannot be read say so with Try again, and the cards still show',
-        /Could not load these questions/.test(failed?.textContent ?? '') && !!button(failed, 'Try again')
+        /Couldn't load these questions/.test(failed?.textContent ?? '') && !!button(failed, 'Try again')
         && /Front 2/.test(m.el.querySelector('[data-section="cards"]')?.textContent ?? '')
         && !/No questions yet/.test(m.el.textContent), m.el.textContent.slice(0, 240));
     questionsFail = false;
@@ -390,9 +390,9 @@ console.log('--- the two lists are read on their own ---');
         await flush(); await flush();
     }
     holdCards = false;
-    const failed = m.el.querySelector('[data-section="cards"] [role="alert"]');
+    const failed = m.el.querySelector('[data-section="cards"] [data-load-failed]');
     check('a list whose every read was voided by a delete offers Try again',
-        JSON.stringify(deleted) === '[["card",2],["card",3],["card",4]]' && /Could not load these cards/.test(failed?.textContent ?? '') && !!button(failed, 'Try again'),
+        JSON.stringify(deleted) === '[["card",2],["card",3],["card",4]]' && /Couldn't load these cards/.test(failed?.textContent ?? '') && !!button(failed, 'Try again'),
         JSON.stringify({ deleted, alert: failed?.textContent ?? null }));
     if (failed) await click(button(failed, 'Try again'));
     check('...and Try again reads it', !m.el.querySelector('[data-section="cards"] [role="alert"]')

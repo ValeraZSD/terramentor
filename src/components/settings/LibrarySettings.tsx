@@ -12,6 +12,8 @@ import ActivityLogPanel from './ActivityLogPanel';
 import ThisComputerSection from './ThisComputerSection';
 import RecentlyDeletedSection from './RecentlyDeletedSection';
 import AboutSection from './AboutSection';
+import { useReloadOnReturn } from '../LoadFailed';
+import { useServerDown } from '../../hooks/useServerDown';
 
 /** Settings → Library & about: import and export, Anki, Recently deleted, where the library
  *  lives on this computer, the two local records, and the version. */
@@ -41,10 +43,18 @@ export default function LibrarySettings({ active }: { active: boolean }) {
     // how big the file is. Loaded when this section is looked at, not at mount —
     // it is a filesystem read for a panel most sessions never open.
     const [visualFeedback, setVisualFeedback] = useState<{ count: number; bytes: number; path: string; lastAt: string | null } | null>(null);
+    // A read that failed says so, not "Checking…" for good, and is read again
+    // once the computer answers.
+    const [feedbackFailed, setFeedbackFailed] = useState(false);
+    const down = useServerDown();
+    const [feedbackAttempt, setFeedbackAttempt] = useState(0);
     useEffect(() => {
         if (!active) return;
-        api.visualFeedbackSummary().then(setVisualFeedback).catch(() => { });
-    }, [active]);
+        api.visualFeedbackSummary()
+            .then(summary => { setVisualFeedback(summary); setFeedbackFailed(false); })
+            .catch(() => setFeedbackFailed(true));
+    }, [active, feedbackAttempt]);
+    useReloadOnReturn(feedbackFailed && visualFeedback === null, () => setFeedbackAttempt(n => n + 1));
 
     const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -249,7 +259,9 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                         // is none yet.
                                         <p>
                                             {visualFeedback === null
-                                                ? tr("Checking…")
+                                                ? feedbackFailed
+                                                    ? (down ? tr("It loads by itself once your computer can be reached.") : tr("Couldn't check"))
+                                                    : tr("Checking…")
                                                 : tr("Nothing reported yet")}
                                         </p>
                                     )}

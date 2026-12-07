@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Layers, Loader2, RefreshCw, GraduationCap } from 'lucide-react';
 import { api } from '../../api';
 import { useStore } from '../../store';
@@ -9,6 +9,7 @@ import { fmt } from './deckPalette';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../ui/Button';
 import OwnLine from '../ui/OwnLine';
+import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 
 /**
  * The page for a project whose content is CARDS.
@@ -41,9 +42,12 @@ export default function DeckDashboard() {
     const addToast = useStore(s => s.addToast);
 
     const [deck, setDeck] = useState<DeckData | null>(null);
+    const [loadError, setLoadError] = useState<unknown>(null);
     const [loading, setLoading] = useState(true);
     const [reloadKey, setReloadKey] = useState(0);
     const [switching, setSwitching] = useState(false);
+    const shownDeck = useRef<DeckData | null>(null);
+    shownDeck.current = deck;
 
     const project = projects.find(p => p.id === currentProjectId);
 
@@ -52,11 +56,21 @@ export default function DeckDashboard() {
         if (currentProjectId == null) return;
         setLoading(true);
         api.getDeck(currentProjectId)
-            .then(data => { if (!cancelled) setDeck(data); })
-            .catch(e => addToast('error', t("Could not load this deck"), e.message))
+            .then(data => { if (!cancelled) { setDeck(data); setLoadError(null); } })
+            .catch(e => {
+                if (cancelled) return;
+                // With no deck on screen the page says it; over a shown deck a toast does.
+                // Read through a ref, never inside a setDeck updater: React may
+                // run an updater twice, and a toast there would show twice.
+                setLoadError(e ?? new Error(''));
+                if (shownDeck.current) addToast('error', t("Could not load this deck"), e?.message);
+            })
             .finally(() => { if (!cancelled) setLoading(false); });
         return () => { cancelled = true; };
     }, [currentProjectId, reloadKey, addToast]);
+    // Not while a load is out: Try again's own answer brings the line down,
+    // and a second load then would cancel the one that just arrived.
+    useReloadOnReturn(!deck && loadError != null && !loading, () => setReloadKey(k => k + 1));
 
     if (loading && !deck) {
         return (
@@ -65,6 +79,13 @@ export default function DeckDashboard() {
                     <Loader2 className="mx-auto mb-4 h-10 w-10 animate-spin text-accent-fg" />
                     <p className="font-medium text-slate-600 dark:text-slate-300">{t("Counting your cards…")}</p>
                 </div>
+            </div>
+        );
+    }
+    if (!deck && loadError != null && currentProjectId != null) {
+        return (
+            <div className="flex flex-1 items-center justify-center page-canvas">
+                <LoadFailed title={t("Couldn't load this deck")} waiting={t("Waiting for this deck")} error={loadError} onRetry={() => setReloadKey(k => k + 1)} />
             </div>
         );
     }

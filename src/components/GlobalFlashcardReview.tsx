@@ -18,9 +18,10 @@ import { computeNextInterval, formatInterval, spokenInterval, requeueAt, isStale
 import {
     ArrowLeft, RotateCcw, Brain,
     BookOpen, ChevronRight, CheckCircle2, Check,
-    Loader2, SkipForward, Pencil, Undo2, CircleStop, AlertCircle
+    Loader2, SkipForward, Pencil, Undo2, CircleStop
 } from 'lucide-react';
 import { Button, IconButton } from './ui/Button';
+import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import ProgressBar from './ui/ProgressBar';
 import { RatingButton } from './flashcards/RatingButton';
 import ReportItem, { reportedLine } from './ui/ReportItem';
@@ -241,7 +242,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const [cards, setCards] = useState<EnrichedFlashcard[]>([]);
     const [loading, setLoading] = useState(true);
     /** The due cards could not be fetched: said as such, never as an empty deck. */
-    const [loadError, setLoadError] = useState<string | null>(null);
+    const [loadError, setLoadError] = useState<unknown>(null);
     const [skipped, setSkipped] = useState(0);
     const [removed, setRemoved] = useState(0);
     const [editing, setEditing] = useState(false);
@@ -287,11 +288,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         } catch (e: any) {
             // On screen, with a way to try again. A toast alone left `cards`
             // empty, and an empty session reads as "No Cards Due".
-            setLoadError(e?.message || '');
+            setLoadError(e ?? new Error(''));
         } finally {
             setLoading(false);
         }
     };
+    useReloadOnReturn(loadError !== null, loadDueCards);
 
     const currentCard = cards[queue.index];
     // A load error may have no message (''), so it is tested against null.
@@ -518,23 +520,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     if (loadError !== null) {
         return (
             <SessionSurface label={sessionLabel} className="items-center justify-center safe-p-8">
-                <div role="alert" className="max-w-sm w-full text-center space-y-5">
-                    <div className="w-20 h-20 mx-auto rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-700">
-                        <AlertCircle className="w-10 h-10 text-slate-400" aria-hidden="true" />
-                    </div>
-                    <div>
-                        <h2 className="text-xl font-bold text-slate-900 dark:text-white">{t("Failed to load flashcards")}</h2>
-                        {loadError && <p className="mt-2 text-slate-600 dark:text-slate-300 break-words">{loadError}</p>}
-                    </div>
-                    <div className="flex flex-col gap-2">
-                        <Button {...SESSION_ACTION} variant="primary" onClick={() => void loadDueCards()}>
-                            {t("Try again")}
-                        </Button>
-                        <Button {...SESSION_ACTION} onClick={onClose}>
-                            {t("Close")}
-                        </Button>
-                    </div>
-                </div>
+                <LoadFailed title={t("Couldn't load your cards")} waiting={t("Waiting for your cards")} error={loadError} onRetry={loadDueCards} onClose={onClose} />
             </SessionSurface>
         );
     }

@@ -7,6 +7,7 @@ import type { DeletedItem } from '../../types';
 import { k } from '../../i18n';
 import { dayLabel } from '../../utils/locale';
 import { Button } from '../ui/Button';
+import { useReloadOnReturn } from '../LoadFailed';
 import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 
 const KIND_LABEL: Record<DeletedItem['kind'], string> = {
@@ -41,6 +42,8 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
     }, []);
     // Read each time the section is opened: something may have been deleted since.
     useEffect(() => { if (active) void load(); }, [active, load]);
+    // A read the computer never answered is asked again when it does.
+    useReloadOnReturn(active && failed, load);
 
     const restore = async (item: DeletedItem) => {
         const key = `${item.table}:${item.id}`;

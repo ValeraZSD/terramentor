@@ -323,7 +323,7 @@ console.log('\n--- GlobalFlashcardReview: a failed load is not an empty deck ---
     await flush();
     const doc = window.document;
     check('a failed load does not say "No Cards Due"', !text(doc.body).includes('No Cards Due'), text(doc.body).slice(0, 120));
-    check('…it says the cards could not be loaded', text(doc.body).includes('Failed to load flashcards'));
+    check('…it says the cards could not be loaded', text(doc.body).includes("Couldn't load your cards"));
     const retry = button(doc.body, 'Try again');
     check('…and offers to try again', !!retry);
     await click(retry);

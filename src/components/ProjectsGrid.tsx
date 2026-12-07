@@ -49,6 +49,7 @@ import { api } from '../api';
 import { usePointerVerb } from '../utils/platform';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
+import { LoadFailed } from './LoadFailed';
 import { useDragA11y, useDragKeyboard, useMovedSay, projectName } from '../hooks/useDragA11y';
 import { takeDraft, type CreationInput } from './creation/creationRuns';
 import { forgetOpenedCourseLink, onOpenedCourseLink, openedCourseLink } from '../utils/openedCourseLink';
@@ -113,6 +114,7 @@ export default function ProjectsGrid() {
     const pointerVerb = usePointerVerb();
     const projects = useStore(s => s.projects);
     const projectsLoaded = useStore(s => s.projectsLoaded);
+    const projectsLoadError = useStore(s => s.projectsLoadError);
     const setProjects = useStore(s => s.setProjects);
     const loadProjects = useStore(s => s.loadProjects);
     const addToast = useStore(s => s.addToast);
@@ -355,6 +357,8 @@ export default function ProjectsGrid() {
     // RENDER
     // ------
 
+    // No list has come yet and the last load failed (or the computer is gone).
+    const unloaded = !projectsLoaded && (serverDown || projectsLoadError != null);
     return (
         <>
             {/* The classes are the widest column and its veil; a smaller library
@@ -374,16 +378,24 @@ export default function ProjectsGrid() {
                                 with the verb the reader's own pointer uses
                                 (`usePointerVerb`, the same hook the detail
                                 panel's rename hint reads). */}
-                            <p className="text-slate-500 dark:text-slate-400 mt-1">
-                                {t("Study starts a course • {{pointerVerb}} a card to manage it", { pointerVerb: pointerVerb })}
-                            </p>
+                            {/* Not over a list that did not come: it names cards
+                                that are not there. */}
+                            {!unloaded && (
+                                <p className="text-slate-500 dark:text-slate-400 mt-1">
+                                    {t("Study starts a course • {{pointerVerb}} a card to manage it", { pointerVerb: pointerVerb })}
+                                </p>
+                            )}
                         </div>
                         {/* One line at every width: a button is a fixed height,
                             so a wrapped label is two lines pressed into 40px.
                             The heading beside it wraps instead. */}
-                        <Button variant="primary" className="shrink-0 whitespace-nowrap" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
-                            {t("New course")}
-                        </Button>
+                        {/* Nor New course: it cannot be made while the computer
+                            is unreachable, and Try again below is the one action. */}
+                        {!unloaded && (
+                            <Button variant="primary" className="shrink-0 whitespace-nowrap" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                {t("New course")}
+                            </Button>
+                        )}
                     </div>
 
                     {hasRecords && (
@@ -474,6 +486,16 @@ export default function ProjectsGrid() {
                             </div>
                         );
                     })()}
+
+                    {/* No list has come yet and the last load failed: the list is
+                        unknown, not empty, so the page says what became of it
+                        (and loads it by itself once the computer answers, in the
+                        store) rather than looking like an empty library. */}
+                    {unloaded && (
+                        <div className="py-12">
+                            <LoadFailed title={t("Couldn't load your courses")} waiting={t("Waiting for your courses")} error={projectsLoadError} onRetry={() => loadProjects()} />
+                        </div>
+                    )}
 
                     {/* With the computer unreachable the list is unknown, not empty: the
                         line under the header says so, and "No projects yet" would be false.

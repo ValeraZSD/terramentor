@@ -31,6 +31,7 @@ import {
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { motionReduced } from '../utils/accessibility';
 import { failureText } from '../utils/failureText';
+import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 
 /**
  * The atlas: the whole library as one space instead of one tree per course.
@@ -198,7 +199,8 @@ export default function AtlasView() {
 
     const [data, setData] = useState<AtlasData | null>(lastAtlas);
     const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    /** The failed first load, for `LoadFailed` to read its reason from. */
+    const [error, setError] = useState<unknown>(null);
     const [selectedId, setSelectedId] = useState<number | null>(null);
     // A rebuild numbers the regions afresh, so the same id can name another
     // region: carry the selection over by signature, and drop it once its
@@ -290,7 +292,7 @@ export default function AtlasView() {
         } catch (e: any) {
             // A revalidation that fails behind an already-drawn map is not an
             // error the reader can act on — the map on screen is still true.
-            if (!lastAtlas) setError(failureText(e, tr("Could not load the atlas.")));
+            if (!lastAtlas) setError(e ?? new Error(''));
             // …but a refresh the reader pressed for ("Check again") must say
             // it did not happen, or the press reads as nothing changed.
             else if (refresh) addToast('error', tr("Could not load this view"), failureText(e, ''));
@@ -300,6 +302,8 @@ export default function AtlasView() {
     };
 
     useEffect(() => { void load(); }, []);
+    // A first load the computer never answered comes back by itself with it.
+    useReloadOnReturn(!!error, () => load());
 
     const q = query.trim().toLowerCase();
 
@@ -619,11 +623,8 @@ export default function AtlasView() {
 
     if (error) {
         return (
-            <div className="max-w-md mx-auto mt-16 text-center px-4">
-                <p className="text-slate-700 dark:text-slate-200 mb-3">{error}</p>
-                <Button variant="primary" onClick={() => load()}>
-                    {tr("Try again")}
-                </Button>
+            <div className="h-full flex items-center justify-center page-canvas">
+                <LoadFailed title={tr("Couldn't load the atlas")} waiting={tr("Waiting for the atlas")} error={error} onRetry={() => load()} />
             </div>
         );
     }

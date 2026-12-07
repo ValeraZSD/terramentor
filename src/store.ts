@@ -25,7 +25,7 @@ import i18n from './i18n';
 import { openCreationRunForTask } from './components/creation/creationRuns';
 import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
-import { confirmUnreachable, gotNoAnswer, isUnreached, lostWithServer, onServerReachChange, serverDown } from './utils/serverReach';
+import { confirmUnreachable, gotNoAnswer, isUnreached, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { feedCardUuid, forgetAnswer, keepAnswer, keptAnswers, keptFeedAnswer, MAX_TRIES, type KeptAnswer } from './utils/keptAnswers';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
@@ -781,6 +781,8 @@ interface AppState {
     projects: Project[];
     /** True once a project list has arrived: an empty `projects` before it is "not known yet", not "no courses". */
     projectsLoaded: boolean;
+    /** Why the last course-list load failed, until one lands; null otherwise. */
+    projectsLoadError: unknown;
     /** Search-provider manifests (server/searchProviders.js). Declarative data only. */
     searchProviders: SearchProvider[];
     /**
@@ -860,6 +862,9 @@ interface AppState {
     feedCards: FeedCard[];
     feedHeader: FeedHeaderData | null;
     feedLoading: boolean;
+    /** Why the last feed load failed, while the page has no cards to show
+     *  (`LoadFailed` says it there instead of a toast); null otherwise. */
+    feedLoadError: unknown;
     feedExhausted: boolean;
     /**
      * "You proved this elsewhere" head starts for the topics on screen, by node
@@ -1193,7 +1198,7 @@ interface AppState {
     loadPaceData: (projectId: number) => Promise<void>;
     showConfirm: (options: ShowConfirmOptions) => Promise<boolean>;
     hideConfirm: (result: boolean) => void;
-    loadDashboard: (projectId: number) => Promise<{ success: boolean; error?: string }>;
+    loadDashboard: (projectId: number) => Promise<{ success: boolean; error?: string; cause?: unknown }>;
     loadDueFlashcardCount: (projectId: number) => Promise<void>;
 
     /** Live snapshot of background AI generations (server task registry),
@@ -1228,6 +1233,8 @@ const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** `since` is null while the toast is held (pointer over it, or focus inside it). */
 const toastClock = new Map<string, { left: number; since: number | null }>();
 const toastDuration = (type: Toast['type']) => (type === 'error' ? TOAST_ERROR_DURATION : TOAST_DURATION);
+/** True while a held no-answer toast is shown after its probe found the computer there. */
+let toastProbed = false;
 function armToast(id: string, ms: number, expire: () => void, held = false) {
     const prev = toastTimers.get(id);
     if (prev) clearTimeout(prev);
@@ -1341,6 +1348,7 @@ export const useStore = create<AppState>((set, get) => ({
     authExtra: {},
     projects: [],
     projectsLoaded: false,
+    projectsLoadError: null,
     searchProviders: [],
     appVersion: null,
     updateStatus: null,
@@ -1397,6 +1405,7 @@ export const useStore = create<AppState>((set, get) => ({
     feedLessonWrites: {},
     feedReplacedKeys: [],
     feedLoading: false,
+    feedLoadError: null,
     feedExhausted: false,
     feedDone: {},
     feedSavedByNode: {},
@@ -2168,7 +2177,7 @@ export const useStore = create<AppState>((set, get) => ({
                 if (projectsRequest) await projectsRequest.catch(() => undefined);
                 return;
             }
-            set({ projects, projectsLoaded: true, loading: false });
+            set({ projects, projectsLoaded: true, projectsLoadError: null, loading: false });
             const currentId = get().currentProjectId;
             if (currentId) {
                 const current = projects.find(p => p.id === currentId);
@@ -2185,7 +2194,11 @@ export const useStore = create<AppState>((set, get) => ({
             // actually triggered (app start, manual refresh) reports.
             // A newer load (one started while this one's probe was out) owns
             // the list and says its own failure.
+            if (projectsRequest === request) set({ projectsLoadError: e ?? new Error('') });
             if (silent || await lostWithServer(e) || projectsRequest !== request) return;
+            // Before any list has come, the Projects page says it in its body
+            // (`LoadFailed`), so a toast there would say it twice.
+            if (!get().projectsLoaded && get().view === 'projects') return;
             get().addToast('error', i18n.t('Failed to load projects'), e.message);
         } finally {
             if (projectsRequest === request) projectsRequest = null;
@@ -2240,8 +2253,8 @@ export const useStore = create<AppState>((set, get) => ({
         // for the topic the learner had left.
         const sameScope = scopeKey(get().feedScope) === scopeKey(scope);
         set(sameScope
-            ? { feedLoading: true, feedScope: scope }
-            : { feedLoading: true, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedReplacedKeys: [] });
+            ? { feedLoading: true, feedLoadError: null, feedScope: scope }
+            : { feedLoading: true, feedLoadError: null, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedReplacedKeys: [] });
         feedPractice = null;
         // Read before the load: a kept answer sent while it runs (the start's
         // send, a reconnect) may have left the list by the time the stream
@@ -2276,13 +2289,16 @@ export const useStore = create<AppState>((set, get) => ({
             if (keptAnswers().length) void get().sendKeptAnswers();
         } catch (e: any) {
             if (seq !== feedSeq) return;
-            set({ feedLoading: false });
+            set({ feedLoading: false, feedLoadError: e?.data?.authRequired ? null : e ?? new Error('') });
             // A locked app answers the boot's feed request with 401: the lock
             // screen is already the message, and the feed loads once it opens.
             // Toasting it would show "Failed to load your feed" on the first
             // screen after a phone is connected by its code, which unlocks in a second.
             // The probe can take seconds: a newer load started meanwhile owns the stream.
             if (e?.data?.authRequired || await lostWithServer(e) || seq !== feedSeq) return;
+            // With no cards the page says it, with its reason and Try again
+            // (`LoadFailed`); a toast as well said it twice.
+            if (get().feedCards.length === 0) return;
             get().addToast('error', i18n.t('Failed to load your feed'), e.message);
         }
     },
@@ -3142,6 +3158,24 @@ export const useStore = create<AppState>((set, get) => ({
     addToast: (type, message, details, action) => {
         // A write the person cancelled at the password question is no failure to report.
         if (type === 'error' && (isCancelledRefusal(details) || isCancelledRefusal(message))) return;
+        // A failure because the computer gave no answer is the line under the
+        // header's to say, once, on every screen; a toast per request said
+        // "Could not read the activity log / Failed to fetch" over it. Such a
+        // toast waits for the probe: the computer gone drops it, an answer
+        // shows it. Only an error from a request that got no answer is held
+        // (`seemsNoAnswer`); any other is shown at once.
+        if (type === 'error' && !action && !toastProbed && seemsNoAnswer(details, message)) {
+            if (serverDown()) return;
+            void confirmUnreachable().then(gone => {
+                if (gone) return;
+                // The computer answered: a blip, shown, but never with the
+                // browser's "Failed to fetch" in its details.
+                const shown = details?.trim() && !seemsNoAnswer(details) ? details : undefined;
+                toastProbed = true;
+                try { get().addToast(type, message, shown); } finally { toastProbed = false; }
+            });
+            return;
+        }
         // A toast with an action (Undo) is its own: never folded into another,
         // and up as long as an error, so there is time to reach the button.
         if (action) {
@@ -3368,7 +3402,7 @@ export const useStore = create<AppState>((set, get) => ({
             console.error('Failed to load dashboard:', e);
             dashboardPending.delete(seq);
             if (get().currentProjectId === projectId) set({ dashboardLoading: dashboardStillLoading(projectId) });
-            return { success: false, error: e.message };
+            return { success: false, error: e?.message, cause: e ?? new Error('') };
         }
     },
 

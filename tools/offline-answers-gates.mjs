@@ -685,7 +685,22 @@ console.log('--- greyed out while the computer is gone ---');
     const f = p.mount(p.h(p.g.M.FeedView, { studyProjectId: 1 }));
     await p.wait();
     check('a course stream emptied by the lost computer does not say there is nothing to study, only that it loads later',
-        !/Nothing to study/.test(f.host.textContent) && /loads once your computer/.test(f.host.textContent), f.host.textContent.slice(0, 200));
+        !/Nothing to study/.test(f.host.textContent) && /Waiting for your feed/.test(f.host.textContent)
+        && /loads by itself once your computer/.test(f.host.textContent), f.host.textContent.slice(0, 200));
+    f.done();
+    p.close();
+}
+{
+    // The server refused the course stream: no cards, and the store toasts
+    // nothing with none on screen, so the page must say it.
+    const p = page({ routes: { '/api/feed': () => json({ error: 'database is locked' }, 500) } });
+    p.g.useStore.setState({ feedCards: [], feedLoading: false, feedHeader: { stats: STATS }, feedScope: { kind: 'project', id: 1 }, projects: [{ id: 1, name: 'Dutch', color: '#3b82f6', kind: 'curriculum', status: 'active' }], currentProjectId: 1 });
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed({ kind: 'project', id: 1 }); });
+    const f = p.mount(p.h(p.g.M.FeedView, { studyProjectId: 1 }));
+    await p.wait();
+    check('a course stream the server refused says it could not load, with the reason, not "Nothing to study"',
+        !/Nothing to study/.test(f.host.textContent) && /Couldn't load your feed/.test(f.host.textContent)
+        && /database is locked/.test(f.host.textContent), f.host.textContent.slice(0, 200));
     f.done();
     p.close();
 }
