@@ -10,10 +10,9 @@ import { failureText } from '../utils/failureText';
  * What a screen shows when the thing it is for did not load: Today's feed,
  * the course list, the atlas, a review's cards, a settings list.
  *
- * Each screen used to say it its own way: a folder icon on one, a bare
- * sentence with a full stop on the next, an empty course list on a third, and
- * the browser's own "Failed to fetch" in a details box. One component, one
- * look, two cases:
+ * Every such screen uses this one, so a failed load looks the same everywhere,
+ * never an empty list that reads as "nothing here" nor the browser's own
+ * "Failed to fetch". One component, one look, two cases:
  *
  * - The computer cannot be reached (the line under the header is up, or this
  *   very request got no answer). Nothing is broken, the screen is waiting:
