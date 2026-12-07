@@ -371,7 +371,8 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     const loadSrc = storeSrc.slice(storeSrc.indexOf('loadFeed: async'), storeSrc.indexOf('extendFeed: async'));
     check('a load for another topic clears the lesson state at once; a reload of the same one drops a stale failure',
         /const sameScope = scopeKey\(get\(\)\.feedScope\) === scopeKey\(scope\);/.test(loadSrc)
-        && /: \{ feedLoading: true, feedScope: scope, feedLessonWrite: null, feedLessonWrites: \{\}, feedReplacedKeys: \[\] \}\);/.test(loadSrc)
+        // (a new load also clears the last load's failure: `feedLoadError`)
+        && /: \{ feedLoading: true, (?:feedLoadError: null, )?feedScope: scope, feedLessonWrite: null, feedLessonWrites: \{\}, feedReplacedKeys: \[\] \}\);/.test(loadSrc)
         && /feedLessonWrite: sameScope\s*\?\s*pulledLessonWrite\(res\.lessonWrite, get\(\)\.feedLessonWrite, retrySeq !== lessonRetrySeq\)\s*:\s*res\.lessonWrite \?\? null/.test(loadSrc));
     // The store's two pulls are the ones the replay below stands in for.
     check('both pulls send the replaced stand-in as held, and the merge records it',
