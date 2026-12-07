@@ -63,14 +63,14 @@ export default function DeckDashboard() {
                 // Read through a ref, never inside a setDeck updater: React may
                 // run an updater twice, and a toast there would show twice.
                 setLoadError(e ?? new Error(''));
-                if (shownDeck.current) addToast('error', t("Could not load this deck"), e?.message);
+                if (shownDeck.current) addToast('error', t("Couldn't load this deck"), e?.message);
             })
             .finally(() => { if (!cancelled) setLoading(false); });
         return () => { cancelled = true; };
     }, [currentProjectId, reloadKey, addToast]);
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would cancel the one that just arrived.
-    useReloadOnReturn(!deck && loadError != null && !loading, () => setReloadKey(k => k + 1));
+    useReloadOnReturn(!deck && loadError != null, () => setReloadKey(k => k + 1), loading);
 
     if (loading && !deck) {
         return (
