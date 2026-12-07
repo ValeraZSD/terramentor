@@ -16,7 +16,7 @@ function secondLine(c: LessonCard, words: boolean): string {
     return words || !c.term ? c.back : c.front;
 }
 
-/** A word with more letters than this in one run takes two cells of a word list, so it is not cut mid-word. */
+/** A word with more letters than this in one run takes a whole row of a word list, so it is not cut mid-word. */
 const LONG_WORD = 12;
 
 /** Is a run of letters in this text longer than `LONG_WORD`? ("arbeidsongeschiktheidsverzekering") */
@@ -32,13 +32,13 @@ function hasLongWord(text: string): boolean {
  * meaning both sit on the right whatever the interface language; the meaning
  * still reads in its own direction (an inline `dir="auto"`, isolated), so
  * "house (bayt)" keeps its brackets where they belong. In a word list a long
- * word takes two cells.
+ * word takes the whole row.
  */
 export function LessonCardTile({ card: c, words }: { card: LessonCard; words: boolean }) {
     const head = c.term || c.front;
     const dir = textDirection(head);
     return (
-        <li dir={dir} className={`min-w-0 rounded-lg bg-accent/10 px-3 py-2 ${words && hasLongWord(head) ? 'col-span-2' : ''}`}>
+        <li dir={dir} className={`min-w-0 rounded-lg bg-accent/10 px-3 py-2 ${words && hasLongWord(head) ? 'col-span-full' : ''}`}>
             <div className="font-medium text-slate-800 [overflow-wrap:anywhere] dark:text-slate-100"><CardText content={head} /></div>
             <div className="[overflow-wrap:anywhere]"><span dir="auto"><CardText content={secondLine(c, words)} /></span></div>
         </li>
@@ -82,7 +82,7 @@ export default function LessonCardsList({ nodeId, refresh = 0 }: { nodeId: numbe
                 : t("{{count}} terms added to your daily review", { count })}
         >
             {/* Words are short, so more fit a row (two on a phone); a term carries its question.
-                A long word's two cells leave no hole: the next short word fills it (dense).
+                A long word's row leaves no hole: a later short word fills it (dense).
                 Flat tinted tiles, no border: they show cards, they are not buttons. */}
             <ul className={`grid gap-2 ${words
                 ? 'grid-flow-row-dense [grid-template-columns:repeat(auto-fill,minmax(min(calc(50%_-_0.25rem),8rem),1fr))]'
