@@ -546,7 +546,9 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
         if (!c.front || !c.back || usable.length >= toCheck) continue;
         const keys = [cardKey(c.front), cardKey(c.term)].filter(Boolean);
         if (keys.some(k => known.has(k))) { duplicates++; continue; }
-        keys.forEach(k => known.add(k));
+        // Its answer joins the taught words too, as the course's do: one reply
+        // asking "desk" -> "het bureau" and "het bureau" -> "desk" keeps one.
+        [...keys, answers && cardKey(c.back)].filter(Boolean).forEach(k => known.add(k));
         usable.push(c);
     }
     let rejected = 0;
@@ -594,7 +596,7 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
             const keys = [cardKey(card.front), cardKey(card.term)].filter(Boolean);
             if (insertedIds.length >= room) { if (!insertedIds.length) crowded++; continue; }
             if (keys.some(k => now.has(k))) { crowded++; continue; }
-            keys.forEach(k => now.add(k));
+            [...keys, answers && cardKey(card.back)].filter(Boolean).forEach(k => now.add(k));
             insertedIds.push(insertStmt.run(
                 nodeId, card.front, card.back, card.extra || null, provenance, marksOf(card),
                 fromLesson ? 'lesson' : null, card.term || null,

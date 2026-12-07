@@ -78,6 +78,9 @@ export function cardKey(s) {
     return String(s ?? '')
         .normalize('NFC')
         .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1')
+        // The space a deck sets before a base with a reading (`時[じ] 間[かん]`) is
+        // only a separator: the card shows 時間, as cardText.ts draws it.
+        .replace(/[ 　](?=[\p{Script=Han}々〆ヶ0-9０-９]+\[[ぁ-ゟ゠-ヿㇰ-ㇿｦ-ﾟ]{1,12}\])/gu, '')
         .replace(/(?<=[\p{Script=Han}々〆ヶ0-9０-９])\[[ぁ-ゟ゠-ヿㇰ-ㇿｦ-ﾟ]{1,12}\]/gu, '')
         .toLowerCase()
         .replace(/\s+/g, ' ')
