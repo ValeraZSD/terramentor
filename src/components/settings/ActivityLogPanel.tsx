@@ -119,7 +119,7 @@ export default function ActivityLogPanel() {
 
     useEffect(() => { void load(filter); }, [load, filter]);
     // Not while a read is out: Refresh's own answer brings the line down.
-    useReloadOnReturn(loadError != null && !loading, () => load(filter));
+    useReloadOnReturn(loadError != null, () => load(filter), loading);
     const unread = stats == null && loadError != null;
 
     // Optimistic: the switch is the one control here whose lag would be felt.

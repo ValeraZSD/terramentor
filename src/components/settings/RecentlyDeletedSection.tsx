@@ -54,7 +54,7 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
     useEffect(() => { if (active) void load(); }, [active, load]);
     // A read the computer never answered is asked again when it does; one
     // still out at the return is asked again if it then fails.
-    useReloadOnReturn(active && failed && !reading, load);
+    useReloadOnReturn(active && failed, load, reading);
 
     const restore = async (item: DeletedItem) => {
         const key = `${item.table}:${item.id}`;

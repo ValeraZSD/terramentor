@@ -165,18 +165,20 @@ export function LoadFailedPage({ className = 'h-full', ...props }: Parameters<ty
  * not, while `waiting` (the screen has nothing to show). The line under the
  * header going away is the sign; nobody should have to press Try again for a
  * screen to come back.
+ *
+ * `busy`: a load is out. A return seen meanwhile waits for it to settle: if
+ * it then fails (`waiting`), it is asked for again once; if it came back, the
+ * return is spent, so a later refusal is not retried by itself.
  */
-export function useReloadOnReturn(waiting: boolean, reload: () => unknown): void {
+export function useReloadOnReturn(waiting: boolean, reload: () => unknown, busy = false): void {
     const down = useServerDown();
     const wasDown = useRef(down);
     const latest = useRef(reload);
     latest.current = reload;
-    // Not waiting at the return (a load was still out): the return is kept, so
-    // a load that then fails for want of the computer is asked for again.
     useEffect(() => {
         if (down) { wasDown.current = true; return; }
-        if (!wasDown.current || !waiting) return;
+        if (!wasDown.current || busy) return;
         wasDown.current = false;
-        void latest.current();
-    }, [down, waiting]);
+        if (waiting) void latest.current();
+    }, [down, waiting, busy]);
 }

@@ -79,7 +79,7 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
     const unloaded = !dashboard && loadError != null;
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would drop the one that just arrived.
-    useReloadOnReturn(unloaded && !asking, () => setAttempt(n => n + 1));
+    useReloadOnReturn(unloaded, () => setAttempt(n => n + 1), asking);
 
     const handleRefresh = async () => {
         if (!currentProjectId) return;

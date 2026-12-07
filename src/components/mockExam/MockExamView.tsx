@@ -48,7 +48,7 @@ export default function MockExamView({ projectId }: { projectId: number }) {
             .finally(() => { if (seq === loadSeq.current) setLoading(false); });
     }, [projectId]);
     useEffect(() => { void load(); }, [load]);
-    useReloadOnReturn(failed != null && !loading, load);
+    useReloadOnReturn(failed != null, load, loading);
 
     // Closing the tab or the app pauses every running clock, whether the
     // learner is on its clock screen or back on this list; it waits there with

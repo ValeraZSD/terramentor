@@ -1016,7 +1016,8 @@ console.log('--- loads and the Projects page with the computer gone ---');
                 const show = (el, node) => { const root = createRoot(el); act(() => root.render(node)); return root; };
                 /** A screen with nothing to show that reloads with the computer, counting its reloads. */
                 function Waiting({ onReload }) { useReloadOnReturn(true, onReload); return null; }
-                window.__gate = { useStore, mount, show, act, serverDown, markUnreached, createElement, LoadFailed, ChatTurnError, Waiting, RouteChunk, api, StrictMode };`,
+                function Settling({ waiting, busy, onReload }) { useReloadOnReturn(waiting, onReload, busy); return null; }
+                window.__gate = { useStore, mount, show, act, serverDown, markUnreached, createElement, LoadFailed, ChatTurnError, Waiting, Settling, RouteChunk, api, StrictMode };`,
             resolveDir: ROOT, loader: 'tsx',
         },
         bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -1198,6 +1199,36 @@ console.log('--- loads and the Projects page with the computer gone ---');
         p.show(card, p.createElement(p.ChatTurnError, { message: "Couldn't reach your computer, so this wasn't sent.", unreached: true, onRetry: () => { }, onDismiss: () => { } }));
         check('the assistant\'s unsent turn with no answer from the computer is not the red error card',
             card.querySelector('[data-turn-error="unreached"]') && !/red-/.test(card.firstElementChild?.className ?? ''), card.innerHTML.slice(0, 200));
+        p.close();
+    }
+    for (const outcome of ['fails', 'arrives']) {
+        // The computer comes back while a load is still out: the return waits
+        // for it. A load that then fails is asked for again once; one that
+        // arrives spends the return, so a later refusal is not retried by itself.
+        let back = false;
+        const p = storePage((path) => { if (!back) gone(); return json(path === '/api/projects' ? [] : {}); });
+        let reloads = 0;
+        const node = (waiting, busy) => p.createElement(p.Settling, { waiting, busy, onReload: () => { reloads++; } });
+        // One root, rendered again: a new root would be a new screen with no return to keep.
+        const root = p.show(p.el, node(false, true));
+        const draw = (waiting, busy) => root.render(node(waiting, busy));
+        await p.act(async () => { await p.useStore.getState().loadProjects({ silent: true }); });
+        await p.flush();
+        const wentDown = p.serverDown();
+        back = true;
+        await p.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
+        await p.flush(); await p.flush();
+        const whileOut = reloads;
+        if (outcome === 'fails') {
+            await p.act(async () => { draw(true, false); });
+            check('back while a load was out, and that load then fails: asked for again once',
+                wentDown && whileOut === 0 && reloads === 1, `went down: ${wentDown}; while out: ${whileOut}; reloads: ${reloads}`);
+        } else {
+            await p.act(async () => { draw(false, false); });
+            await p.act(async () => { draw(true, false); });
+            check('back while a load was out, and that load arrives: a later refusal is not retried by itself',
+                wentDown && whileOut === 0 && reloads === 0, `went down: ${wentDown}; while out: ${whileOut}; reloads: ${reloads}`);
+        }
         p.close();
     }
     {
