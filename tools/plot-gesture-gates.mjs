@@ -54,7 +54,7 @@ try {
     const outfile = join(scratch, 'plotGestures.mjs');
     await esbuild.build({ entryPoints: [join(ROOT, 'src/components/visuals/plotGestures.ts')], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent' });
     const { plotZoomFilter, PLOT_TOUCH_ACTION } = await import(pathToFileURL(outfile).href);
-    const touch = (n, cancelable = true) => ({ type: 'touchstart', touches: { length: n }, cancelable });
+    const touch = (n, cancelable = true, onGraph = n) => ({ type: 'touchstart', touches: { length: n }, targetTouches: { length: onGraph }, cancelable });
     const rows = [
         ['a plain wheel scrolls the page', { type: 'wheel', ctrlKey: false, metaKey: false }, false],
         ['a Ctrl wheel (or a trackpad pinch) zooms the graph', { type: 'wheel', ctrlKey: true, metaKey: false }, true],
@@ -63,6 +63,7 @@ try {
         ['two fingers move the graph', touch(2), true],
         ['three fingers move the graph', touch(3), true],
         ['a second finger landing mid-scroll leaves the graph alone', touch(2, false), false],
+        ['one finger on the graph and a thumb resting elsewhere is one finger', touch(2, true, 1), false],
         ['a left mouse drag pans the graph', { type: 'mousedown', button: 0, ctrlKey: false }, true],
         ['a right mouse press does not', { type: 'mousedown', button: 2, ctrlKey: false }, false],
         ['a Ctrl mouse press does not (d3-zoom default)', { type: 'mousedown', button: 0, ctrlKey: true }, false],
@@ -115,6 +116,9 @@ r(document.getElementById('g'), ${JSON.stringify(spec)}, ctx as never).then(() =
 
             // A thumb lands on the lower part of the graph and swipes up 250px.
             let s0 = await open();
+            // CDP's touch never pinch-zooms the page, so the style is read, not inferred.
+            const surface = await page.evaluate(`getComputedStyle(document.querySelector('rect.zoom-and-drag')).touchAction`);
+            check(`the drawn graph's surface carries the touch-action (${surface})`, surface === 'pan-x pan-y');
             await fingers('touchStart', [[s0.cx, s0.cy + 80]]); await sleep(30);
             for (let d = 10; d <= 250; d += 10) { await fingers('touchMove', [[s0.cx, s0.cy + 80 - d]]); await sleep(16); }
             await fingers('touchEnd', []); await sleep(400);

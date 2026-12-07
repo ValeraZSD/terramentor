@@ -23,7 +23,9 @@ export function plotZoomFilter(e: Event): boolean {
         // A second finger that lands while the page is already scrolling comes
         // with a touchstart the browser will not let anyone cancel: the scroll
         // goes on regardless, so the graph stays out of it rather than move too.
-        return ((e as TouchEvent).touches?.length ?? 0) >= 2 && e.cancelable !== false;
+        // Only fingers ON the graph count: a thumb resting elsewhere on the
+        // glass plus one finger here is still one finger to the graph.
+        return ((e as TouchEvent).targetTouches?.length ?? 0) >= 2 && e.cancelable !== false;
     }
     return !(e as MouseEvent).ctrlKey && !(e as MouseEvent).button;
 }
