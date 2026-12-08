@@ -16,8 +16,9 @@ Last reviewed: 8 December 2026. This page describes the 1.8.0 release.
   cards move without a drag. Resizing the sidebar and the detail panel still needs a mouse. In
   a card review a digit key rates the card even when a button has focus; Confirm before
   grading makes every answer and rating take two presses.
-- **Screen reader.** Card review, answers, drill and mastery check results, and maths are read
-  out; this is checked with NVDA, and no other screen reader has been tried. In a review
+- **Screen reader.** Card review, answers, maths and moving an item from the keyboard are
+  checked with NVDA; drill and mastery check results are announced too, which the behaviour
+  tests check. No other screen reader has been tried. In a review
   session a rating and Undo are not confirmed aloud.
 - **Time and attention.** Motion → Reduced stops movement. Timed drills and mock exams can
   have two or three times as long, or no clock; the mastery check has no clock; a mock exam's clock can
@@ -207,7 +208,7 @@ a page that did not do the thing fails it.
 **axe in a real browser.** `tools/axe-gates.mjs` builds the app, opens it in headless Edge or
 Chrome on an invented course, and runs [axe-core](https://github.com/dequelabs/axe-core) with
 the WCAG 2.0, 2.1 and 2.2 A and AA rules plus Deque's best practices. It covers 19 screens:
-Today, Projects, a new course (its first choice and its form), a course's dashboard, its outline, a topic with its questions and
+Today, Projects, a new course (its first choice and its form), a course's dashboard, its outline, a topic, its questions and
 cards tab, a lesson, the course's files, the atlas, the front and back of a flashcard in review, the assistant, and the
 General, Accessibility, Learning, AI & Models and Web & research sections of Settings. Each is
 scanned in light and dark, at desktop width (1,280 px) and phone width (390 px): 76 scans. The
@@ -282,8 +283,7 @@ Latest result, 8 December 2026 on the 1.8.0 release, NVDA 2026.3 with Microsoft 
 - `page-pattern-gates.mjs`: a background pattern (Settings → General → Appearance → Background)
   keeps muted text in the reading column, and across the whole page on a narrow screen, at AA
   over its strongest line, in every shipped colour
-  theme, light and dark (a theme whose muted text is under AA on the plain page loses at most 3%
-  more), and is gone under Higher contrast, a forced colour palette and print. A Higher contrast
+  theme, light and dark, and is gone under Higher contrast, a forced colour palette and print. A Higher contrast
   chosen in Settings holds from the first frame of a load; one that follows the system holds once
   the settings have loaded, as the page colours do.
 - `control-gates.mjs`: buttons and fields take their size and shape from the shared controls,
@@ -325,7 +325,7 @@ has nothing the criterion is about.
 | 1.2.1 Audio-only and Video-only (Prerecorded) | Partially supports | Card recordings have a play button but no place for a transcript. |
 | 1.2.2 Captions (Prerecorded) | Not applicable | The app has no video with sound of its own; linked videos play on their own site. |
 | 1.2.3 Audio Description or Media Alternative (Prerecorded) | Not applicable | The app has no prerecorded video of its own. |
-| 1.3.1 Info and Relationships | Partially supports | Headings, landmarks and labels are marked up; the outline tree is not. |
+| 1.3.1 Info and Relationships | Partially supports | Headings, landmarks and labels are marked up; the outline tree is not, and the search and notes boxes are named only by their placeholder. |
 | 1.3.2 Meaningful Sequence | Supports | Reading order follows the screen. |
 | 1.3.3 Sensory Characteristics | Supports | Instructions name controls by their words, for example "drag or use arrow keys". |
 | 1.4.1 Use of Color | Partially supports | A diagram or chart the model writes may use colour alone to tell things apart. |
@@ -333,7 +333,7 @@ has nothing the criterion is about.
 | 2.1.1 Keyboard | Partially supports | Resizing the sidebar and the detail panel needs a mouse; reordering and dialogs use the keyboard; the atlas map moves and zooms by keyboard, and its topics are picked from its index. |
 | 2.1.2 No Keyboard Trap | Supports | Dialogs keep and return focus; Escape then Tab leaves the code editor. |
 | 2.1.4 Character Key Shortcuts | Supports | Single-key shortcuts can be switched off in Settings → Accessibility. |
-| 2.2.1 Timing Adjustable | Partially supports | Drill and mock exam clocks scale or switch off; notices close after 4 to 8 seconds unless hovered or focused. |
+| 2.2.1 Timing Adjustable | Partially supports | Drill and mock exam clocks scale or switch off; notices close after 4 to 8 seconds unless hovered or focused; in a drill a right choice moves on after a short pause. |
 | 2.2.2 Pause, Stop, Hide | Supports | Animations have a pause button and stop when Motion is Reduced. |
 | 2.3.1 Three Flashes or Below Threshold | Supports | Nothing the app itself draws flashes more than three times a second. Animations a model writes are outside this report and are not checked (see Known gaps). |
 | 2.4.1 Bypass Blocks | Supports | A Skip to content link and landmarks on every screen. |
@@ -351,7 +351,7 @@ has nothing the criterion is about.
 | 3.3.1 Error Identification | Not evaluated | Errors are shown in text; whether each names its field has not been checked form by form. Few are tied to their field in code (a technique, not this criterion). |
 | 3.3.2 Labels or Instructions | Partially supports | The search box and the notes box rely on placeholder text. |
 | 3.3.7 Redundant Entry | Supports | No step was found that asks again for something already entered. |
-| 4.1.2 Name, Role, Value | Partially supports | Outline rows do not state their status; search results are not exposed as a list. |
+| 4.1.2 Name, Role, Value | Partially supports | Outline rows do not state their status; search results are not exposed as a list; the code editor in code questions has no accessible name. |
 
 4.1.1 Parsing was removed in WCAG 2.2 and is not listed.
 

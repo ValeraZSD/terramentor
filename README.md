@@ -36,7 +36,7 @@ flashcards, but their own pages describe no reviews timed to when you are about 
 check you must pass before a topic counts. Anki times the reviews, once you have written the
 cards or found a deck. Terramentor runs the whole loop. Each step below says what it does and,
 where there is research behind it, what that research found. The pictures come from one physics
-course.
+course; the Atlas shows the whole library it sits in.
 
 ### Discover
 

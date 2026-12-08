@@ -32,8 +32,11 @@ On the phone:
 4. Install Tailscale, sign in **to the same account**.
 5. Scan the code. It connects the phone, which then opens the app at the
    computer's `https://…ts.net` address with no password. Add it to your home
-   screen.
+   screen. On an iPhone or iPad, do it the other way round: open the address in
+   Safari, add it to the Home Screen, open the new icon and press *Scan code*
+   there (step 5 below).
 
+The computer has to stay on and awake while you use the app from the phone.
 That is the whole thing. The rest of this page explains each step and what to do
 when one of them does not go to plan.
 

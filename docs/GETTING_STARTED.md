@@ -229,7 +229,7 @@ All of it is written by the model you connected on the welcome screen; change it
 ## What to do next
 
 1. Go to **Projects**, press **New course** and describe what you want to learn.
-2. Give it a deadline.
+2. Give it a deadline: **Set Schedule** at the top of the course.
 3. Come back to the feed tomorrow.
 
 ## Glossary
