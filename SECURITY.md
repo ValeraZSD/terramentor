@@ -1285,7 +1285,9 @@ Closed by an `overrides` entry, because a transitive pin held them back:
   beside it), reached through `exceljs` 4.4.0, which pins `^0.10.11`. Not reachable: only
   `exceljs`'s streaming `WorkbookReader` uses `unzipper`, and the app reads a spreadsheet with
   `workbook.xlsx.load(buffer)` in `server/extract.js`, which unzips in memory and writes no
-  file. `overrides: { "unzipper": "^0.12.5" }` keeps the `Parse` call that reader makes.
+  file. `overrides: { "unzipper": "^0.12.5" }` holds the fixed version. The streaming
+  reader cannot read a workbook exceljs itself wrote, under this version as under 0.10.14
+  before it; the app does not use that reader.
 
 ## Search providers, and add-ons later
 
