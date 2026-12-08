@@ -1,0 +1,235 @@
+// The boot guard: the first script index.html runs, before the app's own.
+//
+// Every other way the app recovers (a new build, a stale service worker, a
+// failed chunk) is code inside the app, so it needs the app to have started.
+// A page whose app never starts showed a blank window with nothing on it and
+// nothing in any log: a service worker still holding the previous build's
+// shell, a script that never loaded, a cache that hung (a desktop window left
+// like that by an update stayed blank until its browser profile was wiped by
+// hand). This watches for that from outside the app:
+//
+//   - no screen within DEADLINE_MS once every file has loaded (CAP_MS while
+//     files are still coming), or a script or stylesheet of ours that failed
+//     to load before the first screen: the page did not start;
+//   - then it asks the server which build it has. Reachable: it reports the
+//     failure (POST /api/boot-report, one line in the server log), and the
+//     first time in this tab it drops the origin's service workers and caches
+//     and reloads, so the next load comes from the server alone. After that,
+//     or with the server unreachable (offline: the cached copy is all there
+//     is, so nothing is dropped), it shows a line and a Reload button.
+//   - a page that does come up after a repair reports that it recovered.
+//
+// Idle on the dev server (no build id in the page). Plain ES5 and a file, not
+// inline: the page's CSP allows only scripts from the origin. Its two strings
+// are the app's own translations, copied, because i18n has not loaded yet;
+// tools/window-start-gates.mjs keeps them equal to src/locales/*.json.
+(function () {
+    'use strict';
+    var KEY = 'terramentor:boot-repair';
+    var DEADLINE_MS = 15000;
+    var CAP_MS = 45000;
+    var PROBE_MS = 4000;
+    var STEP_MS = 3000;
+    var TEXT = {
+        "ar": ["تحتاج هذه الشاشة إلى إعادة تحميل", "إعادة التحميل"],
+        "de": ["Dieser Bildschirm braucht ein Neuladen", "Neu laden"],
+        "en": ["This screen needs a reload", "Reload"],
+        "es": ["Esta pantalla necesita recargarse", "Recargar"],
+        "fr": ["Cet écran doit être rechargé", "Recharger"],
+        "it": ["Questa schermata richiede un ricaricamento", "Ricarica"],
+        "ja": ["この画面には再読み込みが必要です", "再読み込み"],
+        "nl": ["Dit scherm moet opnieuw geladen worden", "Herladen"],
+        "pl": ["Ten ekran wymaga odświeżenia", "Odśwież"],
+        "pt": ["Este ecrã precisa de ser recarregado", "Recarregar"],
+        "ru": ["Этот экран нужно перезагрузить", "Перезагрузить"],
+        "tr": ["Bu ekranın yeniden yüklenmesi gerekiyor", "Yeniden yükle"],
+        "uk": ["Цей екран потребує перезавантаження", "Перезавантажити"],
+        "zh": ["此屏幕需要重新加载", "重新加载"]
+    };
+
+    var started = Date.now();
+    var failed = false;
+    var stopped = false;
+    var detail = '';
+    var panel = null;
+
+    function mounted() {
+        var root = document.getElementById('root');
+        return !!(root && root.firstElementChild);
+    }
+    function pageBuild() {
+        var meta = document.querySelector('meta[name="build-id"]');
+        return meta ? meta.getAttribute('content') : null;
+    }
+    function tried() {
+        try { return sessionStorage.getItem(KEY) === '1'; } catch (e) { return false; }
+    }
+    function remember(on) {
+        try { if (on) sessionStorage.setItem(KEY, '1'); else sessionStorage.removeItem(KEY); } catch (e) { /* private mode */ }
+    }
+    function note(text) {
+        if (!detail && text) detail = String(text).slice(0, 300);
+    }
+    /** The path of a URL on this origin, or null for anything else. */
+    function ownPath(url) {
+        var origin = location.origin + '/';
+        return typeof url === 'string' && url.indexOf(origin) === 0 ? url.slice(origin.length - 1).split(/[?#]/)[0] : null;
+    }
+    function workerPath() {
+        try {
+            var c = navigator.serviceWorker && navigator.serviceWorker.controller;
+            return c ? ownPath(c.scriptURL) : null;
+        } catch (e) { return null; }
+    }
+    /** fn's promise, or null once ms have passed or it failed: nothing here may hang. */
+    function step(fn, ms) {
+        return new Promise(function (resolve) {
+            var done = false;
+            var timer = setTimeout(function () { finish(null); }, ms);
+            function finish(value) {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                resolve(value);
+            }
+            try { Promise.resolve(fn()).then(finish, function () { finish(null); }); } catch (e) { finish(null); }
+        });
+    }
+    /** The server's build id ('' if it does not say), or null when it cannot be
+     *  reached. Any answer means it is there: a locked app (a password, the
+     *  desktop's owner proof) refuses to name its build to a page with no session. */
+    function probe() {
+        return step(function () {
+            return fetch('/api/build', { cache: 'no-store', credentials: 'same-origin' })
+                .then(function (res) {
+                    if (!res.ok) return '';
+                    return res.json().then(function (body) { return String((body && body.buildId) || ''); }, function () { return ''; });
+                });
+        }, PROBE_MS);
+    }
+    function report(body) {
+        try {
+            var json = JSON.stringify(body);
+            if (navigator.sendBeacon && navigator.sendBeacon('/api/boot-report', new Blob([json], { type: 'application/json' }))) return;
+            fetch('/api/boot-report', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: json })
+                .catch(function () { /* the server is gone too */ });
+        } catch (e) { /* nothing to report with */ }
+    }
+    function repair() {
+        var sw = navigator.serviceWorker;
+        return step(function () {
+            return sw && sw.getRegistrations
+                ? sw.getRegistrations().then(function (list) { return Promise.all(list.map(function (r) { return r.unregister(); })); })
+                : null;
+        }, STEP_MS).then(function () {
+            return step(function () {
+                return typeof caches !== 'undefined'
+                    ? caches.keys().then(function (keys) { return Promise.all(keys.map(function (k) { return caches.delete(k); })); })
+                    : null;
+            }, STEP_MS);
+        });
+    }
+    function showPanel(online) {
+        if (panel) return;
+        var lang = (document.documentElement.getAttribute('lang') || 'en').toLowerCase().split('-')[0];
+        var words = TEXT[lang] || TEXT.en;
+        panel = document.createElement('div');
+        panel.setAttribute('data-boot-guard', '');
+        panel.setAttribute('role', 'alert');
+        // Style properties, not a style attribute: the CSP refuses inline styles.
+        var s = panel.style;
+        s.position = 'fixed';
+        s.top = s.right = s.bottom = s.left = '0';
+        s.zIndex = '2147483647';
+        s.display = 'flex';
+        s.flexDirection = 'column';
+        s.alignItems = 'center';
+        s.justifyContent = 'center';
+        s.padding = '1.5rem';
+        s.background = 'Canvas';
+        s.color = 'CanvasText';
+        s.font = '1.125rem/1.5 system-ui, sans-serif';
+        s.textAlign = 'center';
+        var line = document.createElement('p');
+        line.textContent = words[0];
+        line.style.margin = '0 0 1rem';
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = words[1];
+        button.style.font = 'inherit';
+        button.style.padding = '0.5rem 1.25rem';
+        button.style.cursor = 'pointer';
+        button.addEventListener('click', function () {
+            button.disabled = true;
+            (online ? repair() : Promise.resolve()).then(function () { location.reload(); });
+        });
+        panel.appendChild(line);
+        panel.appendChild(button);
+        // A script that never loads holds the parser in <head>: there may be no body.
+        (document.body || document.documentElement).appendChild(panel);
+        try { button.focus(); } catch (e) { /* focus is a nicety */ }
+    }
+    function stop() {
+        stopped = true;
+        clearInterval(timer);
+    }
+    function up() {
+        if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+        panel = null;
+        if (tried()) {
+            remember(false);
+            report({ reason: 'recovered', waitedMs: Date.now() - started, page: pageBuild(), worker: workerPath(), repaired: true });
+        }
+        stop();
+    }
+    function fail(reason) {
+        if (failed || stopped) return;
+        failed = true;
+        var build = pageBuild();
+        if (!build) { stop(); return; }
+        var waited = Date.now() - started;
+        probe().then(function (serverBuild) {
+            if (mounted()) return;
+            var again = tried();
+            var online = serverBuild !== null;
+            if (online) report({ reason: reason, waitedMs: waited, page: build, server: serverBuild, worker: workerPath(), repaired: again, detail: detail });
+            if (online && !again) {
+                remember(true);
+                repair().then(function () { location.reload(); });
+            } else {
+                showPanel(online);
+            }
+        });
+    }
+    function check() {
+        if (stopped) return;
+        if (mounted()) { up(); return; }
+        if (failed) return;
+        // The dev server's page carries no build id: not ours to watch.
+        if (!pageBuild() && document.readyState !== 'loading') { stop(); return; }
+        var waited = Date.now() - started;
+        if (waited >= CAP_MS || (waited >= DEADLINE_MS && document.readyState === 'complete')) fail('timeout');
+    }
+
+    // A script or stylesheet of ours that fails before the first screen is a
+    // page that will not start; anything else is kept as the report's detail.
+    addEventListener('error', function (event) {
+        var el = event && event.target;
+        if (el && el.tagName) {
+            var url = el.tagName === 'SCRIPT' ? el.src
+                : el.tagName === 'LINK' && /\b(stylesheet|modulepreload)\b/i.test(el.rel || '') ? el.href : null;
+            var path = ownPath(url);
+            if (path && !mounted()) {
+                note('could not load ' + path);
+                fail('load-error');
+            }
+            return;
+        }
+        if (event && event.message) note(event.message);
+    }, true);
+    addEventListener('unhandledrejection', function (event) {
+        var r = event && event.reason;
+        note(r && r.message ? r.message : r);
+    });
+    var timer = setInterval(check, 500);
+})();

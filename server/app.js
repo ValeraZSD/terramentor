@@ -26,6 +26,7 @@ import { RUNNER_FRAME_PATH, sendRunnerFrame } from './runnerFrame.js';
 import { appVersion } from './version.js';
 import { createDesktop, isDesktop, libraryFallbackFromEnv, NOT_DESKTOP } from './desktop.js';
 import { createAppIconRouter } from './appIcon.js';
+import { createBootReportRouter } from './bootReport.js';
 import { dataPaths } from './paths.js';
 import { loadInstanceKey } from './instanceKey.js';
 import { getSetting } from './settingsStore.js';
@@ -230,7 +231,7 @@ app.use(cors({
 // desktop heartbeat) take a password, a code or a client id, so they read a
 // small body.
 const publicJson = express.json({ limit: '64kb' });
-const PUBLIC_JSON_PATHS = ['/api/auth', '/api/desktop/ping'];
+const PUBLIC_JSON_PATHS = ['/api/auth', '/api/desktop/ping', '/api/boot-report'];
 // Everything else, after the gate. 25 MB of JSON is a full curriculum with
 // materials several times over (a large project is well under 10 MB of text);
 // a higher limit would let a request park that much in parsed objects in RAM
@@ -376,6 +377,11 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // the status probe and the gate below answer the same question the same way.
     app.use('/api', identifyRemoteAccess);
     app.use(PUBLIC_JSON_PATHS, publicJson);
+    // Every desktop window comes in through its launch proof: from here the
+    // lifecycle watches for its page to start the build on disk (the window
+    // watch in server/desktop.js). Set below, once the lifecycle exists.
+    let windowOpened = null;
+    app.use('/api/auth/launch', (req, res, next) => { if (req.method === 'GET') windowOpened?.(); next(); });
     mount(authApi.routes);
 
     // --- Desktop lifecycle (server/desktop.js) ------------------------------------
@@ -397,14 +403,20 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
             // file in the same folder the launcher reads (desktop/launcher.js),
             // made by whichever of the two gets there first.
             instanceKey: loadInstanceKey(dataPaths().dataDir),
+            // The window watch: the build a window's page must report, and the
+            // browser profile whose marker says it did (desktop/launcher.js).
+            buildId: () => (servingSPA ? buildId(path.join(distDir, 'index.html')) : null),
+            profileDir: process.env.TERRAMENTOR_BROWSER_PROFILE || null,
             libraryEmpty: () => {
                 try { return db.prepare('SELECT COUNT(*) AS n FROM live_projects projects').get().n === 0; }
                 catch { return false; }
             },
         })
         : null;
-    if (desktop) app.use(desktop.publicRouter);
-    else app.get('/api/desktop/status', (req, res) => res.json(NOT_DESKTOP));
+    if (desktop) {
+        app.use(desktop.publicRouter);
+        windowOpened = desktop.windowOpened;
+    } else app.get('/api/desktop/status', (req, res) => res.json(NOT_DESKTOP));
 
     // --- The app's icon (server/appIcon.js) ---------------------------------------
     // The manifest and the icon PNGs, rendered from the three settings rows that say
@@ -416,6 +428,11 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // service worker caches every other same-origin GET cache-FIRST, which would
     // pin an icon to the build rather than to the setting.
     app.use(createAppIconRouter({ readIcon: currentAppIcon, readColors: currentManifestColors }));
+
+    // --- A page that never came up (server/bootReport.js) -------------------------
+    // PUBLIC: its boot guard (public/boot-guard.js) runs before the app, so it
+    // holds no session. It can write one capped, sanitised log line.
+    app.use(createBootReportRouter());
 
     // Everything below this line requires a valid session/bearer when a password is set.
     app.use('/api', requireAuth);

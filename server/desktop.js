@@ -220,6 +220,13 @@ export const BYE_GRACE_MS = 6_000;
  *  Chromium start on a slow disk is ten seconds, so this is generous already,
  *  and it is its own number: it does not follow the idle limit. */
 export const FIRST_WINDOW_MS = 180_000;
+/** How long a window that came in through its launch proof has to show a page
+ *  of the build on disk before the window watch logs that it did not. */
+export const WINDOW_WATCH_MS = 60_000;
+/** In the browser profile: the build whose page last started there. The
+ *  launcher clears the profile's saved pages when it names another build, or
+ *  is missing (desktop/lib.js clearStaleWindowContent). */
+export const WINDOW_MARKER = 'window-build.txt';
 
 /**
  * Decide whether an idle desktop server should stop. A pure function of the
@@ -288,6 +295,7 @@ function openFolder(dir) {
 export function createDesktop({
     dataDir, dbPath, version, port, getSetting, setSetting, onShutdown, libraryFallback = null, libraryEmpty = () => false, instanceKey = null, now = Date.now,
     placement = () => appPlacement({ appRoot: APP_ROOT })?.problem ?? null, heldUntil = signInHeldUntil,
+    buildId = () => null, profileDir = null,
 }) {
     const state = {
         startedAt: now(),
@@ -417,8 +425,46 @@ export function createDesktop({
         });
     }
 
+    // --- the window watch -----------------------------------------------------
+    // A window can open on a page that never starts the app (the previous
+    // build's shell held by its service worker, a cache that hangs) while the
+    // server is healthy, so nothing else notices. Every window comes in through
+    // its launch proof (server/app.js calls windowOpened); within
+    // WINDOW_WATCH_MS a page must ping with the build on disk. When one does,
+    // the profile's marker names that build, and the next launcher leaves the
+    // profile alone; when none does, this says so in the log and removes the
+    // marker, and the next launcher clears the profile's saved pages.
+    const watch = { openedAt: 0, started: false, warned: false, lastBuild: null };
+    const marker = profileDir ? join(profileDir, WINDOW_MARKER) : null;
+    const secondsSince = (t) => Math.round((t - watch.openedAt) / 1000);
+    function windowOpened() {
+        Object.assign(watch, { openedAt: now(), started: false, warned: false, lastBuild: null });
+    }
+    function pagePinged(build) {
+        if (build) watch.lastBuild = build;
+        const current = buildId();
+        if (!watch.openedAt || watch.started || !current || build !== current) return;
+        watch.started = true;
+        console.log(`[window] The window started build ${current}, ${secondsSince(now())} s after it opened`);
+        if (marker) {
+            try { writeFileSync(marker, `${current}\n`); } catch { /* the next launch clears once more */ }
+        }
+    }
+    function watchWindow(t) {
+        if (!watch.openedAt || watch.started || watch.warned || t - watch.openedAt < WINDOW_WATCH_MS) return;
+        const current = buildId();
+        if (!current) return;
+        watch.warned = true;
+        const page = watch.lastBuild ? `its page is build ${watch.lastBuild}` : 'no page has reported its build';
+        console.warn(`[window] The window has not started build ${current} ${secondsSince(t)} s after it opened (${page}); the next start clears the window's saved pages`);
+        if (marker) {
+            try { rmSync(marker, { force: true }); } catch { /* not there */ }
+        }
+    }
+
     function tick() {
         const t = now();
+        watchWindow(t);
         for (const [id, seen] of state.clients) if (t - seen > IDLE_MS) state.clients.delete(id);
         if (shouldShutDown({ now: t, ...state, keepRunning: keepRunning(), heldUntil: heldUntil() })) {
             stop(state.everConnected ? 'every window has closed' : 'no window ever connected');
@@ -452,6 +498,10 @@ export function createDesktop({
             state.clients.set(id, t);
             state.lastPing = t;
             state.everConnected = true;
+            // The page's own build id (its <meta name="build-id">); pages of
+            // builds before the window watch send none.
+            const build = typeof req.body?.build === 'string' && /^[0-9a-f]{6,64}$/i.test(req.body.build) ? req.body.build : null;
+            pagePinged(build);
         }
         res.json({ ok: true });
     });
@@ -527,7 +577,7 @@ export function createDesktop({
         res.json({ ok: true, lastDir: libraryFallback.lastDir, pointerPath: libraryFallback.pointerPath });
     });
 
-    return { publicRouter: pub, protectedRouter, status, stop, state, tick };
+    return { publicRouter: pub, protectedRouter, status, stop, state, tick, windowOpened };
 }
 
 /** What a non-desktop server answers, so the client has one shape to read. */

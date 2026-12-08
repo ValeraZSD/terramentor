@@ -154,6 +154,9 @@ const PUBLIC = [
     'GET /api/desktop/status',
     'GET /manifest.webmanifest', 'GET /api/icon/:name',
     'GET /sandbox.html', 'GET /runner.html',
+    // A page that never came up has no session to send: its boot guard
+    // reports that here (server/bootReport.js), one capped log line.
+    'POST /api/boot-report',
 ];
 const publicOf = (a) => {
     const at = stackOf(a).findIndex((l) => l.handle === requireAuth);

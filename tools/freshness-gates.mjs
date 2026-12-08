@@ -280,6 +280,73 @@ console.log('\n--- the service worker is a build artefact ----------------------
         ok('install does NOT keep a redirected \'/\' as the shell', !puts.includes('/'));
         ok('...nor a precache url that failed', !puts.includes('/theme-boot.js'));
     }
+
+    // The boot guard (public/boot-guard.js) is part of the shell: precached,
+    // and the first script index.html runs, so it is there before anything
+    // that could fail to load.
+    ok('the boot guard is precached', precache.includes('/boot-guard.js'));
+    {
+        const html = readFileSync(join(repoRoot, 'index.html'), 'utf8');
+        const firstScript = html.match(/<script\b[^>]*>/)?.[0] ?? '';
+        ok('index.html runs the boot guard before any other script', /\bsrc="\/boot-guard\.js"/.test(firstScript), firstScript);
+        ok('...as a plain script, so it runs before the module graph starts', !/\b(type="module"|defer|async)\b/.test(firstScript), firstScript);
+    }
+
+    // A window whose browser profile has a cache storage that hangs or fails
+    // must still get the app: the page comes from the network without waiting
+    // on the cache, the cache is the offline fallback, and every cache call on
+    // the way to an answer is bounded. Names that never change (the boot
+    // scripts, icons) come from the network first, so a worker cannot pin an
+    // old copy of them; hashed assets stay cache-first.
+    {
+        const runWorker = ({ open, fetchImpl }) => {
+            const listeners = {};
+            runInNewContext(first.source, {
+                self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
+                caches: { open, keys: async () => [], delete: async () => true },
+                fetch: fetchImpl,
+                AbortController, URL,
+                // A clock ten times fast: a bounded wait of seconds is a few hundred ms here.
+                setTimeout: (fn, ms, ...a) => setTimeout(fn, ms / 10, ...a), clearTimeout,
+                Response: { error: () => ({ type: 'error' }) },
+            });
+            return (path, mode = 'no-cors') => {
+                let answered = Promise.resolve('NOT HANDLED');
+                listeners.fetch({ request: { method: 'GET', mode, url: `http://app.test${path}` }, respondWith: (p) => { answered = p; } });
+                return answered;
+            };
+        };
+        const answer = (body) => ({ ok: true, status: 200, redirected: false, type: 'basic', headers: new Headers(), body, clone() { return this; } });
+        const network = (body) => async () => answer(body);
+        const offline = async () => { throw new TypeError('Failed to fetch'); };
+        const within = (p, ms) => Promise.race([Promise.resolve(p).catch((e) => `REJECTED ${e?.message}`), new Promise((r) => setTimeout(() => r('HUNG'), ms))]);
+        const never = () => new Promise(() => { });
+        const kept = { match: async () => answer('kept'), put: async () => { } };
+
+        const hanging = runWorker({ open: never, fetchImpl: network('fresh') });
+        check('a navigation answers from the network while cache storage hangs',
+            (await within(hanging('/', 'navigate'), 1500))?.body ?? 'no answer', 'fresh');
+        const failing = runWorker({ open: async () => { throw new Error('cache storage is broken'); }, fetchImpl: network('fresh') });
+        check('...and while cache storage fails',
+            (await within(failing('/', 'navigate'), 1500))?.body ?? 'no answer', 'fresh');
+        check('an asset answers from the network, within the bound, while cache storage hangs',
+            (await within(hanging('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'fresh');
+        check('...and while it fails',
+            (await within(failing('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'fresh');
+
+        const online = runWorker({ open: async () => kept, fetchImpl: network('fresh') });
+        const cut = runWorker({ open: async () => kept, fetchImpl: offline });
+        check('a boot script whose name never changes comes from the network first',
+            (await within(online('/theme-boot.js'), 1500))?.body ?? 'no answer', 'fresh');
+        check('...and from the cache when the network is down',
+            (await within(cut('/theme-boot.js'), 1500))?.body ?? 'no answer', 'kept');
+        check('the boot guard comes from the network first',
+            (await within(online('/boot-guard.js'), 1500))?.body ?? 'no answer', 'fresh');
+        check('a hashed asset is still served from the cache first',
+            (await within(online('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
+        check('offline, a navigation still gets the kept shell',
+            (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
+    }
 }
 
 console.log('\n--- compression ----------------------------------------------------');
