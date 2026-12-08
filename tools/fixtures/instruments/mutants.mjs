@@ -11,9 +11,12 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+// A Windows checkout writes these files with CRLF line ends; the code is read
+// with LF, so the edits below (some span lines) and each version's hash are
+// the same on every checkout.
 export function fixture(name) {
     return {
-        code: readFileSync(join(here, `${name}.js`), 'utf8'),
+        code: readFileSync(join(here, `${name}.js`), 'utf8').replace(/\r\n/g, '\n'),
         manifest: JSON.parse(readFileSync(join(here, `${name}.manifest.json`), 'utf8')),
     };
 }
