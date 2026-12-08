@@ -2,7 +2,8 @@
 // pictures instruments draw, parsed by hand so no model-written text reaches a
 // library parser: the canvas only ever sees the canonical forms built here.
 
-const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/;
+// Sticky: read at the scanner's place, the whole number however long.
+const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 
 export class GeometryError extends Error {}
 
@@ -23,7 +24,8 @@ function scanner(text) {
         take() { i++; },
         number() {
             skip();
-            const m = NUMBER.exec(text.slice(i, i + 64));
+            NUMBER.lastIndex = i;
+            const m = NUMBER.exec(text);
             if (!m) throw new GeometryError(`expected a number at "${text.slice(i, i + 12)}"`);
             i += m[0].length;
             const n = Number(m[0]);
@@ -304,7 +306,25 @@ export function outlineOf(node) {
         case 'path': return flattenPath(a.d);
         case 'rect': {
             const x = a.x ?? 0, y = a.y ?? 0, w = a.width ?? 0, h = a.height ?? 0;
-            return [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]];
+            // The corner radii as render.js draws them: each defaults to the
+            // other, at most half the side.
+            const rx = Math.min(a.rx ?? a.ry ?? 0, w / 2);
+            const ry = Math.min(a.ry ?? a.rx ?? 0, h / 2);
+            if (!(rx > 0 && ry > 0)) return [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]];
+            // From the top edge's left end, clockwise, as the drawn path goes.
+            const pts = [];
+            const corner = (cx, cy, from) => {
+                for (let i = 0; i <= 16; i++) {
+                    const t = rad(from + (90 * i) / 16);
+                    pts.push([cx + rx * Math.cos(t), cy + ry * Math.sin(t)]);
+                }
+            };
+            pts.push([x + rx, y]);
+            corner(x + w - rx, y + ry, -90);
+            corner(x + w - rx, y + h - ry, 0);
+            corner(x + rx, y + h - ry, 90);
+            corner(x + rx, y + ry, 180);
+            return [pts];
         }
         case 'circle': case 'ellipse': {
             const rx = node.name === 'circle' ? a.r ?? 0 : a.rx ?? 0;

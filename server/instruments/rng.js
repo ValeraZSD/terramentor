@@ -1,7 +1,8 @@
 // server/instruments/rng.js — the seeded generator the harness draws with (knob
 // values, seeds, the order options are served in). The instrument's own `rng`
-// is the same generator, defined inside the sandbox from this function's
-// source (sandbox.js); the two never share state.
+// is the same generator (sfc32), defined inside the sandbox from its source
+// (sandbox.js), with `int`, `pick` and `shuffle`; `weighted` is the harness's
+// own, for drawing knobs. The two never share state.
 
 import { createHash } from 'node:crypto';
 
@@ -27,7 +28,7 @@ export function sfc32(a, b, c, d) {
     return next;
 }
 
-/** A seeded generator with the helpers an instrument's `rng` also has. */
+/** A seeded generator: `int`, `pick` and `shuffle` as an instrument's `rng` has them, and `weighted`. */
 export function seededRng(label) {
     const next = sfc32(...seedWords(label));
     const rng = () => next();
@@ -42,10 +43,14 @@ export function seededRng(label) {
         return a;
     };
     rng.weighted = (values, weights) => {
-        const total = weights.reduce((s, w) => s + w, 0);
+        // Scaled to the largest first: weights too small to multiply by
+        // (5e-324) draw in their proportions like any others.
+        const top = Math.max(...weights);
+        const scaled = weights.map((w) => w / top);
+        const total = scaled.reduce((s, w) => s + w, 0);
         let r = next() * total;
         for (let i = 0; i < values.length; i++) {
-            r -= weights[i];
+            r -= scaled[i];
             if (r < 0) return values[i];
         }
         return values.at(-1);

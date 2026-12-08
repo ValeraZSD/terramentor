@@ -218,7 +218,8 @@ function describe(vm, handle) {
 
 function classify(err, { timedOut }) {
     const { name, message, text } = err;
-    if (timedOut || /interrupted/i.test(message)) {
+    // Only the host's own flag: an instrument may throw "interrupted" itself.
+    if (timedOut) {
         return { kind: 'limit', limit: 'time', message: `The call took longer than ${CALL_LIMITS.ms} ms and was stopped.` };
     }
     if (/out of memory/i.test(message) || /out of memory/i.test(name)) {

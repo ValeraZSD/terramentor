@@ -22,7 +22,7 @@ import { parseSvg } from './svg.js';
 import { drawables, boundsOf, measureClaims, pictureFacts, renderPng, breathe } from './render.js';
 import { REFERENCE_PALETTES } from './palette.js';
 import { registerFont, fontCoverage } from './font.js';
-import { CHECK, EXPORTS, finding, validateItem, validateBrief, validateCode, itemSeedWords, servedOptions, canonicalJson } from './contract.js';
+import { CHECK, EXPORTS, finding, validateItem, validateBrief, validateCode, itemSeedWords, servedOptions, canonicalJson, canonicalKnobs } from './contract.js';
 
 const MB = 1024 * 1024;
 
@@ -48,22 +48,30 @@ function textsOf(tree) {
     return out;
 }
 
+// The widest margin a claim is measured with: past it the canvas grows too
+// large to draw quickly.
+const MAX_MARGIN = 1.5;
+
 /**
- * The margin (a share of each side) that holds everything the picture draws,
- * so a claim is measured on the whole drawing even where it runs off the
- * frame: that is check 4's finding, not a wrong measurement.
+ * The margin (a share of each side) that holds everything the picture draws
+ * (of the elements `names` names, when given), so a claim is measured on the
+ * whole drawing even where it runs off the frame: that is check 4's finding,
+ * not a wrong measurement. `cropped` when even the widest margin cannot hold
+ * it (exported for the gate).
  */
-function fitMargin(tree) {
+export function fitMargin(tree, names = null) {
     const [vx, vy, vw, vh] = tree.viewBox;
     let minX = 0, minY = 0, maxX = vw, maxY = vh;
     for (const d of drawables(tree, [1, 0, 0, 1, -vx, -vy])) {
+        // Only the elements a claim measures are drawn to measure it.
+        if (names && !d.names.some((n) => names.has(n))) continue;
         const b = boundsOf(d);
         if (!b) continue;
         minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]);
         maxX = Math.max(maxX, b[2]); maxY = Math.max(maxY, b[3]);
     }
-    const over = Math.max(0, -minX / vw, (maxX - vw) / vw, -minY / vh, (maxY - vh) / vh);
-    return Math.min(1.5, over + 0.05);
+    const over = Math.max(0, -minX / vw, (maxX - vw) / vw, -minY / vh, (maxY - vh) / vh) + 0.05;
+    return { margin: Math.min(MAX_MARGIN, over), cropped: over > MAX_MARGIN };
 }
 
 /**
@@ -74,15 +82,18 @@ function fitMargin(tree) {
  */
 export function rolesOf(claims = []) {
     const roles = Object.create(null); // a mark may be named "constructor"
-    const put = (name, role, whole = null) => {
-        const r = (roles[name] ??= { role, wholes: [] });
+    // `counted`: only count claims name it, so none drawn is a count of 0,
+    // with nothing to judge.
+    const put = (name, role, whole = null, counted = false) => {
+        const r = (roles[name] ??= { role, wholes: [], counted });
         if (r.role === 'whole' && role !== 'whole') r.role = role;
         if (whole !== null && !r.wholes.includes(whole)) r.wholes.push(whole);
+        r.counted &&= counted;
     };
     for (const c of claims) {
         if (c.type === 'share') { put(c.part, 'part', c.whole); put(c.whole, 'whole'); }
         if (c.type === 'position') { put(c.mark, 'mark'); put(c.scale, 'scale'); }
-        if (c.type === 'count') put(c.name, 'mark');
+        if (c.type === 'count') put(c.name, 'mark', null, true);
     }
     return roles;
 }
@@ -131,7 +142,7 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
         return r;
     };
     const make = async (at) => {
-        const r = await call(exportName, [at.knobs], itemSeedWords(at.seed, at.knobs));
+        const r = await call(exportName, [canonicalKnobs(at.knobs)], itemSeedWords(at.seed, at.knobs));
         if (!r.ok) return { findings: [errorFinding(exportName, r.error, at)] };
         const value = r.value;
         const findings = (kind === 'item' ? validateItem(value, manifest) : validateBrief(value)).map((f) => ({ ...f, seed: at.seed, knobs: at.knobs }));
@@ -191,7 +202,10 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
             picture: !!m.tree,
         };
         if (m.tree && Array.isArray(v.claims) && v.claims.length) {
-            const measured = await measureClaims(m.tree, v.claims, { widthPx: CHECK.claimWidthPx, margin: fitMargin(m.tree), range });
+            const fit = fitMargin(m.tree, new Set(Object.keys(rolesOf(v.claims))));
+            const measured = fit.cropped
+                ? v.claims.map(() => ({ error: `an element it names reaches more than ${MAX_MARGIN} times the picture's size beyond its frame, too far to measure on; keep everything inside the frame.` }))
+                : await measureClaims(m.tree, v.claims, { widthPx: CHECK.claimWidthPx, margin: fit.margin, range });
             entry.claims = v.claims.map((c, k) => ({ claim: c, ...measured[k] }));
         }
         if (i < CHECK.measureSeeds && (!measureChecked || facts.hasMeasure)) {
@@ -223,7 +237,7 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
     // ---- the pool the blind guessers are scored on ---------------------------------------
     t = Date.now();
     for (const at of plan.pool) {
-        const r = await call(exportName, [at.knobs], itemSeedWords(at.seed, at.knobs));
+        const r = await call(exportName, [canonicalKnobs(at.knobs)], itemSeedWords(at.seed, at.knobs));
         if (!r.ok) { facts.pool.push({ seed: at.seed, knobs: at.knobs, findings: [errorFinding(exportName, r.error, at)] }); }
         else {
             const findings = validateItem(r.value, manifest);
@@ -241,30 +255,34 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
     if (facts.pool.some((e) => e.findings.length)) return finish('pool');
 
     // ---- pictures, as a learner sees them --------------------------------------------------
+    // Every render seed is made (a picture may come only from a knob the
+    // behaviour seeds missed), and the first behaviour seed that drew one is
+    // added (it may come only from a corner the render seeds missed).
     t = Date.now();
-    if (facts.behaviour.some((e) => e.item?.picture)) {
-        for (const at of plan.render) {
-            await breathe();
-            const m = await make(at);
-            if (m.findings.length) {
-                facts.render.push({ seed: at.seed, knobs: at.knobs, findings: m.findings });
-                if (tooManyLimits()) return finish('limit');
-                continue;
-            }
-            if (!m.tree) continue;
-            const pf = await pictureFacts(m.tree, REFERENCE_PALETTES, {
-                widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: rolesOf(m.value.claims), coverage,
-            });
-            facts.render.push({
-                seed: at.seed, knobs: at.knobs, findings: [],
-                clippedShare: pf.clippedShare,
-                beyondCanvas: pf.beyondCanvas,
-                texts: pf.texts.map(({ text, box, outside, narrowPx, missing }) => ({ text, box, outside, narrowPx, missing })),
-                themes: pf.themes,
-            });
-            peak = Math.max(peak, process.memoryUsage.rss());
+    const drew = facts.behaviour.find((e) => e.item?.picture);
+    const same = (a, b) => a.seed === b.seed && canonicalJson(a.knobs) === canonicalJson(b.knobs);
+    const renderPlan = drew && !plan.render.some((at) => same(at, drew)) ? [...plan.render, { seed: drew.seed, knobs: drew.knobs }] : plan.render;
+    for (const at of renderPlan) {
+        await breathe();
+        const m = await make(at);
+        if (m.findings.length) {
+            facts.render.push({ seed: at.seed, knobs: at.knobs, findings: m.findings });
             if (tooManyLimits()) return finish('limit');
+            continue;
         }
+        if (!m.tree) continue;
+        const pf = await pictureFacts(m.tree, REFERENCE_PALETTES, {
+            widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: rolesOf(m.value.claims), coverage,
+        });
+        facts.render.push({
+            seed: at.seed, knobs: at.knobs, findings: [],
+            clippedShare: pf.clippedShare,
+            beyondCanvas: pf.beyondCanvas,
+            texts: pf.texts.map(({ text, box, outside, narrowPx, missing }) => ({ text, box, outside, narrowPx, missing })),
+            themes: pf.themes,
+        });
+        peak = Math.max(peak, process.memoryUsage.rss());
+        if (tooManyLimits()) return finish('limit');
     }
     facts.ms.render = Date.now() - t;
     return finish(null);
@@ -274,7 +292,7 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
 export async function makeItem({ kind, code, manifest }, { seed, knobs }) {
     const box = await loadSandbox();
     await box.ready();
-    const r = box.call(code, EXPORTS[kind], [knobs], itemSeedWords(seed, knobs));
+    const r = box.call(code, EXPORTS[kind], [canonicalKnobs(knobs)], itemSeedWords(seed, knobs));
     if (!r.ok) return { error: r.error };
     const findings = kind === 'item' ? validateItem(r.value, manifest) : validateBrief(r.value);
     return { item: r.value, findings, logs: r.logs };
@@ -307,7 +325,7 @@ export async function renderRequested({ kind, code, manifest, requests, theme, w
         }
         await breathe();
         await box.ready();
-        const r = box.call(code, 'make', [knobs], itemSeedWords(seed, knobs));
+        const r = box.call(code, 'make', [canonicalKnobs(knobs)], itemSeedWords(seed, knobs));
         if (!r.ok) {
             if (r.error.kind === 'limit') limits++;
             out.push({ seed, knobs, error: errorFinding('make', r.error) });

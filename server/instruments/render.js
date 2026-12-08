@@ -9,7 +9,10 @@
 // Paint follows SVG: fill, stroke and the text properties inherit, opacity
 // multiplies down the tree (per element: a translucent group is drawn as its
 // elements, each translucent), an element with no fill is filled with the
-// theme's text colour (`fg`) where SVG would use black.
+// theme's text colour (`fg`) where SVG would use black. Text is drawn by its
+// fill alone: a stroke on text (its own or inherited from a group) is not
+// drawn, and a text with no fill shows nothing, which check 4 reports as a
+// text with no contrast.
 
 import { createCanvas, Path2D } from '@napi-rs/canvas';
 import { FONT_FAMILY } from './font.js';
@@ -221,18 +224,17 @@ function alphaOf(canvas) {
     return a;
 }
 
-// The pixels a mask covers, one bit each (a mask over the whole canvas is
-// the canvas's area over eight bytes, however much it covers), with how many
-// and the first and last word that holds any.
+// The pixels a mask covers, one bit each, kept only from the first to the
+// last word that holds any (`bits[0]` is word `lo`), with how many.
 function coveredOf(canvas) {
     const rgba = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-    const bits = new Uint32Array(Math.ceil(rgba.length / 4 / 32));
+    const all = new Uint32Array(Math.ceil(rgba.length / 4 / 32));
     let count = 0;
-    for (let i = 3, k = 0; i < rgba.length; i += 4, k++) if (rgba[i]) { bits[k >>> 5] |= 1 << (k & 31); count++; }
-    let lo = 0, hi = bits.length - 1;
-    while (lo <= hi && !bits[lo]) lo++;
-    while (hi >= lo && !bits[hi]) hi--;
-    return { bits, count, lo, hi };
+    for (let i = 3, k = 0; i < rgba.length; i += 4, k++) if (rgba[i]) { all[k >>> 5] |= 1 << (k & 31); count++; }
+    let lo = 0, hi = all.length - 1;
+    while (lo <= hi && !all[lo]) lo++;
+    while (hi >= lo && !all[hi]) hi--;
+    return { bits: all.slice(lo, hi + 1), count, lo, hi };
 }
 
 function bitCount(v) {
@@ -244,29 +246,117 @@ function bitCount(v) {
 // |a and b| over |a or b| of two masks.
 function overlapOf(a, b) {
     let both = 0;
-    for (let w = Math.max(a.lo, b.lo), end = Math.min(a.hi, b.hi); w <= end; w++) both += bitCount(a.bits[w] & b.bits[w]);
+    for (let w = Math.max(a.lo, b.lo), end = Math.min(a.hi, b.hi); w <= end; w++) both += bitCount(a.bits[w - a.lo] & b.bits[w - b.lo]);
     const either = a.count + b.count - both;
     return either ? both / either : 0;
 }
 
 /**
  * Where a shape's outline and stroke reach, through its transform: [minX,
- * minY, maxX, maxY] in canvas units, or null for text and empty shapes.
+ * minY, maxX, maxY] in canvas units, or null for text and empty shapes. The
+ * stroke is taken as drawn: each segment widened across itself, the joins
+ * (a miter's tip within the miter limit, a round join's circle) and the caps
+ * (a square cap's extension, a round cap's circle), all in the shape's own
+ * units and then transformed, so a transform that stretches one axis
+ * stretches the stroke only where it is drawn.
  */
 export function boundsOf(d) {
     if (d.node.name === 'text') return null;
-    const scale = Math.sqrt(Math.abs(d.ctm[0] * d.ctm[3] - d.ctm[1] * d.ctm[2]));
-    const half = d.style.stroke !== 'none' ? ((d.style['stroke-width'] || 0) / 2) * scale : 0;
+    const m = d.ctm;
     let b = null;
+    const add = (x, y) => {
+        const [px, py] = apply(m, x, y);
+        if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+        b = b ? [Math.min(b[0], px), Math.min(b[1], py), Math.max(b[2], px), Math.max(b[3], py)] : [px, py, px, py];
+    };
+    const half = d.style.stroke !== 'none' && d.style['stroke-width'] > 0 ? d.style['stroke-width'] / 2 : 0;
+    // A circle of radius `half` about a point, through the transform: an
+    // ellipse whose reach along x and y is half the length of each row.
+    const reachX = half * Math.hypot(m[0], m[2]);
+    const reachY = half * Math.hypot(m[1], m[3]);
+    const circle = (x, y) => {
+        const [px, py] = apply(m, x, y);
+        if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+        b = b ? [Math.min(b[0], px - reachX), Math.min(b[1], py - reachY), Math.max(b[2], px + reachX), Math.max(b[3], py + reachY)]
+            : [px - reachX, py - reachY, px + reachX, py + reachY];
+    };
+    const cap = d.style['stroke-linecap'];
+    const join = d.style['stroke-linejoin'];
     for (const line of outlineOf(d.node)) {
-        for (const [x, y] of line) {
-            const [px, py] = apply(d.ctm, x, y);
-            if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
-            b = b ? [Math.min(b[0], px - half), Math.min(b[1], py - half), Math.max(b[2], px + half), Math.max(b[3], py + half)]
-                : [px - half, py - half, px + half, py + half];
+        if (!half) { for (const [x, y] of line) add(x, y); continue; }
+        const segs = [];
+        for (let i = 1; i < line.length; i++) {
+            const [x0, y0] = line[i - 1];
+            const [x1, y1] = line[i];
+            const len = Math.hypot(x1 - x0, y1 - y0);
+            if (!len) continue;
+            const ux = (x1 - x0) / len, uy = (y1 - y0) / len;
+            add(x0 - uy * half, y0 + ux * half); add(x0 + uy * half, y0 - ux * half);
+            add(x1 - uy * half, y1 + ux * half); add(x1 + uy * half, y1 - ux * half);
+            segs.push({ x0, y0, x1, y1, ux, uy });
+        }
+        if (!segs.length) {
+            // A dot: drawn only by a round or square cap.
+            if (!line.length) continue;
+            const [x, y] = line[0];
+            if (cap === 'round') circle(x, y);
+            else if (cap === 'square') { add(x - half, y - half); add(x + half, y + half); add(x - half, y + half); add(x + half, y - half); }
+            continue;
+        }
+        const first = segs[0];
+        const last = segs.at(-1);
+        const closed = line.length > 2 && first.x0 === last.x1 && first.y0 === last.y1;
+        const joins = segs.slice(1).map((s, i) => [segs[i], s]);
+        if (closed) joins.push([last, first]);
+        for (const [a, c] of joins) {
+            if (join === 'round') { circle(a.x1, a.y1); continue; }
+            if (join !== 'miter') continue; // a bevel stays inside the segments' corners
+            // The miter's length over the stroke width is 1 / sin(theta / 2),
+            // theta the angle between the segments at the join.
+            const sinHalf = Math.sqrt(Math.max(0, (1 + (a.ux * c.ux + a.uy * c.uy)) / 2));
+            if (!sinHalf || 1 / sinHalf > d.style['stroke-miterlimit']) continue;
+            const bx = a.ux - c.ux, by = a.uy - c.uy;
+            const bl = Math.hypot(bx, by);
+            if (!bl) continue;
+            const k = half / sinHalf / bl;
+            add(a.x1 + bx * k, a.y1 + by * k); add(a.x1 - bx * k, a.y1 - by * k);
+        }
+        if (closed) continue;
+        if (cap === 'round') { circle(first.x0, first.y0); circle(last.x1, last.y1); }
+        if (cap === 'square') {
+            for (const [s, x, y, dir] of [[first, first.x0, first.y0, -1], [last, last.x1, last.y1, 1]]) {
+                const ex = x + dir * s.ux * half, ey = y + dir * s.uy * half;
+                add(ex - s.uy * half, ey + s.ux * half); add(ex + s.uy * half, ey - s.ux * half);
+            }
         }
     }
     return b;
+}
+
+/**
+ * How wide a stroke is drawn across itself on the canvas, in pixels: the
+ * widest over its segments, each by how the transform stretches the
+ * direction across it (a line drawn upright under scale(10 0.1) is ten times
+ * its width, one drawn flat a tenth).
+ */
+function strokeAcrossPx(d) {
+    const m = d.ctm;
+    const det = Math.abs(m[0] * m[3] - m[1] * m[2]);
+    const width = d.style['stroke-width'];
+    let widest = 0;
+    let segments = 0;
+    for (const line of outlineOf(d.node)) {
+        for (let i = 1; i < line.length; i++) {
+            const dx = line[i][0] - line[i - 1][0], dy = line[i][1] - line[i - 1][1];
+            const len = Math.hypot(dx, dy);
+            if (!len) continue;
+            const along = Math.hypot(m[0] * dx + m[2] * dy, m[1] * dx + m[3] * dy) / len;
+            if (!along) continue;
+            segments++;
+            widest = Math.max(widest, (det * width) / along);
+        }
+    }
+    return segments ? widest : width * Math.sqrt(det);
 }
 
 // ---- claims ---------------------------------------------------------------------
@@ -316,9 +406,12 @@ export async function measureClaims(tree, claims, { widthPx, margin = 0.25, rang
                 sy += M[i] * (Math.floor(i / L.W) + 0.5);
             }
             if (!sum) return { error: `The mark "${claim.mark}" draws nothing.` };
+            // The scale is its first subpath that goes somewhere (a bare
+            // move draws nothing); ticks drawn after it are not the scale.
             const scale = named(claim.scale)[0];
-            const line = outlineOf(scale.node)[0]?.map(([x, y]) => apply(scale.ctm, x, y));
-            if (!line || line.length < 2) return { error: `The scale "${claim.scale}" has no outline to measure along.` };
+            const line = outlineOf(scale.node).map((l) => l.map(([x, y]) => apply(scale.ctm, x, y)))
+                .find((l) => l.some(([x, y], i) => i && (x !== l[i - 1][0] || y !== l[i - 1][1])));
+            if (!line) return { error: `The scale "${claim.scale}" has no outline to measure along.` };
             const at = positionAlong(line, [sx / sum, sy / sum]);
             if (!at.length) return { error: `The scale "${claim.scale}" has no length.` };
             if (at.distance > 0.25 * Math.max(L.w, L.h)) return { error: `The mark "${claim.mark}" is far from the scale "${claim.scale}".` };
@@ -329,16 +422,24 @@ export async function measureClaims(tree, claims, { widthPx, margin = 0.25, rang
             // every seed whose count is not 0.
             const ids = [...new Set(all.flatMap((d) => d.owners.filter((o) => o.name === claim.name).map((o) => o.id)))];
             if (ids.length > CHECK.countMax) return { error: `"${claim.name}" names ${ids.length} elements; a count claim counts at most ${CHECK.countMax}.` };
-            // Elements drawn on top of each other (90% the same pixels) count once.
-            const kept = [];
+            // Elements drawn on top of each other (90% the same pixels) count
+            // once, and so does a chain of them: the count is the number of
+            // groups, whatever order they were drawn in.
+            const masks = [];
             for (const id of ids) {
                 const covered = coveredOf(renderTree(tree, null, { widthPx, margin, mask: true, include: (d) => d.owners.some((o) => o.id === id), reuse: true }));
                 await breathe();
-                // Two masks of sizes a and b overlap by at most min/max of them.
-                const same = (k) => Math.min(k.count, covered.count) >= 0.9 * Math.max(k.count, covered.count) && overlapOf(covered, k) >= 0.9;
-                if (covered.count && !kept.some(same)) kept.push(covered);
+                if (covered.count) masks.push(covered);
             }
-            return { raw: kept.length, value: kept.length };
+            // Two masks of sizes a and b overlap by at most min/max of them.
+            const same = (a, b) => Math.min(a.count, b.count) >= 0.9 * Math.max(a.count, b.count) && overlapOf(a, b) >= 0.9;
+            const group = masks.map((_, i) => i);
+            const root = (i) => { while (group[i] !== i) i = group[i] = group[group[i]]; return i; };
+            for (let i = 0; i < masks.length; i++) {
+                for (let j = i + 1; j < masks.length; j++) if (root(i) !== root(j) && same(masks[i], masks[j])) group[root(j)] = root(i);
+            }
+            const groups = masks.filter((_, i) => root(i) === i).length;
+            return { raw: groups, value: groups };
         }
         return { error: `Unknown claim type ${claim.type}.` };
     }
@@ -357,9 +458,19 @@ function paintsOf(d, palette) {
         return out;
     }
     if (hasFill(d)) add(d.style.fill, d.opacity * d.style['fill-opacity'], true);
-    const scale = Math.sqrt(Math.abs(d.ctm[0] * d.ctm[3] - d.ctm[1] * d.ctm[2]));
-    if (hasStroke(d) && d.style['stroke-width'] * scale >= 1) add(d.style.stroke, d.opacity * d.style['stroke-opacity'], false);
+    if (hasStroke(d) && strokeAcrossPx(d) >= 1) add(d.style.stroke, d.opacity * d.style['stroke-opacity'], false);
     return out;
+}
+
+// Whether a shape paints anything: a shape with an area or a length, and a
+// fill or stroke at an opacity the PNG keeps.
+function paints(d) {
+    if (d.node.name === 'text') return false;
+    const a = d.node.attrs;
+    if (d.node.name === 'rect' && !((a.width ?? 0) > 0 && (a.height ?? 0) > 0)) return false;
+    if (d.node.name === 'circle' && !(a.r > 0)) return false;
+    if (d.node.name === 'ellipse' && !(a.rx > 0 && a.ry > 0)) return false;
+    return (hasFill(d) && seen(d.opacity * d.style['fill-opacity'])) || (hasStroke(d) && seen(d.opacity * d.style['stroke-opacity']));
 }
 
 // How clearly an element shows on a backdrop: its clearest paint, each
@@ -369,6 +480,10 @@ const clearestOn = (paints, backdrop) => Math.max(1, ...paints.map((p) => contra
 // Glyph pixels kept per text for its backdrop: a sample spread over all of
 // them, so a huge text holds no more than a small one.
 const GLYPH_SAMPLES = 2048;
+
+// Whether two drawings of the canvas differ at pixel `i` by more than
+// anti-aliasing noise.
+const differs = (a, b, i) => Math.max(Math.abs(a[i * 4] - b[i * 4]), Math.abs(a[i * 4 + 1] - b[i * 4 + 1]), Math.abs(a[i * 4 + 2] - b[i * 4 + 2])) > 8;
 
 let measuring = null;
 
@@ -400,8 +515,9 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
     }
     facts.clippedShare = outside / (L.w * L.h);
     // A shape past the judged canvas leaves no pixels to count; its outline
-    // still says where it went.
+    // still says where it went. One that paints nothing is not cut off.
     for (const d of all) {
+        if (!paints(d)) continue;
         const b = boundsOf(d);
         if (b && (b[0] < -1 || b[1] < -1 || b[2] > L.W + 1 || b[3] > L.H + 1)) facts.beyondCanvas++;
     }
@@ -473,6 +589,30 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
         return [...groups.values()];
     };
 
+    // The pixels of each judged name that something drawn after it may
+    // cover (its box meets a later shape's), sampled like a text's glyphs;
+    // a name nothing later reaches cannot be covered and is not drawn again.
+    const meets = (a, b) => a && b && a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+    const markPixels = new Map();
+    for (const name of Object.keys(roles)) {
+        const own = [];
+        all.forEach((d, i) => { if (d.node.name !== 'text' && d.names.includes(name)) own.push(i); });
+        if (!own.length) continue;
+        const boxes = own.map((i) => boundsOf(all[i])).filter(Boolean);
+        if (!boxes.length) continue;
+        const box = boxes.reduce((u, b) => [Math.min(u[0], b[0]), Math.min(u[1], b[1]), Math.max(u[2], b[2]), Math.max(u[3], b[3])]);
+        if (!all.slice(own.at(-1) + 1).some((d) => !d.names.includes(name) && paints(d) && meets(boundsOf(d), box))) continue;
+        const g = renderTree(tree, null, { widthPx, margin, mask: true, include: (d) => d.node.name !== 'text' && d.names.includes(name), reuse: true })
+            .getContext('2d').getImageData(0, 0, L.W, L.H).data;
+        let n = 0;
+        for (let i = 3; i < g.length; i += 4) if (g[i] >= 128) n++;
+        const every = Math.max(1, Math.ceil(n / GLYPH_SAMPLES));
+        const at = [];
+        for (let i = 3, k = 0; i < g.length; i += 4) if (g[i] >= 128 && k++ % every === 0) at.push((i - 3) / 4);
+        markPixels.set(name, at);
+        await breathe();
+    }
+
     for (const [theme, palette] of Object.entries(palettes)) {
         const scene = renderTree(tree, palette, { widthPx, margin, reuse: true }).getContext('2d').getImageData(0, 0, L.W, L.H).data;
         const [br, bg, bb] = channels(palette.bg);
@@ -487,10 +627,21 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
         const marks = [];
         for (const [name, role] of Object.entries(roles)) {
             const elements = elementsNamed(name).map((ds) => ds.flatMap((d) => paintsOf(d, palette)));
+            // A count of none: nothing to judge.
+            if (!elements.length && role.counted) continue;
             // The faintest element, each on the faintest of the backdrops.
             const faintest = (backdrops) => (elements.length && backdrops.length
                 ? Math.min(...elements.map((paints) => Math.min(...backdrops.map((b) => clearestOn(paints, b))))) : 1);
             const mark = { name, role: role.role, against: 'background', ratio: faintest([palette.bg]) };
+            // Covered by what is drawn after it: the scene drawn without it
+            // is the same wherever it is.
+            const own = markPixels.get(name);
+            if (own && mark.ratio > 1.05) {
+                const without = renderTree(tree, palette, { widthPx, margin, include: (d) => !d.names.includes(name), reuse: true })
+                    .getContext('2d').getImageData(0, 0, L.W, L.H).data;
+                if (!own.some((i) => differs(scene, without, i))) mark.hidden = true;
+                await breathe();
+            }
             // The whole a share is read against may be as quiet as the
             // theme's borders, never quieter.
             if (role.role === 'whole') mark.floor = contrastOf(palette.border, palette.bg);
@@ -508,10 +659,14 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
         const under = renderTree(tree, palette, { widthPx, margin, include: (d) => d.node.name !== 'text', reuse: true })
             .getContext('2d').getImageData(0, 0, L.W, L.H).data;
         // A text nobody can see has no contrast at all; one with no glyph
-        // pixels on the canvas is judged by the clipping checks instead.
+        // pixels on the canvas is judged by the clipping checks instead. One
+        // a shape drawn after it covers leaves the scene as it is without
+        // the texts wherever its glyphs are.
+        const textHidden = texts.map(() => false);
         const textContrast = texts.map((d, t) => {
             if (d.style.fill === 'none' || !seen(d.opacity * d.style['fill-opacity'])) return 1;
             if (!glyphs[t].length) return null;
+            if (!glyphs[t].some((i) => differs(scene, under, i))) textHidden[t] = true;
             const lum = Array.from(glyphs[t], (i) => {
                 const r = under[i * 4], g = under[i * 4 + 1], b = under[i * 4 + 2];
                 return { r, g, b, l: 0.2126 * r + 0.7152 * g + 0.0722 * b };
@@ -522,7 +677,9 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
             return contrastOf(ink, backdrop);
         });
         await breathe();
-        facts.themes[theme] = { paintedShare: painted / (L.w * L.h), marks, textContrast };
+        // Text drawn in the colour under it is not hidden; its contrast says so.
+        textContrast.forEach((ratio, t) => { if (ratio !== null && ratio <= 1.05) textHidden[t] = false; });
+        facts.themes[theme] = { paintedShare: painted / (L.w * L.h), marks, textContrast, textHidden };
     }
     return facts;
 }

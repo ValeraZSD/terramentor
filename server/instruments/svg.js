@@ -234,6 +234,8 @@ function parse(src) {
         if (name === 'svg' && (stack.length || root)) refuse(root ? 'A picture has exactly one <svg> root.' : '<svg> cannot be nested.');
         if (name !== 'svg' && !stack.length) refuse(root ? 'A picture has exactly one <svg> root.' : 'The picture must start with <svg>.');
         if (stack.at(-1)?.name === 'text') refuse('<text> holds plain text only (no <tspan> or other elements).');
+        const parent = stack.at(-1)?.name;
+        if (parent && parent !== 'svg' && parent !== 'g') refuse(`<${name}> sits inside <${parent}>, which holds no elements and would not draw it; put both in a <g>.`);
         if (++elements > SVG_LIMITS.elements) refuse(`The picture has more than ${SVG_LIMITS.elements} elements.`);
         if (stack.length > SVG_LIMITS.depth) refuse(`Elements are nested more than ${SVG_LIMITS.depth} deep.`);
         if (name === 'text' && ++texts > SVG_LIMITS.texts) refuse(`The picture has more than ${SVG_LIMITS.texts} <text> elements.`);
