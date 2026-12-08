@@ -13,8 +13,9 @@ import { runChecks } from './checks.js';
 const CHILD = fileURLToPath(new URL('./checkProcess.js', import.meta.url));
 
 export const RUNNER_LIMITS = Object.freeze({
-    // The child's JavaScript heap. The sandbox's engine has a fixed 64 MB
-    // WebAssembly memory beside it, and the canvas its own pixel buffers.
+    // V8's old space in the child (--max-old-space-size), not the whole
+    // process: the sandbox's engine has a fixed 64 MB WebAssembly memory
+    // beside it, and the canvas its own pixel buffers.
     heapMb: 256,
     checkMs: 120_000,
     renderMs: 60_000,
@@ -54,6 +55,9 @@ export function checkInstrument(instrument, { baseSeed } = {}) {
  * "light" or "dark", `widthPx` the PNG's width. Resolves to [{ seed, knobs,
  * item, png }] (png is null for an item with no picture) or [{ seed, knobs,
  * error }] per request. The item's options are in the served order.
+ * Rejects the whole batch, with no array, when the request itself is refused
+ * (no code, an unknown theme, a width out of range, too many items) or the
+ * child stops before it replies (its wall clock, its memory).
  */
 export async function renderItems({ kind, code, manifest }, requests, { theme, widthPx }) {
     const { items } = await inChild({ op: 'render', kind, code, manifest, requests, theme, widthPx }, 'Drawing the items', RUNNER_LIMITS.renderMs);

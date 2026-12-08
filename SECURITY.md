@@ -599,14 +599,16 @@ different cases, covered with the other limits under "What is NOT protected".
   QuickJS-ng compiled to WebAssembly (`sandbox.js`), which has no file system and no network.
   No host function is exposed: the seeded random generator and the capped log it is handed
   are written in JavaScript inside the engine, and `Date`, `performance`, `Math.random` and
-  `Intl` are removed. Every call gets a fresh context, a fixed 64 MB WebAssembly memory that
-  cannot grow and is the ceiling for everything the engine holds (QuickJS's own 32 MB limit
-  stops one large allocation), a 256 KB stack and a 500 ms deadline; its log and its result
+  `Intl` are removed. Every call gets a fresh runtime and context, QuickJS's own 32 MB
+  allocation limit, a 256 KB stack and a 500 ms deadline; the engine's fixed 64 MB WebAssembly
+  memory cannot grow, is shared by the calls in one child process (an engine whose call was
+  stopped is replaced with a new one), and is the ceiling for everything they hold; its log and its result
   are capped inside the engine with references taken before the instrument's code runs, and
   the result again in UTF-8 bytes on the host. The
   engine runs in a child process (`checkProcess.js`, started through `server/isolatedProcess.js`)
-  with a 256 MB JavaScript heap, a wall clock of its own (two minutes for a check, one for
-  drawing), the server's environment stripped so no key or password is in it, and no database
+  with V8's old space capped at 256 MB, a wall clock of its own (two minutes for a check, one for
+  drawing), the server's environment stripped to the operating system's own variables (`PATH`,
+  the temp folder) so no key, password or app path is in it, and no database
   handle; one such process runs at a time. A picture is SVG text, and no SVG library is given
   it: `svg.js` reads it against an allowlist of ten elements and their attributes with no DOM,
   refuses everything else (scripts, links, images, styles, any named entity beyond XML's five,
@@ -790,7 +792,8 @@ These are the edges of what the app can promise, and what to do at each one.
   operations, so a loop of slow built-in calls can run past it; the child's wall clock then
   stops the run and the instrument fails, after keeping one core busy for up to two minutes,
   and imports that use the same one-at-a-time child process wait behind it. The 256 MB cap is
-  the JavaScript heap; the canvas's pixel buffers sit outside it, bounded by the picture size
+  V8's old space, not the whole process: the young generation, the engine's 64 MB WebAssembly
+  memory and the canvas's pixel buffers sit outside it, the last bounded by the picture size
   limits. The process bounds time and memory; it is not a file-system or network wall: code
   that escaped both QuickJS and Node's WebAssembly sandbox, or a memory-safety bug in the
   native canvas drawing the parsed picture, would run as the app's own user and reach what

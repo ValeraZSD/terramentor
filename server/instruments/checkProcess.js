@@ -2,8 +2,8 @@
 // by runner.js through `runIsolated`. It runs a model-written instrument in
 // the QuickJS sandbox and draws its pictures (facts.js), so neither ever runs
 // on the server's thread: the child has its own heap ceiling and wall clock,
-// starts with an environment holding no keys or paths, serves one request
-// and exits.
+// starts with only the operating system's variables (PATH, the temp folder;
+// no keys, no app paths), serves one request and exits.
 
 import { serveIsolated } from '../isolatedProcess.js';
 import { gatherFacts, renderRequested } from './facts.js';
