@@ -12,7 +12,7 @@ import {
 import { CONTENT_TABLES, FIRST_UUID_TABLES, LOCAL_DEVICE, UUID_SQL, UUID_TABLES, deriveMissingUuids } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { bootMark } from './bootTimes.js';
-import { topicSourceHash } from './topicSource.js';
+import { stampUnstampedLessons } from './topicSource.js';
 import {
   BUILD_COPY, MIGRATE_WITHOUT_BACKUP, migrationCodeId, roomForCopy, schemaFingerprint, snapshotLabel, snapshotRefusal,
 } from './schemaGuard.js';
@@ -1343,6 +1343,11 @@ try {
   // that failed on it would fail the write to the stream with it).
   const field = (r, key) => `json_extract(CASE WHEN json_valid(${r}.meta) THEN ${r}.meta END, '$.${key}')`;
   const slot = (r) => `node_id = ${r}.node_id AND part_index = (${r}.seq + 1) / 2`;
+  // A lesson part's row sits at an odd seq (feedGen.js: part i at i*2-1, its
+  // question at i*2). A lesson row anywhere else is no part: it would share a
+  // part with the row before it and overwrite its record, so the record never
+  // follows it.
+  const onLayout = (r) => `${r}.kind = 'lesson' AND ${r}.seq % 2 = 1`;
   const recordOf = (r) => ({
     part_count: field(r, 'partCount'),
     part_title: field(r, 'partTitle'),
@@ -1380,7 +1385,13 @@ try {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_lessons_part ON lessons(node_id, part_index) WHERE superseded_at IS NULL;
     CREATE INDEX IF NOT EXISTS idx_lessons_node ON lessons(node_id);
 
-    CREATE TRIGGER IF NOT EXISTS feed_items_lesson_ai AFTER INSERT ON feed_items WHEN NEW.kind = 'lesson'
+    -- Made again at every start, so a library opened by an earlier build of
+    -- this table gets the rules below.
+    DROP TRIGGER IF EXISTS feed_items_lesson_ai;
+    DROP TRIGGER IF EXISTS feed_items_lesson_au;
+    DROP TRIGGER IF EXISTS feed_items_lesson_ad;
+
+    CREATE TRIGGER feed_items_lesson_ai AFTER INSERT ON feed_items WHEN ${onLayout('NEW')}
     BEGIN
       UPDATE lessons SET superseded_at = ${LESSON_NOW} WHERE ${slot('NEW')} AND superseded_at IS NULL;
       DELETE FROM lessons WHERE ${slot('NEW')} AND superseded_at IS NOT NULL
@@ -1390,8 +1401,8 @@ try {
         COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.created_at), ${LESSON_NOW}));
     END;
 
-    CREATE TRIGGER IF NOT EXISTS feed_items_lesson_au AFTER UPDATE OF content, meta, status, consumed_at, result ON feed_items
-      WHEN NEW.kind = 'lesson'
+    CREATE TRIGGER feed_items_lesson_au AFTER UPDATE OF content, meta, status, consumed_at, result ON feed_items
+      WHEN ${onLayout('NEW')}
     BEGIN
       UPDATE lessons SET
         part_count = COALESCE(${recordOf('NEW').part_count}, part_count),
@@ -1405,7 +1416,7 @@ try {
       WHERE ${slot('NEW')} AND superseded_at IS NULL;
     END;
 
-    CREATE TRIGGER IF NOT EXISTS feed_items_lesson_ad AFTER DELETE ON feed_items WHEN OLD.kind = 'lesson'
+    CREATE TRIGGER feed_items_lesson_ad AFTER DELETE ON feed_items WHEN ${onLayout('OLD')}
     BEGIN
       DELETE FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NULL AND read_at IS NULL;
       -- A slot left with no part shows its earlier version again: until a new
@@ -1415,20 +1426,39 @@ try {
         AND NOT EXISTS (SELECT 1 FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NULL);
     END;
   `);
-  const moved = db.prepare(`
+  // The parts with no record yet: one row per part, the one the layout puts
+  // there (two rows in one part would fail the whole move on the part index).
+  const toMove = `FROM feed_items f
+    WHERE ${onLayout('f')} AND f.node_id IN (SELECT id FROM nodes)
+      AND NOT EXISTS (SELECT 1 FROM lessons l WHERE l.node_id = f.node_id AND l.part_index = (f.seq + 1) / 2 AND l.superseded_at IS NULL)`;
+  // A part written again before this table kept its one earlier version in
+  // its row's meta (`previous`); it becomes the part's earlier record, never
+  // shown, written first so the part's own record is the newer one.
+  const before = (key) => field('f', `previous.${key}`);
+  const movePrevious = db.prepare(`
+    INSERT INTO lessons (node_id, part_index, part_count, part_title, content, generated_by, read_at, reported, created_at, superseded_at)
+    SELECT f.node_id, (f.seq + 1) / 2, ${field('f', 'partCount')}, ${before('partTitle')}, ${before('content')},
+      CASE WHEN ${before('generatedBy.model')} IS NOT NULL
+        THEN json_object('provider', ${before('generatedBy.provider')}, 'model', ${before('generatedBy.model')}) END,
+      ${before('readAt')},
+      CASE WHEN COALESCE(${before('result.reported')}, 0) = 0 THEN 0 ELSE 1 END,
+      COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', ${before('writtenAt')}), ${LESSON_NOW}),
+      COALESCE(${before('replacedAt')}, ${LESSON_NOW})
+    ${toMove}
+      AND json_type(CASE WHEN json_valid(f.meta) THEN f.meta END, '$.previous.content') = 'text'
+    ORDER BY f.node_id, f.seq
+  `);
+  const moveParts = db.prepare(`
     INSERT INTO lessons (node_id, part_index, ${columns('f')}, created_at)
     SELECT f.node_id, (f.seq + 1) / 2, ${values('f')},
       COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', f.created_at), ${LESSON_NOW})
-    FROM feed_items f
-    WHERE f.kind = 'lesson' AND f.node_id IN (SELECT id FROM nodes)
-      AND NOT EXISTS (SELECT 1 FROM lessons l WHERE l.node_id = f.node_id AND l.part_index = (f.seq + 1) / 2 AND l.superseded_at IS NULL)
-      -- One row per part: a lesson row off the layout (an even seq) shares its
-      -- part with the row before it, and two in one part would fail the whole
-      -- move on the part index. The row the layout puts there wins.
-      AND NOT EXISTS (SELECT 1 FROM feed_items g WHERE g.node_id = f.node_id AND g.kind = 'lesson'
-        AND (g.seq + 1) / 2 = (f.seq + 1) / 2 AND g.seq < f.seq)
+    ${toMove}
     ORDER BY f.node_id, f.seq
-  `).run().changes;
+  `);
+  const moved = db.transaction(() => {
+    movePrevious.run();
+    return moveParts.run().changes;
+  })();
   if (moved > 0) console.log(`[Migration] Kept ${moved} lesson part(s) as the learner's record`);
 } catch (e) {
   console.error('[Migration] lessons table (non-fatal):', e.message);
@@ -2875,18 +2905,10 @@ db.transaction(() => {
 // from before the stamp, or written by a tool that leaves it off) is stamped
 // with the topic as it is now: later than it was written, so an edit after
 // this can only be an edit after the part was written (server/topicSource.js).
-// After the views, which the fingerprint reads.
+// A deleted topic's parts are stamped when it is restored. After the views,
+// which the fingerprint reads.
 try {
-  const unstamped = db.prepare('SELECT DISTINCT node_id FROM lessons WHERE source_hash IS NULL AND superseded_at IS NULL').all();
-  if (unstamped.length) {
-    const stamp = db.prepare('UPDATE lessons SET source_hash = ? WHERE node_id = ? AND source_hash IS NULL AND superseded_at IS NULL');
-    db.transaction(() => {
-      for (const { node_id: nodeId } of unstamped) {
-        const hash = topicSourceHash(db, nodeId);
-        if (hash) stamp.run(hash, nodeId);
-      }
-    })();
-  }
+  stampUnstampedLessons(db);
 } catch (e) {
   console.error('[Migration] stamping lessons with their topic (non-fatal):', e.message);
 }

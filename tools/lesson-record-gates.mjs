@@ -33,11 +33,13 @@
 // under test. A stub model on loopback writes the new versions (nothing billed,
 // nothing leaves the machine). `--server <dir>` runs the same cases against
 // another copy of server/ (the pre-change code, e.g. `git archive origin/main
-// server | tar -x -C temp/main`); it is expected to FAIL.
+// server src | tar -x -C temp/main`, then `--server temp/main/server`: the app
+// reads src/utils from there, and finds node_modules up the tree); it is
+// expected to FAIL.
 
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
@@ -83,6 +85,18 @@ if (!phase) {
             console.log(`\n11. the copy taken before the upgrade\n  FAIL  the start that added the table took one copy first — found ${JSON.stringify(taken)}`);
             failed++;
         }
+        // tools/feed-regen.mjs purges a topic's stream and writes it again; a
+        // rebuild that fails puts the rows back. Its model is a closed port, so
+        // the rebuild fails on the first call.
+        if (run('regen-before', main) !== 0) failed++;
+        const regenNode = (() => { try { return JSON.parse(readFileSync(join(scratch, 'regen-before.json'), 'utf8')).node; } catch { return null; } })();
+        const regen = spawnSync(process.execPath, [join(dirname(self), 'feed-regen.mjs'), String(regenNode)], {
+            env: { ...envFor(main), AI_PROVIDER: 'openai', AI_BASE_URL: 'http://127.0.0.1:9/v1', AI_MODEL: 'stub-model', AI_API_KEY: 'stub-key',
+                TMP: scratch, TEMP: scratch, TMPDIR: scratch },
+            encoding: 'utf8', timeout: 120000,
+        });
+        writeFileSync(join(scratch, 'regen.log'), `${regen.stdout || ''}${regen.stderr || ''}${regen.error ? regen.error.message : ''}`);
+        if (run('regen-after', main) !== 0) failed++;
     } finally {
         rmSync(scratch, { recursive: true, force: true });
     }
@@ -109,6 +123,7 @@ async function until(fn, ms = 20000) {
     return !!fn();
 }
 const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
+const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
 const scratch = process.env.GATE_SCRATCH;
 // A red run reports instead of stopping at the first missing file or table.
 const readJson = (name) => { try { return json(readFileSync(join(scratch, name), 'utf8')); } catch { return null; } };
@@ -124,6 +139,7 @@ const T = {
     E: 'Colour',       // finished, nothing saved
     P: 'Prisms',       // finished: one part read, written with no model named
     X: 'Mirrors',      // the other course: finished, one part read
+    D: 'Diffraction',  // finished, one part read, deleted when the table came
 };
 const NOTE = 'Reflection notes';
 const OVERVIEW = (title) => `Overview of ${title.toLowerCase()}: what it is and why it matters.`;
@@ -138,6 +154,11 @@ const C1 = 'PART-C1 A convex lens brings light to a focus.';
 const P1 = 'PART-P1 A prism splits white light into colours.';
 const X1 = 'PART-X1 A curved mirror can make an image larger.';
 const X_STRAY = 'PART-XS A row off the layout that shares part 1.';
+const P0 = 'PART-P0 A prism bends each colour by a different amount.';
+const D1 = 'PART-D1 Waves spread out after passing through a narrow gap.';
+const P0_READ = '2026-11-12T08:00:00.000Z';
+const P0_REPLACED = '2026-11-18T08:30:00.000Z';
+const MIGRATED = 11;  // the records the first start makes: every part, and P's earlier version
 const WRITTEN = '2026-11-18 09:00:00';           // feed_items.created_at, as its DEFAULT writes it
 const WRITTEN_ISO = '2026-11-18T09:00:00.000Z';
 const READ_AT = '2026-11-20T10:00:00.000Z';
@@ -146,7 +167,7 @@ const STUB_V1 = 'Light that meets a mirror leaves it at the same angle it arrive
     + 'That is why a ball bounced off a wall at a slant comes back on the other side at the same slant, and why you can see round a corner with a mirror. '
     + 'A flat mirror makes an image that looks as far behind the glass as the object stands in front of it, the same size and the same way up.';
 const STUB_V2 = STUB_V1.replace('a ball bounced off a wall', 'a snooker ball played against a cushion');
-const ALL_TEXTS = [A1, A2, B1, B2, B3, B4, C1, P1, X1, X_STRAY];
+const ALL_TEXTS = [A1, A2, B1, B2, B3, B4, C1, P1, X1, X_STRAY, P0, D1];
 
 const lessonRows = (db) => {
     try {
@@ -180,7 +201,7 @@ if (phase === 'seed') {
         project: { name: COURSE, uuid: uuid(1), version: '1', description: 'How light travels' },
         nodes: [{ title: 'Unit 1', uuid: uuid(2), children: [
             topic('A', 10, { children: [{ title: NOTE, uuid: uuid(20), description: MATERIAL, is_note: true }] }),
-            topic('B', 11), topic('C', 12), topic('E', 13), topic('P', 14),
+            topic('B', 11), topic('C', 12), topic('E', 13), topic('P', 14), topic('D', 16),
         ] }],
     });
     const otherId = await install({
@@ -213,7 +234,13 @@ if (phase === 'seed') {
     plan('C', ['Focus']);
     part('C', 1, 1, C1, { meta: { generated_by: 'gate-model' } });
     plan('P', ['Splitting']);
-    part('P', 1, 1, P1);
+    // Written again before the table: its earlier version rides in its meta.
+    part('P', 1, 1, P1, { meta: { previous: {
+        content: P0, partTitle: `${T.P} part 1`, generatedBy: GATE_MODEL, status: 'consumed',
+        readAt: P0_READ, result: null, writtenAt: '2026-11-10 09:00:00', replacedAt: P0_REPLACED,
+    } } });
+    plan('D', ['Gaps']);
+    part('D', 1, 1, D1, { meta: GATE_MODEL });
     plan('X', ['Curved mirrors']);
     part('X', 1, 1, X1, { meta: GATE_MODEL });
     // A lesson row off the layout (seq 2 is part 1's question slot): it shares
@@ -221,7 +248,10 @@ if (phase === 'seed') {
     db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'lesson', 2, ?, '{}', 'ready')").run(id('X'), X_STRAY);
 
     const close = db.prepare('UPDATE nodes SET status = ?, completed_at = ? WHERE id = ?');
-    for (const key of ['A', 'E', 'P', 'X']) close.run('completed', READ_AT, id(key));
+    for (const key of ['A', 'E', 'P', 'X', 'D']) close.run('completed', READ_AT, id(key));
+    // In Recently deleted when the app opens the library with the table.
+    const { softDelete } = await import(`${B}softDelete.js`);
+    softDelete('nodes', id('D'));
     close.run('skipped', READ_AT, id('C'));
     db.prepare("UPDATE nodes SET status = 'in_progress' WHERE id = ?").run(id('B'));
 
@@ -320,7 +350,15 @@ if (phase === 'migrate') {
     ok('the other course\'s part, and nothing for the topic with nothing saved', current(rows, 'X').length === 1 && current(rows, 'E').length === 0, brief(rows));
     ok('…a row off the layout in the same part neither stops the move nor takes the part',
         JSON.stringify(current(rows, 'X').map(r => [r.part_index, r.content])) === JSON.stringify([[1, X1]]), brief(current(rows, 'X')));
-    ok('every record has its uuid', Array.isArray(rows) && rows.length === 9 && rows.every(r => typeof r.uuid === 'string' && r.uuid.length === 36),
+    const pOld = (rows || []).filter(r => r.node_id === N.P && r.superseded_at);
+    ok('a part written again before the table: its earlier version is a record too, never shown',
+        same(pOld.map(r => [r.part_index, r.content, r.read_at, r.created_at, r.superseded_at, json(r.generated_by)?.model]),
+            [[1, P0, P0_READ, '2026-11-10T09:00:00.000Z', P0_REPLACED, 'gate-model']])
+        && same(texts(partsOf('P')), [P1]), brief(pOld));
+    ok('a topic in Recently deleted keeps its part, not stamped while it is deleted',
+        current(rows, 'D').length === 1 && current(rows, 'D')[0].content === D1 && current(rows, 'D')[0].source_hash === null,
+        JSON.stringify(current(rows, 'D')));
+    ok('every record has its uuid', Array.isArray(rows) && rows.length === MIGRATED && rows.every(r => typeof r.uuid === 'string' && r.uuid.length === 36),
         JSON.stringify((rows || []).map(r => r.uuid)));
     ok('the saved lesson is read from the records', JSON.stringify(texts(partsOf('A'))) === JSON.stringify([A1, A2]), JSON.stringify(texts(partsOf('A'))));
     ok('…and a reported part is not one of them', JSON.stringify(texts(partsOf('B'))) === JSON.stringify([B1, B2, B3]), JSON.stringify(texts(partsOf('B'))));
@@ -348,7 +386,6 @@ const closeAll = async () => {
     db.close();
     await sleep(300);
 };
-const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
 const KEYS = ['id', 'uuid', 'node_id', 'part_index', 'content', 'read_at', 'reported', 'created_at', 'superseded_at', 'generated_by'];
 const pick = (rows) => (rows || []).map(r => Object.fromEntries(KEYS.map(k => [k, r[k]])));
 
@@ -373,8 +410,32 @@ if (phase === 'restore-snapshot') {
     ok('restored and started: the lesson as it was then', same(texts(partsOf('A')), [A1, A2]) && same(texts(partsOf('C')), [C1]),
         JSON.stringify([texts(partsOf('A')), texts(partsOf('C'))]));
     const named = (list) => Object.fromEntries((list || []).map(r => [`${r.node_id}:${r.part_index}:${r.superseded_at ? 'old' : 'now'}`, r.uuid]));
-    ok('…each part under the same uuid the first copy gave it', migrated.length === 9 && same(named(rows), named(migrated)),
+    ok('…each part under the same uuid the first copy gave it', migrated.length === MIGRATED && same(named(rows), named(migrated)),
         `${JSON.stringify(named(rows))} vs ${JSON.stringify(named(migrated))}`);
+    await closeAll();
+    finish();
+}
+
+if (phase === 'regen-before') {
+    console.log('\n13. a rebuild by tools/feed-regen.mjs that fails puts the lesson record back as it was');
+    const rows = (lessonRows(db) || []).filter(r => r.node_id === N.B);
+    const feed = countOf(db, 'SELECT COUNT(*) AS c FROM feed_items WHERE node_id = ?', N.B);
+    writeFileSync(join(scratch, 'regen-before.json'), JSON.stringify({ node: N.B, rows, feed }));
+    ok('fixture: the open topic has parts in the record and rows in the stream', rows.length >= 2 && feed >= 3, `${brief(rows)} ${feed}`);
+    await closeAll();
+    finish();
+}
+
+if (phase === 'regen-after') {
+    const before = readJson('regen-before.json') || {};
+    let log = '';
+    try { log = readFileSync(join(scratch, 'regen.log'), 'utf8'); } catch { /* reported below */ }
+    const feed = countOf(db, 'SELECT COUNT(*) AS c FROM feed_items WHERE node_id = ?', N.B);
+    ok('the rebuild failed, and the stream\'s rows came back', /FAILED/.test(log) && /restored/.test(log) && feed === before.feed,
+        `${feed} vs ${before.feed}: ${log.slice(-400)}`);
+    const rows = (lessonRows(db) || []).filter(r => r.node_id === N.B);
+    ok('…and the lesson record with them: the same records, ids, uuids and dates, no part counted as written again',
+        Array.isArray(before.rows) && before.rows.length > 0 && same(pick(rows), pick(before.rows)), `${brief(rows)} vs ${brief(before.rows)}`);
     await closeAll();
     finish();
 }
@@ -392,7 +453,7 @@ const revisitOf = async (key) => ((await call('GET', `/api/feed?nodeId=${N[key]}
 
 console.log('\n2. a second start adds nothing and loses nothing');
 const migrated = readJson('migrated.json') || [];
-ok('the same records, ids and uuids', migrated.length === 9 && same(pick(lessonRows(db)), pick(migrated)), `${brief(lessonRows(db))} vs ${brief(migrated)}`);
+ok('the same records, ids and uuids', migrated.length === MIGRATED && same(pick(lessonRows(db)), pick(migrated)), `${brief(lessonRows(db))} vs ${brief(migrated)}`);
 ok('the finished topic\'s lesson, in order', same(texts(partsOf('A')), [A1, A2]), JSON.stringify(texts(partsOf('A'))));
 
 console.log('\n3. sync carries the table as a record');
@@ -418,6 +479,12 @@ const pPage = (await call('GET', `/api/feed?nodeId=${N.P}&limit=30`)).json || {}
 const pCards = (pPage.items || []).filter(c => c.kind === 'lesson' && c.nodeId === N.P);
 ok('Study on the topic still shows it, read-only', pCards.length === 1 && pCards[0].markdown === P1 && pCards[0].saved === true,
     JSON.stringify(pCards.map(c => [c.key, c.markdown?.slice(0, 10), c.saved])));
+// A lesson row off the layout (seq 2, part 1's question slot) changes: it is
+// not part 1, and part 1's record stays its own.
+db.prepare("UPDATE feed_items SET content = ?, status = 'ready', consumed_at = NULL WHERE node_id = ? AND kind = 'lesson' AND seq = 2")
+    .run('PART-XS changed after the move.', N.X);
+ok('a lesson row off the layout, changed: part 1 keeps its own text and when it was read',
+    same(current(lessonRows(db), 'X').map(r => [r.part_index, r.content, r.read_at]), [[1, X1, READ_AT]]), brief(current(lessonRows(db), 'X')));
 
 console.log('\n5. a part read, reported or deleted unread reaches its record');
 const consumed = await call('POST', '/api/feed/consume', { key: `lesson-${feedRow('B', 2)?.id}`, kind: 'lesson', feedItemId: feedRow('B', 2)?.id, attemptId: 'gate-read-b2' });
@@ -447,6 +514,9 @@ const course = projectId(COURSE);
 const exported = await fetch(`${base}/api/export/${course}?includeNotes=true&includeResources=true&includeProgress=true`);
 const exportText = await exported.text();
 const leaked = (text) => ALL_TEXTS.filter(t => text.includes(t.slice(0, 14)));
+// Without saved parts in the course, "no lesson in the file" proves nothing.
+const savedHere = countOf(db, "SELECT COUNT(*) AS c FROM lessons l JOIN nodes n ON n.id = l.node_id WHERE n.project_id = ? AND l.content LIKE 'PART-%'", course);
+ok('fixture: the course holds saved lesson records when it is exported', Number.isInteger(savedHere) && savedHere >= 4, `${savedHere}`);
 ok('the JSON export, every option on', exported.status === 200 && exportText.includes(T.A) && leaked(exportText).length === 0,
     JSON.stringify([exported.status, leaked(exportText)]));
 const bundled = await fetch(`${base}/api/export/${course}/bundle?includeNotes=true&includeResources=true&includeProgress=true`);
@@ -470,6 +540,14 @@ ok('the learner\'s own notes written: not a change to the topic', noted.status =
 await call('PUT', `/api/nodes/${N.A}`, { description: 'A rewritten Overview of reflection, with periscopes.' });
 ok('the Overview edited: the topic changed since the lesson was written', (await lessonInfo('A'))?.changed === true, JSON.stringify(await lessonInfo('A')));
 ok('…and its Study page says so beside the press', (await revisitOf('A'))?.changed === true, JSON.stringify(await revisitOf('A')));
+// Deleted when the app opened the library, so its part had no stamp: Restore
+// gives it one before the topic can be edited.
+const restoredD = await call('POST', `/api/deleted/nodes/${N.D}/restore`);
+const dStamp = current(lessonRows(db), 'D')[0]?.source_hash ?? null;
+await call('PUT', `/api/nodes/${N.D}`, { description: 'A rewritten Overview of diffraction, with gratings.' });
+ok('a topic restored from Recently deleted, then edited: the topic changed since its lesson was written',
+    restoredD.status === 200 && typeof dStamp === 'string' && (await lessonInfo('D'))?.changed === true,
+    JSON.stringify([restoredD.status, dStamp, await lessonInfo('D')]));
 await call('PUT', `/api/nodes/${N.A}`, { description: OVERVIEW(T.A) });
 ok('the edit undone: unchanged again', (await lessonInfo('A'))?.changed === false && !(await revisitOf('A'))?.changed, JSON.stringify(await lessonInfo('A')));
 const noteId = db.prepare('SELECT id FROM nodes WHERE title = ?').get(NOTE)?.id;

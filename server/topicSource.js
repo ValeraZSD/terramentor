@@ -39,3 +39,25 @@ export function topicSourceHash(db, nodeId) {
         .digest('hex')
         .slice(0, 16);
 }
+
+/**
+ * Stamp every saved lesson part that has no stamp yet with its topic as it is
+ * now: one moved in from before the stamp, or written by a tool that leaves it
+ * off. Later than the part was written, so an edit after this can only be an
+ * edit after the part was written. A deleted topic has no fingerprint and
+ * stays unstamped; Restore calls this again (server/softDelete.js), so its
+ * parts are stamped before the topic can be edited.
+ */
+export function stampUnstampedLessons(db) {
+    const unstamped = db.prepare('SELECT DISTINCT node_id FROM lessons WHERE source_hash IS NULL AND superseded_at IS NULL').pluck().all();
+    if (!unstamped.length) return 0;
+    const stamp = db.prepare('UPDATE lessons SET source_hash = ? WHERE node_id = ? AND source_hash IS NULL AND superseded_at IS NULL');
+    let stamped = 0;
+    db.transaction(() => {
+        for (const nodeId of unstamped) {
+            const hash = topicSourceHash(db, nodeId);
+            if (hash) stamped += stamp.run(hash, nodeId).changes;
+        }
+    })();
+    return stamped;
+}
