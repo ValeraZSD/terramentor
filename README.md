@@ -78,8 +78,8 @@ when each answer comes with why it is right or wrong; both have strong research 
 
 ### Prove
 
-A topic is proven when you pass its mastery check, written from the topic's lessons once they are all written, or from
-its outline when you take it earlier or already know the topic (choices,
+A topic is proven when you pass its mastery check, written from the topic's lessons once they are all written (an outline
+check you already answered stays among its questions), or from its outline when you take it earlier or already know the topic (choices,
 numbers you work out, answers you type, steps you put in order, a sentence or an equation you
 build from pieces; code if you ask for it, with Python and JavaScript run against tests on your
 own device), or when you work an exercise on paper, photograph it and have it marked. A typed

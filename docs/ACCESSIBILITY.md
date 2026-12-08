@@ -106,7 +106,7 @@ Elsewhere in the app:
   session and a topic's card list have.
 - In the feed, Enter submits a one-line typed answer (a filled-in blank or a number) and the
   verdict is announced, Partly right included.
-- With a model connected, selected lesson text of up to 300 characters offers Explain: Tab from the selection reaches it, the explanation
+- With a model connected, selected text of up to 300 characters within one lesson part offers Explain: Tab from the selection reaches it, the explanation
   panel takes focus when it is pressed and says it is working, the explanation arrives in a
   live region, and
   Escape closes it and returns focus to the lesson.
@@ -283,7 +283,8 @@ Latest result, 8 December 2026 on the 1.8.0 release, NVDA 2026.3 with Microsoft 
 - `page-pattern-gates.mjs`: a background pattern (Settings → General → Appearance → Background)
   keeps muted text in the reading column, and across the whole page on a narrow screen, at AA
   over its strongest line, in every shipped colour
-  theme, light and dark, and is gone under Higher contrast, a forced colour palette and print. A Higher contrast
+  theme, light and dark (a theme whose muted text is under AA on the plain page loses at most 3%
+  more), and is gone under Higher contrast, a forced colour palette and print. A Higher contrast
   chosen in Settings holds from the first frame of a load; one that follows the system holds once
   the settings have loaded, as the page colours do.
 - `control-gates.mjs`: buttons and fields take their size and shape from the shared controls,

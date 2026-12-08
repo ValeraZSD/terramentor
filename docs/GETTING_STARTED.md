@@ -207,7 +207,7 @@ Ways to bring things in, and to ask about them:
   section first), or a problem report, but nothing is added, changed or sent until you press the
   button under its answer, and a change can be undone. A topic you have started or studied, or
   that holds your notes, answers, chats, documents or a practice set the app wrote for it, is
-  skipped rather than deleted; anything else it removes, saved links and cards included, comes
+  skipped rather than deleted (one you already finished stays as it is); anything else it removes, saved links and cards included, comes
   back with Undo. Two texts that read best next to each other (a sentence and its translation, a
   sentence before and after a fix, the same code in two languages) it shows in one card, side by
   side (one above the other on a phone), each with its own Copy. The words a fix changed are
@@ -254,7 +254,7 @@ The words the app and these documents use, each in one place.
   closes a topic.
 - **Mastery check**: a set of questions drawn from a topic's bank, which is written from the
   topic's lessons once they are all written; one taken earlier, or on a head start, is written
-  from the topic's outline. Passing it is what makes the
+  from the topic's outline and, once answered, stays in the bank. Passing it is what makes the
   topic **proven**.
 - **Proven, done, skipped**: proven means passed a mastery check (or the evidence reached the
   same bar); done means closed; skipped means closed without proof, and stays visibly different.

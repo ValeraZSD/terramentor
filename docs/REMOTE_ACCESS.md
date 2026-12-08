@@ -152,7 +152,8 @@ closed), a line under the header says so and anything that needs the computer
 waits for it. An answer the model checks (a short written answer or code) stays
 in its box, unmarked, and Check waits until the computer answers again; in the
 feed, choices, numbers, filled-in blanks and answers you put in order are still
-checked on the phone. A mastery check is handed in once the computer answers.
+checked on the phone. A mastery check keeps your answers, and *Submit mastery check* works again
+once the computer answers.
 
 ---
 

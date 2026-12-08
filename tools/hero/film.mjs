@@ -179,11 +179,15 @@ const CALLOUT_SHOW = `(() => {
     return 'ok';
 })()`;
 const CALLOUT_HIDE = `(() => { const r = document.getElementById('hero-callout'); if (!r) return 0; r.style.transition = 'opacity 300ms ease-in'; r.style.opacity = '0'; setTimeout(() => r.remove(), 320); return 1; })()`;
-const RICH_VISUAL = `[...(document.querySelector('main') || document).querySelectorAll('.visual-block')].find(v => {
+// The first of `blocks` (an expression for a list of visual blocks) that shows a drawing that moves.
+const richIn = (blocks) => `[...${blocks}].find(v => {
     if (/Couldn't render|Draw it|Rendering|Generating|Drawing/.test(v.innerText)) return false;
     return [...v.querySelectorAll('svg animate, svg animateMotion, svg animateTransform, canvas, iframe')]
         .some(e => (e.closest('svg, canvas, iframe') || e).getBoundingClientRect().height > 140);
 })`;
+const RICH_VISUAL = richIn(`(document.querySelector('main') || document).querySelectorAll('.visual-block')`);
+// The block Draw it was pressed on, once drawn: another drawn block on the page never stands in.
+const MARKED_RICH = richIn(`document.querySelectorAll('[data-hero-visual="1"]')`);
 // Wall-clock limits: a stepped take runs slower than the film it makes.
 const limit = (ms) => (opt.stepped ? ms * 4 : ms);
 
@@ -343,15 +347,18 @@ try {
             const drawCap = await d.caption(`Drawing the animation · ${DRAW_LAPSE}× speed`, 600000);
             const t1 = Date.now();
             for (;;) {
-                if (await d.evaluate(`(() => { const v = ${RICH_VISUAL}; return v ? 'ok' : ''; })()`)) break;
-                if (await d.evaluate(`/Its last build failed|Couldn't render/.test((document.querySelector('[data-hero-visual="1"]') || document.body).innerText)`)) throw new Error('the animation failed to draw');
+                if (await d.evaluate(`(() => { const v = ${MARKED_RICH}; return v ? 'ok' : ''; })()`)) break;
+                const state = await d.evaluate(`(() => { const v = document.querySelector('[data-hero-visual="1"]'); return !v ? 'gone' : /Its last build failed|Couldn't render/.test(v.innerText) ? 'failed' : ''; })()`);
+                if (state === 'gone') throw new Error('the animation block went away while drawing');
+                if (state === 'failed') throw new Error('the animation failed to draw');
                 if (Date.now() - t1 > limit(240e3)) throw new Error('no animation in time');
                 await d.wait(250);
             }
             await lapse(d, 1);
             drawCap.end();
         }
-        await d.evaluate(`(() => { document.querySelectorAll('[data-hero-visual]').forEach(e => e.removeAttribute('data-hero-visual')); const v = ${RICH_VISUAL}; v.setAttribute('data-hero-visual', '1'); return 1; })()`);
+        // A block drawn on camera stays the one filmed; with none, the lesson's first drawn one.
+        if (!drawable) await d.evaluate(`(() => { document.querySelectorAll('[data-hero-visual]').forEach(e => e.removeAttribute('data-hero-visual')); const v = ${RICH_VISUAL}; v.setAttribute('data-hero-visual', '1'); return 1; })()`);
         await glideFilmed(d, `document.querySelector('[data-hero-visual="1"]')`, 150, 1400);
         const VIS_SVG = `(document.querySelector('[data-hero-visual="1"] svg animate, [data-hero-visual="1"] svg animateTransform, [data-hero-visual="1"] canvas, [data-hero-visual="1"] iframe') || {}).closest?.('svg, canvas, iframe')`;
         // One stop just under the drawing, off the picture.
