@@ -1261,7 +1261,10 @@ diagram with it, so this one was reachable) and `postcss-selector-parser` 6.1.4 
 1.7.0: `@hono/node-server` 2.1.5 → 2.1.11 through `@modelcontextprotocol/node` (a crash on a
 socket reset during a WebSocket upgrade, and a backslash read as a path separator past a
 proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp` alone and
-refuses a relayed request).
+refuses a relayed request). For 1.8.0: `dompurify` 3.4.18 → 3.5.1 (a nested `<form>` lets a
+template expression reassemble when output sanitized with `SAFE_FOR_TEMPLATES` is parsed again;
+neither the app's own sanitizer in `src/components/visuals/sanitizeSvgAnim.ts` nor mermaid's
+config sets that option, so it was not reachable).
 
 Closed by an `overrides` entry, because a transitive pin held them back:
 
@@ -1278,6 +1281,13 @@ Closed by an `overrides` entry, because a transitive pin held them back:
   `^0.16.0`, and `mermaid`, which asks for `^0.18.0`, while the app's own copy is 0.19.0.
   `overrides: { "katex": "$katex" }` makes every copy the app's own; the maths gates in
   `tools/security-gates.mjs` render through it.
+- `unzipper` (Zip Slip: an entry whose path shares a prefix with the target folder is written
+  beside it), reached through `exceljs` 4.4.0, which pins `^0.10.11`. Not reachable: only
+  `exceljs`'s streaming `WorkbookReader` uses `unzipper`, and the app reads a spreadsheet with
+  `workbook.xlsx.load(buffer)` in `server/extract.js`, which unzips in memory and writes no
+  file. `overrides: { "unzipper": "^0.12.5" }` holds the fixed version. The streaming
+  reader cannot read a workbook exceljs itself wrote, under this version as under 0.10.14
+  before it; the app does not use that reader.
 
 ## Search providers, and add-ons later
 
