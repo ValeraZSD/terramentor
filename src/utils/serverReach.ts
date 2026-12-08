@@ -27,12 +27,51 @@ export function isUnreached(err: unknown): err is UnreachedError {
     return !!err && typeof err === 'object' && (err as { unreached?: unknown }).unreached === true;
 }
 
-/** Tag an error as "no answer from the server" and return it. */
-export function markUnreached<E>(err: E): E {
+/**
+ * Tag an error as "no answer from the server" and return it. `background`: a
+ * request no screen waits on (the task feed's reconnect), whose failures must
+ * not keep `seemsNoAnswer`'s window open for a whole outage.
+ */
+export function markUnreached<E>(err: E, background = false): E {
     if (err && typeof err === 'object') {
         try { (err as { unreached?: boolean }).unreached = true; } catch { /* a frozen error stays as it is */ }
     }
+    rememberNoAnswer(err, background);
     return err;
+}
+
+/**
+ * The messages requests that got no answer failed with ("Failed to fetch",
+ * "Load failed", our own timeout's), as an error toast's details carry them:
+ * a toast is handed `e.message`, not the error, so its text is how it is known.
+ */
+const noAnswerTexts = new Set<string>();
+/** When a request last got no answer. */
+let lastNoAnswerAt = Number.NEGATIVE_INFINITY;
+/** A toast with no details this soon after a request got no answer may be that
+ *  request's: a screen toasts in the same catch, so a second is ample. */
+const NO_ANSWER_WINDOW_MS = 1_000;
+
+function rememberNoAnswer(err: unknown, background = false): void {
+    if (!background) lastNoAnswerAt = Date.now();
+    const message = (err as { message?: unknown } | null)?.message;
+    if (typeof message === 'string' && message.trim() && noAnswerTexts.size < 50) noAnswerTexts.add(message.trim());
+}
+
+/**
+ * Might an error toast with these details be a request that got no answer?
+ * Its details or its title are text such a request failed with (some screens
+ * put `e.message` in the title), or it has no details (a screen that keeps the
+ * browser's wording off the screen passes '') and a request got no answer a
+ * moment ago. A local error with no details at any other time is shown at
+ * once, line or no line. The probe then decides (store's `addToast`): only a
+ * false "yes" costs a probe's wait.
+ */
+export function seemsNoAnswer(details?: string, message?: string): boolean {
+    const text = details?.trim();
+    if (message?.trim() && noAnswerTexts.has(message.trim())) return true;
+    if (text) return noAnswerTexts.has(text);
+    return Date.now() - lastNoAnswerAt < NO_ANSWER_WINDOW_MS;
 }
 
 /**
@@ -131,7 +170,9 @@ export function noteAnswered(): void {
  * Called for every request that got no answer. Starts (or joins) a probe;
  * while the line is already up the retry timer does the asking, at its own pace.
  */
-export function noteNoAnswer(): void {
+export function noteNoAnswer(err?: unknown, background = false): void {
+    if (!background) lastNoAnswerAt = Date.now();
+    if (err !== undefined) rememberNoAnswer(err, background);
     if (down) return;
     void confirmUnreachable();
 }
@@ -212,5 +253,7 @@ export function resetServerReach(): void {
     probing = null;
     epoch++;
     down = false;
+    noAnswerTexts.clear();
+    lastNoAnswerAt = Number.NEGATIVE_INFINITY;
     for (const l of listeners) l();
 }

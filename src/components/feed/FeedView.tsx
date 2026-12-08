@@ -36,6 +36,7 @@ import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
 import { useItemReports } from '../../utils/itemReportStore';
 import { feedRowRef } from '../../utils/itemReports';
 import OwnLine from '../ui/OwnLine';
+import { LoadFailedPage } from '../LoadFailed';
 
 /**
  * The home page: a vertical learning feed, read like a book.
@@ -103,6 +104,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const noActiveCourse = !startHere && projectsLoaded;
     const feedHeader = useStore(s => s.feedHeader);
     const feedLoading = useStore(s => s.feedLoading);
+    const feedLoadError = useStore(s => s.feedLoadError);
     const feedExhausted = useStore(s => s.feedExhausted);
     const feedDone = useStore(s => s.feedDone);
     // A part reported before it was read is done but not read (LessonCard).
@@ -433,6 +435,26 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         );
     }
 
+    // Empty because the load failed or the computer could not be reached, not
+    // because the course has nothing: the same state as every other screen,
+    // under the course's own header. The store toasts no failure with no
+    // cards on screen, so "Nothing to study" here would hide it. Before the
+    // spinner: with the computer gone a course's scope never resolves, and
+    // "Building your feed…" would spin for the whole outage.
+    const failedPage = (
+        <LoadFailedPage className={scoped ? 'flex-1' : 'h-full'} title={tr("Couldn't load your feed")} waiting={tr("Waiting for your feed")} error={feedLoadError} onRetry={() => loadFeed(useStore.getState().feedScope)} />
+    );
+    const failedHere = feedCards.length === 0 && (down || (feedLoadError != null && !feedLoading && (!scoped || scopeMatches)));
+    if (failedHere && scoped) {
+        return (
+            <div className="h-full flex flex-col page-canvas">
+                {studyHeader}
+                {failedPage}
+            </div>
+        );
+    }
+    if (failedHere && !feedHeader) return failedPage;
+
     if ((feedLoading && feedCards.length === 0) || (scoped && !scopeMatches)) {
         return (
             <div className="h-full flex items-center justify-center page-canvas">
@@ -466,22 +488,6 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         );
     }
 
-    // Empty because the computer could not be reached, not because the course
-    // has nothing: the line under the header says why, and this says only
-    // what happens next.
-    if (scoped && feedCards.length === 0 && down) {
-        return (
-            <div className="h-full flex flex-col page-canvas">
-                {studyHeader}
-                <div className="flex-1 flex items-center justify-center">
-                    <p className="max-w-sm px-6 text-center text-sm text-slate-500 dark:text-slate-400">
-                        {tr("This loads once your computer can be reached again.")}
-                    </p>
-                </div>
-            </div>
-        );
-    }
-
     if (scoped && feedCards.length === 0) {
         return (
             <div className="h-full flex flex-col page-canvas">
@@ -511,19 +517,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         );
     }
 
-    if (!feedHeader && feedCards.length === 0) {
-        return (
-            <div className="h-full flex items-center justify-center page-canvas">
-                <div className="text-center text-slate-400">
-                    <FolderOpen className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                    <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("Couldn't load your feed")}</p>
-                    <Button variant="primary" onClick={() => loadFeed()} className="mt-3">
-                        {tr("Try again")}
-                    </Button>
-                </div>
-            </div>
-        );
-    }
+    if (!feedHeader && feedCards.length === 0) return failedPage;
 
     // No cards at all with a healthy header = nothing to study and no projects
     // (composeFeed emits an all-clear notice whenever projects exist).

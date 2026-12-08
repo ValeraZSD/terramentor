@@ -70,7 +70,7 @@ function clientTimeZone(): string | undefined {
  * caller passes are kept as passed; a FormData body still gets no
  * Content-Type, so the browser writes its boundary.
  */
-function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+function apiFetch(url: string, init: RequestInit = {}, background = false): Promise<Response> {
     const headers = new Headers(init.headers);
     const zone = clientTimeZone();
     if (zone && !headers.has('X-Time-Zone')) headers.set('X-Time-Zone', zone);
@@ -81,13 +81,13 @@ function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
     return fetch(url, { ...init, headers }).then(
         (res) => {
             if (answeredByServer(res)) noteAnswered();
-            else noteNoAnswer();
+            else noteNoAnswer(undefined, background);
             return res;
         },
         (err) => {
             if (!init.signal?.aborted) {
-                noteNoAnswer();
-                markUnreached(err);
+                noteNoAnswer(undefined, background);
+                markUnreached(err, background);
             }
             throw err;
         },
@@ -124,7 +124,7 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             // timed out for a caller that wants to ask (`utils/grading.ts`).
             if (controller.signal.aborted && !userSignal?.aborted && err && typeof err === 'object') {
                 (err as { timedOut?: boolean }).timedOut = true;
-                noteNoAnswer();
+                noteNoAnswer(err);
             }
             throw err;
         }
@@ -170,7 +170,7 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             if (!(err instanceof SyntaxError) && !userSignal?.aborted && err && typeof err === 'object') {
                 if (controller.signal.aborted) (err as { timedOut?: boolean }).timedOut = true;
                 else markUnreached(err);
-                noteNoAnswer();
+                noteNoAnswer(err);
             }
             throw err;
         }
@@ -733,6 +733,8 @@ async function* streamChatSse(
         body: JSON.stringify(payload),
         signal,
     });
+    // A proxy answering for a server that is gone: no answer, as in `sendRequest`.
+    if (!answeredByServer(response)) throw unreachedError(`Chat request failed (HTTP ${response.status})`);
 
     // A non-2xx never carries an SSE stream (e.g. 409 while a previous turn
     // is still generating) — surface the server's JSON error instead of
@@ -2693,7 +2695,9 @@ export const api = {
         signal?: AbortSignal,
         onChat?: (change: { conversationId: number }) => void,
     ): Promise<void> => {
-        const response = await apiFetch(`${SSE_BASE}/tasks/stream`, { signal });
+        // Background: it reconnects every few seconds through an outage, and no
+        // screen toasts its failures (`seemsNoAnswer`'s window is for theirs).
+        const response = await apiFetch(`${SSE_BASE}/tasks/stream`, { signal }, true);
         const body = response.body;
         if (!body) throw new Error('No response body');
 

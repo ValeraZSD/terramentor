@@ -4,6 +4,7 @@ import { appendCaption, takeTitle } from './chartTitle';
 import { readCurve, validatePlotRender } from './validatePlot';
 import { fitYDomain } from './plotDomain';
 import { functionPlotParts } from './functionPlotModule';
+import { settlePlotGestures } from './plotGestures';
 
 /**
  * Mathematical function graphs via function-plot. Accepts either a JSON config
@@ -189,16 +190,9 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         chart = draw();
     }
 
-    // A graph sits in a page that scrolls. d3-zoom takes EVERY wheel event over
-    // it, so scrolling the feed past a graph would zoom the graph instead — and
-    // leave it at whatever scale the scroll happened to reach, a range the
-    // lesson never meant. A wheel with
-    // Ctrl/⌘ held still zooms (so does a trackpad pinch, which arrives as one);
-    // a plain wheel scrolls the page. Dragging to pan is unchanged.
-    chart.meta?.zoomBehavior?.filter?.((e: Event) => {
-        if (e.type === 'wheel') return (e as WheelEvent).ctrlKey || (e as WheelEvent).metaKey;
-        return !(e as MouseEvent).ctrlKey && !(e as MouseEvent).button;   // d3-zoom's own default
-    });
+    // The page keeps the wheel and the one-finger scroll; the graph takes a
+    // Ctrl/⌘ wheel, two fingers and a mouse drag (plotGestures.ts).
+    settlePlotGestures(stage, chart.meta?.zoomBehavior);
 
     thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX);
     thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX);

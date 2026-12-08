@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { ErrorBoundary, DefaultErrorFallback } from './ErrorBoundary';
 import { checkFreshness, reloadOntoNewBuild } from '../utils/freshness';
+import { confirmUnreachable } from '../utils/serverReach';
+import { useServerDown } from '../hooks/useServerDown';
+import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
 
 /**
  * A route downloaded when first opened, with an error screen that offers the only
@@ -98,10 +101,24 @@ export function preloadRouteChunk<P>(name: string, load: () => Promise<{ default
 
 /**
  * The screen for a route that was not downloaded. Not "something went wrong":
- * a rebuild under an open page is ordinary, so it says what to do.
+ * a rebuild under an open page is ordinary, so it says what to do. Unless the
+ * computer cannot be reached: then nothing was updated, a reload would find
+ * nothing either, and the screen is one more that did not load (`LoadFailed`),
+ * asked for again when the computer answers.
  */
 function ChunkFailureScreen({ onReload }: { onReload: () => void }) {
     const { t } = useTranslation();
+    const down = useServerDown();
+    // Always waiting: this screen IS the failure. Passing `down` would read
+    // false at the very moment the computer comes back, and never reload.
+    // A reload, not a remount: the browser holds the failed import as failed
+    // (above), so only a reload asks for the module again.
+    useReloadOnReturn(true, onReload);
+    if (down) {
+        return (
+            <LoadFailedPage title={t("Couldn't open this screen")} waiting={t("Waiting for this screen")} onRetry={onReload} />
+        );
+    }
     return (
         <div className="h-full flex items-center justify-center p-6">
             <div className="max-w-md w-full bg-white dark:bg-slate-800 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 p-6 text-center">
@@ -154,7 +171,9 @@ export default function RouteChunk<P extends object>({ name, load, props, fallba
             // for the route the reader just moved to.
             key={`${name}:${chunk.attempt}`}
             componentName={name}
-            onError={(error) => { if (isChunkLoadError(error)) void checkFreshness(true); }}
+            // A chunk that did not come may be a computer gone: the probe says
+            // which, before the screen blames an update.
+            onError={(error) => { if (isChunkLoadError(error)) { void confirmUnreachable(); void checkFreshness(true); } }}
             onReset={() => { remountChunk(name, load as Loader); rerender(); }}
             fallback={(error, reset) => (
                 isChunkLoadError(error)

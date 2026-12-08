@@ -103,7 +103,8 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+store$/ }, () => ({ path: 'store', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\/DrillPlayer$/ }, () => ({ path: 'player', namespace: 'stub' }));
-        b.onResolve({ filter: /^\.\.\/MathText$/ }, () => ({ path: 'mathtext', namespace: 'stub' }));
+        // `../MathText` from the drill title, `./MathText` from CardText (the lesson-card tiles).
+        b.onResolve({ filter: /^\.{1,2}\/MathText$/ }, () => ({ path: 'mathtext', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+utils\/scan\/warp$/ }, () => ({ path: 'warp', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.\/Markdown$/ }, () => ({ path: 'markdown', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.\/ui\/ReportItem$/ }, () => ({ path: 'reportitem', namespace: 'stub' }));

@@ -1005,11 +1005,19 @@ console.log('--- loads and the Projects page with the computer gone ---');
             contents: `
                 import { useStore } from './src/store';
                 import ProjectsGrid from './src/components/ProjectsGrid';
-                import { serverDown } from './src/utils/serverReach';
+                import { LoadFailed, useReloadOnReturn } from './src/components/LoadFailed';
+                import ChatTurnError from './src/components/ChatTurnError';
+                import { serverDown, markUnreached } from './src/utils/serverReach';
+                import RouteChunk from './src/components/RouteChunk';
+                import { api } from './src/api';
                 import { MemoryRouter } from 'react-router-dom';
-                import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
+                import { createElement, act, StrictMode } from 'react'; import { createRoot } from 'react-dom/client';
                 const mount = (el) => { const root = createRoot(el); act(() => root.render(createElement(MemoryRouter, null, createElement(ProjectsGrid)))); return root; };
-                window.__gate = { useStore, mount, act, serverDown };`,
+                const show = (el, node) => { const root = createRoot(el); act(() => root.render(node)); return root; };
+                /** A screen with nothing to show that reloads with the computer, counting its reloads. */
+                function Waiting({ onReload }) { useReloadOnReturn(true, onReload); return null; }
+                function Settling({ waiting, busy, onReload }) { useReloadOnReturn(waiting, onReload, busy); return null; }
+                window.__gate = { useStore, mount, show, act, serverDown, markUnreached, createElement, LoadFailed, ChatTurnError, Waiting, Settling, RouteChunk, api, StrictMode };`,
             resolveDir: ROOT, loader: 'tsx',
         },
         bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -1068,6 +1076,259 @@ console.log('--- loads and the Projects page with the computer gone ---');
         await p.flush();
         check('the Projects page with the computer gone does not say there are no courses', !/No projects yet/.test(p.el.textContent),
             p.el.textContent.slice(0, 200));
+        const failed = p.el.querySelector('[data-load-failed]');
+        check('...it says the list is waiting for the computer, and comes back by itself (one shared state, not a blank page)',
+            !!failed && /Waiting for your courses/.test(failed.textContent) && /loads by itself/.test(failed.textContent),
+            failed ? failed.textContent : p.el.textContent.slice(0, 200));
+        // New course cannot work while the computer is gone, and "a card to
+        // manage it" names cards that are not there.
+        check('...with no New course and no line about cards over a list that did not come',
+            !/New course/.test(p.el.textContent) && !/a card to manage it/.test(p.el.textContent), p.el.textContent.slice(0, 200));
+        p.close();
+    }
+    {
+        // The server refused the course list before any list came, with the
+        // Projects page open: the page says it once, with the server's reason,
+        // and no toast says it again.
+        const p = storePage(broken);
+        p.useStore.setState({ projects: [], view: 'projects', _navigate: () => { } });
+        p.mount(p.el);
+        await p.act(async () => { await p.useStore.getState().loadProjects(); });
+        await p.flush();
+        const failed = p.el.querySelector('[data-load-failed]');
+        check('a course list the server refused, Projects page open: said once on the page with its reason, no toast',
+            !!failed && /database is locked/.test(failed.textContent) && !/loads by itself/.test(failed.textContent) && p.toasts().length === 0,
+            `${failed ? failed.textContent : 'no state'}; toasts: ${p.toasts().join(' | ') || 'none'}`);
+        p.close();
+    }
+    {
+        // The feed the server refused, with no cards to show: the page says it
+        // (FeedView's LoadFailed reads feedLoadError), so no toast as well.
+        const p = storePage(broken);
+        await p.act(async () => { await p.useStore.getState().loadFeed(); });
+        await p.flush();
+        check('a feed the server refused with no cards on screen: the error is kept for the page, no toast',
+            p.useStore.getState().feedLoadError != null && p.toasts().length === 0, p.toasts().join(' | ') || 'no toast');
+        p.close();
+    }
+
+    // Error toasts: one whose cause is a request the computer never answered
+    // is the line's to say. The settings page toasted "Could not read the
+    // activity log", details "Failed to fetch", over the line.
+    {
+        const p = storePage(gone);
+        // The clock is pinned: the window is a second, so a real clock would
+        // make the cases below depend on how long the run took.
+        const T0 = Date.UTC(2026, 0, 5, 9);
+        const realNow = p.w.Date.now;
+        p.w.Date.now = () => T0;
+        await p.act(async () => { await p.useStore.getState().loadProjects({ silent: true }); });
+        await p.flush();
+        const wentDown = p.serverDown();
+        p.useStore.getState().addToast('error', 'Could not read the activity log', 'Failed to fetch');
+        p.useStore.getState().addToast('error', 'Could not load this view', '');
+        await p.flush();
+        check('computer gone: an error toast from a request that got no answer is not shown (the line says it)',
+            wentDown && p.toasts().length === 0, `down: ${wentDown}; toasts: ${p.toasts().join(' | ') || 'none'}`);
+        p.useStore.getState().addToast('error', 'Could not read that image', 'The file is not a picture');
+        await p.flush();
+        check('...an error with a reason of its own still is', p.toasts().join('|') === 'Could not read that image', p.toasts().join(' | ') || 'none');
+        // A local error with no details, well after the last unanswered request,
+        // is not the line's: shown even while the line is up.
+        p.w.Date.now = () => T0 + 10_000;
+        p.useStore.getState().addToast('error', 'Could not copy the link', '');
+        await p.flush();
+        p.w.Date.now = realNow;
+        check('...and a local error with no details, long after any unanswered request, is shown though the line is up',
+            p.toasts().includes('Could not copy the link'), p.toasts().join(' | ') || 'none');
+        p.close();
+    }
+    {
+        // A request failed but the computer answers the probe: the toast was
+        // only held for the probe, and is shown.
+        let first = true;
+        const p = storePage((path) => {
+            if (path === '/api/projects' && first) { first = false; gone(); }
+            return path === '/api/build' ? json({ build: 'x' }) : json([]);
+        });
+        await p.act(async () => { await p.useStore.getState().loadProjects({ silent: true }); });
+        p.useStore.getState().addToast('error', 'Could not read the activity log', 'Failed to fetch');
+        await p.flush(); await p.flush();
+        check('control: a request failed but the computer answers the probe: that toast is shown after all',
+            !p.serverDown() && p.toasts().includes('Could not read the activity log'), p.toasts().join(' | ') || 'none');
+        const held = p.useStore.getState().toasts.find(t => t.message === 'Could not read the activity log');
+        check('...without the browser\'s "Failed to fetch" in its details', !!held && !held.details, held ? String(held.details) : 'no toast');
+        p.close();
+    }
+    {
+        // A refusal from the server is never held.
+        const p = storePage(broken);
+        p.useStore.getState().addToast('error', 'Could not clear the log', 'database is locked');
+        check('control: a server refusal toasts at once', p.toasts().includes('Could not clear the log'), p.toasts().join(' | ') || 'none');
+        p.close();
+    }
+
+    // The shared state itself, in each case.
+    {
+        const p = storePage(broken);
+        const at = (error, extra = {}) => {
+            const el = p.w.document.createElement('div');
+            p.w.document.body.appendChild(el);
+            p.show(el, p.createElement(p.LoadFailed, { title: "Couldn't load the atlas", waiting: 'Waiting for the atlas', error, onRetry: () => { }, ...extra }));
+            return el;
+        };
+        const refused = at(Object.assign(new Error('database is locked'), { status: 500 }));
+        check('LoadFailed, server refused: the heading and the server\'s reason, one Try again',
+            /Couldn't load the atlas/.test(refused.textContent) && /database is locked/.test(refused.textContent)
+            && [...refused.querySelectorAll('button')].filter(b => /Try again/.test(b.textContent)).length === 1, refused.textContent);
+        const raw = at(new TypeError('Failed to fetch'));
+        check('LoadFailed never shows the browser\'s own words', !/Failed to fetch/.test(raw.textContent), raw.textContent);
+        const lost = at(p.markUnreached(new TypeError('Failed to fetch')));
+        check('LoadFailed, no answer from the computer: waiting, not failed; comes back by itself; no browser words',
+            /Waiting for the atlas/.test(lost.textContent) && !/Couldn't load/.test(lost.textContent)
+            && /loads by itself/.test(lost.textContent) && !/Failed to fetch/.test(lost.textContent), lost.textContent);
+        // A compact one in a panel with its own Refresh has no Try again of its own.
+        const quiet = at(p.markUnreached(new TypeError('Failed to fetch')), { compact: true, onRetry: undefined });
+        check('LoadFailed without onRetry draws no Try again', quiet.querySelectorAll('button').length === 0, quiet.innerHTML.slice(0, 160));
+        const session = at(p.markUnreached(new TypeError('Load failed')), { onClose: () => { } });
+        const labels = [...session.querySelectorAll('button')].map(b => b.textContent);
+        check('LoadFailed on a screen of its own: Try again then Close, no icon on either (a dismissal carries none)',
+            labels.join('|') === 'Try again|Close' && session.querySelectorAll('button svg').length === 0, labels.join('|'));
+        const card = p.w.document.createElement('div');
+        p.w.document.body.appendChild(card);
+        p.show(card, p.createElement(p.ChatTurnError, { message: "Couldn't reach your computer, so this wasn't sent.", unreached: true, onRetry: () => { }, onDismiss: () => { } }));
+        check('the assistant\'s unsent turn with no answer from the computer is not the red error card',
+            card.querySelector('[data-turn-error="unreached"]') && !/red-/.test(card.firstElementChild?.className ?? ''), card.innerHTML.slice(0, 200));
+        p.close();
+    }
+    for (const outcome of ['fails', 'arrives']) {
+        // The computer comes back while a load is still out: the return waits
+        // for it. A load that then fails is asked for again once; one that
+        // arrives spends the return, so a later refusal is not retried by itself.
+        let back = false;
+        const p = storePage((path) => { if (!back) gone(); return json(path === '/api/projects' ? [] : {}); });
+        let reloads = 0;
+        const node = (waiting, busy) => p.createElement(p.Settling, { waiting, busy, onReload: () => { reloads++; } });
+        // One root, rendered again: a new root would be a new screen with no return to keep.
+        const root = p.show(p.el, node(false, true));
+        const draw = (waiting, busy) => root.render(node(waiting, busy));
+        await p.act(async () => { await p.useStore.getState().loadProjects({ silent: true }); });
+        await p.flush();
+        const wentDown = p.serverDown();
+        back = true;
+        await p.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
+        await p.flush(); await p.flush();
+        const whileOut = reloads;
+        if (outcome === 'fails') {
+            await p.act(async () => { draw(true, false); });
+            check('back while a load was out, and that load then fails: asked for again once',
+                wentDown && whileOut === 0 && reloads === 1, `went down: ${wentDown}; while out: ${whileOut}; reloads: ${reloads}`);
+        } else {
+            await p.act(async () => { draw(false, false); });
+            await p.act(async () => { draw(true, false); });
+            check('back while a load was out, and that load arrives: a later refusal is not retried by itself',
+                wentDown && whileOut === 0 && reloads === 0, `went down: ${wentDown}; while out: ${whileOut}; reloads: ${reloads}`);
+        }
+        p.close();
+    }
+    {
+        // A screen with nothing to show reloads the moment the computer answers.
+        let back = false;
+        const p = storePage((path) => { if (!back) gone(); return json(path === '/api/projects' ? [] : {}); });
+        let reloads = 0;
+        p.show(p.el, p.createElement(p.Waiting, { onReload: () => { reloads++; } }));
+        await p.act(async () => { await p.useStore.getState().loadProjects({ silent: true }); });
+        await p.flush();
+        const wentDown = p.serverDown();
+        back = true;
+        await p.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
+        await p.flush(); await p.flush();
+        check('a screen waiting on the computer reloads once when it answers again', wentDown && !p.serverDown() && reloads === 1,
+            `went down: ${wentDown}; reloads: ${reloads}`);
+        p.close();
+    }
+    {
+        // A screen whose code did not download because the computer was gone:
+        // it waits, and asks again by itself when the computer answers, never
+        // ending on "This screen needs a reload" (that is for an update). The
+        // browser holds a failed import as failed, so asking again is a reload
+        // (`reloadOntoNewBuild` empties the caches first: that is what is seen).
+        let back = false;
+        let loads = 0;
+        let reloads = 0;
+        const p = storePage((path) => { if (!back) gone(); return json(path === '/api/projects' ? [] : { build: 'x' }); });
+        const Screen = () => p.createElement('p', null, 'The screen arrived');
+        const load = () => {
+            loads++;
+            return back ? Promise.resolve({ default: Screen }) : Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/gate.js'));
+        };
+        const quietErrors = p.w.console.error; p.w.console.error = () => { };
+        p.w.caches = { keys: async () => { reloads++; return []; }, delete: async () => true };
+        p.show(p.el, p.createElement(p.RouteChunk, { name: 'gate-chunk', load }));
+        await p.flush(); await p.flush();
+        const wentDown = p.serverDown();
+        const waited = /Waiting for this screen/.test(p.el.textContent);
+        back = true;
+        await p.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
+        await p.flush(); await p.flush();
+        p.w.console.error = quietErrors;
+        check('a screen whose code did not come while the computer was gone waits, then reloads by itself when it answers',
+            wentDown && waited && reloads === 1,
+            `went down: ${wentDown}; waited: ${waited}; reloads: ${reloads}; loads: ${loads}; ${p.el.textContent.slice(0, 120)}`);
+        p.close();
+    }
+    {
+        // StrictMode mounts twice: Try again must be pressable again after its retry.
+        const p = storePage(broken);
+        let presses = 0;
+        p.show(p.el, p.createElement(p.StrictMode, null, p.createElement(p.LoadFailed, {
+            title: "Couldn't load the atlas", waiting: 'Waiting for the atlas',
+            error: Object.assign(new Error('database is locked'), { status: 500 }), onRetry: async () => { presses++; },
+        })));
+        const button = () => [...p.el.querySelectorAll('button')].find(b => /Try again/.test(b.textContent));
+        await p.act(async () => { button()?.click(); });
+        await p.flush();
+        check('LoadFailed in StrictMode: Try again is ready again once its retry is done',
+            presses === 1 && !!button() && !button().disabled, `presses: ${presses}; disabled: ${button()?.disabled}`);
+        p.close();
+    }
+    {
+        // A toast from a request with no answer waits for the probe: nothing
+        // while it asks, shown once the computer answers.
+        const releases = [];
+        const p = storePage((path) => {
+            if (path === '/api/build') return new Promise(r => releases.push(() => r(json({ build: 'x' }))));
+            return json([]);
+        });
+        p.markUnreached(new TypeError('Failed to fetch'));
+        p.useStore.getState().addToast('error', 'Could not read the activity log', 'Failed to fetch');
+        await p.flush();
+        const whileAsking = p.toasts().length;
+        await p.act(async () => { releases.forEach(r => r()); });
+        await p.flush(); await p.flush();
+        check('a toast from a request with no answer is held while the probe asks, then shown when the computer answers',
+            releases.length > 0 && whileAsking === 0 && p.toasts().includes('Could not read the activity log'),
+            `probes: ${releases.length}; while asking: ${whileAsking}; after: ${p.toasts().join(' | ') || 'none'}`);
+        p.close();
+    }
+    {
+        // The task feed reconnects every few seconds through an outage; its
+        // failures are no screen's, so they must not keep the "a request just
+        // got no answer" window open and swallow a local error's toast.
+        const p = storePage(gone);
+        const T0 = Date.UTC(2026, 0, 5, 9);
+        const realNow = p.w.Date.now;
+        p.w.Date.now = () => T0;
+        await p.act(async () => { await p.useStore.getState().loadProjects({ silent: true }); });
+        await p.flush();
+        const wentDown = p.serverDown();
+        p.w.Date.now = () => T0 + 10_000;
+        await p.act(async () => { try { await p.api.streamTaskList(() => { }); } catch { /* the computer is gone */ } });
+        p.useStore.getState().addToast('error', 'Could not copy the link', '');
+        await p.flush();
+        p.w.Date.now = realNow;
+        check('the task feed reconnecting through an outage does not swallow a local error toast',
+            wentDown && p.toasts().includes('Could not copy the link'), `down: ${wentDown}; toasts: ${p.toasts().join(' | ') || 'none'}`);
         p.close();
     }
     {
@@ -1185,6 +1446,19 @@ console.log('--- loads and the Projects page with the computer gone ---');
             feedCalls === 2 && p.toasts().length === 0, `feed calls ${feedCalls}; toasts: ${p.toasts().join(' | ') || 'none'}`);
         p.close();
     }
+}
+
+{
+    // React may run a state updater twice (StrictMode does, on purpose): a
+    // toast raised inside one shows twice. The screens that hand a failed load
+    // to LoadFailed decide "page or toast" outside their updaters.
+    const dir = join(ROOT, 'src', 'components');
+    const walk = (d) => readdirSync(d).flatMap(n => { const f = join(d, n); return statSync(f).isDirectory() ? walk(f) : /\.tsx$/.test(n) ? [f] : []; });
+    const offenders = walk(dir).filter(f => {
+        const text = readFileSync(f, 'utf8');
+        return /\bLoadFailed\b/.test(text) && /\bset[A-Z]\w*\(\s*\(?\w+\)?\s*=>\s*\{[^}]*\baddToast\(/.test(text);
+    }).map(f => relative(ROOT, f).replace(/\\/g, '/'));
+    check('no screen that shows LoadFailed raises a toast inside a state updater', offenders.length === 0, offenders.join(', '));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

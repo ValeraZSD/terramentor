@@ -55,6 +55,7 @@ import { FOCUS_RING } from './ui/vocabulary';
 import { Chip } from './ui/Chip';
 import { TextInput } from './ui/Field';
 import { searchFieldEscape } from '../utils/escapeKey';
+import { canMarkFoundWords, drawFoundBoxes, firstShown, FOUND_MAX, foundRanges, onlyFoundMarks, queryParts } from '../utils/foundWords';
 import type { TFunction } from 'i18next';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
@@ -66,6 +67,7 @@ import { questionHash } from '../utils/questionHash';
 import OwnLine from './ui/OwnLine';
 import { ConnectionLine } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
+import { isUnreached, serverDown } from '../utils/serverReach';
 
 interface Props {
     open: boolean;
@@ -114,8 +116,6 @@ const MAX_REATTACH = 3;
 const REATTACH_DELAY_MS = 1500;
 /** How often an arriving answer is redrawn (see `setStreamed`). */
 const STREAM_PAINT_MS = 80;
-/** How long the message a search opened at stays marked if the reader does nothing. */
-const FOUND_MARK_MS = 10_000;
 /** Below this much room the search field scrolls with the list, so a whole result shows. */
 const PIN_FIELD_REM = 20;
 
@@ -526,7 +526,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** The message a search result opens at, until the conversation is on screen. */
     const jumpToRef = useRef<number | null>(null);
     /** The message just jumped to, marked for a moment so the eye finds it. */
-    const [foundMessageId, setFoundMessageId] = useState<number | null>(null);
+    /** The searched words (folded) marked in the conversation a search opened, until it is left or a question is sent. */
+    const [foundWords, setFoundWords] = useState<string[] | null>(null);
     // Whether "I'm behind" is offered: only when an active project's plan is at
     // least BEHIND_POINTS ahead of where the learner is, read off the schedule
     // overview's own pace (drift = expected − actual, in points).
@@ -542,6 +543,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         return () => { live = false; };
     }, [open, messages.length]);
     const [input, setInput] = useState('');
+    // The box's text as last drawn, read where the textarea may be gone (the
+    // drawer closed while a turn was out): an absent box is not an empty one.
+    const inputNow = useRef(input);
+    inputNow.current = input;
     // Text in the composer the learner did not type: what they pasted or
     // dropped, and what a screen filled in. Sent with the message so the
     // server never offers those words back as theirs (server/rememberLine.js).
@@ -576,7 +581,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // never went back to the composer, so Try again sends them again.
     // `stopped`: the card of a turn the app stopped under (a kept record), raised
     // only while its question is the conversation's unanswered last message.
-    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean; untyped?: string[] } | null>(null);
+    const [turnError, setTurnError] = useState<{ message: string; text: string; keptIn?: 'composer' | 'chat' | 'choices'; picked?: boolean; files?: ComposerFile[]; noModel?: boolean; stopped?: boolean; untyped?: string[]; unreached?: boolean } | null>(null);
     // For a history load, which replaces the log: the question kept beside
     // this card has no stored row, so the load puts it back under the rows.
     const turnErrorRef = useRef(turnError);
@@ -1018,22 +1023,47 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         jumpToRef.current = null;
         const el = content.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
         if (!el) return;
-        scroll.toRow(el);
-        setFoundMessageId(id);
-    }, [open, showList, loadingHistory, messages, scroll]);
-    // The mark stays until the reader does something (scrolls, taps, types),
-    // or FOUND_MARK_MS pass: long enough to find it after looking away.
+        // Its first searched word must show, however long the message: in
+        // the message itself, never its date above it. The marked word is the
+        // only mark: the message around it is not framed.
+        const hit = firstShown(foundRanges(el.querySelector('[data-read-turn]') ?? el, foundWords ?? []));
+        scroll.toRow(el, hit);
+    }, [open, showList, loadingHistory, messages, scroll, foundWords]);
+    // The searched words are marked wherever they stand in the open
+    // conversation, like a find in the page, and stay while the reader reads. Redrawn
+    // with the messages (a re-render replaces text nodes the marks were on)
+    // and with `docked`, which draws the whole panel anew. Only the messages
+    // themselves are read: a date above one is not its words.
     useEffect(() => {
-        if (foundMessageId == null) return;
-        const clear = () => setFoundMessageId(null);
-        const timer = setTimeout(clear, FOUND_MARK_MS);
-        const events = ['pointerdown', 'keydown', 'wheel', 'touchmove'] as const;
-        for (const e of events) window.addEventListener(e, clear, { passive: true });
-        return () => {
-            clearTimeout(timer);
-            for (const e of events) window.removeEventListener(e, clear);
+        const content = scroll.contentRef.current;
+        if (!foundWords?.length || !open || showList || loadingHistory || !content || !canMarkFoundWords()) return;
+        // The boxes are placed in pixels and live outside React's own nodes,
+        // so they are drawn again, once a frame at most, when the panel
+        // changes width (a resize, a picture loading), when the fonts arrive,
+        // and when anything under the messages changes that is not a box
+        // layer (a part of an answer redrawn on its own can drop a layer).
+        let clear = () => {};
+        const draw = () => {
+            clear();
+            const ranges: Range[] = [];
+            for (const el of content.querySelectorAll('[data-message-id] [data-read-turn]')) {
+                ranges.push(...foundRanges(el, foundWords, FOUND_MAX - ranges.length));
+                if (ranges.length >= FOUND_MAX) break;
+            }
+            clear = drawFoundBoxes(content, ranges);
         };
-    }, [foundMessageId]);
+        let frame = 0;
+        const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); };
+        draw();
+        const changed = new MutationObserver(records => { if (!onlyFoundMarks(records)) later(); });
+        changed.observe(content, { childList: true, subtree: true, characterData: true });
+        let sized = false;
+        const resized = new ResizeObserver(() => { if (sized) later(); sized = true; });
+        resized.observe(content);
+        let live = true;
+        if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => { if (live) later(); });
+        return () => { live = false; changed.disconnect(); resized.disconnect(); cancelAnimationFrame(frame); clear(); };
+    }, [foundWords, open, showList, loadingHistory, messages, scroll, docked]);
 
     // A question sent from this panel goes to the top of the view, and its
     // answer is written below it; it carries a provisional (negative) id. The
@@ -1058,6 +1088,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         sentRef.current = putBack ? null : content;
         placedRef.current = { id: lastQuestionId, content, after: storedBefore };
         scroll.anchor(lastQuestionId);
+        // The conversation moves on: the searched words were for finding a place in it.
+        setFoundWords(null);
     }, [lastQuestionId, lastQuestionText, storedBefore, scroll]);
 
     // The question the view was put under, followed when its row changes: its
@@ -1337,6 +1369,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             switchTo(target);
             setShowList(false);
             setTurnError(null);
+            setFoundWords(null);
         }
         // Reload first: the server persists the question before it calls the
         // model, so on a device that has never seen this turn it is not in the
@@ -1487,6 +1520,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             && lastShown?.role === 'user' && lastShown.id > 0 && lastShown.content === message;
         // A resent question was not in the composer: a draft typed since stays.
         if (fromComposer) setInput('');
+        // The conversation moves on: the searched words were for finding a
+        // place in it. Said here too because a question asked again adds no
+        // row, so the effect that clears them on a new question never runs.
+        setFoundWords(null);
+        jumpToRef.current = null;
         setStreamed('');
         setStreamingId(assistantId);
         contentStartedRef.current = false;
@@ -1516,6 +1554,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         let full = '';
         let failed = '';
         let failedNoModel = false;
+        // The computer gave no answer: the card says so in the connection
+        // line's own calm tone, not as an error of the assistant's.
+        let failedUnreached = false;
         // Attached files the server no longer had (a 409 names them).
         let missing: number[] = [];
         // The row the server persisted for this turn. The optimistic message
@@ -1580,7 +1621,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // path, which reads it back and raises the card under it.
             if (e?.turnEnded && !full.trim() && !reasoned) terminal = true;
             if (!controller.signal.aborted) {
-                failed = failureText(e, tr("The request failed."));
+                // A send that never reached the computer: said at once, not
+                // after the probe raises the line (up to its eight seconds),
+                // and never as "The request failed.".
+                failedUnreached = !full.trim() && (isUnreached(e) || serverDown());
+                failed = failedUnreached
+                    ? tr("Couldn't reach your computer, so this wasn't sent.")
+                    : failureText(e, tr("The request failed."));
                 failedNoModel = e?.noModel === true;
                 missing = Array.isArray(e?.data?.missing) ? e.data.missing.map(Number) : [];
             }
@@ -1691,6 +1738,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 trackActions([]);
                 // A pressed answer never left the composer: its button is back
                 // with the question, and the draft and files there stay theirs.
+                // A newer draft typed while this one was out keeps the box, so
+                // this text did NOT go back: its card keeps Try again.
+                const inBox = fromComposer && !terminal && !keepComposer && !inputNow.current.trim();
                 if (fromComposer && !terminal) {
                     setInput(cur => {
                         if (cur.trim()) return cur;
@@ -1705,7 +1755,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 // The ref at once, not at the next render: a history load
                 // started below, or already on its way, reads it to keep the
                 // question in the log.
-                setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, untyped: sentUntyped, noModel: failedNoModel });
+                // No answer from the computer, and the text is back where Send
+                // takes it: no card. The line under the header says why, and
+                // Send and the suggestions are greyed out until it can answer,
+                // as every other control that needs the computer is.
+                if (failedUnreached && (inBox || keepComposer)) setTurnError(turnErrorRef.current = null);
+                else setTurnError(turnErrorRef.current = { message: failed, text: message, keptIn: keepComposer ? 'choices' : keptInLog ? 'chat' : undefined, files: keptFiles, untyped: sentUntyped, unreached: failedUnreached, noModel: failedNoModel });
                 if (startedNew) switchTo(null);
             }
             // Stopped before a word came back: the server dropped the question
@@ -1785,7 +1840,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         setStoppedPartial(false);
         setShowList(false);
         jumpToRef.current = null;
-        setFoundMessageId(null);
+        setFoundWords(null);
         scroll.toTop();
     };
 
@@ -1798,15 +1853,28 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
 
     const openConversation = (c: ChatConversation, messageId?: number) => {
         if (streaming) return;
+        // Opened from a search's answer: the words of the answer on screen (a
+        // newer query may still be on its way) are marked where they stand.
+        // The whole list shown after a failed search marks nothing.
+        const shownAnswer = searchQuery.trim() && searchFailedQ !== searchQuery.trim() ? searchFound : null;
+        const searched = shownAnswer ? queryParts(shownAnswer.q) : [];
         if (c.id === conversationIdRef.current) {
             jumpToRef.current = messageId ?? null;
+            setFoundWords(searched.length ? searched : null);
             setShowList(false);
             // A message sent this session is drawn under a stand-in id until
             // the conversation is read back; read it back to jump to it.
             if (messageId != null && !messagesRef.current.some(m => (dbIdRef.current.get(m.id) ?? m.id) === messageId)) {
                 setLoadingHistory(true);
                 loadHistory(c.id)
-                    .catch(e => addToast('error', tr("Could not open the conversation"), e.message))
+                    .catch(e => {
+                        addToast('error', tr("Could not open the conversation"), e.message);
+                        // The found message is not on screen: no jump, no marks
+                        // on a history that does not hold it.
+                        if (conversationIdRef.current !== c.id) return;
+                        jumpToRef.current = null;
+                        setFoundWords(null);
+                    })
                     .finally(() => setLoadingHistory(false));
             }
             return;
@@ -1825,6 +1893,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         switchTo(c.id);
         resetView();
         jumpToRef.current = messageId ?? null;
+        setFoundWords(searched.length ? searched : null);
         setLoadingHistory(true);
         loadHistory(c.id)
             .catch(e => {
@@ -1833,6 +1902,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 switchTo(prevId);
                 messagesRef.current = prevMessages;
                 setMessages(prevMessages);
+                setFoundWords(null);
                 setReasoningByMsg(prevReasoning);
                 setTurnError(prevError);
                 setStoppedPartial(prevStopped);
@@ -2021,9 +2091,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             aria-label={tr("Assistant")}
             {...dropProps}
         >
-            {/* Over the page (not docked beside it), the panel covers the
-                line under the header: it says itself why Send is greyed. */}
-            {!docked && <ConnectionLine />}
             {/* A file held over the panel: the whole panel says where it goes.
                 Pointer events pass through, so the drop lands on the panel. */}
             {dragging && (
@@ -2118,6 +2185,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     />
                 </div>
             </header>
+            {/* Over the page (not docked beside it), the panel covers the
+                line under the page's header, so it carries its own, in the
+                same place: under its header. */}
+            {!docked && <ConnectionLine />}
 
             <div className="sr-only" aria-live="polite">{spoken}</div>
             {/* The log and the one control that floats over it: the log does
@@ -2202,16 +2273,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         {dayStarts.has(m.id) && <DateBlob iso={m.created_at} />}
                         {/* `relative`: "You said:" / "Assistant said:" are
                             `sr-only` (absolute); placed against the turn they
-                            stay inside the list's scroller. A tint across
-                            the row marks the message a search opened at,
-                            until the reader acts; the ring is the same colour
-                            and only widens it past the text, so nothing
-                            moves, and the outline round it keeps it visible
-                            on any accent and in forced colours (which drop
-                            the fill). Only the found row has an outline at
-                            all: forced colours paint a transparent one solid. */}
-                        <div className={`${m.role === 'user' ? 'relative flex justify-end' : 'group relative space-y-3'} rounded-lg transition-[background-color,box-shadow] duration-700 ${foundMessageId === savedId
-                            ? 'bg-accent/15 ring-[6px] ring-accent/15 outline outline-2 outline-offset-[6px] outline-accent/70 dark:bg-accent/25 dark:ring-accent/25 dark:outline-accent' : ''}`} data-read-turn>
+                            stay inside the list's scroller. */}
+                        <div className={m.role === 'user' ? 'relative flex justify-end' : 'group relative space-y-3'} data-read-turn>
                             {m.role === 'user' ? (
                                 // The files it was sent with sit above the question, as they were attached.
                                 <div className="flex flex-col items-end gap-1.5 w-full">
@@ -2456,6 +2519,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                             buttons below, so it says the fact alone, not the
                             way to Settings beside a button that goes there. */
                         message={noModelCard ? tr("No AI model is connected.") : turnError.message}
+                        unreached={!noModelCard && !!turnError.unreached}
                         /* A followed turn whose question text did not survive in the
                             task's meta has nothing to retry — an empty send would
                             silently do nothing. */

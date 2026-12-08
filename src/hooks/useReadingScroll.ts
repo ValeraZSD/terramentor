@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motionReduced } from '../utils/accessibility';
+import { rowScrollBy } from '../utils/rowPlacement';
 
 /**
  * The attribute each turn's row carries (`data-turn-id={m.id}` in the JSX), so
@@ -190,14 +191,13 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
      * fits, so the turn before it shows above it; a taller one at the top.
      * Moved by hand: scrollIntoView would also scroll the page behind an overlay.
      */
-    const toRow = useCallback((el: HTMLElement) => {
+    const toRow = useCallback((el: HTMLElement, spot?: { getBoundingClientRect(): DOMRect }) => {
         release();
         const box = ref.current;
         if (!box) return;
-        const at = el.getBoundingClientRect();
-        const room = box.clientHeight - at.height;
-        const offset = Math.max(16, Math.min(box.clientHeight / 3, room / 2));
-        box.scrollTop += at.top - box.getBoundingClientRect().top - offset;
+        // A place inside the row that must show (the word a search found) is
+        // put on screen, so a long answer opens where the word is.
+        box.scrollTop += rowScrollBy(box.getBoundingClientRect().top, box.clientHeight, el.getBoundingClientRect(), spot?.getBoundingClientRect());
     }, [release]);
 
     /**
