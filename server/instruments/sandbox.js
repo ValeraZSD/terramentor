@@ -65,6 +65,10 @@ function prelude(seed) {
     const slice = String.prototype.slice;
     const floor = Math.floor;
     const isArray = Array.isArray;
+    const Err = Error;
+    // Descriptors without a prototype: a get or value planted on
+    // Object.prototype would otherwise be read as part of each one.
+    const field = (value) => ({ __proto__: null, value, writable: true, enumerable: true, configurable: true });
     ${sfc32.toString()}
     const next = sfc32(${seed.map((n) => n >>> 0).join(', ')});
     const whole = (n) => typeof n === 'number' && Number.isInteger(n);
@@ -80,7 +84,7 @@ function prelude(seed) {
     rng.shuffle = (list) => {
         if (!isArray(list)) throw new RangeError('rng.shuffle(list) takes an array');
         const a = [];
-        for (let i = 0; i < list.length; i++) defineProperty(a, i, { value: list[i], writable: true, enumerable: true, configurable: true });
+        for (let i = 0; i < list.length; i++) defineProperty(a, i, field(list[i]));
         for (let i = a.length - 1; i > 0; i--) { const j = floor(next() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; }
         return a;
     };
@@ -99,12 +103,14 @@ function prelude(seed) {
     };
     const log = (...parts) => {
         if (logLines >= ${CALL_LIMITS.logLines}) return;
+        // The line is counted before its parts are shown: showing one may run
+        // the instrument's toJSON, which may log again.
+        logLines = logLines + 1;
         let line = '';
         for (let i = 0; i < parts.length && line.length < ${CALL_LIMITS.logChars}; i++) line = line + (i ? ' ' : '') + show(parts[i]);
-        logText = logText + (logLines ? ',' : '') + stringify(cut(line));
-        logLines = logLines + 1;
+        logText = logText + (logText.length ? ',' : '') + stringify(cut(line));
     };
-    const gone = (name, why) => ({ get() { throw new Error(name + ' is not available in an instrument: ' + why); }, configurable: false });
+    const gone = (name, why) => ({ __proto__: null, get() { throw new Err(name + ' is not available in an instrument: ' + why); }, configurable: false });
     defineProperty(Math, 'random', gone('Math.random', 'use the rng argument, so the same seed makes the same item'));
     defineProperty(globalThis, 'Date', gone('Date', 'an instrument has no clock, so the same seed makes the same item'));
     defineProperty(globalThis, 'performance', gone('performance', 'an instrument has no clock'));
@@ -115,16 +121,17 @@ function prelude(seed) {
         try { delete globalThis[g]; } catch (e) { /* not there */ }
     }
     const thenable = (v) => v !== null && (typeof v === 'object' || typeof v === 'function') && typeof v.then === 'function';
-    const fixed = (value) => ({ value, writable: false, enumerable: false, configurable: false });
+    const fixed = (value) => ({ __proto__: null, value, writable: false, enumerable: false, configurable: false });
     defineProperty(globalThis, 'log', fixed(log));
     defineProperty(globalThis, '__run', fixed((fn, argText, withRng) => {
         const args = parse(argText);
-        if (withRng) defineProperty(args, args.length, { value: rng, writable: true, enumerable: true, configurable: true });
-        let value = apply(fn, undefined, args);
-        if (thenable(value)) value = { __promise: true };
-        let json = value === undefined ? 'null' : stringify(value);
+        if (withRng) defineProperty(args, args.length, field(rng));
+        const value = apply(fn, undefined, args);
+        // A promise is reported as written here, never through a toJSON the
+        // instrument may have planted.
+        let json = thenable(value) ? '{"__promise":true}' : value === undefined ? 'null' : stringify(value);
         if (typeof json !== 'string') json = 'null';
-        if (json.length > ${CALL_LIMITS.resultBytes}) throw new Error('${SIZE_MARK}');
+        if (json.length > ${CALL_LIMITS.resultBytes}) throw new Err('${SIZE_MARK}');
         return '{"value":' + json + ',"logs":[' + logText + ']}';
     }));
     defineProperty(globalThis, '__logs', fixed(() => '[' + logText + ']'));

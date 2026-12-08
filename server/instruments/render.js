@@ -127,26 +127,29 @@ function textSetup(ctx, d) {
     ctx.textBaseline = b === 'middle' || b === 'central' ? 'middle' : b === 'hanging' ? 'hanging' : 'alphabetic';
 }
 
+// A mask draws every paint opaque, except one nobody sees (opacity 0).
 function paint(ctx, d, palette, mask) {
     ctx.setTransform(...d.ctm);
+    const fillAlpha = d.opacity * d.style['fill-opacity'];
+    const strokeAlpha = d.opacity * d.style['stroke-opacity'];
     if (d.node.name === 'text') {
-        if (!d.node.text || d.style.fill === 'none' || !(d.style['font-size'] > 0)) return;
+        if (!d.node.text || d.style.fill === 'none' || !(d.style['font-size'] > 0) || !(fillAlpha > 0)) return;
         textSetup(ctx, d);
-        ctx.globalAlpha = mask ? 1 : d.opacity * d.style['fill-opacity'];
+        ctx.globalAlpha = mask ? 1 : fillAlpha;
         ctx.fillStyle = mask ? '#000000' : resolveColour(d.style.fill, palette);
         ctx.fillText(d.node.text, d.node.attrs.x ?? 0, d.node.attrs.y ?? 0);
         return;
     }
     const path = shapePath(d.node);
     if (!path) return;
-    if (hasFill(d)) {
-        ctx.globalAlpha = mask ? 1 : d.opacity * d.style['fill-opacity'];
+    if (hasFill(d) && fillAlpha > 0) {
+        ctx.globalAlpha = mask ? 1 : fillAlpha;
         ctx.fillStyle = mask ? '#000000' : resolveColour(d.style.fill, palette);
         ctx.fill(path, d.style['fill-rule']);
     }
-    if (hasStroke(d)) {
+    if (hasStroke(d) && strokeAlpha > 0) {
         const dash = d.style['stroke-dasharray'];
-        ctx.globalAlpha = mask ? 1 : d.opacity * d.style['stroke-opacity'];
+        ctx.globalAlpha = mask ? 1 : strokeAlpha;
         ctx.strokeStyle = mask ? '#000000' : resolveColour(d.style.stroke, palette);
         ctx.lineWidth = d.style['stroke-width'];
         ctx.lineCap = d.style['stroke-linecap'];
@@ -215,24 +218,31 @@ function alphaOf(canvas) {
     return a;
 }
 
-// The canvas indices a mask covers, as a sorted list: an element's few
-// thousand pixels instead of the whole canvas.
+// The pixels a mask covers, one bit each (a mask over the whole canvas is
+// the canvas's area over eight bytes, however much it covers), with how many
+// and the first and last word that holds any.
 function coveredOf(canvas) {
     const rgba = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-    let n = 0;
-    for (let i = 3; i < rgba.length; i += 4) if (rgba[i]) n++;
-    const out = new Int32Array(n);
-    for (let i = 3, k = 0; i < rgba.length; i += 4) if (rgba[i]) out[k++] = (i - 3) / 4;
-    return out;
+    const bits = new Uint32Array(Math.ceil(rgba.length / 4 / 32));
+    let count = 0;
+    for (let i = 3, k = 0; i < rgba.length; i += 4, k++) if (rgba[i]) { bits[k >>> 5] |= 1 << (k & 31); count++; }
+    let lo = 0, hi = bits.length - 1;
+    while (lo <= hi && !bits[lo]) lo++;
+    while (hi >= lo && !bits[hi]) hi--;
+    return { bits, count, lo, hi };
 }
 
-// |a and b| over |a or b| of two sorted index lists.
+function bitCount(v) {
+    v -= (v >>> 1) & 0x55555555;
+    v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+    return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
+}
+
+// |a and b| over |a or b| of two masks.
 function overlapOf(a, b) {
-    let i = 0, j = 0, both = 0;
-    while (i < a.length && j < b.length) {
-        if (a[i] === b[j]) { both++; i++; j++; } else if (a[i] < b[j]) i++; else j++;
-    }
-    const either = a.length + b.length - both;
+    let both = 0;
+    for (let w = Math.max(a.lo, b.lo), end = Math.min(a.hi, b.hi); w <= end; w++) both += bitCount(a.bits[w] & b.bits[w]);
+    const either = a.count + b.count - both;
     return either ? both / either : 0;
 }
 
@@ -321,7 +331,9 @@ export async function measureClaims(tree, claims, { widthPx, margin = 0.25, rang
             for (const id of ids) {
                 const covered = coveredOf(renderTree(tree, null, { widthPx, margin, mask: true, include: (d) => d.owners.some((o) => o.id === id), reuse: true }));
                 await breathe();
-                if (covered.length && !kept.some((k) => overlapOf(covered, k) >= 0.9)) kept.push(covered);
+                // Two masks of sizes a and b overlap by at most min/max of them.
+                const same = (k) => Math.min(k.count, covered.count) >= 0.9 * Math.max(k.count, covered.count) && overlapOf(covered, k) >= 0.9;
+                if (covered.count && !kept.some(same)) kept.push(covered);
             }
             return { raw: kept.length, value: kept.length };
         }
@@ -331,21 +343,29 @@ export async function measureClaims(tree, claims, { widthPx, margin = 0.25, rang
 
 // ---- what a learner would see -------------------------------------------------------
 
-// The colours an element shows, each blended over the background at its
-// opacity. A paint nobody sees is left out: a stroke under one pixel wide on
-// the judged canvas, a fill or stroke at opacity 0.
+// The paints an element shows: colour, opacity, and whether it is a fill. A
+// paint nobody sees is left out: a stroke under one pixel wide on the judged
+// canvas, a fill or stroke at opacity 0.
 function paintsOf(d, palette) {
     const out = [];
-    const add = (colour, alpha) => { if (alpha > 0) out.push(blend(resolveColour(colour, palette), alpha, palette.bg)); };
+    const add = (colour, alpha, fill) => { if (alpha > 0) out.push({ colour: resolveColour(colour, palette), alpha, fill }); };
     if (d.node.name === 'text') {
-        if (d.style.fill !== 'none') add(d.style.fill, d.opacity * d.style['fill-opacity']);
+        if (d.style.fill !== 'none') add(d.style.fill, d.opacity * d.style['fill-opacity'], true);
         return out;
     }
-    if (hasFill(d)) add(d.style.fill, d.opacity * d.style['fill-opacity']);
+    if (hasFill(d)) add(d.style.fill, d.opacity * d.style['fill-opacity'], true);
     const scale = Math.sqrt(Math.abs(d.ctm[0] * d.ctm[3] - d.ctm[1] * d.ctm[2]));
-    if (hasStroke(d) && d.style['stroke-width'] * scale >= 1) add(d.style.stroke, d.opacity * d.style['stroke-opacity']);
+    if (hasStroke(d) && d.style['stroke-width'] * scale >= 1) add(d.style.stroke, d.opacity * d.style['stroke-opacity'], false);
     return out;
 }
+
+// How clearly an element shows on a backdrop: its clearest paint, each
+// drawn over that backdrop at its opacity.
+const clearestOn = (paints, backdrop) => Math.max(1, ...paints.map((p) => contrastOf(blend(p.colour, p.alpha, backdrop), backdrop)));
+
+// Glyph pixels kept per text for its backdrop: a sample spread over all of
+// them, so a huge text holds no more than a small one.
+const GLYPH_SAMPLES = 2048;
 
 let measuring = null;
 
@@ -416,12 +436,21 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
         const y0 = Math.max(0, Math.floor(by0) - 2);
         const x1 = Math.min(L.W, Math.ceil(bx1) + 2);
         const y1 = Math.min(L.H, Math.ceil(by1) + 2);
-        const at = [];
+        let at = new Int32Array(0);
         if (x1 > x0 && y1 > y0 && Number.isFinite(x0 + y0 + x1 + y1)) {
             const canvas = renderTree(tree, null, { widthPx, margin, mask: true, include: (e) => e.node === texts[t].node, reuse: true });
             const g = canvas.getContext('2d').getImageData(x0, y0, x1 - x0, y1 - y0).data;
             const w = x1 - x0;
-            for (let i = 3; i < g.length; i += 4) if (g[i] >= 128) { const k = (i - 3) / 4; at.push((y0 + Math.floor(k / w)) * L.W + x0 + (k % w)); }
+            let n = 0;
+            for (let i = 3; i < g.length; i += 4) if (g[i] >= 128) n++;
+            const every = Math.max(1, Math.ceil(n / GLYPH_SAMPLES));
+            at = new Int32Array(Math.ceil(n / every));
+            for (let i = 3, seen = 0, kept = 0; i < g.length; i += 4) {
+                if (g[i] < 128) continue;
+                if (seen++ % every) continue;
+                const k = (i - 3) / 4;
+                at[kept++] = (y0 + Math.floor(k / w)) * L.W + x0 + (k % w);
+            }
             await breathe();
         }
         glyphs.push(at);
@@ -453,18 +482,22 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
         }
         await breathe();
         const marks = [];
-        const clearest = (paints, against) => Math.max(1, ...paints.flatMap((c) => against.map((w) => contrastOf(c, w))));
         for (const [name, role] of Object.entries(roles)) {
             const elements = elementsNamed(name).map((ds) => ds.flatMap((d) => paintsOf(d, palette)));
-            const faintest = (against) => (elements.length ? Math.min(...elements.map((paints) => clearest(paints, against))) : 1);
+            // The faintest element, each on the faintest of the backdrops.
+            const faintest = (backdrops) => (elements.length && backdrops.length
+                ? Math.min(...elements.map((paints) => Math.min(...backdrops.map((b) => clearestOn(paints, b))))) : 1);
             const mark = { name, role: role.role, against: 'background', ratio: faintest([palette.bg]) };
             // The whole a share is read against may be as quiet as the
             // theme's borders, never quieter.
             if (role.role === 'whole') mark.floor = contrastOf(palette.border, palette.bg);
             marks.push(mark);
-            if (role.whole) {
-                const wholes = elementsNamed(role.whole).flat().flatMap((d) => paintsOf(d, palette));
-                marks.push({ name, role: role.role, against: role.whole, ratio: wholes.length ? faintest(wholes) : 1 });
+            // A part lies on its whole: on the whole's fills, or on its
+            // strokes when it has no fill, as they show on the background.
+            for (const whole of role.wholes ?? []) {
+                const paints = elementsNamed(whole).flat().flatMap((d) => paintsOf(d, palette));
+                const under = paints.some((p) => p.fill) ? paints.filter((p) => p.fill) : paints;
+                marks.push({ name, role: role.role, against: whole, ratio: faintest(under.map((p) => blend(p.colour, p.alpha, palette.bg))) });
             }
         }
         // What lies under each text: the picture drawn without its texts.
@@ -472,7 +505,7 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
             .getContext('2d').getImageData(0, 0, L.W, L.H).data;
         const textContrast = texts.map((d, t) => {
             if (!glyphs[t].length) return null;
-            const lum = glyphs[t].map((i) => {
+            const lum = Array.from(glyphs[t], (i) => {
                 const r = under[i * 4], g = under[i * 4 + 1], b = under[i * 4 + 2];
                 return { r, g, b, l: 0.2126 * r + 0.7152 * g + 0.0722 * b };
             }).sort((p, q) => p.l - q.l);

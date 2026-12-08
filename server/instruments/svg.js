@@ -9,7 +9,7 @@
 // other code is given. No DOM, so no DOMPurify and no jsdom: the server has
 // neither in production.
 
-import { parsePath, pathString, parseTransform, parseNumbers, outlineOf, GeometryError, COORDINATE_MAX } from './geometry.js';
+import { parsePath, pathString, parseTransform, parseNumbers, outlineOf, multiply, GeometryError, COORDINATE_MAX } from './geometry.js';
 import { isPaint, resolveColour, PALETTE_NAMES } from './palette.js';
 
 export const SVG_LIMITS = Object.freeze({
@@ -267,23 +267,35 @@ function parse(src) {
     }
     if (stack.length) refuse(`<${stack.at(-1).name}> is not closed.`);
     if (!root) refuse('There is no <svg> element.');
-    checkDashes(root, 'none');
+    checkOutlines(root, 'none', [1, 0, 0, 1, 0, 0]);
     return root;
 }
 
-// A dash pattern far finer than the stroke it cuts would make the canvas draw
-// millions of dashes; refuse it by the element's own length.
-function checkDashes(node, inherited) {
+// What only the whole tree shows: transforms that stay small one by one but
+// multiply far beyond any picture, arcs that grow past it to reach their end
+// point, and a dash pattern far finer than the stroke it cuts (the canvas
+// would draw millions of dashes; counted by the element's own length).
+function checkOutlines(node, inherited, outer) {
+    const ctm = node.attrs.transform ? multiply(outer, node.attrs.transform) : outer;
+    if (!ctm.every((v) => Math.abs(v) <= COORDINATE_MAX)) refuse(`The transforms around <${node.name}> together scale or move it beyond ±${COORDINATE_MAX}.`);
     const dash = node.attrs['stroke-dasharray'] ?? inherited;
-    if (Array.isArray(dash) && node.name !== 'svg' && node.name !== 'g' && node.name !== 'text') {
-        const period = dash.reduce((a, b) => a + b, 0) * (dash.length % 2 ? 2 : 1);
-        let length = 0;
-        for (const line of outlineOf(node)) {
-            for (let k = 1; k < line.length; k++) length += Math.hypot(line[k][0] - line[k - 1][0], line[k][1] - line[k - 1][1]);
+    const dashed = Array.isArray(dash) && node.name !== 'svg' && node.name !== 'g' && node.name !== 'text';
+    if (dashed || node.name === 'path') {
+        let lines;
+        try { lines = outlineOf(node); } catch (err) {
+            if (err instanceof GeometryError) refuse(`<${node.name}>: ${err.message}.`);
+            throw err;
         }
-        if (length / period > SVG_LIMITS.dashes) refuse(`stroke-dasharray on <${node.name}> cuts it into more than ${SVG_LIMITS.dashes} dashes; use longer dashes.`);
+        if (dashed) {
+            const period = dash.reduce((a, b) => a + b, 0) * (dash.length % 2 ? 2 : 1);
+            let length = 0;
+            for (const line of lines) {
+                for (let k = 1; k < line.length; k++) length += Math.hypot(line[k][0] - line[k - 1][0], line[k][1] - line[k - 1][1]);
+            }
+            if (!(length / period <= SVG_LIMITS.dashes)) refuse(`stroke-dasharray on <${node.name}> cuts it into more than ${SVG_LIMITS.dashes} dashes; use longer dashes.`);
+        }
     }
-    for (const c of node.children) checkDashes(c, dash);
+    for (const c of node.children) checkOutlines(c, dash, ctm);
 }
 
 function close(node) {

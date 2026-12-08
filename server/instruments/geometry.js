@@ -219,13 +219,17 @@ function arcPoints(x0, y0, { rx, ry, rot, large, sweep, x, y }) {
     const dx = (x0 - x) / 2, dy = (y0 - y) / 2;
     const x1 = cos * dx + sin * dy;
     const y1 = -sin * dx + cos * dy;
-    const lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
-    if (lambda > 1) { rx *= Math.sqrt(lambda); ry *= Math.sqrt(lambda); }
-    const num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
-    const den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
-    const coef = (large === sweep ? -1 : 1) * Math.sqrt(Math.max(0, num / den));
-    const cx1 = coef * ((rx * y1) / ry);
-    const cy1 = coef * (-(ry * x1) / rx);
+    // In ratios, never squares of the radii: a radius of 1e-170 squared is
+    // zero. Radii too small for the endpoints grow until the arc just fits,
+    // centred between them.
+    const reach = Math.hypot(x1 / rx, y1 / ry);
+    if (!(reach > 0) || !Number.isFinite(reach)) return [[x, y]];
+    let coef = 0;
+    if (reach >= 1) { rx *= reach; ry *= reach; }
+    else coef = (large === sweep ? -1 : 1) * Math.sqrt((1 - reach * reach) / (reach * reach));
+    if (!(Math.max(rx, ry) <= 4 * COORDINATE_MAX)) throw new GeometryError(`an arc's radius grows beyond ±${4 * COORDINATE_MAX} to reach its end point`);
+    const cx1 = coef * rx * (y1 / ry);
+    const cy1 = -coef * ry * (x1 / rx);
     const cx = cos * cx1 - sin * cy1 + (x0 + x) / 2;
     const cy = sin * cx1 + cos * cy1 + (y0 + y) / 2;
     const angle = (ux, uy, vx, vy) => {

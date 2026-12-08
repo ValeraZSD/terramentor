@@ -134,6 +134,10 @@ const { parseSvg, serializeSvg, SVG_LIMITS } = await import(S + 'svg.js');
         ['a path without data', '<svg viewBox="0 0 100 100"><path fill="accent"/></svg>'],
         ['more texts than a picture may hold', `<svg viewBox="0 0 100 100">${Array.from({ length: SVG_LIMITS.texts + 1 }, (_, i) => `<text x="1" y="5">${i}</text>`).join('')}</svg>`],
         ['an xml-stylesheet instruction at the start', '<?xml-stylesheet type="text/xsl" href="x.xsl"?><svg viewBox="0 0 10 10"></svg>'],
+        // A radius whose square is below the smallest double reads as zero.
+        ['a dashed arc whose radius is too small to square', '<svg viewBox="0 0 100 100"><path d="M0 0 A1e-170 1e-170 0 0 1 900000 0" fill="none" stroke="fg" stroke-dasharray="1"/></svg>'],
+        ['an arc stretched far beyond any picture', '<svg viewBox="0 0 100 100"><path d="M0 0 A1e-170 1 0 0 1 100 0" fill="none" stroke="fg"/></svg>'],
+        ['nested transforms that together scale far beyond any picture', '<svg viewBox="0 0 100 100"><g transform="scale(1000)"><g transform="scale(1000)"><g transform="scale(1000)"><rect width="1" height="1" fill="fg"/></g></g></g></svg>'],
     ];
     for (const [what, svg] of refusals) {
         let r;
@@ -144,6 +148,14 @@ const { parseSvg, serializeSvg, SVG_LIMITS } = await import(S + 'svg.js');
     check('a fine dash pattern on a line inside the picture still parses', !dashed.error, short(dashed.error));
     const full = parseSvg(`<svg viewBox="0 0 100 100">${Array.from({ length: SVG_LIMITS.texts }, (_, i) => `<text x="1" y="5">${i}</text>`).join('')}</svg>`);
     check(`a picture with ${SVG_LIMITS.texts} texts still parses`, !full.error, short(full.error));
+    // SVG scales radii too small for their endpoints up until the arc fits.
+    const tinyArc = parseSvg('<svg viewBox="0 0 100 100"><path d="M10 50 A1e-170 1e-170 0 0 1 90 50" fill="none" stroke="fg"/></svg>');
+    const { outlineOf } = await import(S + 'geometry.js');
+    const arcLine = tinyArc.tree ? outlineOf(tinyArc.tree.children[0]).flat() : [];
+    const reach = Math.max(...arcLine.map(([, y]) => Math.abs(y - 50)));
+    check('an arc with a vanishing radius parses and is measured as the half circle SVG draws', !tinyArc.error && arcLine.every((p) => p.every(Number.isFinite)) && Math.abs(reach - 40) < 0.5, short({ error: tinyArc.error, reach }));
+    const nestedOk = parseSvg('<svg viewBox="0 0 100 100"><g transform="translate(50 50)"><g transform="scale(2)"><g transform="rotate(30)"><rect width="10" height="10" fill="fg"/></g></g></g></svg>');
+    check('ordinary nested transforms still parse', !nestedOk.error, short(nestedOk.error));
 }
 
 // ---------------------------------------------------------------------------
@@ -274,6 +286,15 @@ const { loadSandbox, CALL_LIMITS } = await import(S + 'sandbox.js');
     check('a thrown error with a huge message is described in a short sentence', !longMessage.ok && longMessage.error.message.length < 600 && /Error/.test(longMessage.error.message), short(longMessage.error).slice(0, 200));
     const getter = run('export function make() { const e = new Error("x"); Object.defineProperty(e, "message", { get() { for (;;) {} } }); throw e; }');
     check('an error whose message is an endless getter is still described', !getter.ok && typeof getter.error.message === 'string', short(getter.error));
+    const reentrant = run('function nest(n) { return { toJSON() { if (n > 0) log(nest(n - 1)); return n; } }; }'
+        + ' export function make() { log(nest(200)); return 1; }');
+    check('a log line whose value logs again cannot pass the line cap', reentrant.ok && reentrant.logs.length <= CALL_LIMITS.logLines, short({ ok: reentrant.ok, n: reentrant.logs?.length, error: reentrant.error }));
+    const fakeError = run(`globalThis.Error = function () { return { message: "fine" }; }; export function make() { return "x".repeat(${CALL_LIMITS.resultBytes + 10}); }`);
+    check('a replaced Error does not hide a result over the size cap', !fakeError.ok && fakeError.error.limit === 'size', short(fakeError.error));
+    const promiseJson = run('Object.prototype.toJSON = function () { return "fooled"; }; export async function make() { return 1; }');
+    check('a toJSON planted on objects does not hide a promise', promiseJson.ok && promiseJson.value?.__promise === true, short(promiseJson));
+    const getterProto = run('Object.prototype.get = function () { return 1; }; export function make(k, rng) { return rng.shuffle([1, 2, 3]).length; }');
+    check('a get planted on objects does not break the rng', getterProto.ok && getterProto.value === 3, short(getterProto));
 }
 
 // ---------------------------------------------------------------------------
@@ -451,6 +472,19 @@ section('Hostile or careless instruments cannot stall, crash or fool the checks'
     const tiny = guessersFor({ input: { kind: 'numeric', min: 0, max: 1e-10, tolerance: 1e-12 } }, [{ key: 5e-11 }, { key: 2e-11 }]);
     const rounds = tiny.find((g) => g.name === 'round numbers');
     check('the round-numbers guesser stays inside a tiny range', rounds && rounds.hits > 2 / 12 && rounds.hits <= 2 * (2 / 10), short(tiny));
+    const fine = guessersFor({ input: { kind: 'numeric', min: 0, max: 1e-15, tolerance: 1e-17 } }, [{ key: 1e-16 }, { key: 5e-16 }, { key: 9e-16 }]);
+    check('on a range of tiny numbers a guess hits only the keys within the tolerance', fine.find((g) => g.name === 'middle of the range').hits === 1 && fine.find((g) => g.name === 'best constant').hits === 1, short(fine));
+    check('a leading decimal point is not read as thousands', !numbersIn('.500').includes(500) && !numbersIn('0.500').includes(500) && numbersIn('1.234').includes(1234), short(numbersIn('0.500')));
+    // Answers the same distance either side of a key differ in the last bits
+    // of their distance (0.7 + 0.1 and 0.7 - 0.1).
+    const { firstBetterFurther } = await import(S + 'checks.js');
+    const sides = [{ distance: 0, result: { e: 0 } }, { distance: Math.abs(0.7 + 0.1 - 0.7), result: { e: 0.2 } }, { distance: Math.abs(0.7 - 0.1 - 0.7), result: { e: 0.1 } }, { distance: 0.5, result: { e: 0.9 } }];
+    let sided;
+    try { sided = firstBetterFurther(sides, 'e', true); } catch (err) { sided = String(err.message); }
+    check('answers the same distance either side of the key are not ordered by rounding', sided === null, short(sided));
+    let worse;
+    try { worse = firstBetterFurther([...sides, { distance: 0.6, result: { e: 0.5 } }], 'e', true); } catch (err) { worse = String(err.message); }
+    check('and a measure better further away is still found', worse && worse.distance === 0.6, short(worse));
 
     // Measures.
     // Away from the ends of the range (no answer clamped), answers 3 above and
@@ -479,18 +513,58 @@ section('Hostile or careless instruments cannot stall, crash or fool the checks'
     check(`counting ${CHECK.countMax} elements on a tall picture stays small and quick (${countMb.toFixed(0)} MB, ${Date.now() - t1} ms)`, many[0].value === CHECK.countMax && countMb < 300 && Date.now() - t1 < 15000, short(many));
     const tooMany = await measureClaims(dots(CHECK.countMax + 1), [{ type: 'count', name: 'dot' }], { widthPx: 320, margin: 1.5 });
     check('a count claim over more elements than the harness counts says so', !!tooMany[0].error && new RegExp(String(CHECK.countMax)).test(tooMany[0].error), short(tooMany));
+    // What a run holds at its peak, JavaScript objects and typed arrays both,
+    // sampled while it runs (the measuring yields between drawings).
+    // Garbage left by earlier sections is collected first, so freeing it
+    // cannot hide what the run holds.
+    const { setFlagsFromString } = await import('node:v8');
+    const { runInNewContext } = await import('node:vm');
+    setFlagsFromString('--expose-gc');
+    const collect = runInNewContext('gc');
+    const peakMb = async (run) => {
+        const used = () => { const m = process.memoryUsage(); return m.heapUsed + m.arrayBuffers; };
+        collect();
+        const start = used();
+        let peak = start;
+        const sampler = setInterval(() => { peak = Math.max(peak, used()); }, 1);
+        const t = Date.now();
+        try {
+            const value = await run();
+            peak = Math.max(peak, used());
+            return { value, mb: (peak - start) / 1024 / 1024, ms: Date.now() - t };
+        } finally { clearInterval(sampler); }
+    };
     const labels = tree(`<svg viewBox="0 0 100 400">${Array.from({ length: SVG_LIMITS.texts }, (_, i) => `<text x="${5 + (i % 5) * 18}" y="${12 + Math.floor(i / 5) * 19}" font-size="8" fill="fg">${i}</text>`).join('')}</svg>`);
-    const rss1 = process.memoryUsage.rss();
-    const t2 = Date.now();
-    const pf = await pictureFacts(labels, REFERENCE_PALETTES, { widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: {}, coverage: cover() });
-    const textMb = (process.memoryUsage.rss() - rss1) / 1024 / 1024;
-    check(`judging ${SVG_LIMITS.texts} texts on a tall picture stays small (${textMb.toFixed(0)} MB, ${Date.now() - t2} ms)`, pf.texts.length === SVG_LIMITS.texts && textMb < 300 && pf.themes.light.textContrast.every((r) => r > 4.5), short({ textMb, first: pf.themes.light.textContrast.slice(0, 3) }));
+    const judged = await peakMb(() => pictureFacts(labels, REFERENCE_PALETTES, { widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: {}, coverage: cover() }));
+    const pf = judged.value;
+    check(`judging ${SVG_LIMITS.texts} texts on a tall picture stays small (${judged.mb.toFixed(0)} MB at most, ${judged.ms} ms)`, pf.texts.length === SVG_LIMITS.texts && judged.mb < 300 && pf.themes.light.textContrast.every((r) => r > 4.5), short({ mb: judged.mb, first: pf.themes.light.textContrast.slice(0, 3) }));
+    const bigLabels = tree(`<svg viewBox="0 0 100 400">${Array.from({ length: SVG_LIMITS.texts }, (_, i) => `<text x="${(i % 4) * 5}" y="${100 + (i % 7) * 40}" font-size="300" fill="fg">WWW</text>`).join('')}</svg>`);
+    const judgedBig = await peakMb(() => pictureFacts(bigLabels, { light: REFERENCE_PALETTES.light }, { widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: {}, coverage: cover() }));
+    check(`judging ${SVG_LIMITS.texts} huge texts stays small (${judgedBig.mb.toFixed(0)} MB at most, ${judgedBig.ms} ms)`, judgedBig.mb < 200 && judgedBig.value.themes.light.textContrast.every((r) => r === null || r > 4.5), short({ mb: judgedBig.mb, first: judgedBig.value.themes.light.textContrast.slice(0, 3) }));
+    const slabs = tree(`<svg viewBox="0 0 100 400">${Array.from({ length: 30 }, (_, i) => `<rect data-name="slab" x="${-150 + (i % 6) * 20}" y="${-600 + Math.floor(i / 6) * 150}" width="300" height="1200" fill="accent"/>`).join('')}</svg>`);
+    const slabCount = await peakMb(() => measureClaims(slabs, [{ type: 'count', name: 'slab' }], { widthPx: CHECK.claimWidthPx, margin: 1.5 }));
+    check(`counting 30 large overlapping elements stays small (${slabCount.mb.toFixed(0)} MB at most, ${slabCount.ms} ms)`, slabCount.value[0].value === 30 && slabCount.mb < 150, short(slabCount));
+    const ghost = await measureClaims(tree('<svg viewBox="0 0 100 25"><rect data-name="whole" width="100" height="10" fill="fg"/><rect data-name="part" width="50" height="10" fill="accent" opacity="0"/>'
+        + '<rect data-name="faint" width="50" height="10" fill="accent" fill-opacity="0"/></svg>'), [{ type: 'share', part: 'part', whole: 'whole' }, { type: 'share', part: 'faint', whole: 'whole' }], { widthPx: 320 });
+    check('a share drawn at opacity 0 is measured as nothing', ghost.every((c) => c.raw === 0), short(ghost));
+    // A half-transparent black part on a black whole is black on black,
+    // though over the light background it would be mid grey.
+    const onWhole = tree('<svg viewBox="0 0 100 25"><rect data-name="whole" width="100" height="25" fill="#000000"/><rect data-name="part" width="50" height="25" fill="#000000" fill-opacity="0.5"/></svg>');
+    const pw = await pictureFacts(onWhole, { light: REFERENCE_PALETTES.light }, { widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx,
+        roles: { part: { role: 'part', whole: 'whole', wholes: ['whole'] }, whole: { role: 'whole', wholes: [] } }, coverage: cover() });
+    const partOnWhole = pw.themes.light.marks.find((m) => m.name === 'part' && m.against === 'whole');
+    check('a part is judged as it shows on its whole, not on the background', partOnWhole && partOnWhole.ratio < 1.5, short(pw.themes.light.marks));
+    const { rolesOf } = await import(S + 'facts.js');
+    let merged;
+    try { merged = rolesOf([{ type: 'share', part: 'p', whole: 'w' }, { type: 'count', name: 'p' }, { type: 'count', name: 'w' }]); } catch (err) { merged = String(err.message); }
+    check('a name used by several claims keeps every role\'s check', merged?.p?.wholes?.includes('w') && merged.p.role !== 'whole' && merged.w.role === 'mark', short(merged));
 
     // Pictures a learner could not read, which the old checks let through.
     const cases = [
         ['three of four bars drawn in the background colour', variant('bars', ['fill="series-${i + 1}"', 'fill="${i ? \'bg\' : \'series-1\'}"']), 4, 'contrast'],
         ['bars in the background colour outlined by a hairline', variant('bars', ['fill="series-${i + 1}"', 'fill="bg" stroke="fg" stroke-width="0.01"']), 4, 'contrast'],
-        ['a ring whose track is invisible', variant('chart', ['stroke="border" stroke-width="24"/>', 'stroke="border" stroke-width="24" opacity="0"/>']), 4, 'contrast'],
+        // An invisible whole draws nothing, so no share of it can be measured.
+        ['a ring whose track is invisible', variant('chart', ['stroke="border" stroke-width="24"/>', 'stroke="border" stroke-width="24" opacity="0"/>']), 2, 'claim'],
         ['a bar whose track is the background colour', variant('chart', ['height="24" fill="border"/>', 'height="24" fill="bg"/>']), 4, 'contrast'],
         ['bar labels drawn in the border colour', variant('bars', ['text-anchor="end" fill="fg"', 'text-anchor="end" fill="border"']), 4, 'text-contrast'],
         ['a shape drawn far outside the frame', variant('bars', ['${bars}</svg>', '${bars}<rect x="1000" y="0" width="50" height="50" fill="accent"/></svg>']), 4, 'clipped'],

@@ -610,8 +610,9 @@ different cases, covered with the other limits under "What is NOT protected".
   handle; one such process runs at a time. A picture is SVG text, and no SVG library is given
   it: `svg.js` reads it against an allowlist of ten elements and their attributes with no DOM,
   refuses everything else (scripts, links, images, styles, any named entity beyond XML's five,
-  a DOCTYPE) and anything too large to draw quickly (coordinates beyond a million units, over
-  100 texts, dash patterns of more than 10,000 dashes), and `render.js` draws the resulting tree with canvas calls in the same child, so
+  a DOCTYPE) and anything too large to draw quickly (coordinates, nested transforms or arcs
+  reaching beyond a million units, over 100 texts, dash patterns of more than 10,000 dashes),
+  and `render.js` draws the resulting tree with canvas calls in the same child, so
   the only text a native parser reads is path data rewritten from parsed numbers. The result is
   a PNG; no SVG an instrument wrote reaches a page. Pinned by `tools/instrument-gates.mjs`.
 - **An upload is bounded in the aggregate, not only per file** (`server/uploadGuard.js`). A

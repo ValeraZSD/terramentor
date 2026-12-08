@@ -66,13 +66,23 @@ function fitMargin(tree) {
     return Math.min(1.5, over + 0.05);
 }
 
-/** Which named elements check 4 judges, and against what, from the item's claims. */
-function rolesOf(claims = []) {
+/**
+ * Which named elements check 4 judges, and against what, from the item's
+ * claims (exported for the gate). A name several claims use keeps the
+ * strictest role and every whole it lies on: only a name that is nothing
+ * but a whole may be as quiet as the theme's borders.
+ */
+export function rolesOf(claims = []) {
     const roles = Object.create(null); // a mark may be named "constructor"
+    const put = (name, role, whole = null) => {
+        const r = (roles[name] ??= { role, wholes: [] });
+        if (r.role === 'whole' && role !== 'whole') r.role = role;
+        if (whole !== null && !r.wholes.includes(whole)) r.wholes.push(whole);
+    };
     for (const c of claims) {
-        if (c.type === 'share') { roles[c.part] = { role: 'part', whole: c.whole }; roles[c.whole] ??= { role: 'whole' }; }
-        if (c.type === 'position') { roles[c.mark] = { role: 'mark' }; roles[c.scale] ??= { role: 'scale' }; }
-        if (c.type === 'count') roles[c.name] = { role: 'mark' };
+        if (c.type === 'share') { put(c.part, 'part', c.whole); put(c.whole, 'whole'); }
+        if (c.type === 'position') { put(c.mark, 'mark'); put(c.scale, 'scale'); }
+        if (c.type === 'count') put(c.name, 'mark');
     }
     return roles;
 }

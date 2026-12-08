@@ -105,9 +105,12 @@ function readings(s) {
     const parts = body.split(/[.,]/);
     if (parts.length === 1) out.push(Number(body));
     else if (parts.length === 2) out.push(Number(`${parts[0]}.${parts[1]}`));
-    // Grouped thousands, with a decimal part after the last separator or not.
-    if (parts.length >= 2 && parts.slice(1).every((p) => p.length === 3)) out.push(Number(parts.join('')));
-    if (parts.length >= 3 && parts.slice(1, -1).every((p) => p.length === 3)) out.push(Number(`${parts.slice(0, -1).join('')}.${parts.at(-1)}`));
+    // Grouped thousands, with a decimal part after the last separator or not;
+    // the first group is one to three digits and not a lone 0 (".500" and
+    // "0.500" are a half).
+    const grouped = /^[1-9]\d{0,2}$/.test(parts[0]);
+    if (grouped && parts.length >= 2 && parts.slice(1).every((p) => p.length === 3)) out.push(Number(parts.join('')));
+    if (grouped && parts.length >= 3 && parts.slice(1, -1).every((p) => p.length === 3)) out.push(Number(`${parts.slice(0, -1).join('')}.${parts.at(-1)}`));
     return out.filter(Number.isFinite).map((n) => sign * n);
 }
 
@@ -148,6 +151,34 @@ function leakTest(entries, manifest, field) {
     return { a, b, p, leak: p < CHECK.leakP && a >= Math.max(CHECK.leakMin, CHECK.leakShare * entries.length) };
 }
 
+/**
+ * The first answer whose measure is better than the worst one strictly
+ * nearer the key, as `{ distance, than }`, or null (exported for the gate).
+ * Distances that differ only in their last bits (0.7 + 0.1 and 0.7 - 0.1,
+ * each from 0.7) are one distance, and answers at one distance are not
+ * ordered.
+ */
+export function firstBetterFurther(rows, name, lower) {
+    const byDistance = rows.filter((m) => m.distance !== null && m.result && typeof m.result === 'object').sort((x, y) => x.distance - y.distance);
+    const worse = (a, b) => (lower ? a > b : a < b);
+    let worst = null; // { value, distance } over strictly smaller distances
+    let pending = null;
+    let runFrom = null;
+    for (const row of byDistance) {
+        const { distance } = row;
+        if (runFrom === null || distance - runFrom > 1e-9 * Math.max(distance, runFrom)) {
+            if (pending && (!worst || worse(pending.value, worst.value))) worst = pending;
+            pending = null;
+            runFrom = distance;
+        }
+        const value = Object.hasOwn(row.result, name) ? row.result[name] : undefined;
+        if (typeof value !== 'number') continue;
+        if (worst && (lower ? value < worst.value - 1e-9 : value > worst.value + 1e-9)) return { distance, than: worst.distance };
+        if (!pending || worse(value, pending.value)) pending = { value, distance };
+    }
+    return null;
+}
+
 // ---- check 3: blind guessers --------------------------------------------------------------------
 
 /** The blind guessers' hits on a pool of items (exported for the gate). */
@@ -160,7 +191,10 @@ export function guessersFor(manifest, items) {
         const { min, max, tolerance: tol } = manifest.input;
         const span = max - min;
         const keys = items.map((it) => it.key);
-        const within = (answer, key) => Math.abs(answer - key) <= tol * (1 + 1e-9) + 1e-12;
+        // Rounding slack in proportion to the range: a fixed 1e-12 would swallow a
+        // range of tiny numbers whole.
+        const slack = span * 1e-12;
+        const within = (answer, key) => Math.abs(answer - key) <= tol * (1 + 1e-9) + slack;
         const hitsOf = (answer) => keys.filter((k) => within(answer, k)).length;
         add('uniform', keys.reduce((s, k) => s + (Math.min(max, k + tol) - Math.max(min, k - tol)) / span, 0));
         // The best single answer: the window of width twice the tolerance that
@@ -168,7 +202,7 @@ export function guessersFor(manifest, items) {
         const sorted = [...keys].sort((x, y) => x - y);
         let best = 0;
         for (let i = 0, j = 0; i < sorted.length; i++) {
-            while (sorted[i] - sorted[j] > 2 * tol * (1 + 1e-9) + 1e-12) j++;
+            while (sorted[i] - sorted[j] > 2 * tol * (1 + 1e-9) + slack) j++;
             best = Math.max(best, i - j + 1);
         }
         add('best constant', best);
@@ -324,27 +358,9 @@ function checkBehaviour(manifest, kind, facts) {
             for (const d of declared) if (!Object.hasOwn(r, d.name)) measureList.push(finding('measure', `measure leaves out the declared measure "${d.name}".`, e));
         }
         if (numeric) {
-            const byDistance = [...e.measures].filter((m) => m.distance !== null && m.result && typeof m.result === 'object').sort((x, y) => x.distance - y.distance);
             for (const d of declared) {
-                // Each answer against the worst one strictly nearer the key
-                // (answers at the same distance are not ordered).
-                const lower = d.direction === 'lower';
-                let worst = null; // { value, distance } over strictly smaller distances
-                let pending = null;
-                for (let i = 0; i < byDistance.length; i++) {
-                    const { distance } = byDistance[i];
-                    const value = Object.hasOwn(byDistance[i].result, d.name) ? byDistance[i].result[d.name] : undefined;
-                    if (i && distance !== byDistance[i - 1].distance && pending) {
-                        if (!worst || (lower ? pending.value > worst.value : pending.value < worst.value)) worst = pending;
-                        pending = null;
-                    }
-                    if (typeof value !== 'number') continue;
-                    if (worst && (lower ? value < worst.value - 1e-9 : value > worst.value + 1e-9)) {
-                        measureList.push(finding('measure', `The measure "${d.name}" is better for an answer ${round(distance, 3)} from the key than for one ${round(worst.distance, 3)} from it; a measure gets worse as an answer gets further from the key.`, e));
-                        break;
-                    }
-                    if (!pending || (lower ? value > pending.value : value < pending.value)) pending = { value, distance };
-                }
+                const better = firstBetterFurther(e.measures, d.name, d.direction === 'lower');
+                if (better) measureList.push(finding('measure', `The measure "${d.name}" is better for an answer ${round(better.distance, 3)} from the key than for one ${round(better.than, 3)} from it; a measure gets worse as an answer gets further from the key.`, e));
             }
         }
     }
