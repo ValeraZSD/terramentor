@@ -32,8 +32,14 @@ On the phone:
 4. Install Tailscale, sign in **to the same account**.
 5. Scan the code. It connects the phone, which then opens the app at the
    computer's `https://…ts.net` address with no password. Add it to your home
-   screen.
+   screen. On an iPhone or iPad, do it the other way round: open the address in
+   Safari, add it to the Home Screen, open the new icon and press *Scan code*
+   there ([The phone](#5-the-phone) below). The address is under *Can't scan? Open this address on
+   the phone*, beside the code. Copy it and delete the `#pair=…` end: that end is
+   the one-time code, and if Safari opens it, the Safari tab uses it up and the
+   icon cannot.
 
+The computer has to stay on and awake while you use the app from the phone.
 That is the whole thing. The rest of this page explains each step and what to do
 when one of them does not go to plan.
 
@@ -128,16 +134,26 @@ Everyone on your tailnet can REACH the app once step 2 is done. Who gets IN:
 
 Install Tailscale from the App Store or Play Store, sign in to **the same
 account**, and leave it connected. Open the `https://…ts.net` address in Safari
-or Chrome, and connect it with the code from the computer (*Scan code*).
+or Chrome.
 
-Then install it as an app:
+On an iPhone or iPad, add it to the Home Screen first and connect from the icon:
+an icon can keep its own sign-in, apart from the Safari tab. The tab says how
+(Share, the square with an arrow, then *Add to Home Screen*); open the new icon
+and connect it with the code from the computer (*Scan code*).
 
-- **iPhone:** Safari → Share → *Add to Home Screen*
-- **Android:** Chrome → ⋮ → *Install app* / *Add to Home screen*
+On Android, connect it with the code in Chrome, then install it as an app:
+Chrome → ⋮ → *Install app* / *Add to Home screen*.
 
 You get an icon, a full-screen app with no address bar, and it remembers you are
 signed in. Reviews, the feed, your courses and the atlas all work; so does
 everything that needs the model, because the model call happens on the computer.
+When the phone cannot reach the computer (it is asleep, off, or the app is
+closed), a line under the header says so and anything that needs the computer
+waits for it. An answer the model checks (a short written answer or code) stays
+in its box, unmarked, and Check waits until the computer answers again; in the
+feed, choices, numbers, filled-in blanks and answers you put in order are still
+checked on the phone. A mastery check keeps your answers, and *Submit mastery check* works again
+once the computer answers.
 
 ---
 

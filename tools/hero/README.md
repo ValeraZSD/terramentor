@@ -1,9 +1,10 @@
 # The README hero clip
 
 `docs/screenshots/hero.webp` is one continuous take of the app on a scratch library: an empty
-library, a new course drafted by the model (as a captioned time-lapse), a topic explained with a
-drawing by the assistant, then a question answered and marked. These two scripts film it again
-without spending anything on the model.
+library, the New course form with a callout on Course material (your own files and links), the
+course drafted by the model (as a captioned time-lapse), Start Studying, the first lesson with its
+animation drawn on Draw it (a second time-lapse), then its question answered and marked. These two
+scripts film it again without spending anything on the model.
 
 | file | what it does |
 |---|---|
@@ -42,7 +43,7 @@ node tools/hero/film.mjs --recorder <demo.mjs> --cassettes <dir> \
   feed never shows a writer at work. The cut is invisible: the finished run is the same picture
   before and after it.
 - `--until created|opened` stops after that scene (for trying a change quickly).
-- `HERO_NAME`, `HERO_DESCRIPTION` change the course typed in; `LAPSE` and `ANSWER_LAPSE` the
+- `HERO_NAME`, `HERO_DESCRIPTION` change the course typed in; `LAPSE` and `DRAW_LAPSE` the
   time-lapse speeds (3 and 4).
 
 ### Why replies need three ways to match
