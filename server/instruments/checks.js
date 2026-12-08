@@ -102,7 +102,12 @@ const RATIO_NUMBERS = 24;
 function readings(s) {
     const [, mantissa, exponent] = /^(.*?)(?:[eE]([-+]?\d+))?$/.exec(s);
     const read = plainReadings(mantissa);
-    return exponent === undefined ? read : read.map((n) => Number(`${n}e${exponent}`)).filter(Number.isFinite);
+    if (exponent === undefined) return read;
+    // A mantissa JavaScript writes with its own exponent ("1e-7") adds it.
+    return read.map((n) => {
+        const [digits, own] = n.toExponential().split('e');
+        return Number(`${digits}e${Number(own) + Number(exponent)}`);
+    }).filter(Number.isFinite);
 }
 
 function plainReadings(s) {
@@ -213,6 +218,15 @@ export function claimAllowance(manifest, claim) {
     if (claim.value !== undefined) return { allowed, finer: false };
     const reach = numericWindow(tolerance);
     return allowed <= reach ? { allowed, finer: false } : { allowed: reach, finer: true };
+}
+
+/**
+ * Whether a claim measured `off` from what it should show misses its
+ * allowance (exported for the gate): by more than a rounding error of the
+ * allowance itself, so a range of tiny numbers is held as tightly as any.
+ */
+export function claimMisses(off, allowed) {
+    return off > allowed * (1 + 1e-9);
 }
 
 // ---- check 3: blind guessers --------------------------------------------------------------------
@@ -359,7 +373,7 @@ function checkBehaviour(manifest, kind, facts) {
             const expected = stated ? c.claim.value : e.item.key;
             const off = Math.abs((c.claim.type === 'count' ? Math.round(c.value) : c.value) - expected);
             worst = Math.max(worst, off);
-            if (off > allowed + 1e-9) {
+            if (claimMisses(off, allowed)) {
                 fail(what, finding('claim', `The picture does not show what its claim says: ${what} measures ${round(c.value, 2)}, but ${stated ? 'the claim states' : 'the key is'} ${expected} (allowed: ${c.claim.type === 'count' ? 'exactly' : `±${round(allowed, 3)}`}).`, e));
             }
         }
@@ -544,7 +558,9 @@ export async function runChecks(instrument, { baseSeed, gather = gatherHere } = 
     const seed = baseSeed ?? randomBytes(8).toString('hex');
     // A manifest nested deeper than the contract allows is refused by check 1
     // below; hashing it would recurse that deep first.
-    const version = nestingOf(manifest, LIMITS.manifestDepth) > LIMITS.manifestDepth ? null : instrumentVersion({ kind, manifest, code });
+    // Code or a kind that is not a string is refused there too, however deep.
+    const hashable = typeof kind === 'string' && typeof code === 'string' && nestingOf(manifest, LIMITS.manifestDepth) <= LIMITS.manifestDepth;
+    const version = hashable ? instrumentVersion({ kind, manifest, code }) : null;
     const checks = [];
     const report = (facts, guess = null) => {
         for (let id = checks.length + 1; id <= 4; id++) checks.push({ id, name: NAMES[id], passed: null, skipped: true, reason: 'Not run: an earlier check failed.', findings: [], stats: {} });

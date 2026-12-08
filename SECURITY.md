@@ -601,8 +601,8 @@ different cases, covered with the other limits under "What is NOT protected".
   are written in JavaScript inside the engine, and `Date`, `performance`, `Math.random` and
   `Intl` are removed. Every call gets a fresh runtime and context, QuickJS's own 32 MB
   allocation limit, a 256 KB stack and a 500 ms deadline; the engine's fixed 64 MB WebAssembly
-  memory cannot grow, is shared by the calls in one child process (an engine whose call was
-  stopped is replaced with a new one), and is the ceiling for everything they hold; its log and its result
+  memory cannot grow, is shared by the calls in one child process (an engine that faults, or
+  whose call cannot be cleaned up, is replaced with a new one), and is the ceiling for everything they hold; its log and its result
   are capped inside the engine with references taken before the instrument's code runs, and
   the result again in UTF-8 bytes on the host. The
   engine runs in a child process (`checkProcess.js`, started through `server/isolatedProcess.js`)
