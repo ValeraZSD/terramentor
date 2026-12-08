@@ -61,6 +61,7 @@ section('What every build carries');
     check('THIRD_PARTY_NOTICES.md names Noto Sans, its licence and where it ships', /Noto Sans/.test(notices) && /Open Font License/.test(notices) && /server\/instruments\/fonts/.test(notices));
     const security = readFileSync(join(root, 'SECURITY.md'), 'utf8');
     check('SECURITY.md describes the instrument runner (QuickJS, child process, SVG allowlist)', /instrument/i.test(security) && /QuickJS/.test(security) && /allowlist/i.test(security));
+    check('SECURITY.md names the fixed engine memory as the ceiling, not a per-call share', /64 MB/.test(security) && !/single call may use 32 MB/.test(security));
     const { runtimeSources } = await import('./lib/runtimeSources.mjs');
     check('the server reads the client palette helpers, so both builds ship them', runtimeSources(root).includes('src/components/visuals/palette.ts'));
     const docker = readFileSync(join(root, 'Dockerfile'), 'utf8');
@@ -117,11 +118,32 @@ const { parseSvg, serializeSvg, SVG_LIMITS } = await import(S + 'svg.js');
         ['nesting too deep', `<svg viewBox="0 0 10 10">${'<g>'.repeat(SVG_LIMITS.depth + 1)}${'</g>'.repeat(SVG_LIMITS.depth + 1)}</svg>`],
         ['a non-finite number', '<svg viewBox="0 0 10 10"><rect width="1e999" height="1"/></svg>'],
         ['a negative size', '<svg viewBox="0 0 10 10"><rect width="-1" height="1"/></svg>'],
+        // Names that exist on every JavaScript object are not on the allowlist.
+        ['an element named after an object property', '<svg viewBox="0 0 10 10"><toString/></svg>'],
+        ['an element named constructor, with an attribute', '<svg viewBox="0 0 10 10"><constructor x="1"/></svg>'],
+        ['an entity named after an object property', '<svg viewBox="0 0 10 10"><text x="1" y="5">&toString;</text></svg>'],
+        ['the entity __proto__', '<svg viewBox="0 0 10 10"><text x="1" y="5">&__proto__;</text></svg>'],
+        ['a viewBox too small to draw', '<svg viewBox="0 0 1e-308 1e-308"></svg>'],
+        ['a coordinate far beyond any picture', '<svg viewBox="0 0 100 100"><line x1="0" y1="0" x2="1e9" y2="0" stroke="fg"/></svg>'],
+        ['path data that runs far beyond any picture', `<svg viewBox="0 0 100 100"><path d="M0 0 ${'l900000 0 '.repeat(3)}" stroke="fg"/></svg>`],
+        ['a transform that scales far beyond any picture', '<svg viewBox="0 0 100 100"><g transform="scale(1000000) scale(1000000)"></g></svg>'],
+        ['a dash pattern that makes millions of dashes', '<svg viewBox="0 0 100 100"><line x1="0" y1="0" x2="100000" y2="0" stroke="fg" stroke-dasharray="0.001"/></svg>'],
+        ['a dash pattern inherited from a group', '<svg viewBox="0 0 100 100"><g stroke-dasharray="0.001"><line x1="0" y1="0" x2="100000" y2="0" stroke="fg"/></g></svg>'],
+        ['a polygon without points', '<svg viewBox="0 0 100 100"><polygon fill="accent"/></svg>'],
+        ['a polyline without points', '<svg viewBox="0 0 100 100"><polyline stroke="fg"/></svg>'],
+        ['a path without data', '<svg viewBox="0 0 100 100"><path fill="accent"/></svg>'],
+        ['more texts than a picture may hold', `<svg viewBox="0 0 100 100">${Array.from({ length: SVG_LIMITS.texts + 1 }, (_, i) => `<text x="1" y="5">${i}</text>`).join('')}</svg>`],
+        ['an xml-stylesheet instruction at the start', '<?xml-stylesheet type="text/xsl" href="x.xsl"?><svg viewBox="0 0 10 10"></svg>'],
     ];
     for (const [what, svg] of refusals) {
-        const r = parseSvg(svg);
+        let r;
+        try { r = parseSvg(svg); } catch (err) { r = { thrown: String(err?.message || err) }; }
         check(`refused: ${what}`, r.error && r.error.code === 'svg' && typeof r.error.message === 'string' && r.error.message.length > 10, short(r.error || 'accepted'));
     }
+    const dashed = parseSvg('<svg viewBox="0 0 100 100"><line x1="0" y1="0" x2="100" y2="0" stroke="fg" stroke-dasharray="0.5 0.5"/></svg>');
+    check('a fine dash pattern on a line inside the picture still parses', !dashed.error, short(dashed.error));
+    const full = parseSvg(`<svg viewBox="0 0 100 100">${Array.from({ length: SVG_LIMITS.texts }, (_, i) => `<text x="1" y="5">${i}</text>`).join('')}</svg>`);
+    check(`a picture with ${SVG_LIMITS.texts} texts still parses`, !full.error, short(full.error));
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +250,30 @@ const { loadSandbox, CALL_LIMITS } = await import(S + 'sandbox.js');
     check('a thrown error comes back with its class and message', !thrown.ok && thrown.error.message === 'TypeError: bad knob', short(thrown));
     const syntax = run('export function make( {');
     check('a syntax error comes back as one', !syntax.ok && /SyntaxError/.test(syntax.error.message), short(syntax));
+
+    // Model code can rewrite the built-ins before the harness reads its
+    // result; the log and the result envelope must not depend on them.
+    const logText = (r) => JSON.stringify(r.logs ?? null);
+    const hijack = run('Array.prototype.push = function () { return 0; }; Array.prototype.join = function () { return "x".repeat(1e6); };'
+        + ' String.prototype.slice = function () { return String(this); }; JSON.stringify = function () { return "x".repeat(1e6); };'
+        + ' export function make() { for (let i = 0; i < 100; i++) log("y".repeat(5000)); return { a: 1 }; }');
+    check('rewritten Array, String and JSON built-ins do not lift the log cap', hijack.ok && Array.isArray(hijack.logs) && hijack.logs.length === CALL_LIMITS.logLines
+        && hijack.logs.every((l) => typeof l === 'string' && l.length <= CALL_LIMITS.logChars), short({ ok: hijack.ok, error: hijack.error, n: hijack.logs?.length, len: logText(hijack).length }));
+    check('and the result still comes back as the value made', hijack.ok && JSON.stringify(hijack.value) === '{"a":1}', short(hijack.value));
+    const toJsonOnThrow = run('export function make() { log("before"); Array.prototype.toJSON = () => "x".repeat(10000000); throw new Error("e"); }');
+    check('a toJSON planted on arrays does not inflate the log read after a throw', !toJsonOnThrow.ok && logText(toJsonOnThrow).length < 2000 && toJsonOnThrow.logs[0] === 'before', short({ len: logText(toJsonOnThrow).length, error: toJsonOnThrow.error }));
+    const nullEnvelope = run('export function make() { Object.prototype.toJSON = () => null; log("kept"); return {}; }');
+    check('a toJSON planted on objects cannot break the result envelope', nullEnvelope.ok && nullEnvelope.value === null && nullEnvelope.logs[0] === 'kept', short(nullEnvelope));
+    const after = run('export function make() { return 2; }');
+    check('and the next call runs normally', after.ok && after.value === 2, short(after));
+    const wide = run(`export function make() { return "€".repeat(${Math.ceil(CALL_LIMITS.resultBytes / 2)}); }`);
+    check('the result cap counts UTF-8 bytes, not characters', !wide.ok && wide.error.limit === 'size', short(wide.error));
+    const thrownBig = run('export function make() { const a = []; for (let i = 0; i < 100000; i++) a.push("x".repeat(100) + i); throw a; }');
+    check('a large thrown value is described in a short sentence', !thrownBig.ok && thrownBig.error.message.length < 300, short(thrownBig.error));
+    const longMessage = run('export function make() { throw new Error("m".repeat(5000000)); }');
+    check('a thrown error with a huge message is described in a short sentence', !longMessage.ok && longMessage.error.message.length < 600 && /Error/.test(longMessage.error.message), short(longMessage.error).slice(0, 200));
+    const getter = run('export function make() { const e = new Error("x"); Object.defineProperty(e, "message", { get() { for (;;) {} } }); throw e; }');
+    check('an error whose message is an endless getter is still described', !getter.ok && typeof getter.error.message === 'string', short(getter.error));
 }
 
 // ---------------------------------------------------------------------------
@@ -355,6 +401,138 @@ section('Each deterministic mutant is caught by the check that should catch it')
 }
 
 // ---------------------------------------------------------------------------
+section('Hostile or careless instruments cannot stall, crash or fool the checks');
+{
+    const { validateManifest, canonicalJson, instrumentVersion, CHECK } = await import(S + 'contract.js');
+    const variant = (name, ...edits) => {
+        let code = FIXTURES[name].code;
+        for (const [from, to] of edits) {
+            if (!code.includes(from)) throw new Error(`variant edit not applicable: ${from}`);
+            code = code.split(from).join(to);
+        }
+        return { ...FIXTURES[name], code };
+    };
+    const withManifest = (name, change) => {
+        const manifest = structuredClone(FIXTURES[name].manifest);
+        change(manifest);
+        return { ...FIXTURES[name], manifest };
+    };
+    const firstCodes = (report) => ({ id: firstFailing(report)?.id ?? null, codes: codesOf(firstFailing(report)) });
+
+    // The manifest.
+    const huge = validateManifest(withManifest('chart', (m) => { m.input = { kind: 'numeric', min: -1e308, max: 1e308, tolerance: 1e307 }; }).manifest, 'item');
+    check('a numeric range too wide to subtract is refused', huge.some((f) => f.code === 'manifest' && /range/.test(f.message)), short(huge));
+    const heavy = validateManifest(withManifest('chart', (m) => { m.knobs.step.weights = [1e308, 1e308]; }).manifest, 'item');
+    check('knob weights whose sum overflows are refused', heavy.some((f) => /weights/.test(f.message)), short(heavy));
+    const holey = validateManifest(withManifest('chart', (m) => { m.knobs.step.values = [1, undefined]; }).manifest, 'item');
+    check('a knob value that is undefined is refused', holey.some((f) => /value/.test(f.message)), short(holey));
+    const sneaky = withManifest('explain', (m) => { m.rubric.anchors[0].levels.toString = 0; });
+    const sneakyFindings = validateManifest(sneaky.manifest, 'session');
+    check('an anchor scoring a criterion named after an object property is refused', sneakyFindings.some((f) => /toString/.test(f.message)), short(sneakyFindings));
+    check('a field left undefined does not change the version (JSON leaves it out)',
+        canonicalJson({ a: 1, b: undefined }) === canonicalJson({ a: 1 })
+        && instrumentVersion({ ...FIXTURES.chart, manifest: { ...FIXTURES.chart.manifest, exposure: undefined, confidence: undefined } })
+            === instrumentVersion({ ...FIXTURES.chart, manifest: Object.fromEntries(Object.entries(FIXTURES.chart.manifest).filter(([k]) => k !== 'exposure' && k !== 'confidence')) }));
+
+    // The parent's own text scans stay linear and see every number.
+    const { numbersIn, containsTokens, guessersFor } = await import(S + 'checks.js');
+    const minus = String.fromCharCode(0x2212);
+    check('a number written with the minus sign is read as negative', numbersIn(`${minus}20 degrees`).includes(-20), short(numbersIn(`${minus}20`)));
+    const ticks = Array.from({ length: 30 }, (_, i) => String(i * 10)).join(' ');
+    check('every number a text shows is read, not only the first ones', numbersIn(`${ticks} 777`).includes(777));
+    check('a thousands separator is read both ways', numbersIn('1,234 people').includes(1234));
+    const hay = 'a '.repeat(200000);
+    const needle = `${'a '.repeat(2000)}b`;
+    const t0 = Date.now();
+    const found = containsTokens(hay, needle);
+    const took = Date.now() - t0;
+    check(`a long near-miss text is scanned in linear time (${took} ms)`, found === false && took < 500, `${took} ms`);
+    check('and a real match is still found', containsTokens(`${hay}b c`, needle) === true && containsTokens('the key is red', 'is red') === true);
+    const tiny = guessersFor({ input: { kind: 'numeric', min: 0, max: 1e-10, tolerance: 1e-12 } }, [{ key: 5e-11 }, { key: 2e-11 }]);
+    const rounds = tiny.find((g) => g.name === 'round numbers');
+    check('the round-numbers guesser stays inside a tiny range', rounds && rounds.hits > 2 / 12 && rounds.hits <= 2 * (2 / 10), short(tiny));
+
+    // Measures.
+    // Away from the ends of the range (no answer clamped), answers 3 above and
+    // 3 below the key score 10 and 1, and both answers 6 away score 5: better
+    // than one nearer answer, though not than the one just before it.
+    const zigzag = variant('chart', ['return { error: Math.abs(Number(response) - key) };',
+        'const d = Number(response) - key; if (key < 25 || key > 75) return { error: Math.abs(d) };'
+        + ' return { error: d === 0 ? 0 : d === 3 ? 10 : d === -3 ? 1 : Math.abs(d) === 6 ? 5 : 100 };']);
+    const zz = await runChecks(zigzag, { baseSeed: 'hard-zigzag' });
+    check('a measure better further from the key is caught across equal distances', zz.passed === false && firstCodes(zz).codes.includes('measure'), short(firstCodes(zz)));
+    const named = withManifest('chart', (m) => { m.measures = [{ name: 'toString', direction: 'lower' }]; });
+    const nm = await runChecks({ ...named, code: named.code.replace('return { error: Math.abs(Number(response) - key) };', 'return {};') }, { baseSeed: 'hard-tostring' });
+    check('a declared measure named after an object property must be returned', nm.passed === false && firstCodes(nm).codes.includes('measure'), short(firstCodes(nm)));
+
+    // Claims.
+    const { measureClaims, pictureFacts } = await import(S + 'render.js');
+    const { fontCoverage: cover } = await import(S + 'font.js');
+    const tree = (svg) => { const r = parseSvg(svg); if (r.error) throw new Error(r.error.message); return r.tree; };
+    const none = await measureClaims(tree('<svg viewBox="0 0 100 100"><rect data-name="frame" width="10" height="10" fill="fg"/></svg>'), [{ type: 'count', name: 'dot' }], { widthPx: 320 });
+    check('a count claim on a picture with none of the elements measures 0', none[0].value === 0 && !none[0].error, short(none));
+    const dots = (n) => tree(`<svg viewBox="0 0 100 400">${Array.from({ length: n }, (_, i) => `<circle data-name="dot" cx="${10 + (i % 8) * 11}" cy="${10 + Math.floor(i / 8) * 11}" r="4" fill="accent"/>`).join('')}</svg>`);
+    const rss0 = process.memoryUsage.rss();
+    const t1 = Date.now();
+    const many = await measureClaims(dots(CHECK.countMax), [{ type: 'count', name: 'dot' }], { widthPx: 320, margin: 1.5 });
+    const countMb = (process.memoryUsage.rss() - rss0) / 1024 / 1024;
+    check(`counting ${CHECK.countMax} elements on a tall picture stays small and quick (${countMb.toFixed(0)} MB, ${Date.now() - t1} ms)`, many[0].value === CHECK.countMax && countMb < 300 && Date.now() - t1 < 15000, short(many));
+    const tooMany = await measureClaims(dots(CHECK.countMax + 1), [{ type: 'count', name: 'dot' }], { widthPx: 320, margin: 1.5 });
+    check('a count claim over more elements than the harness counts says so', !!tooMany[0].error && new RegExp(String(CHECK.countMax)).test(tooMany[0].error), short(tooMany));
+    const labels = tree(`<svg viewBox="0 0 100 400">${Array.from({ length: SVG_LIMITS.texts }, (_, i) => `<text x="${5 + (i % 5) * 18}" y="${12 + Math.floor(i / 5) * 19}" font-size="8" fill="fg">${i}</text>`).join('')}</svg>`);
+    const rss1 = process.memoryUsage.rss();
+    const t2 = Date.now();
+    const pf = await pictureFacts(labels, REFERENCE_PALETTES, { widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: {}, coverage: cover() });
+    const textMb = (process.memoryUsage.rss() - rss1) / 1024 / 1024;
+    check(`judging ${SVG_LIMITS.texts} texts on a tall picture stays small (${textMb.toFixed(0)} MB, ${Date.now() - t2} ms)`, pf.texts.length === SVG_LIMITS.texts && textMb < 300 && pf.themes.light.textContrast.every((r) => r > 4.5), short({ textMb, first: pf.themes.light.textContrast.slice(0, 3) }));
+
+    // Pictures a learner could not read, which the old checks let through.
+    const cases = [
+        ['three of four bars drawn in the background colour', variant('bars', ['fill="series-${i + 1}"', 'fill="${i ? \'bg\' : \'series-1\'}"']), 4, 'contrast'],
+        ['bars in the background colour outlined by a hairline', variant('bars', ['fill="series-${i + 1}"', 'fill="bg" stroke="fg" stroke-width="0.01"']), 4, 'contrast'],
+        ['a ring whose track is invisible', variant('chart', ['stroke="border" stroke-width="24"/>', 'stroke="border" stroke-width="24" opacity="0"/>']), 4, 'contrast'],
+        ['a bar whose track is the background colour', variant('chart', ['height="24" fill="border"/>', 'height="24" fill="bg"/>']), 4, 'contrast'],
+        ['bar labels drawn in the border colour', variant('bars', ['text-anchor="end" fill="fg"', 'text-anchor="end" fill="border"']), 4, 'text-contrast'],
+        ['a shape drawn far outside the frame', variant('bars', ['${bars}</svg>', '${bars}<rect x="1000" y="0" width="50" height="50" fill="accent"/></svg>']), 4, 'clipped'],
+        ['a letter running just off the edge', variant('bars', ['${bars}</svg>', '${bars}<text x="214" y="140" font-size="14" fill="fg">E</text></svg>']), 4, 'clipped'],
+    ];
+    for (const [what, instrument, id, code] of cases) {
+        const r = await runChecks(instrument, { baseSeed: `hard-${what}` });
+        const got = firstCodes(r);
+        check(`caught: ${what} (check ${id}, ${code})`, r.passed === false && got.id === id && got.codes.includes(code), short(got));
+    }
+
+    // The child stops a run whose calls keep hitting a limit, in every phase.
+    const { gatherFacts } = await import(S + 'facts.js');
+    const loopy = variant('chart', ['export function make(knobs, rng) {', 'export function make(knobs, rng) {\n    if (knobs.loop) for (;;) {}']);
+    const plain = { shape: 'bar', step: 1 };
+    const looping = { shape: 'bar', step: 1, loop: true };
+    const plan = {
+        sample: [{ seed: 1, knobs: plain }],
+        behaviour: Array.from({ length: 12 }, (_, i) => ({ seed: 10 + i, knobs: { ...plain, shape: ['ring', 'bar', 'gauge'][i % 3] } })),
+        pool: Array.from({ length: 12 }, (_, i) => ({ seed: 100 + i, knobs: plain })),
+        render: Array.from({ length: 20 }, (_, i) => ({ seed: 200 + i, knobs: looping })),
+    };
+    const t3 = Date.now();
+    const gathered = await gatherFacts({ kind: 'item', code: loopy.code, manifest: loopy.manifest, plan });
+    check(`a render phase whose calls all time out stops after ${CHECK.limitErrorsStop} (${Date.now() - t3} ms)`,
+        gathered.stopped === 'limit' && gathered.render.length === CHECK.limitErrorsStop, short({ stopped: gathered.stopped, render: gathered.render.length }));
+
+    // Serving items.
+    const t4 = Date.now();
+    const served = await renderItems(loopy, Array.from({ length: 20 }, (_, i) => ({ seed: i, knobs: looping })), { theme: 'light', widthPx: 320 });
+    const skipped = served.filter((r) => r.error && /skipped|not drawn/i.test(r.error.message)).length;
+    check(`serving items stops calling an instrument after ${CHECK.limitErrorsStop} limits (${Date.now() - t4} ms)`,
+        served.length === 20 && skipped === 20 - CHECK.limitErrorsStop, short(served.map((r) => r.error?.code)));
+    let emptyRefused = null;
+    try { await renderItems({ ...FIXTURES.chart, code: '' }, [{ seed: 1, knobs: plain }], { theme: 'light', widthPx: 320 }); } catch (err) { emptyRefused = err.message; }
+    check('serving items refuses an instrument with no code', !!emptyRefused && /no code/i.test(emptyRefused), short(emptyRefused));
+    let themeRefused = null;
+    try { await renderItems(FIXTURES.chart, [{ seed: 1, knobs: plain }], { theme: 'toString', widthPx: 320 }); } catch (err) { themeRefused = err.message; }
+    check('a theme named after an object property is refused in a sentence', !!themeRefused && /Unknown theme/.test(themeRefused), short(themeRefused));
+}
+
+// ---------------------------------------------------------------------------
 section('Instruments are stored by content and belong to a course');
 {
     const { default: db } = await import('../server/database.js');
@@ -379,6 +557,9 @@ section('Instruments are stored by content and belong to a course');
     let refused = false;
     try { saveInstrument(db, { projectId: project, ...FIXTURES.chart, kind: 'other', builtBy: 'x' }); } catch { refused = true; }
     check('an unknown kind is refused', refused);
+    let noManifest = null;
+    try { saveInstrument(db, { projectId: project, kind: 'item', manifest: undefined, code: 'x', builtBy: 'x' }); } catch (err) { noManifest = err.message; }
+    check('an instrument without a manifest object is refused in a sentence, not by the database', !!noManifest && /manifest object/i.test(noManifest), short(noManifest));
     db.prepare('DELETE FROM projects WHERE id = ?').run(project);
     check('deleting the course deletes its instruments and their check results',
         db.prepare('SELECT COUNT(*) AS n FROM instruments WHERE project_id = ?').get(project).n === 0
