@@ -106,7 +106,8 @@ Elsewhere in the app:
 - In the feed, Enter submits a typed answer and the verdict is announced, Partly right
   included.
 - Selected lesson text offers Explain: Tab from the selection reaches it, the explanation
-  panel takes focus when it is pressed and reads the explanation out when it arrives, and
+  panel takes focus when it is pressed and says it is working, the explanation arrives in a
+  live region, and
   Escape closes it and returns focus to the lesson.
 - When the computer the app runs on cannot be reached, a line under the header says so in a
   status region, so a screen reader reads it once; it goes when the computer answers again.

@@ -82,8 +82,8 @@ The server binds `127.0.0.1` by default. The supported way to reach your library
 security → *Other devices*, or, once you turn on *Let my Tailscale devices in* there (it starts
 off), a phone signed in to the same Tailscale account opens the app with no code while no password
 is set. On an iPhone, add the page to the Home Screen first and connect from the icon. When the
-phone cannot reach the computer, a line under the header says so and a typed answer waits,
-unmarked, until it is back. Step by step in [REMOTE_ACCESS.md](REMOTE_ACCESS.md).
+phone cannot reach the computer, a line under the header says so and an answer the model
+checks waits, unmarked, until it is back. Step by step in [REMOTE_ACCESS.md](REMOTE_ACCESS.md).
 
 ## Interface language
 

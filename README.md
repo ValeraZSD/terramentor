@@ -67,8 +67,9 @@ written by the model as code and checked before you see them. The assistant, ope
 screen, teaches the topic in front of you, answers from your own files, looks at a photo or a
 document you attach, and can change a course for you, its outline included: it shows the change
 first, and Undo takes it back. On a photo or a screenshot you attach, it can highlight the part
-it is talking about, and it finds what was said in your earlier chats. Select a word or a line
-in a lesson and Explain gives its meaning beside it, ready to keep as a flashcard.
+it is talking about, and it finds what was said in your earlier chats. Select a word or a
+phrase in a lesson and Explain gives its meaning beside it; a short term can be kept as a
+flashcard.
 
 Being asked about what you just read makes it stick better than reading it again, and more so
 when each answer comes with why it is right or wrong; both have strong research records.
@@ -77,7 +78,7 @@ when each answer comes with why it is right or wrong; both have strong research 
 
 ### Prove
 
-A topic is proven when you pass its mastery check, written from the topic's lessons (choices,
+A topic is proven when you pass its mastery check, written from the topic's lessons once they are all written (choices,
 numbers you work out, answers you type, steps you put in order, a sentence or an equation you
 build from pieces; code if you ask for it, with Python and JavaScript run against tests on your
 own device), or when you work an exercise on paper, photograph it and have it marked. A typed

@@ -131,7 +131,7 @@ account**, and leave it connected. Open the `https://…ts.net` address in Safar
 or Chrome.
 
 On an iPhone or iPad, add it to the Home Screen first and connect from the icon:
-an icon keeps its own sign-in, apart from the Safari tab. The tab says how
+an icon can keep its own sign-in, apart from the Safari tab. The tab says how
 (Share, the square with an arrow, then *Add to Home Screen*); open the new icon
 and connect it with the code from the computer (*Scan code*).
 
@@ -142,9 +142,11 @@ You get an icon, a full-screen app with no address bar, and it remembers you are
 signed in. Reviews, the feed, your courses and the atlas all work; so does
 everything that needs the model, because the model call happens on the computer.
 When the phone cannot reach the computer (it is asleep, off, or the app is
-closed), a line under the header says so and each screen waits for it. An
-answer you typed stays in its box, unmarked, and Check waits until the computer
-answers again; a code question the phone runs itself is still checked.
+closed), a line under the header says so and anything that needs the computer
+waits for it. An answer the model checks (a short written answer or code) stays
+in its box, unmarked, and Check waits until the computer answers again; choices,
+numbers, filled-in blanks and answers you put in order are still checked on the
+phone.
 
 ---
 

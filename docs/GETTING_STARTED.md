@@ -90,8 +90,8 @@ Inside, topics form a tree. Two rules are worth knowing:
 Deleting a course, a topic, a note, a card, a quiz or a link moves it to Settings → Library &
 about → *Recently deleted*, from where it comes back with everything you studied in it.
 
-Projects shows every course on one grid of cards, whatever its shape, each counting its topics
-and phases.
+Projects shows every course on one grid of cards, whatever its shape, each counting its topics,
+and its phases where it has any.
 
 **New course** first asks whether to create a course or import one. **Create a course** asks for
 a name, what you want to learn, and optionally its material: any number of files and links (a web
@@ -218,8 +218,9 @@ Ways to bring things in, and to ask about them:
   looks there itself.
 - **Explain**: select a word, a phrase or a formula in a lesson and press **Explain** for its
   meaning beside it; a short term can then be added as a flashcard.
-- **Word lists**: **New course → Import a course** also takes a word list (one word per line, or
-  a word and its translation), pasted or opened, and makes it a deck. The words a lesson glosses,
+- **Word lists**: **New course → Create a course → Or make flashcards from a word list** takes a
+  word list (one word per line, or a word and its translation), typed, pasted or opened from a
+  .csv, .tsv or .txt file, and makes it a deck; **Import a course** opens such a file the same way. The words a lesson glosses,
   and the key terms of any other lesson, come back as flashcards on their own.
 
 All of it is written by the model you connected on the welcome screen; change it in Settings → AI
