@@ -137,6 +137,14 @@
         panel.setAttribute('data-boot-guard', '');
         panel.setAttribute('role', 'alert');
         // Style properties, not a style attribute: the CSP refuses inline styles.
+        // The app's page colour and its primary button, read from the
+        // stylesheet's variables when the stylesheet loaded; the system's
+        // own colours when it did not (then the variables are not there).
+        var root = document.documentElement;
+        var styled = false;
+        try { styled = !!getComputedStyle(root).getPropertyValue('--accent-rgb').trim(); } catch (e) { /* no styles */ }
+        var dark = styled && root.classList.contains('dark');
+        var accent = 'rgb(var(--accent-rgb, 3 105 161))';
         var s = panel.style;
         s.position = 'fixed';
         s.top = s.right = s.bottom = s.left = '0';
@@ -146,19 +154,37 @@
         s.alignItems = 'center';
         s.justifyContent = 'center';
         s.padding = '1.5rem';
-        s.background = 'Canvas';
-        s.color = 'CanvasText';
+        s.background = styled ? (dark ? 'rgb(var(--c-slate-900))' : 'rgb(var(--c-slate-100))') : 'Canvas';
+        s.color = styled ? (dark ? 'rgb(var(--c-slate-100))' : 'rgb(var(--c-slate-800))') : 'CanvasText';
         s.font = '1.125rem/1.5 system-ui, sans-serif';
         s.textAlign = 'center';
         var line = document.createElement('p');
         line.textContent = words[0];
-        line.style.margin = '0 0 1rem';
+        line.style.margin = '0 0 1.25rem';
         var button = document.createElement('button');
         button.type = 'button';
         button.textContent = words[1];
-        button.style.font = 'inherit';
-        button.style.padding = '0.5rem 1.25rem';
-        button.style.cursor = 'pointer';
+        var b = button.style;
+        b.font = '500 1rem/1.25 system-ui, sans-serif';
+        b.minHeight = '2.75rem';
+        b.padding = '0.5rem 1.25rem';
+        b.cursor = 'pointer';
+        b.background = accent;
+        b.color = '#fff';
+        b.border = '0';
+        b.borderRadius = '0.5rem';
+        b.boxShadow = '0 1px 2px rgb(0 0 0 / 0.05)';
+        b.outlineOffset = '2px';
+        // The app's focus ring, for a keyboard only (the page focuses the
+        // button so Enter presses it; a mouse needs no ring).
+        button.addEventListener('focus', function () {
+            var keyboard = true;
+            try { keyboard = button.matches(':focus-visible'); } catch (e) { /* an older browser: show it */ }
+            b.outline = keyboard ? '2px solid ' + accent : 'none';
+        });
+        button.addEventListener('blur', function () { b.outline = 'none'; });
+        button.addEventListener('pointerenter', function () { b.background = 'rgb(var(--accent-rgb, 3 105 161) / 0.9)'; });
+        button.addEventListener('pointerleave', function () { b.background = accent; });
         button.addEventListener('click', function () {
             button.disabled = true;
             (online ? repair() : Promise.resolve()).then(function () { location.reload(); });
