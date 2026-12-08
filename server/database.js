@@ -1422,6 +1422,11 @@ try {
     FROM feed_items f
     WHERE f.kind = 'lesson' AND f.node_id IN (SELECT id FROM nodes)
       AND NOT EXISTS (SELECT 1 FROM lessons l WHERE l.node_id = f.node_id AND l.part_index = (f.seq + 1) / 2 AND l.superseded_at IS NULL)
+      -- One row per part: a lesson row off the layout (an even seq) shares its
+      -- part with the row before it, and two in one part would fail the whole
+      -- move on the part index. The row the layout puts there wins.
+      AND NOT EXISTS (SELECT 1 FROM feed_items g WHERE g.node_id = f.node_id AND g.kind = 'lesson'
+        AND (g.seq + 1) / 2 = (f.seq + 1) / 2 AND g.seq < f.seq)
     ORDER BY f.node_id, f.seq
   `).run().changes;
   if (moved > 0) console.log(`[Migration] Kept ${moved} lesson part(s) as the learner's record`);

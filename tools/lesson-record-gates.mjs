@@ -137,6 +137,7 @@ const B4 = 'PART-B4 A reported part, closed with its flag.';
 const C1 = 'PART-C1 A convex lens brings light to a focus.';
 const P1 = 'PART-P1 A prism splits white light into colours.';
 const X1 = 'PART-X1 A curved mirror can make an image larger.';
+const X_STRAY = 'PART-XS A row off the layout that shares part 1.';
 const WRITTEN = '2026-11-18 09:00:00';           // feed_items.created_at, as its DEFAULT writes it
 const WRITTEN_ISO = '2026-11-18T09:00:00.000Z';
 const READ_AT = '2026-11-20T10:00:00.000Z';
@@ -145,7 +146,7 @@ const STUB_V1 = 'Light that meets a mirror leaves it at the same angle it arrive
     + 'That is why a ball bounced off a wall at a slant comes back on the other side at the same slant, and why you can see round a corner with a mirror. '
     + 'A flat mirror makes an image that looks as far behind the glass as the object stands in front of it, the same size and the same way up.';
 const STUB_V2 = STUB_V1.replace('a ball bounced off a wall', 'a snooker ball played against a cushion');
-const ALL_TEXTS = [A1, A2, B1, B2, B3, B4, C1, P1, X1];
+const ALL_TEXTS = [A1, A2, B1, B2, B3, B4, C1, P1, X1, X_STRAY];
 
 const lessonRows = (db) => {
     try {
@@ -215,6 +216,9 @@ if (phase === 'seed') {
     part('P', 1, 1, P1);
     plan('X', ['Curved mirrors']);
     part('X', 1, 1, X1, { meta: GATE_MODEL });
+    // A lesson row off the layout (seq 2 is part 1's question slot): it shares
+    // part 1 with X1, and must not stop the move of every other part.
+    db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'lesson', 2, ?, '{}', 'ready')").run(id('X'), X_STRAY);
 
     const close = db.prepare('UPDATE nodes SET status = ?, completed_at = ? WHERE id = ?');
     for (const key of ['A', 'E', 'P', 'X']) close.run('completed', READ_AT, id(key));
@@ -314,6 +318,8 @@ if (phase === 'migrate') {
         JSON.stringify(b.map(r => [r.part_index, r.content, r.read_at, r.reported])) === JSON.stringify([[1, B1, READ_AT, 0], [2, B2, null, 0], [3, B3, null, 0], [4, B4, READ_AT, 1]]),
         brief(b));
     ok('the other course\'s part, and nothing for the topic with nothing saved', current(rows, 'X').length === 1 && current(rows, 'E').length === 0, brief(rows));
+    ok('…a row off the layout in the same part neither stops the move nor takes the part',
+        JSON.stringify(current(rows, 'X').map(r => [r.part_index, r.content])) === JSON.stringify([[1, X1]]), brief(current(rows, 'X')));
     ok('every record has its uuid', Array.isArray(rows) && rows.length === 9 && rows.every(r => typeof r.uuid === 'string' && r.uuid.length === 36),
         JSON.stringify((rows || []).map(r => r.uuid)));
     ok('the saved lesson is read from the records', JSON.stringify(texts(partsOf('A'))) === JSON.stringify([A1, A2]), JSON.stringify(texts(partsOf('A'))));
