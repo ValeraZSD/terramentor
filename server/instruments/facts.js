@@ -1,0 +1,319 @@
+// server/instruments/facts.js — runs an instrument and gathers what checks
+// 1-4 judge, and renders the items a learner is shown.
+//
+// This is the half that touches model-written code and pictures, so it runs
+// in the instrument child process (checkProcess.js), never in the server: the
+// QuickJS sandbox, the SVG parser, the renderer. It returns plain facts (items,
+// measured claims, pixel counts, contrasts); the server judges them with the
+// app's own graders (checks.js), which this process never loads.
+//
+// One check run, in phases, each stopping the run once its check has surely
+// failed (the server would not judge what comes after):
+//   sample       a few seeds over the knob corners; any contract finding stops
+//   behaviour    the behaviour seeds: make, validate, parse the picture,
+//                measure its claims; measure() on the first seeds; then the
+//                first seeds again, in reverse order, for determinism
+//   pool         the seeds the blind guessers are scored on (keys and options)
+//   render       the seeds whose pictures are drawn in both reference themes
+
+import { createHash } from 'node:crypto';
+import { loadSandbox } from './sandbox.js';
+import { parseSvg } from './svg.js';
+import { drawables, measureClaims, pictureFacts, renderPng } from './render.js';
+import { outlineOf, apply } from './geometry.js';
+import { REFERENCE_PALETTES } from './palette.js';
+import { registerFont, fontCoverage } from './font.js';
+import { CHECK, EXPORTS, finding, validateItem, validateBrief, validateCode, itemSeedWords, servedOptions, canonicalJson } from './contract.js';
+
+const MB = 1024 * 1024;
+
+// The canvas library frees a pixel buffer it handed out (a mask read for a
+// claim, a scene read for a contrast) only when its finalizer runs, and Node
+// runs those on a later turn of the event loop. A run that never yields keeps
+// every buffer until it ends: 1.1 GB for 300 reads of a 960 px canvas
+// (measured), against about 0.3 GB when the loop yields between reads. So the
+// pixel phases yield after every seed.
+const breathe = () => new Promise((resolve) => setImmediate(resolve));
+
+/** The limits of one render request. */
+export const RENDER_LIMITS = Object.freeze({ items: 100, widthPx: [64, 2048] });
+
+let coverage = null;
+
+function errorFinding(name, error, at) {
+    switch (error.kind) {
+        case 'limit': return finding('limit', error.message, at);
+        case 'export': return finding('export', error.message, at);
+        case 'sandbox': return finding('sandbox', error.message, at);
+        default: return finding('throws', `${name} threw ${error.message}`, at);
+    }
+}
+
+/** Every text a picture shows, in drawing order. */
+function textsOf(tree) {
+    const out = [];
+    const visit = (n) => { if (n.name === 'text' && n.text) out.push(n.text); n.children.forEach(visit); };
+    visit(tree);
+    return out;
+}
+
+/**
+ * The margin (a share of each side) that holds everything the picture draws,
+ * so a claim is measured on the whole drawing even where it runs off the
+ * frame: that is check 4's finding, not a wrong measurement.
+ */
+function fitMargin(tree) {
+    const [vx, vy, vw, vh] = tree.viewBox;
+    let minX = 0, minY = 0, maxX = vw, maxY = vh;
+    for (const d of drawables(tree, [1, 0, 0, 1, -vx, -vy])) {
+        if (d.node.name === 'text') continue;
+        const scale = Math.sqrt(Math.abs(d.ctm[0] * d.ctm[3] - d.ctm[1] * d.ctm[2]));
+        const half = d.style.stroke !== 'none' ? ((d.style['stroke-width'] || 0) / 2) * scale : 0;
+        for (const line of outlineOf(d.node)) {
+            for (const [x, y] of line) {
+                const [px, py] = apply(d.ctm, x, y);
+                if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+                minX = Math.min(minX, px - half); maxX = Math.max(maxX, px + half);
+                minY = Math.min(minY, py - half); maxY = Math.max(maxY, py + half);
+            }
+        }
+    }
+    const over = Math.max(0, -minX / vw, (maxX - vw) / vw, -minY / vh, (maxY - vh) / vh);
+    return Math.min(1.5, over + 0.05);
+}
+
+/** Which named elements check 4 judges, and against what, from the item's claims. */
+function rolesOf(claims = []) {
+    const roles = {};
+    for (const c of claims) {
+        if (c.type === 'share') { roles[c.part] = { role: 'part', whole: c.whole }; roles[c.whole] ??= { role: 'whole' }; }
+        if (c.type === 'position') { roles[c.mark] = { role: 'mark' }; roles[c.scale] ??= { role: 'scale' }; }
+        if (c.type === 'count') roles[c.name] = { role: 'mark' };
+    }
+    return roles;
+}
+
+const digestOf = (value) => createHash('sha256').update(canonicalJson(value)).digest('hex');
+
+// The responses `measure` is asked about for one item: the key and answers
+// further and further from it, so the checks can see whether a measure gets
+// worse with distance.
+function measureResponses(manifest, item) {
+    const kind = manifest.input.kind;
+    if (kind === 'numeric') {
+        const { min, max, tolerance } = manifest.input;
+        const span = max - min;
+        const at = (d) => Math.min(max, Math.max(min, item.key + d));
+        return [0, tolerance, -tolerance, 2 * tolerance, -2 * tolerance, span / 4, -span / 4]
+            .map((d) => ({ response: at(d), distance: Math.abs(at(d) - item.key) }));
+    }
+    if (kind === 'multiple_choice') return item.options.map((o) => ({ response: o, distance: null }));
+    if (kind === 'true_false') return [true, false].map((v) => ({ response: v, distance: null }));
+    return [{ response: item.key, distance: 0 }, { response: `${item.key}x`, distance: null }];
+}
+
+/**
+ * Run one check's worth of an instrument. `plan` comes from buildPlan
+ * (contract.js), drawn by the server.
+ */
+export async function gatherFacts({ kind, code, manifest, plan }) {
+    const started = Date.now();
+    await registerFont();
+    coverage ??= fontCoverage();
+    const box = await loadSandbox();
+    const exportName = EXPORTS[kind];
+    const numeric = kind === 'item' && manifest.input.kind === 'numeric';
+    const range = numeric ? { min: manifest.input.min, max: manifest.input.max } : null;
+    let peak = process.memoryUsage.rss();
+    let calls = 0;
+    let limits = 0;
+    const facts = { kind, stopped: null, sample: [], behaviour: [], determinism: [], pool: [], render: [], hasMeasure: false, measureError: null, ms: {}, rssMb: 0 };
+
+    const call = async (name, args, seedWords) => {
+        await box.ready();
+        const r = box.call(code, name, args, seedWords);
+        if (++calls % 25 === 0) peak = Math.max(peak, process.memoryUsage.rss());
+        if (!r.ok && r.error.kind === 'limit') limits++;
+        return r;
+    };
+    const make = async (at) => {
+        const r = await call(exportName, [at.knobs], itemSeedWords(at.seed, at.knobs));
+        if (!r.ok) return { findings: [errorFinding(exportName, r.error, at)] };
+        const value = r.value;
+        const findings = (kind === 'item' ? validateItem(value, manifest) : validateBrief(value)).map((f) => ({ ...f, seed: at.seed, knobs: at.knobs }));
+        let tree = null;
+        if (kind === 'item' && !findings.length && typeof value.picture === 'string') {
+            const parsed = parseSvg(value.picture);
+            if (parsed.error) findings.push(finding('svg', parsed.error.message, at));
+            else tree = parsed.tree;
+        }
+        return { value, tree, findings };
+    };
+    const finish = (stopped) => {
+        facts.stopped = stopped;
+        facts.ms.total = Date.now() - started;
+        facts.rssMb = Math.round((Math.max(peak, process.memoryUsage.rss()) / MB) * 10) / 10;
+        return facts;
+    };
+    const tooManyLimits = () => limits >= CHECK.limitErrorsStop;
+
+    const codeFindings = validateCode(code);
+    if (codeFindings.length) {
+        facts.sample.push({ findings: codeFindings });
+        return finish('sample');
+    }
+
+    // ---- sample: the contract on a few corners --------------------------------------
+    let t = Date.now();
+    for (const at of plan.sample) {
+        const m = await make(at);
+        facts.sample.push({ seed: at.seed, knobs: at.knobs, findings: m.findings });
+        if (tooManyLimits()) break;
+    }
+    facts.ms.sample = Date.now() - t;
+    if (facts.sample.some((s) => s.findings.length)) return finish('sample');
+
+    // ---- behaviour --------------------------------------------------------------------
+    t = Date.now();
+    let measureChecked = false;
+    for (let i = 0; i < plan.behaviour.length; i++) {
+        await breathe();
+        const at = plan.behaviour[i];
+        const m = await make(at);
+        const entry = { seed: at.seed, knobs: at.knobs, findings: m.findings };
+        facts.behaviour.push(entry);
+        if (tooManyLimits()) return finish('limit');
+        if (m.findings.length) continue;
+        const v = m.value;
+        entry.digest = digestOf(v);
+        if (kind === 'session') continue;
+        entry.item = {
+            prompt: v.prompt,
+            alt: v.alt ?? null,
+            texts: m.tree ? textsOf(m.tree) : [],
+            key: v.key,
+            options: manifest.input.kind === 'multiple_choice' ? servedOptions(v.input.options, at.seed, at.knobs) : null,
+            facets: v.facets ?? null,
+            picture: !!m.tree,
+        };
+        if (m.tree && Array.isArray(v.claims) && v.claims.length) {
+            const measured = measureClaims(m.tree, v.claims, { widthPx: CHECK.claimWidthPx, margin: fitMargin(m.tree), range });
+            entry.claims = v.claims.map((c, k) => ({ claim: c, ...measured[k] }));
+        }
+        if (i < CHECK.measureSeeds && (!measureChecked || facts.hasMeasure)) {
+            const asked = [];
+            for (const { response, distance } of measureResponses(manifest, entry.item)) {
+                const r = await call('measure', [response, v.key, v.facets ?? {}], [0, 0, 0, 0]);
+                if (!r.ok && r.error.kind === 'export') break;
+                measureChecked = true;
+                facts.hasMeasure = true;
+                if (!r.ok) { facts.measureError ??= errorFinding('measure', r.error, at); break; }
+                asked.push({ response, distance, result: r.value });
+            }
+            measureChecked = true;
+            if (asked.length) entry.measures = asked;
+            if (tooManyLimits()) return finish('limit');
+        }
+    }
+    // The same seeds again, last first, each in a fresh context.
+    const ok = facts.behaviour.filter((e) => e.digest).slice(0, CHECK.determinismSeeds).reverse();
+    for (const e of ok) {
+        const m = await make(e);
+        facts.determinism.push({ seed: e.seed, knobs: e.knobs, same: !m.findings.length && digestOf(m.value) === e.digest });
+        if (tooManyLimits()) return finish('limit');
+    }
+    facts.ms.behaviour = Date.now() - t;
+    if (kind === 'session') return finish(null);
+    if (facts.behaviour.some((e) => e.findings.length) || facts.measureError) return finish('behaviour');
+
+    // ---- the pool the blind guessers are scored on ---------------------------------------
+    t = Date.now();
+    for (const at of plan.pool) {
+        const r = await call(exportName, [at.knobs], itemSeedWords(at.seed, at.knobs));
+        if (!r.ok) { facts.pool.push({ seed: at.seed, knobs: at.knobs, findings: [errorFinding(exportName, r.error, at)] }); }
+        else {
+            const findings = validateItem(r.value, manifest);
+            if (findings.length) facts.pool.push({ seed: at.seed, knobs: at.knobs, findings: findings.map((f) => ({ ...f, seed: at.seed, knobs: at.knobs })) });
+            else {
+                facts.pool.push({
+                    seed: at.seed, knobs: at.knobs, findings: [], key: r.value.key,
+                    options: manifest.input.kind === 'multiple_choice' ? servedOptions(r.value.input.options, at.seed, at.knobs) : null,
+                });
+            }
+        }
+        if (tooManyLimits()) return finish('limit');
+    }
+    facts.ms.pool = Date.now() - t;
+    if (facts.pool.some((e) => e.findings.length)) return finish('pool');
+
+    // ---- pictures, as a learner sees them --------------------------------------------------
+    t = Date.now();
+    if (facts.behaviour.some((e) => e.item?.picture)) {
+        for (const at of plan.render) {
+            await breathe();
+            const m = await make(at);
+            if (m.findings.length) { facts.render.push({ seed: at.seed, knobs: at.knobs, findings: m.findings }); continue; }
+            if (!m.tree) continue;
+            const pf = pictureFacts(m.tree, REFERENCE_PALETTES, {
+                widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: rolesOf(m.value.claims), coverage,
+            });
+            facts.render.push({
+                seed: at.seed, knobs: at.knobs, findings: [],
+                clippedShare: pf.clippedShare,
+                texts: pf.texts.map(({ text, box, narrowPx, missing }) => ({ text, box, narrowPx, missing })),
+                themes: pf.themes,
+            });
+            peak = Math.max(peak, process.memoryUsage.rss());
+            if (tooManyLimits()) return finish('limit');
+        }
+    }
+    facts.ms.render = Date.now() - t;
+    return finish(null);
+}
+
+/** One item, made in this process (for the checks' own tests and tools). */
+export async function makeItem({ kind, code, manifest }, { seed, knobs }) {
+    const box = await loadSandbox();
+    await box.ready();
+    const r = box.call(code, EXPORTS[kind], [knobs], itemSeedWords(seed, knobs));
+    if (!r.ok) return { error: r.error };
+    const findings = kind === 'item' ? validateItem(r.value, manifest) : validateBrief(r.value);
+    return { item: r.value, findings, logs: r.logs };
+}
+
+/**
+ * Render items for a learner: each (seed, knobs) made, checked against the
+ * contract, its options in the served order and its picture drawn to a PNG in
+ * the theme's palette. The picture's SVG never leaves this process.
+ */
+export async function renderRequested({ kind, code, manifest, requests, theme, widthPx }) {
+    if (kind !== 'item') throw new Error('Only item instruments have items to render.');
+    const palette = REFERENCE_PALETTES[theme];
+    if (!palette) throw new Error(`Unknown theme ${JSON.stringify(theme)}; use "light" or "dark".`);
+    const [lo, hi] = RENDER_LIMITS.widthPx;
+    if (!Number.isInteger(widthPx) || widthPx < lo || widthPx > hi) throw new Error(`widthPx is a whole number from ${lo} to ${hi}.`);
+    if (!Array.isArray(requests) || requests.length > RENDER_LIMITS.items) throw new Error(`At most ${RENDER_LIMITS.items} items per request.`);
+    await registerFont();
+    const box = await loadSandbox();
+    const out = [];
+    for (const { seed, knobs } of requests) {
+        await box.ready();
+        const r = box.call(code, 'make', [knobs], itemSeedWords(seed, knobs));
+        if (!r.ok) { out.push({ seed, knobs, error: errorFinding('make', r.error) }); continue; }
+        const findings = validateItem(r.value, manifest);
+        if (findings.length) { out.push({ seed, knobs, error: findings[0] }); continue; }
+        const v = r.value;
+        let png = null;
+        if (typeof v.picture === 'string') {
+            const parsed = parseSvg(v.picture);
+            if (parsed.error) { out.push({ seed, knobs, error: finding('svg', parsed.error.message) }); continue; }
+            png = renderPng(parsed.tree, palette, widthPx);
+        }
+        const input = v.input.kind === 'multiple_choice' ? { ...v.input, options: servedOptions(v.input.options, seed, knobs) } : { ...v.input };
+        const item = { prompt: v.prompt, input, key: v.key };
+        if (v.alt !== undefined) item.alt = v.alt;
+        if (v.facets !== undefined) item.facets = v.facets;
+        out.push({ seed, knobs, item, png });
+    }
+    return out;
+}
