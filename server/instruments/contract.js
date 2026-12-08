@@ -89,6 +89,9 @@ export const CHECK = Object.freeze({
     blankShare: 0.005,
     clippedShare: 0.001,
     overlapShare: 0.15,
+    overlapsPerPicture: 3,
+    // Elements one count claim may count (each is drawn and compared alone).
+    countMax: 60,
     minDistinct: 10,
     // A claim must hold to within this share of the declared tolerance; a
     // claim on an item with no numeric tolerance (a fraction 0-1) within the
@@ -152,13 +155,13 @@ function validateKnobs(knobs, out) {
             unknownKeys(spec, ['type', 'values', 'weights'], where, 'manifest', out);
             const ok = Array.isArray(spec.values) && spec.values.length >= 1 && spec.values.length <= LIMITS.knobValues;
             if (!ok) { out.push(finding('manifest', `${where} needs 1 to ${LIMITS.knobValues} values.`)); continue; }
-            const bad = spec.values.find((v) => !(isFiniteNumber(v) || typeof v === 'boolean' || isText(v, LIMITS.knobValueChars)));
-            if (bad !== undefined) out.push(finding('manifest', `${where} has the value ${show(bad)}; a knob value is a number, true/false or a short text.`));
+            const bad = spec.values.findIndex((v) => !(isFiniteNumber(v) || typeof v === 'boolean' || isText(v, LIMITS.knobValueChars)));
+            if (bad !== -1) out.push(finding('manifest', `${where} has the value ${show(spec.values[bad])}; a knob value is a number, true/false or a short text.`));
             if (new Set(spec.values.map((v) => JSON.stringify(v))).size !== spec.values.length) out.push(finding('manifest', `${where} lists a value twice.`));
             if (spec.weights !== undefined) {
                 const w = spec.weights;
-                if (!Array.isArray(w) || w.length !== spec.values.length || !w.every((x) => isFiniteNumber(x) && x > 0)) {
-                    out.push(finding('manifest', `${where} has weights that are not one positive number per value.`));
+                if (!Array.isArray(w) || w.length !== spec.values.length || !w.every((x) => isFiniteNumber(x) && x > 0) || !isFiniteNumber(w.reduce((a, b) => a + b, 0))) {
+                    out.push(finding('manifest', `${where} has weights that are not one positive number per value (with a finite sum).`));
                 }
             }
         } else if (spec.type === 'int') {
@@ -180,8 +183,8 @@ function validateInput(input, out) {
     }
     if (input.kind !== 'numeric') { unknownKeys(input, ['kind'], 'The input', 'manifest', out); return; }
     unknownKeys(input, ['kind', 'min', 'max', 'tolerance', 'unit'], 'The input', 'manifest', out);
-    if (!isFiniteNumber(input.min) || !isFiniteNumber(input.max) || !(input.min < input.max)) {
-        out.push(finding('manifest', 'A numeric input declares the range of its keys as numbers min < max.'));
+    if (!isFiniteNumber(input.min) || !isFiniteNumber(input.max) || !(input.min < input.max) || !isFiniteNumber(input.max - input.min)) {
+        out.push(finding('manifest', 'A numeric input declares the range of its keys as numbers min < max, with a finite width.'));
         return;
     }
     if (!isFiniteNumber(input.tolerance) || input.tolerance < 0) {
@@ -263,7 +266,7 @@ function validateRubric(rubric, out) {
             return;
         }
         unknownKeys(a, ['answer', 'levels'], where, 'rubric', out);
-        for (const name of Object.keys(a.levels)) if (!(name in levelsOf)) out.push(finding('rubric', `${where} scores "${name}", which is not a criterion.`));
+        for (const name of Object.keys(a.levels)) if (!Object.hasOwn(levelsOf, name)) out.push(finding('rubric', `${where} scores "${name}", which is not a criterion.`));
         for (const [name, n] of Object.entries(levelsOf)) {
             const lv = a.levels[name];
             if (!isWhole(lv) || lv < 0 || lv >= n) out.push(finding('rubric', `${where} needs a level for "${name}" from 0 to ${n - 1}.`));
@@ -431,11 +434,15 @@ export function validateBrief(value) {
 
 // ---- seeds and knobs -----------------------------------------------------------------
 
-/** JSON with object keys sorted at every level: the same value, the same text. */
+/**
+ * JSON with object keys sorted at every level: the same value, the same text.
+ * Like JSON.stringify, a field that is undefined is left out.
+ */
 export function canonicalJson(value) {
     if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
     if (isObject(value)) {
-        return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
+        const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+        return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
     }
     return JSON.stringify(value) ?? 'null';
 }

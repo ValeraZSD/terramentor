@@ -19,21 +19,12 @@
 import { createHash } from 'node:crypto';
 import { loadSandbox } from './sandbox.js';
 import { parseSvg } from './svg.js';
-import { drawables, measureClaims, pictureFacts, renderPng } from './render.js';
-import { outlineOf, apply } from './geometry.js';
+import { drawables, boundsOf, measureClaims, pictureFacts, renderPng, breathe } from './render.js';
 import { REFERENCE_PALETTES } from './palette.js';
 import { registerFont, fontCoverage } from './font.js';
 import { CHECK, EXPORTS, finding, validateItem, validateBrief, validateCode, itemSeedWords, servedOptions, canonicalJson } from './contract.js';
 
 const MB = 1024 * 1024;
-
-// The canvas library frees a pixel buffer it handed out (a mask read for a
-// claim, a scene read for a contrast) only when its finalizer runs, and Node
-// runs those on a later turn of the event loop. A run that never yields keeps
-// every buffer until it ends: 1.1 GB for 300 reads of a 960 px canvas
-// (measured), against about 0.3 GB when the loop yields between reads. So the
-// pixel phases yield after every seed.
-const breathe = () => new Promise((resolve) => setImmediate(resolve));
 
 /** The limits of one render request. */
 export const RENDER_LIMITS = Object.freeze({ items: 100, widthPx: [64, 2048] });
@@ -66,17 +57,10 @@ function fitMargin(tree) {
     const [vx, vy, vw, vh] = tree.viewBox;
     let minX = 0, minY = 0, maxX = vw, maxY = vh;
     for (const d of drawables(tree, [1, 0, 0, 1, -vx, -vy])) {
-        if (d.node.name === 'text') continue;
-        const scale = Math.sqrt(Math.abs(d.ctm[0] * d.ctm[3] - d.ctm[1] * d.ctm[2]));
-        const half = d.style.stroke !== 'none' ? ((d.style['stroke-width'] || 0) / 2) * scale : 0;
-        for (const line of outlineOf(d.node)) {
-            for (const [x, y] of line) {
-                const [px, py] = apply(d.ctm, x, y);
-                if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
-                minX = Math.min(minX, px - half); maxX = Math.max(maxX, px + half);
-                minY = Math.min(minY, py - half); maxY = Math.max(maxY, py + half);
-            }
-        }
+        const b = boundsOf(d);
+        if (!b) continue;
+        minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]);
+        maxX = Math.max(maxX, b[2]); maxY = Math.max(maxY, b[3]);
     }
     const over = Math.max(0, -minX / vw, (maxX - vw) / vw, -minY / vh, (maxY - vh) / vh);
     return Math.min(1.5, over + 0.05);
@@ -84,7 +68,7 @@ function fitMargin(tree) {
 
 /** Which named elements check 4 judges, and against what, from the item's claims. */
 function rolesOf(claims = []) {
-    const roles = {};
+    const roles = Object.create(null); // a mark may be named "constructor"
     for (const c of claims) {
         if (c.type === 'share') { roles[c.part] = { role: 'part', whole: c.whole }; roles[c.whole] ??= { role: 'whole' }; }
         if (c.type === 'position') { roles[c.mark] = { role: 'mark' }; roles[c.scale] ??= { role: 'scale' }; }
@@ -197,7 +181,7 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
             picture: !!m.tree,
         };
         if (m.tree && Array.isArray(v.claims) && v.claims.length) {
-            const measured = measureClaims(m.tree, v.claims, { widthPx: CHECK.claimWidthPx, margin: fitMargin(m.tree), range });
+            const measured = await measureClaims(m.tree, v.claims, { widthPx: CHECK.claimWidthPx, margin: fitMargin(m.tree), range });
             entry.claims = v.claims.map((c, k) => ({ claim: c, ...measured[k] }));
         }
         if (i < CHECK.measureSeeds && (!measureChecked || facts.hasMeasure)) {
@@ -252,15 +236,20 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
         for (const at of plan.render) {
             await breathe();
             const m = await make(at);
-            if (m.findings.length) { facts.render.push({ seed: at.seed, knobs: at.knobs, findings: m.findings }); continue; }
+            if (m.findings.length) {
+                facts.render.push({ seed: at.seed, knobs: at.knobs, findings: m.findings });
+                if (tooManyLimits()) return finish('limit');
+                continue;
+            }
             if (!m.tree) continue;
-            const pf = pictureFacts(m.tree, REFERENCE_PALETTES, {
+            const pf = await pictureFacts(m.tree, REFERENCE_PALETTES, {
                 widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: rolesOf(m.value.claims), coverage,
             });
             facts.render.push({
                 seed: at.seed, knobs: at.knobs, findings: [],
                 clippedShare: pf.clippedShare,
-                texts: pf.texts.map(({ text, box, narrowPx, missing }) => ({ text, box, narrowPx, missing })),
+                beyondCanvas: pf.beyondCanvas,
+                texts: pf.texts.map(({ text, box, outside, narrowPx, missing }) => ({ text, box, outside, narrowPx, missing })),
                 themes: pf.themes,
             });
             peak = Math.max(peak, process.memoryUsage.rss());
@@ -288,18 +277,32 @@ export async function makeItem({ kind, code, manifest }, { seed, knobs }) {
  */
 export async function renderRequested({ kind, code, manifest, requests, theme, widthPx }) {
     if (kind !== 'item') throw new Error('Only item instruments have items to render.');
+    const codeFindings = validateCode(code);
+    if (codeFindings.length) throw new Error(codeFindings[0].message);
+    if (typeof theme !== 'string' || !Object.hasOwn(REFERENCE_PALETTES, theme)) throw new Error(`Unknown theme ${JSON.stringify(theme)}; use "light" or "dark".`);
     const palette = REFERENCE_PALETTES[theme];
-    if (!palette) throw new Error(`Unknown theme ${JSON.stringify(theme)}; use "light" or "dark".`);
     const [lo, hi] = RENDER_LIMITS.widthPx;
     if (!Number.isInteger(widthPx) || widthPx < lo || widthPx > hi) throw new Error(`widthPx is a whole number from ${lo} to ${hi}.`);
     if (!Array.isArray(requests) || requests.length > RENDER_LIMITS.items) throw new Error(`At most ${RENDER_LIMITS.items} items per request.`);
     await registerFont();
     const box = await loadSandbox();
     const out = [];
+    let limits = 0;
     for (const { seed, knobs } of requests) {
+        // An instrument whose calls keep hitting a limit would take every
+        // item's whole deadline; the rest of the request is not drawn.
+        if (limits >= CHECK.limitErrorsStop) {
+            out.push({ seed, knobs, error: finding('limit', `Not drawn: skipped after ${limits} items hit a limit.`) });
+            continue;
+        }
+        await breathe();
         await box.ready();
         const r = box.call(code, 'make', [knobs], itemSeedWords(seed, knobs));
-        if (!r.ok) { out.push({ seed, knobs, error: errorFinding('make', r.error) }); continue; }
+        if (!r.ok) {
+            if (r.error.kind === 'limit') limits++;
+            out.push({ seed, knobs, error: errorFinding('make', r.error) });
+            continue;
+        }
         const findings = validateItem(r.value, manifest);
         if (findings.length) { out.push({ seed, knobs, error: findings[0] }); continue; }
         const v = r.value;

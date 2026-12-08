@@ -72,25 +72,55 @@ const graded = (manifest, item, response) => gradeLocally(questionFor(manifest, 
 
 const tokens = (s) => String(s).normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
-function containsTokens(text, key) {
+/** Whether `text` shows the key's words in a row. Linear (Knuth-Morris-Pratt): this runs in the server. */
+export function containsTokens(text, key) {
     const k = tokens(key);
     if (!k.length) return String(text).toLowerCase().includes(String(key).toLowerCase());
     const t = tokens(text);
-    outer: for (let i = 0; i + k.length <= t.length; i++) {
-        for (let j = 0; j < k.length; j++) if (t[i + j] !== k[j]) continue outer;
-        return true;
+    const fail = new Int32Array(k.length);
+    for (let i = 1, j = 0; i < k.length; i++) {
+        while (j && k[i] !== k[j]) j = fail[j - 1];
+        if (k[i] === k[j]) j++;
+        fail[i] = j;
+    }
+    for (let i = 0, j = 0; i < t.length; i++) {
+        while (j && t[i] !== k[j]) j = fail[j - 1];
+        if (t[i] === k[j]) j++;
+        if (j === k.length) return true;
     }
     return false;
 }
 
-const NUMBER = /[-+]?(?:\d+(?:[.,]\d+)?|[.,]\d+)/g;
+const NUMBER = /[-+]?(?:\d+(?:[.,]\d+)*|[.,]\d+)/g;
+// Every way a text writes a minus sign.
+const MINUS = /[\u2212\u2012\u2013\uFE63\uFF0D]/g;
+// Ratios are taken between the first numbers only: "37 of 50" sits close.
+const RATIO_NUMBERS = 24;
 
-// The numbers a text shows, and every ratio of two of them as a fraction and as
-// a percentage: "37 of 50" gives the key 74 away as surely as "74" does.
-function numbersIn(text) {
-    const found = (String(text).match(NUMBER) || []).slice(0, 24).map((s) => Number(s.replace(',', '.'))).filter(Number.isFinite);
+// The values one written number may mean: "1,234" is 1234 or 1.234, "1.5" 1.5.
+function readings(s) {
+    const out = [];
+    const sign = s[0] === '-' ? -1 : 1;
+    const body = s.replace(/^[-+]/, '');
+    const parts = body.split(/[.,]/);
+    if (parts.length === 1) out.push(Number(body));
+    else if (parts.length === 2) out.push(Number(`${parts[0]}.${parts[1]}`));
+    // Grouped thousands, with a decimal part after the last separator or not.
+    if (parts.length >= 2 && parts.slice(1).every((p) => p.length === 3)) out.push(Number(parts.join('')));
+    if (parts.length >= 3 && parts.slice(1, -1).every((p) => p.length === 3)) out.push(Number(`${parts.slice(0, -1).join('')}.${parts.at(-1)}`));
+    return out.filter(Number.isFinite).map((n) => sign * n);
+}
+
+/**
+ * The numbers a text shows, and every ratio of two of the first ones as a
+ * fraction and as a percentage: "37 of 50" gives the key 74 away as surely as
+ * "74" does.
+ */
+export function numbersIn(text) {
+    const found = (String(text).replace(MINUS, '-').match(NUMBER) || []).flatMap(readings);
     const out = [...found];
-    for (const a of found) for (const b of found) if (a !== b && b !== 0) out.push(a / b, (100 * a) / b);
+    const near = found.slice(0, RATIO_NUMBERS);
+    for (const a of near) for (const b of near) if (a !== b && b !== 0) out.push(a / b, (100 * a) / b);
     return out;
 }
 
@@ -120,7 +150,8 @@ function leakTest(entries, manifest, field) {
 
 // ---- check 3: blind guessers --------------------------------------------------------------------
 
-function guessersFor(manifest, items) {
+/** The blind guessers' hits on a pool of items (exported for the gate). */
+export function guessersFor(manifest, items) {
     const kind = manifest.input.kind;
     const n = items.length;
     const out = [];
@@ -143,10 +174,18 @@ function guessersFor(manifest, items) {
         add('best constant', best);
         add('median', hitsOf(sorted[Math.floor(sorted.length / 2)]));
         add('middle of the range', hitsOf(min + span / 2));
+        // The round numbers on the range: whole multiples of a power of ten,
+        // each made from its index (adding the step would drift, and stall
+        // where the step is below the float spacing).
         const step = 10 ** Math.floor(Math.log10(span / 5));
         const rounds = [];
-        for (let v = Math.ceil(min / step) * step; v <= max + 1e-9 && rounds.length < 1000; v += step) rounds.push(v);
-        add('round numbers', keys.reduce((s, k) => s + rounds.filter((r) => within(r, k)).length / rounds.length, 0));
+        const first = Math.ceil(min / step - 1e-9);
+        for (let k = 0; k < 1000; k++) {
+            const v = (first + k) * step;
+            if (v > max + step * 1e-9 || (k && v === rounds.at(-1))) break;
+            rounds.push(v);
+        }
+        if (rounds.length) add('round numbers', keys.reduce((s, k) => s + rounds.filter((r) => within(r, k)).length / rounds.length, 0));
         add('repeat the last answer', keys.slice(1).filter((k, i) => within(keys[i], k)).length, n - 1);
         return out;
     }
@@ -282,20 +321,29 @@ function checkBehaviour(manifest, kind, facts) {
                 if (!declared.some((d) => d.name === name)) measureList.push(finding('measure', `measure returns "${name}", which the manifest does not declare.`, e));
                 else if (typeof value !== 'number' || !Number.isFinite(value)) measureList.push(finding('measure', `measure returns ${JSON.stringify(value)} for "${name}"; a measure is a number.`, e));
             }
-            for (const d of declared) if (!(d.name in r)) measureList.push(finding('measure', `measure leaves out the declared measure "${d.name}".`, e));
+            for (const d of declared) if (!Object.hasOwn(r, d.name)) measureList.push(finding('measure', `measure leaves out the declared measure "${d.name}".`, e));
         }
         if (numeric) {
             const byDistance = [...e.measures].filter((m) => m.distance !== null && m.result && typeof m.result === 'object').sort((x, y) => x.distance - y.distance);
             for (const d of declared) {
-                for (let i = 1; i < byDistance.length; i++) {
-                    const nearer = byDistance[i - 1].result[d.name];
-                    const further = byDistance[i].result[d.name];
-                    if (typeof nearer !== 'number' || typeof further !== 'number' || byDistance[i].distance === byDistance[i - 1].distance) continue;
-                    const better = d.direction === 'lower' ? further < nearer - 1e-9 : further > nearer + 1e-9;
-                    if (better) {
-                        measureList.push(finding('measure', `The measure "${d.name}" is better for an answer ${round(byDistance[i].distance, 3)} from the key than for one ${round(byDistance[i - 1].distance, 3)} from it; a measure gets worse as an answer gets further from the key.`, e));
+                // Each answer against the worst one strictly nearer the key
+                // (answers at the same distance are not ordered).
+                const lower = d.direction === 'lower';
+                let worst = null; // { value, distance } over strictly smaller distances
+                let pending = null;
+                for (let i = 0; i < byDistance.length; i++) {
+                    const { distance } = byDistance[i];
+                    const value = Object.hasOwn(byDistance[i].result, d.name) ? byDistance[i].result[d.name] : undefined;
+                    if (i && distance !== byDistance[i - 1].distance && pending) {
+                        if (!worst || (lower ? pending.value > worst.value : pending.value < worst.value)) worst = pending;
+                        pending = null;
+                    }
+                    if (typeof value !== 'number') continue;
+                    if (worst && (lower ? value < worst.value - 1e-9 : value > worst.value + 1e-9)) {
+                        measureList.push(finding('measure', `The measure "${d.name}" is better for an answer ${round(distance, 3)} from the key than for one ${round(worst.distance, 3)} from it; a measure gets worse as an answer gets further from the key.`, e));
                         break;
                     }
+                    if (!pending || (lower ? value > pending.value : value < pending.value)) pending = { value, distance };
                 }
             }
         }
@@ -361,10 +409,18 @@ function checkPictures(facts) {
         if (r.clippedShare > CHECK.clippedShare) {
             list.push(finding('clipped', `Part of the picture falls outside its viewBox (${(r.clippedShare * 100).toFixed(1)}% of its area) and is cut off; keep everything inside the frame.`, r));
         }
+        if (r.beyondCanvas) {
+            list.push(finding('clipped', `${r.beyondCanvas} shape${r.beyondCanvas > 1 ? 's are' : ' is'} drawn far outside the picture's viewBox and cut off; keep everything inside the frame.`, r));
+        }
         for (const [theme, t] of Object.entries(r.themes)) {
             if (t.paintedShare < CHECK.blankShare) list.push(finding('blank', `In the ${theme} theme the picture is blank (${(t.paintedShare * 100).toFixed(2)}% of it painted).`, r));
             for (const m of t.marks) {
-                if (m.role === 'whole' && m.against === 'background') continue;
+                if (m.floor !== undefined) {
+                    if (m.ratio < m.floor - 0.005) {
+                        list.push(finding('contrast', `In the ${theme} theme "${m.name}", which a share is read against, has a contrast of ${m.ratio.toFixed(2)}:1 against the background; it must show at least as clearly as the theme's borders (${m.floor.toFixed(2)}:1).`, r));
+                    }
+                    continue;
+                }
                 worstMark = Math.min(worstMark, m.ratio);
                 if (m.ratio < CHECK.markContrast) {
                     list.push(finding('contrast', `In the ${theme} theme "${m.name}" has a contrast of ${m.ratio.toFixed(2)}:1 against ${m.against === 'background' ? 'the background' : `"${m.against}"`}; a mark needs ${CHECK.markContrast}:1. Use palette names (accent, fg, series-1 to series-6), which follow the theme.`, r));
@@ -378,15 +434,20 @@ function checkPictures(facts) {
                 }
             });
         }
+        let overlaps = 0;
         r.texts.forEach((tx, i) => {
             smallest = Math.min(smallest, tx.narrowPx);
+            if (tx.outside) list.push(finding('clipped', `The text ${JSON.stringify(tx.text)} runs outside the picture's viewBox and is cut off.`, r));
             if (tx.narrowPx < CHECK.minTextPx) {
                 list.push(finding('text-size', `The text ${JSON.stringify(tx.text)} is ${tx.narrowPx.toFixed(1)} px tall on the narrowest card (${CHECK.narrowCardPx} px wide); text is at least ${CHECK.minTextPx} px there.`, r));
             }
             if (tx.missing.length) list.push(finding('glyphs', `The font has no glyph for ${tx.missing.map((c) => JSON.stringify(c)).join(', ')} in ${JSON.stringify(tx.text)}; it draws Latin, Greek and Cyrillic letters, digits and common signs.`, r));
-            for (let j = i + 1; j < r.texts.length; j++) {
+            // A few overlapping pairs per picture say enough; this runs in the
+            // server, so it stops there.
+            for (let j = i + 1; j < r.texts.length && overlaps < CHECK.overlapsPerPicture; j++) {
                 const share = overlapShare(tx.box, r.texts[j].box);
                 if (share > CHECK.overlapShare) {
+                    overlaps++;
                     list.push(finding('overlap', `The texts ${JSON.stringify(tx.text)} and ${JSON.stringify(r.texts[j].text)} overlap (${(share * 100).toFixed(0)}% of the smaller).`, r));
                 }
             }

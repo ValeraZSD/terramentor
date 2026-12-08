@@ -21,6 +21,7 @@ const byVersion = (db) => db.prepare('SELECT * FROM instruments WHERE project_id
  */
 export function saveInstrument(db, { projectId, nodeId = null, kind, manifest, code, builtBy, instrumentUuid = null }) {
     if (!KINDS.includes(kind)) throw new Error(`Unknown instrument kind ${JSON.stringify(kind)}.`);
+    if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('An instrument has a manifest object.');
     if (typeof code !== 'string' || !code) throw new Error('An instrument has code.');
     if (typeof builtBy !== 'string' || !builtBy) throw new Error('An instrument names the model that built it.');
     const version = instrumentVersion({ kind, manifest, code });
