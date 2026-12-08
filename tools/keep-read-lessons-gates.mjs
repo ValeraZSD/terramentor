@@ -545,14 +545,19 @@ ok('on its section\'s page: the finished topic\'s card, and Practice there asks 
     JSON.stringify([unit, !!revisitOf(onUnit, N.A), (unitRound.items || []).map(c => [c.kind, c.nodeId])]));
 await settle();
 
-// The earlier version a new part keeps names the model that wrote it. The
-// insert throws here, so the swap rolls back and the part stays as it was.
+// The earlier version a new part keeps names the model that wrote it: the
+// part's record in `lessons` is what stays as that version, and it carries
+// the model. The insert throws here, so the swap rolls back and the part and
+// its record stay as they were.
 const { replaceLessonPart } = await import(`${B}savedLessons.js`);
 const aPart = rows(N.A, 'lesson')[0];
+const recordOfPart = () => db.prepare('SELECT generated_by, superseded_at FROM lessons WHERE node_id = ? AND part_index = ? AND superseded_at IS NULL')
+    .get(N.A, (aPart.seq + 1) / 2);
 let handedOver = null;
 try { replaceLessonPart(aPart.id, () => true, (previous) => { handedOver = previous; throw new Error('roll back'); }); } catch { /* expected */ }
 ok('a part written again keeps which model wrote the one it replaces', json(aPart.meta)?.model === 'stub-model'
-    && handedOver?.generatedBy?.model === 'stub-model', JSON.stringify([json(aPart.meta)?.model, handedOver?.generatedBy]));
+    && json(recordOfPart()?.generated_by)?.model === 'stub-model' && handedOver != null,
+    JSON.stringify([json(aPart.meta)?.model, recordOfPart(), handedOver]));
 ok('…and a failed insert puts the old part back', rows(N.A, 'lesson')[0]?.id === aPart.id && rows(N.A, 'lesson')[0]?.content === aPart.content);
 
 // A finished topic's parts written but not read are part of its lesson too:
