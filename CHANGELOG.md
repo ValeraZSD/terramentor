@@ -4,6 +4,21 @@ Every release up to 1.5.0 is one line. From 1.6.0 on, a release opens with its b
 on its line, then a short list of highlights, then one paragraph naming everything.
 Versions are [semantic](https://semver.org/). Git tags start at 1.0.0; the entries before it are dated history.
 
+## [1.8.0] - 2026-12-08
+
+**Study a course while it is written, change it by asking, and search past chats.**
+
+- A new course can be studied while it is still being built, and Today and Study show which lessons are being written.
+- The assistant can change a course's outline: it shows the change first, and Apply and Undo work as for its other changes.
+- Past assistant conversations can be searched, and the assistant looks in old chats when you ask about them.
+- A pasted or opened word list becomes a deck, and the words a lesson teaches come back as cards.
+- Select lesson text and press Explain to get its meaning beside it, then add a short term as a card.
+- The mastery check is written from the lessons you read, and an answer right on one part of two is marked Partly right.
+- When a phone or browser cannot reach the computer the app runs on, it says so and keeps your answers until the computer is back.
+- The computer the app runs on stays awake while a course is built.
+
+Every course sits on one grid of cards, a new course opens with a Start here card and a Size row, a course without phases shows as a plain list of topics, and course files can be up to 500 MB; Today shows the lesson parts you read, a finished topic keeps its lesson as it was taught and opens it from a "Lesson in N parts" row in its details, a course that teaches similar things to tell apart ends with a topic comparing them, an optional background pattern can sit beside the page, and one finger scrolls the page past a graph; the assistant can offer a line for About you, show two texts side by side and highlight parts of photos; screen-reader gaps are closed on cards, drills and checks, and map regions are named in the course language; changing an AI key or endpoint asks for the password again and is logged, the server checks the review schedule the app sends it, and `dompurify` and `unzipper` are updated past their security advisories; Ollama gets a context window large enough to write lessons, the activity log shows the app version, why a task failed and what it cost, and fixes across lessons, checks, grading and the build screen. **Database:** the app copies your library before the update changes it, and your courses, cards, notes and progress are kept. New tables hold each lesson part as it was taught, the chat search, compared topics and AI tasks; new columns record where a card or question came from, the term a card teaches, a course's size, which words in a chat message you typed yourself, and more exact review history. Courses older versions finished writing are marked as finished, and an unused cached briefing is cleared; nothing else is changed, and 1.7.0 still opens the library after the update.
+
 ## [1.7.0] - 2026-11-30
 
 **A whole course in one link, spoken cards, and answers to tap.**

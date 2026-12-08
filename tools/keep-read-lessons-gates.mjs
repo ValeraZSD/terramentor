@@ -282,6 +282,8 @@ const upload = (path, file, fields = {}) => {
 const pid = db.prepare('SELECT id FROM projects WHERE name = ?').get(COURSE)?.id;
 const N = Object.fromEntries(Object.entries(T).map(([k, title]) => [k, db.prepare('SELECT id FROM nodes WHERE project_id = ? AND title = ?').get(pid, title)?.id]));
 const rows = (nodeId, kind) => db.prepare('SELECT * FROM feed_items WHERE node_id = ? AND kind = ? ORDER BY seq').all(nodeId, kind);
+// The one earlier version a part keeps lives in the lesson record, not the stream.
+const earlier = (nodeId, partIndex) => db.prepare('SELECT content FROM lessons WHERE node_id = ? AND part_index = ? AND superseded_at IS NOT NULL').get(nodeId, partIndex)?.content ?? null;
 const lessonTexts = (nodeId) => rows(nodeId, 'lesson').filter(r => r.status === 'consumed').map(r => r.content);
 const feedOf = async (nodeId, extra = '') => (await call('GET', `/api/feed?nodeId=${nodeId}&limit=30${extra}`)).json || {};
 const lessonCards = (feed, nodeId) => (feed.items || []).filter(c => c.kind === 'lesson' && c.nodeId === nodeId);
@@ -446,7 +448,7 @@ await until(() => rows(N.D, 'lesson').some(r => r.seq === 1 && r.content === STU
 await settle();
 const d1New = rows(N.D, 'lesson').find(r => r.seq === 1);
 ok('written: the new part takes the slot', d1New?.content === STUB_LESSON && d1New.id !== d1.id, JSON.stringify(d1New));
-ok('…keeping the old text as its previous version', json(d1New?.meta)?.previous?.content === D1, d1New?.meta);
+ok('…keeping the old text as its previous version', earlier(N.D, 1) === D1, earlier(N.D, 1));
 const dFeed2 = await feedOf(N.D);
 ok('…which is not shown', !JSON.stringify(dFeed2.items || []).includes('PART-D1'));
 
@@ -464,7 +466,7 @@ await settle();
 const aNew = rows(N.A, 'lesson');
 ok('both parts written again, in their slots', JSON.stringify(aNew.map(r => [r.seq, r.content === STUB_LESSON])) === JSON.stringify([[1, true], [3, true]]),
     JSON.stringify(aNew.map(r => [r.seq, r.content.slice(0, 12)])));
-ok('…each keeping the text the learner read as its previous version', JSON.stringify(aNew.map(r => json(r.meta)?.previous?.content)) === JSON.stringify([A1, A2]));
+ok('…each keeping the text the learner read as its previous version', JSON.stringify([earlier(N.A, 1), earlier(N.A, 2)]) === JSON.stringify([A1, A2]));
 const aCalls = calls.slice(callsBefore).filter(c => c.user.includes(T.A));
 ok('…and nothing else was written for it (no question, no exercise)', !aCalls.some(c => c.stage === 'question' || c.stage === 'practice')
     && !rows(N.A, 'question').some(r => r.status === 'ready') && rows(N.A, 'practice').length === 0,
@@ -543,14 +545,19 @@ ok('on its section\'s page: the finished topic\'s card, and Practice there asks 
     JSON.stringify([unit, !!revisitOf(onUnit, N.A), (unitRound.items || []).map(c => [c.kind, c.nodeId])]));
 await settle();
 
-// The earlier version a new part keeps names the model that wrote it. The
-// insert throws here, so the swap rolls back and the part stays as it was.
+// The earlier version a new part keeps names the model that wrote it: the
+// part's record in `lessons` is what stays as that version, and it carries
+// the model. The insert throws here, so the swap rolls back and the part and
+// its record stay as they were.
 const { replaceLessonPart } = await import(`${B}savedLessons.js`);
 const aPart = rows(N.A, 'lesson')[0];
+const recordOfPart = () => db.prepare('SELECT generated_by, superseded_at FROM lessons WHERE node_id = ? AND part_index = ? AND superseded_at IS NULL')
+    .get(N.A, (aPart.seq + 1) / 2);
 let handedOver = null;
 try { replaceLessonPart(aPart.id, () => true, (previous) => { handedOver = previous; throw new Error('roll back'); }); } catch { /* expected */ }
 ok('a part written again keeps which model wrote the one it replaces', json(aPart.meta)?.model === 'stub-model'
-    && handedOver?.generatedBy?.model === 'stub-model', JSON.stringify([json(aPart.meta)?.model, handedOver?.generatedBy]));
+    && json(recordOfPart()?.generated_by)?.model === 'stub-model' && handedOver != null,
+    JSON.stringify([json(aPart.meta)?.model, recordOfPart(), handedOver]));
 ok('…and a failed insert puts the old part back', rows(N.A, 'lesson')[0]?.id === aPart.id && rows(N.A, 'lesson')[0]?.content === aPart.content);
 
 // A finished topic's parts written but not read are part of its lesson too:

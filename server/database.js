@@ -12,6 +12,7 @@ import {
 import { CONTENT_TABLES, FIRST_UUID_TABLES, LOCAL_DEVICE, UUID_SQL, UUID_TABLES, deriveMissingUuids } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { bootMark } from './bootTimes.js';
+import { stampUnstampedLessons } from './topicSource.js';
 import {
   BUILD_COPY, MIGRATE_WITHOUT_BACKUP, migrationCodeId, roomForCopy, schemaFingerprint, snapshotLabel, snapshotRefusal,
 } from './schemaGuard.js';
@@ -1309,6 +1310,160 @@ try {
   console.log('feed_items table already exists or error:', e.message);
 }
 
+// A topic's lesson as the learner was taught it: one record per part, read by
+// everything that shows a saved lesson (server/savedLessons.js). `feed_items`
+// is the stream's cache and a sync leaves it behind; this is the learner's
+// record (server/syncTables.js classes it as content).
+//
+// The stream's writer and every route that touches a lesson row still write
+// `feed_items`; the triggers below keep the record in step with them, so no
+// writer can miss it:
+//   - a part written makes its record, and a part written into a slot that
+//     already has one (a new version, a rewrite after a report) makes the old
+//     record the part's one earlier version, kept and never shown; an older
+//     one goes;
+//   - a part read, reported, repaired or re-checked updates its record;
+//   - a part deleted before it was read takes its record with it (a course
+//     update, an outline written again, a re-check that failed). A part read
+//     keeps its record whatever happens to its cache row.
+// A deleted topic keeps its records until it is removed for good (the foreign
+// key takes them then). `read_at` mirrors the stream: when a reported part was
+// closed, too; `reported` keeps the part out of every saved lesson.
+// `created_at` is when the part was written, ISO. `source_hash` is the topic
+// the part was written from (server/topicSource.js); a part moved in from
+// before the stamp gets the topic as it was then (below, after the views),
+// which can only ever say "changed" about an edit made after it was written.
+//
+// At every start, the lesson rows that have no record yet get one: on the
+// first start that is the move of every lesson a library holds, and after it
+// none (idempotent). `NOW_ISO` is declared further down; its text is inlined.
+try {
+  const LESSON_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+  // A meta field of the row `r`, or NULL when the meta is not JSON (a trigger
+  // that failed on it would fail the write to the stream with it).
+  const field = (r, key) => `json_extract(CASE WHEN json_valid(${r}.meta) THEN ${r}.meta END, '$.${key}')`;
+  const slot = (r) => `node_id = ${r}.node_id AND part_index = (${r}.seq + 1) / 2`;
+  // A lesson part's row sits at an odd seq (feedGen.js: part i at i*2-1, its
+  // question at i*2). A lesson row anywhere else is no part: it would share a
+  // part with the row before it and overwrite its record, so the record never
+  // follows it.
+  const onLayout = (r) => `${r}.kind = 'lesson' AND ${r}.seq % 2 = 1`;
+  const recordOf = (r) => ({
+    part_count: field(r, 'partCount'),
+    part_title: field(r, 'partTitle'),
+    content: `${r}.content`,
+    // What the stream keeps only while it writes: the text being replaced and
+    // the request to replace it.
+    meta: `CASE WHEN json_valid(${r}.meta) THEN json_remove(${r}.meta, '$.previous', '$.newVersionAsked') END`,
+    // The model, as every other table names it (`aiProvenance`); a part from
+    // before that kept the name it had.
+    generated_by: `CASE WHEN ${field(r, 'model')} IS NOT NULL THEN json_object('provider', ${field(r, 'provider')}, 'model', ${field(r, 'model')})
+      WHEN json_type(CASE WHEN json_valid(${r}.meta) THEN ${r}.meta END, '$.generated_by') = 'text' THEN ${field(r, 'generated_by')} END`,
+    source_hash: field(r, 'sourceHash'),
+    read_at: `CASE WHEN ${r}.status = 'consumed' THEN ${r}.consumed_at END`,
+    reported: `CASE WHEN ${NOT_REPORTED(`${r}.result`)} THEN 0 ELSE 1 END`,
+  });
+  const columns = (r) => Object.keys(recordOf(r)).join(', ');
+  const values = (r) => Object.values(recordOf(r)).join(',\n      ');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS lessons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT,
+      node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+      part_index INTEGER NOT NULL,
+      part_count INTEGER,
+      part_title TEXT,
+      content TEXT NOT NULL,
+      meta TEXT,
+      generated_by TEXT,
+      source_hash TEXT,
+      read_at TEXT,
+      reported INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      superseded_at TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_lessons_part ON lessons(node_id, part_index) WHERE superseded_at IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_lessons_node ON lessons(node_id);
+
+    -- Made again at every start, so a library opened by an earlier build of
+    -- this table gets the rules below.
+    DROP TRIGGER IF EXISTS feed_items_lesson_ai;
+    DROP TRIGGER IF EXISTS feed_items_lesson_au;
+    DROP TRIGGER IF EXISTS feed_items_lesson_ad;
+
+    CREATE TRIGGER feed_items_lesson_ai AFTER INSERT ON feed_items WHEN ${onLayout('NEW')}
+    BEGIN
+      UPDATE lessons SET superseded_at = ${LESSON_NOW} WHERE ${slot('NEW')} AND superseded_at IS NULL;
+      DELETE FROM lessons WHERE ${slot('NEW')} AND superseded_at IS NOT NULL
+        AND id <> (SELECT MAX(id) FROM lessons WHERE ${slot('NEW')} AND superseded_at IS NOT NULL);
+      INSERT INTO lessons (node_id, part_index, ${columns('NEW')}, created_at)
+      VALUES (NEW.node_id, (NEW.seq + 1) / 2, ${values('NEW')},
+        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.created_at), ${LESSON_NOW}));
+    END;
+
+    CREATE TRIGGER feed_items_lesson_au AFTER UPDATE OF content, meta, status, consumed_at, result ON feed_items
+      WHEN ${onLayout('NEW')}
+    BEGIN
+      UPDATE lessons SET
+        part_count = COALESCE(${recordOf('NEW').part_count}, part_count),
+        part_title = COALESCE(${recordOf('NEW').part_title}, part_title),
+        content = NEW.content,
+        meta = ${recordOf('NEW').meta},
+        generated_by = COALESCE(${recordOf('NEW').generated_by}, generated_by),
+        source_hash = COALESCE(${recordOf('NEW').source_hash}, source_hash),
+        read_at = ${recordOf('NEW').read_at},
+        reported = ${recordOf('NEW').reported}
+      WHERE ${slot('NEW')} AND superseded_at IS NULL;
+    END;
+
+    CREATE TRIGGER feed_items_lesson_ad AFTER DELETE ON feed_items WHEN ${onLayout('OLD')}
+    BEGIN
+      DELETE FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NULL AND read_at IS NULL;
+      -- A slot left with no part shows its earlier version again: until a new
+      -- part exists, the old one is the one shown.
+      UPDATE lessons SET superseded_at = NULL
+      WHERE id = (SELECT MAX(id) FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NULL);
+    END;
+  `);
+  // The parts with no record yet: one row per part, the one the layout puts
+  // there (two rows in one part would fail the whole move on the part index).
+  const toMove = `FROM feed_items f
+    WHERE ${onLayout('f')} AND f.node_id IN (SELECT id FROM nodes)
+      AND NOT EXISTS (SELECT 1 FROM lessons l WHERE l.node_id = f.node_id AND l.part_index = (f.seq + 1) / 2 AND l.superseded_at IS NULL)`;
+  // A part written again before this table kept its one earlier version in
+  // its row's meta (`previous`); it becomes the part's earlier record, never
+  // shown, written first so the part's own record is the newer one.
+  const before = (key) => field('f', `previous.${key}`);
+  const movePrevious = db.prepare(`
+    INSERT INTO lessons (node_id, part_index, part_count, part_title, content, generated_by, read_at, reported, created_at, superseded_at)
+    SELECT f.node_id, (f.seq + 1) / 2, ${field('f', 'partCount')}, ${before('partTitle')}, ${before('content')},
+      CASE WHEN ${before('generatedBy.model')} IS NOT NULL
+        THEN json_object('provider', ${before('generatedBy.provider')}, 'model', ${before('generatedBy.model')}) END,
+      ${before('readAt')},
+      CASE WHEN COALESCE(${before('result.reported')}, 0) = 0 THEN 0 ELSE 1 END,
+      COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', ${before('writtenAt')}), ${LESSON_NOW}),
+      COALESCE(${before('replacedAt')}, ${LESSON_NOW})
+    ${toMove}
+      AND json_type(CASE WHEN json_valid(f.meta) THEN f.meta END, '$.previous.content') = 'text'
+    ORDER BY f.node_id, f.seq
+  `);
+  const moveParts = db.prepare(`
+    INSERT INTO lessons (node_id, part_index, ${columns('f')}, created_at)
+    SELECT f.node_id, (f.seq + 1) / 2, ${values('f')},
+      COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', f.created_at), ${LESSON_NOW})
+    ${toMove}
+    ORDER BY f.node_id, f.seq
+  `);
+  const moved = db.transaction(() => {
+    movePrevious.run();
+    return moveParts.run().changes;
+  })();
+  if (moved > 0) console.log(`[Migration] Kept ${moved} lesson part(s) as the learner's record`);
+} catch (e) {
+  console.error('[Migration] lessons table (non-fatal):', e.message);
+}
+
 // Paper practice (work-it-on-paper exercises graded from a photo).
 // One row per submitted attempt. `image_hash` points into the same
 // content-addressed blob store the vault uses (vaultStorage.js) — the PROCESSED
@@ -1631,6 +1786,7 @@ try {
   sweepIfThere('node_mastery', `DELETE FROM node_mastery WHERE node_id NOT IN (SELECT id FROM nodes)`);
   sweepIfThere('mastery_evidence', `DELETE FROM mastery_evidence WHERE node_id NOT IN (SELECT id FROM nodes)`);
   sweepIfThere('feed_items', `DELETE FROM feed_items WHERE node_id NOT IN (SELECT id FROM nodes)`);
+  sweepIfThere('lessons', `DELETE FROM lessons WHERE node_id NOT IN (SELECT id FROM nodes)`);
   sweepIfThere('paper_attempts', `DELETE FROM paper_attempts WHERE node_id NOT IN (SELECT id FROM nodes)`);
 
   if (removed > 0) {
@@ -2777,6 +2933,18 @@ db.transaction(() => {
     END;
   `);
 })();
+
+// A lesson part with no stamp of the topic it was written from (one moved in
+// from before the stamp, or written by a tool that leaves it off) is stamped
+// with the topic as it is now: later than it was written, so an edit after
+// this can only be an edit after the part was written (server/topicSource.js).
+// A deleted topic's parts are stamped when it is restored. After the views,
+// which the fingerprint reads.
+try {
+  stampUnstampedLessons(db);
+} catch (e) {
+  console.error('[Migration] stamping lessons with their topic (non-fatal):', e.message);
+}
 
 // A course written in one call (server/shortCourses.js) is finished once its
 // topics are written, and `writeCourse` now writes `creation_finished` 1 with

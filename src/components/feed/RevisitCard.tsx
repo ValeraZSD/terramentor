@@ -30,14 +30,22 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
                     {t("No lesson is saved for this topic.")}
                 </p>
             )}
+            {/* The topic edited since the lesson was written: the reason to press, said before the presses. */}
+            {card.changed && !card.writing && (
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                    {t("This topic was edited after this lesson was written.")}
+                </p>
+            )}
+            {/* Equal widths, so the two stay one tidy pair when a narrow page stacks them. */}
             <div className="flex flex-wrap gap-2">
                 {morePractice && (
-                    <Button icon={<Dumbbell className="w-4 h-4" aria-hidden="true" />} onClick={() => practiseTopic(card.nodeId)}>
+                    <Button className="min-w-[13rem]" icon={<Dumbbell className="w-4 h-4" aria-hidden="true" />} onClick={() => practiseTopic(card.nodeId)}>
                         {drawn > 0 ? t("More practice") : t("Practise this topic")}
                     </Button>
                 )}
                 {/* Stays in place, busy, while it writes: the card does not jump. */}
                 <Button
+                    className="min-w-[13rem]"
                     icon={<PenLine className="w-4 h-4" aria-hidden="true" />}
                     busy={card.writing}
                     disabled={!card.canWrite}

@@ -22,7 +22,7 @@ import { feedAnswerIsProof, feedBankQuestion, bankRefOfFeedKey } from './questio
 import { getGateConfig } from './settingsStore.js';
 import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
-import { newVersionPending, savedLessonParts } from './savedLessons.js';
+import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
 import { courseLeaves } from './courseContext.js';
 import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
 
@@ -862,7 +862,8 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         const parts = savedLessonParts(f.nodeId);
         const previousTopic = previousTopicOf(f.nodeId, f.projectId, leavesOf);
         parts.forEach((p, i) => {
-            const key = `saved-${p.feedItemId}`;
+            // Named by the stream row while it has one, as the cards always were.
+            const key = `saved-${p.feedItemId ?? `l${p.lessonId}`}`;
             if (excluded(key)) return;
             cards.push({
                 key, kind: 'lesson', feedItemId: p.feedItemId, ...cardBase(f),
@@ -914,7 +915,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         const ownWrite = write?.nodeId === f.nodeId ? write.state : null;
         const writing = version === 'writing' || ownWrite === 'writing';
         const failed = !writing && (version === 'failed' || ownWrite === 'failed');
-        const revisitKey = `revisit-${f.nodeId}${writing ? '-new' : failed ? '-failed' : ''}`;
+        // The topic edited since its lesson was written: said beside the press
+        // that writes a new version.
+        const changed = !writing && !failed && parts.length > 0 && lessonChanged(f.nodeId);
+        const revisitKey = `revisit-${f.nodeId}${writing ? '-new' : failed ? '-failed' : changed ? '-changed' : ''}`;
         if (!excluded(revisitKey)) {
             cards.push({
                 key: revisitKey, kind: 'revisit', ...cardBase(f),
@@ -923,6 +927,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 canWrite: aiEnabled && aiModelChosen,
                 writing,
                 ...(failed ? { failed: true } : {}),
+                ...(changed ? { changed: true } : {}),
             });
         }
         const rounds = practice?.nodeId === f.nodeId ? Math.max(0, Math.min(1000, Math.floor(practice.rounds) || 0)) : 0;
