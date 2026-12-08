@@ -55,6 +55,8 @@ described in full further down, with the file that does it.
 - **What runs content the app did not write.** The page runs only the app's own scripts
   (Content-Security-Policy). AI-drawn visuals and code answers run in sandboxed frames that
   are given no way to send anything out, and a picture from another site loads only when you press it.
+  An instrument (a small program that makes practice questions) runs on the server in a
+  WebAssembly engine inside a separate process, and is handed no file, network or key.
 - **How updates are trusted.** The update check ships off, and nothing downloads until you
   press the button. A one-click update installs only a release whose manifest is signed with a
   key the installed copy already holds, every file is checked against that manifest, and a
@@ -590,6 +592,31 @@ different cases, covered with the other limits under "What is NOT protected".
   `tools/code-runner-gates.mjs` in headless Edge, which goes red when the sandbox is weakened
   (a network route reaches a local listener, the origin is not opaque, a loop outlives the
   limit, a 600 MB allocation succeeds); measured running in Firefox and WebKit too.
+- **Instruments run on the server in two layers, a WebAssembly engine inside a separate
+  process, and what they draw is checked before it is drawn** (`server/instruments/`). An
+  instrument is a small JavaScript module that makes a practice question from a seed; a model
+  may write it, so its code is treated as untrusted wherever it came from. It runs in
+  QuickJS-ng compiled to WebAssembly (`sandbox.js`), which has no file system and no network.
+  No host function is exposed: the seeded random generator and the capped log it is handed
+  are written in JavaScript inside the engine, and `Date`, `performance`, `Math.random` and
+  `Intl` are removed. Every call gets a fresh runtime and context, QuickJS's own 32 MB
+  allocation limit, a 256 KB stack and a 500 ms deadline; the engine's fixed 64 MB WebAssembly
+  memory cannot grow, is shared by the calls in one child process (an engine that faults, or
+  whose call cannot be cleaned up, is replaced with a new one), and is the ceiling for everything they hold; its log and its result
+  are capped inside the engine with references taken before the instrument's code runs, and
+  the result again in UTF-8 bytes on the host. The
+  engine runs in a child process (`checkProcess.js`, started through `server/isolatedProcess.js`)
+  with V8's old space capped at 256 MB, a wall clock of its own (two minutes for a check, one for
+  drawing), the server's environment stripped to the operating system's own variables (`PATH`,
+  the temp folder) so no key, password or app path is in it, and no database
+  handle; one such process runs at a time. A picture is SVG text, and no SVG library is given
+  it: `svg.js` reads it against an allowlist of ten elements and their attributes with no DOM,
+  refuses everything else (scripts, links, images, styles, any named entity beyond XML's five,
+  a DOCTYPE) and anything too large to draw quickly (coordinates, nested transforms or arcs
+  reaching beyond a million units, over 100 texts, dash patterns of more than 10,000 dashes),
+  and `render.js` draws the resulting tree with canvas calls in the same child, so
+  the only text a native parser reads is path data rewritten from parsed numbers. The result is
+  a PNG; no SVG an instrument wrote reaches a page. Pinned by `tools/instrument-gates.mjs`.
 - **An upload is bounded in the aggregate, not only per file** (`server/uploadGuard.js`). A
   multipart body is judged on its `Content-Length` before any of it is read: over the route's
   cap it is refused, and a body that declares no length at all (a chunked upload) is refused
@@ -761,6 +788,16 @@ These are the edges of what the app can promise, and what to do at each one.
   A run also keeps one processor core busy until it is stopped. The same goes for a
   phone with little memory under a large program. Timing side channels between the frame and
   the page are left to the browser's own mitigations.
+- **The instrument runner's limits.** QuickJS checks its 500 ms deadline every few thousand
+  operations, so a loop of slow built-in calls can run past it; the child's wall clock then
+  stops the run and the instrument fails, after keeping one core busy for up to two minutes,
+  and imports that use the same one-at-a-time child process wait behind it. The 256 MB cap is
+  V8's old space, not the whole process: the young generation, the engine's 64 MB WebAssembly
+  memory and the canvas's pixel buffers sit outside it, the last bounded by the picture size
+  limits. The process bounds time and memory; it is not a file-system or network wall: code
+  that escaped both QuickJS and Node's WebAssembly sandbox, or a memory-safety bug in the
+  native canvas drawing the parsed picture, would run as the app's own user and reach what
+  that user can.
 
 ## The update check
 

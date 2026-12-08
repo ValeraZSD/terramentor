@@ -1,0 +1,14 @@
+{
+  "contract": 1,
+  "kind": "item",
+  "skill": "Read a share or a reading off a simple chart at a glance",
+  "knobs": {
+    "shape": { "type": "choice", "values": ["ring", "bar", "gauge"] },
+    "step": { "type": "choice", "values": [1, 5], "weights": [3, 1] }
+  },
+  "input": { "kind": "numeric", "min": 0, "max": 100, "tolerance": 3, "unit": "%" },
+  "measures": [{ "name": "error", "unit": "%", "direction": "lower" }],
+  "proof": { "measure": "correct", "right": 9, "of": 10 },
+  "exposure": { "ms": 3000 },
+  "confidence": false
+}
