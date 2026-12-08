@@ -4,6 +4,21 @@ Every release up to 1.5.0 is one line. From 1.6.0 on, a release opens with its b
 on its line, then a short list of highlights, then one paragraph naming everything.
 Versions are [semantic](https://semver.org/). Git tags start at 1.0.0; the entries before it are dated history.
 
+## [1.8.0] - 2026-12-10
+
+**Study a course while it is written, change it by asking, and search past chats.**
+
+- A new course can be studied while it is still being built, and Today and Study show which lessons are being written.
+- The assistant can change a course's outline: it shows the change first, and Apply and Undo work as for its other changes.
+- Past assistant conversations can be searched, and the assistant looks in old chats when you ask about them.
+- A pasted or opened word list becomes a deck, and the words a lesson teaches come back as cards.
+- Select lesson text and press Explain to get its meaning beside it, then add a short term as a card.
+- The mastery check is written from the lessons you read, and an answer right on one part of two is marked Partly right.
+- When the computer cannot be reached, the app says so and keeps your answers until it is back.
+- The computer stays awake while a course is built.
+
+Every course sits on one grid of cards, a new course opens with a Start here card and a Size row, a course without phases is drawn as a topic list, and course files can be up to 500 MB; Today shows the lesson parts you read, a course that tells similar things apart ends with a comparison topic, an optional pattern can sit beside the page, and one finger scrolls the page past a graph; the assistant can offer a line for About you, draw two texts side by side and highlight parts of photos; screen-reader gaps are closed on cards, drills and checks, and map regions are named in the course language; the password is asked again before an AI key or endpoint changes, each saved key change is logged, the server checks the review schedule a client sends, the Tailscale relay sits under the owner proof, and `dompurify` and `unzipper` are past their advisories; Ollama is asked for enough context to write lessons, the activity log shows the app version, why a task failed and what it cost, and fixes across lessons, checks, grading and the build screen. **Database:** adds where a card or question came from and the term a card teaches, a table of compared topics, a search index over assistant messages kept current by triggers, review-log columns for a review's fast stability trace and for a review taken over from a deleted deck's card, a course's size choice, which parts of a chat message were not typed, and a table of AI tasks.
+
 ## [1.7.0] - 2026-11-30
 
 **A whole course in one link, spoken cards, and answers to tap.**
