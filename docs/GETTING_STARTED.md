@@ -205,8 +205,10 @@ Ways to bring things in, and to ask about them:
   from a link, a change to a course (its name, colour, description, a topic's title) or to its
   outline (topics added, moved, described anew, removed or skipped, each step listed under its
   section first), or a problem report, but nothing is added, changed or sent until you press the
-  button under its answer, and a change can be undone. A topic that holds anything of yours is
-  skipped rather than deleted. Two texts that read best next to each other (a sentence and its translation, a
+  button under its answer, and a change can be undone. A topic you have started or studied, or
+  that holds your notes, answers, chats, documents or a practice set the app wrote for it, is
+  skipped rather than deleted; anything else it removes, saved links and cards included, comes
+  back with Undo. Two texts that read best next to each other (a sentence and its translation, a
   sentence before and after a fix, the same code in two languages) it shows in one card, side by
   side (one above the other on a phone), each with its own Copy. The words a fix changed are
   marked, and an arrow shows which text was made from which: a fix or a translation you asked
@@ -221,7 +223,7 @@ Ways to bring things in, and to ask about them:
 - **Word lists**: **New course → Create a course → Or make flashcards from a word list** takes a
   word list (one word per line, or a word and its translation), typed, pasted or opened from a
   .csv, .tsv or .txt file, and makes it a deck; **Import a course** opens such a file the same way. The words a lesson glosses,
-  and the key terms of any other lesson, come back as flashcards on their own.
+  and the key terms of any other lesson, come back as flashcards on their own, up to 12 a topic.
 
 All of it is written by the model you connected on the welcome screen; change it in Settings → AI
 & Models. Your library itself stays on this machine.
@@ -251,7 +253,8 @@ The words the app and these documents use, each in one place.
 - **Question**: a check in the feed right after a lesson part. Practice only; one answer never
   closes a topic.
 - **Mastery check**: a set of questions drawn from a topic's bank, which is written from the
-  topic's lessons once they are all written. Passing it is what makes the
+  topic's lessons once they are all written; one taken earlier, or on a head start, is written
+  from the topic's outline. Passing it is what makes the
   topic **proven**.
 - **Proven, done, skipped**: proven means passed a mastery check (or the evidence reached the
   same bar); done means closed; skipped means closed without proof, and stays visibly different.

@@ -104,9 +104,9 @@ Elsewhere in the app:
 - A rating says when the card comes back in words ("Good, 1.8 months"), not as the short
   form on the tile. A card rated in the feed has Undo beside when it comes back, as a review
   session and a topic's card list have.
-- In the feed, Enter submits a typed answer and the verdict is announced, Partly right
-  included.
-- Selected lesson text offers Explain: Tab from the selection reaches it, the explanation
+- In the feed, Enter submits a one-line typed answer (a filled-in blank or a number) and the
+  verdict is announced, Partly right included.
+- With a model connected, selected lesson text of up to 300 characters offers Explain: Tab from the selection reaches it, the explanation
   panel takes focus when it is pressed and says it is working, the explanation arrives in a
   live region, and
   Escape closes it and returns focus to the lesson.
@@ -223,7 +223,7 @@ shrink; the file holds the current counts. Many are a rule that cannot see
 what a shared component renders, such as a `role="switch"` on the app's checkbox, which is a
 real checkbox underneath. Two rules that ask for a different tag rather than flag a barrier are
 off, with the reason in the gate. A comment that switches a rule off in one place fails it too,
-unless the gate lists that place with a reason (seven places in five files do today). Before trusting a run, the
+unless the gate lists that place with a reason (seven file-and-rule pairs in five files do today). Before trusting a run, the
 gate checks that oxlint reports a planted image with no alt text.
 
 **A real screen reader.** `.github/workflows/screen-reader.yml` starts NVDA on a Windows

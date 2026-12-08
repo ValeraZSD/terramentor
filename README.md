@@ -78,7 +78,8 @@ when each answer comes with why it is right or wrong; both have strong research 
 
 ### Prove
 
-A topic is proven when you pass its mastery check, written from the topic's lessons once they are all written (choices,
+A topic is proven when you pass its mastery check, written from the topic's lessons once they are all written, or from
+its outline when you take it earlier or already know the topic (choices,
 numbers you work out, answers you type, steps you put in order, a sentence or an equation you
 build from pieces; code if you ask for it, with Python and JavaScript run against tests on your
 own device), or when you work an exercise on paper, photograph it and have it marked. A typed
@@ -94,7 +95,7 @@ that a topic counts only once you have answered for it.
 
 ### Remember
 
-The words and terms a lesson teaches become flashcards, and they come back just before you would
+The words and terms a lesson teaches become flashcards (the app writes up to 12 a topic on its own), and they come back just before you would
 forget them (scheduled with FSRS-7, the newest FSRS, and fitted to your own reviews once there
 are enough of them). Reviews spread over days beat the
 same reviews crammed together, by a wide margin in the studies below.
