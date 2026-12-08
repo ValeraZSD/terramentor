@@ -190,10 +190,19 @@
             b.outline = keyboard ? '2px solid ' + accent : 'none';
         });
         button.addEventListener('blur', function () { b.outline = 'none'; });
-        button.addEventListener('pointerenter', function () { b.background = 'rgb(var(--accent-rgb, 3 105 161) / 0.9)'; });
-        button.addEventListener('pointerleave', function () { b.background = accent; });
+        button.addEventListener('pointerenter', function () { if (!button.disabled) b.background = 'rgb(var(--accent-rgb, 3 105 161) / 0.9)'; });
+        button.addEventListener('pointerleave', function () { if (!button.disabled) b.background = accent; });
         button.addEventListener('click', function () {
+            // The repair can take seconds: a press that changed nothing on
+            // screen would read as a dead button. Switched off the way the
+            // app switches a control off (src/components/ui/vocabulary.ts
+            // DISABLED_FILL): a flat slate fill and slate text, its light
+            // values built in for a page whose stylesheet did not load.
             button.disabled = true;
+            b.background = dark ? 'rgb(var(--c-slate-700, 64 64 64))' : 'rgb(var(--c-slate-200, 231 231 231))';
+            b.color = dark ? 'rgb(var(--c-slate-400, 162 162 162))' : 'rgb(var(--c-slate-600, 84 84 84))';
+            b.boxShadow = 'none';
+            b.cursor = 'default';
             (online ? repair() : Promise.resolve()).then(function () { location.reload(); });
         });
         panel.appendChild(line);

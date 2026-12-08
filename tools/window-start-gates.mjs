@@ -173,6 +173,13 @@ if (guardSource !== null) {
         const button = panel?.querySelector('button');
         ok('...whose button says what it does', /Перезагрузить/.test(button?.textContent ?? ''), button?.textContent);
         button?.click();
+        // The repair can take seconds (a hung cache storage): the press must
+        // show, as the app shows a disabled control (src/components/ui/
+        // vocabulary.ts DISABLED_FILL): a flat slate fill, never a faded copy.
+        check('a pressed button shows it is switched off: the app\'s flat disabled fill, not opacity',
+            [button?.disabled, button?.style.background, button?.style.opacity, button?.style.cursor], [true, 'rgb(var(--c-slate-200, 231 231 231))', '', 'default']);
+        button?.dispatchEvent(new p.window.Event('pointerenter'));
+        check('...and hovering it does not bring the accent back', button?.style.background, 'rgb(var(--c-slate-200, 231 231 231))');
         await p.clock.advance(10_000);
         check('the button repairs and reloads', [p.did.unregistered, p.did.cachesDeleted.length, p.did.reloads], [1, 2, 1]);
     }
