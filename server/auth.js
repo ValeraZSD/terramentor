@@ -793,8 +793,22 @@ export function handleLaunch(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     const proof = typeof req.query?.proof === 'string' ? req.query.proof : '';
-    if (ownerProofRequired() && fromThisComputer(req) && spendOwnerProof(req, proof)) setOwnerCookie(req, res);
+    if (ownerProofRequired() && fromThisComputer(req) && spendOwnerProof(req, proof)) {
+        setOwnerCookie(req, res);
+        // The launcher's window has come in: the lifecycle's window watch
+        // starts from this, and from nothing else (server/app.js).
+        res.locals.ownerWindow = true;
+    }
     res.redirect(303, '/');
+}
+
+/**
+ * Does this request carry the window's owner cookie? Only the cookie: a
+ * header proof is not read, so asking spends none. The desktop heartbeat asks
+ * it, so a phone or another browser pinging cannot speak for the window.
+ */
+export function ownerWindowCookie(req) {
+    return ownerCookieAge(ownerKey(), parseCookies(req)[ownerCookieName(req)]) !== null;
 }
 
 /** A proven window whose cookie is a day old gets a new one. */

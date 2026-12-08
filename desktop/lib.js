@@ -5,7 +5,8 @@
 // bounded — so `tools/desktop-gates.mjs` can assert each decision on every
 // platform from one machine. `launcher.js` is the thin script that runs them.
 
-import { existsSync, statSync, renameSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync, linkSync } from 'node:fs';
+import { existsSync, statSync, renameSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync, linkSync, rmSync, readlinkSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { join, resolve, dirname, posix, win32 } from 'node:path';
@@ -490,6 +491,82 @@ export function launchPageHtml(target) {
         `<script>location.replace(${JSON.stringify(safe)});</script>`,
         '',
     ].join('\n');
+}
+
+// --- the window's saved pages ---------------------------------------------------
+// What the app's browser profile keeps of the app's PAGES, as against the
+// learner's data: the service worker with its caches, the HTTP cache, compiled
+// scripts, compiled shaders. A worker from the previous build that kept serving
+// its own shell, or a cache left broken by a browser killed mid-write, once held
+// the window blank across restarts until these folders were deleted by hand.
+// Local Storage, IndexedDB, cookies and preferences are never touched.
+const SAVED_PAGES = ['Service Worker', 'Cache', 'Code Cache', 'GPUCache'];
+/** Written by the server's window watch when a page of the build on disk has
+ *  started (server/desktop.js WINDOW_MARKER, the same name). */
+const WINDOW_MARKER = 'window-build.txt';
+
+/**
+ * Is a browser running on this profile? Chromium holds `lockfile` open (and
+ * undeletable) for as long as it runs on Windows, and points the
+ * `SingletonLock` symlink at `host-pid` elsewhere.
+ */
+export function profileInUse(profileDir, { platform = process.platform, fs = { rmSync, readlinkSync }, hostname: host = hostname(), alive = pidAlive } = {}) {
+    if (platform === 'win32') {
+        try {
+            fs.rmSync(join(profileDir, 'lockfile'));
+            return false;
+        } catch (e) {
+            return e?.code !== 'ENOENT';
+        }
+    }
+    let link;
+    // No lock: free. A lock it cannot read, or one that is not a link: held,
+    // as on Windows, since clearing under a running browser is the harm.
+    try { link = fs.readlinkSync(join(profileDir, 'SingletonLock')); } catch (e) { return e?.code !== 'ENOENT'; }
+    const at = String(link).lastIndexOf('-');
+    const raw = String(link).slice(at + 1);
+    const pid = Number(raw);
+    // Another machine's lock (a home folder shared over the network), or one
+    // with no usable process id (cut short, 0, a sign): cannot be checked, so held.
+    if (at < 0 || String(link).slice(0, at) !== host || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(pid)) return true;
+    return alive(pid);
+}
+
+/**
+ * Before the launcher that serves the app opens its window: drop the
+ * profile's saved pages unless its marker says a page of this build already
+ * started there. So the first start of a new build, and every start after a
+ * window that never came up, begins from the server alone. Nothing is done
+ * while a browser runs on the profile. Each folder is renamed aside first
+ * (which fails, and leaves it, if anything holds a file in it), then removed;
+ * a rename an earlier start could not remove is swept here.
+ * Returns `{ cleared: [names], why }`.
+ */
+export function clearStaleWindowContent({ profileDir, build, inUse = profileInUse, fs = { existsSync, readFileSync, readdirSync, renameSync, rmSync }, now = Date.now } = {}) {
+    if (!profileDir || !build) return { cleared: [], why: 'no build' };
+    const pages = join(profileDir, 'Default');
+    if (!fs.existsSync(pages)) return { cleared: [], why: 'new profile' };
+    let marker = null;
+    try { marker = fs.readFileSync(join(profileDir, WINDOW_MARKER), 'utf8').trim(); } catch { /* none yet */ }
+    if (inUse(profileDir)) return { cleared: [], why: 'in use' };
+    let leftovers = [];
+    // Only renames of the folders below: a browser folder that happens to end so is not ours.
+    try { leftovers = fs.readdirSync(pages).filter((name) => SAVED_PAGES.some((kept) => name.startsWith(`${kept}.stale-`) && /^\d+$/.test(name.slice(kept.length + '.stale-'.length)))); } catch { /* listed below again */ }
+    for (const name of leftovers) {
+        try { fs.rmSync(join(pages, name), { recursive: true, force: true }); } catch { /* next time */ }
+    }
+    if (marker === build) return { cleared: [], why: 'this build started here' };
+    const cleared = [];
+    const stamp = now();
+    for (const name of SAVED_PAGES) {
+        const dir = join(pages, name);
+        if (!fs.existsSync(dir)) continue;
+        const aside = `${dir}.stale-${stamp}`;
+        try { fs.renameSync(dir, aside); } catch { continue; }
+        cleared.push(name);
+        try { fs.rmSync(aside, { recursive: true, force: true }); } catch { /* swept on a later start */ }
+    }
+    return { cleared, why: marker ? `the last window started build ${marker}` : 'no window has started this build here' };
 }
 
 /** Remove launch pages old enough that their proof has expired. */

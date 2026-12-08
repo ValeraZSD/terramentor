@@ -75,15 +75,21 @@ export function stampedBuildId(html) {
 }
 
 /**
- * Write the document's id into it, just before `</head>`. Called by the build
- * on the finished `index.html` (asset tags in), so the id is the hash of the
- * same bytes the unstamped document would have been reported by.
+ * Write the document's id into it, first thing in `<head>`. Called by the
+ * build on the finished `index.html` (asset tags in), so the id is the hash
+ * of the same bytes the unstamped document would have been reported by.
+ *
+ * First, not last: the boot guard (public/boot-guard.js) runs while the
+ * parser is still in the head and reads the id to know it watches a built
+ * page. Stamped after the boot scripts, it was not there yet when one of
+ * them failed or hung, and the guard took the page for the dev server's.
  */
 export function stampBuildId(html) {
     if (stampedBuildId(html) !== null) return html;
-    const at = html.indexOf('</head>');
-    if (at < 0) return html;
-    return `${html.slice(0, at)}    <meta name="build-id" content="${hashId(html)}">\n${html.slice(at)}`;
+    const head = /<head(?:\s[^>]*)?>/i.exec(html);
+    if (!head) return html;
+    const at = head.index + head[0].length;
+    return `${html.slice(0, at)}\n    <meta name="build-id" content="${hashId(html)}">${html.slice(at)}`;
 }
 
 /**

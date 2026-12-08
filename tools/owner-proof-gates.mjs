@@ -48,7 +48,7 @@
 
 import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Agent, request } from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -61,6 +61,10 @@ process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.DATA_DIR = scratch;
 process.env.HOST = '127.0.0.1';
 process.env.TERRAMENTOR_DESKTOP = '1';
+// The window's browser profile, where the window watch keeps its marker
+// (server/desktop.js): a scratch folder, as the launcher would name it.
+process.env.TERRAMENTOR_BROWSER_PROFILE = join(scratch, 'browser-profile');
+mkdirSync(process.env.TERRAMENTOR_BROWSER_PROFILE, { recursive: true });
 delete process.env.AUTH_ALLOW_OPEN_REMOTE;
 
 const B = new URL('../server/', import.meta.url).href;
@@ -503,6 +507,39 @@ console.log('\n--- 6d. the real lookup on a real connection ---');
     holder.kill();
     for (const s of accepted) s.destroy();
     listener.close();
+}
+
+console.log('\n--- 6b. the window watch starts from a taken proof only ---');
+{
+    // A window that opens removes the profile's marker until its own page
+    // starts (server/desktop.js windowOpened): so the marker shows whether
+    // the launch route told the lifecycle a window opened.
+    const marker = join(process.env.TERRAMENTOR_BROWSER_PROFILE, 'window-build.txt');
+    const FROM_THE_PAGE = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+    // Spent first, so the marker written next is there for all three.
+    const spent = proof();
+    await launch(spent, { headers: FROM_THE_PAGE });
+    writeFileSync(marker, 'kept\n');
+    const kept = [];
+    const bad = await launch('v1.0.0.0', { headers: FROM_THE_PAGE });
+    kept.push(existsSync(marker));
+    const again = await launch(spent, { headers: FROM_THE_PAGE });
+    kept.push(existsSync(marker));
+    const under = await call(`/api/auth/launch/x?proof=${encodeURIComponent(proof())}`, { headers: FROM_THE_PAGE });
+    kept.push(existsSync(marker));
+    ok('a launch with a bad proof, a spent one, or under another path does not count as a window opening',
+        kept.every(Boolean) && bad.status === 303 && again.status === 303 && !ownCookieOf(again), `marker kept ${kept.join(' ')}, ${bad.status} ${again.status} ${under.status}`);
+    const good = await launch(proof(), { headers: FROM_THE_PAGE });
+    ok('a launch whose proof is taken does (the marker waits for its page)', !existsSync(marker) && !!ownCookieOf(good), `marker ${existsSync(marker)}`);
+
+    const { ownerWindowCookie } = await import(B + 'auth.js');
+    const asReq = (cookie, headers = {}) => ({ headers: { ...(cookie ? { cookie } : {}), ...headers }, socket: { localPort: port } });
+    ok('the window\'s cookie says a ping is the window\'s', ownerWindowCookie?.(asReq(jar)) === true);
+    ok('...no cookie: not the window\'s', ownerWindowCookie?.(asReq('')) === false);
+    const headerProof = proof();
+    ok('...a header proof is neither taken as the window nor spent by asking',
+        ownerWindowCookie?.(asReq('', { 'x-terramentor-proof': headerProof })) === false
+        && (await call('/api/projects', { headers: { 'X-Terramentor-Proof': headerProof } })).status === 200);
 }
 
 console.log('\n--- 7. outside the desktop launcher ---');

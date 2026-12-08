@@ -28,6 +28,10 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16.png" />
 
+    <!-- Boot guard: FIRST, so it is watching before anything that could fail to
+         load. A page whose app never comes up is reported, repaired once, then
+         given a Reload button (see the file). -->
+    <script src="/boot-guard.js"></script>
     <!-- Language boot: states the language the app is about to show, so a
          browser does not offer to translate it "from English" (see the file). -->
     <script src="/lang-boot.js"></script>

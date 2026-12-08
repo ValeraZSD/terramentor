@@ -34,11 +34,13 @@ import {
     DEFAULT_WINDOW_MODE, launchCommand, launchTargetEnv, shouldOpenWindow, DEFAULT_AUTOSTART_WINDOW, LIBRARY_POINTER,
     LAST_LIBRARY, libraryFallbackNotice, userDataDir, relaunchCommand, launcherInstanceKey,
     whenStarted, START_LOCK, settleStart, markStartLockUp, releaseStartLock, writeLaunchPage,
+    clearStaleWindowContent,
 } from './lib.js';
 import { libraryId, resolveDataPaths } from '../server/paths.js';
 import { INSTANCE_KEY_FILE, OWNER_PROOF_HEADER, OWNER_PROOF_TTL_S, newNonce, ownerProof, provesInstance } from '../server/instanceKey.js';
 import { appPlacement } from '../server/appPlacement.js';
 import { bootMark } from '../server/bootTimes.js';
+import { buildId as buildIdOf } from '../server/buildId.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, '..');
@@ -275,6 +277,9 @@ if (!existsSync(join(appRoot, 'dist', 'index.html'))) {
 /* The app's own browser profile: every window of this library opens on it,
  * whichever launch opened it. */
 const profileDir = join(chosen.dir || join(appRoot, 'server'), 'browser-profile');
+// For the server's window watch, which marks the profile once a page of the
+// build on disk has started in it (server/desktop.js).
+process.env.TERRAMENTOR_BROWSER_PROFILE = profileDir;
 /* What quitting closes. Armed by the launcher that RUNS the server (main,
  * below), never by a transient open. */
 let appProfile = null;
@@ -584,6 +589,23 @@ async function startedMidSwap() {
             // with 0xC0000409, a crash report each.
             process.exitCode = 0;
             return;
+        }
+        // This run will serve the app. Before any window of it (its own, or
+        // one a later launch opens on it): the first start of a new build, or
+        // one after a window that never came up, drops the profile's saved
+        // pages, so a service worker or cache left by the previous build
+        // cannot hold the window blank. Before the server listens, because
+        // from then on a second launch finds it and opens a window on this
+        // profile; never while a browser runs on it; never in a --check run.
+        // The build is read from the file, as the server reads it: under the
+        // owner proof the server names it only to the window, which holds the
+        // cookie.
+        try {
+            const { cleared, why } = clearStaleWindowContent({ profileDir, build: buildIdOf(join(appRoot, 'dist', 'index.html')) });
+            if (cleared.length) console.log(`Cleared the window's saved pages (${cleared.join(', ')}): ${why}`);
+            else if (why === 'in use') console.log('Left the window\'s saved pages: a browser is still running on its profile');
+        } catch (e) {
+            console.warn(`Could not check the window's saved pages: ${e?.message || e}`);
         }
     }
 

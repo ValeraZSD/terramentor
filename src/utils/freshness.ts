@@ -88,7 +88,7 @@ export function canReloadNow(): boolean {
 }
 
 /** `<meta name="build-id">`, written by tools/vite-plugin-build-id.mjs. */
-function ownBuildId(): string | null {
+export function ownBuildId(): string | null {
     try {
         return document.querySelector?.('meta[name="build-id"]')?.getAttribute('content') || null;
     } catch {

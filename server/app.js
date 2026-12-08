@@ -6,7 +6,7 @@ import cors from 'cors';
 import db, { DB_PATH } from './database.js';
 import { aiConcurrency, withAnswerScope } from './ai.js';
 import { manifestFacts } from './promptContext.js';
-import { identifyRemoteAccess, mayPressUpdates, ownerPresent, requireAuth } from './auth.js';
+import { identifyRemoteAccess, mayPressUpdates, ownerPresent, ownerWindowCookie, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
 import { taskStore } from './taskStore.js';
 import { failureFacts, logActivity } from './activityLog.js';
@@ -26,6 +26,8 @@ import { RUNNER_FRAME_PATH, sendRunnerFrame } from './runnerFrame.js';
 import { appVersion } from './version.js';
 import { createDesktop, isDesktop, libraryFallbackFromEnv, NOT_DESKTOP } from './desktop.js';
 import { createAppIconRouter } from './appIcon.js';
+import { createBootReportRouter } from './bootReport.js';
+import { createShellFallback } from './shellFallback.js';
 import { dataPaths } from './paths.js';
 import { loadInstanceKey } from './instanceKey.js';
 import { getSetting } from './settingsStore.js';
@@ -230,7 +232,7 @@ app.use(cors({
 // desktop heartbeat) take a password, a code or a client id, so they read a
 // small body.
 const publicJson = express.json({ limit: '64kb' });
-const PUBLIC_JSON_PATHS = ['/api/auth', '/api/desktop/ping'];
+const PUBLIC_JSON_PATHS = ['/api/auth', '/api/desktop/ping', '/api/boot-report'];
 // Everything else, after the gate. 25 MB of JSON is a full curriculum with
 // materials several times over (a large project is well under 10 MB of text);
 // a higher limit would let a request park that much in parsed objects in RAM
@@ -292,22 +294,9 @@ if (servingSPA) {
         },
     }));
     // SPA history fallback: any non-API GET returns index.html so deep links and
-    // client-side routing work. Registered before the error handler below.
-    //
-    // `no-store`, not express's default `max-age=0`: this is the one response
-    // that names every other file by hash, and a deep link served from a
-    // heuristically-cached copy is a whole app from the previous build. The
-    // static handler above says `no-cache` for the same reason; a fallback that
-    // did not would have made deep links the stale door.
-    app.use((req, res, next) => {
-        if (req.method === 'GET' && !req.path.startsWith('/api')) {
-            res.setHeader('Cache-Control', 'no-store');
-            // Express 5 refuses an absolute path with a dot folder anywhere in
-            // it, so an install under `~/.local/share` would 404 here.
-            return res.sendFile(path.join(distDir, 'index.html'), { dotfiles: 'allow' });
-        }
-        next();
-    });
+    // client-side routing work; a hashed file of another build is a 404
+    // (server/shellFallback.js). Registered before the error handler below.
+    app.use(createShellFallback(distDir));
 }
 
 app.use((err, req, res, next) => {
@@ -376,6 +365,17 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // the status probe and the gate below answer the same question the same way.
     app.use('/api', identifyRemoteAccess);
     app.use(PUBLIC_JSON_PATHS, publicJson);
+    // Every desktop window comes in through its launch proof: once the launch
+    // route has taken one (server/auth.js handleLaunch sets the flag), the
+    // lifecycle watches for that window's page to start the build on disk
+    // (the window watch in server/desktop.js). A launch with no good proof,
+    // or any other path, starts nothing. A middleware, not a second route on
+    // the launch path. Set below, once the lifecycle exists.
+    let windowOpened = null;
+    app.use('/api/auth/launch', (req, res, next) => {
+        res.once('finish', () => { if (res.locals.ownerWindow) windowOpened?.(); });
+        next();
+    });
     mount(authApi.routes);
 
     // --- Desktop lifecycle (server/desktop.js) ------------------------------------
@@ -397,14 +397,23 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
             // file in the same folder the launcher reads (desktop/launcher.js),
             // made by whichever of the two gets there first.
             instanceKey: loadInstanceKey(dataPaths().dataDir),
+            // The window watch: the build a window's page must report, and the
+            // browser profile whose marker says it did (desktop/launcher.js).
+            buildId: () => (servingSPA ? buildId(path.join(distDir, 'index.html')) : null),
+            profileDir: process.env.TERRAMENTOR_BROWSER_PROFILE || null,
+            // Only the window's own heartbeat speaks for it: the cookie its
+            // launch set. A phone or another browser has none.
+            fromWindow: (req) => ownerWindowCookie(req),
             libraryEmpty: () => {
                 try { return db.prepare('SELECT COUNT(*) AS n FROM live_projects projects').get().n === 0; }
                 catch { return false; }
             },
         })
         : null;
-    if (desktop) app.use(desktop.publicRouter);
-    else app.get('/api/desktop/status', (req, res) => res.json(NOT_DESKTOP));
+    if (desktop) {
+        app.use(desktop.publicRouter);
+        windowOpened = desktop.windowOpened;
+    } else app.get('/api/desktop/status', (req, res) => res.json(NOT_DESKTOP));
 
     // --- The app's icon (server/appIcon.js) ---------------------------------------
     // The manifest and the icon PNGs, rendered from the three settings rows that say
@@ -412,10 +421,16 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     //
     // PUBLIC, and above the auth gate on purpose: a locked app still has a tab and
     // still has to be installable, and the one thing these endpoints disclose is a
-    // logo. They are also the reason the pictures live under `/api` at all — the
-    // service worker caches every other same-origin GET cache-FIRST, which would
-    // pin an icon to the build rather than to the setting.
+    // logo. The pictures live under `/api` because the service worker leaves
+    // `/api` alone: every other same-origin file it keeps a copy of, and an
+    // icon served from that copy (offline, or a hashed name read cache-first)
+    // would follow the build rather than the setting.
     app.use(createAppIconRouter({ readIcon: currentAppIcon, readColors: currentManifestColors }));
+
+    // --- A page that never came up (server/bootReport.js) -------------------------
+    // PUBLIC: its boot guard (public/boot-guard.js) runs before the app, so it
+    // holds no session. It can write one capped, sanitised log line.
+    app.use(createBootReportRouter());
 
     // Everything below this line requires a valid session/bearer when a password is set.
     app.use('/api', requireAuth);

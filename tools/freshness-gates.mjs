@@ -223,7 +223,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // shell. Run the emitted worker for real, against stub `self`/`caches`/
     // `fetch`, and navigate once per kind of answer.
     const { runInNewContext } = await import('node:vm');
-    const navigate = async ({ status = 200, redirected = false, headers = {} } = {}) => {
+    const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' } } = {}) => {
         const puts = [];
         const listeners = {};
         const cache = { put: async (key) => { puts.push(key); }, match: async () => undefined, add: async () => { } };
@@ -248,7 +248,12 @@ console.log('\n--- the service worker is a build artefact ----------------------
         check('a proxy\'s 502 is NOT kept as the offline shell', bad.puts, []);
         ok('...but the page still sees the answer the network gave', bad.got === bad.res);
         check('nor is a page reached by a redirect', (await navigate({ redirected: true })).puts, []);
-        check('nor a page that says it is not the app\'s own', (await navigate({ headers: { 'X-Not-App-Shell': '1' } })).puts, []);
+        check('nor a page that says it is not the app\'s own', (await navigate({ headers: { 'content-type': 'text/html', 'X-Not-App-Shell': '1' } })).puts, []);
+        // A file opened as a page (the icon, a script typed into the address
+        // bar) is not the shell: kept under '/', it would be what an offline
+        // launch shows instead of the app.
+        check('nor a file that is not a page', (await navigate({ headers: { 'content-type': 'image/svg+xml' } })).puts, []);
+        check('nor an answer that does not say what it is', (await navigate({ headers: {} })).puts, []);
     }
 
     // Install precaches the shell, and the same holds there: '/' redirected to
@@ -256,29 +261,149 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // `add` behaves as the real one does (fetch, follow, store if ok), so code
     // still calling it is caught.
     {
-        const puts = [];
-        const listeners = {};
-        const answer = (url) => url === '/'
-            ? { ok: true, status: 200, redirected: true }
-            : url === '/theme-boot.js' ? { ok: false, status: 404, redirected: false }
-            : { ok: true, status: 200, redirected: false };
-        const cache = {
-            put: async (key) => { puts.push(key); },
-            add: async (url) => { if (!answer(url).ok) throw new TypeError('bad status'); puts.push(url); },
-            match: async () => undefined,
+        // '/lang-boot.js' answered by the page, as an older server's fallback
+        // did for a file it did not have: never kept under the script's name.
+        const typed = (type) => ({ headers: new Headers({ 'content-type': type }) });
+        const install = async (root) => {
+            const puts = [];
+            const listeners = {};
+            const answer = (url) => url === '/' ? root
+                : url === '/theme-boot.js' ? { ok: false, status: 404, redirected: false, ...typed('text/plain') }
+                : url === '/lang-boot.js' ? { ok: true, status: 200, redirected: false, ...typed('text/html; charset=utf-8') }
+                : { ok: true, status: 200, redirected: false, ...typed('text/javascript') };
+            const cache = {
+                put: async (key) => { puts.push(key); },
+                add: async (url) => { if (!answer(url).ok) throw new TypeError('bad status'); puts.push(url); },
+                match: async () => undefined,
+            };
+            runInNewContext(first.source, {
+                self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
+                caches: { open: async () => cache, keys: async () => [], delete: async () => true },
+                fetch: async (url) => answer(url),
+                AbortController, URL, setTimeout, clearTimeout,
+            });
+            let installing;
+            listeners.install({ waitUntil: (p) => { installing = p; } });
+            await installing;
+            return puts;
         };
-        runInNewContext(first.source, {
-            self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
-            caches: { open: async () => cache, keys: async () => [], delete: async () => true },
-            fetch: async (url) => answer(url),
-            AbortController, URL, setTimeout, clearTimeout,
-        });
-        let installing;
-        listeners.install({ waitUntil: (p) => { installing = p; } });
-        await installing;
+        const puts = await install({ ok: true, status: 200, redirected: true, ...typed('text/html') });
         ok('install keeps the entry script', puts.includes('/assets/index-1.js'));
         ok('install does NOT keep a redirected \'/\' as the shell', !puts.includes('/'));
         ok('...nor a precache url that failed', !puts.includes('/theme-boot.js'));
+        ok('...nor a page that answered for a script', !puts.includes('/lang-boot.js'), puts.join(', '));
+        ok('...nor a \'/\' that is not a page', !(await install({ ok: true, status: 200, redirected: false, ...typed('application/json') })).includes('/'));
+        ok('install keeps a \'/\' that is the page', (await install({ ok: true, status: 200, redirected: false, ...typed('text/html; charset=utf-8') })).includes('/'));
+    }
+
+    // The boot guard (public/boot-guard.js) is part of the shell: precached,
+    // and the first script index.html runs, so it is there before anything
+    // that could fail to load.
+    ok('the boot guard is precached', precache.includes('/boot-guard.js'));
+    {
+        const html = readFileSync(join(repoRoot, 'index.html'), 'utf8');
+        const firstScript = html.match(/<script\b[^>]*>/)?.[0] ?? '';
+        ok('index.html runs the boot guard before any other script', /\bsrc="\/boot-guard\.js"/.test(firstScript), firstScript);
+        // Read as attributes: a module, deferred or async script runs after
+        // the parser has moved on, when a boot script after it may already
+        // have failed or hung.
+        const plain = (tag) => {
+            const attrs = [...tag.replace(/^<script\b|\/?>$/gi, '').matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/g)]
+                .map((m) => [m[1].toLowerCase(), (m[2] ?? m[3] ?? m[4] ?? '').toLowerCase()]);
+            return !attrs.some(([name, value]) => name === 'defer' || name === 'async' || (name === 'type' && value === 'module'));
+        };
+        check('(the plain-script reading itself: plain yes; module, defer, async no)',
+            ['<script src="/boot-guard.js">', '<script src="/boot-guard.js" type="module">', '<script type=module src="/boot-guard.js">', '<script defer src="/boot-guard.js">', '<script src="/boot-guard.js" async>'].map(plain),
+            [true, false, false, false, false]);
+        ok('...as a plain script, so it runs before the module graph starts', plain(firstScript), firstScript);
+    }
+
+    // A window whose browser profile has a cache storage that hangs or fails
+    // must still get the app: the page comes from the network without waiting
+    // on the cache, the cache is the offline fallback, and every cache call on
+    // the way to an answer is bounded. Names that never change (the boot
+    // scripts, icons) come from the network first, so a worker cannot pin an
+    // old copy of them; hashed assets stay cache-first.
+    {
+        const runWorker = ({ open, fetchImpl }) => {
+            const listeners = {};
+            runInNewContext(first.source, {
+                self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
+                caches: { open, keys: async () => [], delete: async () => true },
+                fetch: fetchImpl,
+                AbortController, URL,
+                // A clock ten times fast: a bounded wait of seconds is a few hundred ms here.
+                setTimeout: (fn, ms, ...a) => setTimeout(fn, ms / 10, ...a), clearTimeout,
+                Response: { error: () => ({ type: 'error' }) },
+            });
+            return (path, mode = 'no-cors') => {
+                let answered = Promise.resolve('NOT HANDLED');
+                listeners.fetch({ request: { method: 'GET', mode, url: `http://app.test${path}` }, respondWith: (p) => { answered = p; } });
+                return answered;
+            };
+        };
+        const answer = (body) => ({ ok: true, status: 200, redirected: false, type: 'basic', headers: new Headers(), body, clone() { return this; } });
+        // What a real server sends: a page for a navigation, a script for a
+        // file (the worker keeps a navigation only when it is a page).
+        const network = (body) => async (req) => ({ ...answer(body), headers: new Headers({ 'content-type': req?.mode === 'navigate' ? 'text/html; charset=utf-8' : 'text/javascript' }) });
+        const offline = async () => { throw new TypeError('Failed to fetch'); };
+        const within = (p, ms) => Promise.race([Promise.resolve(p).catch((e) => `REJECTED ${e?.message}`), new Promise((r) => setTimeout(() => r('HUNG'), ms))]);
+        const never = () => new Promise(() => { });
+        const kept = { match: async () => answer('kept'), put: async () => { } };
+
+        // Counted, so a navigation is seen to reach the cache it must not wait on.
+        const opened = { hanging: 0, failing: 0 };
+        const hanging = runWorker({ open: () => { opened.hanging++; return never(); }, fetchImpl: network('fresh') });
+        check('a navigation answers from the network while cache storage hangs',
+            (await within(hanging('/', 'navigate'), 1500))?.body ?? 'no answer', 'fresh');
+        ok('...having gone to keep it as the shell', opened.hanging > 0, String(opened.hanging));
+        const failing = runWorker({ open: async () => { opened.failing++; throw new Error('cache storage is broken'); }, fetchImpl: network('fresh') });
+        check('...and while cache storage fails',
+            (await within(failing('/', 'navigate'), 1500))?.body ?? 'no answer', 'fresh');
+        ok('...having gone to keep it there too', opened.failing > 0, String(opened.failing));
+        check('an asset answers from the network, within the bound, while cache storage hangs',
+            (await within(hanging('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'fresh');
+        check('...and while it fails',
+            (await within(failing('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'fresh');
+
+        const online = runWorker({ open: async () => kept, fetchImpl: network('fresh') });
+        const cut = runWorker({ open: async () => kept, fetchImpl: offline });
+        check('a boot script whose name never changes comes from the network first',
+            (await within(online('/theme-boot.js'), 1500))?.body ?? 'no answer', 'fresh');
+        check('...and from the cache when the network is down',
+            (await within(cut('/theme-boot.js'), 1500))?.body ?? 'no answer', 'kept');
+        check('the boot guard comes from the network first',
+            (await within(online('/boot-guard.js'), 1500))?.body ?? 'no answer', 'fresh');
+        check('a hashed asset is still served from the cache first',
+            (await within(online('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
+        check('offline, a navigation still gets the kept shell',
+            (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
+        // A proxy in front (tailscale serve) answering 502 for a server that
+        // is not there: the copy, as when the network is down; the server's
+        // own "not here" (404) stands.
+        const status = (code, body) => async () => ({ ...answer(body), ok: false, status: code, headers: new Headers({ 'content-type': 'text/html' }) });
+        check('a boot script a proxy answers 502 for comes from the cache',
+            (await within(runWorker({ open: async () => kept, fetchImpl: status(502, 'proxy') })('/boot-guard.js'), 1500))?.body ?? 'no answer', 'kept');
+        check('...the 502 itself when there is no copy',
+            (await within(runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: status(502, 'proxy') })('/boot-guard.js'), 1500))?.body ?? 'no answer', 'proxy');
+        check('...and a 404 from the server is not covered up by an old copy',
+            (await within(runWorker({ open: async () => kept, fetchImpl: status(404, 'gone') })('/theme-boot.js'), 1500))?.body ?? 'no answer', 'gone');
+
+        // A file the server does not have came back as the app's page (a 200
+        // from the page fallback, before it answered 404). Kept under the
+        // file's name, that page was what every later start ran as a script.
+        const stored = [];
+        const recording = { match: async () => undefined, put: async (key) => { stored.push(String(key?.url ?? key)); } };
+        const typed = (body, type) => ({ ...answer(body), headers: new Headers({ 'content-type': type }) });
+        const pageInstead = runWorker({ open: async () => recording, fetchImpl: async () => typed('<!doctype html>', 'text/html; charset=utf-8') });
+        await within(pageInstead('/assets/index-gone.js'), 1500);
+        await within(pageInstead('/theme-boot.js'), 1500);
+        await new Promise((r) => setTimeout(r, 50));
+        check('a page that answers for a script is never kept under its name', stored.join(', '), '');
+        const realScript = runWorker({ open: async () => recording, fetchImpl: async () => typed('js', 'text/javascript') });
+        await within(realScript('/assets/index-2.js'), 1500);
+        await new Promise((r) => setTimeout(r, 50));
+        check('...while the script itself is', stored.join(', '), 'http://app.test/assets/index-2.js');
     }
 }
 
