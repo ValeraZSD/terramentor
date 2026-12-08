@@ -304,7 +304,18 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const html = readFileSync(join(repoRoot, 'index.html'), 'utf8');
         const firstScript = html.match(/<script\b[^>]*>/)?.[0] ?? '';
         ok('index.html runs the boot guard before any other script', /\bsrc="\/boot-guard\.js"/.test(firstScript), firstScript);
-        ok('...as a plain script, so it runs before the module graph starts', !/\b(type="module"|defer|async)\b/.test(firstScript), firstScript);
+        // Read as attributes: a module, deferred or async script runs after
+        // the parser has moved on, when a boot script after it may already
+        // have failed or hung.
+        const plain = (tag) => {
+            const attrs = [...tag.replace(/^<script\b|\/?>$/gi, '').matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/g)]
+                .map((m) => [m[1].toLowerCase(), (m[2] ?? m[3] ?? m[4] ?? '').toLowerCase()]);
+            return !attrs.some(([name, value]) => name === 'defer' || name === 'async' || (name === 'type' && value === 'module'));
+        };
+        check('(the plain-script reading itself: plain yes; module, defer, async no)',
+            ['<script src="/boot-guard.js">', '<script src="/boot-guard.js" type="module">', '<script type=module src="/boot-guard.js">', '<script defer src="/boot-guard.js">', '<script src="/boot-guard.js" async>'].map(plain),
+            [true, false, false, false, false]);
+        ok('...as a plain script, so it runs before the module graph starts', plain(firstScript), firstScript);
     }
 
     // A window whose browser profile has a cache storage that hangs or fails
@@ -367,6 +378,16 @@ console.log('\n--- the service worker is a build artefact ----------------------
             (await within(online('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
         check('offline, a navigation still gets the kept shell',
             (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
+        // A proxy in front (tailscale serve) answering 502 for a server that
+        // is not there: the copy, as when the network is down; the server's
+        // own "not here" (404) stands.
+        const status = (code, body) => async () => ({ ...answer(body), ok: false, status: code, headers: new Headers({ 'content-type': 'text/html' }) });
+        check('a boot script a proxy answers 502 for comes from the cache',
+            (await within(runWorker({ open: async () => kept, fetchImpl: status(502, 'proxy') })('/boot-guard.js'), 1500))?.body ?? 'no answer', 'kept');
+        check('...the 502 itself when there is no copy',
+            (await within(runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: status(502, 'proxy') })('/boot-guard.js'), 1500))?.body ?? 'no answer', 'proxy');
+        check('...and a 404 from the server is not covered up by an old copy',
+            (await within(runWorker({ open: async () => kept, fetchImpl: status(404, 'gone') })('/theme-boot.js'), 1500))?.body ?? 'no answer', 'gone');
 
         // A file the server does not have came back as the app's page (a 200
         // from the page fallback, before it answered 404). Kept under the

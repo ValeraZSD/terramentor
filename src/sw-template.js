@@ -196,6 +196,10 @@ self.addEventListener('fetch', (event) => {
             try {
                 const res = hashed ? await fetch(req) : await fetchWithTimeout(req, 3500);
                 if (res && res.ok && res.type === 'basic' && !isPage(res)) keep(req, res.clone());
+                // A 5xx is a proxy in front (tailscale serve) answering for a
+                // server that is not there: the copy, as when the network is
+                // down. The server's own "not here" (404) stands.
+                if (!hashed && res && res.status >= 500) return (await fromCache(req)) || res;
                 return res;
             } catch {
                 return (!hashed && (await fromCache(req))) || Response.error();

@@ -126,6 +126,7 @@ function page({ build = 'aaaa1111bbbb2222', lang = 'en', serverBuild = 'cccc3333
     return {
         window, clock, did, store, reports,
         setReady: (v) => { ready = v; },
+        setReachable: (v) => { reachable = v; },
         mount: () => { window.document.getElementById('root').appendChild(window.document.createElement('main')); },
         panel: () => window.document.querySelector('[data-boot-guard]'),
         failLoad: (src) => {
@@ -320,6 +321,26 @@ if (guardSource !== null) {
         p.mount();
         await p.clock.advance(1_000);
         check('a page that comes up late takes the panel down', !!p.panel(), false);
+    }
+    {
+        // The panel can stay up for a long time: the server it found then
+        // may be gone when Reload is pressed (the laptop went offline).
+        const p = page({ session: { 'terramentor:boot-repair': '1' } });
+        await p.clock.advance(21_000);
+        p.setReachable(false);
+        p.panel()?.querySelector('button')?.click();
+        await p.clock.advance(10_000);
+        check('Reload asks for the server again: gone now, so nothing is dropped, a plain reload',
+            [p.did.unregistered, p.did.cachesDeleted.length, p.did.reloads], [0, 0, 1]);
+    }
+    {
+        const p = page({ session: { 'terramentor:boot-repair': '1' }, cachesHang: true });
+        await p.clock.advance(21_000);
+        p.panel()?.querySelector('button')?.click();
+        await p.clock.advance(1_000);
+        p.mount();
+        await p.clock.advance(10_000);
+        check('an app that comes up while Reload repairs is left running', p.did.reloads, 0);
     }
 
     // The panel's two strings are the app's own translations, copied: the
@@ -549,7 +570,10 @@ if (typeof lib.clearStaleWindowContent === 'function') {
         const dir = make({ marker: 'b2b2' });
         mkdirSync(join(dir, 'Default', 'Service Worker.stale-123', 'x'), { recursive: true });
         lib.clearStaleWindowContent({ profileDir: dir, build: 'b2b2', inUse: free });
+        mkdirSync(join(dir, 'Default', 'Extension State.stale-5', 'x'), { recursive: true });
+        lib.clearStaleWindowContent({ profileDir: dir, build: 'b2b2', inUse: free });
         ok('a folder an earlier clearing could not finish removing is swept', !existsSync(join(dir, 'Default', 'Service Worker.stale-123')));
+        ok('...and only one of the folders it clears: a browser folder that happens to end so stays', existsSync(join(dir, 'Default', 'Extension State.stale-5')));
         rmSync(dir, { recursive: true, force: true });
     }
 }

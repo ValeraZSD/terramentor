@@ -144,7 +144,7 @@
             }, STEP_MS);
         });
     }
-    function showPanel(online) {
+    function showPanel() {
         if (panel) return;
         var lang = (document.documentElement.getAttribute('lang') || 'en').toLowerCase().split('-')[0];
         var words = TEXT[lang] || TEXT.en;
@@ -211,7 +211,16 @@
             b.color = dark ? 'rgb(var(--c-slate-400, 162 162 162))' : 'rgb(var(--c-slate-600, 84 84 84))';
             b.boxShadow = 'none';
             b.cursor = 'default';
-            (online ? repair() : Promise.resolve()).then(function () { location.reload(); });
+            // The server is asked again: the panel can stay up a long time,
+            // and one that is gone now (offline) leaves the cached copy as
+            // all there is, so nothing is dropped.
+            probe().then(function (serverBuild) {
+                return serverBuild !== null ? repair() : null;
+            }).then(function () {
+                // The app came up while it repaired: leave it running.
+                if (stopped || mounted()) return;
+                location.reload();
+            });
         });
         panel.appendChild(line);
         panel.appendChild(button);
@@ -251,7 +260,7 @@
                     location.reload();
                 });
             } else {
-                showPanel(online);
+                showPanel();
             }
         });
     }

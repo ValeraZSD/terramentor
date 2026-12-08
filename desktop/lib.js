@@ -550,7 +550,8 @@ export function clearStaleWindowContent({ profileDir, build, inUse = profileInUs
     try { marker = fs.readFileSync(join(profileDir, WINDOW_MARKER), 'utf8').trim(); } catch { /* none yet */ }
     if (inUse(profileDir)) return { cleared: [], why: 'in use' };
     let leftovers = [];
-    try { leftovers = fs.readdirSync(pages).filter((name) => /\.stale-\d+$/.test(name)); } catch { /* listed below again */ }
+    // Only renames of the folders below: a browser folder that happens to end so is not ours.
+    try { leftovers = fs.readdirSync(pages).filter((name) => SAVED_PAGES.some((kept) => name.startsWith(`${kept}.stale-`) && /^\d+$/.test(name.slice(kept.length + '.stale-'.length)))); } catch { /* listed below again */ }
     for (const name of leftovers) {
         try { fs.rmSync(join(pages, name), { recursive: true, force: true }); } catch { /* next time */ }
     }
