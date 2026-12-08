@@ -29,15 +29,22 @@ export const STRUCTURE_ALLOWANCES_MS = [120_000, 180_000, 240_000];
  * one outline call: every allowance above, and each allowance can be spent on
  * every model of the job's list, since a model that answers an error just
  * before its allowance runs out hands the call to the next (aiJobs.js
- * fallsOver; a timeout never does). 9 min on 5 models: 45 min. The next
+ * fallsOver; a timeout never does). An allowance covers the endpoint's own
+ * retries too: its timer is set once per model and its signal goes into every
+ * attempt (ai.js generateResponse). 9 min on 5 models: 45 min. The next
  * longest stretch, a topic's link search (creationStages.js linkTopic: at most
- * three calls at the default 2 min, on every model, around one parallel round
- * of web searches), is about 30 min; and no single call is allowed longer than
- * its operation's timeout on every model, which the bound also covers.
+ * three calls at the default allowance, on every model), is 30 min; no single
+ * call is allowed longer than its operation's timeout on every model. The
+ * bound is the longest of the three, plus QUIET_HEADROOM_MS for what is not a
+ * model call (a round of web searches, each source cut off by its own
+ * timeout; the work between calls): 50 min today.
  */
+const QUIET_HEADROOM_MS = 5 * 60_000;
+const LINK_SEARCH_CALLS = 3;
 export function longestCreationSilenceMs() {
     const outline = STRUCTURE_ALLOWANCES_MS.reduce((sum, ms) => sum + ms, 0);
-    return Math.max(outline, ...Object.values(OPERATION_TIMEOUTS)) * MAX_ROUTE;
+    const linkSearch = LINK_SEARCH_CALLS * OPERATION_TIMEOUTS.default;
+    return Math.max(outline, linkSearch, ...Object.values(OPERATION_TIMEOUTS)) * MAX_ROUTE + QUIET_HEADROOM_MS;
 }
 
 const isTimeout = (err) => err?.name === 'TimeoutError';

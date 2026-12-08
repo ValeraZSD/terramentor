@@ -486,6 +486,10 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
                     releaseAwake = keepAwake.hold({ quietMs: longestCreationSilenceMs() });
                     await body(run);
                 } catch (error) {
+                    // The run is ending: the frames below must not take back a
+                    // hold that lapsed while it was stuck.
+                    releaseAwake?.();
+                    releaseAwake = null;
                     console.error(`[AI Creation] Error:`, error.message);
 
                     const wasCancelled =

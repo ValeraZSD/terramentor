@@ -340,9 +340,10 @@ Design decisions worth knowing before changing it:
   run by a few seconds, so a course waiting in line, which takes its hold only
   once its slot comes free, takes over the running request instead of leaving
   a moment without one. A run that has sent nothing and started or ended no
-  model call for longer than one outline call can take on a whole model list
-  (45 min, from `creationCalls.js`) is taken as stuck and stops holding; a sign
-  of life takes it back. A helper that cannot start or stops while still
+  model call for longer than one outline call can take on a whole model list,
+  plus a few minutes for web searches (50 min, `longestCreationSilenceMs` in
+  `creationCalls.js`), is taken as stuck and stops holding; a sign of life
+  takes it back. A helper that cannot start or stops while still
   wanted is logged once per cause, and the next run starts another. Desktop
   app only; `tools/keep-awake-gates.mjs`.
 - **Single instance by probe, not by lock file.** Before starting, the launcher

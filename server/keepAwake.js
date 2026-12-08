@@ -20,8 +20,9 @@
  *   - Linux: a logind idle inhibitor (systemd-inhibit --what=idle) around a
  *     `cat` that waits on its input. Never a "sleep" lock: that would refuse a
  *     suspend the person asks for.
- * The helper's input is a pipe this process holds, so if the server dies the
- * pipe closes and the helper ends with it: no request outlives the app.
+ * On Windows and Linux the helper's input is a pipe this process holds, so if
+ * the server dies the pipe closes and the helper ends with it; on macOS -w
+ * watches the server's pid. No request outlives the app.
  *
  * Desktop app only. Under Docker or `npm run dev` there is no laptop of the
  * learner's to keep awake, and nothing is started.
@@ -30,6 +31,7 @@
  * few minutes after the sleep timeout, by design; plugged in they hold.
  */
 import { spawn } from 'node:child_process';
+import { performance } from 'node:perf_hooks';
 import { isDesktop } from './desktop.js';
 
 /** How long the helper outlives the last release. A course waiting in line
@@ -91,7 +93,8 @@ export function awakeCommand(platform = process.platform, pid = process.pid, env
  */
 export function createAwakeHold({
     spawnFn = spawn, platform = process.platform, enabled = isDesktop, graceMs = STOP_GRACE_MS,
-    now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, warn = (line) => console.warn(line),
+    // Monotonic: a wall clock set forward would lapse a working run.
+    now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout, warn = (line) => console.warn(line),
 } = {}) {
     let holds = 0;
     let child = null;
@@ -118,6 +121,9 @@ export function createAwakeHold({
             return;
         }
         child = started;
+        // Neither the helper nor its pipe keeps the server running: a server
+        // that ends closes the pipe, and the helper ends with it.
+        try { started.unref?.(); started.stdin?.unref?.(); } catch { /* a stand-in without them */ }
         const forget = (why) => {
             if (child !== started) return;
             child = null;
@@ -174,7 +180,7 @@ export function createAwakeHold({
             function check() {
                 quietTimer = null;
                 if (released || !held) return;
-                const quiet = now() - lastHeard;
+                const quiet = Math.max(0, now() - lastHeard);
                 if (quiet < quietMs) { watch(quietMs - quiet); return; }
                 held = false;
                 drop();

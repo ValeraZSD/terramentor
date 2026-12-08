@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-// Section 7 reads the AI timeouts, whose modules open the database: a scratch
+// Section 5b reads the AI timeouts, whose modules open the database: a scratch
 // library, set before anything imports it.
 const scratch = mkdtempSync(join(tmpdir(), 'keep-awake-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -81,6 +81,7 @@ function fakeClock() {
     const setTimer = (fn, ms) => { const h = { at: t + ms, fn, unref() { return h; } }; timers.add(h); return h; };
     const clearTimer = (h) => { timers.delete(h); };
     const advance = (ms) => {
+        if (!(ms >= 0)) throw new Error(`the clock only moves forward (${ms})`);
         const end = t + ms;
         for (;;) {
             const due = [...timers].filter(h => h.at <= end).sort((a, b) => a.at - b.at)[0];
@@ -120,9 +121,11 @@ function fakeSpawn() {
     check('the helper starts hidden, with its input a pipe the server holds',
         started[0].opts?.windowsHide === true && started[0].opts?.stdio?.[0] === 'pipe');
     a();
+    clock.advance(GRACE);
     check('the helper stays while a run still holds it', !started[0].child.killed && awake.active());
     a();
-    check('a release given twice counts once', !started[0].child.killed);
+    clock.advance(GRACE);
+    check('a release given twice counts once', !started[0].child.killed && awake.active());
     b();
     clock.advance(GRACE);
     check('the last release stops the helper', started[0].child.killed && !awake.active());
@@ -138,7 +141,8 @@ function fakeSpawn() {
     const d = awake.hold();
     check('a run that starts while another still holds a dead helper starts a new one', started.length === 3 && awake.active());
     c();
-    check('which stays for the run still holding it', !started[2].child.killed);
+    clock.advance(GRACE);
+    check('which stays for the run still holding it', !started[2].child.killed && awake.active());
     d();
     clock.advance(GRACE);
     check('and stops with it', started[2].child.killed);
@@ -166,7 +170,10 @@ console.log('\n2b. Queued courses hand over without a gap');
     holdA();
     const slotB = await waitB;
     await new Promise(resolve => setImmediate(resolve));
+    // Time passes on the gate's clock too, as it would between the two.
+    clock.advance(100);
     const holdB = awake.hold({ quietMs: 60_000 });
+    check('the helper outlives the last release by a real moment (at least 1 s)', GRACE >= 1000, `STOP_GRACE_MS = ${keepAwakeModule.STOP_GRACE_MS}`);
     check('the next queued course takes over the helper that is running', started.length === 1, `${started.length} helpers started`);
     check('which was never stopped between the two', started[0].child.kills === 0, `${started[0].child.kills} stops`);
     slotB();
@@ -203,12 +210,15 @@ console.log('\n2c. A run gone quiet');
     const clock = fakeClock();
     const warned = [];
     const awake = createAwakeHold({ spawnFn: fn, platform: 'win32', enabled: () => true, warn: (line) => warned.push(String(line)), ...clock.opts });
-    const release = awake.hold({ quietMs: 1000 });
-    clock.advance(999);
-    check('a run heard from within its bound keeps the hold', awake.active() && !started[0].child.killed);
+    // The bound is longer than the grace, so a lapse that came too early would
+    // already have stopped the helper at each check.
+    const QUIET = 4 * GRACE;
+    const release = awake.hold({ quietMs: QUIET });
+    clock.advance(QUIET - 1);
+    check('a run heard from within its bound keeps the hold', awake.active() && !started[0].child.killed && warned.length === 0, JSON.stringify(warned));
     release.touch?.();
-    clock.advance(999);
-    check('each sign of life starts the wait again', awake.active() && !started[0].child.killed);
+    clock.advance(QUIET - 1);
+    check('each sign of life starts the wait again', awake.active() && !started[0].child.killed && warned.length === 0, JSON.stringify(warned));
     clock.advance(1 + GRACE);
     check('a run silent past its bound lets the computer sleep again', !awake.active() && started[0].child.killed);
     check('and the log says why, once', warned.length === 1 && /quiet/.test(warned[0] || ''), JSON.stringify(warned));
@@ -221,13 +231,20 @@ console.log('\n2c. A run gone quiet');
     check('a run that has ended takes nothing back', started.length === 2 && !awake.active());
 
     const live = awake.hold();
-    const quiet = awake.hold({ quietMs: 1000 });
-    clock.advance(10_000);
-    check('a quiet run does not take the hold from a run still working', awake.active());
+    const quiet = awake.hold({ quietMs: QUIET });
+    clock.advance(QUIET + GRACE);
+    check('a quiet run does not take the hold from a run still working', awake.active() && !started[2].child.killed);
     quiet();
+    clock.advance(GRACE);
+    check('a release after its run went quiet is counted once (the working run still holds)', awake.active() && !started[2].child.killed);
     live();
     clock.advance(GRACE);
-    check('a release after its run went quiet is counted once', !awake.active() && started.length === 3 && started[2].child.killed);
+    check('and the working run\'s release then stops it', !awake.active() && started[2].child.killed);
+    const again = awake.hold();
+    again();
+    clock.advance(GRACE);
+    check('the count is back at zero, not below (a later run starts and stops one)',
+        started.length === 4 && started[3].child.killed && !awake.active(), `${started.length} helpers`);
 }
 
 // --- 3. A helper that cannot start -------------------------------------------
@@ -307,13 +324,17 @@ console.log('\n5. The creation run');
     const tail = src.slice(take, src.indexOf('\n    return run;', take));
     check('a run whose own error handling throws gives it back too',
         /\}\)\(\)\.catch\(\(err\) => \{[\s\S]*?releaseAwake\?\.\(\);\s*releaseAwake = null;/.test(tail));
+    check('a failing run gives it back before its last frames, which would take a lapsed hold back',
+        /\} catch \(error\) \{\s*(?:\/\/[^\n]*\s*)*releaseAwake\?\.\(\);\s*releaseAwake = null;/.test(tail));
 }
 
 // --- 5b. How long a creation run may be quiet ----------------------------------
 // The longest stretch a working run goes without a frame or a call starting or
 // ending is one outline call over a whole model list: every allowance of
-// creationCalls.js, on each of the list's models. Read from the constants, so a
-// longer allowance or a longer list moves the bound with it.
+// creationCalls.js, on each of the list's models; a topic's link search (three
+// calls at the default allowance) comes next. Read from the constants, so a
+// longer allowance or a longer list moves the bound with it, plus headroom for
+// what is not a model call.
 console.log('\n5b. The quiet bound');
 {
     const calls = await import('../server/creationCalls.js');
@@ -321,13 +342,15 @@ console.log('\n5b. The quiet bound');
     const { MAX_ROUTE } = await import('../server/aiJobs.js');
     const bound = calls.longestCreationSilenceMs?.();
     const sum = calls.STRUCTURE_ALLOWANCES_MS.reduce((a, b) => a + b, 0);
-    check('it is every outline allowance on every model of a list (45 min today)',
-        bound === sum * MAX_ROUTE && bound === 45 * 60_000, `${bound} ms; allowances ${calls.STRUCTURE_ALLOWANCES_MS}, ${MAX_ROUTE} models`);
+    check('it is longer than every outline allowance on every model of a list',
+        bound > sum * MAX_ROUTE, `${bound} ms; allowances ${calls.STRUCTURE_ALLOWANCES_MS}, ${MAX_ROUTE} models`);
+    check('by a few minutes, not by hours (50 min today)', bound === 50 * 60_000, `${bound} ms`);
     const saved = calls.STRUCTURE_ALLOWANCES_MS.splice(0, Infinity, 1, 1, 1);
     const longest = Math.max(...Object.values(OPERATION_TIMEOUTS));
     const shrunk = calls.longestCreationSilenceMs?.();
     calls.STRUCTURE_ALLOWANCES_MS.splice(0, Infinity, ...saved);
-    check('and never shorter than the longest single call on every model', shrunk === longest * MAX_ROUTE, `${shrunk} ms`);
+    check('with short outline allowances it is still longer than a link search and than any single call, on every model',
+        shrunk > 3 * OPERATION_TIMEOUTS.default * MAX_ROUTE && shrunk > longest * MAX_ROUTE, `${shrunk} ms`);
 }
 
 // --- 6. The real helper on Windows --------------------------------------------
