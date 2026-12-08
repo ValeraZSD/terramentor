@@ -725,6 +725,8 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
         attempt(() => fitMargin(tree('<svg viewBox="0 0 100 100"><rect x="1000" width="10" height="10" fill="fg"/></svg>')))?.cropped === true);
     check('an element nobody sees does not make a drawing cropped',
         attempt(() => fitMargin(tree('<svg viewBox="0 0 100 100"><g data-name="whole"><rect width="100" height="100" fill="fg"/><rect x="1000" width="10" height="10" fill="fg" opacity="0"/></g></svg>'), new Set(['whole'])))?.cropped === false);
+    check('a named text past the widest measuring margin makes the drawing cropped',
+        attempt(() => fitMargin(tree('<svg viewBox="0 0 100 100"><rect data-name="whole" width="100" height="100" fill="fg"/><text data-name="part" x="1000" y="50" font-size="10" fill="accent">part</text></svg>'), new Set(['whole', 'part'])))?.cropped === true);
 
     // Geometry.
     const longZeros = attempt(() => parseNumbers(`${'0'.repeat(64)}20 30`));
@@ -781,6 +783,8 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     check('a whole hidden by a shape that is not its part is still reported hidden', coveredWhole.themes.light.marks.some((m) => m.name === 'whole' && m.hidden === true), short(coveredWhole.themes.light.marks));
     const hairTick = await judge('<svg viewBox="0 0 100 50"><rect data-name="tick" x="50" y="10" width="0.05" height="30" fill="fg"/><line x1="40" y1="25" x2="60" y2="25" stroke="accent"/></svg>', tickRoles);
     check('a mark too thin to sample is not called hidden', !hairTick.themes.light.marks.some((m) => m.hidden), short(hairTick.themes.light.marks));
+    const sameName = await judge('<svg viewBox="0 0 100 50"><circle data-name="dot" cx="20" cy="25" r="5" fill="fg"/><rect data-name="dot" x="10" y="15" width="20" height="20" fill="fg"/></svg>', dotRoles);
+    check('a mark hidden under a later mark of the same name is reported hidden', sameName.themes.light.marks.some((m) => m.name === 'dot' && m.hidden === true), short(sameName.themes.light.marks));
     const halfText = await judge('<svg viewBox="0 0 100 50"><text x="10" y="30" font-size="14" fill="fg">label</text><rect width="100" height="27" fill="bg"/></svg>');
     const veiledText = await judge('<svg viewBox="0 0 100 50"><text x="10" y="30" font-size="14" fill="fg">label</text><rect width="100" height="50" fill="bg" opacity="0.93"/></svg>');
     const dottedText = await judge('<svg viewBox="0 0 100 50"><text x="10" y="30" font-size="14" fill="fg">label</text><circle cx="20" cy="26" r="1.5" fill="accent"/></svg>');
@@ -800,6 +804,10 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     const quick = { gather: async () => { throw new Error('stop'); } };
     const [r1, r2] = [await runChecks(FIXTURES.bars, quick), await runChecks(FIXTURES.bars, quick)];
     check('two runs without a base seed draw different seeds', r1.baseSeed !== r2.baseSeed, short([r1.baseSeed, r2.baseSeed]));
+    // The same through the runner (a manifest check 1 refuses, so no child starts).
+    const refused = { kind: 'item', code: FIXTURES.bars.code, manifest: { contract: 1 } };
+    const [c1, c2] = [await checkInstrument(refused), await checkInstrument(refused)];
+    check('two runner checks without a base seed draw different seeds', c1.baseSeed !== c2.baseSeed && c1.checks[0].passed === false, short([c1.baseSeed, c2.baseSeed]));
 }
 
 // ---------------------------------------------------------------------------

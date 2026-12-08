@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto';
 import { loadSandbox } from './sandbox.js';
 import { parseSvg } from './svg.js';
-import { drawables, boundsOf, paints, measureClaims, pictureFacts, renderPng, breathe } from './render.js';
+import { drawables, boundsOf, textBoundsOf, paints, measureClaims, pictureFacts, renderPng, breathe } from './render.js';
 import { REFERENCE_PALETTES } from './palette.js';
 import { registerFont, fontCoverage } from './font.js';
 import { CHECK, EXPORTS, finding, validateItem, validateBrief, validateCode, itemSeedWords, servedOptions, canonicalJson, canonicalKnobs } from './contract.js';
@@ -64,9 +64,12 @@ export function fitMargin(tree, names = null) {
     let minX = 0, minY = 0, maxX = vw, maxY = vh;
     for (const d of drawables(tree, [1, 0, 0, 1, -vx, -vy])) {
         // Only the elements a claim measures are drawn to measure it.
-        // A shape that paints nothing is not seen, wherever it lies.
-        if ((names && !d.names.some((n) => names.has(n))) || !paints(d)) continue;
-        const b = boundsOf(d);
+        // A shape that paints nothing is not seen, wherever it lies; a text
+        // is measured by its font.
+        if (names && !d.names.some((n) => names.has(n))) continue;
+        const text = d.node.name === 'text';
+        if (text ? d.style.fill === 'none' : !paints(d)) continue;
+        const b = text ? textBoundsOf(d) : boundsOf(d);
         if (!b) continue;
         minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]);
         maxX = Math.max(maxX, b[2]); maxY = Math.max(maxY, b[3]);

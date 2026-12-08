@@ -499,6 +499,22 @@ const TEXT_SHOWS = 1.5;
 
 let measuring = null;
 
+/** A text's box as the font measures it, through its transform: [minX, minY, maxX, maxY] in canvas units. */
+export function textBoundsOf(d) {
+    measuring ??= createCanvas(4, 4).getContext('2d');
+    textSetup(measuring, d);
+    const m = measuring.measureText(d.node.text);
+    const x = d.node.attrs.x ?? 0;
+    const y = d.node.attrs.y ?? 0;
+    const corners = [
+        [x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent], [x + m.actualBoundingBoxRight, y - m.actualBoundingBoxAscent],
+        [x + m.actualBoundingBoxRight, y + m.actualBoundingBoxDescent], [x - m.actualBoundingBoxLeft, y + m.actualBoundingBoxDescent],
+    ].map(([px, py]) => apply(d.ctm, px, py));
+    const xs = corners.map((c) => c[0]);
+    const ys = corners.map((c) => c[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
 /**
  * The facts check 4 judges, for one picture: per theme the share of the
  * picture painted and each named mark's contrast (the faintest of the
@@ -534,21 +550,9 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
         if (b && (b[0] < -1 || b[1] < -1 || b[2] > L.W + 1 || b[3] > L.H + 1)) facts.beyondCanvas++;
     }
 
-    measuring ??= createCanvas(4, 4).getContext('2d');
-    const measure = measuring;
     for (const d of texts) {
-        textSetup(measure, d);
-        const m = measure.measureText(d.node.text);
-        const x = d.node.attrs.x ?? 0;
-        const y = d.node.attrs.y ?? 0;
-        const corners = [
-            [x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent], [x + m.actualBoundingBoxRight, y - m.actualBoundingBoxAscent],
-            [x + m.actualBoundingBoxRight, y + m.actualBoundingBoxDescent], [x - m.actualBoundingBoxLeft, y + m.actualBoundingBoxDescent],
-        ].map(([px, py]) => apply(d.ctm, px, py));
-        const xs = corners.map((c) => c[0]);
-        const ys = corners.map((c) => c[1]);
         const vertical = Math.hypot(d.ctm[2], d.ctm[3]);
-        const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+        const box = textBoundsOf(d);
         facts.texts.push({
             d,
             text: d.node.text,
@@ -623,7 +627,9 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
             const boxes = own.map((i) => boundsOf(all[i])).filter(Boolean);
             if (!boxes.length) continue;
             const box = boxes.reduce((u, b) => [Math.min(u[0], b[0]), Math.min(u[1], b[1]), Math.max(u[2], b[2]), Math.max(u[3], b[3])]);
-            const covers = (d) => !d.names.includes(name) && !d.names.some((n) => parts.includes(n)) && paints(d) && meets(boundsOf(d), box);
+            // Anything after the element may cover it, another element of
+            // the same name too; only a whole's own parts may not.
+            const covers = (d) => !d.names.some((n) => parts.includes(n)) && paints(d) && meets(boundsOf(d), box);
             if (!all.slice(own.at(-1) + 1).some(covers)) continue;
             const nodes = new Set(own.map((i) => all[i].node));
             const g = renderTree(tree, null, { widthPx, margin, mask: true, include: (d) => nodes.has(d.node), reuse: true })
