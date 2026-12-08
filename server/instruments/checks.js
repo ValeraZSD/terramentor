@@ -22,10 +22,10 @@
 // check that fails stops the run: the later ones are reported as not run.
 
 import { randomBytes } from 'node:crypto';
-import { gradeLocally } from '../answerFormats.js';
+import { gradeLocally, normalizeTyped, numericWindow } from '../answerFormats.js';
 import { sameOption } from '../questionOptions.js';
 import { binomialTail, clopperPearsonUpper, signTest } from './stats.js';
-import { CHECK, CONTRACT, finding, validateManifest, validateCode, instrumentVersion, buildPlan } from './contract.js';
+import { CHECK, CONTRACT, LIMITS, finding, validateManifest, validateCode, instrumentVersion, buildPlan, nestingOf } from './contract.js';
 
 const NAMES = { 1: 'Contract', 2: 'Behaviour', 3: 'Proof rule', 4: 'Pictures' };
 
@@ -91,14 +91,21 @@ export function containsTokens(text, key) {
     return false;
 }
 
-const NUMBER = /[-+]?(?:\d+(?:[.,]\d+)*|[.,]\d+)/g;
+const NUMBER = /[-+]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][-+]?\d+)?/g;
 // Every way a text writes a minus sign.
 const MINUS = /[\u2212\u2012\u2013\uFE63\uFF0D]/g;
 // Ratios are taken between the first numbers only: "37 of 50" sits close.
 const RATIO_NUMBERS = 24;
 
-// The values one written number may mean: "1,234" is 1234 or 1.234, "1.5" 1.5.
+// The values one written number may mean: "1,234" is 1234 or 1.234, "1.5"
+// 1.5, "1.6e3" 1600 (the numeric grader reads that notation too).
 function readings(s) {
+    const [, mantissa, exponent] = /^(.*?)(?:[eE]([-+]?\d+))?$/.exec(s);
+    const read = plainReadings(mantissa);
+    return exponent === undefined ? read : read.map((n) => Number(`${n}e${exponent}`)).filter(Number.isFinite);
+}
+
+function plainReadings(s) {
     const out = [];
     const sign = s[0] === '-' ? -1 : 1;
     const body = s.replace(/^[-+]/, '');
@@ -127,12 +134,19 @@ export function numbersIn(text) {
     return out;
 }
 
+/**
+ * Whether `text` shows `key`: for a numeric item a number (or a ratio of two)
+ * the app's grader would accept as the key, beside a hair of rounding in the
+ * ratio itself; otherwise the key's words in a row (exported for the gate).
+ */
+export function showsKey(text, key, manifest) {
+    if (manifest.input.kind !== 'numeric') return containsTokens(text, String(key));
+    const near = numericWindow(manifest.input.tolerance) + Math.abs(key) * 1e-12;
+    return numbersIn(text).some((n) => Math.abs(n - key) <= near);
+}
+
 function leakTest(entries, manifest, field) {
-    const numeric = manifest.input.kind === 'numeric';
-    const near = numeric ? Math.max(manifest.input.tolerance, 1e-9) : 0;
-    const shows = (text, key) => (numeric
-        ? numbersIn(text).some((n) => Math.abs(n - key) <= near * (1 + 1e-9) + Math.abs(key) * 1e-12)
-        : containsTokens(text, String(key)));
+    const shows = (text, key) => showsKey(text, key, manifest);
     let a = 0;
     let b = 0;
     entries.forEach((e, i) => {
@@ -175,10 +189,30 @@ export function firstBetterFurther(rows, name, lower, scale = 0) {
         }
         const value = Object.hasOwn(row.result, name) ? row.result[name] : undefined;
         if (typeof value !== 'number') continue;
-        if (worst && (lower ? value < worst.value - 1e-9 : value > worst.value + 1e-9)) return { distance, than: worst.distance };
+        // Scores differ when they differ by more than rounding at their own size.
+        const eps = worst ? 1e-9 * Math.max(Math.abs(value), Math.abs(worst.value)) : 0;
+        if (worst && (lower ? value < worst.value - eps : value > worst.value + eps)) return { distance, than: worst.distance };
         if (!pending || worse(value, pending.value)) pending = { value, distance };
     }
     return null;
+}
+
+/**
+ * How far a claim's measured value may be from what it should show
+ * (exported for the gate). A share or a position is measured to about
+ * CHECK.claimFloorShare of the range; within that, half the tolerance. A
+ * claim tied to the key must show an answer the app's grader accepts, so
+ * where the measuring floor is wider than the grader's window the claim
+ * cannot be checked (`finer`).
+ */
+export function claimAllowance(manifest, claim) {
+    if (claim.type === 'count') return { allowed: 0, finer: false };
+    if (manifest.input.kind !== 'numeric') return { allowed: CHECK.fractionTolerance, finer: false };
+    const { min, max, tolerance } = manifest.input;
+    const allowed = Math.max(CHECK.claimShareOfTolerance * tolerance, CHECK.claimFloorShare * (max - min));
+    if (claim.value !== undefined) return { allowed, finer: false };
+    const reach = numericWindow(tolerance);
+    return allowed <= reach ? { allowed, finer: false } : { allowed: reach, finer: true };
 }
 
 // ---- check 3: blind guessers --------------------------------------------------------------------
@@ -193,20 +227,19 @@ export function guessersFor(manifest, items) {
         const { min, max, tolerance: tol } = manifest.input;
         const span = max - min;
         const keys = items.map((it) => it.key);
-        // Rounding slack: a few units in the last place of the range's largest
-        // number, never more than a millionth of the tolerance beyond that (a
-        // fixed 1e-12 would swallow a range of tiny numbers whole, and one in
-        // proportion to the span a wide range's tolerance).
-        const slack = 8 * Number.EPSILON * Math.max(Math.abs(min), Math.abs(max)) + Math.min(span * 1e-12, tol * 1e-6);
-        const within = (answer, key) => Math.abs(answer - key) <= tol * (1 + 1e-9) + slack;
+        // A guess hits what the app's grader marks right: the tolerance plus
+        // its own slack, which on a range of tiny numbers can be most of the
+        // range (and then check 3 says so).
+        const reach = numericWindow(tol);
+        const within = (answer, key) => Math.abs(answer - key) <= reach;
         const hitsOf = (answer) => keys.filter((k) => within(answer, k)).length;
-        add('uniform', keys.reduce((s, k) => s + (Math.min(max, k + tol) - Math.max(min, k - tol)) / span, 0));
-        // The best single answer: the window of width twice the tolerance that
+        add('uniform', keys.reduce((s, k) => s + (Math.min(max, k + reach) - Math.max(min, k - reach)) / span, 0));
+        // The best single answer: the window of width twice the reach that
         // holds the most keys.
         const sorted = [...keys].sort((x, y) => x - y);
         let best = 0;
         for (let i = 0, j = 0; i < sorted.length; i++) {
-            while (sorted[i] - sorted[j] > 2 * tol * (1 + 1e-9) + 2 * slack) j++;
+            while (sorted[i] - sorted[j] > 2 * reach) j++;
             best = Math.max(best, i - j + 1);
         }
         add('best constant', best);
@@ -227,7 +260,9 @@ export function guessersFor(manifest, items) {
         add('repeat the last answer', keys.slice(1).filter((k, i) => within(keys[i], k)).length, n - 1);
         return out;
     }
-    const keyText = (k) => String(k).trim().toLowerCase();
+    // Keys the grader reads as one answer are one key: a typed answer loses
+    // its punctuation and case, a chosen one is compared as written.
+    const keyText = kind === 'fill_in' ? (k) => normalizeTyped(k) : (k) => String(k).trim().toLowerCase();
     const counts = new Map();
     for (const it of items) counts.set(keyText(it.key), (counts.get(keyText(it.key)) || 0) + 1);
     const commonest = [...counts.entries()].sort((x, y) => y[1] - x[1])[0][0];
@@ -298,7 +333,6 @@ function checkBehaviour(manifest, kind, facts) {
 
     // Claims: measured on the picture, held to the key (or to their stated value).
     const numeric = manifest.input.kind === 'numeric';
-    const span = numeric ? manifest.input.max - manifest.input.min : 1;
     // One finding per claim, however many seeds it failed on: the first seed's
     // numbers and the count.
     const perClaim = new Map();
@@ -314,11 +348,15 @@ function checkBehaviour(manifest, kind, facts) {
             const what = c.claim.type === 'share' ? `the share of "${c.claim.part}" in "${c.claim.whole}"`
                 : c.claim.type === 'position' ? `the position of "${c.claim.mark}" along "${c.claim.scale}"` : `the count of "${c.claim.name}"`;
             if (c.error) { fail(`${what}|${c.error}`, finding('claim', `The claim on ${what} cannot be measured: ${c.error}`, e)); continue; }
+            const { allowed, finer } = claimAllowance(manifest, c.claim);
+            if (finer) {
+                const { min, max, tolerance } = manifest.input;
+                fail(`${what}|finer`, finding('claim', `The claim on ${what} cannot be checked: the tolerance ${tolerance} is finer than a picture can be measured to (${round(CHECK.claimFloorShare * (max - min), 6)}, ${CHECK.claimFloorShare * 100}% of the range), so neither the harness nor a learner can read an answer the grader accepts off it. Widen the tolerance, or state the claim's value.`, e));
+                continue;
+            }
             measured++;
             const stated = c.claim.value !== undefined;
             const expected = stated ? c.claim.value : e.item.key;
-            const allowed = c.claim.type === 'count' ? 0
-                : numeric ? Math.max(CHECK.claimShareOfTolerance * manifest.input.tolerance, 0.005 * span) : CHECK.fractionTolerance;
             const off = Math.abs((c.claim.type === 'count' ? Math.round(c.value) : c.value) - expected);
             worst = Math.max(worst, off);
             if (off > allowed + 1e-9) {
@@ -435,6 +473,10 @@ function checkPictures(facts) {
         for (const [theme, t] of Object.entries(r.themes)) {
             if (t.paintedShare < CHECK.blankShare) list.push(finding('blank', `In the ${theme} theme the picture is blank (${(t.paintedShare * 100).toFixed(2)}% of it painted).`, r));
             for (const m of t.marks) {
+                if (m.hidden) {
+                    list.push(finding('contrast', `In the ${theme} theme "${m.name}" is hidden under what is drawn after it; draw a mark after anything that would cover it.`, r));
+                    continue;
+                }
                 if (m.floor !== undefined) {
                     if (m.ratio < m.floor - 0.005) {
                         list.push(finding('contrast', `In the ${theme} theme "${m.name}", which a share is read against, has a contrast of ${m.ratio.toFixed(2)}:1 against the background; it must show at least as clearly as the theme's borders (${m.floor.toFixed(2)}:1).`, r));
@@ -447,6 +489,10 @@ function checkPictures(facts) {
                 }
             }
             t.textContrast.forEach((ratio, i) => {
+                if (t.textHidden?.[i]) {
+                    list.push(finding('text-contrast', `In the ${theme} theme the text ${JSON.stringify(r.texts[i].text)} is hidden under a shape drawn after it; draw text after the shapes it sits on.`, r));
+                    return;
+                }
                 if (ratio === null) return;
                 worstText = Math.min(worstText, ratio);
                 if (ratio < CHECK.textContrast) {
@@ -496,7 +542,9 @@ export async function runChecks(instrument, { baseSeed, gather = gatherHere } = 
     const started = Date.now();
     const { kind, code, manifest } = instrument;
     const seed = baseSeed ?? randomBytes(8).toString('hex');
-    const version = instrumentVersion({ kind, manifest, code });
+    // A manifest nested deeper than the contract allows is refused by check 1
+    // below; hashing it would recurse that deep first.
+    const version = nestingOf(manifest, LIMITS.manifestDepth) > LIMITS.manifestDepth ? null : instrumentVersion({ kind, manifest, code });
     const checks = [];
     const report = (facts, guess = null) => {
         for (let id = checks.length + 1; id <= 4; id++) checks.push({ id, name: NAMES[id], passed: null, skipped: true, reason: 'Not run: an earlier check failed.', findings: [], stats: {} });

@@ -35,6 +35,8 @@ export const CLAIM_TYPES = Object.freeze(['share', 'position', 'count']);
 
 export const LIMITS = Object.freeze({
     manifestBytes: 256 * 1024,
+    // Objects and lists inside one another; a real manifest is about five deep.
+    manifestDepth: 32,
     codeBytes: 256 * 1024,
     skillChars: 200,
     knobs: 6,
@@ -77,8 +79,11 @@ export const CHECK = Object.freeze({
     measureSeeds: 20,
     pool: 300,
     renderSeeds: 24,
-    // Pictures are judged at the width a learner's PNG is drawn at, with a
-    // quarter of the picture's size around it to catch what falls outside.
+    // Pictures are judged at one reference width, 640 px, with a quarter of
+    // the picture's size around it to catch what falls outside; text size is
+    // judged as it would show on the narrowest card. A learner's PNG may be
+    // drawn at another width (64 to 2048 px, facts.js RENDER_LIMITS): the
+    // judgement is of the drawing, scaled, not of every pixel width.
     widthPx: 640,
     margin: 0.25,
     claimWidthPx: 320,
@@ -98,6 +103,9 @@ export const CHECK = Object.freeze({
     // second number.
     claimShareOfTolerance: 0.5,
     fractionTolerance: 0.02,
+    // What a share or position is measured to on the claim canvas, as a share
+    // of the numeric range (about a pixel and a half at claimWidthPx).
+    claimFloorShare: 0.005,
     guesserPass: 0.01,
     halfKnower: Object.freeze({ p: 0.5, pass: 0.05 }),
     strongKnower: Object.freeze({ p: 0.9, pass: 0.7 }),
@@ -214,7 +222,7 @@ function validateMeasures(measures, out) {
     }
     const seen = new Set();
     for (const m of measures) {
-        if (!isObject(m) || !MEASURE_NAME.test(m.name ?? '') || m.name === 'correct') {
+        if (!isObject(m) || typeof m.name !== 'string' || !MEASURE_NAME.test(m.name) || m.name === 'correct') {
             out.push(finding('manifest', `The measure ${show(m)} needs a name of letters, digits and underscores ("correct" is the harness's own).`));
             continue;
         }
@@ -289,6 +297,7 @@ export function validateManifest(manifest, kind) {
     const out = [];
     if (!KINDS.includes(kind)) return [finding('manifest', `The instrument kind ${show(kind)} is not one of ${KINDS.join(', ')}.`)];
     if (!isObject(manifest)) return [finding('manifest', 'The manifest is a JSON object.')];
+    if (nestingOf(manifest, LIMITS.manifestDepth) > LIMITS.manifestDepth) return [finding('manifest', `The manifest nests objects and lists more than ${LIMITS.manifestDepth} deep.`)];
     if (Buffer.byteLength(JSON.stringify(manifest), 'utf8') > LIMITS.manifestBytes) return [finding('manifest', `The manifest is larger than ${LIMITS.manifestBytes / 1024} KB.`)];
     unknownKeys(manifest, MANIFEST_KEYS[kind], 'The manifest', 'manifest', out);
     if (manifest.contract !== CONTRACT) out.push(finding('manifest', `The manifest declares "contract": ${CONTRACT}, the version of these rules it was written to.`));
@@ -400,7 +409,12 @@ export function validateItem(value, manifest) {
                     if (sameOption(opts[i], opts[j])) out.push(finding('options', `The options ${show(opts[i])} and ${show(opts[j])} are the same answer, so the item cannot have exactly one right option.`));
                 }
             }
-            if (typeof key !== 'string' || !opts.some((o) => sameOption(o, key))) out.push(finding('options', `The key ${show(key)} is not one of the options.`));
+            // The app grades a choice by its text as written (case and outer
+            // spaces aside), so the key is written as exactly one option.
+            const asWritten = (s) => s.trim().toLowerCase();
+            if (typeof key !== 'string' || opts.filter((o) => asWritten(o) === asWritten(key)).length !== 1) {
+                out.push(finding('options', `The key ${show(key)} is not written as one of the options; the app compares an answer with the key as written, ignoring only case and outer spaces.`));
+            }
         }
     }
     if (value.facets !== undefined) {
@@ -448,6 +462,30 @@ export function canonicalJson(value) {
 }
 
 /**
+ * How deep objects and lists sit inside one another in `value` (a plain
+ * value is 0), counted without recursion; stops counting past `stopAt`.
+ */
+export function nestingOf(value, stopAt = Infinity) {
+    let deepest = 0;
+    const stack = [[value, 1]];
+    while (stack.length) {
+        const [v, depth] = stack.pop();
+        if (v === null || typeof v !== 'object') continue;
+        if (depth > deepest) {
+            deepest = depth;
+            if (deepest > stopAt) return deepest;
+        }
+        for (const k of Object.keys(v)) stack.push([v[k], depth + 1]);
+    }
+    return deepest;
+}
+
+/** Knobs with their names in one order, whatever order they came in. */
+export function canonicalKnobs(knobs) {
+    return isObject(knobs) ? Object.fromEntries(Object.keys(knobs).sort().map((k) => [k, knobs[k]])) : knobs;
+}
+
+/**
  * An instrument's version: the hash of what it is (contract, kind, manifest,
  * code). Blind to the manifest's key order; any change to the code is a new
  * version.
@@ -470,6 +508,8 @@ export function servedOptions(options, seed, knobs) {
     return seededRng(`serve:${seed}:${canonicalJson(knobs)}`).shuffle(options);
 }
 
+const knobEntries = (manifest) => Object.entries(canonicalKnobs(manifest.knobs || {}));
+
 function knobChoices(spec) {
     if (spec.type === 'int') return spec.min === spec.max ? [spec.min] : [spec.min, spec.max];
     return spec.values;
@@ -478,10 +518,11 @@ function knobChoices(spec) {
 /**
  * The knob corners: every combination of each knob's extremes (every value of
  * a choice knob, both ends of an int knob). Past LIMITS.corners combinations a
- * seeded spread of them.
+ * seeded spread of them. Knobs are taken by name, so the order they are
+ * declared in (which the version ignores) changes nothing.
  */
 export function knobCorners(manifest, label = 'corners') {
-    const entries = Object.entries(manifest.knobs || {});
+    const entries = knobEntries(manifest);
     const choices = entries.map(([, spec]) => knobChoices(spec));
     const total = choices.reduce((n, c) => n * c.length, 1);
     const at = (index) => {
@@ -504,7 +545,7 @@ export function knobCorners(manifest, label = 'corners') {
 /** One draw of the knobs as a learner gets them: each knob by its declared weights. */
 export function drawKnobs(manifest, rng) {
     const out = {};
-    for (const [name, spec] of Object.entries(manifest.knobs || {})) {
+    for (const [name, spec] of knobEntries(manifest)) {
         out[name] = spec.type === 'int'
             ? rng.int(spec.min, spec.max)
             : rng.weighted(spec.values, spec.weights || spec.values.map(() => 1));

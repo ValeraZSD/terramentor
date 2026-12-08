@@ -8,7 +8,7 @@
 // and never trusts a report it did not make.
 
 import { randomUUID } from 'node:crypto';
-import { KINDS, instrumentVersion } from './contract.js';
+import { KINDS, LIMITS, instrumentVersion, nestingOf } from './contract.js';
 
 export { instrumentVersion };
 
@@ -24,8 +24,12 @@ export function saveInstrument(db, { projectId, nodeId = null, kind, manifest, c
     if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('An instrument has a manifest object.');
     if (typeof code !== 'string' || !code) throw new Error('An instrument has code.');
     if (typeof builtBy !== 'string' || !builtBy) throw new Error('An instrument names the model that built it.');
+    if (nestingOf(manifest, LIMITS.manifestDepth) > LIMITS.manifestDepth) throw new Error(`An instrument's manifest nests at most ${LIMITS.manifestDepth} deep.`);
     const version = instrumentVersion({ kind, manifest, code });
     const existing = byVersion(db).get(projectId, version);
+    if (existing && instrumentUuid && existing.instrument_uuid !== instrumentUuid) {
+        throw new Error('This version is already saved in this course as another instrument.');
+    }
     if (existing) return existing;
     db.prepare(`INSERT INTO instruments (instrument_uuid, version, project_id, node_id, kind, manifest, code, built_by)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)

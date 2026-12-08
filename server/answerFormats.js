@@ -127,6 +127,16 @@ function decodeTemplateNewlines(s) {
 const closedMatch = (q, answer) => text(answer).toLowerCase() === text(q.correct_answer).toLowerCase();
 
 /**
+ * How far a numeric answer may be from its key and still be right: the
+ * tolerance plus a hair of slack for binary floating point (0.1 + 0.2 is not
+ * 0.3, and a difference of exactly the tolerance must still pass). Exported
+ * so the instrument checks score blind guesses by the same window.
+ */
+export function numericWindow(tolerance) {
+    return tolerance * (1 + 1e-9) + 1e-12;
+}
+
+/**
  * One typed answer, reduced to the thing that is actually being graded.
  *
  * `fill_in` compares strings with no model in the room, so the whole honesty of
@@ -842,9 +852,7 @@ export const ANSWER_FORMATS = {
             if (key === null) return false;
             const stated = statedTolerance(q.tolerance);
             const tol = Number.isFinite(stated) && stated >= 0 ? stated : defaultTolerance(q.correct_answer);
-            // A hair of slack for binary floating point: 0.1 + 0.2 is not 0.3,
-            // and a difference of exactly the tolerance must still pass.
-            return Math.abs(given - key) <= tol * (1 + 1e-9) + 1e-12;
+            return Math.abs(given - key) <= numericWindow(tol);
         },
     },
 
