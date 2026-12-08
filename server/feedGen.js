@@ -24,6 +24,7 @@ import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlag
 import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, rewriteAskedFor, setRewrite, settleSlotRewrites } from './itemReports.js';
 import { askNewVersion, lessonReading, newVersionPending, replaceLessonPart } from './savedLessons.js';
+import { topicSourceHash } from './topicSource.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
 import { rejected } from './failureFacts.js';
@@ -314,7 +315,10 @@ export function writeClosedLesson(nodeId) {
     // A version already asked for is picked up where it stopped, never asked
     // again over the parts it has already replaced. A topic whose only parts
     // were reported as wrong has nothing saved to show, but its parts are
-    // marked and written again in their slots all the same.
+    // marked and written again in their slots all the same. The mark rides on
+    // the stream's rows: parts kept only as records (their rows swept) are
+    // written as the lesson is written new, each new part taking its slot
+    // with the old one kept as its earlier version.
     if (newVersionPending(nodeId) || askNewVersion(nodeId) > 0) {
         requestNode(nodeId);
         return { newVersion: true, lessonWrite: null };
@@ -1573,6 +1577,9 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // Retrieved once per part, not per attempt: a rewrite fixes a fault in
         // the draft, and the passages are not where the fault was.
         const partInfo = missing.parts[missing.i - 1] || {};
+        // The topic as the writer is handed it, stamped on the part: an edit
+        // made while it writes is an edit after it was written.
+        const sourceHash = topicSourceHash(db, f.nodeId);
         const grounding = await lessonSourcesFor(f.nodeId, {
             topicTitle: f.title, partTitle: partInfo.title, partFocus: partInfo.focus,
         });
@@ -1703,6 +1710,9 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         const rowMeta = {
             ...JSON.parse(partMeta),
             ...aiProvenanceFields({ job: 'courses', answered: writer }),
+            // The topic it was written from (server/topicSource.js): the saved
+            // lesson says when the topic has changed since.
+            ...(sourceHash ? { sourceHash } : {}),
             // What the writer was offered and what it cited — by document id
             // and passage, or by the page's address, so tools/feed-audit.mjs
             // can tell a grounded lesson from one that ignored its passages.
@@ -1732,7 +1742,8 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             ...(auditRead ? { factChecked: true } : {}),
             ...(drills.unchecked.length ? {} : { drillsChecked: DRILL_CHECK_GENERATION }),
         };
-        // `previous`: the part this one replaces, kept on it and never shown.
+        // `previous`: the part this one replaces (`replaceLessonPart`), whose
+        // record stays as the part's one earlier version, never shown.
         // On a finished topic the new part takes the old one's place as read,
         // when the old one was read (not now: nothing was read today): the
         // stream never serves it as new, and it stays part of the lesson the
@@ -1745,7 +1756,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             db.prepare(`
                 INSERT INTO feed_items (node_id, kind, seq, content, meta, status, consumed_at)
                 VALUES (?, 'lesson', ?, ?, ?, ?, ?)
-            `).run(f.nodeId, missing.i * 2 - 1, stored, JSON.stringify({ ...rowMeta, ...(previous ? { previous } : {}) }),
+            `).run(f.nodeId, missing.i * 2 - 1, stored, JSON.stringify(rowMeta),
                 read ? 'consumed' : 'ready', read ? previous.readAt : null);
         };
         if (!missing.replaces) {
