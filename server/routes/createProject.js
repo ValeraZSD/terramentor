@@ -11,6 +11,7 @@ import {
 } from '../ai.js';
 import { chainFor } from '../aiJobs.js';
 import { avgSettingKey, callAnnouncedBy, createCreationTracker, CREATION_OPS } from '../creationEta.js';
+import { longestCreationSilenceMs } from '../creationCalls.js';
 import { createSlotGate } from '../creationSlots.js';
 import {
     WORK, batchTopics, buildProjectDescription, cleanSummary, firstLessons, linkTopic, outlineGapsError, planPhases, projectSources,
@@ -214,6 +215,12 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     // Read by the `res.on('close', ...)` handler for logging and by the
     // failure path for the notice; assigned once the project row exists.
     let projectId = null;
+    // The computer stays awake while this run builds (server/keepAwake.js).
+    // Every frame it sends and every model call starting or ending says it is
+    // still working; one quiet for longer than any step can take is stuck, and
+    // the computer may sleep again (creationCalls.js longestCreationSilenceMs).
+    let releaseAwake = null;
+    const heard = () => releaseAwake?.touch();
 
     // Registered in `activeGenerations` immediately (keyed by a temp id, not
     // projectId — the project row doesn't exist yet during the thinking phase)
@@ -298,6 +305,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     cancelHandle.taskId = mirrorTask.id;
 
     const send = (data) => {
+        heard();
         // Fold the frame into the reattach snapshot. Only fields the frame
         // actually carries land — a chunk frame has no progress, a progress
         // frame no message — so the snapshot never regresses to a default.
@@ -360,8 +368,12 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
 
     // Time one model call of `kind`: the tracker learns it for this run's ETA,
     // and the settings keep a rolling average as the next run's seed.
-    const startCall = (kind) => tracker.begin(kind, Date.now());
+    const startCall = (kind) => {
+        heard();
+        return tracker.begin(kind, Date.now());
+    };
     const endCall = (kind) => {
+        heard();
         const ms = tracker.end(kind, Date.now());
         if (ms != null) recordAverageMs(avgSettingKey(kind), ms);
     };
@@ -390,8 +402,6 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     const isCancelled = () => userCancelled && abortController.signal.aborted;
 
     let releaseSlot = null;
-    // The computer stays awake while this run builds (server/keepAwake.js).
-    let releaseAwake = null;
     // The topics this run wrote (or was handed) whose link pass has not
     // finished: kept on the project if the run stops, so a continuation knows
     // exactly which to search (creationStages.js writeTopics / linkTopic).
@@ -473,7 +483,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
                         queuePosition: position,
                     }));
                     if (completed) { releaseSlot(); releaseSlot = null; return; }
-                    releaseAwake = keepAwake.hold();
+                    releaseAwake = keepAwake.hold({ quietMs: longestCreationSilenceMs() });
                     await body(run);
                 } catch (error) {
                     console.error(`[AI Creation] Error:`, error.message);

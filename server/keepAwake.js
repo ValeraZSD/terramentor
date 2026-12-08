@@ -6,7 +6,9 @@
  * and pauses it. So while at least one creation run holds a model slot, the
  * desktop app asks the system not to sleep on its own. The screen may still
  * turn off, and a closed lid or a sleep the person asks for still wins. The
- * request goes back when the last run ends.
+ * request goes back a few seconds after the last run ends (long enough for a
+ * course waiting in line to take it over), or when a run has gone quiet for
+ * longer than any step of it can take.
  *
  * Node has no call for this, so a small helper process holds the request, one
  * per system's own tool, and the request lasts exactly as long as the helper:
@@ -30,6 +32,13 @@
 import { spawn } from 'node:child_process';
 import { isDesktop } from './desktop.js';
 
+/** How long the helper outlives the last release. A course waiting in line
+ *  takes its hold only once its wait for a model slot resolves, a few ticks
+ *  after the run before it let go of the slot and then of its hold; the helper
+ *  still running then is taken over, so no instant between two queued courses
+ *  is without a request (a computer past its idle timeout sleeps in one). */
+export const STOP_GRACE_MS = 5_000;
+
 /** ES_CONTINUOUS (0x80000000) | ES_SYSTEM_REQUIRED (0x00000001). Not
  *  ES_DISPLAY_REQUIRED: the screen may turn off. Prints "awake" once the call
  *  succeeded (it returns the previous state, 0 on failure). */
@@ -41,7 +50,10 @@ export const WINDOWS_SCRIPT = [
     // previous state (0x80000000 and up) is thrown as an error.
     "$m.SetImplementationFlags($m.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)",
     '$p = $t.CreateType()',
-    "if ($p::SetThreadExecutionState([UInt32]2147483649) -ne 0) { [Console]::Out.WriteLine('awake'); [Console]::Out.Flush() }",
+    // Refused: end with an error, which the server logs, instead of waiting
+    // on a request that was never made.
+    "if ($p::SetThreadExecutionState([UInt32]2147483649) -eq 0) { exit 1 }",
+    "[Console]::Out.WriteLine('awake'); [Console]::Out.Flush()",
     '[void][Console]::In.ReadToEnd()',
 ].join('\n');
 
@@ -67,11 +79,32 @@ export function awakeCommand(platform = process.platform, pid = process.pid, env
 
 /**
  * A counted hold: `hold()` returns its own `release()`; the helper runs while
- * any hold is out. Failing to start the helper never fails the caller.
+ * any hold is out, and STOP_GRACE_MS past the last. Failing to start the
+ * helper never fails the caller.
+ *
+ * `hold({ quietMs })` lapses when its owner has given no sign of life
+ * (`release.touch()`) for `quietMs`: a run stuck on something that never
+ * answers then stops keeping the computer awake, while the run itself goes on.
+ * A touch after the lapse takes the hold again.
+ *
+ * `now`, `setTimer`, `clearTimer` and `warn` are for the gate's stand-ins.
  */
-export function createAwakeHold({ spawnFn = spawn, platform = process.platform, enabled = isDesktop } = {}) {
+export function createAwakeHold({
+    spawnFn = spawn, platform = process.platform, enabled = isDesktop, graceMs = STOP_GRACE_MS,
+    now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, warn = (line) => console.warn(line),
+} = {}) {
     let holds = 0;
     let child = null;
+    let stopTimer = null;
+    // A helper that cannot start, or ends while still wanted (blocked by
+    // policy, killed, missing), is said once per cause: the next run tries
+    // again, and would otherwise say the same thing every time.
+    const said = new Set();
+    const sayOnce = (why, line) => {
+        if (said.has(why)) return;
+        said.add(why);
+        warn(line);
+    };
 
     const start = () => {
         const command = awakeCommand(platform);
@@ -79,16 +112,16 @@ export function createAwakeHold({ spawnFn = spawn, platform = process.platform, 
         let started;
         try {
             started = spawnFn(command.cmd, command.args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-        } catch {
+        } catch (err) {
+            const why = err?.code || 'error';
+            sayOnce(`start:${why}`, `[keep-awake] The helper could not start (${why}); the computer may sleep during a build.`);
             return;
         }
         child = started;
-        // A helper that cannot start or ends while still wanted (blocked by
-        // policy, killed) is said once in the log; the next run starts another.
         const forget = (why) => {
             if (child !== started) return;
             child = null;
-            if (holds > 0) console.warn(`[keep-awake] The helper stopped (${why}); the computer may sleep during this build.`);
+            if (holds > 0) sayOnce(`stop:${why}`, `[keep-awake] The helper stopped (${why}); the computer may sleep during this build.`);
         };
         started.on('error', (err) => forget(err?.code || 'error'));
         started.on('exit', (code, signal) => forget(signal || `exit ${code}`));
@@ -97,6 +130,8 @@ export function createAwakeHold({ spawnFn = spawn, platform = process.platform, 
     };
 
     const stop = () => {
+        stopTimer = null;
+        if (holds > 0) return;
         const running = child;
         child = null;
         if (!running) return;
@@ -104,20 +139,65 @@ export function createAwakeHold({ spawnFn = spawn, platform = process.platform, 
         try { running.kill(); } catch { /* already gone */ }
     };
 
+    const take = () => {
+        holds += 1;
+        if (stopTimer) { clearTimer(stopTimer); stopTimer = null; }
+        if (!child) start();
+    };
+    const drop = () => {
+        holds -= 1;
+        if (holds === 0 && !stopTimer) {
+            stopTimer = setTimer(stop, graceMs);
+            stopTimer?.unref?.();
+        }
+    };
+
     return {
-        hold() {
+        hold({ quietMs = 0 } = {}) {
             let on = false;
             try { on = Boolean(enabled()); } catch { on = false; }
-            if (!on) return () => {};
-            holds += 1;
-            if (!child) start();
+            if (!on) {
+                const none = () => {};
+                none.touch = () => {};
+                return none;
+            }
+            let held = true;
             let released = false;
-            return () => {
+            let lastHeard = now();
+            let quietTimer = null;
+            const watch = (ms) => {
+                quietTimer = setTimer(check, ms);
+                quietTimer?.unref?.();
+            };
+            // Fires once per `quietMs`, not once per sign of life: a touch only
+            // moves `lastHeard`, and the check waits out whatever is left.
+            function check() {
+                quietTimer = null;
+                if (released || !held) return;
+                const quiet = now() - lastHeard;
+                if (quiet < quietMs) { watch(quietMs - quiet); return; }
+                held = false;
+                drop();
+                warn(`[keep-awake] A build has been quiet for ${Math.round(quiet / 60_000)} min; the computer may sleep until it is heard from again.`);
+            }
+            take();
+            if (quietMs > 0) watch(quietMs);
+            const release = () => {
                 if (released) return;
                 released = true;
-                holds -= 1;
-                if (holds === 0) stop();
+                if (quietTimer) { clearTimer(quietTimer); quietTimer = null; }
+                if (held) { held = false; drop(); }
             };
+            release.touch = () => {
+                if (released) return;
+                lastHeard = now();
+                if (!held && quietMs > 0) {
+                    held = true;
+                    take();
+                    watch(quietMs);
+                }
+            };
+            return release;
         },
         /** Whether a helper is running now. */
         active: () => child !== null,
