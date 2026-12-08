@@ -364,12 +364,12 @@ const scanBuiltErrorBodies = (src) => [...src.matchAll(BARE_ERROR_FIELD), ...src
  * may import only Node built-ins (the release tool loads it alone), so its
  * update-check results are keyed where they are read (updatePoll.js
  * `updateErrorBody`, every one pinned by tools/server-text-gates.mjs).
- * server/instruments/render.js: a claim it cannot measure becomes a check
- * finding for the instrument's author (a model, or a developer reading the
- * gate), written in English like every other finding in checks.js; no
- * learner screen shows it.
+ * server/instruments/render.js and facts.js: a claim they cannot measure
+ * becomes a check finding for the instrument's author (a model, or a
+ * developer reading the gate), written in English like every other finding
+ * in checks.js; no learner screen shows it.
  */
-const ENGLISH_ERROR_BY_DESIGN = new Set(['server/version.js', 'server/instruments/render.js']);
+const ENGLISH_ERROR_BY_DESIGN = new Set(['server/version.js', 'server/instruments/render.js', 'server/instruments/facts.js']);
 check('the body scan sees English built into a variable, a returned result and a plain-text refusal',
     [
         "const body = { error: 'Topic not found' };\nres.status(404).json(body);",
