@@ -30,7 +30,8 @@ process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 const keepAwakeModule = await import('../server/keepAwake.js');
 const { awakeCommand, createAwakeHold, WINDOWS_SCRIPT } = keepAwakeModule;
-const GRACE = keepAwakeModule.STOP_GRACE_MS ?? 5000;
+const GRACE = keepAwakeModule.STOP_GRACE_MS;
+if (!Number.isFinite(GRACE)) throw new Error('server/keepAwake.js exports no STOP_GRACE_MS');
 const { createSlotGate } = await import('../server/creationSlots.js');
 
 let passed = 0;
@@ -216,18 +217,18 @@ console.log('\n2c. A run gone quiet');
     const release = awake.hold({ quietMs: QUIET });
     clock.advance(QUIET - 1);
     check('a run heard from within its bound keeps the hold', awake.active() && !started[0].child.killed && warned.length === 0, JSON.stringify(warned));
-    release.touch?.();
+    release.touch();
     clock.advance(QUIET - 1);
     check('each sign of life starts the wait again', awake.active() && !started[0].child.killed && warned.length === 0, JSON.stringify(warned));
     clock.advance(1 + GRACE);
     check('a run silent past its bound lets the computer sleep again', !awake.active() && started[0].child.killed);
     check('and the log says why, once', warned.length === 1 && /quiet/.test(warned[0] || ''), JSON.stringify(warned));
-    release.touch?.();
+    release.touch();
     check('a run heard from again takes the hold back', started.length === 2 && awake.active());
     release();
     clock.advance(GRACE);
     check('and its end gives it back', started[1]?.child.killed === true && !awake.active());
-    release.touch?.();
+    release.touch();
     check('a run that has ended takes nothing back', started.length === 2 && !awake.active());
 
     const live = awake.hold();
@@ -274,8 +275,19 @@ console.log('\n3. A helper that cannot start');
     const r2 = missing.hold();
     started[1]?.child.emit('error', Object.assign(new Error('spawn systemd-inhibit ENOENT'), { code: 'ENOENT' }));
     r2();
-    check('a missing program is said in the log once, not once per run',
-        started.length === 2 && missingWarn.length === 1 && /ENOENT/.test(missingWarn[0] || ''), JSON.stringify(missingWarn));
+    check('a missing program is said in the log once, and not started again for the next run',
+        started.length === 1 && missingWarn.length === 1 && /ENOENT/.test(missingWarn[0] || ''), `${started.length} starts; ${JSON.stringify(missingWarn)}`);
+    const { fn: fnExit, started: sExit } = fakeSpawn();
+    const exitWarn = [];
+    const dying = createAwakeHold({ spawnFn: fnExit, platform: 'win32', enabled: () => true, warn: (line) => exitWarn.push(String(line)), ...fakeClock().opts });
+    const e1 = dying.hold();
+    sExit[0].child.emit('exit', 1);
+    e1();
+    const e2 = dying.hold();
+    sExit[1]?.child.emit('exit', 1);
+    e2();
+    check('a helper that ends with an error is tried again on the next run, and said once',
+        sExit.length === 2 && exitWarn.length === 1, `${sExit.length} starts; ${JSON.stringify(exitWarn)}`);
 
     const { fn: fn2, started: s2 } = fakeSpawn();
     const none = createAwakeHold({ spawnFn: fn2, platform: 'aix', enabled: () => true });
@@ -340,14 +352,14 @@ console.log('\n5b. The quiet bound');
     const calls = await import('../server/creationCalls.js');
     const { OPERATION_TIMEOUTS } = await import('../server/ai.js');
     const { MAX_ROUTE } = await import('../server/aiJobs.js');
-    const bound = calls.longestCreationSilenceMs?.();
+    const bound = calls.longestCreationSilenceMs();
     const sum = calls.STRUCTURE_ALLOWANCES_MS.reduce((a, b) => a + b, 0);
     check('it is longer than every outline allowance on every model of a list',
         bound > sum * MAX_ROUTE, `${bound} ms; allowances ${calls.STRUCTURE_ALLOWANCES_MS}, ${MAX_ROUTE} models`);
     check('by a few minutes, not by hours (50 min today)', bound === 50 * 60_000, `${bound} ms`);
     const saved = calls.STRUCTURE_ALLOWANCES_MS.splice(0, Infinity, 1, 1, 1);
     const longest = Math.max(...Object.values(OPERATION_TIMEOUTS));
-    const shrunk = calls.longestCreationSilenceMs?.();
+    const shrunk = calls.longestCreationSilenceMs();
     calls.STRUCTURE_ALLOWANCES_MS.splice(0, Infinity, ...saved);
     check('with short outline allowances it is still longer than a link search and than any single call, on every model',
         shrunk > 3 * OPERATION_TIMEOUTS.default * MAX_ROUTE && shrunk > longest * MAX_ROUTE, `${shrunk} ms`);

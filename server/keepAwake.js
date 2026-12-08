@@ -109,14 +109,18 @@ export function createAwakeHold({
         warn(line);
     };
 
+    // A program that is not installed (no systemd-inhibit on a Linux without
+    // systemd) stays missing while the app runs: it is not tried again.
+    let missing = false;
     const start = () => {
         const command = awakeCommand(platform);
-        if (!command) return;
+        if (!command || missing) return;
         let started;
         try {
             started = spawnFn(command.cmd, command.args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
         } catch (err) {
             const why = err?.code || 'error';
+            if (why === 'ENOENT') missing = true;
             sayOnce(`start:${why}`, `[keep-awake] The helper could not start (${why}); the computer may sleep during a build.`);
             return;
         }
@@ -129,7 +133,10 @@ export function createAwakeHold({
             child = null;
             if (holds > 0) sayOnce(`stop:${why}`, `[keep-awake] The helper stopped (${why}); the computer may sleep during this build.`);
         };
-        started.on('error', (err) => forget(err?.code || 'error'));
+        started.on('error', (err) => {
+            if (err?.code === 'ENOENT') missing = true;
+            forget(err?.code || 'error');
+        });
         started.on('exit', (code, signal) => forget(signal || `exit ${code}`));
         // The pipe breaking when the helper exits first is not an error of ours.
         started.stdin?.on?.('error', () => {});
