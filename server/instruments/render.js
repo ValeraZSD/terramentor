@@ -127,13 +127,16 @@ function textSetup(ctx, d) {
     ctx.textBaseline = b === 'middle' || b === 'central' ? 'middle' : b === 'hanging' ? 'hanging' : 'alphabetic';
 }
 
-// A mask draws every paint opaque, except one nobody sees (opacity 0).
+// A paint nobody sees: an opacity the 8-bit PNG rounds to 0.
+const seen = (alpha) => alpha >= 0.5 / 255;
+
+// A mask draws every paint opaque, except one nobody sees.
 function paint(ctx, d, palette, mask) {
     ctx.setTransform(...d.ctm);
     const fillAlpha = d.opacity * d.style['fill-opacity'];
     const strokeAlpha = d.opacity * d.style['stroke-opacity'];
     if (d.node.name === 'text') {
-        if (!d.node.text || d.style.fill === 'none' || !(d.style['font-size'] > 0) || !(fillAlpha > 0)) return;
+        if (!d.node.text || d.style.fill === 'none' || !(d.style['font-size'] > 0) || !seen(fillAlpha)) return;
         textSetup(ctx, d);
         ctx.globalAlpha = mask ? 1 : fillAlpha;
         ctx.fillStyle = mask ? '#000000' : resolveColour(d.style.fill, palette);
@@ -142,12 +145,12 @@ function paint(ctx, d, palette, mask) {
     }
     const path = shapePath(d.node);
     if (!path) return;
-    if (hasFill(d) && fillAlpha > 0) {
+    if (hasFill(d) && seen(fillAlpha)) {
         ctx.globalAlpha = mask ? 1 : fillAlpha;
         ctx.fillStyle = mask ? '#000000' : resolveColour(d.style.fill, palette);
         ctx.fill(path, d.style['fill-rule']);
     }
-    if (hasStroke(d) && strokeAlpha > 0) {
+    if (hasStroke(d) && seen(strokeAlpha)) {
         const dash = d.style['stroke-dasharray'];
         ctx.globalAlpha = mask ? 1 : strokeAlpha;
         ctx.strokeStyle = mask ? '#000000' : resolveColour(d.style.stroke, palette);
@@ -345,10 +348,10 @@ export async function measureClaims(tree, claims, { widthPx, margin = 0.25, rang
 
 // The paints an element shows: colour, opacity, and whether it is a fill. A
 // paint nobody sees is left out: a stroke under one pixel wide on the judged
-// canvas, a fill or stroke at opacity 0.
+// canvas, a fill or stroke at an opacity the PNG rounds to 0.
 function paintsOf(d, palette) {
     const out = [];
-    const add = (colour, alpha, fill) => { if (alpha > 0) out.push({ colour: resolveColour(colour, palette), alpha, fill }); };
+    const add = (colour, alpha, fill) => { if (seen(alpha)) out.push({ colour: resolveColour(colour, palette), alpha, fill }); };
     if (d.node.name === 'text') {
         if (d.style.fill !== 'none') add(d.style.fill, d.opacity * d.style['fill-opacity'], true);
         return out;
@@ -494,8 +497,9 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
             marks.push(mark);
             // A part lies on its whole: on the whole's fills, or on its
             // strokes when it has no fill, as they show on the background.
+            // A part drawn inside its whole's group is no part of its backdrop.
             for (const whole of role.wholes ?? []) {
-                const paints = elementsNamed(whole).flat().flatMap((d) => paintsOf(d, palette));
+                const paints = elementsNamed(whole).flat().filter((d) => !d.names.includes(name)).flatMap((d) => paintsOf(d, palette));
                 const under = paints.some((p) => p.fill) ? paints.filter((p) => p.fill) : paints;
                 marks.push({ name, role: role.role, against: whole, ratio: faintest(under.map((p) => blend(p.colour, p.alpha, palette.bg))) });
             }
@@ -503,7 +507,10 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
         // What lies under each text: the picture drawn without its texts.
         const under = renderTree(tree, palette, { widthPx, margin, include: (d) => d.node.name !== 'text', reuse: true })
             .getContext('2d').getImageData(0, 0, L.W, L.H).data;
+        // A text nobody can see has no contrast at all; one with no glyph
+        // pixels on the canvas is judged by the clipping checks instead.
         const textContrast = texts.map((d, t) => {
+            if (d.style.fill === 'none' || !seen(d.opacity * d.style['fill-opacity'])) return 1;
             if (!glyphs[t].length) return null;
             const lum = Array.from(glyphs[t], (i) => {
                 const r = under[i * 4], g = under[i * 4 + 1], b = under[i * 4 + 2];

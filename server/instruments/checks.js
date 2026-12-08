@@ -154,19 +154,21 @@ function leakTest(entries, manifest, field) {
 /**
  * The first answer whose measure is better than the worst one strictly
  * nearer the key, as `{ distance, than }`, or null (exported for the gate).
- * Distances that differ only in their last bits (0.7 + 0.1 and 0.7 - 0.1,
- * each from 0.7) are one distance, and answers at one distance are not
- * ordered.
+ * Distances that differ only by rounding are one distance, and answers at
+ * one distance are not ordered. The rounding grows with the answers
+ * themselves: `scale` is the largest magnitude on the range (2^20 + 0.001
+ * and 2^20 - 0.001 are 0.001 from 2^20 give or take 1e-10).
  */
-export function firstBetterFurther(rows, name, lower) {
+export function firstBetterFurther(rows, name, lower, scale = 0) {
     const byDistance = rows.filter((m) => m.distance !== null && m.result && typeof m.result === 'object').sort((x, y) => x.distance - y.distance);
     const worse = (a, b) => (lower ? a > b : a < b);
+    const rounding = 8 * Number.EPSILON * Math.abs(scale);
     let worst = null; // { value, distance } over strictly smaller distances
     let pending = null;
     let runFrom = null;
     for (const row of byDistance) {
         const { distance } = row;
-        if (runFrom === null || distance - runFrom > 1e-9 * Math.max(distance, runFrom)) {
+        if (runFrom === null || distance - runFrom > 1e-9 * Math.max(distance, runFrom) + rounding) {
             if (pending && (!worst || worse(pending.value, worst.value))) worst = pending;
             pending = null;
             runFrom = distance;
@@ -191,9 +193,11 @@ export function guessersFor(manifest, items) {
         const { min, max, tolerance: tol } = manifest.input;
         const span = max - min;
         const keys = items.map((it) => it.key);
-        // Rounding slack in proportion to the range: a fixed 1e-12 would swallow a
-        // range of tiny numbers whole.
-        const slack = span * 1e-12;
+        // Rounding slack: a few units in the last place of the range's largest
+        // number, never more than a millionth of the tolerance beyond that (a
+        // fixed 1e-12 would swallow a range of tiny numbers whole, and one in
+        // proportion to the span a wide range's tolerance).
+        const slack = 8 * Number.EPSILON * Math.max(Math.abs(min), Math.abs(max)) + Math.min(span * 1e-12, tol * 1e-6);
         const within = (answer, key) => Math.abs(answer - key) <= tol * (1 + 1e-9) + slack;
         const hitsOf = (answer) => keys.filter((k) => within(answer, k)).length;
         add('uniform', keys.reduce((s, k) => s + (Math.min(max, k + tol) - Math.max(min, k - tol)) / span, 0));
@@ -202,7 +206,7 @@ export function guessersFor(manifest, items) {
         const sorted = [...keys].sort((x, y) => x - y);
         let best = 0;
         for (let i = 0, j = 0; i < sorted.length; i++) {
-            while (sorted[i] - sorted[j] > 2 * tol * (1 + 1e-9) + slack) j++;
+            while (sorted[i] - sorted[j] > 2 * tol * (1 + 1e-9) + 2 * slack) j++;
             best = Math.max(best, i - j + 1);
         }
         add('best constant', best);
@@ -359,7 +363,7 @@ function checkBehaviour(manifest, kind, facts) {
         }
         if (numeric) {
             for (const d of declared) {
-                const better = firstBetterFurther(e.measures, d.name, d.direction === 'lower');
+                const better = firstBetterFurther(e.measures, d.name, d.direction === 'lower', Math.max(Math.abs(manifest.input.min), Math.abs(manifest.input.max)));
                 if (better) measureList.push(finding('measure', `The measure "${d.name}" is better for an answer ${round(better.distance, 3)} from the key than for one ${round(better.than, 3)} from it; a measure gets worse as an answer gets further from the key.`, e));
             }
         }

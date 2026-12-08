@@ -222,14 +222,17 @@ function arcPoints(x0, y0, { rx, ry, rot, large, sweep, x, y }) {
     // In ratios, never squares of the radii: a radius of 1e-170 squared is
     // zero. Radii too small for the endpoints grow until the arc just fits,
     // centred between them.
+    // The centre sits off the chord's midpoint along the unit normal (u), by
+    // sqrt(1 - reach²): nothing here divides by a square that may vanish.
     const reach = Math.hypot(x1 / rx, y1 / ry);
     if (!(reach > 0) || !Number.isFinite(reach)) return [[x, y]];
-    let coef = 0;
+    const ux = x1 / rx / reach, uy = y1 / ry / reach;
+    let off = 0;
     if (reach >= 1) { rx *= reach; ry *= reach; }
-    else coef = (large === sweep ? -1 : 1) * Math.sqrt((1 - reach * reach) / (reach * reach));
+    else off = (large === sweep ? -1 : 1) * Math.sqrt(1 - reach * reach);
     if (!(Math.max(rx, ry) <= 4 * COORDINATE_MAX)) throw new GeometryError(`an arc's radius grows beyond ±${4 * COORDINATE_MAX} to reach its end point`);
-    const cx1 = coef * rx * (y1 / ry);
-    const cy1 = -coef * ry * (x1 / rx);
+    const cx1 = off * rx * uy;
+    const cy1 = -off * ry * ux;
     const cx = cos * cx1 - sin * cy1 + (x0 + x) / 2;
     const cy = sin * cx1 + cos * cy1 + (y0 + y) / 2;
     const angle = (ux, uy, vx, vy) => {

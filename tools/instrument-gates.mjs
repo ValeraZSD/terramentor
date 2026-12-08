@@ -154,6 +154,11 @@ const { parseSvg, serializeSvg, SVG_LIMITS } = await import(S + 'svg.js');
     const arcLine = tinyArc.tree ? outlineOf(tinyArc.tree.children[0]).flat() : [];
     const reach = Math.max(...arcLine.map(([, y]) => Math.abs(y - 50)));
     check('an arc with a vanishing radius parses and is measured as the half circle SVG draws', !tinyArc.error && arcLine.every((p) => p.every(Number.isFinite)) && Math.abs(reach - 40) < 0.5, short({ error: tinyArc.error, reach }));
+    // Endpoints a hair apart on a large-arc flag: the arc is almost the whole
+    // circle, and the ratio of chord to radius is too small to square.
+    const hairArc = parseSvg('<svg viewBox="0 0 100 100"><path d="M0 0 A1000000 1000000 0 1 1 1e-155 0" fill="none" stroke="fg"/></svg>');
+    const hairLine = hairArc.tree ? outlineOf(hairArc.tree.children[0]).flat() : [];
+    check('an arc between endpoints a hair apart is measured as the circle it draws', !hairArc.error && hairLine.length > 100 && hairLine.every((p) => p.every(Number.isFinite)), short({ error: hairArc.error, points: hairLine.length }));
     const nestedOk = parseSvg('<svg viewBox="0 0 100 100"><g transform="translate(50 50)"><g transform="scale(2)"><g transform="rotate(30)"><rect width="10" height="10" fill="fg"/></g></g></g></svg>');
     check('ordinary nested transforms still parse', !nestedOk.error, short(nestedOk.error));
 }
@@ -475,13 +480,24 @@ section('Hostile or careless instruments cannot stall, crash or fool the checks'
     const fine = guessersFor({ input: { kind: 'numeric', min: 0, max: 1e-15, tolerance: 1e-17 } }, [{ key: 1e-16 }, { key: 5e-16 }, { key: 9e-16 }]);
     check('on a range of tiny numbers a guess hits only the keys within the tolerance', fine.find((g) => g.name === 'middle of the range').hits === 1 && fine.find((g) => g.name === 'best constant').hits === 1, short(fine));
     check('a leading decimal point is not read as thousands', !numbersIn('.500').includes(500) && !numbersIn('0.500').includes(500) && numbersIn('1.234').includes(1234), short(numbersIn('0.500')));
+    const wide = guessersFor({ input: { kind: 'numeric', min: 0, max: 1e14, tolerance: 1 } }, [{ key: 5e13 }, { key: 5e13 + 50 }, { key: 9e13 }]);
+    check('on a wide range a guess still hits only the keys within the tolerance', wide.find((g) => g.name === 'middle of the range').hits === 1 && wide.find((g) => g.name === 'best constant').hits === 1, short(wide));
     // Answers the same distance either side of a key differ in the last bits
-    // of their distance (0.7 + 0.1 and 0.7 - 0.1).
+    // of their distance (0.3 + 0.1 and 0.3 - 0.1, each from 0.3), by more
+    // the larger the key (2^20 + 0.001 and 2^20 - 0.001).
     const { firstBetterFurther } = await import(S + 'checks.js');
-    const sides = [{ distance: 0, result: { e: 0 } }, { distance: Math.abs(0.7 + 0.1 - 0.7), result: { e: 0.2 } }, { distance: Math.abs(0.7 - 0.1 - 0.7), result: { e: 0.1 } }, { distance: 0.5, result: { e: 0.9 } }];
+    const up = Math.abs(0.3 + 0.1 - 0.3);
+    const down = Math.abs(0.3 - 0.1 - 0.3);
+    const sides = [{ distance: 0, result: { e: 0 } }, { distance: up, result: { e: 0.2 } }, { distance: down, result: { e: 0.1 } }, { distance: 0.5, result: { e: 0.9 } }];
     let sided;
-    try { sided = firstBetterFurther(sides, 'e', true); } catch (err) { sided = String(err.message); }
-    check('answers the same distance either side of the key are not ordered by rounding', sided === null, short(sided));
+    try { sided = firstBetterFurther(sides, 'e', true, 1); } catch (err) { sided = String(err.message); }
+    check('answers the same distance either side of the key are not ordered by rounding', up !== down && sided === null, short({ up, down, sided }));
+    const big = 2 ** 20;
+    const bigUp = Math.abs(big + 0.001 - big);
+    const bigDown = Math.abs(big - 0.001 - big);
+    let bigSided;
+    try { bigSided = firstBetterFurther([{ distance: 0, result: { e: 0 } }, { distance: bigUp, result: { e: 0.002 } }, { distance: bigDown, result: { e: 0.001 } }], 'e', true, big + 1); } catch (err) { bigSided = String(err.message); }
+    check('nor when the key is large', bigUp !== bigDown && bigSided === null, short({ bigUp, bigDown, bigSided }));
     let worse;
     try { worse = firstBetterFurther([...sides, { distance: 0.6, result: { e: 0.5 } }], 'e', true); } catch (err) { worse = String(err.message); }
     check('and a measure better further away is still found', worse && worse.distance === 0.6, short(worse));
@@ -545,8 +561,19 @@ section('Hostile or careless instruments cannot stall, crash or fool the checks'
     const slabCount = await peakMb(() => measureClaims(slabs, [{ type: 'count', name: 'slab' }], { widthPx: CHECK.claimWidthPx, margin: 1.5 }));
     check(`counting 30 large overlapping elements stays small (${slabCount.mb.toFixed(0)} MB at most, ${slabCount.ms} ms)`, slabCount.value[0].value === 30 && slabCount.mb < 150, short(slabCount));
     const ghost = await measureClaims(tree('<svg viewBox="0 0 100 25"><rect data-name="whole" width="100" height="10" fill="fg"/><rect data-name="part" width="50" height="10" fill="accent" opacity="0"/>'
-        + '<rect data-name="faint" width="50" height="10" fill="accent" fill-opacity="0"/></svg>'), [{ type: 'share', part: 'part', whole: 'whole' }, { type: 'share', part: 'faint', whole: 'whole' }], { widthPx: 320 });
-    check('a share drawn at opacity 0 is measured as nothing', ghost.every((c) => c.raw === 0), short(ghost));
+        + '<rect data-name="faint" width="50" height="10" fill="accent" fill-opacity="0"/><rect data-name="dim" width="50" height="10" fill="accent" fill-opacity="0.001"/></svg>'),
+    [{ type: 'share', part: 'part', whole: 'whole' }, { type: 'share', part: 'faint', whole: 'whole' }, { type: 'share', part: 'dim', whole: 'whole' }], { widthPx: 320 });
+    check('a share drawn at an opacity the PNG rounds to 0 is measured as nothing', ghost.every((c) => c.raw === 0), short(ghost));
+    const hiddenText = await pictureFacts(tree('<svg viewBox="0 0 100 50"><rect width="100" height="50" fill="accent"/><text x="10" y="30" font-size="14" fill="fg" opacity="0">label</text>'
+        + '<text x="10" y="45" font-size="14" fill="fg" fill-opacity="0">more</text></svg>'), { light: REFERENCE_PALETTES.light },
+    { widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: {}, coverage: cover() });
+    check('a text nobody can see fails its contrast instead of being skipped', hiddenText.themes.light.textContrast.every((r) => r !== null && r < 1.5), short(hiddenText.themes.light.textContrast));
+    // A part drawn inside its whole's group is not part of the whole's backdrop.
+    const nestedPart = await pictureFacts(tree('<svg viewBox="0 0 100 30"><g data-name="whole"><rect width="100" height="30" fill="#000000"/><rect data-name="part" width="40" height="30" fill="#ffffff"/></g></svg>'),
+        { light: REFERENCE_PALETTES.light }, { widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx,
+            roles: { part: { role: 'part', whole: 'whole', wholes: ['whole'] }, whole: { role: 'whole', wholes: [] } }, coverage: cover() });
+    const nestedOn = nestedPart.themes.light.marks.find((m) => m.name === 'part' && m.against === 'whole');
+    check('a part inside its whole\'s group is judged against the rest of the whole', nestedOn && nestedOn.ratio > 10, short(nestedPart.themes.light.marks));
     // A half-transparent black part on a black whole is black on black,
     // though over the light background it would be mid grey.
     const onWhole = tree('<svg viewBox="0 0 100 25"><rect data-name="whole" width="100" height="25" fill="#000000"/><rect data-name="part" width="50" height="25" fill="#000000" fill-opacity="0.5"/></svg>');
