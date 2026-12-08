@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto';
 import { loadSandbox } from './sandbox.js';
 import { parseSvg } from './svg.js';
-import { drawables, boundsOf, textBoundsOf, paints, measureClaims, pictureFacts, renderPng, breathe } from './render.js';
+import { drawables, boundsOf, textBoundsOf, paints, textPaints, measureClaims, pictureFacts, renderPng, breathe } from './render.js';
 import { REFERENCE_PALETTES } from './palette.js';
 import { registerFont, fontCoverage } from './font.js';
 import { CHECK, EXPORTS, finding, validateItem, validateBrief, validateCode, itemSeedWords, servedOptions, canonicalJson, canonicalKnobs } from './contract.js';
@@ -64,11 +64,11 @@ export function fitMargin(tree, names = null) {
     let minX = 0, minY = 0, maxX = vw, maxY = vh;
     for (const d of drawables(tree, [1, 0, 0, 1, -vx, -vy])) {
         // Only the elements a claim measures are drawn to measure it.
-        // A shape that paints nothing is not seen, wherever it lies; a text
-        // is measured by its font.
+        // What paints nothing is not seen, wherever it lies; a text is
+        // measured by its font.
         if (names && !d.names.some((n) => names.has(n))) continue;
         const text = d.node.name === 'text';
-        if (text ? d.style.fill === 'none' : !paints(d)) continue;
+        if (!(text ? textPaints(d) : paints(d))) continue;
         const b = text ? textBoundsOf(d) : boundsOf(d);
         if (!b) continue;
         minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]);
@@ -76,6 +76,26 @@ export function fitMargin(tree, names = null) {
     }
     const over = Math.max(0, -minX / vw, (maxX - vw) / vw, -minY / vh, (maxY - vh) / vh) + 0.05;
     return { margin: Math.min(MAX_MARGIN, over), cropped: over > MAX_MARGIN };
+}
+
+/**
+ * An item's claims measured on a margin that holds what they name
+ * (exported for the gate). When the claims together cannot be held, each
+ * is fitted alone: one naming an element too far away gets that as its
+ * error, and the others are still measured.
+ */
+export async function measureFitted(tree, claims, { range } = {}) {
+    const namesOf = (list) => new Set(Object.keys(rolesOf(list)));
+    const all = fitMargin(tree, namesOf(claims));
+    if (!all.cropped) return measureClaims(tree, claims, { widthPx: CHECK.claimWidthPx, margin: all.margin, range });
+    const fits = claims.map((c) => fitMargin(tree, namesOf([c])));
+    const held = claims.filter((_, k) => !fits[k].cropped);
+    const margin = Math.max(0, ...fits.filter((f) => !f.cropped).map((f) => f.margin));
+    const got = held.length ? await measureClaims(tree, held, { widthPx: CHECK.claimWidthPx, margin, range }) : [];
+    let next = 0;
+    return claims.map((_, k) => (fits[k].cropped
+        ? { error: `an element it names reaches more than ${MAX_MARGIN} times the picture's size beyond its frame, too far to measure on; keep everything inside the frame.` }
+        : got[next++]));
 }
 
 /**
@@ -207,10 +227,7 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
             picture: !!m.tree,
         };
         if (m.tree && Array.isArray(v.claims) && v.claims.length) {
-            const fit = fitMargin(m.tree, new Set(Object.keys(rolesOf(v.claims))));
-            const measured = fit.cropped
-                ? v.claims.map(() => ({ error: `an element it names reaches more than ${MAX_MARGIN} times the picture's size beyond its frame, too far to measure on; keep everything inside the frame.` }))
-                : await measureClaims(m.tree, v.claims, { widthPx: CHECK.claimWidthPx, margin: fit.margin, range });
+            const measured = await measureFitted(m.tree, v.claims, { range });
             entry.claims = v.claims.map((c, k) => ({ claim: c, ...measured[k] }));
         }
         if (i < CHECK.measureSeeds && (!measureChecked || facts.hasMeasure)) {

@@ -92,6 +92,8 @@ export function containsTokens(text, key) {
 }
 
 const NUMBER = /[-+]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][-+]?\d+)?/g;
+// A number times a power of ten, written the ways the grader folds.
+const POWER_OF_TEN = /([-+]?(?:\d+(?:[.,]\d+)*|[.,]\d+))\s*[×x*]\s*10\s*(?:\^|\*\*)?\s*([-+]?\d+)/gi;
 // Every way a text writes a minus sign.
 const MINUS = /[\u2212\u2012\u2013\uFE63\uFF0D]/g;
 // Ratios are taken between the first numbers only: "37 of 50" sits close.
@@ -132,7 +134,11 @@ function plainReadings(s) {
  * "74" does.
  */
 export function numbersIn(text) {
-    const found = (String(text).replace(MINUS, '-').match(NUMBER) || []).flatMap(readings);
+    const plain = String(text).replace(MINUS, '-');
+    // "1.6 × 10^3" is one number to the grader (answerFormats.js SCIENTIFIC);
+    // its parts are read as well, as written.
+    const powers = [...plain.matchAll(POWER_OF_TEN)].flatMap((m) => readings(`${m[1]}e${m[2]}`));
+    const found = [...(plain.match(NUMBER) || []).flatMap(readings), ...powers];
     const out = [...found];
     const near = found.slice(0, RATIO_NUMBERS);
     for (const a of near) for (const b of near) if (a !== b && b !== 0) out.push(a / b, (100 * a) / b);
@@ -276,10 +282,16 @@ export function guessersFor(manifest, items) {
     }
     // Keys the grader reads as one answer are one key: a typed answer loses
     // its punctuation and case, a chosen one is compared as written.
+    // The guesser answers with a key as written: a normalised form is not
+    // always an answer the grader accepts.
     const keyText = kind === 'fill_in' ? (k) => normalizeTyped(k) : (k) => String(k).trim().toLowerCase();
     const counts = new Map();
-    for (const it of items) counts.set(keyText(it.key), (counts.get(keyText(it.key)) || 0) + 1);
-    const commonest = [...counts.entries()].sort((x, y) => y[1] - x[1])[0][0];
+    for (const it of items) {
+        const bucket = counts.get(keyText(it.key)) ?? { n: 0, written: String(it.key) };
+        bucket.n++;
+        counts.set(keyText(it.key), bucket);
+    }
+    const commonest = [...counts.values()].sort((x, y) => y.n - x.n)[0].written;
     if (kind === 'multiple_choice') {
         const right = (it, answer) => (graded(manifest, it, answer) ? 1 : 0);
         // A guesser whose answer is not on offer picks an option at random.

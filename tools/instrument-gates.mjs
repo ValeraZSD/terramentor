@@ -643,7 +643,7 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     const { parseNumbers, outlineOf, positionAlong } = await import(S + 'geometry.js');
     const { seededRng } = await import(S + 'rng.js');
     const { measureClaims, pictureFacts, drawables, boundsOf } = await import(S + 'render.js');
-    const { gatherFacts, fitMargin, rolesOf } = await import(S + 'facts.js');
+    const { gatherFacts, fitMargin, rolesOf, measureFitted } = await import(S + 'facts.js');
     const { fontCoverage: cover } = await import(S + 'font.js');
     const tree = (svg) => { const r = parseSvg(svg); if (r.error) throw new Error(r.error.message); return r.tree; };
     const judge = (svg, roles = {}) => pictureFacts(tree(svg), { light: REFERENCE_PALETTES.light },
@@ -673,6 +673,11 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     check('a claim on a range of tiny numbers misses by any more than it may',
         attempt(() => claimMisses(1e-9, 5e-11)) === true && attempt(() => claimMisses(5e-11, 5e-11)) === false
         && attempt(() => claimMisses(1, 0)) === true && attempt(() => claimMisses(0, 0)) === false);
+    const powers = [numbersIn('the answer is 1.6 × 10^3'), numbersIn('about 2.5 x 10**-3 of it')];
+    check('a number written as a power of ten, as the grader reads it, is read as one number',
+        powers[0].some((n) => Math.abs(n - 1600) < 1e-9) && powers[1].some((n) => Math.abs(n - 0.0025) < 1e-15), short(powers));
+    const jamo = guessersFor({ input: { kind: 'fill_in' } }, ['ᄀ-ᅡ', 'ᄀ-ᅡ', 'x'].map((key) => ({ key })));
+    check('the most-common-key guesser answers with a key as written, so the grader accepts it', jamo.find((g) => g.name === 'most common key').hits === 2, short(jamo));
 
     // The manifest and the item.
     const chartManifest = structuredClone(FIXTURES.chart.manifest);
@@ -727,6 +732,13 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
         attempt(() => fitMargin(tree('<svg viewBox="0 0 100 100"><g data-name="whole"><rect width="100" height="100" fill="fg"/><rect x="1000" width="10" height="10" fill="fg" opacity="0"/></g></svg>'), new Set(['whole'])))?.cropped === false);
     check('a named text past the widest measuring margin makes the drawing cropped',
         attempt(() => fitMargin(tree('<svg viewBox="0 0 100 100"><rect data-name="whole" width="100" height="100" fill="fg"/><text data-name="part" x="1000" y="50" font-size="10" fill="accent">part</text></svg>'), new Set(['whole', 'part'])))?.cropped === true);
+    check('a named text nobody sees does not make the drawing cropped',
+        attempt(() => fitMargin(tree('<svg viewBox="0 0 100 100"><g data-name="whole"><rect width="100" height="100" fill="fg"/><text x="1000" y="50" font-size="10" fill="fg" opacity="0">far</text></g></svg>'), new Set(['whole'])))?.cropped === false);
+    const twoClaims = await Promise.resolve().then(() => measureFitted(tree('<svg viewBox="0 0 100 100"><circle data-name="dot" cx="20" cy="20" r="5" fill="fg"/><circle data-name="dot" cx="60" cy="20" r="5" fill="fg"/>'
+        + '<rect data-name="whole" width="100" height="10" y="80" fill="fg"/><rect data-name="part" x="1000" y="80" width="10" height="10" fill="accent"/></svg>'),
+        [{ type: 'count', name: 'dot' }, { type: 'share', part: 'part', whole: 'whole' }])).catch((err) => ({ threw: String(err?.message || err) }));
+    check('only the claim that names a far element is called cropped; the others are measured',
+        Array.isArray(twoClaims) && !twoClaims[0].error && Math.round(twoClaims[0].value) === 2 && /reaches more than/.test(twoClaims[1].error ?? ''), short(twoClaims));
 
     // Geometry.
     const longZeros = attempt(() => parseNumbers(`${'0'.repeat(64)}20 30`));
@@ -736,6 +748,10 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     const boundsIn = (svg) => boundsOf(drawables(tree(svg), [1, 0, 0, 1, 0, 0]).at(-1));
     const wide = boundsIn('<svg viewBox="0 0 200 100"><line x1="10" y1="500" x2="10" y2="600" stroke="fg" stroke-width="6" transform="scale(10 .1)"/></svg>');
     check('a stroke reaches as far as its transform stretches it across the line', wide && Math.abs(wide[0] - 70) < 0.5 && Math.abs(wide[2] - 130) < 0.5, short(wide));
+    const twoZ = attempt(() => parseSvg('<svg viewBox="0 0 100 100"><path d="M10 10 L90 10 L90 90 Z Z" fill="fg"/></svg>'));
+    check('a path closed twice is drawn, not an internal error', !twoZ.threw && !twoZ.error && !!twoZ.tree, short(twoZ.threw ?? twoZ.error ?? 'ok'));
+    const farMove = boundsIn('<svg viewBox="0 0 100 100"><path d="M10 10 H40 V40 H10 Z M1000 50" fill="fg"/></svg>');
+    check('a bare move at the end of a path draws nothing and reaches nowhere', farMove && farMove[2] <= 40.5, short(farMove));
     const butt = boundsIn('<svg viewBox="0 0 100 100"><line x1=".4" y1="50" x2=".6" y2="50" stroke="fg" stroke-width="20" transform="scale(100 1)"/></svg>');
     check('a butt-capped stroke does not reach past its ends', butt && butt[0] >= 39.5 && butt[2] <= 60.5 && butt[1] >= 39.5 && butt[3] <= 60.5, short(butt));
     const acute = boundsIn('<svg viewBox="0 0 100 100"><polyline points="20,49 23,50 20,51" fill="none" stroke="fg" stroke-width="36"/></svg>');
@@ -783,6 +799,8 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     check('a whole hidden by a shape that is not its part is still reported hidden', coveredWhole.themes.light.marks.some((m) => m.name === 'whole' && m.hidden === true), short(coveredWhole.themes.light.marks));
     const hairTick = await judge('<svg viewBox="0 0 100 50"><rect data-name="tick" x="50" y="10" width="0.05" height="30" fill="fg"/><line x1="40" y1="25" x2="60" y2="25" stroke="accent"/></svg>', tickRoles);
     check('a mark too thin to sample is not called hidden', !hairTick.themes.light.marks.some((m) => m.hidden), short(hairTick.themes.light.marks));
+    const underText = await judge('<svg viewBox="0 0 100 100"><circle data-name="dot" cx="50" cy="50" r="2" fill="accent"/><text x="50" y="88" font-size="120" text-anchor="middle" fill="fg">•</text></svg>', dotRoles);
+    check('a mark hidden under a text drawn after it is reported hidden', underText.themes.light.marks.some((m) => m.name === 'dot' && m.hidden === true), short(underText.themes.light.marks));
     const sameName = await judge('<svg viewBox="0 0 100 50"><circle data-name="dot" cx="20" cy="25" r="5" fill="fg"/><rect data-name="dot" x="10" y="15" width="20" height="20" fill="fg"/></svg>', dotRoles);
     check('a mark hidden under a later mark of the same name is reported hidden', sameName.themes.light.marks.some((m) => m.name === 'dot' && m.hidden === true), short(sameName.themes.light.marks));
     const halfText = await judge('<svg viewBox="0 0 100 50"><text x="10" y="30" font-size="14" fill="fg">label</text><rect width="100" height="27" fill="bg"/></svg>');

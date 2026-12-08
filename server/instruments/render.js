@@ -284,6 +284,8 @@ export function boundsOf(d) {
     const cap = d.style['stroke-linecap'];
     const join = d.style['stroke-linejoin'];
     for (const line of outlineOf(d.node)) {
+        // A bare move draws nothing, not even a cap.
+        if (line.length < 2) continue;
         if (!half) { for (const [x, y] of line) add(x, y); continue; }
         const segs = [];
         for (let i = 1; i < line.length; i++) {
@@ -465,6 +467,11 @@ function paintsOf(d, palette) {
     return out;
 }
 
+/** Whether a text paints anything: the rule `paint` draws it by. */
+export function textPaints(d) {
+    return d.node.name === 'text' && !!d.node.text && d.style.fill !== 'none' && d.style['font-size'] > 0 && seen(d.opacity * d.style['fill-opacity']);
+}
+
 // Whether a shape paints anything: a shape with an area or a length, and a
 // fill or stroke at an opacity the PNG keeps.
 export function paints(d) {
@@ -629,7 +636,8 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
             const box = boxes.reduce((u, b) => [Math.min(u[0], b[0]), Math.min(u[1], b[1]), Math.max(u[2], b[2]), Math.max(u[3], b[3])]);
             // Anything after the element may cover it, another element of
             // the same name too; only a whole's own parts may not.
-            const covers = (d) => !d.names.some((n) => parts.includes(n)) && paints(d) && meets(boundsOf(d), box);
+            const covers = (d) => !d.names.some((n) => parts.includes(n))
+                && (d.node.name === 'text' ? textPaints(d) && meets(textBoundsOf(d), box) : paints(d) && meets(boundsOf(d), box));
             if (!all.slice(own.at(-1) + 1).some(covers)) continue;
             const nodes = new Set(own.map((i) => all[i].node));
             const g = renderTree(tree, null, { widthPx, margin, mask: true, include: (d) => nodes.has(d.node), reuse: true })

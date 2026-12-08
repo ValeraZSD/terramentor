@@ -285,6 +285,8 @@ export function flattenPath(segs) {
             continue;
         }
         if (g.c === 'Z') {
+            // A close with nothing open since the last one draws nothing.
+            if (!cur) continue;
             cur.push(start);
             cur.closed = true;
             // What is drawn after a close starts a new subpath at its start.
