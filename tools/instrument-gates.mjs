@@ -63,7 +63,8 @@ section('What every build carries');
     check('SECURITY.md describes the instrument runner (QuickJS, child process, SVG allowlist)', /instrument/i.test(security) && /QuickJS/.test(security) && /allowlist/i.test(security));
     const runner = security.slice(security.indexOf('**Instruments run on the server'), security.indexOf('one such process runs at a time'));
     check('SECURITY.md says the 64 MB engine memory is shared by the calls in one child, and each call gets a fresh context',
-        /64 MB[^.]*shared by the calls/.test(runner) && /fresh runtime and context/.test(runner) && !/single call may use 32 MB/.test(security), runner.slice(0, 200));
+        /64 MB[^.]*shared by the calls/.test(runner) && /fresh runtime and context/.test(runner) && !/single call may use 32 MB/.test(security)
+        && /engine that faults[^.]*replaced/.test(runner) && !/whose call was\s+stopped is replaced/.test(runner), runner.slice(0, 200));
     const heapLines = security.match(/[^.]{0,80}256 MB[^.]{0,120}/g)?.filter((s) => /V8|JavaScript heap|instrument|child/i.test(s)) ?? [];
     check('SECURITY.md calls the child\'s 256 MB the V8 old-space limit wherever it names it', heapLines.length >= 2 && heapLines.every((s) => /old.space/i.test(s)), short(heapLines));
     const { runtimeSources } = await import('./lib/runtimeSources.mjs');
@@ -636,7 +637,7 @@ section('Hostile or careless instruments cannot stall, crash or fool the checks'
 // ---------------------------------------------------------------------------
 section('The checks read numbers, keys, plans and pictures the way the app and the learner do');
 {
-    const { numbersIn, showsKey, firstBetterFurther, guessersFor, claimAllowance, instrumentItem } = await import(S + 'checks.js');
+    const { numbersIn, showsKey, firstBetterFurther, guessersFor, claimAllowance, claimMisses, instrumentItem } = await import(S + 'checks.js');
     const { validateManifest, validateItem, buildPlan, canonicalJson, CHECK } = await import(S + 'contract.js');
     const { gradeLocally } = await import('../server/answerFormats.js');
     const { parseNumbers, outlineOf, positionAlong } = await import(S + 'geometry.js');
@@ -668,6 +669,10 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     const loose = attempt(() => claimAllowance({ input: { kind: 'numeric', min: 0, max: 100, tolerance: 3 } }, { type: 'share', part: 'p', whole: 'w' }));
     check('a claim tied to the key holds within what the grader accepts, or is called too fine to measure',
         precise?.finer === true && loose?.finer === false && loose.allowed <= 3, short({ precise, loose }));
+    check('a number with an exponent on a long decimal is read as one number', numbersIn('about 0.0000001e10 people').includes(1000), short(numbersIn('about 0.0000001e10 people')));
+    check('a claim on a range of tiny numbers misses by any more than it may',
+        attempt(() => claimMisses(1e-9, 5e-11)) === true && attempt(() => claimMisses(5e-11, 5e-11)) === false
+        && attempt(() => claimMisses(1, 0)) === true && attempt(() => claimMisses(0, 0)) === false);
 
     // The manifest and the item.
     const chartManifest = structuredClone(FIXTURES.chart.manifest);
@@ -682,6 +687,8 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     for (let i = 0; i < 200000; i++) deep = [deep];
     const deepReport = await runChecks({ kind: 'item', code: FIXTURES.chart.code, manifest: { ...chartManifest, extra: deep } }, { baseSeed: 'deep' }).catch((err) => ({ rejected: String(err?.message || err) }));
     check('a manifest nested too deep to hash fails check 1 instead of throwing', deepReport.checks?.[0]?.passed === false && codesOf(deepReport.checks[0]).includes('manifest'), short(deepReport.rejected ?? deepReport.checks?.[0]));
+    const deepCode = await runChecks({ kind: 'item', code: deep, manifest: chartManifest }, { baseSeed: 'deep-code' }).catch((err) => ({ rejected: String(err?.message || err) }));
+    check('code that is not a string fails check 1 instead of throwing', deepCode.checks?.[0]?.passed === false, short(deepCode.rejected ?? deepCode.checks?.[0]));
 
     // Seeds and knobs.
     const ab = { ...chartManifest, knobs: { a: { type: 'choice', values: [0, 1] }, b: { type: 'choice', values: [0, 1] } } };
@@ -716,6 +723,8 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     check('a picture seen on a behaviour seed is judged even when no render seed draws one', early.render.some((r) => r.themes), short(early.render.map((r) => !!r.themes)));
     check('a drawing that reaches past the widest measuring margin is called cropped',
         attempt(() => fitMargin(tree('<svg viewBox="0 0 100 100"><rect x="1000" width="10" height="10" fill="fg"/></svg>')))?.cropped === true);
+    check('an element nobody sees does not make a drawing cropped',
+        attempt(() => fitMargin(tree('<svg viewBox="0 0 100 100"><g data-name="whole"><rect width="100" height="100" fill="fg"/><rect x="1000" width="10" height="10" fill="fg" opacity="0"/></g></svg>'), new Set(['whole'])))?.cropped === false);
 
     // Geometry.
     const longZeros = attempt(() => parseNumbers(`${'0'.repeat(64)}20 30`));
@@ -727,13 +736,22 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     check('a stroke reaches as far as its transform stretches it across the line', wide && Math.abs(wide[0] - 70) < 0.5 && Math.abs(wide[2] - 130) < 0.5, short(wide));
     const butt = boundsIn('<svg viewBox="0 0 100 100"><line x1=".4" y1="50" x2=".6" y2="50" stroke="fg" stroke-width="20" transform="scale(100 1)"/></svg>');
     check('a butt-capped stroke does not reach past its ends', butt && butt[0] >= 39.5 && butt[2] <= 60.5 && butt[1] >= 39.5 && butt[3] <= 60.5, short(butt));
+    const acute = boundsIn('<svg viewBox="0 0 100 100"><polyline points="20,49 23,50 20,51" fill="none" stroke="fg" stroke-width="36"/></svg>');
+    check('a miter reaches out from its corner, never back across it', acute && acute[0] > 14 && acute[2] > 79 && acute[2] < 81, short(acute));
+    const backHome = boundsIn('<svg viewBox="0 0 100 100"><polyline points="50,50 90,50 60,70 50,50" fill="none" stroke="fg" stroke-width="20"/></svg>');
+    check('a polyline that returns to its start is still open (no join there)', backHome && backHome[0] > 40.5, short(backHome));
+    const ghostStroke = boundsIn('<svg viewBox="0 0 100 100"><rect x="10" y="10" width="80" height="80" fill="accent" stroke="fg" stroke-width="200" stroke-opacity="0"/></svg>');
+    check('a stroke nobody sees does not widen its shape', ghostStroke && ghostStroke[0] >= 9.5 && ghostStroke[2] <= 90.5, short(ghostStroke));
     const along = await measureClaims(tree('<svg viewBox="0 0 100 100"><path data-name="scale" d="M0 0 M10 50 L90 50" stroke="fg"/><circle data-name="mark" cx="50" cy="50" r="3" fill="accent"/></svg>'),
         [{ type: 'position', mark: 'mark', scale: 'scale' }], { widthPx: 320 });
     check('a scale path that starts with a bare move is measured along the line it draws', !along[0].error && Math.abs(along[0].raw - 0.5) < 0.02, short(along));
     const stack = (order) => tree(`<svg viewBox="0 0 200 50">${order.map((x) => `<rect data-name="bar" x="${x}" y="0" width="100" height="40" fill="accent"/>`).join('')}</svg>`);
     const outerFirst = await measureClaims(stack([0, 8, 4]), [{ type: 'count', name: 'bar' }], { widthPx: 320 });
     const middleFirst = await measureClaims(stack([4, 0, 8]), [{ type: 'count', name: 'bar' }], { widthPx: 320 });
-    check('a count does not depend on the order overlapping elements are drawn in', outerFirst[0].value === middleFirst[0].value, short({ outerFirst, middleFirst }));
+    const apart = await measureClaims(tree('<svg viewBox="0 0 200 50"><rect data-name="bar" x="0" y="0" width="90" height="40" fill="accent"/><rect data-name="bar" x="110" y="0" width="90" height="40" fill="accent"/></svg>'),
+        [{ type: 'count', name: 'bar' }], { widthPx: 320 });
+    check('a count does not depend on the order overlapping elements are drawn in',
+        outerFirst[0].value === 1 && middleFirst[0].value === 1 && apart[0].value === 2, short({ outerFirst, middleFirst, apart }));
 
     // What a learner sees.
     const tickRoles = { tick: { role: 'mark', wholes: [] } };
@@ -748,6 +766,33 @@ section('The checks read numbers, keys, plans and pictures the way the app and t
     check('a text hidden under a shape drawn after it is reported hidden', coveredText.themes.light.textHidden?.[0] === true, short(coveredText.themes.light));
     const coveredMark = await judge('<svg viewBox="0 0 100 50"><circle data-name="dot" cx="20" cy="25" r="8" fill="fg"/><rect width="100" height="50" fill="bg"/><rect x="60" width="20" height="20" fill="accent"/></svg>', rolesOf([{ type: 'count', name: 'dot' }]));
     check('a mark hidden under a shape drawn after it is reported hidden', coveredMark.themes.light.marks.some((m) => m.name === 'dot' && m.hidden === true), short(coveredMark.themes.light.marks));
+    const dotRoles = rolesOf([{ type: 'count', name: 'dot' }]);
+    const oneOfTwo = await judge('<svg viewBox="0 0 100 50"><circle data-name="dot" cx="20" cy="25" r="8" fill="fg"/><rect width="40" height="50" fill="bg"/><circle data-name="dot" cx="70" cy="25" r="8" fill="fg"/></svg>', dotRoles);
+    check('one of several marks hidden under a later shape is reported hidden', oneOfTwo.themes.light.marks.some((m) => m.name === 'dot' && m.hidden === true), short(oneOfTwo.themes.light.marks));
+    const mostlyCoveredDot = await judge('<svg viewBox="0 0 100 50"><circle data-name="dot" cx="20" cy="25" r="8" fill="fg"/><rect y="19" width="100" height="31" fill="bg"/></svg>', dotRoles);
+    const nickedDot = await judge('<svg viewBox="0 0 100 50"><circle data-name="dot" cx="20" cy="25" r="8" fill="fg"/><rect x="25" y="15" width="10" height="20" fill="accent"/></svg>', dotRoles);
+    check('a mark mostly covered by a later shape is hidden; one a later shape only nicks is not',
+        mostlyCoveredDot.themes.light.marks.some((m) => m.name === 'dot' && m.hidden === true) && !nickedDot.themes.light.marks.some((m) => m.hidden), short({ mostly: mostlyCoveredDot.themes.light.marks, nicked: nickedDot.themes.light.marks }));
+    const fullShare = await judge('<svg viewBox="0 0 100 50"><rect data-name="whole" x="10" y="10" width="80" height="30" fill="fg"/><rect data-name="part" x="10" y="10" width="80" height="30" fill="accent"/></svg>',
+        rolesOf([{ type: 'share', part: 'part', whole: 'whole' }]));
+    check('a whole its own part fills entirely is not called hidden', !fullShare.themes.light.marks.some((m) => m.hidden), short(fullShare.themes.light.marks));
+    const coveredWhole = await judge('<svg viewBox="0 0 100 50"><rect data-name="whole" x="10" y="10" width="80" height="30" fill="fg"/><rect data-name="part" x="10" y="10" width="20" height="30" fill="accent"/><rect width="100" height="50" fill="bg"/></svg>',
+        rolesOf([{ type: 'share', part: 'part', whole: 'whole' }]));
+    check('a whole hidden by a shape that is not its part is still reported hidden', coveredWhole.themes.light.marks.some((m) => m.name === 'whole' && m.hidden === true), short(coveredWhole.themes.light.marks));
+    const hairTick = await judge('<svg viewBox="0 0 100 50"><rect data-name="tick" x="50" y="10" width="0.05" height="30" fill="fg"/><line x1="40" y1="25" x2="60" y2="25" stroke="accent"/></svg>', tickRoles);
+    check('a mark too thin to sample is not called hidden', !hairTick.themes.light.marks.some((m) => m.hidden), short(hairTick.themes.light.marks));
+    const halfText = await judge('<svg viewBox="0 0 100 50"><text x="10" y="30" font-size="14" fill="fg">label</text><rect width="100" height="27" fill="bg"/></svg>');
+    const veiledText = await judge('<svg viewBox="0 0 100 50"><text x="10" y="30" font-size="14" fill="fg">label</text><rect width="100" height="50" fill="bg" opacity="0.93"/></svg>');
+    const dottedText = await judge('<svg viewBox="0 0 100 50"><text x="10" y="30" font-size="14" fill="fg">label</text><circle cx="20" cy="26" r="1.5" fill="accent"/></svg>');
+    check('a text mostly covered, or under a near-opaque veil, is hidden; one a small mark sits on is not',
+        halfText.themes.light.textHidden?.[0] === true && veiledText.themes.light.textHidden?.[0] === true && dottedText.themes.light.textHidden?.[0] === false,
+        short({ half: halfText.themes.light, veiled: veiledText.themes.light, dotted: dottedText.themes.light }));
+    const stated3 = await judge('<svg viewBox="0 0 100 50"><rect width="100" height="50" fill="accent"/></svg>', rolesOf([{ type: 'count', name: 'dot', value: 3 }]));
+    const keyed3 = await judge('<svg viewBox="0 0 100 50"><rect width="100" height="50" fill="accent"/></svg>', rolesOf([{ type: 'count', name: 'dot' }], 3));
+    const keyed0 = await judge('<svg viewBox="0 0 100 50"><rect width="100" height="50" fill="accent"/></svg>', rolesOf([{ type: 'count', name: 'dot' }], 0));
+    check('a count claim that expects marks, with none drawn, is judged; a count of zero is not',
+        stated3.themes.light.marks.some((m) => m.name === 'dot') && keyed3.themes.light.marks.some((m) => m.name === 'dot') && !keyed0.themes.light.marks.some((m) => m.name === 'dot'),
+        short({ stated3: stated3.themes.light.marks, keyed3: keyed3.themes.light.marks, keyed0: keyed0.themes.light.marks }));
     const nested = parseSvg('<svg viewBox="0 0 10 10"><rect width="5" height="5"><circle r="1"/></rect></svg>');
     check('a shape inside another shape is refused (it would not be drawn)', nested.error?.code === 'svg', short(nested));
 

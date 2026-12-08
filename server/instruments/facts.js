@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto';
 import { loadSandbox } from './sandbox.js';
 import { parseSvg } from './svg.js';
-import { drawables, boundsOf, measureClaims, pictureFacts, renderPng, breathe } from './render.js';
+import { drawables, boundsOf, paints, measureClaims, pictureFacts, renderPng, breathe } from './render.js';
 import { REFERENCE_PALETTES } from './palette.js';
 import { registerFont, fontCoverage } from './font.js';
 import { CHECK, EXPORTS, finding, validateItem, validateBrief, validateCode, itemSeedWords, servedOptions, canonicalJson, canonicalKnobs } from './contract.js';
@@ -64,7 +64,8 @@ export function fitMargin(tree, names = null) {
     let minX = 0, minY = 0, maxX = vw, maxY = vh;
     for (const d of drawables(tree, [1, 0, 0, 1, -vx, -vy])) {
         // Only the elements a claim measures are drawn to measure it.
-        if (names && !d.names.some((n) => names.has(n))) continue;
+        // A shape that paints nothing is not seen, wherever it lies.
+        if ((names && !d.names.some((n) => names.has(n))) || !paints(d)) continue;
         const b = boundsOf(d);
         if (!b) continue;
         minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]);
@@ -78,12 +79,13 @@ export function fitMargin(tree, names = null) {
  * Which named elements check 4 judges, and against what, from the item's
  * claims (exported for the gate). A name several claims use keeps the
  * strictest role and every whole it lies on: only a name that is nothing
- * but a whole may be as quiet as the theme's borders.
+ * but a whole may be as quiet as the theme's borders. `key` is the item's
+ * key, what a count claim with no stated value expects.
  */
-export function rolesOf(claims = []) {
+export function rolesOf(claims = [], key = undefined) {
     const roles = Object.create(null); // a mark may be named "constructor"
-    // `counted`: only count claims name it, so none drawn is a count of 0,
-    // with nothing to judge.
+    // `counted`: only count claims that expect none name it, so none drawn
+    // is right, with nothing to judge.
     const put = (name, role, whole = null, counted = false) => {
         const r = (roles[name] ??= { role, wholes: [], counted });
         if (r.role === 'whole' && role !== 'whole') r.role = role;
@@ -93,7 +95,7 @@ export function rolesOf(claims = []) {
     for (const c of claims) {
         if (c.type === 'share') { put(c.part, 'part', c.whole); put(c.whole, 'whole'); }
         if (c.type === 'position') { put(c.mark, 'mark'); put(c.scale, 'scale'); }
-        if (c.type === 'count') put(c.name, 'mark', null, true);
+        if (c.type === 'count') put(c.name, 'mark', null, Number(c.value ?? key) === 0);
     }
     return roles;
 }
@@ -272,7 +274,7 @@ export async function gatherFacts({ kind, code, manifest, plan }) {
         }
         if (!m.tree) continue;
         const pf = await pictureFacts(m.tree, REFERENCE_PALETTES, {
-            widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: rolesOf(m.value.claims), coverage,
+            widthPx: CHECK.widthPx, margin: CHECK.margin, narrowCardPx: CHECK.narrowCardPx, roles: rolesOf(m.value.claims, m.value.key), coverage,
         });
         facts.render.push({
             seed: at.seed, knobs: at.knobs, findings: [],

@@ -269,7 +269,8 @@ export function boundsOf(d) {
         if (!Number.isFinite(px) || !Number.isFinite(py)) return;
         b = b ? [Math.min(b[0], px), Math.min(b[1], py), Math.max(b[2], px), Math.max(b[3], py)] : [px, py, px, py];
     };
-    const half = d.style.stroke !== 'none' && d.style['stroke-width'] > 0 ? d.style['stroke-width'] / 2 : 0;
+    // A stroke at an opacity the PNG drops reaches nowhere.
+    const half = hasStroke(d) && seen(d.opacity * d.style['stroke-opacity']) ? d.style['stroke-width'] / 2 : 0;
     // A circle of radius `half` about a point, through the transform: an
     // ellipse whose reach along x and y is half the length of each row.
     const reachX = half * Math.hypot(m[0], m[2]);
@@ -305,7 +306,7 @@ export function boundsOf(d) {
         }
         const first = segs[0];
         const last = segs.at(-1);
-        const closed = line.length > 2 && first.x0 === last.x1 && first.y0 === last.y1;
+        const closed = line.closed === true;
         const joins = segs.slice(1).map((s, i) => [segs[i], s]);
         if (closed) joins.push([last, first]);
         for (const [a, c] of joins) {
@@ -315,11 +316,13 @@ export function boundsOf(d) {
             // theta the angle between the segments at the join.
             const sinHalf = Math.sqrt(Math.max(0, (1 + (a.ux * c.ux + a.uy * c.uy)) / 2));
             if (!sinHalf || 1 / sinHalf > d.style['stroke-miterlimit']) continue;
+            // The tip lies out along the corner's outer bisector, whichever
+            // way the path turns; the inner side stays within the segments.
             const bx = a.ux - c.ux, by = a.uy - c.uy;
             const bl = Math.hypot(bx, by);
             if (!bl) continue;
             const k = half / sinHalf / bl;
-            add(a.x1 + bx * k, a.y1 + by * k); add(a.x1 - bx * k, a.y1 - by * k);
+            add(a.x1 + bx * k, a.y1 + by * k);
         }
         if (closed) continue;
         if (cap === 'round') { circle(first.x0, first.y0); circle(last.x1, last.y1); }
@@ -464,7 +467,7 @@ function paintsOf(d, palette) {
 
 // Whether a shape paints anything: a shape with an area or a length, and a
 // fill or stroke at an opacity the PNG keeps.
-function paints(d) {
+export function paints(d) {
     if (d.node.name === 'text') return false;
     const a = d.node.attrs;
     if (d.node.name === 'rect' && !((a.width ?? 0) > 0 && (a.height ?? 0) > 0)) return false;
@@ -484,6 +487,15 @@ const GLYPH_SAMPLES = 2048;
 // Whether two drawings of the canvas differ at pixel `i` by more than
 // anti-aliasing noise.
 const differs = (a, b, i) => Math.max(Math.abs(a[i * 4] - b[i * 4]), Math.abs(a[i * 4 + 1] - b[i * 4 + 1]), Math.abs(a[i * 4 + 2] - b[i * 4 + 2])) > 8;
+const hex = (r, g, b) => `#${[r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+// WCAG contrast of two pixels, from a table of linear channel values.
+const LINEAR = Float64Array.from({ length: 256 }, (_, v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+const lumAt = (px, i) => 0.2126 * LINEAR[px[i * 4]] + 0.7152 * LINEAR[px[i * 4 + 1]] + 0.0722 * LINEAR[px[i * 4 + 2]];
+const contrastAt = (a, b, i) => { const x = lumAt(a, i), y = lumAt(b, i); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+// The contrast a glyph pixel needs with what lies under it to show the
+// text there: a glyph pixel of a text that passes CHECK.textContrast keeps
+// at least this when half covered by its own edge, a veil leaves it less.
+const TEXT_SHOWS = 1.5;
 
 let measuring = null;
 
@@ -589,28 +601,45 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
         return [...groups.values()];
     };
 
-    // The pixels of each judged name that something drawn after it may
-    // cover (its box meets a later shape's), sampled like a text's glyphs;
-    // a name nothing later reaches cannot be covered and is not drawn again.
+    // Each element a judged name stands for (a named group is one) that
+    // something drawn after it may cover (its box meets a later painting
+    // shape's): its pixels, sampled like a text's glyphs. An element nothing
+    // later reaches cannot be covered and is not drawn again. A whole is not
+    // covered by its own parts: a part lies on its whole by design.
     const meets = (a, b) => a && b && a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
-    const markPixels = new Map();
+    const partsOf = (name) => (roles[name].role === 'whole' ? Object.keys(roles).filter((n) => roles[n].wholes.includes(name)) : []);
+    const coverable = new Map();
     for (const name of Object.keys(roles)) {
-        const own = [];
-        all.forEach((d, i) => { if (d.node.name !== 'text' && d.names.includes(name)) own.push(i); });
-        if (!own.length) continue;
-        const boxes = own.map((i) => boundsOf(all[i])).filter(Boolean);
-        if (!boxes.length) continue;
-        const box = boxes.reduce((u, b) => [Math.min(u[0], b[0]), Math.min(u[1], b[1]), Math.max(u[2], b[2]), Math.max(u[3], b[3])]);
-        if (!all.slice(own.at(-1) + 1).some((d) => !d.names.includes(name) && paints(d) && meets(boundsOf(d), box))) continue;
-        const g = renderTree(tree, null, { widthPx, margin, mask: true, include: (d) => d.node.name !== 'text' && d.names.includes(name), reuse: true })
-            .getContext('2d').getImageData(0, 0, L.W, L.H).data;
-        let n = 0;
-        for (let i = 3; i < g.length; i += 4) if (g[i] >= 128) n++;
-        const every = Math.max(1, Math.ceil(n / GLYPH_SAMPLES));
-        const at = [];
-        for (let i = 3, k = 0; i < g.length; i += 4) if (g[i] >= 128 && k++ % every === 0) at.push((i - 3) / 4);
-        markPixels.set(name, at);
-        await breathe();
+        const parts = partsOf(name);
+        const groups = new Map();
+        all.forEach((d, i) => {
+            if (d.node.name === 'text') return;
+            const owner = d.owners.find((o) => o.name === name);
+            if (!owner) return;
+            if (!groups.has(owner.id)) groups.set(owner.id, []);
+            groups.get(owner.id).push(i);
+        });
+        for (const own of groups.values()) {
+            const boxes = own.map((i) => boundsOf(all[i])).filter(Boolean);
+            if (!boxes.length) continue;
+            const box = boxes.reduce((u, b) => [Math.min(u[0], b[0]), Math.min(u[1], b[1]), Math.max(u[2], b[2]), Math.max(u[3], b[3])]);
+            const covers = (d) => !d.names.includes(name) && !d.names.some((n) => parts.includes(n)) && paints(d) && meets(boundsOf(d), box);
+            if (!all.slice(own.at(-1) + 1).some(covers)) continue;
+            const nodes = new Set(own.map((i) => all[i].node));
+            const g = renderTree(tree, null, { widthPx, margin, mask: true, include: (d) => nodes.has(d.node), reuse: true })
+                .getContext('2d').getImageData(0, 0, L.W, L.H).data;
+            let n = 0;
+            for (let i = 3; i < g.length; i += 4) if (g[i] >= 128) n++;
+            const every = Math.max(1, Math.ceil(n / GLYPH_SAMPLES));
+            const at = [];
+            for (let i = 3, k = 0; i < g.length; i += 4) if (g[i] >= 128 && k++ % every === 0) at.push((i - 3) / 4);
+            // Too thin to sample: its contrast judges it instead.
+            if (at.length) {
+                if (!coverable.has(name)) coverable.set(name, []);
+                coverable.get(name).push({ nodes, at });
+            }
+            await breathe();
+        }
     }
 
     for (const [theme, palette] of Object.entries(palettes)) {
@@ -633,14 +662,24 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
             const faintest = (backdrops) => (elements.length && backdrops.length
                 ? Math.min(...elements.map((paints) => Math.min(...backdrops.map((b) => clearestOn(paints, b))))) : 1);
             const mark = { name, role: role.role, against: 'background', ratio: faintest([palette.bg]) };
-            // Covered by what is drawn after it: the scene drawn without it
-            // is the same wherever it is.
-            const own = markPixels.get(name);
-            if (own && mark.ratio > 1.05) {
-                const without = renderTree(tree, palette, { widthPx, margin, include: (d) => !d.names.includes(name), reuse: true })
-                    .getContext('2d').getImageData(0, 0, L.W, L.H).data;
-                if (!own.some((i) => differs(scene, without, i))) mark.hidden = true;
-                await breathe();
+            // Covered by what is drawn after it: the scene drawn without the
+            // element is the same over most of it (a whole's own parts left
+            // out of both).
+            const groups = coverable.get(name);
+            if (groups && mark.ratio > 1.05) {
+                const parts = partsOf(name);
+                const isPart = (d) => d.names.some((n) => parts.includes(n));
+                const base = parts.length
+                    ? renderTree(tree, palette, { widthPx, margin, include: (d) => !isPart(d), reuse: true }).getContext('2d').getImageData(0, 0, L.W, L.H).data
+                    : scene;
+                if (parts.length) await breathe();
+                for (const { nodes, at } of groups) {
+                    const without = renderTree(tree, palette, { widthPx, margin, include: (d) => !nodes.has(d.node) && !isPart(d), reuse: true })
+                        .getContext('2d').getImageData(0, 0, L.W, L.H).data;
+                    const shown = at.reduce((s, i) => s + (differs(base, without, i) ? 1 : 0), 0);
+                    await breathe();
+                    if (shown * 2 < at.length) { mark.hidden = true; break; }
+                }
             }
             // The whole a share is read against may be as quiet as the
             // theme's borders, never quieter.
@@ -660,25 +699,27 @@ export async function pictureFacts(tree, palettes, { widthPx, margin, narrowCard
             .getContext('2d').getImageData(0, 0, L.W, L.H).data;
         // A text nobody can see has no contrast at all; one with no glyph
         // pixels on the canvas is judged by the clipping checks instead. One
-        // a shape drawn after it covers leaves the scene as it is without
-        // the texts wherever its glyphs are.
+        // a shape drawn after it covers, or veils, shows against the scene
+        // without the texts at under TEXT_SHOWS on most of its glyphs.
         const textHidden = texts.map(() => false);
         const textContrast = texts.map((d, t) => {
             if (d.style.fill === 'none' || !seen(d.opacity * d.style['fill-opacity'])) return 1;
             if (!glyphs[t].length) return null;
-            if (!glyphs[t].some((i) => differs(scene, under, i))) textHidden[t] = true;
+            const shown = glyphs[t].reduce((s, i) => s + (contrastAt(scene, under, i) >= TEXT_SHOWS ? 1 : 0), 0);
+            if (shown * 2 < glyphs[t].length) textHidden[t] = true;
             const lum = Array.from(glyphs[t], (i) => {
                 const r = under[i * 4], g = under[i * 4 + 1], b = under[i * 4 + 2];
                 return { r, g, b, l: 0.2126 * r + 0.7152 * g + 0.0722 * b };
             }).sort((p, q) => p.l - q.l);
             const mid = lum[Math.floor(lum.length / 2)];
-            const backdrop = `#${[mid.r, mid.g, mid.b].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+            const backdrop = hex(mid.r, mid.g, mid.b);
             const ink = blend(resolveColour(d.style.fill, palette), d.opacity * d.style['fill-opacity'], backdrop);
             return contrastOf(ink, backdrop);
         });
         await breathe();
-        // Text drawn in the colour under it is not hidden; its contrast says so.
-        textContrast.forEach((ratio, t) => { if (ratio !== null && ratio <= 1.05) textHidden[t] = false; });
+        // Text drawn too close to the colour under it is not hidden; its
+        // contrast says so.
+        textContrast.forEach((ratio, t) => { if (ratio !== null && ratio < TEXT_SHOWS) textHidden[t] = false; });
         facts.themes[theme] = { paintedShare: painted / (L.w * L.h), marks, textContrast, textHidden };
     }
     return facts;

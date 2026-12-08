@@ -286,8 +286,15 @@ export function flattenPath(segs) {
         }
         if (g.c === 'Z') {
             cur.push(start);
+            cur.closed = true;
+            // What is drawn after a close starts a new subpath at its start.
+            cur = null;
             at = start;
             continue;
+        }
+        if (!cur) {
+            cur = [start];
+            lines.push(cur);
         }
         const pts = g.c === 'L' ? [[g.x, g.y]] : g.c === 'A' ? arcPoints(at[0], at[1], g) : curvePoints(at, g);
         cur.push(...pts);
@@ -296,13 +303,17 @@ export function flattenPath(segs) {
     return lines;
 }
 
+// A closed outline ends on its exact start and says it is closed (no caps,
+// a join where it meets itself); a polyline back at its start is still open.
+const closedLine = (pts) => Object.assign([...pts, pts[0]], { closed: true });
+
 /** An element's outline as polylines, in its own units (circles start at 3 o'clock and run clockwise, as SVG draws them). */
 export function outlineOf(node) {
     const a = node.attrs;
     switch (node.name) {
         case 'line': return [[[a.x1 ?? 0, a.y1 ?? 0], [a.x2 ?? 0, a.y2 ?? 0]]];
         case 'polyline': return [a.points];
-        case 'polygon': return [[...a.points, a.points[0]]];
+        case 'polygon': return [closedLine(a.points)];
         case 'path': return flattenPath(a.d);
         case 'rect': {
             const x = a.x ?? 0, y = a.y ?? 0, w = a.width ?? 0, h = a.height ?? 0;
@@ -310,7 +321,7 @@ export function outlineOf(node) {
             // other, at most half the side.
             const rx = Math.min(a.rx ?? a.ry ?? 0, w / 2);
             const ry = Math.min(a.ry ?? a.rx ?? 0, h / 2);
-            if (!(rx > 0 && ry > 0)) return [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]];
+            if (!(rx > 0 && ry > 0)) return [closedLine([[x, y], [x + w, y], [x + w, y + h], [x, y + h]])];
             // From the top edge's left end, clockwise, as the drawn path goes.
             const pts = [];
             const corner = (cx, cy, from) => {
@@ -324,14 +335,15 @@ export function outlineOf(node) {
             corner(x + w - rx, y + h - ry, 0);
             corner(x + rx, y + h - ry, 90);
             corner(x + rx, y + ry, 180);
-            return [pts];
+            pts.pop(); // the last corner ends where the outline began
+            return [closedLine(pts)];
         }
         case 'circle': case 'ellipse': {
             const rx = node.name === 'circle' ? a.r ?? 0 : a.rx ?? 0;
             const ry = node.name === 'circle' ? a.r ?? 0 : a.ry ?? 0;
             const pts = [];
-            for (let i = 0; i <= 360; i++) pts.push([(a.cx ?? 0) + rx * Math.cos(rad(i)), (a.cy ?? 0) + ry * Math.sin(rad(i))]);
-            return [pts];
+            for (let i = 0; i < 360; i++) pts.push([(a.cx ?? 0) + rx * Math.cos(rad(i)), (a.cy ?? 0) + ry * Math.sin(rad(i))]);
+            return [closedLine(pts)];
         }
         default: return [];
     }
