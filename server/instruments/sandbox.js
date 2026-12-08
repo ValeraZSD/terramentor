@@ -7,7 +7,15 @@
 // `rng` and a capped `log`, both written in JavaScript inside the context. The
 // clock, Math.random and the other sources of nondeterminism are removed, so
 // an instrument that reaches for them fails with a sentence saying what to
-// use instead. Results leave as JSON text, capped in size inside the context.
+// use instead. Results leave as JSON text, capped in size inside the context
+// and again, in UTF-8 bytes, on the host.
+//
+// The instrument's module runs before its function is called, so by then it
+// may have rewritten any built-in (Array.prototype.push, JSON.stringify,
+// String.prototype.slice). The prelude takes its own references to what it
+// needs first and builds the log and the result envelope from those and from
+// string concatenation, so a rewritten built-in can change only the value the
+// instrument returns, never the log cap or the envelope's shape.
 //
 // Memory is a fixed WebAssembly memory that cannot grow, as in the browser code
 // runner (src/runner/worker.ts): QuickJS's own limit in this build stops one
@@ -48,53 +56,78 @@ const SIZE_MARK = 'instrument-result-too-large';
 function prelude(seed) {
     return `(() => {
     'use strict';
+    const apply = Reflect.apply;
+    const defineProperty = Object.defineProperty;
+    const freeze = Object.freeze;
+    const stringify = JSON.stringify;
+    const parse = JSON.parse;
+    const toText = String;
+    const slice = String.prototype.slice;
+    const floor = Math.floor;
+    const isArray = Array.isArray;
     ${sfc32.toString()}
     const next = sfc32(${seed.map((n) => n >>> 0).join(', ')});
     const whole = (n) => typeof n === 'number' && Number.isInteger(n);
     const rng = function rng() { return next(); };
     rng.int = (min, max) => {
         if (!whole(min) || !whole(max) || max < min) throw new RangeError('rng.int(min, max) takes two whole numbers with min <= max');
-        return min + Math.floor(next() * (max - min + 1));
+        return min + floor(next() * (max - min + 1));
     };
     rng.pick = (list) => {
-        if (!Array.isArray(list) || !list.length) throw new RangeError('rng.pick(list) takes a non-empty array');
-        return list[Math.floor(next() * list.length)];
+        if (!isArray(list) || !list.length) throw new RangeError('rng.pick(list) takes a non-empty array');
+        return list[floor(next() * list.length)];
     };
     rng.shuffle = (list) => {
-        if (!Array.isArray(list)) throw new RangeError('rng.shuffle(list) takes an array');
-        const a = list.slice();
-        for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(next() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; }
+        if (!isArray(list)) throw new RangeError('rng.shuffle(list) takes an array');
+        const a = [];
+        for (let i = 0; i < list.length; i++) defineProperty(a, i, { value: list[i], writable: true, enumerable: true, configurable: true });
+        for (let i = a.length - 1; i > 0; i--) { const j = floor(next() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; }
         return a;
     };
-    Object.freeze(rng);
-    const logs = [];
-    const show = (v) => { if (typeof v === 'string') return v; try { return JSON.stringify(v); } catch (e) { return String(v); } };
-    const log = (...parts) => { if (logs.length < ${CALL_LIMITS.logLines}) logs.push(parts.map(show).join(' ').slice(0, ${CALL_LIMITS.logChars})); };
+    freeze(rng);
+    // The log as JSON text, one quoted line at a time: never an array the
+    // instrument's code could reach or a method it could have replaced.
+    let logLines = 0;
+    let logText = '';
+    const cut = (s) => (s.length > ${CALL_LIMITS.logChars} ? apply(slice, s, [0, ${CALL_LIMITS.logChars}]) : s);
+    const show = (v) => {
+        if (typeof v === 'string') return cut(v);
+        let s;
+        try { s = stringify(v); } catch (e) { s = undefined; }
+        if (typeof s !== 'string') { try { s = toText(v); } catch (e) { s = '?'; } }
+        return typeof s === 'string' ? cut(s) : '?';
+    };
+    const log = (...parts) => {
+        if (logLines >= ${CALL_LIMITS.logLines}) return;
+        let line = '';
+        for (let i = 0; i < parts.length && line.length < ${CALL_LIMITS.logChars}; i++) line = line + (i ? ' ' : '') + show(parts[i]);
+        logText = logText + (logLines ? ',' : '') + stringify(cut(line));
+        logLines = logLines + 1;
+    };
     const gone = (name, why) => ({ get() { throw new Error(name + ' is not available in an instrument: ' + why); }, configurable: false });
-    Object.defineProperty(Math, 'random', gone('Math.random', 'use the rng argument, so the same seed makes the same item'));
-    Object.defineProperty(globalThis, 'Date', gone('Date', 'an instrument has no clock, so the same seed makes the same item'));
-    Object.defineProperty(globalThis, 'performance', gone('performance', 'an instrument has no clock'));
-    Object.defineProperty(globalThis, 'Intl', gone('Intl', 'format numbers and text in your own code'));
+    defineProperty(Math, 'random', gone('Math.random', 'use the rng argument, so the same seed makes the same item'));
+    defineProperty(globalThis, 'Date', gone('Date', 'an instrument has no clock, so the same seed makes the same item'));
+    defineProperty(globalThis, 'performance', gone('performance', 'an instrument has no clock'));
+    defineProperty(globalThis, 'Intl', gone('Intl', 'format numbers and text in your own code'));
     for (const g of ['WeakRef', 'FinalizationRegistry', 'queueMicrotask', 'setTimeout', 'setInterval', 'clearTimeout',
         'clearInterval', 'WebAssembly', 'os', 'std', 'gc', 'print', 'console', 'navigator', 'SharedArrayBuffer', 'Atomics',
         'scriptArgs', 'bjson']) {
         try { delete globalThis[g]; } catch (e) { /* not there */ }
     }
-    const stringify = JSON.stringify;
-    const parse = JSON.parse;
     const thenable = (v) => v !== null && (typeof v === 'object' || typeof v === 'function') && typeof v.then === 'function';
     const fixed = (value) => ({ value, writable: false, enumerable: false, configurable: false });
-    Object.defineProperty(globalThis, 'log', fixed(log));
-    Object.defineProperty(globalThis, '__run', fixed((fn, argText, withRng) => {
+    defineProperty(globalThis, 'log', fixed(log));
+    defineProperty(globalThis, '__run', fixed((fn, argText, withRng) => {
         const args = parse(argText);
-        if (withRng) args.push(rng);
-        let value = fn(...args);
+        if (withRng) defineProperty(args, args.length, { value: rng, writable: true, enumerable: true, configurable: true });
+        let value = apply(fn, undefined, args);
         if (thenable(value)) value = { __promise: true };
-        const out = stringify({ value: value === undefined ? null : value, logs });
-        if (out.length > ${CALL_LIMITS.resultBytes}) throw new Error('${SIZE_MARK}');
-        return out;
+        let json = value === undefined ? 'null' : stringify(value);
+        if (typeof json !== 'string') json = 'null';
+        if (json.length > ${CALL_LIMITS.resultBytes}) throw new Error('${SIZE_MARK}');
+        return '{"value":' + json + ',"logs":[' + logText + ']}';
     }));
-    Object.defineProperty(globalThis, '__logs', fixed(() => stringify(logs)));
+    defineProperty(globalThis, '__logs', fixed(() => '[' + logText + ']'));
 })();`;
 }
 
@@ -132,15 +165,47 @@ export async function loadSandbox() {
     };
 }
 
+// What a thrown value says, read without copying it whole into the host: a
+// thrown array or object may be megabytes, and its name and message are all
+// a finding needs.
+const DESCRIBE_CHARS = 300;
+
+function shortString(vm, handle) {
+    if (vm.typeof(handle) !== 'string') return null;
+    const n = vm.getLength(handle) ?? 0;
+    if (n > DESCRIBE_CHARS * 4) return `(a text ${n} characters long)`;
+    const s = vm.getString(handle);
+    return s.length > DESCRIBE_CHARS ? `${s.slice(0, DESCRIBE_CHARS)}...` : s;
+}
+
 function describe(vm, handle) {
-    let raw;
-    try { raw = vm.dump(handle); } catch { raw = null; }
-    if (raw && typeof raw === 'object') {
-        const name = typeof raw.name === 'string' ? raw.name : 'Error';
-        const message = typeof raw.message === 'string' ? raw.message : '';
-        return { name, message, text: message ? `${name}: ${message}` : name };
+    const type = vm.typeof(handle);
+    if (type === 'object') {
+        const read = (key) => {
+            let h = null;
+            try {
+                h = vm.getProp(handle, key);
+                return shortString(vm, h);
+            } catch {
+                return null;
+            } finally {
+                try { if (h?.alive) h.dispose(); } catch { /* gone */ }
+            }
+        };
+        const name = read('name');
+        const message = read('message');
+        if (name !== null || message !== null) {
+            const n = name ?? 'Error';
+            return { name: n, message: message ?? '', text: message ? `${n}: ${message}` : n };
+        }
+        return { name: 'Thrown', message: 'a thrown object', text: 'a thrown object' };
     }
-    const text = raw === null || raw === undefined ? 'an unknown error' : `a thrown ${typeof raw} (${String(raw).slice(0, 80)})`;
+    let shown = '';
+    try {
+        if (type === 'string') shown = shortString(vm, handle) ?? '';
+        else if (type === 'number') shown = String(vm.getNumber(handle));
+    } catch { shown = ''; }
+    const text = type === 'undefined' ? 'an unknown error' : `a thrown ${type}${shown ? ` (${shown.slice(0, 80)})` : ''}`;
     return { name: 'Thrown', message: text, text };
 }
 
@@ -218,7 +283,9 @@ function run(engine, code, exportName, args, seed, { withRng = exportName !== 'm
             const fn = keep(vm.getProp(vm.global, '__logs'));
             const r = vm.callFunction(fn, vm.undefined);
             if (r.error) { r.error.dispose(); return; }
-            logs = JSON.parse(vm.getString(keep(r.value)));
+            const text = vm.getString(keep(r.value));
+            const list = Buffer.byteLength(text, 'utf8') <= 64 * 1024 ? JSON.parse(text) : null;
+            if (Array.isArray(list) && list.every((l) => typeof l === 'string')) logs = list;
         } catch { /* the context is out of memory; no logs */ }
     };
     try {
@@ -249,8 +316,18 @@ function run(engine, code, exportName, args, seed, { withRng = exportName !== 'm
             return done({ ok: false, error });
         }
         const text = vm.getString(keep(res.value));
-        const parsed = JSON.parse(text);
+        if (Buffer.byteLength(text, 'utf8') > CALL_LIMITS.resultBytes + 64 * 1024) {
+            readLogs();
+            return done({ ok: false, error: classify({ name: 'Error', message: SIZE_MARK, text: SIZE_MARK }, { timedOut: false }) });
+        }
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch { /* checked below */ }
+        const plain = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) && Object.hasOwn(parsed, 'value')
+            && Array.isArray(parsed.logs) && parsed.logs.every((l) => typeof l === 'string');
+        if (!plain) return done({ ok: false, error: { kind: 'sandbox', message: 'The call returned a result the sandbox could not read.' } });
         logs = parsed.logs;
+        const valueBytes = Buffer.byteLength(JSON.stringify(parsed.value) ?? '', 'utf8');
+        if (valueBytes > CALL_LIMITS.resultBytes) return done({ ok: false, error: classify({ name: 'Error', message: SIZE_MARK, text: SIZE_MARK }, { timedOut: false }) });
         return done({ ok: true, value: parsed.value });
     } finally {
         for (const h of handles.reverse()) { try { if (h.alive) h.dispose(); } catch { /* already gone */ } }

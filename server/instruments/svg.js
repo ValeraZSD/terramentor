@@ -9,7 +9,7 @@
 // other code is given. No DOM, so no DOMPurify and no jsdom: the server has
 // neither in production.
 
-import { parsePath, pathString, parseTransform, parseNumbers, GeometryError } from './geometry.js';
+import { parsePath, pathString, parseTransform, parseNumbers, outlineOf, GeometryError, COORDINATE_MAX } from './geometry.js';
 import { isPaint, resolveColour, PALETTE_NAMES } from './palette.js';
 
 export const SVG_LIMITS = Object.freeze({
@@ -19,8 +19,13 @@ export const SVG_LIMITS = Object.freeze({
     pathChars: 20000,
     points: 2000,
     text: 200,
+    // Text elements per picture: each is measured and judged on its own.
+    texts: 100,
+    viewBoxMin: 0.01,
     viewBoxMax: 10000,
     aspect: 4,
+    // Dashes one stroke may be cut into.
+    dashes: 10000,
 });
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -31,7 +36,11 @@ const STYLE = ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linej
 const TEXT_STYLE = ['font-size', 'font-weight', 'text-anchor', 'dominant-baseline'];
 const COMMON = ['data-name', 'opacity', 'transform', ...STYLE];
 
-const ELEMENTS = {
+// Null-prototype tables: a name such as "constructor" or "toString" is looked
+// up as itself, never found on Object.prototype.
+const table = (entries) => Object.freeze(Object.assign(Object.create(null), entries));
+
+const ELEMENTS = table({
     svg: ['xmlns', 'viewBox', 'width', 'height', ...STYLE, ...TEXT_STYLE],
     g: [...COMMON, ...TEXT_STYLE],
     rect: [...COMMON, 'x', 'y', 'width', 'height', 'rx', 'ry'],
@@ -42,17 +51,18 @@ const ELEMENTS = {
     polygon: [...COMMON, 'points'],
     path: [...COMMON, 'd'],
     text: [...COMMON, ...TEXT_STYLE, 'x', 'y'],
-};
+});
 export const ALLOWED_ELEMENTS = Object.freeze(Object.keys(ELEMENTS));
 
-const ENUMS = {
+const ENUMS = table({
     'stroke-linecap': ['butt', 'round', 'square'],
     'stroke-linejoin': ['miter', 'round', 'bevel'],
     'fill-rule': ['nonzero', 'evenodd'],
     'font-weight': ['normal', 'bold', '400', '700'],
     'text-anchor': ['start', 'middle', 'end'],
     'dominant-baseline': ['auto', 'alphabetic', 'middle', 'central', 'hanging'],
-};
+});
+const REQUIRED = table({ polyline: 'points', polygon: 'points', path: 'd' });
 const NON_NEGATIVE = new Set(['width', 'height', 'r', 'rx', 'ry', 'stroke-width', 'font-size', 'stroke-miterlimit']);
 const UNIT_INTERVAL = new Set(['opacity', 'fill-opacity', 'stroke-opacity']);
 const NUMERIC = new Set(['x', 'y', 'cx', 'cy', 'x1', 'y1', 'x2', 'y2', 'stroke-dashoffset', ...NON_NEGATIVE, ...UNIT_INTERVAL]);
@@ -61,7 +71,7 @@ const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 class SvgError extends Error {}
 const refuse = (message) => { throw new SvgError(message); };
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const ENTITIES = table({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" });
 
 function decode(text, where) {
     return text.replace(/&([^;\s&]{0,12});?/g, (all, body) => {
@@ -85,6 +95,7 @@ function number(name, raw, el) {
     if (!Number.isFinite(n)) refuse(`${name}="${raw.slice(0, 20)}" on <${el}> is not a plain finite number.`);
     if (NON_NEGATIVE.has(name) && n < 0) refuse(`${name} on <${el}> cannot be negative.`);
     if (UNIT_INTERVAL.has(name) && (n < 0 || n > 1)) refuse(`${name} on <${el}> must be between 0 and 1.`);
+    if (Math.abs(n) > COORDINATE_MAX) refuse(`${name} on <${el}> is beyond ±${COORDINATE_MAX}.`);
     return n;
 }
 
@@ -104,7 +115,8 @@ function attribute(el, name, raw) {
         if (name === 'viewBox') {
             const v = parseNumbers(raw);
             if (v.length !== 4) refuse('viewBox takes four numbers: x, y, width and height.');
-            if (!(v[2] > 0 && v[3] > 0 && v[2] <= SVG_LIMITS.viewBoxMax && v[3] <= SVG_LIMITS.viewBoxMax)) refuse(`viewBox width and height must be above 0 and at most ${SVG_LIMITS.viewBoxMax}.`);
+            const { viewBoxMin: lo, viewBoxMax: hi } = SVG_LIMITS;
+            if (!(v[2] >= lo && v[3] >= lo && v[2] <= hi && v[3] <= hi)) refuse(`viewBox width and height must be from ${lo} to ${hi}.`);
             if (v[2] / v[3] > SVG_LIMITS.aspect || v[3] / v[2] > SVG_LIMITS.aspect) refuse(`The picture is too long and thin: keep its sides within ${SVG_LIMITS.aspect} to 1.`);
             return v;
         }
@@ -175,11 +187,12 @@ function parse(src) {
     if (Buffer.byteLength(src, 'utf8') > SVG_LIMITS.bytes) refuse(`The picture is larger than ${SVG_LIMITS.bytes / 1024} KB.`);
     let i = 0;
     let elements = 0;
+    let texts = 0;
     let root = null;
     const stack = [];
     const ws = () => { while (i < src.length && /\s/.test(src[i])) i++; };
     ws();
-    if (src.startsWith('<?xml', i)) {
+    if (/^<\?xml(?:\s|\?>)/.test(src.slice(i, i + 7))) {
         const end = src.indexOf('?>', i);
         if (end < 0) refuse('The XML declaration is not closed.');
         i = end + 2;
@@ -215,7 +228,7 @@ function parse(src) {
         if (!m) refuse('A "<" that does not start a tag; write &lt; in text.');
         const name = m[1];
         i += m[0].length;
-        if (!(name in ELEMENTS)) {
+        if (!(name in ELEMENTS)) { // ELEMENTS has no prototype
             refuse(`The picture uses <${name}>, which instruments may not use. Allowed: ${ALLOWED_ELEMENTS.join(', ')}.`);
         }
         if (name === 'svg' && (stack.length || root)) refuse(root ? 'A picture has exactly one <svg> root.' : '<svg> cannot be nested.');
@@ -223,6 +236,7 @@ function parse(src) {
         if (stack.at(-1)?.name === 'text') refuse('<text> holds plain text only (no <tspan> or other elements).');
         if (++elements > SVG_LIMITS.elements) refuse(`The picture has more than ${SVG_LIMITS.elements} elements.`);
         if (stack.length > SVG_LIMITS.depth) refuse(`Elements are nested more than ${SVG_LIMITS.depth} deep.`);
+        if (name === 'text' && ++texts > SVG_LIMITS.texts) refuse(`The picture has more than ${SVG_LIMITS.texts} <text> elements.`);
         const attrs = {};
         const seen = new Set();
         let selfClosing = false;
@@ -238,6 +252,7 @@ function parse(src) {
             if (value !== undefined) attrs[a[1]] = value;
             i += a[0].length;
         }
+        if (REQUIRED[name] && attrs[REQUIRED[name]] === undefined) refuse(`<${name}> needs its ${REQUIRED[name]} attribute.`);
         const node = { name, attrs, children: [] };
         if (name === 'svg') {
             if (!attrs.viewBox) refuse('<svg> needs a viewBox (x y width height).');
@@ -252,7 +267,23 @@ function parse(src) {
     }
     if (stack.length) refuse(`<${stack.at(-1).name}> is not closed.`);
     if (!root) refuse('There is no <svg> element.');
+    checkDashes(root, 'none');
     return root;
+}
+
+// A dash pattern far finer than the stroke it cuts would make the canvas draw
+// millions of dashes; refuse it by the element's own length.
+function checkDashes(node, inherited) {
+    const dash = node.attrs['stroke-dasharray'] ?? inherited;
+    if (Array.isArray(dash) && node.name !== 'svg' && node.name !== 'g' && node.name !== 'text') {
+        const period = dash.reduce((a, b) => a + b, 0) * (dash.length % 2 ? 2 : 1);
+        let length = 0;
+        for (const line of outlineOf(node)) {
+            for (let k = 1; k < line.length; k++) length += Math.hypot(line[k][0] - line[k - 1][0], line[k][1] - line[k - 1][1]);
+        }
+        if (length / period > SVG_LIMITS.dashes) refuse(`stroke-dasharray on <${node.name}> cuts it into more than ${SVG_LIMITS.dashes} dashes; use longer dashes.`);
+    }
+    for (const c of node.children) checkDashes(c, dash);
 }
 
 function close(node) {

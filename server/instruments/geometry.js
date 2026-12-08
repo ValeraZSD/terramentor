@@ -6,6 +6,13 @@ const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/;
 
 export class GeometryError extends Error {}
 
+/**
+ * The largest coordinate, length or transform entry a picture may use. A
+ * picture's viewBox is at most 10,000 units wide; this leaves room for any
+ * honest drawing and keeps the canvas's arithmetic far from overflow.
+ */
+export const COORDINATE_MAX = 1e6;
+
 // A scanner over a list of numbers separated by whitespace and commas.
 function scanner(text) {
     let i = 0;
@@ -21,6 +28,7 @@ function scanner(text) {
             i += m[0].length;
             const n = Number(m[0]);
             if (!Number.isFinite(n)) throw new GeometryError(`"${m[0]}" is not a finite number`);
+            if (Math.abs(n) > COORDINATE_MAX) throw new GeometryError(`${m[0]} is beyond ±${COORDINATE_MAX}`);
             return n;
         },
         // Arc flags may be written without separators ("a5 5 0 01 10 0").
@@ -131,7 +139,9 @@ export function parsePath(d) {
     }
     if (!segs.length) throw new GeometryError('path data is empty');
     for (const seg of segs) {
-        for (const v of Object.values(seg)) if (typeof v === 'number' && !Number.isFinite(v)) throw new GeometryError('path data overflows');
+        for (const v of Object.values(seg)) {
+            if (typeof v === 'number' && !(Math.abs(v) <= COORDINATE_MAX)) throw new GeometryError(`path data runs beyond ±${COORDINATE_MAX}`);
+        }
     }
     return segs;
 }
@@ -195,7 +205,7 @@ export function parseTransform(text) {
         }
         m = multiply(m, n);
     }
-    if (!m.every(Number.isFinite)) throw new GeometryError('transform overflows');
+    if (!m.every((v) => Math.abs(v) <= COORDINATE_MAX)) throw new GeometryError(`transform scales or moves beyond ±${COORDINATE_MAX}`);
     return m;
 }
 

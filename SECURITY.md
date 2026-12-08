@@ -600,14 +600,18 @@ different cases, covered with the other limits under "What is NOT protected".
   No host function is exposed: the seeded random generator and the capped log it is handed
   are written in JavaScript inside the engine, and `Date`, `performance`, `Math.random` and
   `Intl` are removed. Every call gets a fresh context, a fixed 64 MB WebAssembly memory that
-  cannot grow (a single call may use 32 MB of it), a 256 KB stack and a 500 ms deadline. The
+  cannot grow and is the ceiling for everything the engine holds (QuickJS's own 32 MB limit
+  stops one large allocation), a 256 KB stack and a 500 ms deadline; its log and its result
+  are capped inside the engine with references taken before the instrument's code runs, and
+  the result again in UTF-8 bytes on the host. The
   engine runs in a child process (`checkProcess.js`, started through `server/isolatedProcess.js`)
   with a 256 MB JavaScript heap, a wall clock of its own (two minutes for a check, one for
   drawing), the server's environment stripped so no key or password is in it, and no database
   handle; one such process runs at a time. A picture is SVG text, and no SVG library is given
   it: `svg.js` reads it against an allowlist of ten elements and their attributes with no DOM,
   refuses everything else (scripts, links, images, styles, any named entity beyond XML's five,
-  a DOCTYPE), and `render.js` draws the resulting tree with canvas calls in the same child, so
+  a DOCTYPE) and anything too large to draw quickly (coordinates beyond a million units, over
+  100 texts, dash patterns of more than 10,000 dashes), and `render.js` draws the resulting tree with canvas calls in the same child, so
   the only text a native parser reads is path data rewritten from parsed numbers. The result is
   a PNG; no SVG an instrument wrote reaches a page. Pinned by `tools/instrument-gates.mjs`.
 - **An upload is bounded in the aggregate, not only per file** (`server/uploadGuard.js`). A
