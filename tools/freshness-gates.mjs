@@ -346,6 +346,22 @@ console.log('\n--- the service worker is a build artefact ----------------------
             (await within(online('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
         check('offline, a navigation still gets the kept shell',
             (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
+
+        // A file the server does not have came back as the app's page (a 200
+        // from the page fallback, before it answered 404). Kept under the
+        // file's name, that page was what every later start ran as a script.
+        const stored = [];
+        const recording = { match: async () => undefined, put: async (key) => { stored.push(String(key?.url ?? key)); } };
+        const typed = (body, type) => ({ ...answer(body), headers: new Headers({ 'content-type': type }) });
+        const pageInstead = runWorker({ open: async () => recording, fetchImpl: async () => typed('<!doctype html>', 'text/html; charset=utf-8') });
+        await within(pageInstead('/assets/index-gone.js'), 1500);
+        await within(pageInstead('/theme-boot.js'), 1500);
+        await new Promise((r) => setTimeout(r, 50));
+        check('a page that answers for a script is never kept under its name', stored.join(', '), '');
+        const realScript = runWorker({ open: async () => recording, fetchImpl: async () => typed('js', 'text/javascript') });
+        await within(realScript('/assets/index-2.js'), 1500);
+        await new Promise((r) => setTimeout(r, 50));
+        check('...while the script itself is', stored.join(', '), 'http://app.test/assets/index-2.js');
     }
 }
 

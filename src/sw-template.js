@@ -125,6 +125,9 @@ function fromCache(key) {
 function keep(key, res) {
     caches.open(CACHE).then((cache) => cache.put(key, res)).catch(() => { });
 }
+function isPage(res) {
+    return /^text\/html\b/i.test(res.headers.get('content-type') || '');
+}
 
 self.addEventListener('fetch', (event) => {
     const req = event.request;
@@ -174,6 +177,11 @@ self.addEventListener('fetch', (event) => {
     // scripts, the icons): network-first, the copy only for offline. Served
     // cache-first, a worker handed every page its own build's boot scripts
     // whatever the server had, until the next worker took over.
+    //
+    // A page never becomes the copy of a file. An older server answered a
+    // missing file with the app's page (200, text/html); kept under a script's
+    // name, that page was refused as a script on every start after, offline
+    // included.
     const hashed = url.pathname.startsWith('/assets/');
     event.respondWith(
         (async () => {
@@ -183,7 +191,7 @@ self.addEventListener('fetch', (event) => {
             }
             try {
                 const res = hashed ? await fetch(req) : await fetchWithTimeout(req, 3500);
-                if (res && res.ok && res.type === 'basic') keep(req, res.clone());
+                if (res && res.ok && res.type === 'basic' && !isPage(res)) keep(req, res.clone());
                 return res;
             } catch {
                 return (!hashed && (await fromCache(req))) || Response.error();

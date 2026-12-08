@@ -27,6 +27,7 @@ import { appVersion } from './version.js';
 import { createDesktop, isDesktop, libraryFallbackFromEnv, NOT_DESKTOP } from './desktop.js';
 import { createAppIconRouter } from './appIcon.js';
 import { createBootReportRouter } from './bootReport.js';
+import { createShellFallback } from './shellFallback.js';
 import { dataPaths } from './paths.js';
 import { loadInstanceKey } from './instanceKey.js';
 import { getSetting } from './settingsStore.js';
@@ -293,22 +294,9 @@ if (servingSPA) {
         },
     }));
     // SPA history fallback: any non-API GET returns index.html so deep links and
-    // client-side routing work. Registered before the error handler below.
-    //
-    // `no-store`, not express's default `max-age=0`: this is the one response
-    // that names every other file by hash, and a deep link served from a
-    // heuristically-cached copy is a whole app from the previous build. The
-    // static handler above says `no-cache` for the same reason; a fallback that
-    // did not would have made deep links the stale door.
-    app.use((req, res, next) => {
-        if (req.method === 'GET' && !req.path.startsWith('/api')) {
-            res.setHeader('Cache-Control', 'no-store');
-            // Express 5 refuses an absolute path with a dot folder anywhere in
-            // it, so an install under `~/.local/share` would 404 here.
-            return res.sendFile(path.join(distDir, 'index.html'), { dotfiles: 'allow' });
-        }
-        next();
-    });
+    // client-side routing work; a hashed file of another build is a 404
+    // (server/shellFallback.js). Registered before the error handler below.
+    app.use(createShellFallback(distDir));
 }
 
 app.use((err, req, res, next) => {

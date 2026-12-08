@@ -461,5 +461,46 @@ if (typeof lib.profileInUse === 'function') {
         /clearStaleWindowContent\(\{ profileDir, build: buildIdOf\(join\(appRoot, 'dist', 'index\.html'\)\) \}\)/.test(src) && !/\/api\/build/.test(src));
 }
 
+console.log('\n--- the page fallback: a build file that is not on disk -----------------');
+// A shell of the previous build (a worker's cached page, a tab left open over
+// an update) asks for hashed files this build no longer has. Answered with the
+// page, as every other unknown path is, the browser refused it as a script
+// ("MIME type text/html") and a worker kept that page under the script's name.
+// A 404 is the honest answer: the page's own error paths (the boot guard, the
+// lazy-route reload) see a missing file, and no cache keeps a page as a script.
+{
+    const fallback = existsSync(join(repoRoot, 'server', 'shellFallback.js'))
+        ? await import('../server/shellFallback.js') : null;
+    ok('server/shellFallback.js exists', !!fallback);
+    if (fallback) {
+        const dist = mkdtempSync(join(tmpdir(), 'tm-shell-'));
+        writeFileSync(join(dist, 'index.html'), '<!doctype html><title>shell</title>');
+        const app = express();
+        app.use(fallback.createShellFallback(dist));
+        app.use((req, res) => res.status(418).end());   // what the fallback passed on
+        const srv = app.listen(0, '127.0.0.1');
+        await new Promise((r) => srv.once('listening', r));
+        const get = async (path, method = 'GET') => {
+            const r = await fetch(`http://127.0.0.1:${srv.address().port}${path}`, { method });
+            return { status: r.status, type: r.headers.get('content-type') || '', cache: r.headers.get('cache-control') || '', body: await r.text() };
+        };
+        const deep = await get('/projects/12/topics/4');
+        ok('a deep link gets the page', deep.status === 200 && /^text\/html/.test(deep.type) && deep.body.includes('<title>shell</title>'), `${deep.status} ${deep.type}`);
+        check('...never kept by a cache', deep.cache, 'no-store');
+        const script = await get('/assets/index-gone.js');
+        check('a hashed file this build does not have is a 404', script.status, 404);
+        ok('...and not the page', !/text\/html/.test(script.type) && !script.body.includes('<title>shell</title>'), `${script.type} ${script.body.slice(0, 60)}`);
+        check('...never kept by a cache either', script.cache, 'no-store');
+        check('a stylesheet too', (await get('/assets/index-gone.css')).status, 404);
+        check('the API is left to its own routes', (await get('/api/nothing')).status, 418);
+        check('...and so is anything but a GET', (await get('/projects', 'POST')).status, 418);
+        await new Promise((r) => srv.close(r));
+        rmSync(dist, { recursive: true, force: true });
+    }
+    const appSrc = readFileSync(join(repoRoot, 'server', 'app.js'), 'utf8');
+    ok('server/app.js answers unknown paths through createShellFallback',
+        /app\.use\(createShellFallback\(distDir\)\)/.test(appSrc) && !/res\.sendFile\(path\.join\(distDir, 'index\.html'\)/.test(appSrc));
+}
+
 console.log(`\nwindow-start gates: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
