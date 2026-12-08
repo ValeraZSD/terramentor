@@ -57,6 +57,9 @@ const TABLE_LIST = [
     // A past paper the learner added, and its points table (server/mockExams.js).
     ['exam_papers', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at') }],
     ['exam_paper_parts', { class: 'content', uuid: true, derive: D([['paper_id', 'exam_papers']], null, ['question', 'part']) }],
+    // A model-written instrument version (server/instruments/store.js); its
+    // version is the hash of its content, so it names the row with the course.
+    ['instruments', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at', ['version']) }],
 
     // ---- history ---------------------------------------------------------------------
     ['review_log', { class: 'history', uuid: true, derive: D([['card_id', 'flashcards']], 'reviewed_at', ['rating', 'source', 'external_id']) }],
@@ -103,6 +106,8 @@ const TABLE_LIST = [
     ['widget_builds', { class: 'cache' }],
     ['region_names', { class: 'cache' }],
     ['assistant_checks', { class: 'cache' }],
+    // An instrument's check reports: every device runs the checks itself.
+    ['instrument_checks', { class: 'cache' }],
     ['document_chunks', { class: 'index' }],
     ['node_embeddings', { class: 'index' }],
     ['documents_fts', { class: 'index' }],

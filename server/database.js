@@ -2659,6 +2659,39 @@ db.exec(`
   );
 `);
 
+// Instruments (server/instruments/): a small module a model wrote that makes
+// practice items or a session brief, with its manifest. A version is immutable
+// and named by its content (`version`, a sha256); a fix is a new row under the
+// same `instrument_uuid`. Course content, synced with a uuid (the loop below
+// gives it its trigger). `instrument_checks` keeps each check report against
+// the version it checked: a cache, never synced, because a device runs the
+// checks itself rather than trusting another's report.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS instruments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT,
+    instrument_uuid TEXT NOT NULL,
+    version TEXT NOT NULL,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    node_id INTEGER REFERENCES nodes(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('item', 'session')),
+    manifest TEXT NOT NULL,
+    code TEXT NOT NULL,
+    built_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (${NOW_ISO}),
+    UNIQUE (project_id, version)
+  );
+  CREATE INDEX IF NOT EXISTS idx_instruments_instrument ON instruments(instrument_uuid);
+  CREATE TABLE IF NOT EXISTS instrument_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    instrument_id INTEGER NOT NULL REFERENCES instruments(id) ON DELETE CASCADE,
+    checked_at TEXT NOT NULL DEFAULT (${NOW_ISO}),
+    passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
+    report TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_instrument_checks_instrument ON instrument_checks(instrument_id, id);
+`);
+
 // A portable uuid on every synced table (server/syncTables.js), after the
 // first four above. Same pattern: a column, an AFTER INSERT trigger that gives
 // a new row a random uuid, a UNIQUE index. Rows that predate the column are
