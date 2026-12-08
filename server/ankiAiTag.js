@@ -21,14 +21,14 @@ export function aiWrittenTag(stamp) {
     let model = null;
     try { model = stamp ? JSON.parse(stamp)?.model : null; } catch { model = null; }
     if (typeof model !== 'string' || !model.trim()) return '';
-    // Cut to what the importer reads back (a settings row allows 256), so the
-    // mark survives a round trip even when the name does not fit whole.
+    // Cut to what the importer reads back, so the mark survives a round trip
+    // even when a name does not fit whole.
     const name = model.trim().replace(/\s+/g, '_').replace(/:{2,}/g, ':').slice(0, MODEL_NAME_MAX).replace(/:$/, '');
     return PREFIX + name;
 }
 
 /** As long a model name as a course file may claim (curriculumSchema.js LIMITS.modelName). */
-const MODEL_NAME_MAX = 200;
+const MODEL_NAME_MAX = 256;
 // Control and direction-changing characters: a name shown in a tooltip must read as written.
 const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 

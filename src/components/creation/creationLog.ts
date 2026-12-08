@@ -2,15 +2,25 @@
 // Pure, so the run store (creationRuns.ts) can fold frames into a run without
 // importing any component.
 import i18n, { k } from '../../i18n';
-import type { ShapeBy } from '../../api';
+import type { ShapeBy, SizeChoice } from '../../api';
 
 /** What the run made of the input, said once it has judged it: the log's
  *  line and the run screen's subtitle. A course in phases because the
- *  material alone was too long says so; the model's call needs no reason. */
-export function shapeLine(shape: 'short' | 'phased' | null | undefined, by: ShapeBy | null | undefined): string | null {
+ *  material alone was too long says so; the model's call needs no reason.
+ *  A size the learner picked in the form is named by its word there (Medium,
+ *  Long); with Auto a course in phases gets no size word, since the plan's
+ *  own size may be none of the form's. */
+export function shapeLine(shape: 'short' | 'phased' | null | undefined, by: ShapeBy | null | undefined, size?: SizeChoice | null): string | null {
     if (shape === 'short') return i18n.t("A short course: a few topics on one level");
     if (shape !== 'phased') return null;
-    return by === 'bounds' ? i18n.t("Your material is long: a full course, in phases") : i18n.t("A full course, in phases");
+    // A learner who picked Short gets the smallest phased plan here (courseSize.js
+    // sizeFromChoice), so "a full course" would name a size the run is not making.
+    if (by === 'bounds' && size === 'short') return i18n.t("Your material is too long for a short course: a course in phases");
+    if (by === 'bounds') return i18n.t("Your material is long: a full course, in phases");
+    // No count here ("a few" read against the form's "2 or 3"): the form says it.
+    if (by === 'learner' && size === 'medium') return i18n.t("A medium course, in phases");
+    if (by === 'learner' && size === 'full') return i18n.t("A long course, in phases");
+    return i18n.t("A course in phases");
 }
 
 // The creation-status sentences the SERVER authors (the send() sites in
@@ -220,7 +230,7 @@ export function eventToLogEntry(event: any): LogEntry | null {
         case 'sized':
             id = 'size';
             if (phase === 'sized') {
-                message = shapeLine(event.shape === 'short' ? 'short' : 'phased', event.by) ?? '';
+                message = shapeLine(event.shape === 'short' ? 'short' : 'phased', event.by, event.size) ?? '';
                 status = 'success';
             } else {
                 message = i18n.t("Choosing the course size");
@@ -234,7 +244,7 @@ export function eventToLogEntry(event: any): LogEntry | null {
             if (phase === 'topics_written' && event.failed) {
                 // The short answer was unusable: the run goes on in phases.
                 // This warning row is the only one that says the short try
-                // failed: the size row then reads "A full course, in phases",
+                // failed: the size row then reads "A course in phases",
                 // the same as a run that was phased from the start.
                 message = i18n.t("Could not create the short course");
                 status = 'warning';

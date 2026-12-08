@@ -658,9 +658,9 @@ export function isStaleUndo(error: unknown): boolean {
  * boundary) and coarser units carry one decimal (trailing `.0` dropped). Not weeks:
  * rounded, 11–17 days all print "2w", where the rating buttons sit closest.
  */
-function coarse(value: number, unit: (n: string) => string): string {
+function coarse(value: number): string {
     const rounded = Math.round(value * 10) / 10;
-    return unit(String(Number.isInteger(rounded) ? rounded : rounded.toFixed(1)));
+    return String(Number.isInteger(rounded) ? rounded : rounded.toFixed(1));
 }
 
 /**
@@ -707,21 +707,41 @@ export function isReportedCard(card: { next_review?: string | null }): boolean {
  * `srs-gates.mjs` with no i18n behind it, and those assertions are on that text).
  */
 export function formatInterval(days: number, t?: TFunction): string {
+    const { unit, n } = intervalStep(days);
+    switch (unit) {
+        case 'minutes': return t ? t("<{{n}}m", { n }) : `<${n}m`;
+        case 'hours': return t ? t("<{{n}}h", { n }) : `<${n}h`;
+        case 'days': return t ? t("{{n}}d", { n }) : `${n}d`;
+        case 'months': return t ? t("{{n}}mo", { n }) : `${n}mo`;
+        default: return t ? t("{{n}}y", { n }) : `${n}y`;
+    }
+}
+
+/**
+ * The same interval in words, for a screen reader: "1.8mo" is read letter by
+ * letter and "<10m" as "less than 10 m". The number is the one the button
+ * shows, so what is heard and what is seen never disagree.
+ */
+export function spokenInterval(days: number, t: TFunction): string {
+    const { unit, n } = intervalStep(days);
+    const count = Number(n);
+    switch (unit) {
+        case 'minutes': return t("{{count}} minutes or less", { count });
+        case 'hours': return t("{{count}} hours or less", { count });
+        case 'days': return t("{{count}} days", { count });
+        case 'months': return t("{{count}} months", { count });
+        default: return t("{{count}} years", { count });
+    }
+}
+
+/** Which unit an interval is written in, and its number as written. */
+function intervalStep(days: number): { unit: 'minutes' | 'hours' | 'days' | 'months' | 'years'; n: string } {
     const minutes = days * 1440;
-    if (minutes < 59.5) {
-        const n = String(Math.max(1, Math.round(minutes)));
-        return t ? t("<{{n}}m", { n }) : `<${n}m`;
-    }
-    if (minutes < 1440) {
-        const n = String(Math.round(minutes / 60));
-        return t ? t("<{{n}}h", { n }) : `<${n}h`;
-    }
-    if (days < 30) {
-        const n = String(Math.round(days));
-        return t ? t("{{n}}d", { n }) : `${n}d`;
-    }
-    if (days < 365) return coarse(days / 30.44, n => (t ? t("{{n}}mo", { n }) : `${n}mo`));
-    return coarse(days / 365, n => (t ? t("{{n}}y", { n }) : `${n}y`));
+    if (minutes < 59.5) return { unit: 'minutes', n: String(Math.max(1, Math.round(minutes))) };
+    if (minutes < 1440) return { unit: 'hours', n: String(Math.round(minutes / 60)) };
+    if (days < 30) return { unit: 'days', n: String(Math.round(days)) };
+    if (days < 365) return { unit: 'months', n: coarse(days / 30.44) };
+    return { unit: 'years', n: coarse(days / 365) };
 }
 
 /**

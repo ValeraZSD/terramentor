@@ -1,15 +1,16 @@
 // /api/auth: the single-user password gate. Registered before the gate itself.
 import {
-    MIN_PASSWORD_LENGTH, announceSetupCode, checkSetupCode, clearAuth, clearSessionCookie, clearSetupCode,
-    deleteApiKey, endEverySession, endRequestSession, exposedWithoutPassword, getApiKey, hasPasswordCredential, isAuthEnabled,
-    isLocalRequest, isRequestAuthenticated, isSecureRequest, issueToken, loginBlocked, passwordThroughThrottle,
+    MIN_PASSWORD_LENGTH, announceSetupCode, apiKeyCredential, checkSetupCode, clearAuth, clearSessionCookie, clearSetupCode,
+    deleteApiKey, endEverySession, endRequestSession, exposedWithoutPassword, extensionAuth, getApiKey, handleLaunch, hasPasswordCredential,
+    isAuthEnabled, isLocalRequest, isRequestAuthenticated, isSecureRequest, issueToken, launchRequired, loginBlocked, ownerProofRequired,
+    passwordCredentialOf, passwordThroughThrottle,
     recordLoginFailure, recordLoginSuccess, regenerateApiKey, remoteSetupRequired, renewSessionCookie, setDeviceCookie,
     setPassword, setSessionCookie,
 } from '../auth.js';
 import {
-    addDevice, claimPairingOffer, deviceName, removeDevicesExcept, tailscaleLoginOf, tailscaleOwner, tailscaleTrustOn,
+    addDevice, claimPairingOffer, connectionOwnerReadable, deviceName, removeDevicesExcept, tailscaleLoginOf, tailscaleOwner, tailscaleTrustOn,
 } from '../devices.js';
-import { isSiteLibrary } from '../siteLibrary.js';
+import { confirmFor, confirmationGeneration, forgetConfirmationOf, forgetConfirmations } from '../reauth.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { k, keyed } from '../clientError.js';
@@ -24,14 +25,20 @@ const app = routeTable('auth');
 // Unauthenticated-safe: tells the client whether a gate exists and whether this
 // caller is already past it, so the UI can decide to show the login screen.
 app.get('/api/auth/status', async (req, res) => {
-    // A site library: the front desk signed this person in, and signs them out.
-    if (isSiteLibrary()) return res.json({ enabled: true, authenticated: !!req.sitePerson, site: true });
+    // An extension that signs people in itself answers for them (server/extension.js `authenticate`).
+    const ext = extensionAuth(req);
+    if (ext) return res.json({ ...ext.fields, enabled: true, authenticated: ext.signedIn });
     const enabled = isAuthEnabled();
     // Another machine reaching an app with no password meets a gate too: the
     // screen it is shown says how to connect it (server/devices.js), with the
     // code from the server's log kept for a server nobody can sit at.
     // `enabled` is true for it because, for that device, the app IS locked.
     if (remoteSetupRequired(req)) {
+        // A browser on this computer that the app did not open (another
+        // account's, or the owner's own other browser) is shown how to get in:
+        // the window from the app's icon, or a password. Not the setup code,
+        // whose log belongs to the account that started the app.
+        if (launchRequired(req)) return res.json({ enabled: true, authenticated: false, setupRequired: true, launchRequired: true });
         announceSetupCode();
         return res.json({ enabled: true, authenticated: false, setupRequired: true, tailscale: await tailscaleHint(req) });
     }
@@ -44,7 +51,20 @@ app.get('/api/auth/status', async (req, res) => {
     // `exposed`: no password, and the app is set up to be reachable from
     // other machines (auth.js exposedWithoutPassword). The page says so until
     // a password is set.
-    res.json({ enabled, authenticated, ...(exposedWithoutPassword() ? { exposed: true } : {}) });
+    // `elsewhere`: no password, and this request is not from the computer (a
+    // connected phone, the owner's Tailscale). The first password is set on
+    // the computer (a phone that set it would make itself the owner and sign
+    // the computer out), so its settings say where instead of offering a form.
+    // Any request from another machine counts (a stranger let in under
+    // AUTH_ALLOW_OPEN_REMOTE too), and the code is announced now so the log
+    // holds it by the time the form points there.
+    const elsewhere = !enabled && !isLocalRequest(req);
+    if (elsewhere) announceSetupCode();
+    res.json({
+        enabled, authenticated,
+        ...(exposedWithoutPassword() ? { exposed: true } : {}),
+        ...(elsewhere ? { elsewhere: true } : {}),
+    });
 });
 
 /**
@@ -55,6 +75,9 @@ app.get('/api/auth/status', async (req, res) => {
  */
 async function tailscaleHint(req) {
     if (!tailscaleTrustOn()) return undefined;
+    // The desktop app lets a Tailscale device in only where it can tell the
+    // daemon's connection from another program's (server/devices.js).
+    if (ownerProofRequired() && !connectionOwnerReadable()) return undefined;
     const owner = await tailscaleOwner().catch(() => null);
     if (!owner) return undefined;
     const claim = tailscaleLoginOf(req);
@@ -64,10 +87,34 @@ async function tailscaleHint(req) {
     return claim.login.toLowerCase() !== owner.toLowerCase() ? 'other-account' : undefined;
 }
 
+// The app window's way in on a computer several accounts share: the desktop
+// launcher opens it here with a one-time proof that it can read the library's
+// key, and it leaves with a cookie (server/auth.js `handleLaunch`). A request
+// the extension refused is turned away before the proof is read or spent.
+app.get('/api/auth/launch', (req, res) => {
+    if (extensionRefused(req, res)) return;
+    handleLaunch(req, res);
+});
+
+/**
+ * A request an extension's `authenticate` hook refused (server/extension.js) is
+ * refused here too, answered as the gate answers it, and true. Its verdict is
+ * final on these public routes as everywhere: no device key, first password or
+ * ended sessions for a request it turned away. Signing out stays open.
+ */
+function extensionRefused(req, res) {
+    const ext = extensionAuth(req);
+    if (!ext || ext.signedIn) return false;
+    res.status(401).json({ ...ext.fields, ...keyed('Sign in again'), authRequired: true });
+    return true;
+}
+
 // A device that scanned the QR code in Settings (server/devices.js). The code
 // is one-time and ten minutes long; a wrong one costs a login attempt, so it
 // shares the password's throttle.
 app.post('/api/auth/pair', (req, res) => {
+    // Before the code is looked at, so a refused request does not spend it.
+    if (extensionRefused(req, res)) return;
     const wait = loginBlocked(req);
     if (wait > 0) return res.status(429).json({ ...keyed('Too many attempts. Try again in {{wait}}s.', { wait }), retryAfter: wait });
     if (!claimPairingOffer(req.body && req.body.code)) {
@@ -109,6 +156,7 @@ app.post('/api/auth/logout', (req, res) => {
  * connected devices.
  */
 app.post('/api/auth/sign-out-everywhere', wrap(async (req, res) => {
+    if (extensionRefused(req, res)) return;
     if (!isAuthEnabled()) {
         if (!isLocalRequest(req)) return res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
         removeDevicesExcept(null);
@@ -118,7 +166,8 @@ app.post('/api/auth/sign-out-everywhere', wrap(async (req, res) => {
     const check = await passwordThroughThrottle(req, req.body && req.body.password);
     if (check.refused) return res.status(check.refused.status).json(check.refused.body);
     if (check.wrong) return res.status(401).json(keyed('Password is incorrect'));
-    endEverySession();
+    // The windows close even if ending the sessions throws part-way.
+    try { endEverySession(); } finally { forgetConfirmations(); }
     removeDevicesExcept(req.device?.id);
     if (!req.device) setSessionCookie(res, issueToken(req), isSecureRequest(req));
     res.json({ ok: true });
@@ -132,6 +181,7 @@ app.post('/api/auth/sign-out-everywhere', wrap(async (req, res) => {
 // code attempts share the login throttle.
 let firstPasswordPending = false;
 app.post('/api/auth/setup', wrap(async (req, res) => {
+    if (extensionRefused(req, res)) return;
     if (isAuthEnabled()) return res.status(409).json(keyed('A password is already set'));
     const password = req.body && req.body.password;
     if (!isLocalRequest(req)) {
@@ -176,6 +226,25 @@ async function currentPasswordRefused(req, res, given, error) {
     return false;
 }
 
+/**
+ * The password again, before a change server/reauth.js keeps behind it: an AI
+ * key, or where the model's calls go. A right answer opens a short window for
+ * this session (or this API key); wrong answers share the login throttle.
+ */
+app.post('/api/auth/confirm', wrap(async (req, res) => {
+    if (extensionRefused(req, res)) return;
+    if (!isAuthEnabled()) return res.status(409).json(keyed('No password is set'));
+    if (!isRequestAuthenticated(req)) return res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
+    // A connected device holds no password credential to open a window for,
+    // and is kept out of these changes anyway (app.js onTheComputer).
+    if (!passwordCredentialOf(req)) return res.status(403).json(keyed('Only on the computer itself, or with the password'));
+    const since = confirmationGeneration();
+    if (await currentPasswordRefused(req, res, req.body && req.body.password, k('Password is incorrect'))) return;
+    // The password changed, or every sign-in ended, while it was checked.
+    if (!confirmFor(req, since)) return res.status(401).json(keyed('Password is incorrect'));
+    res.json({ ok: true });
+}));
+
 app.post('/api/auth/change', wrap(async (req, res) => {
     if (!isAuthEnabled()) return res.status(409).json(keyed('No password is set'));
     if (!isRequestAuthenticated(req)) return res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
@@ -184,7 +253,9 @@ app.post('/api/auth/change', wrap(async (req, res) => {
     if (typeof newPassword !== 'string' || newPassword.length < MIN_PASSWORD_LENGTH) {
         return res.status(400).json(keyed('New password must be at least {{count}} characters', { count: MIN_PASSWORD_LENGTH }));
     }
-    await setPassword(newPassword); // a new secret, every session ended → logs out other devices
+    // A new secret, every session ended → logs out other devices. The API key
+    // outlives a password change; its window does not, even if this throws part-way.
+    try { await setPassword(newPassword); } finally { forgetConfirmations(); }
     // …and ends every connected device but this one: a changed password is
     // the answer to "something leaked", and a device key is a credential too.
     removeDevicesExcept(req.device?.id);
@@ -197,7 +268,7 @@ app.post('/api/auth/disable', wrap(async (req, res) => {
     if (!isAuthEnabled()) return res.json({ ok: true });
     if (!isRequestAuthenticated(req)) return res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
     if (await currentPasswordRefused(req, res, req.body && req.body.password, k('Password is incorrect'))) return;
-    clearAuth();
+    try { clearAuth(); } finally { forgetConfirmations(); }
     clearSessionCookie(res, isSecureRequest(req));
     res.json({ ok: true });
 }));
@@ -207,7 +278,11 @@ app.post('/api/auth/disable', wrap(async (req, res) => {
 // must not be able to turn itself into a bearer credential that works from
 // anywhere. Refused with 403 and no `authRequired`, which would lock the page.
 function apiKeyRefused(req, res) {
-    if (!isAuthEnabled() || !isRequestAuthenticated(req)) {
+    // An extension that signs people in itself stands for the password here
+    // too (server/extension.js), with or without a password of the app's own.
+    if (extensionRefused(req, res)) return true;
+    const ext = extensionAuth(req);
+    if ((!ext && !isAuthEnabled()) || !isRequestAuthenticated(req)) {
         res.status(401).json({ ...keyed('Authentication required'), authRequired: true });
         return true;
     }
@@ -219,6 +294,10 @@ function apiKeyRefused(req, res) {
 }
 app.get('/api/auth/apikey', (req, res) => {
     if (apiKeyRefused(req, res)) return;
+    // Whoever reads the key can send it: a window the key itself opened
+    // (server/reauth.js) does not pass to another sign-in that reads it.
+    const key = apiKeyCredential();
+    if (key && passwordCredentialOf(req) !== key) forgetConfirmationOf(key);
     res.json({ apiKey: getApiKey() });
 });
 app.post('/api/auth/apikey/regenerate', (req, res) => {

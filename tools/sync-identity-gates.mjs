@@ -138,6 +138,8 @@ function seed(conn, tag) {
     one("INSERT INTO chat_attachments (conversation_id, message_id, name, kind, file_type, file_hash, file_size, created_at) VALUES (?, ?, 'a.txt', 'text', 'txt', 'h1', 1, '2026-11-01T10:00:00.000Z')", conv, m);
     const d = one("INSERT INTO documents (node_id, project_id, title, content, file_hash, created_at) VALUES (?, ?, 'Doc', 'text', 'dh', '2026-11-01 10:00:00')", n, p);
     one('INSERT INTO node_sources (node_id, document_id, page_from, page_to) VALUES (?, ?, 1, 2)', n, d);
+    const compared = one('INSERT INTO nodes (project_id, title) VALUES (?, ?)', p, `Compared ${tag}`);
+    one('INSERT INTO topic_comparisons (node_id, compared_id, position) VALUES (?, ?, 0)', n, compared);
     one("INSERT INTO media_files (project_id, hash, filename, mime, kind, created_at) VALUES (?, ?, 'a.png', 'image/png', 'image', '2026-11-01 10:00:00')", p, `mh-${tag}`);
     one("INSERT INTO placement_probes (project_id, created_at) VALUES (?, '2026-11-01 10:00:00')", p);
     one("INSERT INTO assistant_edits (kind, target_id, source, before, after, applied_at) VALUES ('project', ?, 'chat', '{}', '{}', '2026-11-01T10:00:00.000Z')", p);
@@ -312,8 +314,9 @@ for (const f of [OLD, COPY]) {
 }
 const after = counts(OLD);
 // `settings` is left out: every boot writes its own rows (the version stamp,
-// defaults), and the per-project rows are checked one by one below.
-check('every table keeps every row', Object.keys(before).filter(t => t !== 'settings' && before[t] !== after[t])
+// defaults), and the per-project rows are checked one by one below. So is
+// `schema_ledger`: a boot that migrates writes a row per step it ran.
+check('every table keeps every row', Object.keys(before).filter(t => !['settings', 'schema_ledger'].includes(t) && before[t] !== after[t])
     .map(t => `${t} ${before[t]} -> ${after[t]}`), []);
 const uA = uuidsOf(OLD), uB = uuidsOf(COPY);
 check('every row of every uuid table has a uuid', UUID_TABLES.filter(t => uA[t].some(r => !r.uuid)), []);

@@ -58,6 +58,20 @@ const SUPPRESSED = {
     'src/components/atlas/BridgeList.tsx': {
         'jsx-a11y/control-has-associated-label': 'the button shows the topic and course names, one level deeper (ui/OwnLine) than the rule looks',
     },
+    'src/components/feed/InlineQuestion.tsx': {
+        'jsx-a11y/no-autofocus': 'the box takes the caret only when the learner\'s Check opened a second try',
+    },
+    // A card's plate is its content and turns on a click for the pointer only;
+    // the keyboard and a screen reader turn it with the Reveal answer button
+    // under it (a plate that was a button held the card's own audio button).
+    'src/components/FlashcardView.tsx': {
+        'jsx-a11y/click-events-have-key-events': 'the plate turns on a click for the pointer; Reveal answer is the control',
+        'jsx-a11y/no-static-element-interactions': 'the plate is content, not a control; Reveal answer is the control',
+    },
+    'src/components/feed/FlashcardFeedCard.tsx': {
+        'jsx-a11y/click-events-have-key-events': 'the plate turns on a click for the pointer; Reveal answer is the control',
+        'jsx-a11y/no-static-element-interactions': 'the plate is content, not a control; Reveal answer is the control',
+    },
 };
 const require = createRequire(import.meta.url);
 const OXLINT = join(dirname(require.resolve('oxlint/package.json')), 'bin', 'oxlint');

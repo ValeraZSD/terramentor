@@ -10,6 +10,7 @@ import { api } from '../../api';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useConfirmDiscard } from '../../hooks/useConfirmDiscard';
 import type { MockExamList } from './mockExamTypes';
+import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
 
 interface PartDraft { key: number; question: string; part: string; points: number; nodeId: number | null }
 
@@ -251,6 +252,12 @@ function UploadButton({ projectId, label, saving, onUploaded, onError, onBusy }:
         const clear = () => { if (input.current) input.current.value = ''; };
         if (!paperKind(file.name)) {
             onError(t("Upload a PDF or a picture: those open in the browser beside your points."));
+            clear();
+            return;
+        }
+        // Over this only a file's text is kept, and a paper is opened whole.
+        if (file.size > KEEP_ORIGINAL_BYTES) {
+            onError(t("This file is over {{mb}} MB. A paper opens beside your points, so it has to be kept whole.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) }));
             clear();
             return;
         }

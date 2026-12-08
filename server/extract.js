@@ -31,6 +31,7 @@ import { posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPdfStructure } from './sourceMap.js';
 import { runIsolated } from './isolatedProcess.js';
+import { KeyedError } from './clientError.js';
 
 const inflateRawAsync = promisify(inflateRaw);
 
@@ -47,12 +48,20 @@ function parser(name) {
     return (parsers[name] ??= loadParser[name]().catch((err) => { delete parsers[name]; throw err; }));
 }
 
-export const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB per file
-const MAX_TEXT_CHARS = 4_000_000;               // ~4 MB of extracted text
+// A course or library file up to MAX_FILE_BYTES is kept whole: its text is
+// read and its original stored ("Open original", the maths re-read, export).
+// One over it, up to MAX_TEXT_ONLY_BYTES, is read for its text only and the
+// original is not stored: a manual is large for its pictures, and what the
+// course is built from is the text. Reading a PDF takes about three times its
+// size in memory (a 503 MB PDF peaked at 1.33 GB), so the second limit stays.
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_TEXT_ONLY_BYTES = 500 * 1024 * 1024;
+/** The characters of a file's text that are read; the rest is cut (clamp). */
+export const MAX_TEXT_CHARS = 4_000_000;
 
 // Cheap pre-filter for any ZIP-based input (Office files here; the bundle and
 // .apkg doors reuse it). Office docs are XML and compress well, so the cap is
-// generous; 25 MB compressed in can never legitimately need hundreds of MB out.
+// generous; an Office file of real text never needs hundreds of MB out.
 const OFFICE_ZIP_LIMITS = { maxEntries: 4096, maxTotalBytes: 300 * 1024 * 1024 };
 // One slide's or one notes page's XML; a real one is kilobytes.
 const PPTX_PART_CAP = 32 * 1024 * 1024;
@@ -78,19 +87,23 @@ const PPTX_PART_CAP = 32 * 1024 * 1024;
 export function assertZipSafe(zip, limits = OFFICE_ZIP_LIMITS) {
     const names = Object.keys(zip.files);
     if (names.length > limits.maxEntries) {
-        throw new Error(`Archive has too many entries (${names.length} > ${limits.maxEntries}); refusing as a possible zip bomb.`);
+        throw new KeyedError('Archive has too many entries ({{entries}} > {{max}}); refusing as a possible zip bomb.', { entries: names.length, max: limits.maxEntries });
     }
     let total = 0;
     for (const name of names) {
         total += zip.files[name]?._data?.uncompressedSize || 0;
         if (total > limits.maxTotalBytes) {
-            throw new Error(`Archive expands too large (> ${Math.round(limits.maxTotalBytes / 1024 / 1024)} MB uncompressed); refusing as a possible zip bomb.`);
+            throw new KeyedError('Archive expands too large (> {{mb}} MB uncompressed); refusing as a possible zip bomb.', { mb: Math.round(limits.maxTotalBytes / 1024 / 1024) });
         }
     }
 }
 
 /** How a size reads in a refusal a learner sees. */
 const readableBytes = (n) => (n >= 1024 * 1024 ? `${Math.round(n / 1024 / 1024)} MB` : `${n} bytes`);
+
+/** An archive entry whose size is not the one its archive declares. */
+const damaged = (name, held, declared) => new KeyedError(
+    '"{{name}}" is damaged: it holds {{held}} bytes where the archive says {{declared}}.', { name, held, declared });
 
 /** A refusal the caller can tell apart from a corrupt file. Same flag as the
  *  one `zstd.js` raises, so one predicate covers both compressors. */
@@ -144,12 +157,12 @@ export async function readZipEntry(zip, name, { cap, what = 'This file' } = {}) 
         if (data.compression.magic === '\x00\x00') {
             if (raw.length > cap) throw refuse();
             if (Number.isFinite(data.uncompressedSize) && raw.length !== data.uncompressedSize) {
-                throw new Error(`"${name}" is damaged: it holds ${raw.length} bytes where the archive says ${data.uncompressedSize}.`);
+                throw damaged(name, raw.length, data.uncompressedSize);
             }
             return Buffer.from(raw);
         }
         if (data.compression.magic !== '\x08\x00') {
-            throw new Error(`"${name}" uses a compression method this app cannot read.`);
+            throw new KeyedError('"{{name}}" uses a compression method this app cannot read.', { name });
         }
         let out;
         try {
@@ -164,7 +177,7 @@ export async function readZipEntry(zip, name, { cap, what = 'This file' } = {}) 
         // the ceiling), but it is the behaviour every file that imports today
         // already satisfies, so it is kept.
         if (Number.isFinite(data.uncompressedSize) && out.length !== data.uncompressedSize) {
-            throw new Error(`"${name}" is damaged: it holds ${out.length} bytes where the archive says ${data.uncompressedSize}.`);
+            throw damaged(name, out.length, data.uncompressedSize);
         }
         return out;
     }
@@ -203,6 +216,8 @@ const STRUCTURED = {
     xlsx: 'xlsx',
     pptx: 'pptx',
 };
+/** The program a person opens an Office file in, for a refusal they can act on. */
+const OFFICE_PROGRAM = { docx: 'Word', xlsx: 'Excel', pptx: 'PowerPoint' };
 
 function extOf(filename) {
     const m = /\.([a-z0-9]+)$/i.exec(filename || '');
@@ -281,12 +296,17 @@ function garbledUtf16(text) {
     return /[\p{Cs}�]/u.test(text) || looksBinary(Buffer.from(text.slice(0, 8000), 'utf8'));
 }
 
+const TRUNCATED_MARK = '\n\n[...truncated: file exceeded extraction limit]';
+
 function clamp(text) {
     if (text.length > MAX_TEXT_CHARS) {
-        return text.slice(0, MAX_TEXT_CHARS) + '\n\n[...truncated: file exceeded extraction limit]';
+        return text.slice(0, MAX_TEXT_CHARS) + TRUNCATED_MARK;
     }
     return text;
 }
+
+/** Whether this extracted text was cut at `MAX_TEXT_CHARS` (said beside the file). */
+export const isTruncated = (text) => typeof text === 'string' && text.endsWith(TRUNCATED_MARK);
 
 // Render a single ExcelJS cell value to a string (cells can be rich text,
 // formula results, hyperlinks, dates, etc.).
@@ -473,7 +493,9 @@ export async function extractText(buffer, filename) {
     let meta = {};
 
     if (structured === 'pdf' || (!structured && isPdf(buffer))) {
-        if (!isPdf(buffer)) throw new Error('File does not look like a valid PDF.');
+        // A learner reads these where the file is listed: what is wrong, in
+        // plain words, then what to do (no format names a person does not know).
+        if (!isPdf(buffer)) throw new KeyedError('This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.');
         kind = 'pdf';
         ({ text, meta } = await extractPdf(buffer));
     } else if (!structured && (isJpeg(buffer) || isPng(buffer) || isWebp(buffer))) {
@@ -484,7 +506,7 @@ export async function extractText(buffer, filename) {
     } else if (structured) {
         // docx / xlsx / pptx — must actually be a ZIP-based Office document.
         if (!isZip(buffer)) {
-            throw new Error(`File does not look like a valid ${ext.toUpperCase()} (expected a ZIP-based Office document).`);
+            throw new KeyedError('This {{type}} file could not be opened: it may be damaged. Open it in {{type}}, save it again and add that copy.', { type: OFFICE_PROGRAM[ext] ?? ext.toUpperCase() });
         }
         // Inspect the central directory and reject zip bombs before any parser
         // inflates the bytes. extractPptx reuses this same loaded zip.
@@ -502,17 +524,17 @@ export async function extractText(buffer, filename) {
         // Unknown extension: accept it iff it reads as text. A ZIP/archive or
         // any other binary is declined with a reason the user can see.
         if (isZip(buffer)) {
-            throw new Error('Looks like a binary archive (ZIP/Office/jar). Only text-based files and PDF/DOCX/XLSX/PPTX are supported.');
+            throw new KeyedError('Looks like a binary archive (ZIP/Office/jar). Only text-based files and PDF/DOCX/XLSX/PPTX are supported.');
         }
         const utf16 = decodeUtf16Bom(buffer);
         if (utf16 === null ? looksBinary(buffer) : garbledUtf16(utf16)) {
-            throw new Error('File looks binary, not text — it can\'t be read as study material.');
+            throw new KeyedError('The app reads text, and this file has none it can read. Add a PDF, Word, PowerPoint, Excel or text file instead.');
         }
         kind = 'text';
         text = utf16 ?? buffer.toString('utf8');
     }
 
     text = clamp(text.trim());
-    if (!text) throw new Error('No extractable text found in file.');
+    if (!text) throw new KeyedError('No extractable text found in file.');
     return { text, kind, meta };
 }

@@ -74,6 +74,11 @@ export function oneLine(raw, max) {
 export const projectName = (raw) => oneLine(raw, NAME_MAX);
 export const topicTitle = (raw) => oneLine(raw, TITLE_MAX);
 
+/** What a topic covers, as one line: a topic's scope is a sentence or two, and
+ *  the lessons are written from it. Null when empty or past the cap. */
+export const TOPIC_DESCRIPTION_MAX = 600;
+export const topicDescription = (raw) => oneLine(raw, TOPIC_DESCRIPTION_MAX);
+
 /** Paragraphs kept, trailing space and runs of blank lines tidied; an empty
  *  description is a real choice. Null past the cap. */
 export function projectDescription(raw) {

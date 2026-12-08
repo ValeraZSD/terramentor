@@ -93,7 +93,7 @@ static class Launcher
         }
         Application.Run(app);
         GC.KeepAlive(single);   // the mutex must outlive the message loop
-        return 0;
+        return app.ExitCode;
     }
 
     /** FNV-1a over the lower-cased path, as eight hex digits. */
@@ -164,6 +164,12 @@ class TrayApp : ApplicationContext
      *  pulse's job; treating that as "never started" would exit before the
      *  message arrived down the pipe. */
     public bool Started { get { return server != null; } }
+
+    /** What this program ends with: 0 after a quit, or when the server ended
+     *  well by itself (a start that handed itself to a running copy); the
+     *  server's own code when it failed. The updater reads 0 as "handed on"
+     *  and waits, so a crash must not look like one (updater.js `waitHealthy`). */
+    public int ExitCode { get; private set; }
 
     public TrayApp(string root, string node, string script, string key, string[] passthrough)
     {
@@ -307,6 +313,13 @@ class TrayApp : ApplicationContext
             // going. An app that is double-clicked and simply never appears is
             // the one outcome worth any amount of code to avoid.
             string why = fatalMessage;
+            if (!quitting)
+            {
+                int code = 1;
+                try { if (server != null) code = server.ExitCode; } catch (Exception) { }
+                if (why != null && code == 0) code = 1;
+                ExitCode = code;
+            }
             if (why != null && !quitting)
             {
                 quitting = true;
@@ -355,6 +368,9 @@ class TrayApp : ApplicationContext
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
         psi.WindowStyle = ProcessWindowStyle.Hidden;
+        // The updater marks the start it makes (updateCore.js UPDATER_START_ENV),
+        // and this tray inherited it: a person's Open is not that start.
+        psi.EnvironmentVariables.Remove("TERRAMENTOR_UPDATER_START");
         try { Process.Start(psi); }
         catch (Exception) { /* the tray icon is still there to try again */ }
     }

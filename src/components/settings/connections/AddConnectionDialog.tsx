@@ -7,7 +7,7 @@ import { Field, PasswordInput, Select, TextInput } from '../../ui/Field';
 import ModelPicker from '../../ModelPicker';
 import { api, type ConnectionKind, type ConnectionKindRules, type ConnectionTest, type ConnectionsResponse, type OllamaModel, type SavedConnection } from '../../../api';
 import { connectOpenRouter } from '../../../utils/openRouterConnect';
-import { FAILURE_TEXT, REGION_KEY_HINT, providerOf } from './providers';
+import { FAILURE_TEXT, REGION_KEY_HINT, limitLinkOf, providerOf } from './providers';
 import ProviderPicker from './ProviderPicker';
 
 type Step = 'pick' | 'form' | 'model';
@@ -107,6 +107,8 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
     const keyUrl = regions.find(r => r.id === region)?.keyUrl || rules?.keyUrl || '';
     const modelsUrl = regions.find(r => r.id === region)?.modelsUrl || rules?.modelsUrl || '';
     const keySite = info.keyWhere || siteOf(keyUrl);
+    // Where the provider lets the learner cap what the key can spend.
+    const limit = limitLinkOf(kind);
     const regionMoved = !!editing && regions.length > 0 && !!region && region !== editing.region;
     const needsKey = rules?.key === 'required';
     const takesKey = rules?.key !== 'none';
@@ -311,7 +313,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                                 ChatGPT row does: "what would it cost me" was
                                 the first question an outside reader asked. */}
                             <p className="text-sm text-slate-600 dark:text-slate-300">
-                                {t("OpenRouter has no subscription: you add credit on openrouter.ai, and each model charges its own price for the text it reads and writes (a few are free, with a daily limit). To cap what this app can spend, set a credit limit on its key there.")}
+                                {t("OpenRouter has no subscription: you add credit on openrouter.ai, and each model charges its own price for the text it reads and writes (a few are free, with a daily limit).")}
                             </p>
                             <Button
                                 variant="primary"
@@ -320,7 +322,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                             >
                                 {t("Sign in with OpenRouter")}
                             </Button>
-                            <p className="text-sm text-slate-500 dark:text-slate-400">{t("Approve a key for this app on openrouter.ai, without copying one. Or paste a key you already have:")}</p>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">{t("Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:")}</p>
                         </div>
                     )}
 
@@ -351,10 +353,19 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                                     : needsKey ? t("The saved key ends in {{hint}}. Paste the new one; the old one stays until the new one passes the test.", { hint: editing.keyHint }) : t("Leave it empty to keep the saved key ({{hint}}) at the same address.", { hint: editing.keyHint }))
                                 : editing?.keyMissing ? t("This copy of the library came without its keys file, so paste the key again.")
                                 : undefined}
-                            hint={keySite && keyUrl ? (
-                                <a href={keyUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent-fg hover:underline">
-                                    {t("Get a key at {{site}}", { site: keySite })}<ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                                </a>
+                            hint={(keySite && keyUrl) || limit ? (
+                                <span className="flex flex-wrap gap-x-4 gap-y-1">
+                                    {keySite && keyUrl && (
+                                        <a href={keyUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent-fg hover:underline">
+                                            {t("Get a key at {{site}}", { site: keySite })}<ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                                        </a>
+                                    )}
+                                    {limit && (
+                                        <a href={limit.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent-fg hover:underline">
+                                            {t("Set a spending limit at {{site}}", { site: limit.site })}<ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                                        </a>
+                                    )}
+                                </span>
                             ) : undefined}
                         >
                             {id => (

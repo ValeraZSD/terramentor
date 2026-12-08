@@ -6,7 +6,7 @@
 // Every model-written question is answered by a second pass before it is
 // served (verifyQuestion, server/feedQuality.js). That pass used to get the
 // topic's TITLE and nothing else, while the writer had the topic's whole
-// material: its Overview, the learner's text in the notes, the lesson part.
+// material: its Overview (here a letter to read), the lesson part.
 // A question about that material ("which day can the writer of this mail
 // come?") cannot be answered from a title, so the verifier called it broken
 // and it was deleted. On a topic built around one text, the mastery check
@@ -14,9 +14,10 @@
 //
 // Asserted here, with a stub model on loopback (nothing billed):
 //   1. the verify prompt carries a source when one is given, in every mode
-//      (closed, open, ordering, assembly, code), keeps the key out of it, caps
-//      it, and tells the verifier to answer a question about the text from the
-//      text; with no source the prompt is exactly what it was;
+//      (closed, open, ordering, assembly, code), keeps the key out of it, sends
+//      it whole (says "cut short" only where a piece of it was cut), and tells
+//      the verifier to answer a question about the text from the text; with no
+//      source the prompt is exactly what it was;
 //   2. each caller that gave its writer a text hands the verifier that text:
 //      the mastery check and practice quiz (vetQuiz), the placement probe,
 //      the paper exercise, and the feed (its lesson part as well, on the first
@@ -118,8 +119,11 @@ db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'true') ON C
 db.prepare("INSERT INTO settings (key, value) VALUES ('user_profile', 'PROFILE-LINE runs a bakery') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
 
 const pid = db.prepare("INSERT INTO projects (name, status) VALUES ('Business letters', 'archived')").run().lastInsertRowid;
+// The letter is the topic's Overview, which writer and checker both read. The
+// learner's private notes reach neither (server/promptContract.js, notes: false).
+const NOTE_MARK = 'PRIVATE-NOTE ask Tomas about the van';
 const mkNode = (title) => db.prepare('INSERT INTO nodes (project_id, title, description, notes, position) VALUES (?, ?, ?, ?, 0)')
-    .run(pid, title, 'Read a short business letter: who writes, why, and what they ask.', LETTER).lastInsertRowid;
+    .run(pid, title, `Read a short business letter: who writes, why, and what they ask.\n\n${LETTER}`, NOTE_MARK).lastInsertRowid;
 
 // ---------------------------------------------------------------------------
 // 1. the prompt
@@ -166,9 +170,33 @@ for (const [name, q] of Object.entries(otherKey)) {
 const closed = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: LETTER }); } catch { return null; } })();
 check('"eliminable" counts what a learner throws away without reading the text', !!closed && /without (having )?read(ing)? the (source )?text/i.test(closed.system));
 const huge = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: 'word '.repeat(10000) + 'TAIL-MARK' }); } catch { return null; } })();
-check('a long source is capped, not sent whole', !!huge && huge.user.length < 20000 && !huge.user.includes('TAIL-MARK'), String(huge?.user.length));
+// The cap is in tokens (server/ai.js VERIFY_SOURCE_TOKENS): about three ASCII characters each.
+const { VERIFY_SOURCE_TOKENS = 4000 } = await import(B + 'ai.js');
+check('a long source is capped, not sent whole', !!huge && huge.user.length < VERIFY_SOURCE_TOKENS * 3 + 2000 && !huge.user.includes('TAIL-MARK'), String(huge?.user.length));
 check('...and a question the cut text does not settle is judged by the subject, not called broken for that',
     !!huge && /cut short/.test(huge.user) && /cut short[^.]*judge it by the subject/i.test(huge.system));
+check('...and the cut reads as one line', !!huge && (huge.user.match(/\[cut: \d+ of \d+ chars\]/g) || []).length === 1, String(huge?.user.match(/\[cut:[^\]]*\]/g)));
+// A source that reaches the cap on a line a piece already wrote (a piece cut,
+// or one left out for length): the cut goes before that line, never through
+// it, and what is shown, its own cut line included, stays within the cap.
+{
+    const { tokensOf } = await import(B + 'ollamaContext.js');
+    const shown = (p) => (p?.user.match(/<source_text>\n([\s\S]*)\n<\/source_text>/) || [])[1] ?? '';
+    for (const line of ['[The Overview is left out here for length.]', '[cut: 4000 of 9000 chars]']) {
+        // The cap's point, holding room for the cut's line, falls 10 characters into `line`.
+        const head = 'a'.repeat(Math.floor((VERIFY_SOURCE_TOKENS - 20) * 3) - 10);
+        const p = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: `${head}\n${line}\n${'b '.repeat(5000)}` }); } catch { return null; } })();
+        const text = shown(p);
+        check(`a cap that falls inside a piece's own line ${JSON.stringify(line.slice(0, 12))} cuts before it, never through it`,
+            !!p && !text.includes(line.slice(0, 12)) && /a\n\[cut: \d+ of \d+ chars\]$/.test(text), text.slice(-60));
+        check('...and the part shown, its cut line included, stays within the cap', !!p && tokensOf(text) <= VERIFY_SOURCE_TOKENS, String(tokensOf(text)));
+    }
+}
+// A source within the cap is the text the writer read, whole.
+check('a source with no cut in it is not called "cut short"', !!closed && !/cut short/.test(closed.user) && !/cut short/i.test(closed.system));
+const piecewise = (() => { try { return AI_PROMPTS.feed_question_verify('Business letters', mc, { source: `${LETTER}\n[cut: 400 of 9000 chars]` }); } catch { return null; } })();
+check('a source a piece was cut from says so, and a question the cut text does not settle is judged by the subject',
+    !!piecewise && /cut short/.test(piecewise.user) && /cut short[^.]*judge it by the subject/i.test(piecewise.system));
 // The text is fenced, read after the question, and its rule is a numbered
 // rule like the others, before the closing "LAST" one.
 for (const [name, q] of Object.entries(shapes)) {
@@ -202,9 +230,9 @@ const quizNode = mkNode('A letter that moves a meeting');
 const raw = JSON.stringify([{ ...mc, question: 'QUIZ: when can the writer meet on Friday?', correct_answer: 'Friday morning', explanation: 'Only before noon.' }]);
 try { await vetQuiz(quizNode, finalizeQuiz(quizNode, raw, false)); } catch (err) { console.log(`  (vetQuiz threw: ${err.message})`); }
 const quizPrompt = lastFor(/QUIZ: when can/);
-check('mastery check / practice quiz (vetQuiz): the verifier sees the notes', !!quizPrompt && quizPrompt.user.includes(MARK));
-check('...and the Overview', !!quizPrompt && quizPrompt.user.includes('who writes, why, and what they ask'));
-check('...but not the learner profile', !!quizPrompt && !quizPrompt.user.includes('PROFILE-LINE'));
+check('mastery check / practice quiz (vetQuiz): the verifier sees the text in the Overview', !!quizPrompt && quizPrompt.user.includes(MARK)
+    && quizPrompt.user.includes('who writes, why, and what they ask'));
+check('...but not the learner profile, nor the private notes', !!quizPrompt && !quizPrompt.user.includes('PROFILE-LINE') && !quizPrompt.user.includes(NOTE_MARK));
 
 const probeNode = mkNode('Letters: probe');
 try { await authorProbeQuestion({ node_id: probeNode, title: 'Letters: probe', phase_title: 'Reading' }); } catch (err) { console.log(`  (probe threw: ${err.message})`); }
@@ -231,7 +259,8 @@ const feedQ = db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, m
     .run(feedNode, JSON.stringify(stamped({ ...mc, question: 'FEED: when can the writer meet on Friday?', correct_answer: 'Friday morning' })),
         JSON.stringify({ partTitle: 'Why not Thursday', questionType: 'multiple_choice', verified: false })).lastInsertRowid;
 const feed = await import(B + 'feedGen.js');
-const firstSource = feed.feedVerifySource?.(feedNode, 'Why not Thursday', `The second paragraph says why: ${PART_MARK} and is back after dark.`) ?? '';
+// Part 1 of its plan: no part comes before it, so the material carries none.
+const firstSource = feed.feedVerifySource?.(feedNode, 'Why not Thursday', `The second paragraph says why: ${PART_MARK} and is back after dark.`, 1) ?? '';
 check('feed, first check: reads the lesson part, then the topic\'s material, without the profile',
     firstSource.startsWith('Lesson part "Why not Thursday":') && firstSource.includes(PART_MARK) && firstSource.includes(MARK)
     && firstSource.indexOf(PART_MARK) < firstSource.indexOf(MARK) && !firstSource.includes('PROFILE-LINE'));
@@ -268,7 +297,7 @@ const fromAt = feedText.indexOf('const verifySource =');
 const fnEnd = feedText.slice(fromAt).search(/\n(export )?(async )?function /);
 const firstCheck = fromAt < 0 ? '' : feedText.slice(fromAt, fnEnd < 0 ? undefined : fromAt + fnEnd);
 check('feed, first check in the burst: its text comes from feedVerifySource, and both of its calls pass it',
-    /const verifySource = feedVerifySource\(f\.nodeId, partTitle, missing\.lesson\.content\)/.test(feedText)
+    /const verifySource = feedVerifySource\(f\.nodeId, partTitle, missing\.lesson\.content, missing\.i\)/.test(feedText)
     && (firstCheck.match(/verifyQuestion\([^)]*source: verifySource \}\)/g) || []).length === 2);
 // Drive the real re-check: a draw that holds back a stamped bank question
 // wakes the background chain, which re-checks every due question on the topic.

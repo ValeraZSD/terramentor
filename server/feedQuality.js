@@ -11,6 +11,8 @@ import {
     SCRIPTS, getNodeLanguage, closerPatterns, nativeScripts, driftedToEnglish,
 } from './language.js';
 import { linearCombinationFaults } from './arithmetic.js';
+import { sameUpToFiller } from './answerTokens.js';
+import { isVisualBrief } from './visualAuthor.js';
 import { findDrills, parseDrillBody, drillDefects, answerPool, rewriteDrill, replaceDrill } from './drillCheck.js';
 
 /**
@@ -310,6 +312,26 @@ const DEICTIC_RECORD = /\b(?:this|the current) (?:project|course|curriculum|road
 // about their own study history or about this course's running order.
 const LEARNER_HISTORY = /\b(?:when|how long ago) did (?:you|the learner) (?:last |first )?(?:finish|complete|study|start|read|review)\b|\bwhich (?:topic|lesson) (?:comes|came|is|was) (?:right |directly |immediately )?(?:before|after|next)\b|\b(?:previous|next|preceding|following) topic in (?:this|the) (?:course|curriculum|project)\b/i;
 
+// The question writers are handed the course goal the learner wrote (the
+// exam, the level, the chapters), as scope for what to stress. Asked about,
+// it becomes a question on the learner's own plans: "According to your goal,
+// which exam are you preparing for?", "What is the aim of this course?". Only
+// forms that cite the goal or point at THIS course fire: subjects ask about the
+// goal of a balance sheet, a function or a saving plan all the time.
+// A word problem states "your goal" ("According to your goal, you want to
+// retire at 60"), and "this course" can be a course of antibiotics, a course
+// marker or a golf course, so "your" alone is never enough and "this course"
+// counts only where the sentence ends with it.
+const COURSE_END = String.raw`(?:course|curriculum|study plan)(?=\s*(?:[?.,;:!)]|$))`;
+const LEARNER_GOAL = new RegExp([
+    // the goal cited as the source of truth
+    String.raw`\b(?:according to|based on|as (?:stated|described|given|set) in|per) (?:the learner'?s|your (?:stated|study|learning|course)|the course'?s?|this course'?s) (?:goal|aim|objective)s?\b(?!\s+of\b)`,
+    // the goal of THIS course
+    String.raw`\b(?:goal|aim|purpose|objective)s? (?:of|for) this ${COURSE_END}`,
+    String.raw`\bthis (?:course|curriculum)'?s (?:goal|aim|purpose|objective)s?\b`,
+    String.raw`\b(?:your|the learner'?s) (?:own )?(?:goal|aim)s? (?:for|in|with) this ${COURSE_END}`,
+].join('|'), 'i');
+
 // …and the standing phrases themselves as options: two of them means the
 // question's answer is a line of that block.
 const STANDING_OPTION = /^\s*(?:(?:finished|started,? last studied|last studied)\s+(?:today|yesterday|\d+\s+(?:days?|weeks?|months?|years?)\s+ago|over a year ago)|not (?:yet )?studied(?: yet)?|skipped)\s*\.?\s*$/i;
@@ -397,6 +419,9 @@ export function scaffoldingFaults(question, nodeId) {
             .filter(o => STANDING_OPTION.test(String(o))).length;
         if (LEARNER_HISTORY.test(raw) || standing >= 2) {
             return ['the question is about the learner\'s own study history or this course\'s running order, not about the subject — ask about the material instead'];
+        }
+        if (LEARNER_GOAL.test(raw)) {
+            return ['the question is about the learner\'s own goal for this course, not about the subject — ask about the material instead'];
         }
         if (optionsAreCurriculumTitles(question, nodeId)) {
             return ['the options are this course\'s own topic titles, so the question tests navigating the curriculum rather than knowing anything'];
@@ -771,14 +796,19 @@ export function hasComputation(markdown) {
  * Returns { ok, available, reason, quote, computes } — `computes` says whether
  * the arithmetic rule was in play, which is how the card words a fault that
  * survived every rewrite.
+ *
+ * `source` is what the segment's writer read (promptContext.js `sourceFor`,
+ * the passages from the learner's files included), so a statement taken from
+ * the learner's own document is read against it and not called false from
+ * memory; `language` is the course's language line (`languagePiece`).
  */
-export async function auditLesson(nodeTitle, partTitle, markdown, { priorParts = [], signal } = {}) {
+export async function auditLesson(nodeTitle, partTitle, markdown, { priorParts = [], signal, source = '', language = '' } = {}) {
     const computes = hasComputation(markdown);
     try {
         const { system, user } = AI_PROMPTS.feed_lesson_audit(
-            nodeTitle, partTitle, stripSpecFences(markdown), priorParts, { computes },
+            nodeTitle, partTitle, stripSpecFences(markdown), priorParts, { computes, source, language },
         );
-        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
+        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.lesson' });
         const parsed = parseObject(resp, 'verdict');
         if (!parsed || typeof parsed.verdict !== 'string') {
             return { ok: true, available: false, reason: 'auditor returned nothing usable', computes };
@@ -792,7 +822,7 @@ export async function auditLesson(nodeTitle, partTitle, markdown, { priorParts =
             computes,
         };
     } catch (err) {
-        if (err?.name === 'AbortError') throw err;
+        if (err?.name === 'AbortError' || err?.final === true) throw err;
         return { ok: true, available: false, reason: `auditor unavailable (${err.message})`, computes };
     }
 }
@@ -854,35 +884,42 @@ function parseObject(resp, key) {
  *    multiple-choice question whose answer is written in its own script.
  *
  * So: tokenize instead of squashing (Unicode letters, and numbers WITH their
- * sign and decimals intact), and allow containment only on whole-token
- * boundaries so packaging is forgiven while a different number never is.
+ * sign and decimals intact).
+ *
+ * Containment on whole tokens then forgave too much: any extra word was packaging, so "not
+ * oxygen" agreed with "oxygen", and the operators were not tokens at all, so
+ * "2x+3" agreed with "2x-3" and "x<3" with "x>3". Now the two must say the
+ * same thing up to articles and copulas (answerTokens.js `sameUpToFiller`),
+ * and failing that, the packaging the verifier writes around a copied option
+ * ("The answer is", "Option 3:", the option's number) is cut off one side
+ * and the two compared again, then the other side. Never both at once: a
+ * leading number cut off both would make "1. Weltkrieg" agree with
+ * "2. Weltkrieg". A one-letter symbol in brackets closing the answer ("The
+ * ohm (Ω)", "nitrogen (N₂)") restates it and is cut the same way, one side
+ * at a time; a Roman numeral is not ("copper (I)" names an oxidation state).
  */
-function tokenizeAnswer(s) {
-    return String(s ?? '')
-        .toLowerCase()
-        .replace(/\$/g, '')
-        // Unicode minus / en-dash / figure-dash all mean "negative" here.
-        .replace(/[−‒–]/g, '-')
-        // Decimal comma is the norm in most of Europe, and the verifier writes its answer free-hand while the key
-        // is an authored option — so "1,5" and "1.5" must not read as different
-        // numbers. Only between digits, so a list ("2, 3, 5") is untouched.
-        .replace(/(\p{N}),(?=\p{N})/gu, '$1.')
-        // A minus only belongs to the number when it PREFIXES one: "x - 3" is a
-        // subtraction, "-3" is a negative quantity.
-        .match(/\p{L}+|(?<![\p{L}\p{N}])-?\p{N}+(?:[.,]\p{N}+)*/gu) || [];
+const PACKAGING = /^\s*(?:(?:the\s+)?(?:correct\s+|right\s+)?answer\s*(?:is\b|:)|option\s*\d{1,2}\s*[:.)]|\(?\d{1,2}[.)]\s+(?=\S))\s*/i;
+const SYMBOL_GLOSS = /(?<=[\p{L}\p{M}])\s+\(\s*([^()\s]{1,4})\s*\)\s*$/u;
+
+/** `s` without a closing symbol gloss, or null when it has none. */
+function withoutGloss(s) {
+    const m = SYMBOL_GLOSS.exec(s);
+    if (!m) return null;
+    const letters = m[1].match(/\p{L}/gu) || [];
+    return letters.length === 1 && !/^[ivxlcdm]$/i.test(letters[0]) ? s.slice(0, m.index) : null;
+}
+
+/** Each reading of `s` with its packaging, its symbol gloss or both cut off. */
+function unwrapped(s) {
+    const t = String(s ?? '');
+    const u = t.replace(PACKAGING, '');
+    const unpacked = u === t ? null : u;
+    return [unpacked, withoutGloss(t), unpacked === null ? null : withoutGloss(unpacked)].filter(x => x !== null);
 }
 
 export function sameAnswer(a, b) {
-    const x = tokenizeAnswer(a);
-    const y = tokenizeAnswer(b);
-    if (!x.length || !y.length) return false;
-    const [short, long] = x.length <= y.length ? [x, y] : [y, x];
-    // Contiguous token-subsequence containment: "525 hz" is found inside
-    // "the answer is 525 hz", but "5 hz" is not inside "525 hz".
-    for (let i = 0; i + short.length <= long.length; i++) {
-        if (short.every((tok, j) => tok === long[i + j])) return true;
-    }
-    return false;
+    if (sameUpToFiller(a, b)) return true;
+    return unwrapped(a).some(x => sameUpToFiller(x, b)) || unwrapped(b).some(x => sameUpToFiller(a, x));
 }
 
 /**
@@ -928,11 +965,15 @@ function withoutListNumber(answer, items) {
  * passes it (tools/verifier-source-gates.mjs): without it, a question about
  * that text cannot be answered and is deleted as unsound. The key is still
  * never shown.
+ *
+ * `taught` is the lessons a mastery check bank was written from
+ * (studyMaterial.js `bankLessons`): a question they do not teach is then
+ * "broken" too, its reason starting "Not taught:".
  */
-export async function verifyQuestion(nodeTitle, question, { signal, source = '' } = {}) {
+export async function verifyQuestion(nodeTitle, question, { signal, source = '', taught = '' } = {}) {
     try {
-        const { system, user } = AI_PROMPTS.feed_question_verify(nodeTitle, question, { source });
-        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
+        const { system, user } = AI_PROMPTS.feed_question_verify(nodeTitle, question, { source, taught });
+        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.question' });
         const parsed = parseObject(resp, 'verdict');
         if (!parsed || typeof parsed.verdict !== 'string') {
             // A verifier that produced nothing usable is not evidence of a bad
@@ -959,10 +1000,15 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '' 
         // than another call — and asking AFTER the cold solve keeps the primary
         // job (what is the answer) uncontaminated by a critique framing.
         const eliminable = Number.isFinite(parsed.eliminable) ? Math.max(0, Math.trunc(parsed.eliminable)) : null;
+        // Whether a typed task tests FORM, as the verifier reads it without
+        // seeing the writer's `tests_form` (answerFormats.js `settleFormFlag`
+        // keeps the flag only on a true here). null: not asked, or not said.
+        const form = parsed.form === true || parsed.form === 'true' ? true
+            : parsed.form === false || parsed.form === 'false' ? false : null;
 
         // An open answer and a reference solution are AUDITED, never solved
         // cold: many right phrasings, many right programs.
-        if (question.type === 'short_answer') return { ok: true, available: true, reason: 'open question, key not vetoed', eliminable };
+        if (question.type === 'short_answer') return { ok: true, available: true, reason: 'open question, key not vetoed', eliminable, form };
         if (question.type === 'code') return { ok: true, available: true, reason: 'reference solution audited, not vetoed', eliminable };
         // An ordering IS solvable cold, and it is exactly the closed format
         // where a disputed key must veto: the verifier orders the same items
@@ -999,9 +1045,12 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '' 
         if (!agrees) {
             return { ok: false, available: true, reason: `answer key disputed (verifier chose "${String(parsed.answer).slice(0, 80)}")`, eliminable };
         }
-        return { ok: true, available: true, reason: 'verified', eliminable };
+        return { ok: true, available: true, reason: 'verified', eliminable, ...(question.type === 'fill_in' ? { form } : {}) };
     } catch (err) {
-        if (err?.name === 'AbortError') throw err;
+        // A final refusal (aiJobs.js fallsOver) is not a verifier that had no
+        // verdict: it ends the caller's run instead of storing the item
+        // unverified or asking the refused model again.
+        if (err?.name === 'AbortError' || err?.final === true) throw err;
         return { ok: true, available: false, reason: `verifier unavailable (${err.message})`, eliminable: null };
     }
 }
@@ -1033,6 +1082,12 @@ export const MAX_ELIMINABLE_OPTIONS = 1;
  * come back as `disputes`, the visual is left alone, and the caller rewrites the
  * prose instead. An unrecognised verdict counts as ok, so a smaller model that
  * ignores the third option degrades to removing the visual.
+ *
+ * A SCENE BRIEF (an ```animation in plain words, `isVisualBrief`) is the form
+ * the lesson prompt asks for, and the specialist pass draws it when the card
+ * is shown. Nothing here can judge it: it has no markup for the still-scene
+ * test to find, and the judge compares a finished drawing with its prose. So
+ * a brief is passed over and stays in the lesson as written.
  */
 export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
     let text = String(markdown || '');
@@ -1042,13 +1097,14 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
     // not checked, and reported so the row does not claim otherwise.
     const unchecked = [];
     for (const v of extractCheckableVisuals(text)) {
+        if (isVisualBrief(v.kind, v.spec)) continue;
         let reason = null;
         if (isStaticAnimation(v.kind, v.spec)) {
             reason = 'nothing in the scene actually moves';
         } else {
             try {
                 const { system, user } = AI_PROMPTS.feed_visual_check(partTitle, v.prose, v.kind, v.spec);
-                const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
+                const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.visual' });
                 const parsed = parseObject(resp, 'verdict');
                 const verdict = String(parsed?.verdict || '').toLowerCase();
                 if (!verdict) unchecked.push({ kind: v.kind, reason: 'checker returned nothing usable' });
@@ -1063,7 +1119,7 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
                     reason = String(parsed.reason || 'the visual contradicts the text').slice(0, 200);
                 }
             } catch (err) {
-                if (err?.name === 'AbortError') throw err;
+                if (err?.name === 'AbortError' || err?.final === true) throw err;
                 // Unavailable checker = keep the visual. Same posture as the
                 // rest of the AI layer: an enhancement, never a dependency.
                 unchecked.push({ kind: v.kind, reason: `checker unavailable (${String(err?.message || err).slice(0, 120)})` });
@@ -1097,6 +1153,8 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
  * it answers Q. A free answer can only be compared with
  * a SHORT key (a letter, a number, a word or two: `isShortKey`), so on a
  * long key — a definition, a card's explanation — only the pool pass decides.
+ * One card checked `alone` is the exception: a pool of one is its key, so it
+ * gets one free pass, any key length, and the second look on a disagreement.
  *
  * Two answers are read as no verdict rather than a dispute, both seen on one
  * mixed-direction drill (shape → kana beside kana → romaji): the item's own
@@ -1111,12 +1169,36 @@ export async function vetLessonVisuals(markdown, partTitle, { signal } = {}) {
  * more call that sees both side by side, unlabelled (`feed_drill_arbiter`),
  * and an item is removed only when that look rejects its key.
  *
- * Returns `{ gone: Map<index, reason>, unchecked: string | null }`: `unchecked`
- * says why some items got no verdict from either pass, and an item with no
- * verdict is never in `gone` — a checker that could not answer is not
+ * `exact`: only the same answer agrees, so a cold answer that merely contains
+ * the key ("not expensive" for "expensive") goes to the second look too. A
+ * word's meaning needs it; a drill's numbers and names do not.
+ *
+ * `fit`: the set's QUESTION (`promptLabel`) was written by the model and is
+ * printed above every prompt, and a right key under the wrong question still
+ * reads as a bad drill ("Which roof ranks higher?" over "Roof form of the Hall
+ * of Supreme Harmony"). So both passes may answer MISFIT, and an item both
+ * call so is returned in `misfit` rather than judged on its key: which half is
+ * wrong, the question or the item, is the caller's call (`vetLessonDrills`).
+ * A question the app wrote itself (a word list's) is not asked about.
+ *
+ * `source` and `language`: the text the items' writer read and the course's
+ * language line (promptContext.js `sourceFor`, `languagePiece`), read by both
+ * passes and the second look. An item about the learner's own file has no
+ * answer from the subject alone.
+ *
+ * Returns `{ gone: Map<index, reason>, misfit: Set<index>, unchecked: string | null, judged: Set<index>, judgedEveryPass: Set<index>, failedPasses: number }`:
+ * `unchecked` says why some items got no verdict from either pass, and an item
+ * with no verdict is never in `gone` — a checker that could not answer is not
  * evidence against the item (verifyQuestion's rule).
  */
 export const ITEM_CHECK_PASSES = 2;
+
+/**
+ * Which drill check a lesson row cleared, stamped as `meta.drillsChecked`.
+ * 2 added the MISFIT question check; a row stamped `true` (the key check
+ * alone) whose drill has a question is read again (`pendingLessonCheck`).
+ */
+export const DRILL_CHECK_GENERATION = 2;
 
 /** A key a free answer can be compared with: at most 4 words and 32 characters. */
 export function isShortKey(key) {
@@ -1124,22 +1206,32 @@ export function isShortKey(key) {
     return s.length > 0 && s.length <= 32 && s.split(/\s+/).length <= 4;
 }
 
-export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
+export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit = false, alone = false, source = '', language = '' } = {}) {
     const items = set.items;
+    const askFit = fit && Boolean(set.promptLabel);
     const gone = new Map(drillDefects(items).map(d => [d.i, d.reason]));
     const judged = new Set();
+    const judgedIn = []; // per pass: the items that pass gave a verdict on
     const echoed = new Set();
     const contested = new Map(); // index → { theirs, free }: a cold answer that is not the key
+    const misfitVotes = new Map(); // index → passes that called the prompt a MISFIT for the set's question
     const failures = [];
     // The value each prompt is paired with elsewhere in the set, both ways:
     // answering a key's partner is a direction mix-up, not a different answer.
     const partners = (v) => items.flatMap(o => (sameOption(o.prompt, v) ? [o.answer] : sameOption(o.answer, v) ? [o.prompt] : []));
-    for (let pass = 0; pass < ITEM_CHECK_PASSES; pass++) {
-        const free = pass > 0;
+    // `alone`: one card checked on its own (a reported card written again). A
+    // pool of its one answer hands the checker the key, so it gets ONE cold
+    // pass, and a cold answer to a long key is not skipped but goes to the
+    // second look, as the assistant's card check does (assistantChecks.js).
+    // A word list's batch of one is not `alone`: it keeps both passes.
+    const single = alone && items.length === 1;
+    const passes = single ? 1 : ITEM_CHECK_PASSES;
+    for (let pass = 0; pass < passes; pass++) {
+        const free = single || pass > 0;
         let verdicts = null;
         try {
-            const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items));
-            const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
+            const { system, user } = AI_PROMPTS.feed_drill_check(nodeTitle, set, free ? null : answerPool(items), { fit: askFit, source, language });
+            const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.items' });
             const answers = parseObject(resp, 'answers')?.answers;
             if (Array.isArray(answers)) {
                 verdicts = new Map();
@@ -1150,23 +1242,27 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
                 });
             }
         } catch (err) {
-            if (err?.name === 'AbortError') throw err;
+            if (err?.name === 'AbortError' || err?.final === true) throw err;
             failures.push(`checker unavailable (${String(err?.message || err).slice(0, 120)})`);
             continue;
         }
         if (!verdicts || verdicts.size === 0) { failures.push('checker returned nothing usable'); continue; }
+        const passJudged = new Set();
+        judgedIn.push(passJudged);
         items.forEach((it, i) => {
             if (!verdicts.has(i)) return;
             const theirs = verdicts.get(i);
-            const agrees = sameOption(theirs, it.answer) || sameAnswer(theirs, it.answer);
+            if (askFit && /^["'«\s]*misfit["'».!\s]*$/i.test(theirs)) { misfitVotes.set(i, (misfitVotes.get(i) || 0) + 1); return; }
+            const agrees = sameOption(theirs, it.answer) || (!exact && sameAnswer(theirs, it.answer));
             const echo = !agrees && (sameOption(theirs, it.prompt) || partners(it.answer).some(p => sameOption(p, theirs)));
             if (echo) { echoed.add(i); return; }
             // A free answer says nothing about a long key, nor about whether
             // the drill's own values are ambiguous: only the pool pass shows them.
-            if (free && (!isShortKey(it.answer) || /^ambiguous$/i.test(theirs))) return;
+            if (free && !single && (!isShortKey(it.answer) || /^ambiguous$/i.test(theirs))) return;
             judged.add(i);
+            passJudged.add(i);
             if (gone.has(i) || agrees || contested.has(i)) return;
-            if (/^ambiguous$/i.test(theirs)) gone.set(i, 'more than one value in the set answers it');
+            if (/^ambiguous$/i.test(theirs)) gone.set(i, single ? 'the prompt has no single right answer' : 'more than one value in the set answers it');
             else contested.set(i, { theirs, free });
         });
     }
@@ -1182,12 +1278,12 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
         });
         let verdicts = null;
         try {
-            const { system, user } = AI_PROMPTS.feed_drill_arbiter(nodeTitle, set, rows);
-            const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify' });
+            const { system, user } = AI_PROMPTS.feed_drill_arbiter(nodeTitle, set, rows, { source, language });
+            const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.items_arbiter' });
             const list = parseObject(resp, 'verdicts')?.verdicts;
             if (Array.isArray(list)) verdicts = new Map(list.map((v, k) => [Number.isInteger(v?.n) ? v.n : k + 1, String(v?.correct || '').trim().toLowerCase()]));
         } catch (err) {
-            if (err?.name === 'AbortError') throw err;
+            if (err?.name === 'AbortError' || err?.final === true) throw err;
             arbiterFailed = `second look unavailable (${String(err?.message || err).slice(0, 120)})`;
         }
         for (const r of rows) {
@@ -1201,18 +1297,33 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
     // reported and checked again later. An item the checker only ever echoed
     // is not: asking again gets the same echo, and a retry a day for ever
     // would be the cost of one mislabelled drill.
-    const unjudged = items.filter((_, i) => !judged.has(i) && !gone.has(i) && !echoed.has(i)).length;
+    // A prompt that does not ask the set's question counts only when EVERY
+    // pass says so: one MISFIT beside a real answer is a checker's slip, and
+    // the other pass has judged the key.
+    const misfit = new Set([...misfitVotes].filter(([i, v]) => v === passes && !gone.has(i)).map(([i]) => i));
+    const unjudged = items.filter((_, i) => !judged.has(i) && !gone.has(i) && !echoed.has(i) && !misfit.has(i)).length;
     const unchecked = failures.length ? failures[0]
         : arbiterFailed ? arbiterFailed
             : unjudged ? `${unjudged} of ${items.length} items got no verdict` : null;
-    return { gone, unchecked };
+    // `judged`: the items a pass gave a verdict on. A caller that must fail
+    // closed per item (a word list) keeps only items in `judgedEveryPass` and
+    // not gone: one pass's verdict alone is not the two-pass check, even when
+    // both passes ran and each answered a different part of the set.
+    const judgedEveryPass = new Set(judgedIn.length < passes ? []
+        : [...judged].filter(i => judgedIn.every(s => s.has(i))));
+    return { gone, misfit, unchecked, judged, judgedEveryPass, failedPasses: failures.length };
 }
 
 /**
  * Check the answer key of every ```drill in a lesson, and take out what fails.
  * Returns { markdown, removed, unchecked, changed } — `removed` lists
- * `{ drill, prompt, key, reason }` per item taken out (and `{ drill, reason }`
- * for a whole drill), `unchecked` the drills no full verdict was had on.
+ * `{ drill, prompt, key, reason }` per item taken out (`{ drill, label, reason }`
+ * for a question taken off, `{ drill, reason }` for a whole drill), `unchecked`
+ * the drills no full verdict was had on.
+ *
+ * A drill whose question NO item asks loses the question and keeps its items,
+ * re-checked without it; a few items that do not ask a question the rest
+ * answer go like wrong keys.
  *
  * Items are removed rather than the lesson rewritten, for the reason
  * `vetLessonVisuals` removes a lying visual: asking the same model to fix its
@@ -1222,7 +1333,7 @@ export async function checkItemKeys(nodeTitle, set, { signal } = {}) {
  * whole (drillCheck.js). A verifier that cannot be asked keeps the drill,
  * unchecked and reported.
  */
-export async function vetLessonDrills(markdown, nodeTitle, { signal } = {}) {
+export async function vetLessonDrills(markdown, nodeTitle, { signal, source = '', language = '' } = {}) {
     let text = String(markdown || '');
     const removed = [];
     const unchecked = [];
@@ -1230,13 +1341,34 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal } = {}) {
         const parsed = parseDrillBody(drill.body);
         // The player cannot read it either and serves nothing: no key to check.
         if (!parsed || parsed.items.length < 2) continue;
-        const { gone, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal });
+        let { gone, misfit, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal, fit: true, source, language });
+        let target = parsed;
+        let fence = drill;
+        if (misfit.size > parsed.items.length / 2 && parsed.items.every((_, i) => misfit.has(i) || gone.has(i))) {
+            // No item asks the drill's question: the QUESTION is the wrong
+            // half. It comes off, and the items' keys are checked again
+            // without it, since every answer so far was a MISFIT, not a key.
+            const obj = { ...parsed.obj };
+            delete obj.prompt_label;
+            delete obj.promptLabel;
+            target = { ...parsed, obj, promptLabel: '' };
+            fence = { ...drill, block: `\`\`\`${drill.lang}\n${JSON.stringify(obj)}\n\`\`\`` };
+            removed.push({ drill: parsed.title, label: parsed.promptLabel.slice(0, 120), reason: 'no item asks the drill\'s question, so the question was taken off and the items checked again without it' });
+            ({ gone, unchecked: why } = await checkItemKeys(nodeTitle, target, { signal, source, language }));
+        } else {
+            // A few items do not ask a question the rest answer: those ITEMS
+            // are the wrong half, and go like a wrong key.
+            for (const i of misfit) gone.set(i, `the prompt does not ask the drill's question "${parsed.promptLabel.slice(0, 80)}"`);
+        }
         if (why) unchecked.push({ drill: parsed.title, reason: why });
-        if (!gone.size) continue;
+        if (!gone.size) {
+            if (fence !== drill) text = replaceDrill(text, drill.block, fence.block);
+            continue;
+        }
         for (const [i, reason] of gone) {
             removed.push({ drill: parsed.title, prompt: parsed.items[i].prompt.slice(0, 120), key: parsed.items[i].answer.slice(0, 120), reason });
         }
-        const replacement = rewriteDrill(drill, parsed, [...gone.keys()]);
+        const replacement = rewriteDrill(fence, target, [...gone.keys()]);
         if (replacement == null) removed.push({ drill: parsed.title, reason: `${gone.size} of ${parsed.items.length} items failed — the whole drill was removed` });
         text = replaceDrill(text, drill.block, replacement);
     }

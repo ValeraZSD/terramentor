@@ -62,11 +62,13 @@ check('the first start of a new build succeeds', first.status === 0, (first.stde
 check('it snapshots the library under the OLD version', existsSync(target));
 check('the snapshot holds the untouched library', existsSync(target) && markerIn(target) === 'original');
 
-// A start that failed half-way: data already changed, version stamp still old.
+// A start that failed half-way: data already changed, version stamp still old,
+// and its attempt still open (the stamp that closes it never ran).
 {
     const db = new Database(dbPath);
     db.prepare("UPDATE gate_marker SET v = 'half-migrated'").run();
     db.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(OLD);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('migration_attempt', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(OLD);
     db.close();
 }
 const second = boot();

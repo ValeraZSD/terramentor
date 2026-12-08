@@ -1,7 +1,7 @@
 // /api/projects/:projectId/study-dashboard.
 import db from '../database.js';
 import { calculatePace, daysBetween } from '../scheduling.js';
-import { structuralChildren, workLeaves } from '../today.js';
+import { structuralChildren, workLeaves, WAITING_CONTAINER } from '../today.js';
 import { deckCounts, reviewDue } from '../decks.js';
 import { isPagination, TOPIC_NODE } from '../nodeRole.js';
 import { projectProgress, topicFraction, topicWeight, TAUGHT_SQL } from '../progress.js';
@@ -12,6 +12,7 @@ import { getGateConfig } from '../settingsStore.js';
 import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
 import { headStartFor, reviewPlanned } from '../headStart.js';
+import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
 
 const app = routeTable('studyDashboard');
 
@@ -27,10 +28,12 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         const gate = getGateConfig();
         refreshTopicDates({ today: todayDate });
         const allNodes = db.prepare(`
-            SELECT id, parent_id, title, status, is_note,
-                   scheduled_start, scheduled_end
-            FROM plan_nodes WHERE project_id = ? AND is_note = 0
-            ORDER BY position, id
+            SELECT n.id, n.parent_id, n.title, n.status, n.is_note,
+                   n.scheduled_start, n.scheduled_end,
+                   -- a phase or section still waiting for its topics (today.js)
+                   (${WAITING_CONTAINER}) AS waiting
+            FROM plan_nodes n WHERE n.project_id = ? AND n.is_note = 0
+            ORDER BY n.position, n.id
         `).all(projectId);
 
         const todaySchedule = [];
@@ -44,7 +47,7 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         for (const node of allNodes) {
             if (node.status === 'completed' || node.status === 'skipped') continue;
             if (!node.scheduled_start || !node.scheduled_end) continue;
-            if (scheduleParentIds.has(node.id)) continue;
+            if (scheduleParentIds.has(node.id) || node.waiting) continue;
 
             if (node.scheduled_end < todayDate) {
                 const daysOverdue = daysBetween(node.scheduled_end, todayDate);
@@ -240,6 +243,9 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         FROM plan_nodes n
         WHERE n.project_id = ? AND n.is_note = 0 AND ${TOPIC_NODE}
           AND n.status NOT IN ('completed', 'skipped')
+          -- A phase still waiting for its sections is childless too: "Next
+          -- up" named "Phase 2" while the course was written (today.js).
+          AND NOT ${WAITING_CONTAINER}
         ORDER BY CASE WHEN n.scheduled_start IS NULL THEN 1 ELSE 0 END,
                  n.scheduled_start ASC, n.id ASC
     `).all(projectId);
@@ -273,7 +279,19 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
     ORDER BY position ASC
 `).all(projectId);
 
-        const milestones = topCategories.map(cat => {
+        // A course with no phases has no phase progress to show: every row at
+        // its top is a topic (a short course, or any course whose topics all
+        // sit at the top), and listing each as a phase read "0 of 1 topic
+        // finished" four times. A course written in phases keeps its rows
+        // while it is written and after a run that stopped before its
+        // sections, the course "Continue creating" offers to finish
+        // (server/creationState.js): its phases start out empty. Mirrors
+        // `isOneLevelCourse` in src/utils/tree.ts, which the sidebar uses.
+        const hasPhase = db.prepare(`SELECT ${hasPhaseSql('?')}`).pluck().get(projectId);
+        const buildingPhases = isWrittenInPhases(project);
+        const oneLevel = topCategories.length > 0 && !hasPhase && !buildingPhases;
+
+        const milestones = oneLevel ? [] : topCategories.map(cat => {
             // 1. Fetch the category and all its descendants
             const allSubNodes = db.prepare(`
         WITH RECURSIVE descendants AS (
@@ -289,6 +307,7 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
                (SELECT COUNT(*) FROM live_flashcards f WHERE f.node_id = d.id) AS cards,
                (SELECT COUNT(*) FROM live_flashcards f WHERE f.node_id = d.id
                   AND f.review_count > 0 AND f.last_reviewed IS NOT NULL) AS seen,
+               (SELECT COUNT(*) FROM live_flashcards f WHERE f.node_id = d.id AND f.origin = 'lesson') AS lesson_cards,
                -- …and whether it teaches, which decides its WEIGHT. Without it
                -- a taught topic carrying ten cards weighed ten here and one in
                -- the tree beside this bar (53% against 69% on one phase).

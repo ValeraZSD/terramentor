@@ -12,6 +12,7 @@ import AddPaperDialog from './AddPaperDialog';
 import MockSittingScreen from './MockSittingScreen';
 import { CourseStartPanel } from './CourseMock';
 import { Panel } from './Panel';
+import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 import type { CourseListSitting, MockExamList, MockListSitting } from './mockExamTypes';
 import { mockClockSeconds, useDuration } from './mockFormat';
 import { runningSittings } from './courseMockState';
@@ -29,17 +30,25 @@ export default function MockExamView({ projectId }: { projectId: number }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const [data, setData] = useState<MockExamList | null>(null);
-    const [failed, setFailed] = useState(false);
+    const [failed, setFailed] = useState<unknown>(null);
     const [open, setOpen] = useState<number | null>(null);
     const [adding, setAdding] = useState(false);
     const [source, setSource] = useState<'course' | 'paper' | null>(null);
 
+    // Only the newest read writes: a failure settling after a later success
+    // would put "Couldn't load" over a list that came.
+    const loadSeq = useRef(0);
+    const [loading, setLoading] = useState(false);
     const load = useCallback(() => {
-        api.getMockExams(projectId)
-            .then(d => { setData(d); setFailed(false); })
-            .catch(() => setFailed(true));
+        const seq = ++loadSeq.current;
+        setLoading(true);
+        return api.getMockExams(projectId)
+            .then(d => { if (seq === loadSeq.current) { setData(d); setFailed(null); } })
+            .catch(e => { if (seq === loadSeq.current) setFailed(e ?? new Error('')); })
+            .finally(() => { if (seq === loadSeq.current) setLoading(false); });
     }, [projectId]);
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { void load(); }, [load]);
+    useReloadOnReturn(failed != null, load, loading);
 
     // Closing the tab or the app pauses every running clock, whether the
     // learner is on its clock screen or back on this list; it waits there with
@@ -88,13 +97,12 @@ export default function MockExamView({ projectId }: { projectId: number }) {
                     </div>
                 )}
 
-                {failed && (
+                {failed != null && (
                     <Panel>
-                        <p className="text-sm text-slate-700 dark:text-slate-300">{t("The mock exams could not be loaded.")}</p>
-                        <div className="mt-3"><Button onClick={load}>{t("Try again")}</Button></div>
+                        <LoadFailed compact title={t("Couldn't load the mock exams")} waiting={t("Waiting for the mock exams")} error={failed} onRetry={load} />
                     </Panel>
                 )}
-                {!data && !failed && <Panel><div className="h-24" aria-busy="true" /></Panel>}
+                {!data && failed == null && <Panel><div className="h-24" aria-busy="true" /></Panel>}
 
                 {data && from === 'course' && (
                     <CourseStartPanel projectId={projectId} course={data.course} onStarted={setOpen} onChanged={load} />

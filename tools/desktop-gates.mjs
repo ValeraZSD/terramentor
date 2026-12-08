@@ -13,7 +13,7 @@
  *   node tools/desktop-gates.mjs --base <sha>   (the macOS bundle's executable
  *                                               taken from that commit instead)
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, delimiter } from 'node:path';
@@ -1305,6 +1305,16 @@ console.log('\n--- how the window opens, and starting at login ---');
     ok('the tray launcher quotes node\'s arguments by Windows\' backslash rule',
         /static string QuoteArg/.test(csText) && (csText.match(/Launcher\.QuoteArg\(/g) || []).length >= 4
         && !csText.includes('.Replace("\\"", "\\\\\\"")'));
+    // The updater reads a tray that ends with 0 as a start handed to a running
+    // copy and waits for it (updater.js waitHealthy): a server that failed must not end it with 0.
+    ok('the tray ends with the server\'s own code when the server failed, and never 0 after its error box',
+        /return app\.ExitCode;/.test(csText) && !/Application\.Run\(app\);[\s\S]{0,120}?return 0;/.test(csText)
+        && /code = server\.ExitCode/.test(csText) && /why != null && code == 0\) code = 1/.test(csText)
+        && /\bExitCode = code;/.test(csText));
+    // The tray inherits the updater's mark on its own start; a person's Open must not pass it on.
+    const openWindowSrc = csText.slice(csText.indexOf('void OpenWindow()'), csText.indexOf('Process.Start(psi)', csText.indexOf('void OpenWindow()')));
+    ok('the tray\'s Open starts the launcher without the updater\'s start mark',
+        openWindowSrc.length > 0 && /psi\.EnvironmentVariables\.Remove\("TERRAMENTOR_UPDATER_START"\)/.test(openWindowSrc));
     ok('…and so does the hidden-start shim', /Function Quote\(arg\)/.test(readFileSync(join(repoRoot, 'desktop', 'wrappers', 'launch-hidden.vbs'), 'utf8')));
 }
 
@@ -1961,10 +1971,63 @@ console.log('\n--- the icon the operating system reads ---');
         /server\/iconContainers\.js/.test(readFileSync(join(repoRoot, 'tools', 'lib', 'icons.mjs'), 'utf8')));
 
     // THE ONE THING IT CANNOT REACH, said out loud where a learner reads it:
-    // the icon compiled into the running executable.
-    const panel = readFileSync(join(repoRoot, 'src', 'components', 'settings', 'AppIconPanel.tsx'), 'utf8');
-    ok('the panel still says the program file keeps its own icon',
-        /program file's own icon/.test(panel));
+    // the icon compiled into the running executable. It is the icon target's
+    // line under the Colours switch (ColourChooser), where Page and Accent have theirs.
+    const panel = readFileSync(join(repoRoot, 'src', 'components', 'settings', 'ColourFields.tsx'), 'utf8');
+    ok('the icon\'s line still says the program file keeps its own icon',
+        /program file keeps its own icon/.test(panel));
+}
+
+console.log('\n--- the window opens on a one-time page, not a proof on the command line ---');
+{
+    // desktop/lib.js writeLaunchPage: the owner proof (server/auth.js) goes into
+    // a page in the app's own profile folder, because any account on Linux and
+    // macOS can read another's command lines.
+    const profile = mkdtempSync(join(tmpdir(), 'desktop-gates-launch-'));
+    const key = Buffer.alloc(32, 7);
+    const PROOF = 'v1.1764244800.abcdefghijklmnop.' + 'a'.repeat(64);
+    let provedFor = null;
+    const made = desktopLib.writeLaunchPage({ appUrl: 'http://127.0.0.1:3017', key, profileDir: profile, proof: (k, port) => { provedFor = [k, port]; return PROOF; } });
+    ok('a page is written, in the profile\'s launch folder', made && dirname(made.page) === join(profile, 'launch') && existsSync(made.page));
+    ok('…signed with the library\'s key for the port the app listens on', provedFor?.[0] === key && provedFor?.[1] === 3017);
+    const html = made ? readFileSync(made.page, 'utf8') : '';
+    ok('…sending the window on to the launch address with the proof', html.includes(`http://127.0.0.1:3017/api/auth/launch?proof=${PROOF}`) && /location\.replace\(/.test(html));
+    ok('…and nothing to the next page about where it came from', /<meta name="referrer" content="no-referrer">/.test(html));
+    if (process.platform !== 'win32' && made) {
+        ok('…readable by this account only', (statSync(made.page).mode & 0o077) === 0, (statSync(made.page).mode & 0o777).toString(8));
+    }
+    const args = made ? desktopLib.browserArgs(made.address, profile) : [];
+    ok('the browser\'s command line names the page, never the proof', args[0] === `--app=${made?.address}` && made.address.startsWith('file:') && !args.join(' ').includes(PROOF));
+
+    // One navigation only: a timed refresh beside the script could send a second
+    // request after the first spent the proof, and that one sets no cookie.
+    ok('the page navigates once: its refresh is only for a browser with scripts off',
+        !/<meta http-equiv="refresh"/.test(html.replace(/<noscript>[\s\S]*?<\/noscript>/g, '')) && /<noscript><meta http-equiv="refresh" content="0;/.test(html));
+    // The default browser gets the page through `cmd /c start` on Windows.
+    const oddProfile = join(profile, 'a&b^c');
+    const odd = desktopLib.writeLaunchPage({ appUrl: 'http://127.0.0.1:3017', key, profileDir: oddProfile, proof: () => PROOF });
+    ok('a profile folder with & or ^ in its name gives an address cmd will not split', !!odd && !/[&^]/.test(odd.address) && odd.address.includes('a%26b%5Ec') && fileURLToPath(odd.address) === odd.page, odd?.address);
+
+    const hostile = desktopLib.launchPageHtml('http://127.0.0.1:3017/api/auth/launch?proof="></script><script>alert(1)</script>');
+    ok('an address that could end the script or the attribute is escaped', !/<\/script><script>/.test(hostile) && !/"><\/script>/.test(hostile));
+
+    // Pages are swept once their proof can no longer be spent.
+    // A fixed instant: the first page is dated to it, the second launch comes
+    // six minutes later, and each page's time is set, not read from the clock.
+    const T0 = Date.UTC(2026, 0, 1, 12, 0, 0);
+    utimesSync(made.page, T0 / 1000, T0 / 1000);
+    const later = T0 + 6 * 60 * 1000;
+    const second = desktopLib.writeLaunchPage({ appUrl: 'http://127.0.0.1:3017', key, profileDir: profile, proof: () => PROOF, now: () => later });
+    ok('a page older than the proof\'s five minutes goes at the next launch', !existsSync(made.page) && existsSync(second.page));
+    utimesSync(second.page, later / 1000, later / 1000);
+    writeFileSync(join(profile, 'launch', 'notes.txt'), 'kept');
+    desktopLib.sweepLaunchPages(join(profile, 'launch'), { now: () => later + 60 * 60 * 1000 });
+    ok('…and the sweep removes only launch pages', existsSync(join(profile, 'launch', 'notes.txt')) && !existsSync(second.page));
+
+    ok('no key: no page, and the caller opens the plain address', desktopLib.writeLaunchPage({ appUrl: 'http://127.0.0.1:3017', key: null, profileDir: profile }) === null);
+    const launcherSrc = readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8');
+    ok('the launcher opens its window through the page', /writeLaunchPage\(\{ appUrl, key: instanceKey, profileDir \}\)/.test(launcherSrc) && /launchPage\?\.address \|\| appUrl/.test(launcherSrc));
+    rmSync(profile, { recursive: true, force: true });
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

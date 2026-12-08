@@ -12,7 +12,9 @@ is built. The first half is for the first reader.
 
 Get the zip for your system from the
 [releases page](https://github.com/ValeraZSD/terramentor/releases) and unpack it
-anywhere you like: your Downloads folder, `C:\Apps`, a USB stick.
+into a folder where it can stay: `C:\Apps`, `~/Applications`, a USB stick. Updates
+replace the app inside that folder, so keep it out of folders you clear out from
+time to time, such as Downloads.
 
 | System  | Start it with                                                                      |
 |---------|------------------------------------------------------------------------------------|
@@ -141,9 +143,11 @@ by hand: start it once and what opened the old one
 follows it (the Start Menu shortcut on Windows, and the start-at-sign-in item if
 you turned it on). A copy from before one-click updates is updated by hand once.
 
-If a release changes the database format, the app backs the file up
-automatically before migrating (the three most recent snapshots are kept next
-to it).
+The first time a new release or nightly starts, before it may change the
+database format, the app copies the file next to it (the three most recent
+copies are kept). If that copy cannot be
+written, the app does not start, and its message says why and what to do
+([INSTALL.md](INSTALL.md#updates)).
 
 ### The notification-area icon (Windows)
 
@@ -219,8 +223,8 @@ of the project's own (`desktop/wrappers/Launcher.cs`, built with the C# compiler
 Windows already ships). macOS and Linux have no equivalent that costs nothing to
 ship: the window belongs to Chromium and the server is a headless Node process,
 so an icon there would mean bundling a second runtime for it to live in. On
-those systems, start-at-login plus keep-running gets most of the way: the app
-is always there, and *Quit* is in Settings.
+those systems, start-at-login plus keep-running keeps the app always there,
+and *Quit* is in Settings.
 
 ### AI
 
@@ -228,7 +232,8 @@ The model does the teaching: lessons, questions, visuals and the assistant all c
 from it. The first start opens a welcome screen that connects one. **Connect
 OpenRouter** signs you in at openrouter.ai and brings back a key, or paste a key
 for any OpenAI-compatible service. A model on this computer ([Ollama](https://ollama.com/download),
-LM Studio, llama.cpp) works too, but only teaches well on a large graphics card.
+LM Studio, llama.cpp) works too, and teaches well with 24 GB of video memory or more; on an 8 GB card it writes weaker
+lessons, slowly.
 Change it any time in Settings → AI & Models. Without a model the app still opens
 your saved courses and flashcards.
 
@@ -290,8 +295,8 @@ Design decisions worth knowing before changing it:
   launcher opens a Chromium `--app` window with a dedicated profile: its own
   taskbar entry and icon, no address bar, a remembered size, and independent
   of the person's daily browser. When no Chromium exists it opens the default
-  browser as a tab and everything still works. The 1.0.0 zips are about
-  120 MB (Windows, macOS) and 140 MB (Linux), a Node runtime included, and
+  browser as a tab and everything still works. The 1.6.0 zips are 117 MB
+  (Windows), 120 MB (macOS) and 126 MB (Linux), a Node runtime included, and
   `better-sqlite3` needs no Electron-ABI rebuild.
 - **The window is not the process.** A native app dies with its window; a
   server does not know a tab closed. So the page heartbeats
@@ -322,6 +327,16 @@ Design decisions worth knowing before changing it:
   proof made from the data directory's own key (`instance.key`, readable by
   this user only, `server/instanceKey.js`) counts as "already running"; the
   updater asks the same question before it calls a new version started.
+- **The window proves it is the owner's.** With no password, a server the
+  launcher started answers a loopback request only when it proves it can read
+  that same key (`server/auth.js`), because every account on a shared computer
+  reaches `127.0.0.1`. The launcher opens the window on a one-time page it
+  writes into the window's profile folder (`lib.js` `writeLaunchPage`), never on
+  an address in the command line, which other accounts can read on Linux and
+  macOS. The page hands a proof to `/api/auth/launch`, which takes it once,
+  sets the window's cookie and redirects to `/`. `--check` and the MCP server
+  on stdio send a fresh proof with each request instead (`X-Terramentor-Proof`);
+  the MCP server's HTTP listener sends none and needs a password and an API key.
 - **Data lives outside the application folder** (`server/paths.js`):
   `DB_PATH`/`VAULT_ROOT` if set, else `DATA_DIR`, else the historical layout
   under `server/` for a checkout. The launcher sets `DATA_DIR` in-process
@@ -341,9 +356,8 @@ Design decisions worth knowing before changing it:
   `package.json` is rewritten to only the packages `server/**` imports and
   `npm prune` removes the rest at lockfile versions, and the client's packages are
   already inside `dist/`. 635 MB of `node_modules` becomes about 200 MB.
-- **Not code-signed.** A Windows Authenticode certificate and an Apple
-  Developer ID are recurring costs; until they exist the README and the zip's
-  README.txt say what SmartScreen and Gatekeeper will show.
+- **Not code-signed.** The README and the zip's README.txt say what
+  SmartScreen and Gatekeeper will show.
 - **One README per system.** `desktop/README.txt` is one template; lines
   between `@only <systems>` and `@end` go only into those systems' zips
   (`tools/lib/readmeForPlatform.mjs`), so a Windows zip carries no macOS or

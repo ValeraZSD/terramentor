@@ -119,12 +119,14 @@ export function useLanguages(enabled: boolean): Language[] {
             .catch(() => { });
         return () => { cancelled = true; };
     }, [enabled]);
-    return languages;
+    // A picker mounted before another one filled the cache reads the cache:
+    // its own state would stay empty, offering only Automatic.
+    return languages.length ? languages : (languageCache || languages);
 }
 
 /** A language's name in the interface's own language ("Dutch", "нидерландский"),
  *  asked of `Intl`; the catalog's English name where `Intl` has none. */
-function languageName(code: string, languages: Language[]): string {
+export function languageName(code: string, languages: Language[]): string {
     try {
         const name = new Intl.DisplayNames([uiLocale()], { type: 'language' }).of(code);
         if (name && name !== code) return name;
@@ -141,8 +143,11 @@ export function useLanguageName(code: string | null | undefined): string {
 
 /** The project's study language. `isNew`: the empty choice is "Automatic", and
  *  `automaticAs` (a catalog code) is what Automatic will pick, said in it. */
-export function StudyLanguageField({ language, setLanguage, isNew = false, automaticAs = null }: {
+export function StudyLanguageField({ language, setLanguage, isNew = false, automaticAs = null, fit = true }: {
     language: string; setLanguage: (v: string) => void; isNew?: boolean; automaticAs?: string | null;
+    /** New only: as wide as its longest option. A narrow form passes false,
+     *  so the box runs to the right edge with the fields above and below it. */
+    fit?: boolean;
 }) {
     const { t } = useTranslation();
     const languages = useLanguages(true);
@@ -183,7 +188,7 @@ export function StudyLanguageField({ language, setLanguage, isNew = false, autom
     if (isNew) {
         return (
             <Field label={t("Lessons written in")}>
-                {fieldId => <Select id={fieldId} fit value={language || ''} onChange={setLanguage}>{options}</Select>}
+                {fieldId => <Select id={fieldId} fit={fit} value={language || ''} onChange={setLanguage}>{options}</Select>}
             </Field>
         );
     }

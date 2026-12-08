@@ -21,17 +21,20 @@
 // box of fixed size (`COURSE_DIALOG_SIZE`). Appearance is a single tile rather
 // than a set of open controls beside the form.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
-import { ChevronRight, FileInput, Link2, MessageSquare, PenLine } from 'lucide-react';
+import { Bot, ChevronRight, FileInput, Link2, ListPlus, MessageSquare, PenLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import ConnectAIActions from './ConnectAIActions';
+import { isAINotConnected } from '../utils/aiStatus';
 import { useStore } from '../store';
-import { api } from '../api';
+import { api, type SizeChoice } from '../api';
 import Modal from './Modal';
 import { StudyLanguageField } from './ProjectFormFields';
 import { freeColour } from '../utils/freeColour';
 import { OutlineBriefPanel } from './ExternalAuthoring';
 import type { BriefKept } from './ExternalAuthoring';
 import ProjectImportZone from './ProjectImportZone';
-import SourceFiles, { MAX_FILE_BYTES, MAX_SOURCE_FILES, hostOf, linksIn, onlyLinks, usableSource, type SourceFile } from './creation/SourceFiles';
+import SourceFiles, { MAX_SOURCE_FILES, hostOf, linksIn, onlyLinks, usableSource, type SourceFile } from './creation/SourceFiles';
+import { MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
 import { Button } from './ui/Button';
 import { Field, TextArea, TextInput } from './ui/Field';
 import ScrollShade from './ui/ScrollShade';
@@ -44,15 +47,12 @@ import { cx, FOCUS_RING } from './ui/vocabulary';
 import { COURSE_DIALOG_SIZE, openCreationRun, startCreationRun, type CreationInput } from './creation/creationRuns';
 import { preloadCreationRunView } from './creation/CreationRunHost';
 import AppearancePicker from './creation/AppearancePicker';
+import CourseSizeField from './creation/CourseSizeField';
 import { DEFAULT_PROJECT_ICON } from './ProjectIcon';
 import { findLearningLanguage } from '../../server/learningLanguage.js';
 import { catalogLanguage, languagesFromAcceptHeader, resolveCreationLanguage, typedName } from '../../server/creationLanguage.js';
 import type { StagedDocument } from '../types';
 
-/** One upload request's share of a batch of files: under the server's 100
- *  files and 256 MB per request, with room to spare. */
-const STAGE_BATCH_FILES = 20;
-const STAGE_BATCH_BYTES = 200 * 1024 * 1024;
 /** Links read at once in one window; the rest wait their turn (see `pumpReads`). */
 const LINK_READS_AT_ONCE = 4;
 /** What one link read sends: the link, or a transcript pasted for it. */
@@ -63,9 +63,14 @@ const ONE_ROW_FOOT_REM = 38;
 
 /** `draft` refills the form: a creation that failed before it made a project
  *  hands back what was typed, and its files, still read (see `takeDraft`). */
-export default function NewProjectModal({ isOpen, draft, onClose }: {
+export default function NewProjectModal({ isOpen, draft, courseLink = null, toForm = false, onClose }: {
     isOpen: boolean;
     draft: CreationInput | null;
+    /** A course link the app was opened with that could not be read: the dialog opens on Import with it filled in. */
+    courseLink?: string | null;
+    /** Open on the Create form, past the first choice: the Today page's
+     *  "Create a course" has already made it. */
+    toForm?: boolean;
     onClose: () => void;
 }) {
     const { t } = useTranslation();
@@ -81,13 +86,15 @@ export default function NewProjectModal({ isOpen, draft, onClose }: {
     // Every way of closing it unasked (✕, Escape, a tap outside, the system's
     // Back on the first step) asks first when there is work to lose. An import
     // that finished and Create with AI are not discards: they close directly.
+    // The same ask before a button that leaves for another page (the connect
+    // buttons: Settings, OpenRouter's sign-in).
+    const mayLeave = async () => !holdsWork.current || await confirmDiscard(t("What you typed and the material you added will not be kept."));
     const leave = async () => {
-        if (holdsWork.current && !(await confirmDiscard(t("What you typed and the material you added will not be kept.")))) return;
-        cancel();
+        if (await mayLeave()) cancel();
     };
     // The first step, two tiles, takes the height it needs; the form and the
     // run that replaces it in place share the fixed box.
-    const [choosing, setChoosing] = useState(!draft);
+    const [choosing, setChoosing] = useState(!draft && !courseLink && !toForm);
     // Where the title's ← goes, set by the step on show; none on the first.
     const [back, setBack] = useState<(() => void) | null>(null);
     const onBack = useCallback((to: (() => void) | null) => setBack(() => to), []);
@@ -99,7 +106,7 @@ export default function NewProjectModal({ isOpen, draft, onClose }: {
         // Import a course, Lessons…), so the title says it too.
         <Modal isOpen={isOpen} onClose={leave} title={t("New course")} maxWidth={COURSE_DIALOG_SIZE.maxWidth}
             className={choosing ? '' : COURSE_DIALOG_SIZE.className} fill onBack={back ?? undefined}>
-            <NewProjectForm draft={draft} onClose={onClose} onCancel={cancel} release={release} holdsWork={holdsWork} onChoosing={setChoosing} onBack={onBack} />
+            <NewProjectForm draft={draft} courseLink={courseLink} toForm={toForm} onClose={onClose} onCancel={cancel} mayLeave={mayLeave} release={release} holdsWork={holdsWork} onChoosing={setChoosing} onBack={onBack} />
         </Modal>
     );
 }
@@ -134,8 +141,10 @@ function Choice({ icon, title, line, onClick }: { icon: ReactNode; title: string
     );
 }
 
-function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosing, onBack }: {
+function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave, release, holdsWork, onChoosing, onBack }: {
     draft: CreationInput | null;
+    courseLink: string | null;
+    toForm: boolean;
     /** Whether the first step (create or import) is showing. */
     onChoosing: (choosing: boolean) => void;
     /** What the title's ← does on this step; null on the first. */
@@ -144,18 +153,34 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
     onClose: () => void;
     /** Closes and lets the staged files go. */
     onCancel: () => void;
+    /** True when nothing would be lost, or the learner agreed to lose it. */
+    mayLeave: () => Promise<boolean>;
     release: MutableRefObject<(() => void) | null>;
     /** Written on every render: does a close have work to lose? */
     holdsWork: MutableRefObject<boolean>;
 }) {
     const { t } = useTranslation();
     const openProject = useStore(s => s.openProject);
+    const openWordList = useStore(s => s.openWordList);
     const projects = useStore(s => s.projects);
     const uiLanguage = useStore(s => s.uiLanguage);
+    // No model connected: writing a course cannot start, and the form says so
+    // before anything is typed, with the two ways that need no model here.
+    // Unknown (not asked yet, or the ask failed) is not "none": the run itself
+    // still says it in that case.
+    const [noModel, setNoModel] = useState(false);
+    useEffect(() => {
+        let live = true;
+        // Both: nothing connected (what the notice says) and no model on the
+        // course job's own list either (a job can have one of its own).
+        api.getAIStatus().then(s => { if (live) setNoModel(isAINotConnected(s) && s.coursesReady === false); }).catch(() => { });
+        return () => { live = false; };
+    }, []);
 
     // A plain open asks first: create or import. A form handed back (a run's
-    // Back, the assistant's "Open in New course") opens on the form itself.
-    const [createMode, setCreateMode] = useState<'choose' | 'ai' | 'external' | 'import'>(draft ? 'ai' : 'choose');
+    // Back, the assistant's "Open in New course") opens on the form itself, and
+    // a course link the app was opened with opens on Import.
+    const [createMode, setCreateMode] = useState<'choose' | 'ai' | 'external' | 'import'>(draft || toForm ? 'ai' : courseLink ? 'import' : 'choose');
     // The chatbot path's own fields and the reply pasted back, kept here so a
     // step back (its ←, the system's Back) does not drop them.
     const [brief, setBrief] = useState<BriefKept>({ level: '', goal: '', reply: '' });
@@ -172,6 +197,8 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
     const [newColor, setNewColor] = useState(() => draft?.color || freeColour(projects));
     const [newIcon, setNewIcon] = useState(() => draft?.icon || DEFAULT_PROJECT_ICON);
     const [newLanguage, setNewLanguage] = useState(draft?.language ?? '');
+    // Auto by default: the AI judges the size, as before the row existed.
+    const [newSize, setNewSize] = useState<SizeChoice>(draft?.size ?? 'auto');
     const [files, setFiles] = useState<SourceFile[]>(() => fromDraft(draft?.documents));
     // The name field has been typed in: a file's title never overwrites that.
     const nameTyped = useRef(!!draft?.name);
@@ -200,6 +227,8 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
     };
     // A read that finishes after the dialog closed lets its file go too.
     const mounted = useRef(false);
+    /** The file batches still to send, one request at a time (addFiles). */
+    const stageQueue = useRef<Promise<void>>(Promise.resolve());
     useEffect(() => {
         mounted.current = true;
         // Create swaps this form for the run's screen in the same box: have
@@ -216,12 +245,17 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
 
     // Read one batch of files on the server and fill in their rows (`keys`,
     // in the same order).
-    const stageBatch = useCallback((send: File[], keys: string[]) => {
-        api.stageDocumentFiles(send).then(({ documents }) => {
+    const stageBatch = useCallback((send: File[], keys: string[]): Promise<void> => {
+        return api.stageDocumentFiles(send).then(({ documents }) => {
             if (!mounted.current) {
                 for (const d of documents) if (d.ok) void api.discardStagedDocument(d.id).catch(() => { });
                 return;
             }
+            // A row removed while its batch was read: nothing will claim it.
+            keys.forEach((key, i) => {
+                const d = documents[i];
+                if (d?.ok && !filesRef.current.some(f => f.key === key)) void api.discardStagedDocument(d.id).catch(() => { });
+            });
             setFiles(prev => prev.map(f => {
                 const i = keys.indexOf(f.key);
                 return i < 0 ? f : { ...f, status: 'done', doc: documents[i] };
@@ -249,27 +283,23 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
         const entries: SourceFile[] = picked.map((f) => ({
             key: `src-${++rowCount.current}`, name: f.name, size: f.size,
             status: f.size > MAX_FILE_BYTES ? 'done' : 'reading',
-            error: f.size > MAX_FILE_BYTES ? t("Over the 25 MB limit for one file.") : undefined,
+            error: f.size > MAX_FILE_BYTES ? t("Over the {{mb}} MB limit for one file.", { mb: Math.round(MAX_FILE_BYTES / 1024 / 1024) }) : undefined,
         }));
         filesRef.current = [...filesRef.current, ...entries];
         setFiles(prev => [...prev, ...entries]);
         const sendable = entries.flatMap((e, i) => (e.status === 'reading' ? [{ file: picked[i], key: e.key }] : []));
-        // In batches: a folder can be a hundred files, and one request is
-        // capped at 256 MB (server/routes/documents.js), so ten 25 MB PDFs
-        // would fail together. Each batch fills its own rows.
-        const batches: { file: File; key: string }[][] = [];
-        let bytes = 0;
-        for (const item of sendable) {
-            const last = batches[batches.length - 1];
-            if (!last || last.length >= STAGE_BATCH_FILES || bytes + item.file.size > STAGE_BATCH_BYTES) {
-                batches.push([item]);
-                bytes = item.file.size;
-            } else {
-                last.push(item);
-                bytes += item.file.size;
-            }
+        // In batches: a folder can be a hundred files, and one request carries
+        // at most one largest file (server/routes/documents.js), so ten large
+        // PDFs would fail together. Each batch fills its own rows. One after
+        // another: the server reads one file at a time, and batches sent
+        // together would pile up on the learner's disk waiting for it.
+        for (const batch of uploadBatches(sendable, b => b.file.size)) {
+            stageQueue.current = stageQueue.current.then(() => {
+                // A row removed while its batch waited is not sent.
+                const kept = batch.filter(b => filesRef.current.some(f => f.key === b.key));
+                return mounted.current && kept.length ? stageBatch(kept.map(b => b.file), kept.map(b => b.key)) : undefined;
+            });
         }
-        for (const batch of batches) stageBatch(batch.map(b => b.file), batch.map(b => b.key));
     }, [stageBatch, addToast, t]);
 
     // Read one link (or a transcript pasted for it) into its row, by its own
@@ -376,7 +406,8 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
     const name = newName.trim();
     // What the button waits for, said beside it rather than left to a greyed
     // button to imply.
-    const blockedAI = reading ? t("Reading your material…")
+    const blockedAI = noModel ? t("Connect an AI model to create a course.")
+        : reading ? t("Reading your material…")
         : !name && !usable.length ? t("Type a name, or add a link or a file, to start.")
             : '';
     // A link pasted into the Name: the learner meant it as material.
@@ -400,6 +431,7 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
             icon: newIcon || 'brain',
             language: newLanguage,
             documents: claimable,
+            size: newSize,
         });
         onClose();
         openCreationRun(key);
@@ -410,12 +442,19 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
     // view that replaced it, the way the dialog's own open does
     // (`useDialogFocus`), or a keyboard or a screen reader is left on the page.
     const moved = useRef(false);
-    const go = (mode: typeof createMode) => { moved.current = true; setCreateMode(mode); };
+    // The view the chatbot view was opened from: the import view, or the form
+    // when no model is connected.
+    const externalFrom = useRef<'import' | 'ai'>('import');
+    const go = (mode: typeof createMode) => {
+        moved.current = true;
+        if (mode === 'external') externalFrom.current = createMode === 'ai' ? 'ai' : 'import';
+        setCreateMode(mode);
+    };
     // Past the first choice, the title's ← says how to come back. The chatbot
-    // view is reached FROM the import view, so its ← goes there. Before paint,
+    // view's ← goes back to the view it was opened from. Before paint,
     // with the height (`onChoosing`), so the head never shows the old step's.
     useLayoutEffect(() => {
-        onBack(createMode === 'choose' ? null : () => go(createMode === 'external' ? 'import' : 'choose'));
+        onBack(createMode === 'choose' ? null : () => go(createMode === 'external' ? externalFrom.current : 'choose'));
         // Gone with the step: a closed window opens again without the last one's ←.
         return () => onBack(null);
         // `go` only sets state and a ref.
@@ -526,7 +565,8 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
                     />
                 )}
             </Field>
-            <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} />
+            <CourseSizeField size={newSize} setSize={setNewSize} />
+            <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} fit={wide} />
             <SourceFiles files={files} onAdd={addFiles} onRemove={removeFile} onLinks={addLinks} fixes={linkFixes} draft={linkDraft} onDraft={setLinkDraft} />
         </>
     );
@@ -562,7 +602,7 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
                             <Choice
                                 icon={<FileInput className="h-5 w-5" />}
                                 title={t("Import a course")}
-                                line={t("A course file, an Anki deck, or a course another chatbot wrote.")}
+                                line={t("A course file, an Anki deck, a word list, or a course another chatbot wrote.")}
                                 onClick={() => go('import')}
                             />
                         </div>
@@ -577,7 +617,7 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
                         />
                     ) : createMode === 'import' ? (
                         <div className="space-y-4">
-                            <ProjectImportZone onDone={onCancel} />
+                            <ProjectImportZone onDone={onCancel} link={courseLink ?? ''} />
                             {/* A course another chatbot wrote is an import too,
                                 so it is offered HERE rather than from a menu
                                 beside the import button, whose first item would
@@ -586,14 +626,44 @@ function NewProjectForm({ draft, onClose, onCancel, release, holdsWork, onChoosi
                                 course — rather than "Paste…", the last step of
                                 it. */}
                             {/* `wrap`: on a phone (and in most languages) the
-                                label takes two lines. */}
-                            <Button variant="subtle" wrap icon={<MessageSquare className="h-4 w-4 shrink-0" />} onClick={() => go('external')}>
-                                {t("Or make a course with an external chatbot")}
-                            </Button>
+                                label takes two lines. Not beside a course a
+                                link brought: that screen has one thing to do. */}
+                            {!courseLink && (
+                                <Button variant="subtle" wrap icon={<MessageSquare className="h-4 w-4 shrink-0" />} onClick={() => go('external')}>
+                                    {t("Or make a course with an external chatbot")}
+                                </Button>
+                            )}
                         </div>
                     ) : (
                         <div className="space-y-4">
+                            {/* Nothing connected: say so before anything is typed,
+                                with every way on in one group: the home card's
+                                and the assistant's connect buttons, and the
+                                import view's chatbot route, which needs no
+                                model at all. */}
+                            {noModel && (
+                                <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-800/50 dark:bg-amber-900/20">
+                                    <Bot className="mt-px h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                                    <div className="min-w-0 flex-1">
+                                        <p className="text-sm font-medium text-amber-900 dark:text-amber-200">{t("Writing a course needs an AI model")}</p>
+                                        <p className="mt-0.5 text-sm text-amber-800 dark:text-amber-300">
+                                            {t("Connect one, or have a chatbot you already use write the course and import it here.")}
+                                        </p>
+                                        <div className="mt-3">
+                                            <ConnectAIActions returnTo={window.location.pathname} confirmLeave={mayLeave} onLeave={onCancel} onChatbot={() => go('external')} />
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                             {form}
+                            {/* A word list is made here, not only imported: typed,
+                                pasted or opened, in its own dialog with a preview
+                                of every card. A list FILE dropped on the import
+                                zone opens the same dialog. Narrow, it runs to the
+                                fields' right edge, as they and Create do. */}
+                            <Button variant="subtle" wrap block={!wide} icon={<ListPlus className="h-4 w-4 shrink-0" />} onClick={async () => { if (!(await mayLeave())) return; onCancel(); openWordList(); }}>
+                                {t("Or make flashcards from a word list")}
+                            </Button>
                         </div>
                     )}
                 </div>

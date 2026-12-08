@@ -146,11 +146,11 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
  * mark rides beside it. Plain caption text, not a control: the model's name is
  * on hover, and a screen reader hears the one keyed sentence with it.
  */
-function WrittenByAi({ model }: { model: string | null }) {
+export function WrittenByAi({ model }: { model: string | null }) {
     const { t } = useTranslation();
     const named = model ? t('Written by AI ({{model}})', { model }) : t('Written by AI');
     return (
-        <span className="me-1 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400" title={model ? named : undefined} data-ai-written="">
+        <span className="relative me-1 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400" title={model ? named : undefined} data-ai-written="">
             <span aria-hidden="true">{t('Written by AI')}</span>
             <span className="sr-only">{named}</span>
         </span>

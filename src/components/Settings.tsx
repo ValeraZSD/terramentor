@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSettingsSnapshot } from './settings/settingsSnapshot';
@@ -39,7 +40,7 @@ import { useAppBack } from '../utils/appBack';
 export default function Settings() {
     const { t: tr } = useTranslation();
     const location = useLocation();
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
 
     const scrollerRef = useRef<HTMLDivElement>(null);
     const width = useElementWidth(scrollerRef);
@@ -128,7 +129,7 @@ export default function Settings() {
         // The scrollbar's room is kept whether or not the section is long, so
         // opening a short one never moves the measured width across the line
         // between the two shapes.
-        <div ref={scrollerRef} className="h-full overflow-auto [scrollbar-gutter:stable] bg-slate-100 dark:bg-slate-900" data-settings-root>
+        <div ref={scrollerRef} className="h-full overflow-auto [scrollbar-gutter:stable] page-canvas [--lane:32rem]" data-settings-root>
             <div className={`max-w-5xl mx-auto pb-12 ${narrow ? 'p-4' : 'p-6'}`}>
                 <div className={narrow ? 'mb-4' : 'mb-6'}>
                     <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold text-slate-900 dark:text-white focus:outline-none">

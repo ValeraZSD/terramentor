@@ -16,7 +16,6 @@ dist
 .git
 .gitignore
 .gitattributes
-.githooks
 .github
 
 # Personal data — never in an image.

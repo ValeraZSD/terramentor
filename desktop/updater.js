@@ -43,7 +43,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { join } from 'node:path';
 import {
-    SIGNATURE_NAME, UPDATE_DIR, appTopLevel, fileListRef, parseFileList, readJson, safeRelPath, sha256, swapIn, undoSwap, verifySignedManifest, verifyTree,
+    SIGNATURE_NAME, UPDATER_START_ENV, UPDATE_DIR, appTopLevel, fileListRef, parseFileList, readJson, safeRelPath, sha256, swapIn, undoSwap, verifySignedManifest, verifyTree,
 } from './updateCore.js';
 import { compareVersions } from '../server/version.js';
 import { newNonce, provesInstance, readInstanceKeyFile } from '../server/instanceKey.js';
@@ -126,9 +126,20 @@ function probe(port, nonce, ms = 1500) {
  *  version (it answers anyone who asks), and none is needed: the processes of
  *  the old version are gone (`waitForExit`), so a server on this library is
  *  the one just started. A probe that does name a version must name this one.
- *  `exited` ends the wait early: a launcher that quit has nothing left to come up. */
-async function waitHealthy({ version, exited }) {
+ *  A start that quit ends the wait early: it has nothing left to come up.
+ *  With `restart` (the new version on trial), one that quit with 0 and left
+ *  nothing answering handed itself to a copy holding the app's single-instance
+ *  lock. That copy may be starting the version itself (a person's start after
+ *  the swap), so the wait goes on to its limit; or it may be going away (the
+ *  tray of a start that stepped aside mid-swap, launcher.js, lets go within a
+ *  second), so the version is started again, twice: 1 second after the first
+ *  start ended, then 4 seconds after the second one ended.
+ *  Each start that meets a live copy asks it for a window, hence so few. */
+const HAND_OFF_DELAYS_MS = [1000, 4000];
+async function waitHealthy({ version, run, restart = null }) {
     const until = Date.now() + (plan.timeoutMs || 120_000);
+    let handOffs = 0;
+    let handedOffAt = null;
     while (Date.now() < until) {
         for (const port of plan.ports || []) {
             const nonce = newNonce();
@@ -138,7 +149,17 @@ async function waitHealthy({ version, exited }) {
         }
         // A version on trial that cannot start says so in this file and exits
         // (launcher.js `fatal`); either sign ends the wait.
-        if (exited() || existsSync(join(upd, 'start-failed.txt'))) return { ok: false, why: 'exited' };
+        if (existsSync(join(upd, 'start-failed.txt'))) return { ok: false, why: 'exited' };
+        if (run().exited()) {
+            if (!restart || run().code() !== 0) return { ok: false, why: 'exited' };
+            if (handedOffAt === null) handedOffAt = Date.now();
+            else if (handOffs < HAND_OFF_DELAYS_MS.length && Date.now() - handedOffAt >= HAND_OFF_DELAYS_MS[handOffs]) {
+                handOffs += 1;
+                handedOffAt = null;
+                log('the new version\'s start handed itself on and ended; starting it again');
+                restart();
+            }
+        }
         await pause(500);
     }
     return { ok: false, why: 'timeout' };
@@ -146,12 +167,15 @@ async function waitHealthy({ version, exited }) {
 
 function start() {
     const { target, args = [] } = plan.relaunch;
-    const child = spawn(target, args, { cwd: appRoot, detached: true, stdio: 'ignore', env: process.env });
+    // Marked as the updater's: launcher.js never takes it for a start that
+    // came while the files were moving (updateCore.js `startsMidSwap`).
+    const child = spawn(target, args, { cwd: appRoot, detached: true, stdio: 'ignore', env: { ...process.env, [UPDATER_START_ENV]: '1' } });
     let gone = false;
-    child.on('exit', () => { gone = true; });
+    let code = null;
+    child.on('exit', (c) => { gone = true; code = c; });
     child.on('error', (e) => { gone = true; log(`could not start ${target}: ${e.message}`); });
     child.unref();
-    return { child, exited: () => gone };
+    return { child, exited: () => gone, code: () => code };
 }
 
 /** Stop a version that did not come up, and everything it started. */
@@ -259,8 +283,8 @@ function finish(result) {
     // 4–5. Start it and watch.
     rmSync(join(upd, 'start-failed.txt'), { force: true });
     const t0 = Date.now();
-    const run = start();
-    const up = await waitHealthy({ version: ready.version, exited: run.exited });
+    let run = start();
+    const up = await waitHealthy({ version: ready.version, run: () => run, restart: () => { run = start(); } });
     if (up.ok) {
         // The result before the journal: an open page asks again only while
         // the journal is there (`trial`), so a result written after it, behind
@@ -277,8 +301,14 @@ function finish(result) {
     }
 
     log(`${ready.version} did not come up (${up.why}); putting ${installed} back`);
-    stop(run.child);
-    await waitForExit([run.child.pid].filter(Boolean), 15_000);
+    // A start that ended long ago (it handed itself on) keeps its pid only on
+    // paper: the system may have given it to another program since.
+    if (!run.exited()) {
+        stop(run.child);
+        await waitForExit([run.child.pid].filter(Boolean), 15_000);
+    }
+    // A copy it handed itself to, if one still holds the lock, is not this
+    // updater's to stop; the old version's start below hands itself to it in turn.
     try {
         await undoSwap({ journal, journalFile });
     } catch (e) {
@@ -301,8 +331,10 @@ function finish(result) {
         // show it under Details without repeating the sentence above.
         ...(said ? { said } : {}),
     });
+    // No second start here: a tray older than this updater ends with 0 after
+    // showing why it could not start, and a retry would only show that box again.
     const back = start();
-    const ok = await waitHealthy({ version: installed, exited: back.exited });
+    const ok = await waitHealthy({ version: installed, run: () => back });
     log(ok.ok ? `${installed} is running again` : `${installed} did not come back up (${ok.why})`);
 })().catch((e) => {
     log(`unexpected: ${e.stack || e.message}`);

@@ -5,18 +5,21 @@ import express from 'express';
 import cors from 'cors';
 import db, { DB_PATH } from './database.js';
 import { aiConcurrency, withAnswerScope } from './ai.js';
-import { identifyRemoteAccess, ownerPresent, requireAuth } from './auth.js';
+import { manifestFacts } from './promptContext.js';
+import { identifyRemoteAccess, mayPressUpdates, ownerPresent, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
+import { taskStore } from './taskStore.js';
 import { failureFacts, logActivity } from './activityLog.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isAllowedOrigin, originGuard } from './originGuard.js';
-import { hostedGuard, trustProxySetting } from './hosted.js';
-import { siteNoteReader } from './siteLibrary.js';
+import { extension } from './extension.js';
 import { compressJson, precompressedStatic } from './httpCompression.js';
 import { slowRequestLog } from './slowLog.js';
 import { errorBody, keyed } from './clientError.js';
+import { freshPasswordWhen } from './reauth.js';
+import { settingSpec } from './settingsSchema.js';
 import { buildId } from './buildId.js';
 import { SANDBOX_FRAME_PATH, sendSandboxFrame } from './sandboxFrame.js';
 import { RUNNER_FRAME_PATH, sendRunnerFrame } from './runnerFrame.js';
@@ -48,7 +51,6 @@ import * as visualsApi from './routes/visuals.js';
 import * as flashcardsApi from './routes/flashcards.js';
 import * as bulkGenerationApi from './routes/bulkGeneration.js';
 import * as optimizersApi from './routes/optimizers.js';
-import * as insightsApi from './routes/insights.js';
 import * as todayApi from './routes/today.js';
 import * as createProjectApi from './routes/createProject.js';
 import * as searchApi from './routes/search.js';
@@ -95,27 +97,23 @@ tasks.setRunScope(withAnswerScope);
 // providers echo the request back.
 tasks.setTaskObserver(({ phase, id, kind, projectId, ms, origin }) => {
     const what = origin ? `${kind} · from ${origin}` : kind;
-    const why = phase === 'error'
-        ? failureFacts(tasks.listTasks().find(t => t.id === id)?.failure)
-        : null;
+    const failure = phase === 'error' ? tasks.listTasks().find(t => t.id === id)?.failure : null;
+    // ...and what the failed call's topic context held, by piece name and size.
+    const context = failure ? manifestFacts(failure.context) : '';
+    const why = phase === 'error' ? failureFacts(failure) + (context ? ` · ${context}` : '') : null;
     // `unusable` follows a `done` of the same task: the browser could not
     // draw what it returned (tasks.resultUnusable). A warning, not a second
     // error for one run.
     logActivity({
         area: 'task',
         event: `task.${phase}`,
-        level: phase === 'error' ? 'error' : phase === 'unusable' ? 'warn' : 'info',
+        level: phase === 'error' ? 'error' : phase === 'unusable' || phase === 'interrupted' ? 'warn' : 'info',
         ms,
         projectId: projectId ?? undefined,
         detail: why ? `${what} · ${why}` : what,
     });
 });
 
-// Trust a loopback proxy only (e.g. `tailscale serve` → localhost). This lets
-// req.secure / X-Forwarded-Proto be honoured for the cookie Secure flag without
-// trusting arbitrary client-supplied forwarding headers. A hosted copy also
-// trusts the reverse proxy in its private container network (server/hosted.js).
-app.set('trust proxy', trustProxySetting());
 // First in the chain on purpose: this measures what the CLIENT waited for, so it
 // has to start counting before the body parser and the auth gate. Silent unless
 // a request crosses a second. See server/slowLog.js.
@@ -354,21 +352,29 @@ const tailMiddleware = app.takeRoutes();
  * instances, which is what a second app in a test wants.
  */
 export function createApp({ port = () => Number(process.env.PORT) || 3001, onShutdown = () => {} } = {}) {
+    // Here, not at import: a process that only imports this module (a link
+    // test, a tool) must not mark another process's running tasks as stopped.
+    // After the observer (set at import): the tasks the last process left are
+    // logged once, as `task.interrupted`, by the start that finds them
+    // (server/taskStore.js). A second app in one process lists nothing twice.
+    tasks.setTaskStore(taskStore);
     const app = express();
+    const hooks = extension();
+    // Trust a loopback proxy only (e.g. `tailscale serve` → localhost). This lets
+    // req.secure / X-Forwarded-Proto be honoured for the cookie Secure flag without
+    // trusting arbitrary client-supplied forwarding headers. An extension may
+    // name its own (server/extension.js `trustProxy`).
+    app.set('trust proxy', hooks.trustProxy ?? 'loopback');
     const mounted = new Set();
     const mount = (block) => { mountRoutes(app, block); mounted.add(block); };
     mount(headMiddleware);
-    // A library run by a site's front desk: who the front desk says this is
-    // (server/siteLibrary.js). A no-op anywhere else.
-    app.use(siteNoteReader);
+    // An extension's own guard (server/extension.js `requestGuard`): first on
+    // every /api request, the public auth routes included.
+    if (typeof hooks.requestGuard === 'function') app.use('/api', hooks.requestGuard);
     // Which other device this is, if it may come in without the password
     // (server/devices.js): read once here, before the public auth routes, so
     // the status probe and the gate below answer the same question the same way.
     app.use('/api', identifyRemoteAccess);
-    // A hosted copy refuses what acts on the server rather than the library
-    // (server/hosted.js), the public auth routes included: removing the
-    // password is one of them.
-    app.use('/api', hostedGuard);
     app.use(PUBLIC_JSON_PATHS, publicJson);
     mount(authApi.routes);
 
@@ -423,15 +429,19 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // window mode, restore a library) act on the COMPUTER. A device that is in
     // without a password (server/devices.js) may read them but not press them:
     // quitting from a phone in a hotel leaves nobody to start it again. A
-    // password session may, as before. Updating is one of them: downloading,
-    // installing and the update check's settings replace what runs on the
-    // computer, and the panel stays readable from anywhere.
+    // password session may, as before. Updating is one of them while a password
+    // is set: downloading, installing and the update check's settings replace
+    // what runs on the computer. With none, a device that is in may update too
+    // (auth.js mayPressUpdates); the panel stays readable from anywhere.
     const onTheComputer = (req, res, next) => {
         if (req.method === 'GET' || ownerPresent(req)) return next();
         res.status(403).json(keyed('Only on the computer itself, or with the password'));
     };
     app.use('/api/desktop', onTheComputer);
-    app.use('/api/updates', onTheComputer);
+    app.use('/api/updates', (req, res, next) => {
+        if (req.method === 'GET' || mayPressUpdates(req)) return next();
+        res.status(403).json(keyed('Only on the computer itself, or with the password'));
+    });
     // Where prompts, documents and keys go is the computer's to decide too: the
     // same rows the settings writer keeps for it ('network' in
     // settingsSchema.js) are also written by adding, editing, choosing or
@@ -453,6 +463,40 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     app.use('/api/search/keys', (req, res, next) =>
         (/^\/[^/]+\/test$/.test(req.path) ? next() : onTheComputer(req, res, next)));
     app.use('/api/embeddings/settings', onTheComputer);
+    // With a password set, a change to an AI key, or to where the model's
+    // calls and the search terms go, takes the password again within the last
+    // five minutes (server/reauth.js). After onTheComputer, so a device let in
+    // without the password is refused for being one, not asked for a password.
+    // Each family asks for every write but the ones named here, so a route
+    // added later asks until it is let off on purpose.
+    const writes = (req) => req.method !== 'GET' && req.method !== 'HEAD';
+    const DIRECT = /^\/[^/]+\/(test|plan-notice|use)\/?$/i;
+    app.use('/api/ai/key', freshPasswordWhen(writes));
+    app.use('/api/ai/openrouter', freshPasswordWhen(req =>
+        // The return only spends an attempt a confirmed start made, and may
+        // come back after the window has closed.
+        writes(req) && !/^\/finish\/?$/i.test(req.path)));
+    app.use('/api/ai/chatgpt', freshPasswordWhen(writes));
+    app.use('/api/ai/connections', freshPasswordWhen(req => writes(req)
+        // Testing a key or an address saves nothing; using, testing or
+        // reading a saved connection changes no key and no address; nor does
+        // picking another model on one. Switching between connections already
+        // saved (here and in /api/ai/jobs) is not asked: it reaches only an
+        // address and key the owner saved.
+        && !(req.method === 'POST' && req.body?.testOnly)
+        && !(req.method === 'POST' && DIRECT.test(req.path))
+        && !(req.method === 'PATCH' && ['apiKey', 'baseUrl', 'region'].every(f => req.body?.[f] === undefined))));
+    app.use('/api/search/keys', freshPasswordWhen(req => writes(req) && !(req.method === 'POST' && /^\/[^/]+\/test\/?$/i.test(req.path))));
+    app.use('/api/settings', freshPasswordWhen(req => {
+        if (!writes(req)) return false;
+        let key;
+        try { key = decodeURIComponent(req.path.split('/')[1] || ''); } catch { return true; }
+        // A write that names no row in its path could carry any row in its body.
+        return !key || settingSpec(key)?.sensitivity === 'network';
+    }));
+    // The embeddings provider decides where document text goes; switching the
+    // feature on or naming its model does not.
+    app.use('/api/embeddings/settings', freshPasswordWhen(req => writes(req) && req.body?.provider !== undefined));
     if (desktop) app.use(desktop.protectedRouter);
 
     mount(projectsApi.listRoutes);
@@ -478,8 +522,6 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(bulkGenerationApi.routes);
     mount(flashcardsApi.cardRoutes);
     mount(optimizersApi.routes);
-    mount(insightsApi.routes);
-    mount(todayApi.briefingRoutes);
     mount(createProjectApi.routes);
     mount(searchApi.routes);
     mount(documentsApi.routes);

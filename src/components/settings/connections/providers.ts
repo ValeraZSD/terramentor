@@ -35,17 +35,24 @@ export interface ProviderInfo {
     keyPlaceholder?: string;
     /** Where the key is made, in words for the link. */
     keyWhere?: string;
+    /**
+     * The provider's own page where a spending limit is set: per key on
+     * OpenRouter, per project or organization on OpenAI, per workspace on
+     * Anthropic. A key with a limit costs at most the limit if it leaks. Only
+     * where the provider documents one; the app sets no limit of its own.
+     */
+    limitUrl?: string;
     /** Each region's name, by the id the server's table uses. */
     regions?: Record<string, string>;
 }
 
 export const PROVIDERS: ProviderInfo[] = [
-    { kind: 'openrouter', group: 'signin', name: 'OpenRouter', mono: 'OR', blurb: k("Models from every major lab with one account, paid as you use them."), keyPlaceholder: 'sk-or-…', keyWhere: 'openrouter.ai' },
+    { kind: 'openrouter', group: 'signin', name: 'OpenRouter', mono: 'OR', blurb: k("Models from every major lab with one account, paid as you use them."), keyPlaceholder: 'sk-or-…', keyWhere: 'openrouter.ai', limitUrl: 'https://openrouter.ai/settings/keys' },
     { kind: 'chatgpt', group: 'signin', name: 'ChatGPT', mono: 'C', blurb: k("Sign in and use your own ChatGPT Plus or Pro plan. No key."), },
-    { kind: 'anthropic', group: 'key', name: 'Anthropic', family: 'Claude', mono: 'A', blurb: k("Claude, with your own Anthropic API key and its credit."), keyPlaceholder: 'sk-ant-…', keyWhere: 'console.anthropic.com' },
+    { kind: 'anthropic', group: 'key', name: 'Anthropic', family: 'Claude', mono: 'A', blurb: k("Claude, with your own Anthropic API key and its credit."), keyPlaceholder: 'sk-ant-…', keyWhere: 'platform.claude.com', limitUrl: 'https://platform.claude.com/settings/spend-limits' },
     // "API" in the name: beside "ChatGPT" (a plan, signed in) a bare "OpenAI"
     // was read as the same thing.
-    { kind: 'openai', group: 'key', name: 'OpenAI API', family: 'GPT', mono: 'O', blurb: k("GPT models, with your own OpenAI API key."), keyPlaceholder: 'sk-…', keyWhere: 'platform.openai.com' },
+    { kind: 'openai', group: 'key', name: 'OpenAI API', family: 'GPT', mono: 'O', blurb: k("GPT models, with your own OpenAI API key."), keyPlaceholder: 'sk-…', keyWhere: 'platform.openai.com', limitUrl: 'https://platform.openai.com/settings/organization/limits' },
     { kind: 'gemini', group: 'key', name: 'Google', family: 'Gemini', mono: 'G', blurb: k("Gemini models, with your own Google AI Studio key."), keyPlaceholder: 'AIza…', keyWhere: 'aistudio.google.com' },
     // The labs. Each region is a separate account with its own keys, which is
     // why the region is asked with the key and not later.
@@ -79,6 +86,13 @@ export const PROVIDER_GROUPS: ProviderGroup[] = [
 
 export const providerOf = (kind: ConnectionKind) => PROVIDERS.find(p => p.kind === kind) ?? PROVIDERS[PROVIDERS.length - 1];
 
+/** Where a spending limit for this kind of key is set, or null where the
+ *  provider has none to point at (a model on this computer, a plan). */
+export function limitLinkOf(kind: ConnectionKind): { url: string; site: string } | null {
+    const url = PROVIDERS.find(p => p.kind === kind)?.limitUrl;
+    return url ? { url, site: new URL(url).hostname } : null;
+}
+
 /** Said after a refused key where keys are made per region: a key from another
  *  region is refused exactly like a mistyped one. */
 export const REGION_KEY_HINT = k("A key works only in the region it was made in, so check the region too.");
@@ -95,6 +109,7 @@ export const FAILURE_TEXT: Record<ConnectionFailure, string> = {
     needs_model: k("This provider does not list its models. Type the model's name as its documentation writes it, then test again."),
     plan_limit: k("Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage."),
     plan_not_eligible: k("This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it."),
+    spend_limit: k("The key works, but a spending limit set at the provider is used up. Raise the limit on the provider's site, then test again."),
     other: k("The provider answered with an error."),
 };
 

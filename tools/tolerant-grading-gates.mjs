@@ -171,7 +171,7 @@ const sittings = read('server/agentSittings.js');
 check("an agent's sitting is graded under the same setting, read once per sitting",
     sittings.includes("const forgiveSpelling = getSetting('forgive_spelling', 'off') === 'on';")
     && sittings.includes('gradeLocally(q, answer, { forgiveSpelling })')
-    && /gradeOne\(d\.question, answers\[i\], \{ form: s\.form, forgiveSpelling \}\)/.test(sittings));
+    && /gradeOne\(d\.question, answers\[i\], \{ form: s\.form, forgiveSpelling, nodeId: s\.nodeId \}\)/.test(sittings));
 check('Settings → Learning has the switch', read('src/components/settings/LearningSettings.tsx').includes('setting-forgive-spelling'));
 check('the line under a fill-in box says slips are forgiven only while they are',
     /forgiven/.test(clientFormats.answerHint(fill('x'), true)) && /Spelling counts/.test(clientFormats.answerHint(fill('x'), false))
@@ -179,7 +179,7 @@ check('the line under a fill-in box says slips are forgiven only while they are'
 const hintReaders = ['src/components/feed/InlineQuestion.tsx', 'src/components/MasteryGateModal.tsx']
     .filter(p => /formatOf\([^)]*\)\.hint|format\.hint/.test(read(p)) || !/answerHint\(/.test(read(p)));
 check('every answer screen reads the hint through answerHint, never the plain one', hintReaders.length === 0, hintReaders.join(', '));
-check('the feed verdict shows the spelling note', /result\.correct && <SpellingNote/.test(read('src/components/feed/InlineQuestion.tsx')));
+check('the feed verdict shows the spelling note', /final\.correct && <SpellingNote/.test(read('src/components/feed/InlineQuestion.tsx')));
 check('the quiz and check review show it too', /correct && answer && <SpellingNote/.test(read('src/components/answer/AnswerReviewItem.tsx')));
 
 section('the headline over a forgiven slip');
@@ -188,8 +188,8 @@ check('a slip marked right is headed "Correct, with a spelling slip"',
 check('...an exact answer plain "Correct"', clientFormats.correctVerdict(fill('photosynthesis'), 'Photosynthesis') === 'Correct');
 const feedQuestion = read('src/components/feed/InlineQuestion.tsx');
 check('the feed verdict and its spoken line both take that headline',
-    /const correctLine = t\(correctVerdict\(question, result\?\.answer/.test(feedQuestion)
-    && /result\.correct \? correctLine/.test(feedQuestion) && /shown === 'correct' \? correctLine/.test(feedQuestion));
+    /const correctLine = retry === 'tried' \? t\("Right this time"\) : t\(correctVerdict\(question, final\?\.answer/.test(feedQuestion)
+    && /const headline = said === 'correct' \? correctLine/.test(feedQuestion) && /\{headline\}/.test(feedQuestion));
 check('...and the note under it then gives only the spelling', /<SpellingNote [^>]*headed/.test(feedQuestion));
 
 // The real SpellingOffer and SpellingNote, mounted with React in jsdom; the
@@ -263,7 +263,7 @@ section('the switch offered after a near miss');
         const { el, done } = render('offer', near);
         const button = el.querySelector('[data-spelling-offer] button');
         check('switch off, a letter off: the line and its button are offered',
-            !!button && /Only a letter or two off/.test(el.textContent) && /Forgive small spelling slips from now on/.test(button.textContent), el.innerHTML);
+            !!button && /Only the spelling is off/.test(el.textContent) && /Forgive small spelling slips from now on/.test(button.textContent), el.innerHTML);
         check('...in a live region, as the report line beside it', el.querySelector('[data-spelling-offer]')?.getAttribute('aria-live') === 'polite');
         act(() => button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })));
         check('pressing it turns the setting on', turnedOn.length === 1 && turnedOn[0] === true, JSON.stringify(turnedOn));
@@ -273,6 +273,15 @@ section('the switch offered after a near miss');
             el.querySelector('[data-spelling-offer="on"]') && /next answer on, small spelling slips count as right/.test(el.textContent) && /Settings, under Learning/.test(el.textContent) && !el.querySelector('button'), el.innerHTML);
         check('...and focus moves to that line, not to the page (the button left)',
             doc.activeElement === el.querySelector('[data-spelling-offer="on"]'), String(doc.activeElement?.outerHTML).slice(0, 120));
+        done();
+    }
+    {
+        // A phrase forgives a slip in EVERY word, so the line must not count
+        // letters: "a letter or two" is false for two words each a letter off.
+        state();
+        const { el, done } = render('offer', { question: fill('cellular respiration'), answer: 'celluar respiraton', projectId: 1 });
+        check('a phrase with a slip in each word: offered, and the line counts no letters',
+            !!el.querySelector('[data-spelling-offer] button') && !/letter/i.test(el.textContent), el.innerHTML);
         done();
     }
     {
@@ -318,9 +327,11 @@ section('the switch offered after a near miss');
         done();
     }
     check('the feed offers it under a wrong verdict, not under "Not marked"',
-        /!result\.correct && !result\.unsure && <SpellingOffer question=\{question\} answer=\{result\.answer\} projectId=\{projectId\}/.test(feedQuestion));
+        /!final\.correct && !final\.unsure && <SpellingOffer question=\{question\} answer=\{final\.answer\} projectId=\{projectId\}/.test(feedQuestion));
     check('the quiz and check review offer it under a wrong answer, never on a mock exam (graded strictly)',
-        /!correct && answer && surface !== 'mock' && <SpellingOffer question=\{question\} answer=\{answer\} projectId=\{projectId\}/.test(read('src/components/answer/AnswerReviewItem.tsx')));
+        // `missed`: wrong and marked (an answer the checker never judged gets no offer).
+        /\bconst missed = !correct && !unmarked;/.test(read('src/components/answer/AnswerReviewItem.tsx'))
+        && /\bmissed && answer && surface !== 'mock' && <SpellingOffer question=\{question\} answer=\{answer\} projectId=\{projectId\}/.test(read('src/components/answer/AnswerReviewItem.tsx')));
     check('...and the mock exam grades without the setting, so the line above stays needed',
         /gradeLocally\(safeParse\(part\.item\) \|\| \{\}, text\)/.test(read('server/mockExams.js')));
     // Every review mount names its course: the offer stays silent without one.

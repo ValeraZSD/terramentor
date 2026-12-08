@@ -13,6 +13,7 @@ import { isLocalNetworkUrl } from '../netSafety.js';
 // A model connected or changed: courses still without search words are asked
 // now (debounced), not at the next start.
 import { scheduleSearchWords } from '../searchWords.js';
+import { scheduleWordListResume } from '../wordListDeck.js';
 import { apiError, endpointBody, errorBody, keyed } from '../clientError.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
@@ -20,6 +21,16 @@ import { routeTable } from './routeTable.js';
 const app = routeTable('connections');
 
 const idOf = (req) => Number(req.params.id) || 0;
+
+// The jobs word-list work runs as: writing (`questions`) and its checks (`checks`).
+const WORD_LIST_JOBS = ['questions', 'checks'];
+/** Whether word-list calls can reach this saved connection: a word-list job's
+ *  own list names it, or the job has no list and the backups name it. */
+function wordListUses(id) {
+    const routes = getJobRoutes();
+    const names = (places) => places.some(p => p.connectionId === id);
+    return WORD_LIST_JOBS.some(job => (routes[job]?.length ? names(routes[job]) : names(routes[BACKUPS])));
+}
 // A refusal this module wrote (an unknown kind, no such connection) is a 4xx
 // and keeps its words; anything else is clientError's fixed sentence.
 const fail = (res, err) => {
@@ -79,6 +90,9 @@ app.post('/api/ai/connections', wrap(async (req, res) => {
     try { id = addConnection({ kind, baseUrl, region, apiKey, model }); } catch (err) { return fail(res, err); }
     if (use || listConnections().activeId === null) useConnection(id);
     scheduleSearchWords();
+    // Word-list work resumes only when the model it would use changed: a saved
+    // connection left unselected changes nothing for words that wait.
+    if (listConnections().activeId === id) scheduleWordListResume();
     res.json({ id, test: result, ...listConnections() });
 }));
 
@@ -87,7 +101,7 @@ app.post('/api/ai/connections/:id/test', wrap(async (req, res) => {
 }));
 
 app.post('/api/ai/connections/:id/use', (req, res) => {
-    try { useConnection(idOf(req)); scheduleSearchWords(); res.json(listConnections()); } catch (err) { fail(res, err); }
+    try { useConnection(idOf(req)); scheduleSearchWords(); scheduleWordListResume(); res.json(listConnections()); } catch (err) { fail(res, err); }
 });
 
 app.patch('/api/ai/connections/:id', (req, res) => {
@@ -95,7 +109,13 @@ app.patch('/api/ai/connections/:id', (req, res) => {
     for (const v of [model, apiKey, baseUrl, region]) {
         if (v !== undefined && typeof v !== 'string') return res.status(400).json(apiError('Fields must be strings'));
     }
-    try { updateConnection(idOf(req), { model, apiKey, baseUrl, region }); scheduleSearchWords(); res.json(listConnections()); } catch (err) { fail(res, err); }
+    try {
+        updateConnection(idOf(req), { model, apiKey, baseUrl, region });
+        scheduleSearchWords();
+        const list = listConnections();
+        if (list.activeId === idOf(req) || wordListUses(idOf(req))) scheduleWordListResume();
+        res.json(list);
+    } catch (err) { fail(res, err); }
 });
 
 app.delete('/api/ai/connections/:id', wrap(async (req, res) => {
@@ -144,12 +164,16 @@ app.get('/api/ai/jobs', (req, res) => {
 /* Every job back on the main model and no backups, in one write. */
 app.delete('/api/ai/jobs', (req, res) => {
     clearJobRoutes();
+    // The word-list jobs are back on the main model: words that waited are asked for again.
+    scheduleWordListResume();
     res.json({ routes: getJobRoutes(), fallbacks: getFallbackNotes() });
 });
 
 app.put('/api/ai/jobs/:job', (req, res) => {
     try {
         setJobRoute(req.params.job, req.body?.route);
+        // A word-list job got other models: words that waited are asked for again.
+        if (WORD_LIST_JOBS.includes(req.params.job) || req.params.job === BACKUPS) scheduleWordListResume();
         res.json({ routes: getJobRoutes(), fallbacks: getFallbackNotes() });
     } catch (err) { fail(res, err); }
 });

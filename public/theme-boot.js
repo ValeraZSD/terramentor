@@ -42,6 +42,9 @@
                 t.theme = wanted;
                 t.themeVars = t.otherVars;
                 t.themeSurface = t.otherSurface;
+                t.pagePattern = t.otherPagePattern;
+                t.pageVeilNarrow = t.otherPageVeilNarrow;
+                t.pageVeilLane = t.otherPageVeilLane;
             }
         }
         if (t.theme) {
@@ -64,6 +67,32 @@
         // first paint too: applied afterwards it re-lays out the whole
         // app in front of the user on every load.
         if (t.uiScale) root.style.fontSize = ((16 * t.uiScale) / 100) + 'px';
+        // The page pattern (Settings → General → Appearance → Background) is
+        // drawn in the page's colour, so it is cached computed, like the
+        // surfaces, and lands with them; `src/utils/pagePattern.ts` makes it.
+        // Only the shape the store writes: an inline SVG and a plain name.
+        if (typeof t.pagePattern === 'string' && /^url\("data:image\/svg\+xml,[^"]*"\)$/.test(t.pagePattern)
+            && /^[a-z]+$/.test(t.pagePatternId)) {
+            root.style.setProperty('--page-pattern', t.pagePattern);
+            if (typeof t.pageVeilNarrow === 'number' && t.pageVeilNarrow >= 0 && t.pageVeilNarrow <= 1) {
+                root.style.setProperty('--page-veil-narrow', String(t.pageVeilNarrow));
+            }
+            // Size and Spacing: the tile's side in rem (store.ts `patternTileRem`).
+            if (typeof t.pagePatternTileRem === 'number' && t.pagePatternTileRem >= 10 && t.pagePatternTileRem <= 40) {
+                root.style.setProperty('--page-pattern-size', t.pagePatternTileRem + 'rem');
+            }
+            // A gradient is one picture the canvas's size, not a tile.
+            if (t.pagePatternColour && t.pagePatternColour.mode === 'gradient') {
+                root.style.setProperty('--page-pattern-box', '100% 100%');
+                root.style.setProperty('--page-pattern-repeat', 'no-repeat');
+                root.style.setProperty('--page-pattern-at', '0 0');
+            }
+            // The reading column's veil, heavier only under a chosen colour.
+            if (typeof t.pageVeilLane === 'number' && t.pageVeilLane >= 0 && t.pageVeilLane <= 1) {
+                root.style.setProperty('--page-veil-lane', String(t.pageVeilLane));
+            }
+            root.setAttribute('data-page-pattern', t.pagePatternId);
+        }
         if (t.accentRgb) root.style.setProperty('--accent-rgb', t.accentRgb);
         if (t.accentFgRgb) root.style.setProperty('--accent-fg-rgb', t.accentFgRgb);
         // The phone's status bar / URL bar is painted from this, and it

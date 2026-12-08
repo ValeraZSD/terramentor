@@ -32,7 +32,7 @@ import { generateResponse, getAISettings, AI_PROMPTS } from './ai.js';
 import { chainFor } from './aiJobs.js';
 import { enqueueVectorJob, isUnavailable } from './embeddings.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
-import { languageDirective } from './language.js';
+import { getLanguage, languageDirective } from './language.js';
 import * as tasks from './tasks.js';
 
 /** Members whose titles are shown to the model, most central first. */
@@ -80,7 +80,8 @@ export function namingModel() {
         // Every connection in the small tasks' list was removed: each call
         // would be refused, so nothing names regions until the list is fixed
         // (and no failure is counted against a model that was never asked).
-        if (err?.jobRouteGone) return null;
+        // No model connected at all: the same, until one is.
+        if (err?.jobRouteGone || err?.noModel) return null;
     }
     return configured || getAISettings().model;
 }
@@ -382,19 +383,21 @@ export function validateName(raw) {
 /**
  * The language a region should be named in.
  *
- * Members can span projects, so the DOMINANT project's language; unset = follow
- * the material.
+ * Members can span projects, so the DOMINANT project's language, as the
+ * language object `languageDirective` reads; null (unset or unknown) = follow
+ * the material. Only the course language: a region name is a heading in the
+ * language the course is written in, so the language a course teaches stays out.
  */
 function regionLanguage(region) {
     const counts = new Map();
     for (const m of region.members) counts.set(m.project_id, (counts.get(m.project_id) || 0) + 1);
     let best = null, bestN = -1;
     for (const [pid, n] of counts) if (n > bestN) { best = pid; bestN = n; }
-    if (best == null) return '';
+    if (best == null) return null;
     try {
-        return db.prepare('SELECT content_language FROM live_projects projects WHERE id = ?').get(best)?.content_language || '';
+        return getLanguage(db.prepare('SELECT content_language FROM live_projects projects WHERE id = ?').get(best)?.content_language);
     } catch (_) {
-        return '';
+        return null;
     }
 }
 
@@ -445,6 +448,7 @@ export async function nameRegion(region, { fallback, signal, model = null } = {}
     const answered = {};
     try {
         raw = await generateResponse(user, system, [], {
+            callId: 'atlas.region_name',
             temperature: 0.2,
             operation: 'summary',
             signal,
@@ -573,7 +577,7 @@ async function runNamingSweep(pending, model, onNamed) {
         }
         handle.finish();
     } catch (err) {
-        handle.fail(err?.message);
+        handle.fail(err?.message, err);
     }
     // The atlas cache key reads what the topics and courses draw, not the
     // region names, so the caller must invalidate it or the new names never

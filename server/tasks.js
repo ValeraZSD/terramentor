@@ -1,7 +1,7 @@
 // Background AI task registry + queue.
 //
 // Every long-running AI generation (tutor chat, quiz/mastery check, flashcards,
-// insights, briefing, today chat) runs as a *task* that is decoupled from the
+// today chat) runs as a *task* that is decoupled from the
 // HTTP request that started it: the SSE response is merely a subscription to
 // the task's event stream. Closing the tab, navigating away, or reloading the
 // page detaches the subscriber but the generation keeps running; reattaching
@@ -19,12 +19,17 @@
 // *external* task (registerExternal): it manages its own pipeline and runs
 // outside the queue, but still shows up in the list with progress + cancel.
 //
-// All state is in-memory: this is a local single-user app; a server restart
-// legitimately clears the queue (the UI feed simply shows it empty again).
+// The queue itself is in memory, and nothing resumes after a restart. What a
+// restart must not do is make work a person was waiting on vanish without a
+// word: each task a person started is also kept on disk while it runs (a store
+// injected by server/app.js, server/taskStore.js), and one the last process
+// was running or holding in the queue is listed again at start as stopped,
+// with a keyed sentence, until it is dismissed (setTaskStore below).
 
 import { AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { keyed } from './clientError.js';
+import { k, keyOf, keyed, redactPaths } from './clientError.js';
+import { REJECTIONS } from './failureFacts.js';
 
 /**
  * How many tasks may run at once, asked on every pump.
@@ -78,6 +83,101 @@ function setRunScope(fn) {
     runScope = typeof fn === 'function' ? fn : (f) => f();
 }
 
+/**
+ * Where the tasks a person started are kept while they run, injected like the
+ * two above (server/taskStore.js); absent, nothing is kept, as in the tools
+ * that use this module without a library. A store that throws costs the task
+ * its record on disk, never the task.
+ */
+let taskStore = null;
+/**
+ * Settled tasks whose record the store failed to delete. Left on disk, each
+ * would come back after a restart as a task the app stopped under, so every
+ * later write to the store tries them again first.
+ */
+const undropped = new Set();
+
+/** False when the store threw; true when it wrote, or nothing is kept. */
+function keeping(task, fn) {
+    if (!taskStore || !task.kept) return true;
+    for (const id of undropped) {
+        try { taskStore.drop(id); undropped.delete(id); } catch { break; }
+    }
+    try { fn(taskStore); return true; } catch (e) {
+        console.error(`[Tasks] Could not keep a ${task.kind} task on disk (non-fatal): ${e.message}`);
+        return false;
+    }
+}
+
+/**
+ * Only work a person started is kept: the app's own jobs (feed preparation,
+ * indexing, region naming) start again by themselves, and a list of them
+ * stopped would be noise about nothing anyone asked for.
+ */
+const worthKeeping = (task) => !!task.origin && task.origin.surface !== 'app' && !HOUSEKEEPING_KINDS.has(task.kind);
+
+/** The dock line of a task the app stopped under. */
+const INTERRUPTED_LINE = k('The app stopped before this finished.');
+
+/**
+ * Plug in the store, and list the tasks the last process was running or
+ * holding when it ended (taskStore.interrupted) as stopped records: status
+ * `error`, `interrupted` on the record, no timer that clears them. Their own
+ * screens try them again (Continue creating on a course, the assistant panel's
+ * Try again); a dismiss forgets one here and on disk.
+ */
+function setTaskStore(store) {
+    taskStore = store && typeof store === 'object' ? store : null;
+    if (!taskStore) return;
+    let rows = [];
+    try {
+        taskStore.open?.();
+        rows = taskStore.interrupted() || [];
+    } catch (e) {
+        console.error('[Tasks] Could not list the tasks the last run left (non-fatal):', e.message);
+    }
+    for (const row of rows) {
+        if (tasksById.has(row.id)) continue;
+        const task = {
+            id: row.id,
+            kind: row.kind, label: row.label, labelKey: row.labelKey ?? null, labelParams: row.labelParams ?? null,
+            projectId: row.projectId ?? null, nodeId: row.nodeId ?? null,
+            projectName: row.projectName ?? null, projectColor: row.projectColor ?? null,
+            origin: normalizeOrigin(row.origin),
+            publicMeta: row.meta ?? null,
+            dedupeKey: null,
+            status: 'error',
+            createdAt: row.createdAt,
+            startedAt: row.startedAt ?? null,
+            finishedAt: row.interruptedAt ?? new Date().toISOString(),
+            progress: { thinking: 0, content: 0, percent: null, phase: null, message: null, etaMs: null },
+            content: '',
+            thinkingText: '',
+            terminalEvent: null,
+            errorMessage: INTERRUPTED_LINE,
+            failure: null,
+            subscribers: new Set(),
+            abort: new AbortController(),
+            run: null,
+            external: true,
+            cancelHook: null,
+            kept: true,
+        };
+        task.failure = {
+            ...describeFailure({ name: 'Interrupted', message: INTERRUPTED_LINE, messageKey: INTERRUPTED_LINE, interrupted: true }, task),
+            // When the app noticed, and no running time: the clock between
+            // the start and now includes however long the app was closed.
+            at: task.finishedAt,
+            elapsedMs: null,
+        };
+        task.terminalEvent = errorFrame(task);
+        tasksById.set(task.id, task);
+        // Said once, by the start that found it, not by every later one.
+        if (row.fresh) observe(task, 'interrupted', { ms: null });
+    }
+    if (rows.length) scheduleNotify();
+}
+
 function observe(task, phase, extra = {}) {
     if (!taskObserver) return;
     try {
@@ -129,7 +229,7 @@ const ORIGIN_DETAILS = new Set([
     // the feed's cards
     'lesson', 'question', 'recall', 'practice', 'paper',
     // a project's dashboard
-    'insights', 'bulk', 'placement',
+    'bulk', 'placement',
     // Settings sections (the tab hashes in Settings.tsx)
     'ai', 'learning', 'data', 'general',
 ]);
@@ -140,7 +240,6 @@ const ORIGIN_JOBS = new Set([
     'name_regions',    // the atlas naming its regions
     'describe_media',  // pictures from an import being described
     'recover_pdf',     // a PDF's text being recovered
-    'briefing',        // the daily briefing
     'search_words',    // each course's words for its search links
 ]);
 
@@ -216,6 +315,35 @@ function isActive(task) {
  */
 const CAP = { message: 500, stack: 4000, body: 2000, causes: 5 };
 
+/** `{ final, messageKey, params }` of a final refusal (and `noModel` when it
+ *  is "no model connected", ai.js noModelError); nothing for any other error. */
+export function finalSentence(err) {
+    if (err?.final !== true) return {};
+    // As a route sends it (clientError.js ownWords): a key that quotes a path
+    // is no key, and a path in a value is replaced.
+    const key = typeof err.messageKey === 'string' && err.messageKey && redactPaths(err.messageKey) === err.messageKey ? err.messageKey : null;
+    if (!key) return { final: true };
+    return {
+        final: true,
+        ...(err.noModel === true ? { noModel: true } : {}),
+        messageKey: key,
+        ...(err.params && typeof err.params === 'object'
+            ? { params: Object.fromEntries(Object.entries(err.params).map(([name, v]) => [name, typeof v === 'string' ? redactPaths(v) : v])) }
+            : {}),
+    };
+}
+
+/** A context manifest as the record keeps it: names, numbers and flags only. */
+function manifestOf(manifest) {
+    if (!Array.isArray(manifest) || !manifest.length) return null;
+    return manifest.slice(0, 40).map(p => ({
+        name: String(p?.name ?? '').replace(/[^a-z]/gi, '').slice(0, 32),
+        chars: Number.isFinite(p?.chars) ? p.chars : null,
+        sent: Number.isFinite(p?.sent) ? p.sent : null,
+        cut: p?.cut === true,
+    }));
+}
+
 function describeFailure(err, task) {
     const e = err || {};
     const causes = [];
@@ -226,8 +354,14 @@ function describeFailure(err, task) {
     }
     const started = task.startedAt ? Date.parse(task.startedAt) : null;
     return {
-        // --- the sentence a person reads
-        message: String(e.message || 'Generation failed').slice(0, CAP.message),
+        // --- the sentence a person reads, and the key it was filled from: the
+        // record is shown long after, in whatever language the screen is in.
+        // A sentence cut to the cap is no longer the key filled in, so it
+        // keeps no key (and its values, which may be what made it long).
+        // A final refusal's message is its filled key: paths out, as in
+        // finalSentence, since its params may name the library's folder.
+        message: (e.final === true ? redactPaths(String(e.message || 'Generation failed')) : String(e.message || 'Generation failed')).slice(0, CAP.message),
+        ...(String(e.message || '').length <= CAP.message ? keyOf(e) : {}),
         name: e.name || 'Error',
         at: new Date().toISOString(),
 
@@ -269,18 +403,59 @@ function describeFailure(err, task) {
         // The model was stopped for going round in circles in its reasoning
         // (streamResponse in ai.js) — a cause the record can name outright.
         looped: e.looped === true ? true : null,
+        // The stream went quiet for the app's idle limit and was ended
+        // (STREAM_IDLE in ai.js): a cause with its own advice, and the limit
+        // that was waited out.
+        stalled: e.stalled === true ? true : null,
+        idleMs: e.stalled === true && Number.isFinite(e.idleMs) ? e.idleMs : null,
+        // The app stopped (closed, restarted, updated) while the task ran
+        // (interruptedRecord below).
+        interrupted: e.interrupted === true ? true : null,
+        // The app turned the model's answer down (failureFacts.js REJECTIONS):
+        // a word from a fixed list, so the activity log can say which.
+        rejection: REJECTIONS.has(e.rejection) ? e.rejection : null,
         // The endpoint answered, and the answer was empty (emptyReplyError in
         // ai.js). What it spent getting there is the whole diagnosis, so the
         // two numbers travel with the flag.
         emptyReply: e.emptyReply === true ? true : null,
         reasoningTokens: e.reasoningTokens ?? null,
         finishReason: e.finishReason || null,
+        // What the failed call's topic context held (ai.js `withManifest`):
+        // piece names and sizes and whether each was cut, never its text.
+        context: manifestOf(e.contextManifest),
+        // A refusal that says it is final (aiJobs.js fallsOver) carries its
+        // own sentence, keyed, for the page to show as the cause.
+        ...finalSentence(e),
 
         // --- the raw evidence
         responseBody: e.responseBody ? String(e.responseBody).slice(0, CAP.body) : null,
         rawResponse: e.rawResponse ? String(e.rawResponse).slice(0, CAP.body) : null,
         causes,
         stack: e.stack ? String(e.stack).slice(0, CAP.stack) : null,
+    };
+}
+
+/**
+ * The dock line's key, `{ errorKey, errorParams }`: the record's, when the line
+ * is the record's sentence. A summary already has `params` (the label's), so
+ * the line's own names say whose they are.
+ */
+function lineKey(task) {
+    if (task.errorLineKey) return task.errorLineKey;
+    const f = task.failure;
+    return f?.messageKey && f.message === task.errorMessage
+        ? { errorKey: f.messageKey, errorParams: f.params ?? null }
+        : { errorKey: null, errorParams: null };
+}
+
+/** The terminal error frame: the line with its key, as a body `serverText` reads. */
+function errorFrame(task, extra = {}) {
+    const { errorKey, errorParams } = lineKey(task);
+    return {
+        error: task.errorMessage,
+        ...(errorKey ? { messageKey: errorKey, ...(errorParams ? { params: errorParams } : {}) } : {}),
+        failure: task.failure,
+        ...extra,
     };
 }
 
@@ -302,6 +477,7 @@ function summarize(task, queuePos = null) {
         progress: { ...task.progress },
         queuePosition: task.status === 'queued' ? queuePos : null,
         error: task.status === 'error' ? (task.errorMessage || 'Failed') : null,
+        ...(task.status === 'error' ? lineKey(task) : { errorKey: null, errorParams: null }),
         // The full record behind that one line — see describeFailure.
         failure: task.failure ?? null,
         origin: task.origin ?? null,
@@ -426,6 +602,8 @@ function settle(task, status, terminalEvent) {
     // record would be read as one.
     task.progress.etaMs = null;
     task.terminalEvent = terminalEvent;
+    // Settled in this process: nothing for the next start to report.
+    if (!keeping(task, s => s.drop(task.id))) undropped.add(task.id);
     emit(task, terminalEvent);
     task.subscribers.clear();
     scheduleCleanup(task);
@@ -442,6 +620,7 @@ function pump() {
         runningCount += 1;
         task.status = 'running';
         task.startedAt = new Date().toISOString();
+        keeping(task, s => s.started(task.id, task.startedAt));
         emit(task, { status: 'running' });
 
         Promise.resolve()
@@ -463,13 +642,9 @@ function pump() {
                 if (task.abort.signal.aborted) {
                     settle(task, 'cancelled', { cancelled: true });
                 } else {
-                    task.errorMessage = err?.message || 'Generation failed';
+                    task.errorMessage = err?.final === true ? redactPaths(err.message || 'Generation failed') : (err?.message || 'Generation failed');
                     task.failure = describeFailure(err, task);
-                    settle(task, 'error', {
-                        error: task.errorMessage,
-                        failure: task.failure,
-                        rawResponse: err?.rawResponse ?? null,
-                    });
+                    settle(task, 'error', errorFrame(task, { rawResponse: err?.rawResponse ?? null }));
                 }
             })
             .finally(() => {
@@ -501,8 +676,11 @@ function pump() {
  * `labelKey` + `labelParams`: when the label is the APP's sentence rather than
  * the learner's own words (a topic or document title), the i18next key the
  * dock renders it through. `label` stays English for logs and failure reports.
+ * `onQueuedCancel`: called when the task is cancelled before `run` started, so
+ * an owner that keeps state for the run sees a cancel either way (a running
+ * task sees it through `signal`).
  */
-function createTask({ kind, label, labelKey = null, labelParams = null, projectId = null, nodeId = null, projectName = null, projectColor = null, meta = null, dedupeKey = null, origin = null, run }) {
+function createTask({ kind, label, labelKey = null, labelParams = null, projectId = null, nodeId = null, projectName = null, projectColor = null, meta = null, dedupeKey = null, origin = null, run, onQueuedCancel = null }) {
     if (dedupeKey) {
         for (const t of tasksById.values()) {
             if (t.dedupeKey === dedupeKey && isActive(t)) {
@@ -537,8 +715,11 @@ function createTask({ kind, label, labelKey = null, labelParams = null, projectI
         run: AsyncResource.bind((ctx) => runScope(() => run(ctx))),
         external: false,
         cancelHook: null,
+        onQueuedCancel,
     };
     tasksById.set(task.id, task);
+    task.kept = worthKeeping(task);
+    keeping(task, s => s.save(task));
     queue.push(task.id);
     scheduleNotify();
     pump();
@@ -575,6 +756,8 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
         cancelHook: cancel,
     };
     tasksById.set(task.id, task);
+    task.kept = worthKeeping(task);
+    keeping(task, s => s.save(task));
     scheduleNotify();
     return {
         id: task.id,
@@ -587,6 +770,7 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             task.projectId = projectId;
             if (projectName) task.projectName = projectName;
             if (projectColor) task.projectColor = projectColor;
+            if (isActive(task)) keeping(task, s => s.project(task.id, projectId, projectName, projectColor));
             scheduleNotify();
         },
         // A job that walks many things (the feed generator over the focus
@@ -597,11 +781,15 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             const next = normalizeOrigin(origin);
             if (!next) return;
             task.origin = next;
+            if (isActive(task)) keeping(task, s => s.origin(task.id, next));
             scheduleNotify();
         },
         finish() { settle(task, 'done', { done: true }); },
         // `detail` lets an external task (embeddings, feedGen, pdf recovery)
-        // hand over the same shape an exception would have produced.
+        // hand over the same shape an exception would have produced: pass the
+        // error itself, and a key it was thrown with is kept for the screen.
+        // `message` is the line, or a keyed body (`keyed(…)`) for a line the
+        // caller writes itself.
         // Returns the record that stands, so a caller with a screen of its own
         // (a course creation) can show the same diagnosis the dock does.
         fail(message, detail = null) {
@@ -609,10 +797,16 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             // its real error and then again, generically, on its way out; the
             // second must not overwrite the first.
             if (!isActive(task)) return task.failure ?? null;
-            task.errorMessage = message || 'Failed';
+            const line = message && typeof message === 'object' ? message : { error: message };
+            // A final refusal's line loses its paths, as on the queued path.
+            task.errorMessage = detail?.final === true ? redactPaths(line.error || 'Failed') : (line.error || 'Failed');
+            // A line of the caller's own keeps its key even when the record
+            // below is the error behind it, in that error's words.
+            task.errorLineKey = line.messageKey ? { errorKey: line.messageKey, errorParams: line.params ?? null } : null;
+            const own = line.messageKey ? { messageKey: line.messageKey, ...(line.params ? { params: line.params } : {}) } : {};
             task.failure = describeFailure(detail instanceof Error ? detail
-                : { message: task.errorMessage, ...(detail || {}) }, task);
-            settle(task, 'error', { error: task.errorMessage, failure: task.failure });
+                : { message: task.errorMessage, ...own, ...(detail && typeof detail === 'object' ? detail : {}) }, task);
+            settle(task, 'error', errorFrame(task));
             return task.failure;
         },
         cancelled() { settle(task, 'cancelled', { cancelled: true }); },
@@ -703,6 +897,7 @@ function cancelTask(id) {
     if (task.status === 'queued') {
         const qi = queue.indexOf(task.id);
         if (qi >= 0) queue.splice(qi, 1);
+        try { task.onQueuedCancel?.(); } catch (err) { console.warn('[Tasks] queued-cancel hook failed:', err?.message); }
         settle(task, 'cancelled', { cancelled: true });
         return { ok: true };
     }
@@ -728,9 +923,9 @@ function resultUnusable(id) {
         return { ok: false, ...keyed('Not a finished visual repair') };
     }
     task.status = 'error';
-    task.errorMessage = "The AI's fix did not draw either.";
-    task.failure = describeFailure({ message: task.errorMessage }, task);
-    task.terminalEvent = { error: task.errorMessage, failure: task.failure };
+    task.errorMessage = k("The AI's fix did not draw either.");
+    task.failure = describeFailure({ message: task.errorMessage, messageKey: task.errorMessage }, task);
+    task.terminalEvent = errorFrame(task);
     // Its run was already logged as done; this says what became of it.
     observe(task, 'unusable', { ms: null });
     scheduleNotify();
@@ -741,6 +936,14 @@ function dismissTask(id) {
     const task = tasksById.get(id);
     if (!task) return { ok: true }; // already gone — dismissing is idempotent
     if (isActive(task)) return { ok: false, ...keyed('Task is still active — cancel it first') };
+    // A stopped task's record lives on disk until this; one the store could
+    // not delete stays listed, so the dismiss can be tried again rather than
+    // the record coming back after a restart. Any other task's row went at
+    // its settle (or waits in `undropped`), so its dismiss is never refused.
+    if (!keeping(task, s => s.drop(id))) {
+        if (task.failure?.interrupted) return { ok: false, storeFailed: true, ...keyed('Could not dismiss this task. Try again.') };
+        undropped.add(id);
+    }
     if (task.cleanupTimer) clearTimeout(task.cleanupTimer);
     tasksById.delete(id);
     scheduleNotify();
@@ -752,6 +955,7 @@ export {
     setConcurrencyProvider,
     setTaskObserver,
     setRunScope,
+    setTaskStore,
     registerExternal,
     interactiveActive,
     findActive,

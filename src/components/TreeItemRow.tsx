@@ -10,14 +10,15 @@ import Modal from './Modal';
 import { ownPress, type FlatItem } from '../utils/treeDnd';
 import { useDropFlash } from '../hooks/useDropFlash';
 import { useSiblingMove } from '../hooks/useDragA11y';
+import { useDeleteRow } from '../hooks/useDeleteRow';
 import {
     Circle, Clock, CheckCircle, Plus, Trash2, ChevronRight, ChevronDown,
-    FileText, GripVertical, MoreVertical, MinusCircle, SkipForward, CornerDownRight, BookOpen, ArrowUp, ArrowDown,
+    FileText, GripVertical, MoreVertical, MinusCircle, SkipForward, CornerDownRight, BookOpen, ArrowUp, ArrowDown, FolderPlus,
 } from 'lucide-react';
 import HeadStartMark from './HeadStartMark';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
-import { TextInput } from './ui/Field';
+import { Field, TextInput } from './ui/Field';
 import { MenuItem } from './ui/Popover';
 
 interface Props {
@@ -39,12 +40,12 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
     const selectedNodeId = useStore((s) => s.selectedNodeId);
     const updateNode = useStore((s) => s.updateNode);
     const createNode = useStore((s) => s.createNode);
-    const deleteNode = useStore((s) => s.deleteNode);
     const expanded = useStore((s) => s.expanded);
     const toggleExpanded = useStore((s) => s.toggleExpanded);
     const openForNow = useStore((s) => s.openForNow);
-    const showConfirm = useStore((s) => s.showConfirm);
     const skipNode = useStore((s) => s.skipNode);
+    const askWrap = useStore((s) => s.askWrap);
+    const deleteRow = useDeleteRow();
 
     const [showAddModal, setShowAddModal] = useState(false);
     const [newTitle, setNewTitle] = useState('');
@@ -106,17 +107,6 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
         openForNow(node.id, created?.id ?? null);
         setShowAddModal(false);
         setNewTitle('');
-    };
-
-    const handleDelete = async () => {
-        const confirmed = await showConfirm({
-            title: t("Delete Item"),
-            message: t("Delete \"{{title}}\"? You can bring it back from Recently deleted in Settings.", { title: node.title }),
-            confirmLabel: t("Delete"),
-            variant: 'danger',
-        });
-        if (!confirmed) return;
-        await deleteNode(node.id);
     };
 
     const getStatusIcon = () => {
@@ -190,7 +180,9 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
                 // a button role holding the drag, expand, status and ⋮ buttons
                 // it was buttons inside a button. The title below is the control.
                 onClick={() => selectNode(node.id)}
-                className={`group flex items-center gap-1.5 px-2 py-1.5 rounded-lg ${hoverCapable ? '' : 'select-none [-webkit-touch-callout:none]'} ${flash?.className ?? ''} ${held
+                // `relative`: the `sr-only` drag handle is placed against
+                // this row, inside whatever scrolls the outline.
+                className={`group relative flex items-center gap-1.5 px-2 py-1.5 rounded-lg ${hoverCapable ? '' : 'select-none [-webkit-touch-callout:none]'} ${flash?.className ?? ''} ${held
                     ? 'drag-ring bg-accent/10'
                     : `cursor-pointer transition-colors ${isDropParent
                         ? 'drop-target -outline-offset-2 bg-accent/10'
@@ -263,9 +255,19 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
                                 {isLeaf ? t("Study this topic") : t("Study this section")}
                             </MenuItem>
                         )}
-                        <MenuItem onSelect={() => setShowAddModal(true)} icon={<Plus className="w-4 h-4" />}>
-                            {t("Add Child")}
-                        </MenuItem>
+                        {/* A section takes a new topic; a topic is put in a new
+                            section of its own (its lessons and cards stay with
+                            it), never turned into one by adding under it. */}
+                        {!isNote && !isLeaf && (
+                            <MenuItem onSelect={() => setShowAddModal(true)} icon={<Plus className="w-4 h-4" />}>
+                                {t("Add topic")}
+                            </MenuItem>
+                        )}
+                        {isLeaf && (
+                            <MenuItem onSelect={() => askWrap(node)} icon={<FolderPlus className="w-4 h-4" />}>
+                                {t("Put it in a section")}
+                            </MenuItem>
+                        )}
                         {isLeaf && node.status !== 'skipped' && (
                             <MenuItem onSelect={() => skipNode(node.id)} icon={<SkipForward className="w-4 h-4" />}>
                                 {t("Skip topic")}
@@ -281,24 +283,29 @@ export default function TreeItemRow({ item, projectedDepth, isActive, isDropPare
                                 {t("Move down")}
                             </MenuItem>
                         )}
-                        <MenuItem tone="danger" onSelect={handleDelete} icon={<Trash2 className="w-4 h-4" />}>
+                        <MenuItem tone="danger" onSelect={() => deleteRow(node)} icon={<Trash2 className="w-4 h-4" />}>
                             {t("Delete")}
                         </MenuItem>
                     </DropdownMenu>
                 </div>
             </div>
 
-            <Modal isOpen={showAddModal} onClose={() => setShowAddModal(false)} title={t("Add Child Item")} footer={<>
+            <Modal isOpen={showAddModal} onClose={() => setShowAddModal(false)} title={t("Add topic")} footer={<>
                 <Button variant="quiet" onClick={() => setShowAddModal(false)}>{t("Cancel")}</Button>
                 <Button variant="primary" onClick={handleAddChild} disabled={!newTitle.trim()}>{t("Add")}</Button>
             </>}>
-                <TextInput
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder={t("Item title…")}
-                    autoFocus
-                    onKeyDown={(e) => e.key === 'Enter' && handleAddChild()}
-                />
+                <Field label={t("Topic name")}>
+                    {(id) => (
+                        <TextInput
+                            id={id}
+                            value={newTitle}
+                            onChange={(e) => setNewTitle(e.target.value)}
+                            placeholder={t("e.g., Fractions")}
+                            autoFocus
+                            onKeyDown={(e) => e.key === 'Enter' && handleAddChild()}
+                        />
+                    )}
+                </Field>
             </Modal>
         </>
     );

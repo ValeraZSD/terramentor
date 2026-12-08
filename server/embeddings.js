@@ -25,7 +25,8 @@
 // dependency.
 
 import db, { vecAvailable } from './database.js';
-import { getAISettings, normalizeOpenAIBaseUrl, openAIBody, withoutKey } from './ai.js';
+import { getAISettings, NO_MODEL, normalizeOpenAIBaseUrl, nothingConnected, openAIBody, withoutKey } from './ai.js';
+import { keyed } from './clientError.js';
 import { wireFetch, wireOf } from './aiWire.js';
 import * as tasks from './tasks.js';
 
@@ -198,6 +199,13 @@ export async function embedBatch(texts) {
         return ordered.map(d => d.embedding);
     }
 
+    // Following a chat model nobody connected: the Ollama address is only the
+    // default, so nothing is sent to it (a choice of "Ollama" for embeddings
+    // alone is a choice, and is sent).
+    if (cfg.provider === 'auto' && nothingConnected(ai)) {
+        throw Object.assign(new Error('no AI model is connected'), { code: NO_EMBEDDINGS, noModel: true });
+    }
+
     // Ollama (default provider). /api/embed accepts a batch and returns
     // { embeddings: number[][] }. Through `wireFetch` too, for its rules.
     const res = await wireFetch({ ...ai, provider: 'ollama' })(`${ai.ollamaUrl.replace(/\/+$/, '')}/api/embed`, {
@@ -321,6 +329,9 @@ function markDoc(documentId, status) {
 // Failures that mean "no model available" (so the whole feature is just
 // degraded, not broken) vs. a genuine error worth surfacing.
 export function isUnavailable(err) {
+    // A final refusal (aiJobs.js fallsOver) is no model for now, not a broken
+    // document: the document waits to be healed.
+    if (err?.final === true) return true;
     const m = String(err?.message || '').toLowerCase();
     // The NAME first, because the message cannot be trusted for a cancellation:
     // an undici abort says "This operation was aborted", but ai.js throws its own
@@ -429,7 +440,7 @@ async function runIndex(documentId) {
             console.warn(`[VEC] indexing doc ${documentId} skipped — no embedding model: ${err.message}`);
             handle.finish();
         }
-        else { console.error(`[VEC] indexing doc ${documentId} failed: ${err.message}`); handle.fail(err.message); }
+        else { console.error(`[VEC] indexing doc ${documentId} failed: ${err.message}`); handle.fail(err.message, err); }
     }
 }
 
@@ -579,6 +590,10 @@ export async function probeEmbedding({ force = false } = {}) {
         const dim = v?.length || null;
         return (probeCache = { at: now, result: { ok: !!dim, dim, model: getEmbeddingConfig().model } }).result;
     } catch (err) {
+        // Nothing connected: the app's one sentence for it, keyed, and no model name.
+        // Not cached: connecting a model does not reset the cache, and this
+        // answer costs no request.
+        if (err?.noModel) return { ok: false, noModel: true, reason: NO_MODEL, ...keyed(NO_MODEL), model: null, dim: null };
         return (probeCache = { at: now, result: { ok: false, reason: err.message, model: getEmbeddingConfig().model, dim: null } }).result;
     }
 }

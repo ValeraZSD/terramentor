@@ -25,6 +25,12 @@ const FEED_LIMIT_MAX = 30;
 // (e.g. a learner dismissing an exercise) is not rejected.
 const FEED_CARD_KINDS = new Set(['lesson', 'question', 'recall', 'practice']);
 
+/** Is this topic finished or skipped? */
+function topicClosed(nodeId) {
+    const status = db.prepare('SELECT status FROM live_nodes nodes WHERE id = ?').get(nodeId)?.status;
+    return status === 'completed' || status === 'skipped';
+}
+
 app.get('/api/feed', (req, res) => {
     try {
         const limit = Math.min(FEED_LIMIT_MAX, Math.max(1, parseInt(req.query.limit, 10) || 15));
@@ -42,20 +48,33 @@ app.get('/api/feed', (req, res) => {
         // A topic opened on purpose is written FIRST. Asked before composing
         // (the burst starts after this handler returns), so the first page
         // already knows its lesson is on the way and holds its chapter open.
-        if (scopedNode) feedGen.requestNode(scopedNode);
+        // Not a finished one: its page shows the lesson it was taught, and
+        // writes only when the learner asks (`/lesson/write` below).
+        if (scopedNode && !topicClosed(scopedNode)) feedGen.requestNode(scopedNode);
+        // ?practice=<nodeId>&rounds=<n>: Practice pressed n times on that
+        // finished topic's page.
+        const practiceNode = parseInt(req.query.practice, 10);
+        const rounds = parseInt(req.query.rounds, 10);
+        const practice = scopedNode && Number.isInteger(practiceNode) && practiceNode > 0 && Number.isInteger(rounds) && rounds > 0
+            ? { nodeId: practiceNode, rounds: Math.min(rounds, 1000) } : null;
         // ?courses= is the home stream's course blocks the client already
         // holds, in its order: the one it is in (the LAST) continues before the
         // next opens, so a list past the cap keeps its end.
         const courses = String(req.query.courses || '').split(',').filter(s => /^\d{1,9}$/.test(s))
             .map(Number).filter(n => n > 0).slice(-200);
-        const { items, exhausted, transfers, placements, lessonWrite, capacity } = composeFeed({
+        // On the home and course streams a topic standing in through its
+        // Overview is asked for and reported the same way (`lessonWrites`).
+        const { items, exhausted, transfers, placements, lessonWrite, lessonWrites, capacity } = composeFeed({
             limit, excludeKeys, gate, nodeId: scopedNode, projectId: scopedProject,
             lessonWrite: scopedNode ? feedGen.lessonWriteState(scopedNode) : null,
+            lessonWriteOf: scopedNode ? null : feedGen.streamLessonWriter(),
             courses,
+            practice,
+            newVersionOf: feedGen.newVersionState,
         });
         const header = buildFeedHeader({ capacity });
         res.json({
-            date: header.date, header, items, exhausted, transfers, placements, lessonWrite,
+            date: header.date, header, items, exhausted, transfers, placements, lessonWrite, lessonWrites,
             nodeId: scopedNode, projectId: scopedProject,
         });
         // Top up the teaching buffer in the background (never blocks the
@@ -85,6 +104,28 @@ app.post('/api/feed/nodes/:id/lesson/retry', (req, res) => {
         const nodeId = parseInt(req.params.id, 10);
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('id must be a positive integer'));
         res.json({ lessonWrite: feedGen.retryLessonWrite(nodeId) });
+    } catch (err) {
+        res.status(500).json(errorBody(err));
+    }
+});
+
+// "Write a new version" (or "Write the lesson", with nothing saved) on a
+// finished topic's page: the one way its lesson is written again. Each saved
+// part is written again in its slot, from the same outline, and the old text
+// stays on screen until its new one exists (server/savedLessons.js); with
+// nothing saved the outline and the parts are written. Only the lesson: no
+// questions, no exercise. Answers `newVersion: true` while saved parts are
+// being written again, or the `lessonWrite` state the page shows.
+app.post('/api/feed/nodes/:id/lesson/write', (req, res) => {
+    try {
+        const nodeId = parseInt(req.params.id, 10);
+        if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('id must be a positive integer'));
+        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
+        if (!topicClosed(nodeId)) return res.status(409).json(apiError('only a finished or skipped topic is written again from here'));
+        const ai = getAISettings();
+        if (!ai.enabled || !ai.model) return res.status(409).json(keyed('AI is off, so a new one cannot be written now.'));
+        const out = feedGen.writeClosedLesson(nodeId);
+        res.json(out);
     } catch (err) {
         res.status(500).json(errorBody(err));
     }
@@ -183,6 +224,22 @@ app.get('/api/feed/nodes/:nodeId/checkpoint', (req, res) => {
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('nodeId required'));
         if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
         res.json(checkpointFacts(nodeId, getGateConfig()));
+    } catch (err) {
+        res.status(500).json(errorBody(err));
+    }
+});
+
+// Which topic the course's Study opens on and whether its lesson is written
+// (`feedGen.firstLessonState`): the creation screen offers "Start Studying"
+// once it is, asking again as the lesson writer moves on. It writes nothing of
+// its own; picking the topic refreshes the derived topic dates, as GET
+// /api/feed does.
+app.get('/api/feed/projects/:id/first-lesson', (req, res) => {
+    try {
+        const projectId = Number(req.params.id);
+        if (!Number.isInteger(projectId) || projectId <= 0) return res.status(400).json(apiError('project id required'));
+        if (!db.prepare('SELECT 1 FROM live_projects WHERE id = ?').get(projectId)) return res.status(404).json(keyed('Project not found'));
+        res.json(feedGen.firstLessonState(projectId));
     } catch (err) {
         res.status(500).json(errorBody(err));
     }

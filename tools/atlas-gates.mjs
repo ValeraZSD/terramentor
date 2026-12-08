@@ -1038,7 +1038,7 @@ if (coursePaths) {
         /const takeCamera = useCallback\(\(\) => \{[\s\S]{0,400}?camVelRef\.current = \{ yaw: 0, pitch: 0, lk: 0 \}/.test(globe)
         && /^[\s\S]*?\n\s{8}\};/.exec(handler('const onDown = (e: PointerEvent) => {'))?.[0].includes('takeCamera()')
         && /^[\s\S]*?\n\s{8}\};/.exec(handler('const onWheel = (e: WheelEvent) => {'))?.[0].includes('takeCamera()')
-        && /ArrowLeft: \(\) => \{ takeCamera\(\);/.test(globe));
+        && /\b(ArrowLeft|left): \(\) => \{ takeCamera\(\);/.test(globe));
     // What counts as a cut is WHO moved the target, not how far it is from the
     // arrow: a distance rule cannot tell a reader pressing Restart from a
     // browser that skipped half a second of frames, and it read the second as
@@ -2050,12 +2050,29 @@ if (framing) {
     check('the other reasons are still printed',
         /data\.reason && data\.reason !== '[^']+' && \(\s*<p[^>]*>\{data\.reason\}<\/p>/.test(viewSrc));
 
-    // The one line saying what distance means opens the list. At its end, no
-    // reader of round 3 found it and all three took it for deleted.
-    console.log('\nThe "closer means more alike" line opens the list');
+    // The list opens on what to study, not on a sentence about the map: the
+    // "closer means more alike; the directions mean nothing" line was read as
+    // text that says nothing and taken out.
+    console.log('\nThe list opens on its content');
     const listBody = viewSrc.match(/const list = \(narrow: boolean\) => \(([\s\S]*?)\n    \);/)?.[1] || '';
-    const closer = listBody.indexOf('Closer means more alike');
-    check('it comes before both lists', closer >= 0 && closer < listBody.indexOf("tab === 'regions'"), closer);
+    check('the list body was found', listBody.includes("tab === 'regions'"));
+    check('no line about distance and directions', !/Closer means|directions mean/.test(viewSrc));
+
+    // The task dock floats; side by side the page does not reserve its height
+    // as a band under the map and the list. Only what floats on the map stands
+    // on the dock (MapOverlay `clearDock`), and the list scrolls past it.
+    console.log('\nNo empty band under the atlas for the task dock');
+    const pagePad = viewSrc.match(/style=\{([^}]*)\{ paddingBottom: DOCK_RESERVE \}/)?.[1] || '';
+    check('the page reserves the dock only on a phone', pagePad.trim() === 'narrow ?', pagePad);
+    check('the reserve is the dock and the gap under it, nothing while it is hidden',
+        viewSrc.includes("const DOCK_RESERVE = 'calc(var(--task-dock-h, 0px) + min(var(--task-dock-h, 0px), 0.75rem))';"));
+    check('full screen reserves only the safe area',
+        /style=\{fullscreen \? \{ paddingBottom: 'var\(--safe-bottom\)' \}/.test(viewSrc));
+    check('the map strip stands on the dock wherever the map reaches the bottom',
+        /clearDock=\{fullscreen \|\| !narrow\}/.test(viewSrc)
+        && /clearDock \? \{ bottom: 'calc\(0\.75rem \+ var\(--task-dock-h, 0px\)\)' \}/.test(readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8')));
+    check('the side-by-side list ends with room to scroll past the dock',
+        /\{!narrow && <div aria-hidden="true" style=\{\{ height: 'var\(--task-dock-h, 0px\)' \}\} \/>\}/.test(listBody));
 
     // The replay's step line takes two lines only where the player is stacked
     // full-width (a phone); centred on a wide map one line fits, and a reserved

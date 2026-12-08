@@ -33,7 +33,7 @@
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = join(ROOT, 'docs', 'screenshots');
@@ -195,6 +195,52 @@ for (const [f, s] of entries) {
     }
 }
 for (const name of linked) ok(`docs/screenshots/${name}, linked from the docs, exists`, existsSync(join(SHOTS, name)));
+
+// A cropped picture is refused when part of it scrolls inside itself, either
+// way: a box that scrolls sideways hides its right side as surely as one that
+// scrolls down hides its foot.
+console.log('\na crop that scrolls inside itself is refused:');
+const { scrollsInside } = await import(pathToFileURL(join(ROOT, 'tools', 'docs-shots.mjs')).href);
+const box = (sh, ch, sw, cw) => ({ scrollHeight: sh, clientHeight: ch, scrollWidth: sw, clientWidth: cw });
+const scrolls = (n, overflowX, overflowY) => typeof scrollsInside === 'function' && scrollsInside(n, { overflowX, overflowY });
+ok('a box that scrolls down is refused', scrolls(box(900, 600, 600, 600), 'visible', 'auto'));
+ok('a box that scrolls sideways is refused', scrolls(box(600, 600, 900, 600), 'auto', 'visible'));
+ok('...with a scroll bar shown always, too', scrolls(box(600, 600, 900, 600), 'scroll', 'visible'));
+ok('a box whose content fits is kept', !scrolls(box(600, 600, 600, 600), 'auto', 'auto'));
+ok('a box that hides what is past its edge, with no scroll bar, is kept', !scrolls(box(900, 600, 900, 600), 'hidden', 'hidden'));
+ok('the crop checks every element with it', /const scrolls = \$\{scrollsInside\}.*scrolls\(n, getComputedStyle\(n\)\)/.test(shotsSource));
+
+// A picture cut to a rounded box keeps what showed behind its corners (a
+// dialog's dark backdrop): four wedges that are not the app. Every picture the
+// docs show is read pixel by pixel; the reading is first tried on pictures
+// made here, so a reading that finds nothing fails rather than passing all.
+console.log('\nno picture the docs show has corners unlike its edges:');
+const { strayCorners, strayCornersOf } = await import(pathToFileURL(join(ROOT, 'tools', 'lib', 'pictureCorners.mjs')).href);
+const { createCanvas } = await import('@napi-rs/canvas');
+const made = (draw) => { const c = createCanvas(400, 300); const g = c.getContext('2d'); draw(g); return g.getImageData(0, 0, 400, 300); };
+const card = (g) => { g.fillStyle = '#fff'; g.beginPath(); g.roundRect(0, 0, 400, 300, 24); g.fill(); };
+ok('a white card over a dark backdrop, cut to its box, is caught at all four corners',
+    strayCorners(made((g) => { g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(0, 0, 400, 300); card(g); })).length === 4);
+ok('the same card with clear corners passes', strayCorners(made(card)).length === 0);
+ok('a square white picture passes', strayCorners(made((g) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 400, 300); })).length === 0);
+ok('a picture whose edges differ from each other at a corner (a sidebar beside a header) passes',
+    strayCorners(made((g) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 400, 300); g.fillStyle = '#223'; g.fillRect(0, 0, 60, 300); })).length === 0);
+ok('a crop cut to the box itself clears the corners (docs-shots.mjs)', /margin > 0 \? png : roundCorners\(png,/.test(shotsSource));
+const RASTER = /\.(png|webp|jpe?g|gif)$/i;
+const shown = new Set(files.filter((f) => RASTER.test(f)).map((f) => `docs/screenshots/${f}`));
+for (const rel of DOCS) {
+    for (const m of read(rel).matchAll(/(?:\]\(|src(?:set)?=")([^)"\s]+)/g)) {
+        if (/^[a-z]+:/i.test(m[1]) || !RASTER.test(m[1])) continue;
+        const path = join(dirname(rel), m[1]).replace(/\\/g, '/');
+        if (existsSync(join(ROOT, path))) shown.add(path);
+    }
+}
+ok('the docs show pictures to read', shown.size >= 6, `found ${shown.size}`);
+for (const rel of [...shown].sort()) {
+    const stray = await strayCornersOf(join(ROOT, rel));
+    ok(`${rel}: the corners show the picture`, stray.length === 0,
+        `the ${stray.join(', ')} corner(s) differ from both edges beside them: a box cut with its backdrop showing. Re-shoot it (node tools/docs-shots.mjs --library <dir> --only <name>), which clears a cropped box's corners`);
+}
 
 // ---------------------------------------------------------------------------
 // The words.
