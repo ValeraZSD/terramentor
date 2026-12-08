@@ -34,7 +34,7 @@ On the phone:
    computer's `https://…ts.net` address with no password. Add it to your home
    screen. On an iPhone or iPad, do it the other way round: open the address in
    Safari, add it to the Home Screen, open the new icon and press *Scan code*
-   there (step 5 below). The address is under *Can't scan? Open this address on
+   there ([The phone](#5-the-phone) below). The address is under *Can't scan? Open this address on
    the phone*, beside the code. Copy it and delete the `#pair=…` end: that end is
    the one-time code, and if Safari opens it, the Safari tab uses it up and the
    icon cannot.
