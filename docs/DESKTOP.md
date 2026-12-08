@@ -237,6 +237,14 @@ lessons, slowly.
 Change it any time in Settings → AI & Models. Without a model the app still opens
 your saved courses and flashcards.
 
+While a course is being built, the computer does not go to sleep on its own, so
+you can lock it or walk away and the course keeps building, and so do the courses
+waiting in line after it. The screen still turns off. Closing a laptop's lid or
+choosing Sleep yourself still puts it to sleep. Some Windows laptops running on
+battery sleep anyway a few minutes after their usual sleep time; plugged in, they
+stay awake until the course is built. On Linux the app asks the desktop not to
+idle, and some desktops' own sleep timers do not ask before they suspend.
+
 ### Something is wrong
 
 The log is `logs/app.log` in the data folder. On Windows, `Terramentor.cmd`
@@ -319,6 +327,25 @@ Design decisions worth knowing before changing it:
   tailnet shutting the app down, and a menu item must not need an exception to
   it. The pipe works both ways: kill the tray icon and the server goes with it,
   so there is no orphan holding the port.
+- **Awake while a course is built, through a helper that dies with the server.**
+  Node has no call to keep a computer awake, so `server/keepAwake.js` starts
+  one small process while any creation run holds a model slot: PowerShell
+  calling `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on
+  Windows (defined at run time, no compiler), `caffeinate -i -w <server pid>`
+  on macOS, a logind idle inhibitor on Linux (never a sleep lock, which would
+  refuse a suspend the person asks for; a desktop's own suspend timer may not
+  consult it). The screen may still turn off. On Windows and Linux the helper
+  waits on a pipe the server holds, and on macOS `-w` watches the server, so a
+  crashed server cannot leave the request behind. The helper outlives the last
+  run by a few seconds, so a course waiting in line, which takes its hold only
+  once its slot comes free, takes over the running request instead of leaving
+  a moment without one. A run that has sent nothing and started or ended no
+  model call for longer than one outline call can take on a whole model list,
+  plus a few minutes for web searches (50 min, `longestCreationSilenceMs` in
+  `creationCalls.js`), is taken as stuck and stops holding; a sign of life
+  takes it back. A helper that cannot start or stops while still
+  wanted is logged once per cause, and the next run starts another. Desktop
+  app only; `tools/keep-awake-gates.mjs`.
 - **Single instance by probe, not by lock file.** Before starting, the launcher
   asks `/api/desktop/status` on each port the app could be on; a running
   Terramentor on the same data directory gets a new window instead of a second
