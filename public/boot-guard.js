@@ -15,11 +15,15 @@
 //     failure (POST /api/boot-report, one line in the server log), and the
 //     first time in this tab it drops the origin's service workers and caches
 //     and reloads, so the next load comes from the server alone. After that,
-//     or with the server unreachable (offline: the cached copy is all there
-//     is, so nothing is dropped), it shows a line and a Reload button.
+//     with the server unreachable (offline: the cached copy is all there is,
+//     so nothing is dropped), or in a tab that cannot remember it tried (its
+//     storage refused: it would reload forever), it shows a line and a Reload
+//     button.
 //   - a page that does come up after a repair reports that it recovered.
 //
-// Idle on the dev server (no build id in the page). Plain ES5 and a file, not
+// The build id is stamped first in <head> (server/buildId.js), so it is
+// already there when this runs; a page without one is the dev server's, and
+// nothing is watched. Plain ES5 and a file, not
 // inline: the page's CSP allows only scripts from the origin. Its two strings
 // are the app's own translations, copied, because i18n has not loaded yet;
 // tools/window-start-gates.mjs keeps them equal to src/locales/*.json.
@@ -47,6 +51,11 @@
         "zh": ["此屏幕需要重新加载", "重新加载"]
     };
 
+    var meta = document.querySelector('meta[name="build-id"]');
+    var build = meta ? meta.getAttribute('content') : null;
+    // The dev server's page carries no build id: not ours to watch.
+    if (!build) return;
+
     var started = Date.now();
     var failed = false;
     var stopped = false;
@@ -57,15 +66,13 @@
         var root = document.getElementById('root');
         return !!(root && root.firstElementChild);
     }
-    function pageBuild() {
-        var meta = document.querySelector('meta[name="build-id"]');
-        return meta ? meta.getAttribute('content') : null;
-    }
     function tried() {
         try { return sessionStorage.getItem(KEY) === '1'; } catch (e) { return false; }
     }
+    /** True when the tab now holds `on`: a write refused or dropped is false. */
     function remember(on) {
-        try { if (on) sessionStorage.setItem(KEY, '1'); else sessionStorage.removeItem(KEY); } catch (e) { /* private mode */ }
+        try { if (on) sessionStorage.setItem(KEY, '1'); else sessionStorage.removeItem(KEY); } catch (e) { return false; }
+        return tried() === on;
     }
     function note(text) {
         if (!detail && text) detail = String(text).slice(0, 300);
@@ -204,23 +211,22 @@
         panel = null;
         if (tried()) {
             remember(false);
-            report({ reason: 'recovered', waitedMs: Date.now() - started, page: pageBuild(), worker: workerPath(), repaired: true });
+            report({ reason: 'recovered', waitedMs: Date.now() - started, page: build, worker: workerPath(), repaired: true });
         }
         stop();
     }
     function fail(reason) {
         if (failed || stopped) return;
         failed = true;
-        var build = pageBuild();
-        if (!build) { stop(); return; }
         var waited = Date.now() - started;
         probe().then(function (serverBuild) {
             if (mounted()) return;
             var again = tried();
             var online = serverBuild !== null;
             if (online) report({ reason: reason, waitedMs: waited, page: build, server: serverBuild, worker: workerPath(), repaired: again, detail: detail });
-            if (online && !again) {
-                remember(true);
+            // Reload by itself only once it is sure the next load will know
+            // it already tried.
+            if (online && !again && remember(true)) {
                 repair().then(function () { location.reload(); });
             } else {
                 showPanel(online);
@@ -231,8 +237,6 @@
         if (stopped) return;
         if (mounted()) { up(); return; }
         if (failed) return;
-        // The dev server's page carries no build id: not ours to watch.
-        if (!pageBuild() && document.readyState !== 'loading') { stop(); return; }
         var waited = Date.now() - started;
         if (waited >= CAP_MS || (waited >= DEADLINE_MS && document.readyState === 'complete')) fail('timeout');
     }

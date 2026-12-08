@@ -295,7 +295,7 @@ function openFolder(dir) {
 export function createDesktop({
     dataDir, dbPath, version, port, getSetting, setSetting, onShutdown, libraryFallback = null, libraryEmpty = () => false, instanceKey = null, now = Date.now,
     placement = () => appPlacement({ appRoot: APP_ROOT })?.problem ?? null, heldUntil = signInHeldUntil,
-    buildId = () => null, profileDir = null,
+    buildId = () => null, profileDir = null, fromWindow = () => true,
 }) {
     const state = {
         startedAt: now(),
@@ -429,16 +429,22 @@ export function createDesktop({
     // A window can open on a page that never starts the app (the previous
     // build's shell held by its service worker, a cache that hangs) while the
     // server is healthy, so nothing else notices. Every window comes in through
-    // its launch proof (server/app.js calls windowOpened); within
-    // WINDOW_WATCH_MS a page must ping with the build on disk. When one does,
-    // the profile's marker names that build, and the next launcher leaves the
-    // profile alone; when none does, this says so in the log and removes the
-    // marker, and the next launcher clears the profile's saved pages.
+    // its launch proof (server/app.js calls windowOpened once the proof is
+    // taken), which removes the profile's marker: until this window's page
+    // starts, the next launcher has nothing to trust, however the window ends
+    // (closed blank, the app quit within the minute). When the window's page
+    // pings with the build on disk, the marker names that build again and the
+    // next launcher leaves the profile alone; when none has in WINDOW_WATCH_MS,
+    // this says so in the log, and the next launcher clears the profile's
+    // saved pages. Only the window's own pings count (fromWindow: its cookie).
     const watch = { openedAt: 0, started: false, warned: false, lastBuild: null };
     const marker = profileDir ? join(profileDir, WINDOW_MARKER) : null;
     const secondsSince = (t) => Math.round((t - watch.openedAt) / 1000);
     function windowOpened() {
         Object.assign(watch, { openedAt: now(), started: false, warned: false, lastBuild: null });
+        if (marker) {
+            try { rmSync(marker, { force: true }); } catch { /* the launcher reads it as missing or stale either way */ }
+        }
     }
     function pagePinged(build) {
         if (build) watch.lastBuild = build;
@@ -457,9 +463,6 @@ export function createDesktop({
         watch.warned = true;
         const page = watch.lastBuild ? `its page is build ${watch.lastBuild}` : 'no page has reported its build';
         console.warn(`[window] The window has not started build ${current} ${secondsSince(t)} s after it opened (${page}); the next start clears the window's saved pages`);
-        if (marker) {
-            try { rmSync(marker, { force: true }); } catch { /* not there */ }
-        }
     }
 
     function tick() {
@@ -501,7 +504,9 @@ export function createDesktop({
             // The page's own build id (its <meta name="build-id">); pages of
             // builds before the window watch send none.
             const build = typeof req.body?.build === 'string' && /^[0-9a-f]{6,64}$/i.test(req.body.build) ? req.body.build : null;
-            pagePinged(build);
+            let mine = false;
+            try { mine = fromWindow(req); } catch { /* the heartbeat itself must still answer */ }
+            if (mine) pagePinged(build);
         }
         res.json({ ok: true });
     });

@@ -6,7 +6,7 @@ import cors from 'cors';
 import db, { DB_PATH } from './database.js';
 import { aiConcurrency, withAnswerScope } from './ai.js';
 import { manifestFacts } from './promptContext.js';
-import { identifyRemoteAccess, mayPressUpdates, ownerPresent, requireAuth } from './auth.js';
+import { identifyRemoteAccess, mayPressUpdates, ownerPresent, ownerWindowCookie, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
 import { taskStore } from './taskStore.js';
 import { failureFacts, logActivity } from './activityLog.js';
@@ -365,11 +365,17 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // the status probe and the gate below answer the same question the same way.
     app.use('/api', identifyRemoteAccess);
     app.use(PUBLIC_JSON_PATHS, publicJson);
-    // Every desktop window comes in through its launch proof: from here the
-    // lifecycle watches for its page to start the build on disk (the window
-    // watch in server/desktop.js). Set below, once the lifecycle exists.
+    // Every desktop window comes in through its launch proof: once the launch
+    // route has taken one (server/auth.js handleLaunch sets the flag), the
+    // lifecycle watches for that window's page to start the build on disk
+    // (the window watch in server/desktop.js). A launch with no good proof,
+    // or any other path, starts nothing. A middleware, not a second route on
+    // the launch path. Set below, once the lifecycle exists.
     let windowOpened = null;
-    app.use('/api/auth/launch', (req, res, next) => { if (req.method === 'GET') windowOpened?.(); next(); });
+    app.use('/api/auth/launch', (req, res, next) => {
+        res.once('finish', () => { if (res.locals.ownerWindow) windowOpened?.(); });
+        next();
+    });
     mount(authApi.routes);
 
     // --- Desktop lifecycle (server/desktop.js) ------------------------------------
@@ -395,6 +401,9 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
             // browser profile whose marker says it did (desktop/launcher.js).
             buildId: () => (servingSPA ? buildId(path.join(distDir, 'index.html')) : null),
             profileDir: process.env.TERRAMENTOR_BROWSER_PROFILE || null,
+            // Only the window's own heartbeat speaks for it: the cookie its
+            // launch set. A phone or another browser has none.
+            fromWindow: (req) => ownerWindowCookie(req),
             libraryEmpty: () => {
                 try { return db.prepare('SELECT COUNT(*) AS n FROM live_projects projects').get().n === 0; }
                 catch { return false; }

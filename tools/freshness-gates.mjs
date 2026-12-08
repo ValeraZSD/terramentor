@@ -258,10 +258,14 @@ console.log('\n--- the service worker is a build artefact ----------------------
     {
         const puts = [];
         const listeners = {};
+        // '/lang-boot.js' answered by the page, as an older server's fallback
+        // did for a file it did not have: never kept under the script's name.
+        const typed = (type) => ({ headers: new Headers({ 'content-type': type }) });
         const answer = (url) => url === '/'
-            ? { ok: true, status: 200, redirected: true }
-            : url === '/theme-boot.js' ? { ok: false, status: 404, redirected: false }
-            : { ok: true, status: 200, redirected: false };
+            ? { ok: true, status: 200, redirected: true, ...typed('text/html') }
+            : url === '/theme-boot.js' ? { ok: false, status: 404, redirected: false, ...typed('text/plain') }
+            : url === '/lang-boot.js' ? { ok: true, status: 200, redirected: false, ...typed('text/html; charset=utf-8') }
+            : { ok: true, status: 200, redirected: false, ...typed('text/javascript') };
         const cache = {
             put: async (key) => { puts.push(key); },
             add: async (url) => { if (!answer(url).ok) throw new TypeError('bad status'); puts.push(url); },
@@ -279,6 +283,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
         ok('install keeps the entry script', puts.includes('/assets/index-1.js'));
         ok('install does NOT keep a redirected \'/\' as the shell', !puts.includes('/'));
         ok('...nor a precache url that failed', !puts.includes('/theme-boot.js'));
+        ok('...nor a page that answered for a script', !puts.includes('/lang-boot.js'), puts.join(', '));
     }
 
     // The boot guard (public/boot-guard.js) is part of the shell: precached,

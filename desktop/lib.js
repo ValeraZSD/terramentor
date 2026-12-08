@@ -520,7 +520,9 @@ export function profileInUse(profileDir, { platform = process.platform, fs = { r
         }
     }
     let link;
-    try { link = fs.readlinkSync(join(profileDir, 'SingletonLock')); } catch { return false; }
+    // No lock: free. A lock it cannot read, or one that is not a link: held,
+    // as on Windows, since clearing under a running browser is the harm.
+    try { link = fs.readlinkSync(join(profileDir, 'SingletonLock')); } catch (e) { return e?.code !== 'ENOENT'; }
     const at = String(link).lastIndexOf('-');
     const pid = Number(String(link).slice(at + 1));
     // Another machine's lock (a home folder shared over the network): cannot be checked, so held.

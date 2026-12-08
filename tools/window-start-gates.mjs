@@ -6,9 +6,10 @@
 //      (the origin's service workers and caches dropped, then a reload), and
 //      after that shows the learner a plain way out.
 //   2. POST /api/boot-report (server/bootReport.js): one sanitised log line.
-//   3. The desktop window watch (server/desktop.js): a window that opened but
-//      whose page never started the build on disk is logged, and the marker
-//      that lets the launcher skip clearing is removed.
+//   3. The desktop window watch (server/desktop.js): a window that opens
+//      removes the marker that lets the launcher skip clearing, and only that
+//      window's page starting the build on disk writes it back; a window that
+//      never starts it is logged.
 //   4. desktop/lib.js clearStaleWindowContent: before it opens the window, the
 //      launcher drops the profile's saved pages (service worker, caches) when
 //      the build changed or the last window never started it.
@@ -69,21 +70,24 @@ function fakeClock() {
 }
 
 /**
- * One page: index.html's shape (the guard first, the build id stamped late in
- * the head, an empty #root), the guard run with stubs for everything it may
- * touch, and handles on what it did.
+ * One page: index.html's shape (the build id stamped at the top of the head,
+ * the guard the first script, an empty #root), or `doc`, the guard run with
+ * stubs for everything it may touch, and handles on what it did.
  */
-function page({ build = 'aaaa1111bbbb2222', lang = 'en', serverBuild = 'cccc3333dddd4444', reachable = true, session = {}, cachesHang = false } = {}) {
+function page({ build = 'aaaa1111bbbb2222', lang = 'en', serverBuild = 'cccc3333dddd4444', reachable = true, session = {}, cachesHang = false, doc = null, storage = 'works' } = {}) {
     const meta = build ? `<meta name="build-id" content="${build}">` : '';
-    const dom = new JSDOM(`<!doctype html><html lang="${lang}"><head><script src="/boot-guard.js"></script>${meta}</head><body><div id="root"></div></body></html>`,
+    const dom = new JSDOM(doc ?? `<!doctype html><html lang="${lang}"><head>${meta}<script src="/boot-guard.js"></script></head><body><div id="root"></div></body></html>`,
         { url: 'http://app.test/', runScripts: 'outside-only' });
     const { window } = dom;
     const clock = fakeClock();
     const did = { reloads: 0, beacons: [], probes: 0, unregistered: 0, cachesDeleted: [] };
     const store = new Map(Object.entries(session));
-    const sessionStorage = {
+    // 'works'; 'throws' (storage refused, as with every site's data blocked);
+    // 'drops' (a write that does not stick, as when the quota is full).
+    const refused = () => { throw Object.assign(new Error('The operation is insecure.'), { name: 'SecurityError' }); };
+    const sessionStorage = storage === 'throws' ? { getItem: refused, setItem: refused, removeItem: refused } : {
         getItem: (k) => (store.has(k) ? store.get(k) : null),
-        setItem: (k, v) => { store.set(k, String(v)); },
+        setItem: (k, v) => { if (storage === 'works') store.set(k, String(v)); },
         removeItem: (k) => { store.delete(k); },
     };
     const never = () => new Promise(() => { });
@@ -224,6 +228,42 @@ if (guardSource !== null) {
         await p.clock.advance(25_000);
         check('...up to a cap', (await p.reports())[0]?.reason, 'timeout');
     }
+    // The guard runs while the parser is still inside <head>: what it can see
+    // is the document up to its own tag. The real index.html, stamped the way
+    // the build stamps it and cut there, is that moment; the build id must
+    // already be in it, or a boot script that fails or hangs next is never
+    // noticed (the guard would take the page for the dev server's).
+    {
+        const { stampBuildId } = await import('../server/buildId.js');
+        const stamped = stampBuildId(readFileSync(join(repoRoot, 'index.html'), 'utf8'));
+        const cut = stamped.indexOf('<script src="/boot-guard.js"');
+        ok('the stamped index.html still runs the boot guard', cut > 0);
+        const failing = page({ doc: stamped.slice(0, cut) });
+        failing.setReady('loading');
+        await failing.clock.advance(1_000);
+        failing.failLoad('http://app.test/lang-boot.js');
+        await failing.clock.advance(3_000);
+        check('a boot script after the guard that fails to load is reported and repaired',
+            [(await failing.reports())[0]?.reason, failing.did.reloads], ['load-error', 1]);
+        const hung = page({ doc: stamped.slice(0, cut) });
+        hung.setReady('loading');
+        await hung.clock.advance(50_000);
+        check('...and one that never arrives, at the cap', (await hung.reports())[0]?.reason, 'timeout');
+        ok('the stamp sits within the first 1024 bytes after the charset, which must stay there',
+            stamped.indexOf('<meta charset') < 1024 && stamped.indexOf('<meta name="build-id"') < cut);
+    }
+    // Storage that refuses (every site's data blocked) or drops the write: a
+    // repair it cannot remember would reload the page forever.
+    for (const storage of ['throws', 'drops']) {
+        const p = page({ storage });
+        await p.clock.advance(21_000);
+        await p.clock.advance(10_000);
+        check(`session storage that ${storage === 'throws' ? 'refuses' : 'drops the write'}: reported, no reload by itself, the panel instead`,
+            [p.did.beacons.length, p.did.reloads, !!p.panel()], [1, 0, true]);
+        p.panel()?.querySelector('button')?.click();
+        await p.clock.advance(10_000);
+        check('...whose button still repairs and reloads', [p.did.unregistered, p.did.reloads], [1, 1]);
+    }
     {
         const p = page({ session: { 'terramentor:boot-repair': '1' } });
         await p.clock.advance(3_000);
@@ -324,32 +364,44 @@ const { createDesktop } = await import('../server/desktop.js');
             dataDir: null, dbPath: null, version: '9.9.9', port: () => 0,
             getSetting: (k, f) => f, setSetting: () => { }, onShutdown: () => { },
             now: () => clock, buildId: () => build, profileDir,
+            // In the app: the request carries the owner cookie the launch set.
+            fromWindow: (req) => req.get('x-gate-window') === '1',
         });
         app.use(d.publicRouter);
         const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
-        const ping = (body) => fetch(`http://127.0.0.1:${server.address().port}/api/desktop/ping`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const ping = (body, { window = true } = {}) => fetch(`http://127.0.0.1:${server.address().port}/api/desktop/ping`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', ...(window ? { 'X-Gate-Window': '1' } : {}) }, body: JSON.stringify(body),
+        });
+        const markerNames = () => (existsSync(marker) ? readFileSync(marker, 'utf8').trim() : null);
         try {
             ok('the lifecycle has a hook for "a window opened"', typeof d.windowOpened === 'function');
             clock += 120_000; d.tick();
             check('no window opened (a start behind the tray): no warning', lines, []);
 
+            // A window of this build started here before: the launcher trusts
+            // the profile. A new window takes that trust away until its own
+            // page starts, so one that never does (closed blank, the app quit
+            // within the minute) leaves nothing for the next launcher to trust.
+            writeFileSync(marker, 'b2b2b2b2b2b2b2b2\n');
             d.windowOpened?.();
+            check('a window opening removes the marker until its page starts', markerNames(), null);
             clock += 5_000;
             await ping({ clientId: 'w1', build: 'a1a1a1a1a1a1a1a1' });
-            check('a page of the OLD build pinging is not a start', lines, []);
+            check('a page of the OLD build pinging is not a start', [lines, markerNames()], [[], null]);
             clock += 60_000; d.tick();
             ok('a window that has not started the build on disk in a minute is logged',
                 lines.length === 1 && /^WARN \[window\]/.test(lines[0]) && /b2b2b2b2b2b2b2b2/.test(lines[0]) && /a1a1a1a1a1a1a1a1/.test(lines[0]), lines.join(' | '));
             clock += 60_000; d.tick();
-            check('...once', lines.length, 1);
-            ok('...and no marker is left for the launcher to trust', !existsSync(marker));
+            check('...once, and still no marker', [lines.length, markerNames()], [1, null]);
 
             lines.length = 0;
             d.windowOpened?.();
             clock += 3_000;
+            await ping({ clientId: 'phone', build: 'b2b2b2b2b2b2b2b2' }, { window: false });
+            check('a ping from a page that is not the window (a phone, another browser) is not its start', [lines, markerNames()], [[], null]);
             await ping({ clientId: 'w2', build: 'b2b2b2b2b2b2b2b2' });
             ok('the page of the build on disk is logged as started', lines.length === 1 && /^\[window\]/.test(lines[0]) && /b2b2b2b2b2b2b2b2/.test(lines[0]), lines.join(' | '));
-            check('...and the marker names that build', existsSync(marker) ? readFileSync(marker, 'utf8').trim() : null, 'b2b2b2b2b2b2b2b2');
+            check('...and the marker names that build', markerNames(), 'b2b2b2b2b2b2b2b2');
             await ping({ clientId: 'w2', build: 'b2b2b2b2b2b2b2b2' });
             clock += 120_000; d.tick();
             check('...once, and no warning after it', lines.length, 1);
@@ -360,6 +412,7 @@ const { createDesktop } = await import('../server/desktop.js');
             await ping({ clientId: 'w3', build: 'nope; rm -rf' });
             clock += 61_000; d.tick();
             ok('a ping with no build, or a garbled one, does not count as a start', lines.length === 1 && /no page has reported/.test(lines[0]), lines.join(' | '));
+            check('...and leaves no marker', markerNames(), null);
         } finally {
             server.close();
         }
@@ -370,8 +423,14 @@ const { createDesktop } = await import('../server/desktop.js');
         rmSync(profileDir, { recursive: true, force: true });
     }
     const appSource = readFileSync(join(repoRoot, 'server', 'app.js'), 'utf8');
-    ok('app.js tells the lifecycle when a window comes in through its launch proof', /\/api\/auth\/launch[\s\S]{0,200}windowOpened/.test(appSource));
+    // Whether a launch was proven is asked of the real route in
+    // tools/owner-proof-gates.mjs; here, that app.js asks it at all.
+    ok('app.js tells the lifecycle a window opened only when its launch proof was taken',
+        /app\.use\('\/api\/auth\/launch'[\s\S]{0,200}if \(res\.locals\.ownerWindow\) windowOpened/.test(appSource)
+        && !/\b(?:windowOpened|desktop\.windowOpened)\?\.\(\);?\s*next\(\)/.test(appSource));
     ok('...and hands it the build and the profile', /buildId:\s*\(\)\s*=>/.test(appSource) && /profileDir:\s*process\.env\.TERRAMENTOR_BROWSER_PROFILE/.test(appSource));
+    ok('...and counts only the window\'s own pings (the owner cookie, read without spending a proof)',
+        /fromWindow:\s*\(req\)\s*=>\s*ownerWindowCookie\(req\)/.test(appSource));
     const api = readFileSync(join(repoRoot, 'src', 'desktopApi.ts'), 'utf8');
     ok('the page sends its build with each ping', /JSON\.stringify\(\{ clientId, build \}\)/.test(api));
 }
@@ -444,6 +503,8 @@ if (typeof lib.profileInUse === 'function') {
     check('POSIX: a SingletonLock naming a live process here means in use', posix(() => 'box-4242', () => true), true);
     check('...a dead one: free', posix(() => 'box-4242', () => false), false);
     check('...no lock: free', posix(err('ENOENT'), () => true), false);
+    check('...a lock it cannot read: in use, to be safe, as on Windows', posix(err('EACCES'), () => false), true);
+    check('...a lock that is not a link: in use, to be safe', posix(err('EINVAL'), () => false), true);
     check('...another machine\'s lock (a shared home): in use, to be safe', posix(() => 'other-4242', () => false), true);
 }
 {
@@ -492,6 +553,13 @@ console.log('\n--- the page fallback: a build file that is not on disk ---------
         ok('...and not the page', !/text\/html/.test(script.type) && !script.body.includes('<title>shell</title>'), `${script.type} ${script.body.slice(0, 60)}`);
         check('...never kept by a cache either', script.cache, 'no-store');
         check('a stylesheet too', (await get('/assets/index-gone.css')).status, 404);
+        // The boot scripts keep their names; one missing from a broken install
+        // must not come back as the page either, nor any script or stylesheet
+        // a page asks for by a name that ends like one (no route of the app does).
+        check('a missing boot script is a 404', (await get('/boot-guard.js')).status, 404);
+        check('...and any other missing script, module, stylesheet, source map or wasm',
+            await Promise.all(['/x/y.mjs', '/styles.css', '/assets2/a.js.map', '/m.wasm', '/LANG-BOOT.JS'].map(async (p) => (await get(p)).status)), [404, 404, 404, 404, 404]);
+        check('a route of the app with a dot in it still gets the page', (await get('/project/12/notes/v1.2')).status, 200);
         check('the API is left to its own routes', (await get('/api/nothing')).status, 418);
         check('...and so is anything but a GET', (await get('/projects', 'POST')).status, 418);
         await new Promise((r) => srv.close(r));
