@@ -178,7 +178,7 @@ export default function DetailPanel() {
     if (!node) {
         return (
             <div className="flex items-center justify-center h-full text-slate-500 dark:text-slate-400">
-                {t("Select an item to view details")}
+                {t("Select a phase, section or topic to view details")}
             </div>
         );
     }

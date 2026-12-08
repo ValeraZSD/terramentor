@@ -107,7 +107,7 @@ export default function CardsPanel({
             setDeck(data);
             setLimitDraft(String(data.newPerDay));
         } catch (e: any) {
-            if (seq === loadSeq.current) addToast('error', t("Could not load these cards"), e.message);
+            if (seq === loadSeq.current) addToast('error', t("Couldn't load these cards"), e.message);
         } finally {
             if (seq === loadSeq.current) setLoading(false);
         }

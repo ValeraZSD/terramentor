@@ -6,8 +6,10 @@ import { Project, ScheduleOverviewRow } from '../../types';
 import { parseDate, todayStr } from '../../utils/tree';
 import { VerdictPill, verdictLine } from '../plan/verdict';
 import { dateRangeLabel, pretty } from '../../utils/locale';
+import { wrapAfterSeparator } from '../../utils/rangeWrap';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { Button, IconButton } from '../ui/Button';
+import { LAST_DATE } from '../ui/Field';
 
 /**
  * A project's dates on its Projects card: when it runs, whether it is on pace,
@@ -33,8 +35,10 @@ import { Button, IconButton } from '../ui/Button';
  * verdict is said by saying nothing.
  */
 
-/** "Aug 7 – Dec 17, 2026": one year when both ends share it (`formatRange`). */
-const range = (from: string, to: string) => dateRangeLabel(parseDate(from), parseDate(to));
+/** "Aug 7 – Dec 17, 2026": one year when both ends share it (`formatRange`),
+ *  wrapping on a narrow card only after its separator. */
+const range = (from: string, to: string) =>
+    wrapAfterSeparator(dateRangeLabel(parseDate(from), parseDate(to)));
 
 export default function ProjectDates({ project, row, isDeck, editing, onEditingChange, onSaved, onRemove, className = '' }: {
     project: Project;
@@ -313,7 +317,7 @@ function DateEditor({
                         ref={firstField}
                         type="date"
                         value={from}
-                        max={to || undefined}
+                        max={to || LAST_DATE}
                         aria-invalid={reversed || undefined}
                         aria-describedby={sayReversed ? reversedId : undefined}
                         onChange={e => setFrom(e.target.value)}
@@ -327,6 +331,7 @@ function DateEditor({
                         type="date"
                         value={to}
                         min={from || undefined}
+                        max={LAST_DATE}
                         readOnly={deadlineLocked}
                         aria-invalid={reversed || undefined}
                         aria-describedby={sayReversed ? reversedId : deadlineLocked ? lockedId : undefined}

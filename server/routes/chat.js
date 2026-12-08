@@ -26,6 +26,27 @@ function createConversation(title, nodeId) {
         .run(title, nodeId ?? null, now, now).lastInsertRowid);
 }
 
+/**
+ * The parts of a message the learner did not type (pasted or dropped text, a
+ * prefilled question), as the composer reported them: text only, at most 20.
+ * A span edited after it was pasted is kept too: then nothing in the message
+ * counts as typed. One entry per paste: the same text pasted twice stays
+ * twice, so a copy edited afterwards is still noticed. A tapped answer is
+ * untyped whole. A request
+ * with no `untyped` field says nothing about what was typed: null, and none of
+ * it counts as theirs. Read by server/rememberLine.js, so a sentence offered
+ * for About you is their own.
+ */
+function untypedSpans(message, spans, picked) {
+    if (picked) return message.trim() ? [message] : [];
+    if (!Array.isArray(spans)) return null;
+    const kept = spans.filter(s => typeof s === 'string' && s.trim());
+    // More, or longer, than a row should hold: the whole message counts as
+    // not typed, never the part a cut would have left out.
+    if (kept.length > 20 || kept.some(s => s.length > 20000)) return message.trim() ? [message] : [];
+    return kept;
+}
+
 /** A turn's title: its question, or — a message of files alone — its first file's name. */
 function turnTitle(message, attachmentIds) {
     return conversationTitle(message) || conversationTitle(getAttachment(attachmentIds[0])?.name || '');
@@ -94,6 +115,7 @@ app.post('/api/ai/assistant/stream', (req, res) => {
             try {
                 return await runChatTurn({
                     conversationId, message: String(message), page, attachments,
+                    untyped: untypedSpans(String(message), req.body.untyped, req.body.picked === true),
                     emit, signal, timeZone: req.body.timeZone,
                 });
             } finally {

@@ -10,6 +10,7 @@ import { claimUuid } from './courseFiles.js';
 import { BY_APP, revive, softDelete } from './softDelete.js';
 import { k } from './clientError.js';
 import { marksStillTrue, parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
+import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
 
 const ORDERED = new Set(['node', 'resource']);
 /** Statements prepared once: the readers and the writer run one per item. A
@@ -64,7 +65,7 @@ function mediaNames(media) {
 const STATE_TABLES = ['mastery_evidence', 'node_mastery', 'study_time', 'chat_conversations', 'chat_messages', 'paper_attempts',
     'mastery_claims', 'question_log', 'documents', 'node_sources', 'item_reports'];
 let stateQueries = null;
-const topicsWithState = (projectId) => {
+export const topicsWithState = (projectId) => {
     stateQueries ??= STATE_TABLES.filter(t => db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'node_id'`).get())
         .map(t => db.prepare(`SELECT DISTINCT node_id AS id FROM ${t} WHERE node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)`));
     const ids = new Set();
@@ -74,7 +75,7 @@ const topicsWithState = (projectId) => {
     return ids;
 };
 /** Whether a topic holds anything of the learner's; `withState` is `topicsWithState`. */
-const topicHasState = (n, withState) => (n.status && n.status !== 'not_started') || !!text(n.notes) || !!n.completed_at || withState.has(n.id);
+export const topicHasState = (n, withState) => (n.status && n.status !== 'not_started') || !!text(n.notes) || !!n.completed_at || withState.has(n.id);
 
 /** The course as it stands in the library: every item with its author-owned
  *  fields, its row id, and whether anything of the learner's hangs on it. */
@@ -628,18 +629,13 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
         prep(`UPDATE course_upstream SET undo = ?, undo_at = ${NOW_ISO} WHERE project_id = ?`).run(JSON.stringify(undo), projectId);
 
         // Practice written from the old text is stale: unconsumed feed rows on a
-        // topic whose Overview or questions changed are dropped and written again.
-        // Not the outline of a lesson the learner has started reading: its next
-        // parts are written from it, so they follow on from the parts read.
-        // Nor a finished or skipped topic's lesson and outline: that is the
-        // lesson it was taught (server/savedLessons.js), read or not.
+        // topic whose Overview or questions changed are dropped and written again,
+        // except a lesson the learner has started or was taught
+        // (`WRITTEN_FROM_OLD_TEXT`, server/savedLessons.js).
         const stale = [...touched].filter(id => id != null);
         if (stale.length) {
             db.prepare(`
-                DELETE FROM feed_items WHERE consumed_at IS NULL AND node_id IN (${stale.map(() => '?').join(',')})
-                  AND NOT (kind = 'plan' AND EXISTS (SELECT 1 FROM feed_items part
-                    WHERE part.node_id = feed_items.node_id AND part.kind = 'lesson' AND part.status = 'consumed'))
-                  AND NOT (kind IN ('lesson', 'plan') AND node_id IN (SELECT id FROM live_nodes nodes WHERE status IN ('completed', 'skipped')))
+                DELETE FROM feed_items WHERE node_id IN (${stale.map(() => '?').join(',')}) AND ${WRITTEN_FROM_OLD_TEXT}
             `).run(...stale);
         }
     })();

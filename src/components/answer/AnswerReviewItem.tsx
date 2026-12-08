@@ -12,6 +12,7 @@ import SpellingOffer from './SpellingOffer';
 import { formatOf, answerAsText } from './formats';
 import { ReportLink, ReportScope } from '../ui/ReportItem';
 import type { RunResult } from '../../runner/protocol';
+import { questionTopic } from '../../utils/questionTopic';
 
 /**
  * One answered question, read back: the verdict, the question, what the
@@ -22,13 +23,16 @@ import type { RunResult } from '../../runner/protocol';
  * few classes apart; the day's ledger now opens a finished sitting and needs the
  * same row a third time, so it is drawn here once.
  */
-export default function AnswerReviewItem({ question, answer, correct, partial = false, explanation, run, nodeId, nodeTitle, projectName, projectId, surface, badge, report }: {
+export default function AnswerReviewItem({ question, answer, correct, partial = false, unmarked = false, explanation, run, nodeId, nodeTitle, projectName, projectId, surface, badge, report }: {
     question: QuizQuestion;
     /** What the learner answered — for an unanswered ordering, the order served. */
     answer: string;
     correct: boolean;
     /** Half right (`GradedAnswer.partial`): drawn apart from a wrong answer, scored as one. */
     partial?: boolean;
+    /** No verdict came (`notMarked`): left out of the score, so neither right
+     *  nor wrong, and its key is kept back for a later check. */
+    unmarked?: boolean;
     /** The grader's explanation; the question's own is the fallback. */
     explanation?: string;
     /** A code answer graded by running it: the test rows behind the verdict. */
@@ -46,10 +50,14 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
     report?: ReactNode;
 }) {
     const { t } = useTranslation();
-    const said = explanation || question.explanation;
-    const kind = verdictKind({ correct, partial });
+    const kind = unmarked ? 'unsure' : verdictKind({ correct, partial });
+    // Nothing judged it: no key, no explanation, no help with a miss.
+    const missed = !correct && !unmarked;
+    const said = unmarked ? '' : explanation || question.explanation;
     const look = VERDICT_LOOK[kind];
     const Mark = look.icon;
+    // A review question from another topic is explained from that topic.
+    const helpTopic = questionTopic(question, { nodeId, nodeTitle });
     return (
         // One row is one item: its flag and the line under a wrong answer open
         // the same dialog. A row with no flag (the day's ledger) has no line.
@@ -58,7 +66,7 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                 <div className="flex items-start gap-3">
                     <div className={`p-1 rounded-full shrink-0 ${look.badge}`}>
                         {/* Half right says so in words beside it; the icon is not read twice. */}
-                        {kind === 'partial'
+                        {kind === 'partial' || unmarked
                             ? <Mark className="w-4 h-4" aria-hidden="true" />
                             : <Mark className="w-4 h-4" aria-label={kind === 'correct' ? t("Correct") : t("Wrong")} />}
                     </div>
@@ -68,6 +76,12 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                                 {badge}
                                 {/* A row says right or wrong by its badge alone; half
                                     right needs its words, or it reads as either. */}
+                                {unmarked && (
+                                    <p className={`text-sm font-semibold mb-1 ${look.text}`}>
+                                        {t("Not marked")}
+                                        <span className="font-normal text-slate-600 dark:text-slate-300"> · {t("The AI model could not be reached, so this answer is left out of the score.")}</span>
+                                    </p>
+                                )}
                                 {kind === 'partial' && (
                                     <p className={`text-sm font-semibold mb-1 ${look.text}`}>
                                         {t("Partly right")}
@@ -85,17 +99,17 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                             // and painted with the verdict.
                             <div className="mt-2">
                                 <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">{t("Your answer:")}</p>
-                                <AnswerInput question={question} value={answer} onChange={() => {}} result={{ correct, answer, run }} />
+                                <AnswerInput question={question} value={answer} onChange={() => {}} disabled={unmarked} result={unmarked ? null : { correct, answer, run }} />
                             </div>
                         ) : (
                             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                                 {t("Your answer:")}{' '}
-                                <span className={kind === 'correct' ? 'text-emerald-600 dark:text-emerald-400' : kind === 'partial' ? look.text : 'text-red-600 dark:text-red-400'}>
+                                <span className={kind === 'correct' ? 'text-emerald-600 dark:text-emerald-400' : kind === 'partial' || unmarked ? look.text : 'text-red-600 dark:text-red-400'}>
                                     {answer ? <MathText content={answer} /> : t("(no answer)")}
                                 </span>
                             </p>
                         )}
-                        {!correct && (
+                        {missed && (
                             <div className="mt-1.5">
                                 <AnswerKey question={question} />
                             </div>
@@ -103,19 +117,19 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                         {correct && answer && <SpellingNote question={question} answer={answer} className="mt-1.5" />}
                         {/* A mock exam is graded strictly whatever the setting
                             (server/mockExams.js), so the switch is not offered there. */}
-                        {!correct && answer && surface !== 'mock' && <SpellingOffer question={question} answer={answer} projectId={projectId} className="mt-1.5" />}
+                        {missed && answer && surface !== 'mock' && <SpellingOffer question={question} answer={answer} projectId={projectId} className="mt-1.5" />}
                         {said && (
                             <p className="text-sm text-slate-600 dark:text-slate-300 mt-2 italic"><MathText content={said} /></p>
                         )}
                         {/* An answer they gave, marked wrong: they may know
                             better than the key. */}
-                        {!correct && !!answer && <ReportLink className="mt-2" />}
+                        {missed && !!answer && <ReportLink className="mt-2" />}
                         {/* Learn it here rather than leaving to search for the
                             term — offered on the answers that actually went wrong. */}
-                        {!correct && nodeTitle && (
+                        {missed && nodeTitle && (
                             <AnswerHelp
-                                nodeId={nodeId}
-                                nodeTitle={nodeTitle}
+                                nodeId={helpTopic.nodeId}
+                                nodeTitle={helpTopic.nodeTitle ?? nodeTitle}
                                 question={question.question}
                                 correctAnswer={answerAsText(question, question.correct_answer)}
                                 userAnswer={answerAsText(question, answer)}

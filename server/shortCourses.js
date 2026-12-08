@@ -1,9 +1,10 @@
-// server/shortCourses.js — a small course: one level of 3–8 topics.
+// server/shortCourses.js — a small course: one level of topics, as many as
+// courseSize.js SHORT_TOPICS allows.
 //
 // The New course window has one Create form, and its material is any mix of
 // files and links (a web page, a PDF, a YouTube video). When the run judges
-// the input small (courseShape.js), the course is short: one level of 3–8
-// topics, sized by the material, each topic taught from its own part of it
+// the input small (courseShape.js), the course is short: one level of topics,
+// sized by the material, each topic taught from its own part of it
 // (`node_sources`), no dates, and a standing place in the feed (feed.js
 // `isStanding`). The assistant's short-course cards create one directly.
 //
@@ -18,8 +19,9 @@
 // Writing one is ONE model call (`AI_PROMPTS.short_course`) with the material
 // inside the SOURCES boundary (sourceMaterial.js `shortBlock`), inside the
 // creation run (`writeShortCourseNow`). `projects.made_from` says where a
-// course came from and marks it as short; it stays listed among short
-// courses until it grows a phase.
+// course came from; the Projects page lists such a course among the short
+// courses until it grows a phase. Whether a run is still writing a course is
+// `creation_finished` (creationState.js), never `made_from`.
 
 import db from './database.js';
 import { AI_PROMPTS, aiProvenance, getAISettings } from './ai.js';
@@ -42,11 +44,13 @@ import { claimStaged, discardStaged, loadStaged, stagedLanguage, stagedSummary, 
 import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
 import { KeyedError, k } from './clientError.js';
+import { SHORT_TOPICS } from './courseSize.js';
+import { placeComparison, saveComparison, topicNumber } from './comparisonTopics.js';
 
 /** The bounds of a short course. Under `minWords` a source is too little for
  *  a course; over `maxWords` it is a book, which wants a full course or a few of
  *  its chapters. */
-export const SHORT = { minWords: 250, maxWords: 40000, minTopics: 3, maxTopics: 8 };
+export const SHORT = { minWords: 250, maxWords: 40000, minTopics: SHORT_TOPICS[0], maxTopics: SHORT_TOPICS[1] };
 
 /**
  * How many topics a source of `words` words makes: one sitting per topic, and
@@ -320,8 +324,9 @@ export async function readSource({ url, transcript, title, buffer, filename } = 
 
 const cleanLine = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-/** The topics the assistant showed the learner, kept as shown: 3–8 distinct
- *  titles. Fewer are no proposal, and the model plans the course itself. */
+/** The topics the assistant showed the learner, kept as shown: as many
+ *  distinct titles as a short course holds (SHORT). Fewer are no proposal, and
+ *  the model plans the course itself. */
 function proposedTopics(raw) {
     if (!Array.isArray(raw)) return [];
     const out = [];
@@ -541,7 +546,7 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
     const prompt = AI_PROMPTS.short_course(promptTitle(title), {
         topics: withText ? topicCountFor(words) : 4, proposed: [], fromTopic: !withText, lang: language.lang, sources, goal,
     });
-    const text = await structureCall(prompt, { signal, label: 'Short course', answered });
+    const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.write_now' });
     if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
     const parsed = parseCreationJson(text);
     const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown });
@@ -575,8 +580,8 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
 
 /**
  * Start a course's build; if starting it throws, the course is left as one
- * whose writing failed (not "being written" forever), so the strip offers
- * Retry, and the error goes on to the caller.
+ * whose writing failed (not "being written" forever), so its card offers
+ * Try again, and the error goes on to the caller.
  */
 function buildOrFail(projectId, start) {
     try {
@@ -650,7 +655,7 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
                     topics: count, proposed, fromTopic, lang, sources,
                 });
                 const answered = {};
-                const text = await structureCall(prompt, { signal, label: 'Short course', answered });
+                const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.build' });
                 // Deleted while its one call ran: there is nothing to write
                 // into, and nothing went wrong.
                 if (!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) {
@@ -680,27 +685,45 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
     return task.id;
 }
 
-/** The topics from the model's answer: titles clean of § marks, cut to eight,
+/** The topics from the model's answer: titles clean of § marks, cut to SHORT.maxTopics,
  *  each citing parts of the source (in order, when the model cited none).
+ *  A topic that compares others comes last and carries `compares`
+ *  (comparisonTopics.js `placeComparison`).
  *  `shown`: the § ids the model was shown, when the source was cut short. */
 function topicsFrom(parsed, { src, proposed, shown }) {
     const raw = Array.isArray(parsed?.topics) ? parsed.topics : Array.isArray(parsed) ? parsed : [];
-    let items = raw.map(t => ({
+    let items = raw.map((t, i) => ({
+        n: i + 1,
         title: cleanLine(withoutSourceRefs(typeof t === 'string' ? t : t?.title, src), 200),
         description: String(withoutSourceRefs(t?.description ?? '', src)).trim().slice(0, 2000),
         sections: sectionRefs(t?.sections, src),
+        compares: t?.compares,
     })).filter(t => t.title);
     if (proposed.length) {
         // The assistant's titles are the ones the learner said yes to; the
         // model's answer gives their Overviews and parts, matched by title,
         // else by position.
+        // A listed topic the model marked as comparing others keeps the mark,
+        // its numbers turned from the model's list into the listed order.
         const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        // Each answer item is one listed topic's at most: title matches claim
+        // theirs first, then a topic with none takes the item at its place,
+        // else the next one no title claimed, so one model number never
+        // stands for two listed topics.
+        const claimed = new Set();
+        const claim = (t) => { if (t) claimed.add(t); return t || null; };
+        const matches = proposed.map(p => claim(items.find(t => !claimed.has(t) && norm(t.title) === norm(p))));
+        matches.forEach((m, i) => {
+            if (!m) matches[i] = claim(items[i] && !claimed.has(items[i]) ? items[i] : items.find(t => !claimed.has(t)));
+        });
+        const listed = new Map(matches.map((m, i) => [m?.n, i + 1]).filter(([n]) => n != null));
         items = proposed.map((p, i) => {
-            const match = items.find(t => norm(t.title) === norm(p)) || items[i] || null;
-            return { title: p, description: match?.description || '', sections: match?.sections || [] };
+            const match = matches[i];
+            const compares = Array.isArray(match?.compares) ? match.compares.map(c => listed.get(topicNumber(c))).filter(Boolean) : undefined;
+            return { n: i + 1, title: p, description: match?.description || '', sections: match?.sections || [], compares };
         });
     }
-    items = items.slice(0, SHORT.maxTopics);
+    items = placeComparison(items, SHORT.maxTopics);
     if (hasSources(src)) {
         // A topic that cites nothing is given the parts at its place in the
         // reading order, so its lesson is still taught from the source: only
@@ -725,13 +748,18 @@ function writeCourse({ projectId, items, parsed, keepName, startName, src, docum
     const name = cleanLine(parsed?.name, 200);
     const description = String(parsed?.description ?? '').trim().slice(0, 5000);
     db.transaction(() => {
+        const ids = [];
         items.forEach((it, idx) => {
             const nodeId = insertNode.run(projectId, it.title, it.description, idx, provenance).lastInsertRowid;
+            ids.push(Number(nodeId));
             if (hasSources(src)) {
                 for (const r of sourceRanges(src, it.sections, documentIdOf)) {
                     insertSource.run(nodeId, r.documentId, r.pageFrom, r.pageTo, r.charFrom, r.charTo);
                 }
             }
+        });
+        items.forEach((it, idx) => {
+            if (Array.isArray(it.compares)) saveComparison(ids[idx], it.compares.map(i => ids[i]));
         });
         const fields = [];
         const prev = db.prepare('SELECT generated_by, description FROM live_projects projects WHERE id = ?').get(projectId);
@@ -748,6 +776,10 @@ function writeCourse({ projectId, items, parsed, keepName, startName, src, docum
         }
         const stamp = addProvenanceFields(prev?.generated_by, fields);
         if (stamp) db.prepare('UPDATE projects SET generated_by = ? WHERE id = ?').run(stamp, projectId);
+        // Written whole, so finished (server/creationState.js): no run in
+        // phases is waiting to fill these topics in. Every door comes here,
+        // a Retry included.
+        db.prepare('UPDATE projects SET creation_finished = 1 WHERE id = ?').run(projectId);
     })();
     scheduleNodeSync();
     scheduleSearchWords();
@@ -809,54 +841,6 @@ export function retryShortCourse(projectId, { origin = { surface: 'projects' } }
         projectId: p.id, name: p.name, keepName, title, proposed: proposedTopics(madeFrom.topics), src, documentIdOf,
         fromTopic: madeFrom.kind === 'topic', lang, origin, words,
     }));
-}
-
-// ---- the strip ------------------------------------------------------------------------
-
-/**
- * Every short course for the strip on Projects: a course with a `made_from`
- * that is still one level (it leaves the strip when it grows a phase), not
- * archived. `state`: building | failed (no topics, not being written) |
- * ready | studying | finished.
- */
-export function listShortCourses() {
-    const rows = db.prepare(`
-        SELECT p.id, p.name, p.icon, p.color, p.status, p.made_from, p.ai_generating, p.created_at,
-          (SELECT COUNT(*) FROM live_nodes n WHERE n.project_id = p.id AND n.is_note = 0) AS topics,
-          (SELECT COUNT(*) FROM live_nodes n WHERE n.project_id = p.id AND n.is_note = 0 AND n.status = 'completed') AS done,
-          (SELECT COUNT(*) FROM live_nodes n WHERE n.project_id = p.id AND n.is_note = 0 AND n.status IN ('in_progress', 'completed')) AS started,
-          EXISTS (SELECT 1 FROM live_nodes c JOIN live_nodes par ON par.id = c.parent_id
-                  WHERE c.project_id = p.id AND c.is_note = 0 AND par.is_note = 0) AS deep
-        FROM live_projects p
-        WHERE p.made_from IS NOT NULL AND p.status != 'archived'
-        ORDER BY p.id DESC`).all();
-    const out = [];
-    for (const r of rows) {
-        if (r.deep) continue;
-        const from = parseJson(r.made_from) || {};
-        const task = tasks.findActive({ kind: 'short_course', projectId: r.id });
-        const state = r.ai_generating || task ? 'building'
-            : !r.topics ? 'failed'
-                : r.status === 'completed' || r.done >= r.topics ? 'finished'
-                    : r.started ? 'studying' : 'ready';
-        out.push({
-            id: r.id,
-            name: r.name,
-            icon: r.icon,
-            color: r.color,
-            kind: from.kind || 'file',
-            from: from.kind === 'topic' ? null : (from.host || from.file || from.title || null),
-            // Made from several sources: how many besides the one named.
-            more: Number.isInteger(from.sources) && from.sources > 1 ? from.sources - 1 : 0,
-            url: from.url || null,
-            minutes: from.minutes || null,
-            topics: r.topics,
-            done: r.done,
-            state,
-            taskId: task?.id || null,
-        });
-    }
-    return out;
 }
 
 /** Drop a source Read staged and the learner did not use. */

@@ -96,8 +96,19 @@ Elsewhere in the app:
 - In Arabic the page is laid out right to left: the page's direction is set with its
   language, before the first screen is drawn.
 - In a card review session, each new card and, on Reveal answer, its answer are read out
-  once. Space on a focused button presses that button instead of turning the card.
+  once. Space on a focused button presses that button instead of turning the card. While the
+  session is open, the page behind it is inert, so browse mode reads and presses only the session.
+- A card in a topic's own card list and in the feed is turned by a Reveal answer button, as in a
+  review session; its answer is read out once, and focus moves to the ratings.
+- A rating says when the card comes back in words ("Good, 1.8 months"), not as the short
+  form on the tile. A card rated in the feed has Undo beside when it comes back, as a review
+  session and a topic's card list have.
 - In the feed, Enter submits a typed answer and the verdict is announced.
+- In a drill, Correct or Not quite is announced and focus moves to it; the next item puts
+  focus on its first option, and the results take focus and say the score. Each result row
+  says Correct or Not quite in words as well as in colour.
+- In the mastery check, Enter in an answer box goes on to the next question, and on the last
+  one submits the check; the result takes focus, so whether it passed is read out.
 - The assistant labels each message with who wrote it and announces an answer once, when it
   has finished streaming.
 - A list item or card that can be dragged can also be moved without a drag: Move earlier and Move later
@@ -128,12 +139,11 @@ Each of these is in the code on the date above.
 - The outline tree has arrow keys but is not marked up as a tree. A topic's status (done, in
   progress, overdue, skipped) is an icon with no text, and the status button does not say the
   current status.
-- Drill verdicts and the mastery check's result are shown but not announced.
-- During a card review, keyboard focus stays in the session, but a screen reader's browse mode
-  can still move into the page behind it.
-- In a topic's own card list, turning a card over is read only as "pressed"; the answer has to
-  be read by moving to it. In a review session, a rating and Undo are not announced, and a
-  digit key rates the card even while a button has focus.
+- In a review session, a rating and Undo are not announced, and a digit key rates the card
+  even while a button has focus.
+- Choosing an answer option grades it at once, and the choice cannot be taken back: the
+  correct answer is on screen from then on. Confirm before grading, in Settings,
+  Accessibility, asks for a second press before an answer is graded.
 - The search box and the notes box are named only by their placeholder text. Search results
   are not exposed as a list that a screen reader can follow while the arrow keys move through
   them.
@@ -212,16 +222,18 @@ started by hand or when its own files change; it is not part of every build. It 
 Windows machine where a screen reader may take over the screen and the speakers for several
 minutes, which is why it runs on a CI runner and not in `npm test`.
 
-Latest result, 23 November 2026, NVDA 2026.3 with Microsoft Edge:
+Latest result, 3 December 2026, NVDA 2026.3 with Microsoft Edge (14 of 14 checks pass):
 
-- Card review: after Reveal answer NVDA reads the answer ("A lens"); a rating is not confirmed
-  aloud, but the next question is read. In browse mode it also reads, and can press, the page behind
-  the review.
+- Card review: browse mode starts at the review itself ("Close review", the course, "1 of 6
+  cards"); the page behind it is not read. After Reveal answer NVDA reads the answer and the
+  ratings with when each brings the card back, in words ("Good 10 minutes or less", "Easy 1.8
+  months"). A rating is not confirmed aloud; the next question is read instead.
 - Quiz: an option is read with its text and its pressed state, and choosing one is answered
-  by "Correct". The first option is 20 presses of Tab from the top of the page; Skip to content shortens
-  that.
+  by "Correct" and the answer. The first option is 20 presses of Tab from the top of the page;
+  Skip to content shortens that.
 - Maths: ten to the power minus two is read as "10 to the negative 2 power" and one
-  thousandth as "1 over 1000". In a topic's own card list, turning a card over says only "pressed".
+  thousandth as "1 over 1000". In a topic's own card list, Reveal answer reads the answer,
+  maths included.
 - Reordering: the handle explains how to move it, and each move ("is over Light and
   telescopes") and the drop ("Dropped The night sky at Light and telescopes") are read.
 
@@ -230,6 +242,11 @@ Latest result, 23 November 2026, NVDA 2026.3 with Microsoft Edge:
 - `a11y-behaviour-gates.mjs`: where focus goes and what is announced when something changes,
   such as an answered question, the first card of a review, the end of an assistant answer
   and an item moved from the keyboard.
+- `spoken-feedback-gates.mjs`: a card on every card surface is content turned by a Reveal
+  answer button, with its answer read out and focus on the ratings; a rating says when the
+  card comes back in words; a feed rating can be taken back; a drill's verdict and results
+  and the mastery check's result are said and take focus; Enter moves through and submits the
+  mastery check; the page behind a review session is inert.
 - `dialog-gates.mjs`: a modal dialog has a name, takes focus, keeps Tab inside, closes only
   the top dialog on Escape and gives focus back; notices sit in a live region.
 - `keyboard-gates.mjs`: one Escape press is answered by one surface, the atlas steps back one
@@ -298,7 +315,7 @@ has nothing the criterion is about.
 | 1.2.2 Captions (Prerecorded) | Not applicable | The app has no video with sound of its own; linked videos play on their own site. |
 | 1.2.3 Audio Description or Media Alternative (Prerecorded) | Not applicable | The app has no prerecorded video of its own. |
 | 1.3.1 Info and Relationships | Partially supports | Headings, landmarks and labels are marked up; the outline tree is not. |
-| 1.3.2 Meaningful Sequence | Supports | Reading order follows the screen. (Browse mode reaching the page behind a card review is under Known gaps.) |
+| 1.3.2 Meaningful Sequence | Supports | Reading order follows the screen. |
 | 1.3.3 Sensory Characteristics | Supports | Instructions name controls by their words, for example "drag or use arrow keys". |
 | 1.4.1 Use of Color | Partially supports | A diagram or chart the model writes may use colour alone to tell things apart. |
 | 1.4.2 Audio Control | Supports | Card recordings have a play and stop button; playing by themselves can be switched off. |
@@ -354,4 +371,4 @@ has nothing the criterion is about.
 | 3.3.3 Error Suggestion | Not evaluated | Not yet reviewed form by form. |
 | 3.3.4 Error Prevention (Legal, Financial, Data) | Supports | Deleting asks first, and a deleted course, topic, note, card, quiz or link comes back from Recently deleted in Settings; a card rating and an assistant change can be undone. |
 | 3.3.8 Accessible Authentication (Minimum) | Supports | Password fields accept pasting and password managers; there is no puzzle. |
-| 4.1.3 Status Messages | Partially supports | A review session's cards and answers, feed verdicts and assistant answers are announced; a rating, Undo, a topic's own card list, and drill and quiz results are not. |
+| 4.1.3 Status Messages | Partially supports | Card answers on every card surface, feed and drill verdicts, drill and mastery check results and assistant answers are announced; a rating, Undo and quiz results are not. |

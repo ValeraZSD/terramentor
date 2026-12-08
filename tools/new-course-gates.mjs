@@ -41,8 +41,9 @@
 //      not be read offers its fix (or says it will be left out) and the
 //      transcript box sends the paste, a link removed while it is read lets its
 //      late answer go, and many links are read four at a time up to the cap;
-//   6. the REAL Projects page has no link field, and no Short courses heading
-//      when there are none; a card made from several sources says "+N more".
+//   6. the REAL Projects page has no link field and no Short courses heading,
+//      with or without a course made from a link; a card made from several
+//      sources says "+N more".
 
 import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -166,6 +167,12 @@ const { createApp } = await import(`${S}app.js`);
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
+// The courses made from a source, as the Projects page gets them (GET /api/projects),
+// and what a card names of one: its first source and how many more.
+const madeCourses = async () => (await (await fetch(`${base}/api/projects`)).json()).filter(p => p.made_from);
+const fromOf = (row) => { try { return JSON.parse(row?.made_from || 'null') ?? {}; } catch { return {}; } };
+const nameOf = (row) => { const f = fromOf(row); return f.kind === 'topic' ? null : (f.host || f.file || f.title || null); };
+const moreOf = (row) => { const n = fromOf(row).sources; return Number.isInteger(n) && n > 1 ? n - 1 : 0; };
 
 const stage = async (name, text) => {
     const form = new FormData();
@@ -232,8 +239,8 @@ ok('it remembers what it was made from', !!proj && JSON.parse(proj.made_from || 
 ok('it is one level of topics, not phases', nodes.length >= 3 && nodes.length <= 8 && nodes.every(n => n.parent_id == null), nodes.length);
 ok('it is not left "being written"', proj?.ai_generating === 0);
 ok('the goal is kept as its description', proj?.description === GOAL, proj?.description);
-const listed = (await (await fetch(`${base}/api/short-courses`)).json()).courses ?? [];
-ok('it is listed among short courses', listed.some(c => c.id === madeId || c.projectId === madeId), listed.map(c => c.id ?? c.projectId));
+const listed = await madeCourses();
+ok('the Projects list has it, made from its source, with no phases', listed.some(c => c.id === madeId && !c.phase_count), listed.map(c => c.id));
 
 // ---- 3. several sources, a pasted transcript ----------------------------------------
 section('3. several sources make one short course; a pasted transcript is a link');
@@ -275,8 +282,8 @@ const two = await create({ name: 'Index funds', description: '', documentIds: [p
 ok('a link and a file together are one short course', two.done?.shape === 'short', two.frames.map(f => f.phase));
 const twoShape = two.calls.find(c => c.kind === 'shape');
 ok('the shape call is told the pasted source is a video, not a text file', !!twoShape && /video/i.test(twoShape.user), twoShape?.user);
-const twoRow = (await (await fetch(`${base}/api/short-courses`)).json()).courses?.find(c => (c.id ?? c.projectId) === two.done?.projectId);
-ok('its card knows it was made from one more source', twoRow?.more === 1, twoRow);
+const twoRow = (await madeCourses()).find(c => c.id === two.done?.projectId);
+ok('its card knows it was made from one more source', moreOf(twoRow) === 1, twoRow?.made_from);
 {
     // A transcript pasted with no link names no site: its title names it, so
     // the card still says what the course was made from and "+1 more".
@@ -287,8 +294,8 @@ ok('its card knows it was made from one more source', twoRow?.more === 1, twoRow
     const withIt = await stage('Fund costs, again.txt', SMALL.replace(BODY_MARK, ''));
     shapeReply = 'short';
     const made = await create({ name: 'Fund costs', description: '', documentIds: [bare?.stagedId, withIt?.id] });
-    const card = (await (await fetch(`${base}/api/short-courses`)).json()).courses?.find(c => (c.id ?? c.projectId) === made.done?.projectId);
-    ok('a first source with no site or file is named by its title, and the card says "+1 more"', made.done?.shape === 'short' && card?.from === 'A talk on fund costs' && card.more === 1, [bare?.ok, made.done?.shape, card?.from, card?.more]);
+    const card = (await madeCourses()).find(c => c.id === made.done?.projectId);
+    ok('a first source with no site or file is named by its title, and the card says "+1 more"', made.done?.shape === 'short' && nameOf(card) === 'A talk on fund costs' && moreOf(card) === 1, [bare?.ok, made.done?.shape, card?.made_from]);
 }
 // Two creations holding the same staged files (a second tab, a double press):
 // the other one claims them while this one waits on the model. This one then
@@ -340,9 +347,9 @@ shapeReply = 'short';
 {
     // A short answer with no topics in it: nothing half-made, built in phases.
     shortReply = 'garbage';
-    const shortsBefore = (await (await fetch(`${base}/api/short-courses`)).json()).courses?.length ?? -1;
+    const shortsBefore = (await madeCourses()).length;
     const bad = await create({ name: 'Index funds, one more time', description: '' });
-    const shortsAfter = (await (await fetch(`${base}/api/short-courses`)).json()).courses?.length ?? -2;
+    const shortsAfter = (await madeCourses()).length;
     shortReply = 'good';
     const sizes = bad.frames.filter(f => f.phase === 'sized').map(f => `${f.shape}/${f.by}`);
     ok('an unusable short-course answer builds in phases', sizes.join(',') === 'short/model,phased/fallback' && bad.calls.some(c => c.kind === 'other'), [sizes, bad.calls.map(c => c.kind)]);
@@ -352,7 +359,7 @@ shapeReply = 'short';
     const few = await create({ name: 'Index funds, in two topics', description: '' });
     shortReply = 'good';
     const fewSizes = few.frames.filter(f => f.phase === 'sized').map(f => `${f.shape}/${f.by}`).join(',');
-    const fewShorts = (await (await fetch(`${base}/api/short-courses`)).json()).courses?.length ?? -3;
+    const fewShorts = (await madeCourses()).length;
     ok('a short answer with fewer than three topics builds in phases and writes no short course', fewSizes === 'short/model,phased/fallback' && fewShorts === shortsBefore, [fewSizes, shortsBefore, fewShorts]);
     // A name the window filled in from the file is not the learner's: the
     // short course names itself (the stub answers "Index funds in a few days").
@@ -493,6 +500,12 @@ ok('a course in phases because the material was long says so; the model\'s call 
     typeof sizeSays === 'function' && /long/.test(sizeSays('phased', 'bounds')) && !/long/.test(sizeSays('phased', 'model'))
     && !/long/.test(sizeSays('phased', 'fallback')) && sizeSays('short', 'model') === 'A short course: a few topics on one level',
     typeof sizeSays === 'function' ? [sizeSays('phased', 'bounds'), sizeSays('phased', 'model')] : 'no shapeLine');
+// Short picked, material too long for one level: the run plans the smallest
+// phased size (courseSize.js sizeFromChoice('short') = 'short'), not a full one.
+ok('Short picked with long material: the line names neither a full nor a long course',
+    typeof sizeSays === 'function' && /short course/.test(sizeSays('phased', 'bounds', 'short'))
+    && !/full|long course/i.test(sizeSays('phased', 'bounds', 'short')),
+    typeof sizeSays === 'function' ? sizeSays('phased', 'bounds', 'short') : 'no shapeLine');
 useStore.setState({ projects: library, _navigate: () => { } });
 const settle = async () => { await act(async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); }); };
 const el = w.document.getElementById('root');
@@ -785,12 +798,13 @@ try {
     ok('Projects has no link field', ![...el.querySelectorAll('input')].some(i => /link|youtube|http/i.test(`${i.placeholder} ${i.getAttribute('aria-label') || ''}`)), [...el.querySelectorAll('input')].map(i => i.placeholder));
     ok('no Short courses heading when there are none', !/Short courses/.test(el.textContent), el.textContent.slice(0, 300));
     act(() => r.unmount());
-    library = [...library, { id: 2, name: 'Index funds', color: '#3B82F6', icon: 'book', status: 'active', position: 2, topic_count: 4, completed_topic_count: 0, progress: 0, card_count: 0, last_done_at: null, updated_at: '2026-11-20T10:00:00.000Z' }];
+    library = [...library, { id: 2, name: 'Index funds', color: '#3B82F6', icon: 'book', status: 'active', position: 2, topic_count: 4, completed_topic_count: 0, phase_count: 0, progress: 0, card_count: 0, last_done_at: null, updated_at: '2026-11-20T10:00:00.000Z', made_from: JSON.stringify({ kind: 'video', host: 'youtube.com', url: LINK, sources: 3 }) }];
     useStore.setState({ projects: library });
+    // As the server before the one grid answered the strip, so a page that still drew it is caught.
     shortRows = [{ id: 2, name: 'Index funds', color: '#3B82F6', kind: 'video', from: 'youtube.com', more: 2, url: LINK, minutes: 12, topics: 4, done: 0, icon: 'book', state: 'ready', taskId: null }];
     await act(async () => { r = mountProjects(el); });
     await settle();
-    ok('with short courses, the heading counts them', /Short courses · 1/.test(el.textContent), el.textContent.slice(0, 400));
+    ok('a course made from a link has no heading of its own either', !/Short courses/.test(el.textContent), el.textContent.slice(0, 400));
     ok('a card made from several sources says how many more', /\+2 more/.test(el.textContent), el.textContent.slice(0, 600));
     act(() => r.unmount());
 } catch (e) {

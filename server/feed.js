@@ -6,7 +6,8 @@ import { libraryCapacity, paceStatusOf, severityOf } from './capacity.js';
 const HELD = new Set(['paused', 'waiting']);
 import { getGhostQuestions } from './dailyPlan.js';
 import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt, recordOnce } from './mastery.js';
-import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN } from './today.js';
+import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER } from './today.js';
+import { hasPhaseSql } from './creationState.js';
 import { sanitizeQuestionMedia } from './agentic.js';
 import { normalizeQuestionFormat } from './answerFormats.js';
 import { getAISettings } from './ai.js';
@@ -23,6 +24,10 @@ import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
 import { courseLeaves } from './courseContext.js';
+import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
+
+/** At most this many unseen cards of recently finished topics are read per course on a page of the feed. */
+const RECENT_CARDS_READ = 200;
 
 /**
  * Learning-feed composition — the home page's algorithm.
@@ -275,27 +280,36 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     const today = studyToday({ now });
     refreshTopicDates({ today });
     const projects = db.prepare(`
-        SELECT p.id, p.name, p.color, p.icon, p.start_date, p.deadline, p.made_from, p.ai_generating,
+        SELECT p.id, p.name, p.color, p.icon, p.start_date, p.deadline, p.ai_generating,
                EXISTS(
                    SELECT 1 FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
                    WHERE n.project_id = p.id
-               ) AS has_cards
+               ) AS has_cards,
+               ${hasPhaseSql('p.id')} AS has_phase
         FROM live_projects p
         WHERE COALESCE(p.status, 'active') = 'active'
           ${onlyProject ? 'AND p.id = ?' : ''}
         ORDER BY p.position ASC, p.created_at ASC
     `).all(...(onlyProject ? [onlyProject] : []));
 
+    // A course still being written in phases has phases and sections whose
+    // children are not written yet: childless, so OPEN_LEAF takes them for
+    // topics, and in id order an undated course's Study opened on the second
+    // phase's title and a lesson was written for it. WAITING_CONTAINER
+    // (server/today.js) leaves them out by what a topic of such a course is,
+    // not by how deep the run has got: before any topic exists, and after a
+    // run that stopped, an empty phase is still no topic. A topic added by
+    // hand right under a phase is served once the creation is finished.
     const overdueStmt = db.prepare(`
         SELECT n.id, n.title, n.description, n.notes, n.scheduled_end, n.role
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${OPEN_LEAF} AND n.scheduled_end < ?
+        WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER} AND n.scheduled_end < ?
         ORDER BY n.scheduled_end ASC, n.id ASC
     `);
     const todayStmt = db.prepare(`
         SELECT n.id, n.title, n.description, n.notes, n.scheduled_end, n.role
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${OPEN_LEAF}
+        WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER}
           AND n.scheduled_start <= ? AND n.scheduled_end >= ?
         ORDER BY n.position ASC, n.id ASC
     `);
@@ -304,42 +318,13 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     const aheadStmt = db.prepare(`
         SELECT n.id, n.title, n.description, n.notes, n.scheduled_end, n.role
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${OPEN_LEAF}
+        WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER}
           AND (n.scheduled_start IS NULL OR n.scheduled_start > ?)
         ORDER BY CASE WHEN n.scheduled_start IS NULL THEN 1 ELSE 0 END,
                  n.scheduled_start ASC, n.id ASC
         LIMIT ?
     `);
-    // A course still being written has phases and sections whose children are
-    // not written yet: childless, so LEAF_NODE takes them for topics. The
-    // creation writes every phase, then a phase's sections, then their topics,
-    // so in id order an undated course's Study opened on the second phase's
-    // title, and a lesson was written for it. While the course is being
-    // written, a childless node above the deepest level written so far is a
-    // container waiting for its children, not a topic. It reads depth only:
-    // before any topic exists the containers are the deepest level and still
-    // show, and a topic added by hand right under a phase while a continuation
-    // runs is hidden until the run ends.
-    let waitingStmt = null;
-    const waitingIn = (p) => {
-        if (!p.ai_generating) return null;
-        waitingStmt ??= db.prepare(`
-            WITH RECURSIVE tree(id, depth) AS (
-                SELECT id, 0 FROM live_nodes WHERE project_id = ? AND parent_id IS NULL AND is_note = 0
-                UNION ALL
-                SELECT n.id, tree.depth + 1 FROM live_nodes n JOIN tree ON n.parent_id = tree.id WHERE n.is_note = 0
-            )
-            SELECT t.id FROM tree t
-            WHERE t.depth < (SELECT MAX(depth) FROM tree)
-              AND NOT EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = t.id AND c.is_note = 0)
-        `);
-        const ids = new Set(waitingStmt.all(p.id).map(r => r.id));
-        return ids.size ? ids : null;
-    };
-    const topicsOnly = (rows, waiting) => (waiting ? rows.filter(n => !waiting.has(n.id)) : rows);
-    const aheadOf = (info, limit) => (info.waiting
-        ? topicsOnly(aheadStmt.all(info.project.id, today, limit + info.waiting.size), info.waiting).slice(0, limit)
-        : aheadStmt.all(info.project.id, today, limit));
+    const aheadOf = (info, limit) => aheadStmt.all(info.project.id, today, limit);
 
     const infos = projects.map(p => {
         let pace = null;
@@ -348,13 +333,11 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
             // lay the shared plan for the real today under them.
             try { pace = calculatePace(p.id, { today }); } catch { pace = null; }
         }
-        const waiting = waitingIn(p);
         return {
             project: p,
             pace,
-            waiting,
-            overdue: topicsOnly(overdueStmt.all(p.id, today), waiting),
-            todays: topicsOnly(todayStmt.all(p.id, today, today), waiting),
+            overdue: overdueStmt.all(p.id, today),
+            todays: todayStmt.all(p.id, today, today),
         };
     });
 
@@ -384,12 +367,20 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     // from Anki". The card test stays right the moment a course is given cards
     // or a deck is given a deadline.
     //
-    // A SHORT COURSE (shortCourses.js, `made_from`) is the third: a few topics
-    // from one page or video, made to be studied now and never scheduled, so on
-    // a day of overdue work it would wait behind all of it.
+    // A COURSE WITH NO PHASES is the third: its top rows are its topics (a short
+    // course from one page or video, or a list of topics the learner made), a
+    // few topics to study now, so on a day of overdue work it would wait behind
+    // all of it. Here too what it HAS decides, not where it came from: a short
+    // course that grew a phase is a course in phases. (A course being written in
+    // phases has nothing to serve while its phases are empty, WAITING_CONTAINER,
+    // and a phase once it holds anything.) No bound on its size: the slots it
+    // can take are capped below. One whose topics carry dates that are due
+    // (overdue, or today's) has work it can be late on, and is served by them
+    // with the other courses: a standing slot serves only what is ahead.
     const undated = (p) => !(p.start_date && p.deadline);
-    const isStanding = (info) =>
-        (!!info.project.has_cards || !!info.project.made_from) && undated(info.project);
+    const hasDueTopics = (info) => info.overdue.length > 0 || info.todays.length > 0;
+    const isStanding = (info) => undated(info.project)
+        && (!!info.project.has_cards || (!info.project.has_phase && !hasDueTopics(info)));
 
     // ...and a standing slot has to be RESERVED, not merely last in line. Sorting
     // by urgency put the standing projects at the end (they have nothing overdue
@@ -401,8 +392,8 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     // Only one with a topic to serve: a short course still being written, or
     // one whose writing failed, would hold a slot and fill it with nothing.
     // An undated standing course keeps its slot while a dated one crowds the
-    // week (a deck's cards are another unit; a short course was made to be
-    // read now), but not once the learner paused it. One with a date still to
+    // week (a deck's cards are another unit; a course with no phases is a few
+    // topics to read now), but not once the learner paused it. One with a date still to
     // come (a deadline and no start) is ranked by that date, so when it waits
     // behind a nearer one it waits here too.
     const holdsSlot = (i) => {
@@ -639,8 +630,14 @@ function explainEmpty(projectIds) {
     const count = (sql, ids = projectIds) => (ids.length
         ? db.prepare(sql.replace('%IDS%', ids.map(() => '?').join(','))).get(...ids).c
         : 0);
-    const topics = count(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${WORK_LEAF}`);
-    const openSql = `SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${OPEN_WORK_LEAF}`;
+    // A course being written in phases has no topics until its first ones are
+    // written: its empty phases are not topics (WAITING_CONTAINER).
+    const topics = count(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${WORK_LEAF} AND NOT ${WAITING_CONTAINER}`);
+    const openSql = `SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER}`;
+    // A course the app is writing right now: its topics are on their way.
+    const building = db.prepare(
+        `SELECT EXISTS (SELECT 1 FROM live_projects p WHERE p.id IN (${marks}) AND p.ai_generating = 1)`,
+    ).pluck().get(...projectIds) === 1;
     const open = count(openSql);
     const openTaught = count(openSql, projectIds.filter((id) => projectTeaches(id)));
     const cards = db.prepare(
@@ -650,7 +647,7 @@ function explainEmpty(projectIds) {
         SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         WHERE n.project_id IN (${marks}) AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO})
     `).get(...projectIds).c : 0;
-    return { topics, cards, open, openTaught, cardsLeft };
+    return { topics, cards, open, openTaught, cardsLeft, building };
 }
 
 /**
@@ -782,8 +779,9 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         WHERE node_id = ? AND ${IN_DAY('created_at')} AND metadata LIKE '%"source":"feed"%'
     `);
     const notesStmt = db.prepare(`
-        SELECT title, description, notes FROM live_nodes nodes WHERE parent_id = ? AND is_note = 1 ORDER BY position ASC
+        SELECT title, description, notes, generated_by FROM live_nodes nodes WHERE parent_id = ? AND is_note = 1 ORDER BY position ASC
     `);
+    const nodeStampStmt = db.prepare('SELECT generated_by FROM live_nodes nodes WHERE id = ?');
 
     let anyDegradedServed = false;
     let aiEnabled = false;
@@ -804,11 +802,17 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
 
     // The topic's own material as one reading: its Overview, the learner's
     // notes and its note children. Composed live, never stored.
+    // Read once per topic: the reading and its mark both need them.
+    const notesBy = new Map();
+    const notesOf = (nodeId) => {
+        if (!notesBy.has(nodeId)) notesBy.set(nodeId, notesStmt.all(nodeId));
+        return notesBy.get(nodeId);
+    };
     const overviewOf = (f) => {
         const sections = [];
         if (f.description?.trim()) sections.push(f.description.trim());
         if (f.notes?.trim()) sections.push(`### Your notes\n\n${f.notes.trim()}`);
-        for (const note of notesStmt.all(f.nodeId)) {
+        for (const note of notesOf(f.nodeId)) {
             const body = [note.description, note.notes]
                 .map(s => s?.trim())
                 .filter(Boolean)
@@ -817,10 +821,35 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         }
         return sections.join('\n\n');
     };
+    // Who wrote that reading, for its "Written by AI" mark: `{ model }` when a
+    // model wrote the Overview or a Material note in it (`generated_by` covers
+    // a row's description; the `notes` column is the learner's own), else null.
+    // The first stamp that names its model names it. A blank stamp is none
+    // (NULL = none); a stamp is the JSON `aiProvenance()` writes or a bare id.
+    const stampedModel = (s) => {
+        let v = s.trim();
+        if (v.startsWith('{')) { try { v = JSON.parse(v)?.model; } catch { v = null; } }
+        return typeof v === 'string' && v.trim() ? v.trim() : null;
+    };
+    const overviewWriterOf = (f) => {
+        const stamps = [];
+        if (f.description?.trim()) stamps.push(nodeStampStmt.get(f.nodeId)?.generated_by);
+        for (const note of notesOf(f.nodeId)) if (note.description?.trim()) stamps.push(note.generated_by);
+        const written = stamps.filter(s => typeof s === 'string' && s.trim());
+        if (!written.length) return null;
+        return { model: written.map(stampedModel).find(Boolean) ?? null };
+    };
+    const overviewCard = (f) => {
+        const writtenBy = overviewWriterOf(f);
+        return writtenBy ? { writtenBy } : {};
+    };
 
     // A FINISHED (or skipped) topic opened again. Its page shows the lesson the
     // learner was taught, as it was, read-only: the saved parts in order
-    // (server/savedLessons.js), or its Overview when nothing was saved. Then
+    // (server/savedLessons.js), or its Overview when nothing was saved. Every
+    // written part is shown, read or not: a topic closed part-way through
+    // shows the rest of its lesson without a model call, and only a part with
+    // a read date says "Read on" (LessonCard.tsx). Then
     // one card that offers Practice from the topic's own bank and a new
     // version of the lesson, then the checkpoint as before. Nothing is asked
     // of the writer and nothing is counted: a part shown here is not read
@@ -860,6 +889,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     markdown: readingMd,
                     degraded: true,
                     source: 'authored',
+                    ...overviewCard(f),
                     saved: true,
                     readAt: null,
                     ...(previousTopic ? { previousTopic } : {}),
@@ -1092,6 +1122,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     markdown: readingMd,
                     degraded: true,
                     source: 'authored',
+                    ...overviewCard(f),
                     ...(previousTopic ? { previousTopic } : {}),
                 });
                 anyDegradedServed = true;
@@ -1229,27 +1260,53 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // collection, the feed's own dial (`feed_new_per_project`) for cards written
     // here.
     const newBudgetFor = new Map();
-    for (const f of focus) {
-        if (newBudgetFor.has(f.projectId)) continue;
-        newBudgetFor.set(f.projectId, getNewPerDay(f.projectId));
+    const newBudget = (pid) => {
+        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, getNewPerDay(pid));
+        return newBudgetFor.get(pid);
+    };
+    const candidates = focusIds.length ? db.prepare(`
+        SELECT f.*, n.title AS node_title, n.project_id,
+               p.name AS project_name, p.color AS project_color
+        FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+        ${ACTIVE_PROJECT_JOIN}
+        WHERE f.next_review IS NULL AND f.node_id IN (${focusIds.map(() => '?').join(',')})
+        ORDER BY n.project_id ASC, f.id ASC
+    `).all(...focusIds) : [];
+    // After the focus topics' own: the unseen cards of a topic finished
+    // RECENTLY (RECENTLY_FINISHED_DAYS), or given its cards recently (a
+    // lesson's cards written after it closed). A finished topic leaves the
+    // focus window, and its cards would otherwise never start. Same course
+    // budget, so they only take what the focus topics leave of the day. Not
+    // on a topic's own page, which serves that topic's cards alone. At most
+    // RECENT_CARDS_READ per course are read, since this runs on every page of
+    // the feed: a course whose daily limit is higher starts the rest on a
+    // later page or day.
+    if (!scoped) {
+        const since = new Date(now.getTime() - RECENTLY_FINISHED_DAYS * 86400000).toISOString();
+        candidates.push(...db.prepare(`
+            SELECT * FROM (
+                SELECT f.*, n.title AS node_title, n.project_id,
+                       p.name AS project_name, p.color AS project_color,
+                       n.completed_at AS recent_completed_at,
+                       ROW_NUMBER() OVER (PARTITION BY n.project_id ORDER BY n.completed_at DESC, f.id ASC) AS recent_rank
+                FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+                ${ACTIVE_PROJECT_JOIN}
+                WHERE f.next_review IS NULL AND n.status = 'completed'
+                  AND (julianday(n.completed_at) >= julianday(?) OR julianday(f.created_at) >= julianday(?))
+                  ${projectScope ? 'AND n.project_id = ?' : ''}
+                  ${focusIds.length ? `AND f.node_id NOT IN (${focusIds.map(() => '?').join(',')})` : ''}
+            ) WHERE recent_rank <= ?
+            ORDER BY project_id ASC, recent_completed_at DESC, id ASC
+        `).all(since, since, ...(projectScope ? [projectScope] : []), ...focusIds, RECENT_CARDS_READ)
+            .map(row => { delete row.recent_rank; delete row.recent_completed_at; return row; }));
     }
     const newRows = [];
-    if (focusIds.length) {
-        const candidates = db.prepare(`
-            SELECT f.*, n.title AS node_title, n.project_id,
-                   p.name AS project_name, p.color AS project_color
-            FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-            ${ACTIVE_PROJECT_JOIN}
-            WHERE f.next_review IS NULL AND f.node_id IN (${focusIds.map(() => '?').join(',')})
-            ORDER BY n.project_id ASC, f.id ASC
-        `).all(...focusIds);
-        const used = new Map();
-        for (const row of candidates) {
-            const count = used.get(row.project_id) ?? (introducedByProject.get(row.project_id) || 0);
-            if (count >= (newBudgetFor.get(row.project_id) ?? fs.newCardsPerProjectPerDay)) continue;
-            used.set(row.project_id, count + 1);
-            newRows.push(row);
-        }
+    const used = new Map();
+    for (const row of candidates) {
+        const count = used.get(row.project_id) ?? (introducedByProject.get(row.project_id) || 0);
+        if (count >= newBudget(row.project_id)) continue;
+        used.set(row.project_id, count + 1);
+        newRows.push(row);
     }
 
     const due = dueRows
@@ -1492,12 +1549,16 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // nothing else is there (all but "nothing left", which the offer belies).
     const offers = items.filter(i => i.kind === 'lookback');
     if (!scoped && items.length === offers.length && projectInfos.length > 0) {
-        const { topics, cards, open, openTaught, cardsLeft } = explainEmpty(projectInfos.map(i => i.project.id));
+        const { topics, cards, open, openTaught, cardsLeft, building } = explainEmpty(projectInfos.map(i => i.project.id));
         // A first page: the learner holds nothing yet. Later, an empty draw just
         // means they hold everything there is, and the stream's own end says so.
         const firstPage = excludeKeys.size === 0;
         if (topics === 0 && cards === 0) {
-            if (!excluded('notice-empty')) {
+            // A course the app is writing has no topics only until its first
+            // ones land: "add some from its Outline tab" told a learner who had
+            // just asked for a course to write it themselves. Today draws its
+            // "Start here" card and a course's stream its own empty state.
+            if (!building && !excluded('notice-empty')) {
                 items.push({
                     key: 'notice-empty', kind: 'notice',
                     message: projectScope
@@ -1517,7 +1578,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 });
             } else if (!aiModelChosen) {
                 items.push({ key: 'notice-ai', kind: 'notice', message: 'Choose a model in Settings → AI & Models.' });
-            } else if (firstPage) {
+            } else if (firstPage && !building) {
+                // While a course is written, Today's "Start here" card already
+                // says its first lesson is on the way; this beside it said it
+                // twice and drew "That's everything for now" under both.
                 items.push({
                     key: 'notice-ai', kind: 'notice',
                     message: "Personalized lessons are being prepared in the background — meanwhile the feed serves each topic's overview and saved questions.",
@@ -1661,7 +1725,7 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
         SELECT n.project_id AS pid, p.name AS name, COUNT(*) AS c
         FROM plan_nodes n
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${OPEN_WORK_LEAF} AND n.scheduled_end < ?
+        WHERE ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER} AND n.scheduled_end < ?
         GROUP BY n.project_id
     `).all(today).filter(r => !HELD.has(weekOf().courses.get(r.pid)?.status));
     const catchUp = {

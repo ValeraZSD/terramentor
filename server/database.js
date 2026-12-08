@@ -1277,16 +1277,15 @@ try {
     console.error('[DB] keeping the first lesson read failed:', err.message);
   }
   // A closed topic asks nothing more, so its unanswered questions and its
-  // paper exercise go. Its LESSON stays, and the outline its parts were
-  // written from: Study on a finished topic shows the parts the learner read,
-  // the next topic's writer reads them, and a part missing from its slot is
-  // one the writer would write again (server/savedLessons.js).
+  // paper exercise go. Its LESSON stays, and its outline, whether or not a
+  // part was written from it yet: Study on a finished topic shows its parts,
+  // read or not, the next topic's writer reads the read ones, and a part
+  // missing from its slot is written again from that outline. A course update
+  // keeps the same rows (WRITTEN_FROM_OLD_TEXT in server/savedLessons.js).
   db.prepare(`
     DELETE FROM feed_items
     WHERE node_id IN (SELECT id FROM nodes WHERE status IN ('completed', 'skipped'))
-      AND kind <> 'lesson'
-      AND NOT (kind = 'plan' AND EXISTS (
-        SELECT 1 FROM feed_items part WHERE part.node_id = feed_items.node_id AND part.kind = 'lesson'))
+      AND kind NOT IN ('lesson', 'plan')
   `).run();
 
   // One slot per (node, kind, seq) — enforced by the database rather than by
@@ -1869,6 +1868,15 @@ addColumnIfMissing('flashcards', 'stability_fast', 'REAL DEFAULT NULL');
 // (`spokenLine`) decide its speakers. `[]` = marked, nothing to say.
 addColumnIfMissing('flashcards', 'say', 'TEXT DEFAULT NULL');
 
+// **Where a model-written card came from** (server/lessonCards.js): `lesson` =
+// written from the topic's own lesson text, so the lesson's end lists it and a
+// learner can take it out there. NULL = any other path (a hand-made card, an
+// import, a card written from the outline alone). `term` is the word, phrase or
+// term the card teaches, as the lesson wrote it: the key the course-wide dedupe
+// compares, so "What does de fiets mean?" and "Translate: de fiets" are one card.
+addColumnIfMissing('flashcards', 'origin', 'TEXT DEFAULT NULL');
+addColumnIfMissing('flashcards', 'term', 'TEXT DEFAULT NULL');
+
 // **What this node IS**: `topic` (something that can be taught, proven, embedded
 // and drawn on the map) or `pagination` (a slice the importer cut out of a
 // deck's card order, named "Stage 7", which is a place in a sequence and not a
@@ -2210,6 +2218,20 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_node_sources_node ON node_sources(node_id);
   CREATE INDEX IF NOT EXISTS idx_node_sources_document ON node_sources(document_id);
+`);
+
+// A topic that sets other topics of its course side by side
+// (server/comparisonTopics.js): a course for telling things apart ends with
+// one. One row per topic it compares, `position` their course order. Goes
+// with either node.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS topic_comparisons (
+    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    compared_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (node_id, compared_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_topic_comparisons_compared ON topic_comparisons(compared_id);
 `);
 
 // The assistant's conversations (server/chatConversations.js). The per-topic
@@ -2649,6 +2671,23 @@ addColumnIfMissing('documents', 'error_params', 'TEXT DEFAULT NULL');
 // NULL on rows from before, and on imported history.
 addColumnIfMissing('review_log', 'stability_fast_before', 'REAL DEFAULT NULL');
 addColumnIfMissing('review_log', 'stability_fast_after', 'REAL DEFAULT NULL');
+// An imported review taken over from a card of a deleted deck when the deck was
+// imported again (reviewLog.js): the card it came from. A purge of the card
+// that took it hands it back (the trigger beside the soft-delete ones below),
+// so Undo of that import leaves the deleted deck its history. A plain id, not
+// a foreign key: the card it names may be purged first. NULL on every other row.
+addColumnIfMissing('review_log', 'reclaimed_from', 'INTEGER DEFAULT NULL');
+// The New course form's Size row (courseSize.js SIZE_CHOICES), kept so a
+// continued creation writes its remaining phases at the size the learner
+// asked for. NULL on courses from before the row, and on hand-made ones: Auto.
+addColumnIfMissing('projects', 'size_choice', 'TEXT DEFAULT NULL');
+// The parts of a learner's message they did not type themselves (text pasted
+// or dropped into the composer, a screen's prefilled question, an answer
+// tapped under the assistant's question), as a JSON array of those texts. Read
+// by server/rememberLine.js only: a sentence offered for About you must come
+// from words they typed. `[]`: all of it was typed. NULL: a row from before
+// this column, or not the learner's; nothing in it counts as typed.
+addColumnIfMissing('chat_messages', 'untyped', 'TEXT DEFAULT NULL');
 // A topic's misses and right answers in time order, read per topic by the slip
 // rule (fading.js SLIPPED_TOPIC) on every recall round and by recallOrder's
 // "right since"; surface last, since the "right since" reads name none.
@@ -2658,6 +2697,9 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_question_log_node_correct ON question_lo
 // course, under the name the learner knows, with every topic and answer in it;
 // only the row that marked it goes, so nothing treats it as special again.
 db.prepare("DELETE FROM settings WHERE key = 'inbox_project_id'").run();
+// The daily briefing is gone, and with it the only reader and writer of its
+// cached copy.
+db.prepare("DELETE FROM settings WHERE key = 'today_briefing'").run();
 
 // A per-project setting names its project by uuid (`deck_new_per_day_<uuid>`):
 // an integer id means a different project in another copy of the library.
@@ -2810,6 +2852,18 @@ db.transaction(() => {
         OR EXISTS (SELECT 1 FROM projects WHERE id = NEW.project_id AND deleted_at IS NOT NULL))
       BEGIN SELECT RAISE(ABORT, 'The topic or course this belongs to was deleted.'); END;
   `);
+  // A card removed for good gives the imported reviews it took over back to
+  // the card they came from, while that one is still kept (deleted, so it can
+  // be restored). Before the delete, so its cascade no longer reaches them;
+  // the cascade from a purged topic or course fires it too.
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS flashcards_reclaimed_reviews_back BEFORE DELETE ON flashcards
+    BEGIN
+      UPDATE review_log SET card_id = reclaimed_from, reclaimed_from = NULL
+        WHERE card_id = OLD.id AND reclaimed_from IS NOT NULL AND reclaimed_from <> OLD.id
+          AND EXISTS (SELECT 1 FROM flashcards f WHERE f.id = review_log.reclaimed_from);
+    END;
+  `);
 })();
 
 // A lesson part with no stamp of the topic it was written from (one moved in
@@ -2830,6 +2884,29 @@ try {
   }
 } catch (e) {
   console.error('[Migration] stamping lessons with their topic (non-fatal):', e.message);
+}
+
+// A course written in one call (server/shortCourses.js) is finished once its
+// topics are written, and `writeCourse` now writes `creation_finished` 1 with
+// them (server/creationState.js). One written before that still has NULL, and
+// a NULL course is read from its outline: model-written top rows with nothing
+// under them, which is how a stopped run's empty phases look. So older ones
+// with topics are marked finished here, after every column above exists and
+// before anything reads the flag (routes/createProject.js reads it as it
+// loads, for the notice of a run the app was closed in). One whose call failed
+// has no topics: it stays NULL, never written, and keeps its Retry. Topics in
+// Recently deleted count too: a course deleted with its topics may be restored
+// later, and must come back finished. Runs on every start and changes nothing
+// once no older course is left.
+try {
+  const marked = db.prepare(`
+    UPDATE projects SET creation_finished = 1
+    WHERE creation_finished IS NULL AND made_from IS NOT NULL
+      AND EXISTS (SELECT 1 FROM nodes n WHERE n.project_id = projects.id AND n.is_note = 0)
+  `).run().changes;
+  if (marked > 0) console.log(`[Migration] Marked ${marked} course(s) written in one call as finished`);
+} catch (e) {
+  console.error(`[Migration] Marking courses written in one call as finished failed (${e.code || 'error'}): ${e.message}`);
 }
 
 // The schema is now current for this build. Recorded LAST, after every CREATE

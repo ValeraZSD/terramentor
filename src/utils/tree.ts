@@ -43,16 +43,23 @@ export function isWorkLeaf(node: TreeNode): boolean {
  */
 export function isOneLevelCourse(
     tree: TreeNode[],
-    project?: {
-        ai_generating?: number | boolean | null;
-        creation_finished?: number | null;
-        made_from?: string | null;
-    } | null,
+    project?: { creation_finished?: number | null } | null,
 ): boolean {
     const tops = tree.filter(n => !n.is_note);
     if (tops.length === 0) return false;
-    if (project?.made_from == null && (project?.ai_generating || project?.creation_finished === 0)) return false;
+    if (isWrittenInPhases(project)) return false;
     return tops.every(isLeafNode);
+}
+
+/**
+ * A course whose run in phases has not finished: being written now, or
+ * stopped before its sections. Its top rows are phases. `creation_finished`
+ * is the one record of that run (0 from its start, 1 when it completes);
+ * `ai_generating` only says a run of some kind is writing now. Mirrors
+ * server/creationState.js.
+ */
+export function isWrittenInPhases(project: { creation_finished?: number | null } | null | undefined): boolean {
+    return project?.creation_finished === 0;
 }
 
 /**
@@ -76,12 +83,14 @@ export function topicDone(node: Pick<Node, 'status' | 'cards' | 'seen'>): number
  * is more of its deck than an 86-card one, and a written course, where every
  * topic weighs 1, is exactly the count it always was.
  */
-export function topicWeight(node: Pick<Node, 'cards' | 'taught'>): number {
+export function topicWeight(node: Pick<Node, 'cards' | 'taught' | 'lesson_cards'>): number {
     // A TAUGHT topic is one unit of its course, whatever it carries: a language
     // course's listening topic with sixty clips is not sixty times the topic
     // beside it. Only a topic that is nothing but its cards weighs its cards.
     if (node.taught) return 1;
-    return Math.max(1, node.cards ?? 0);
+    // Cards a lesson wrote (server/lessonCards.js) add no weight: they arrive
+    // with the lesson, and twelve of them must not make one topic twelve.
+    return Math.max(1, (node.cards ?? 0) - (node.lesson_cards ?? 0));
 }
 
 /**

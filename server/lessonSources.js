@@ -32,12 +32,14 @@
 // chat's raw MATCH would throw on it and fall back to a substring search that
 // finds nothing.
 
-import db, { NOT_REPORTED } from './database.js';
-import { chunkSpans, fetchPageContent } from './ai.js';
+import db from './database.js';
+import { chunkSpans, fetchPageContent, TAUGHT_TEXT_TOKENS } from './ai.js';
 import { getSetting } from './settingsStore.js';
-import { resolveCitations, promptTitle, SOURCES_TAIL, hasRuledSources } from './citations.js';
+import { resolveCitations, promptTitle, hasRuledSources } from './citations.js';
 import { semanticSearch } from './embeddings.js';
 import { pageAt, pageSpans } from './sourceMap.js';
+import { lessonReading, teachingText } from './savedLessons.js';
+import { lessonText } from './promptContext.js';
 
 /** Passages offered to one lesson part. */
 export const LESSON_SOURCE_PASSAGES = 4;
@@ -243,16 +245,18 @@ function keywordPassagesIn(query, ids, limit) {
  * document text or nothing matches. A topic built from the learner's files is
  * taught from its own pages first (`node_sources`).
  */
-export async function retrieveLessonPassages(nodeId, { topicTitle = '', partTitle = '', partFocus = '' } = {}) {
+export async function retrieveLessonPassages(nodeId, { topicTitle = '', partTitle = '', partFocus = '', links = true } = {}) {
     const query = [topicTitle, partTitle, partFocus].map(s => String(s || '').trim()).filter(Boolean).join(' — ');
     if (!query) return [];
     const docs = await documentPassages(nodeId, query);
     // The documents first and the pages only into what they left: a course's
-    // own material outranks a page somebody linked to it.
+    // own material outranks a page somebody linked to it. `links: false`
+    // reads the documents alone (a check run before anyone pressed anything
+    // opens no page).
     const used = docs.reduce((n, p) => n + p.content.length, 0);
     const slots = LESSON_SOURCE_PASSAGES - docs.length;
     const room = LESSON_SOURCE_CHARS - used;
-    if (slots <= 0 || room < LINK_MIN_ROOM || !lessonReadsLinks()) return docs;
+    if (!links || slots <= 0 || room < LINK_MIN_ROOM || !lessonReadsLinks()) return docs;
     return [...docs, ...await pagePassages(nodeId, query, slots, room)];
 }
 
@@ -570,6 +574,18 @@ function hostOf(url) {
 }
 
 /**
+ * The same passages as a CHECKER reads them (promptContext.js `sourceFor`):
+ * numbered under their titles, without the writer's rules for using and
+ * citing them. '' for none.
+ */
+export function passagesForReading(passages = []) {
+    if (!passages.length) return '';
+    const head = (p) => (p.url ? `${promptTitle(p.title)} (web page, ${promptTitle(hostOf(p.url))})` : promptTitle(p.title));
+    return `Passages from this course's own files${passages.some(p => p.url) ? ' and the pages linked on this topic' : ''}:\n\n`
+        + passages.map((p, i) => `[${i + 1}] ${head(p)}:\n${p.content}`).join('\n\n');
+}
+
+/**
  * Everything the lesson writer needs for one part: the prompt block and the
  * source list. Never throws — a retrieval failure is a lesson written as
  * before, not a lesson that fails.
@@ -581,7 +597,9 @@ export async function lessonSourcesFor(nodeId, opts = {}) {
         return { text, sources, passages };
     } catch (err) {
         console.warn('[LessonSources] retrieval failed, writing without sources:', err.message);
-        return { text: '', sources: [], passages: [] };
+        // `failed`: a reader that must tell a search that failed from one that
+        // found nothing (the assistant's card check) can.
+        return { text: '', sources: [], passages: [], failed: true };
     }
 }
 
@@ -598,54 +616,22 @@ export function resolveLessonCitations(markdown, sources = []) {
     return resolveCitations(markdown, sources);
 }
 
-/**
- * A stored lesson without its sources line: what the QUESTION writer and the
- * next part's writer are shown. A question about which document said what
- * tests the filing, not the subject (feedQuality.js `citationFaults`), and a
- * later part shown a finished source list would write one of its own.
- */
-// Fence languages that are a SPEC for the renderer rather than taught content.
-// Only these are stripped when a model reads a written part (the next part's
-// writer, the card writer); a code block in a real language IS the material
-// and must survive, or the next part cannot see the class it is supposed to
-// keep building on and simply declares its own.
-export const SPEC_FENCES = /^```(mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?^```/gm;
-
-export function teachingText(markdown) {
-    return String(markdown ?? '').replace(SOURCES_TAIL, '');
-}
+// A stored lesson without its sources line (savedLessons.js), kept importable
+// from here, where the sources line is written.
+export { teachingText };
 
 /**
  * A topic's written lesson as a model reads it when it writes or checks
  * something FROM that lesson (the mastery check and its answer check,
  * studyMaterial.js `checkLessons`): every part in order under its plan title,
- * a part the learner reported left out (it is hidden from them, so nothing in
- * it was taught), built visuals as `[visual]`, the sources line stripped
- * (`teachingText`). `maxChars` is shared out evenly over the parts, so a long
- * first part cannot crowd out the last. Empty when no part is written.
+ * read by the one lesson reader (savedLessons.js `lessonReading`: a reported
+ * part left out, visuals as `[visual]`, drills as their pairs, no sources
+ * line). `maxChars` characters, and TAUGHT_TEXT_TOKENS estimated tokens, are
+ * shared out evenly over the parts (promptContext.js `lessonText`), so a long
+ * first part cannot crowd out the last, and a lesson in a script of a token a
+ * character is held to the same share of the window as one in Latin script.
+ * Empty when no part is written.
  */
 export function taughtLesson(nodeId, maxChars) {
-    const plan = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
-    let titles = [];
-    try { titles = JSON.parse(plan?.content || '{}')?.parts || []; } catch { /* a plan that does not parse names no part */ }
-    const parts = db.prepare(`
-        SELECT seq, content FROM feed_items
-        WHERE node_id = ? AND kind = 'lesson' AND ${NOT_REPORTED()}
-        ORDER BY seq
-    `).all(nodeId)
-        .map((r) => {
-            const i = (r.seq + 1) / 2;
-            const t = Array.isArray(titles) ? titles[i - 1] : null;
-            const title = (typeof t === 'string' ? t : t?.title) || `Part ${i}`;
-            return { head: `PART ${i}: ${title}\n`, text: teachingText(r.content).replace(SPEC_FENCES, '[visual]').trim() };
-        })
-        .filter(p => p.text);
-    if (!parts.length) return '';
-    // The whole reading stays within maxChars, part headings, the " …" of a
-    // cut part and the blank lines between parts included.
-    const room = maxChars - parts.reduce((n, p) => n + p.head.length + 2, 0) - 2 * (parts.length - 1);
-    const share = Math.max(0, Math.floor(room / parts.length));
-    return parts
-        .map((p) => `${p.head}${p.text.length > share ? `${p.text.slice(0, share).trim()} …` : p.text}`)
-        .join('\n\n');
+    return lessonText(lessonReading(nodeId), { chars: maxChars, tokens: TAUGHT_TEXT_TOKENS });
 }

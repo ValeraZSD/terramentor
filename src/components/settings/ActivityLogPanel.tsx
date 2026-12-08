@@ -14,6 +14,7 @@ import SegmentedControl from '../ui/SegmentedControl';
 import ScrollShade from '../ui/ScrollShade';
 import { SettingNote } from '../ui/SettingRow';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 
 /**
  * Settings → Library & about → "Activity log": what the app has been doing, on this
@@ -86,21 +87,40 @@ export default function ActivityLogPanel() {
     const [stats, setStats] = useState<ActivityStats | null>(null);
     const [filter, setFilter] = useState<'all' | 'problems'>('all');
     const [loading, setLoading] = useState(false);
+    /** The last read's failure, said in the list's place (it ran as a toast
+     *  over whichever Settings page was open, the tabs being mounted). */
+    const [loadError, setLoadError] = useState<unknown>(null);
+    /** Rows are on screen: a failed refresh leaves them and says so in a toast. */
+    const shownRef = useRef(false);
+    shownRef.current = events.length > 0;
 
+    /** Only the latest read speaks: an older filter's answer, or its failure,
+     *  arriving after a newer one's would put the wrong list on screen. */
+    const readSeq = useRef(0);
     const load = useCallback(async (level: 'all' | 'problems') => {
+        const mine = ++readSeq.current;
         setLoading(true);
         try {
             const r = await api.getActivity({ limit: PAGE, level: level === 'problems' ? 'problems' : undefined });
+            if (mine !== readSeq.current) return;
             setEvents(r.events);
             setStats(r.stats);
+            setLoadError(null);
         } catch (e: any) {
-            addToast('error', tr("Could not read the activity log"), e.message);
+            if (mine !== readSeq.current) return;
+            setLoadError(e ?? new Error(''));
+            // Rows already on screen stay; a refresh that did not happen is
+            // still said (a toast the computer being gone holds back).
+            if (shownRef.current) addToast('error', tr("Couldn't read the activity log"), e?.message);
         } finally {
-            setLoading(false);
+            if (mine === readSeq.current) setLoading(false);
         }
     }, [addToast, tr]);
 
     useEffect(() => { void load(filter); }, [load, filter]);
+    // Not while a read is out: Refresh's own answer brings the line down.
+    useReloadOnReturn(loadError != null, () => load(filter), loading);
+    const unread = stats == null && loadError != null;
 
     // Optimistic: the switch is the one control here whose lag would be felt.
     const enabledSaver = useRef(switchSaver()).current;
@@ -199,7 +219,12 @@ export default function ActivityLogPanel() {
                 rows ran straight into the controls above and below. */}
             <div className="mt-3 overflow-hidden rounded-lg border border-slate-300 dark:border-slate-600">
                 <ScrollShade className="max-h-80" data-testid="activity-events">
-                    {events.length === 0 ? (
+                    {events.length === 0 && loadError != null ? (
+                        <div className="px-3">
+                            {/* No Try again of its own: Refresh above is the one way to ask again. */}
+                            <LoadFailed compact title={tr("Couldn't read the activity log")} waiting={tr("Waiting for the activity log")} error={loadError} />
+                        </div>
+                    ) : events.length === 0 ? (
                         <p className="px-3 py-6 text-sm text-slate-500 dark:text-slate-400">
                             {stats && !stats.enabled
                                 ? tr("Recording is off, so nothing new is being written.")
@@ -268,15 +293,20 @@ export default function ActivityLogPanel() {
                         ? tr("{{rows}} of {{max}} events kept · {{problems}} warning or error", { count: stats.max,
                             rows: num(stats.rows), max: num(stats.max), problems: num(stats.problems),
                         })
-                        : '…'}
+                        // A failed read says so above; a "…" under it would wait forever.
+                        : loadError != null ? '' : '…'}
                 </p>
                 <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
                     {/* A real link, not a fetch: the file goes straight from the
                         server to the browser's downloads, so a 20,000-line log
                         never passes through a string in this tab. */}
+                    {/* A log that could not be read cannot be downloaded or cleared either. */}
                     <ButtonLink
                         href={api.activityExportUrl()}
                         download
+                        className={unread ? 'pointer-events-none opacity-45' : undefined}
+                        aria-disabled={unread}
+                        tabIndex={unread ? -1 : undefined}
                         icon={<Download className="w-4 h-4" aria-hidden="true" />}
                     >
                         {tr("Download the full log")}
@@ -284,6 +314,7 @@ export default function ActivityLogPanel() {
                     <Button
                         variant="danger"
                         onClick={clear}
+                        disabled={unread}
                         icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}
                     >
                         {tr("Clear")}

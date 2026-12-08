@@ -19,12 +19,14 @@ import { DashboardSection, ToolGrid, ToolRow } from './dashboard/DashboardSectio
 import { PhaseProgress } from './dashboard/PhaseProgress';
 import { ProjectStudyTimeSection } from './studyTime/StudyTime';
 import { todayStr } from '../utils/tree';
+import { topLevelWords } from '../utils/outlineWords';
 import { pretty } from '../utils/locale';
 import { useTranslation } from 'react-i18next';
 import { headStartConsequence } from './feed/HeadStartBanner';
 import ContinueCreationCard from './creation/ContinueCreationOffer';
 import { MISSES, VerdictPill, verdictLine } from './plan/verdict';
 import { useNumberFormat } from '../hooks/useNumberFormat';
+import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
 
 /**
  * `paceInHeader`: the course header has room for the verdict's sentence
@@ -57,12 +59,27 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
     // before the effect asks, so until the answer is in, an empty store means "coming",
     // not "No Data Available" (it flashed for a frame on every open).
     const [answeredFor, setAnsweredFor] = useState<number | null>(null);
+    // Why the first load came back empty-handed: the hub then says so and offers
+    // Try again, never "No Data Available" for a course that has data.
+    const [loadError, setLoadError] = useState<unknown>(null);
+    const [attempt, setAttempt] = useState(0);
+    const [asking, setAsking] = useState(false);
     useEffect(() => {
         if (!currentProjectId) return;
         let live = true;
-        void useStore.getState().loadDashboard(currentProjectId).then(() => { if (live) setAnsweredFor(currentProjectId); });
+        setAsking(true);
+        void useStore.getState().loadDashboard(currentProjectId).then(result => {
+            if (!live) return;
+            setAsking(false);
+            setAnsweredFor(currentProjectId);
+            setLoadError(result.success ? null : result.cause ?? new Error(''));
+        });
         return () => { live = false; };
-    }, [currentProjectId]);
+    }, [currentProjectId, attempt]);
+    const unloaded = !dashboard && loadError != null;
+    // Not while a load is out: Try again's own answer brings the line down,
+    // and a second load then would drop the one that just arrived.
+    useReloadOnReturn(unloaded, () => setAttempt(n => n + 1), asking);
 
     const handleRefresh = async () => {
         if (!currentProjectId) return;
@@ -83,6 +100,12 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
                     <p className="text-slate-600 dark:text-slate-300 font-medium">{tr("Loading your study hub…")}</p>
                 </div>
             </div>
+        );
+    }
+
+    if (unloaded) {
+        return (
+            <LoadFailedPage className="flex-1" title={tr("Couldn't load your study hub")} waiting={tr("Waiting for your study hub")} error={loadError} onRetry={() => setAttempt(n => n + 1)} />
         );
     }
 
@@ -201,11 +224,11 @@ export default function StudyDashboard({ paceInHeader = true }: { paceInHeader?:
                 </div>
             ) : stats.totalNodes === 0 ? (
                 // No hero because there is nothing to study yet, not because it is all
-                // done. Categories are added in the Outline, so that is where this goes.
+                // done. Rows are added in the Outline, so that is where this goes.
                 <div className="text-center py-4">
                     <LayoutGrid className="w-12 h-12 text-slate-300 dark:text-slate-600 mx-auto mb-2" aria-hidden="true" />
                     <p className="text-slate-600 dark:text-slate-300 font-medium">{tr("No topics yet.")}</p>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">{tr("Add your first category in the Outline to start this course.")}</p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">{tr(topLevelWords([], project).start)}</p>
                     <Button variant="primary" onClick={() => setWorkspaceView('tree')} icon={<LayoutGrid className="w-4 h-4" aria-hidden="true" />}>
                         {tr("Open the Outline")}
                     </Button>

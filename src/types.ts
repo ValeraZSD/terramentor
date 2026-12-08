@@ -97,10 +97,14 @@ export interface Project {
     search_words?: string | null;
     /** The model that wrote `search_words`, or 'user'. */
     search_words_by?: string | null;
-    /** A SHORT COURSE's source, as JSON (server/shortCourses.js): where it was
-     *  made from, never its text. NULL for every other course. The strip on
-     *  Projects lists the ones still one level deep. */
+    /** Where a course made from a link, a file or a title came from, as JSON
+     *  (server/shortCourses.js), never its text; NULL for every other course.
+     *  Its card names the source (`projects/madeFrom.ts`). */
     made_from?: string | null;
+    /** A course made from `made_from` while its topics are written in one
+     *  call: `building`, then null; `failed` when none were written, so its
+     *  card offers Try again (`creationState`, server/projectSummary.js). */
+    creation_state?: 'building' | 'failed' | null;
     /** 0 while a course written in phases has not been finished (a run that
      *  stopped can be continued), 1 once it has; NULL for a course no run wrote. */
     creation_finished?: number | null;
@@ -114,6 +118,9 @@ export interface Project {
     /** …and how many of those are closed. `completed_count` counts every leaf,
      *  stages included, and is what tools/leaf-invariant.mjs pins. */
     completed_topic_count?: number;
+    /** Rows at the top of the course that hold topics; 0 for a course whose
+     *  topics all sit at its top (server/projectSummary.js). */
+    phase_count?: number;
     /** When a topic was last closed (ISO), null before the first: the Finished
      *  list's date and order. */
     last_done_at?: string | null;
@@ -164,6 +171,9 @@ export interface Node {
      *  server does (`topicDone` / `server/progress.js`). */
     cards?: number;
     seen?: number;
+    /** Of `cards`, those a lesson wrote (server/lessonCards.js): they add no
+     *  weight to the topic (`topicWeight`). */
+    lesson_cards?: number;
     /** The learner's own answers on this node in the mastery record — a seeded
      *  prior (placement, transfer) has none. With `seen`, what keeps a topic
      *  being worked on from reading "Not started" (`leafStatus`). */
@@ -345,6 +355,29 @@ export interface Toast {
     timestamp: number;
     /** How many identical (same type + message) toasts have collapsed into this one. Starts at 1. */
     count: number;
+    /** One button on the toast (an Undo); pressing it runs `run` and closes the toast. */
+    action?: { label: string; run: () => void | Promise<void> };
+}
+
+/** A phase or section the server removed, or would remove, with a move or a delete that left it with nothing in it. */
+export interface EmptiedRow {
+    id: number;
+    title: string;
+    parent_id: number | null;
+}
+
+/**
+ * A studied topic a row was about to go under (the server's 409 `topic_has_work`):
+ * the wrap dialog offers to put the topic in a new phase or section first, then
+ * the row in after it. `add` is the title of a topic being added, `move` the id
+ * of a row being dropped, `moveTitle` its title. Asked from the topic's own menu
+ * ("Put it in a phase"), it carries neither: the topic goes in alone.
+ */
+export interface WrapAsk {
+    topic: EmptiedRow;
+    add?: string;
+    move?: number;
+    moveTitle?: string;
 }
 
 export interface SearchResult {
@@ -473,7 +506,16 @@ export interface PaceData {
     learnerPace?: LearnerPace | null;
     /** This course's work closed since Monday (`since`), in the verdict's unit. */
     weekSoFar?: WeekSoFar | null;
+    /** The whole course so far in the verdict's unit (server/pace.js `workSoFar`). */
+    workSoFar?: WorkSoFar | null;
+    /** The same day by day since the start (server/pace.js `workOverTime`). */
+    workOverTime?: WorkSeries | null;
 }
+/** What is done of a course and how much there is, in the verdict's unit. */
+export interface WorkSoFar { done: number; total: number }
+/** A course's work by day since its start: `base` done before it or with no
+ *  day, then each day with work on the learner's calendar. */
+export interface WorkSeries { from: string; to: string; base: number; days: { day: string; count: number }[] }
 /** This week's work on one course, and the week's target fixed from Monday
  *  (null under one a week): server/pace.js `weekSoFar`. */
 export interface WeekSoFar { since: string; count: number; target: number | null }
@@ -499,17 +541,66 @@ export interface AssistantEditResult {
     current: Record<string, string | number>;
 }
 
-export interface AssistantEditRecord {
+interface AssistantEditRecordBase {
     id: number;
-    kind: AssistantEditKind | 'link' | 'attachment';
     targetId: number;
-    before: Record<string, string | number | null>;
-    after: Record<string, string | number>;
     undone: boolean;
     /** A saved file whose Undo kept it (renamed or moved since), and where it is now. */
     kept?: string[];
     current?: { projectId: number; nodeId: number | null };
 }
+
+/** A change of fields: what each field was and what it became. */
+interface FieldEditRecord extends AssistantEditRecordBase {
+    kind: AssistantEditKind | 'link' | 'attachment';
+    before: Record<string, string | number | null>;
+    after: Record<string, string | number>;
+}
+
+/** An outline change: its record holds the steps it applied instead of fields. */
+interface OutlineEditRecord extends AssistantEditRecordBase {
+    kind: 'outline';
+    before: Record<string, unknown>;
+    after: { steps?: OutlineStep[] };
+}
+
+export type AssistantEditRecord = FieldEditRecord | OutlineEditRecord;
+
+/** A place in a course's outline as a step names it; `new` = a section the same block makes. */
+export interface OutlinePlace { id: number | null; title: string; new?: boolean }
+
+/** What a topic holds of the learner's, as a preview names it. */
+export interface OutlineFacts {
+    status: string; cards: number; cardsSeen: number; answers: number; chats: number; notes: boolean; hasState: boolean;
+}
+
+/** One step of an outline change as the server judged it (server/outlineEdits.js). */
+export interface OutlineStep {
+    op: 'section' | 'add' | 'move' | 'describe' | 'remove' | 'skip';
+    ok: boolean;
+    /** A refusal: an i18n key, filled in with `params`. */
+    reason?: string;
+    params?: Record<string, string | number>;
+    node?: number;
+    title: string | null;
+    description?: string | null;
+    parent?: OutlinePlace | null;
+    from?: OutlinePlace | null;
+    anchor?: { where: 'before' | 'after'; id: number; title: string };
+    /** A topic that becomes a section by taking topics in. */
+    becomesSection?: OutlinePlace;
+    /** describe: the old description, and how many unread lesson items it clears. */
+    was?: string;
+    clears?: number;
+    facts?: OutlineFacts;
+    /** remove: how many topics go; skip: each topic closed, with what it holds. */
+    topics?: number | { id: number; title: string; facts: OutlineFacts }[];
+    section?: boolean;
+    /** A skip offered because removing would have lost the learner's work. */
+    asked?: 'remove';
+}
+
+export interface OutlinePlan { projectId: number; course: string; steps: OutlineStep[]; stamp: string }
 
 /**
  * One lookup a turn ran before it answered (server/aiTools.js).
@@ -522,7 +613,8 @@ export interface AssistantEditRecord {
  */
 export interface AiAction {
     /** Registry name: `search_web`, `find_in_library`, `project_state`,
-     *  `list_documents`, `read_document`, `read_topic`. Unknown ones still render. */
+     *  `list_documents`, `read_document`, `read_topic`, `find_in_chats`,
+     *  `open_attachment`. Unknown ones still render. */
     tool: string;
     /** What was looked for — the model's own words, never the learner's verbatim. */
     arg: string;
@@ -629,7 +721,7 @@ export interface ChatConversationHit extends ChatConversation {
 // still draws a chip, it just draws it as the generic "AI task".
 export type AITaskKind =
     | 'today_chat' | 'quiz' | 'mastery_check'
-    | 'flashcards' | 'insights' | 'briefing' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
+    | 'flashcards' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
     | 'bulk' | 'recover' | 'placement' | 'atlas'
     | 'media_describe' | 'srs_optimize' | 'search_words' | 'short_course';
 
@@ -643,7 +735,7 @@ export type AITaskStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 export interface AITaskOrigin {
     surface: 'assistant' | 'feed' | 'topic' | 'project' | 'projects' | 'settings' | 'atlas' | 'app';
     detail?: string;
-    job?: 'feed' | 'index_document' | 'index_topics' | 'name_regions' | 'describe_media' | 'recover_pdf' | 'briefing' | 'search_words';
+    job?: 'feed' | 'index_document' | 'index_topics' | 'name_regions' | 'describe_media' | 'recover_pdf' | 'search_words';
     projectId?: number;
     nodeId?: number;
     messageId?: number;
@@ -923,6 +1015,10 @@ export interface FeedLessonCard extends FeedCardCommon {
     /** true = composed from the node's own notes (AI off / not generated yet). */
     degraded: boolean;
     source: 'generated' | 'authored';
+    /** On a degraded reading card only: a model wrote its Overview or a
+     *  Material note in it (`server/feed.js` overviewWriterOf), so it carries
+     *  the "Written by AI" mark. Absent = the learner's own text. */
+    writtenBy?: { model: string | null };
     /** Every rewrite still failed a truth check: the audit of a part's
      *  arithmetic (`math`) or of its facts (`fact`), or the prose disagreeing
      *  with its own (correct) diagram. Absent = no standing fault. */
@@ -1173,7 +1269,11 @@ export interface PlacementAnswerResult {
     correct: boolean;
     explanation: string;
     correctAnswer: string;
-    seeding: { seeded: number; considered: number; answers: number };
+    /** No verdict (the AI model could not be reached): nothing was recorded,
+     *  the question is still unanswered, and the key is not sent. */
+    ungraded?: boolean;
+    /** Absent with `ungraded`: nothing was seeded. */
+    seeding?: { seeded: number; considered: number; answers: number };
     probe: PlacementProbe;
 }
 
@@ -2193,24 +2293,6 @@ export interface AIStatus {
     available: boolean;
     models?: { name: string }[];
     error?: string;
-}
-
-export interface InsightAction {
-  type: 'open_node' | 'generate_flashcards' | 'generate_quiz' | 'recalibrate';
-  nodeId?: number;
-  label: string;
-  variant: 'primary' | 'secondary' | 'outline';
-}
-
-export interface LearningInsights {
-    stats: {
-        completed: number;
-        inProgress: number;
-        total: number;
-        quizAttempts: number;
-        flashcards: number;
-    };
-    insights: string | { message: string; actions: InsightAction[] };
 }
 
 export interface ConfirmDialogState {

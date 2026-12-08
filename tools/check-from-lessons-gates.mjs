@@ -307,10 +307,11 @@ const fullyPlanned = (title, generatedBy, meta = {}) => {
     const id = db.prepare('INSERT INTO nodes (project_id, title, description, position) VALUES (?, ?, ?, 0)')
         .run(activePid, title, 'Current and resistance in a series circuit.').lastInsertRowid;
     // Taught in full: every part written, each part's question settled, no
-    // paper exercise or cards wanted. The feed then has nothing left but the check.
+    // paper exercise wanted, the lesson's cards already made (`lessonCards`:
+    // they come before the check). The feed then has nothing left but the check.
     db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'plan', 0, ?, ?, 'ready')")
         .run(id, JSON.stringify({ parts: [{ title: 'Current in series', focus: 'x' }, { title: 'Resistance in series', focus: 'y' }] }),
-            JSON.stringify({ skippedQ: [1, 2], skippedPractice: true, skippedCards: true, ...meta }));
+            JSON.stringify({ skippedQ: [1, 2], skippedPractice: true, skippedCards: true, lessonCards: { done: true, made: 0 }, ...meta }));
     lesson(id, 1, PART_ONE);
     lesson(id, 2, PART_THREE);
     const quizId = db.prepare('INSERT INTO quizzes (node_id, title, questions, generated_by) VALUES (?, ?, ?, ?)')
@@ -345,6 +346,15 @@ check('a taught topic holding an unanswered older bank is due a bank from its le
 check('an older bank a learner has answered stays: no new bank is due', feed.pendingMaterial(answered.id)?.kind !== 'mastery_check');
 check('...nor for one a learner has sat', feed.pendingMaterial(sat.id)?.kind !== 'mastery_check');
 check('a person\'s bank is never replaced', feed.pendingMaterial(person.id)?.kind !== 'mastery_check');
+// The lesson's cards come first (they sit in the topic's stream, before its
+// checkpoint); the check from the lessons follows once they are made.
+const uncarded = fullyPlanned('Series circuits (lesson cards not made yet)', APP, { lessonCards: undefined });
+check('a taught topic whose lesson cards are not made yet is due those cards first',
+    feed.pendingMaterial(uncarded.id)?.kind === 'flashcards', JSON.stringify(feed.pendingMaterial(uncarded.id)));
+db.prepare("UPDATE feed_items SET meta = ? WHERE node_id = ? AND kind = 'plan'")
+    .run(JSON.stringify({ ...planMeta(uncarded.id), lessonCards: { done: true, made: 3 } }), uncarded.id);
+check('...and the check from its lessons once they are made',
+    feed.pendingMaterial(uncarded.id)?.kind === 'mastery_check', JSON.stringify(feed.pendingMaterial(uncarded.id)));
 
 writerTag = 'T2';
 const ran = await runFeedFor(unanswered.id);

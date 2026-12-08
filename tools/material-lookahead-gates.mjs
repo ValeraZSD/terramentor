@@ -19,11 +19,14 @@
 //     and this is the second place it now has to be right);
 //   * a GHOST question belongs to another topic and the gate filters it out, so
 //     it can never make a bank look ready;
+//   * the one exception is the cards a topic's lesson makes: they read only
+//     the lesson, so they are due once every part is written, before the bank
+//     (their own rules: tools/lesson-cards-gates.mjs);
 //   * each half has its own switch, because they differ in kind: a question
 //     bank is inert until the gate opens it, while flashcards are permanent
 //     FSRS rows that start being served;
-//   * a topic the model could not write material for is marked and dropped, not
-//     retried every burst until the end of time.
+//   * a bank the model could not write is marked and dropped, not retried
+//     every burst until the end of time.
 //
 // The pre-fix shape is run through the same assertions wherever there is one.
 
@@ -135,7 +138,13 @@ addItem('lesson', 1);
 ok('…nor one with a lesson but no question', decide(nodeId), null);
 addItem('question', 2);
 addItem('lesson', 3);
-ok('…nor one still missing its last question', decide(nodeId), null);
+// The cards the lesson makes are the one exception: they need the lesson's
+// text only, and are served in the topic's own stream before its checkpoint
+// (tools/lesson-cards-gates.mjs has their rules).
+ok('every lesson part written: the lesson\'s cards are due',
+    decide(nodeId), { type: 'material', kind: 'flashcards' });
+planMeta({ lessonCards: { done: true, made: 4 } });
+ok('…but no bank while a question is still missing', decide(nodeId), null);
 addItem('question', 4);
 
 // Paper exercises are on by default and sit AFTER the lessons, so a topic whose
@@ -177,45 +186,41 @@ const total = db.prepare(`
         WHERE COALESCE(json_extract(je.value,'$.isGhost'),0)=0)), 0) n
     FROM quizzes q WHERE q.node_id = ?`).get(nodeId).n;
 ok('…and the bar is the gate\'s own MIN_GATE_QUESTIONS', total, MIN_GATE_QUESTIONS);
-ok('a bank that clears the bar moves on to the flashcards',
-    decide(nodeId), { type: 'material', kind: 'flashcards' });
+ok('a bank that clears the bar, with the lesson\'s cards written, wants nothing',
+    decide(nodeId), null);
 
 // ---------------------------------------------------------------------------
-console.log('\n--- flashcards: one card is enough, and the two halves are independent ---');
+console.log('\n--- the two halves are independent ---');
 // ---------------------------------------------------------------------------
+planMeta({ lessonCards: null });
+ok('cards not yet written are asked for whatever the bank holds',
+    decide(nodeId), { type: 'material', kind: 'flashcards' });
 setSetting('feed_prepare_cards', 'false');
 ok('with cards switched off, a taught and banked topic wants nothing', decide(nodeId), null);
-
 setSetting('feed_prepare_cards', 'true');
+planMeta({ lessonCards: { done: true, made: 4 } });
+
 db.prepare(`DELETE FROM quizzes WHERE id = ?`).run(thinQuiz);
 setSetting('feed_prepare_check', 'false');
-ok('with the check switched off, a bank under the bar is not written',
-    decide(nodeId), { type: 'material', kind: 'flashcards' });
+ok('with the check switched off, a bank under the bar is not written', decide(nodeId), null);
 setSetting('feed_prepare_check', 'true');
-ok('…and switching it back on puts the check first again',
+ok('…and switching it back on asks for the check again',
     decide(nodeId), { type: 'material', kind: 'mastery_check' });
 putQuiz([q('d1'), q('d2')]);   // back over the bar
 
-const cardId = db.prepare(`INSERT INTO flashcards (node_id, front, back) VALUES (?, 'Q', 'A')`).run(nodeId).lastInsertRowid;
-ok('a topic that already has a card is left alone', decide(nodeId), null);
-db.prepare(`DELETE FROM flashcards WHERE id = ?`).run(cardId);
-ok('…and needs them again once it has none', decide(nodeId), { type: 'material', kind: 'flashcards' });
-
 // ---------------------------------------------------------------------------
-console.log('\n--- a topic the model could not write for is attempted once ---');
+console.log('\n--- a bank the model could not write is attempted once ---');
 // ---------------------------------------------------------------------------
-planMeta({ skippedCards: true });
-ok('a recorded card failure is not retried every burst', decide(nodeId), null);
 db.prepare(`DELETE FROM quizzes WHERE node_id = ?`).run(nodeId);
-ok('…and the check is still asked for, independently',
+ok('the check is asked for while the bank is missing',
     decide(nodeId), { type: 'material', kind: 'mastery_check' });
 planMeta({ skippedCheck: true });
-ok('…until its own failure is recorded too', decide(nodeId), null);
+ok('…until its failure is recorded', decide(nodeId), null);
 
 // ---------------------------------------------------------------------------
 console.log('\n--- both switches off means no background material at all ---');
 // ---------------------------------------------------------------------------
-planMeta({ skippedCards: false, skippedCheck: false });
+planMeta({ skippedCheck: false, lessonCards: null });
 setSetting('feed_prepare_check', 'false');
 setSetting('feed_prepare_cards', 'false');
 ok('nothing is decided when both dials are off', decide(nodeId), null);
@@ -273,7 +278,7 @@ console.log('\n--- a topic the learner jumped to gets its check written while th
         `INSERT INTO nodes (project_id, title, description, position) VALUES (?, ?, 'Currents and sums.', ?)`,
     ).run(pid, title, position).lastInsertRowid;
     const taught = (id) => {
-        db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'plan', 0, ?, '{}', 'internal')`)
+        db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'plan', 0, ?, '{"lessonCards":{"done":true,"made":0}}', 'internal')`)
             .run(id, JSON.stringify({ parts: [{ title: 'The one part', focus: '' }] }));
         for (const [kind, seq] of [['lesson', 1], ['question', 2]]) {
             db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, ?, ?, 'x', '{}', 'consumed')`).run(id, kind, seq);

@@ -81,7 +81,7 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 | `resources` | Links attached to a node. |
 | `settings` | Global key/value. Every tunable lives here. |
 | `chat_conversations` | The assistant's conversations: a title (the first question's first line), the topic it began on (`ON DELETE SET NULL`, a label only), `updated_at` for the list's order. |
-| `chat_messages` | The assistant's messages, by `conversation_id`. Persists reasoning traces, the turn's lookups (`actions`) and what its setting changes replaced (`settings_before`). `node_id`/`project_id` are only set on rows from before conversations, until the migration files them. |
+| `chat_messages` | The assistant's messages, by `conversation_id`. Persists reasoning traces, the turn's lookups (`actions`), what its setting changes replaced (`settings_before`) and, on a learner's message, the text in it they did not type (`untyped`: a JSON list of pasted, dropped or app-written spans; `[]` all typed, NULL unknown and counted as not typed). `node_id`/`project_id` are only set on rows from before conversations, until the migration files them. |
 | `chat_messages_fts`, `chat_search_stale` | Searching the conversations (`server/chatSearch.js`): an FTS5 index of each message's words as the learner reads them (no app markers, no chart specs, a card's two sides), and the queue of messages written or edited since it was last brought up to date. Triggers queue a write and take an edited or deleted message's old words out at once; a search indexes what is queued, at most 2,000 messages, and a background pass after start-up indexes an older library in batches. |
 | `documents`, `document_chunks`, `documents_fts` | The Vault. FTS5 external-content index with sync triggers. |
 | `vec_chunks` | sqlite-vec KNN over chunks. Lazily created; rowid = chunk id; **not a real FK**. |
@@ -651,7 +651,11 @@ One client abstraction over Ollama and OpenAI-compatible endpoints. Owns
 `AI_PROMPTS`, `buildNodeContext`, `chunkText`, URL validation,
 `visionAvailability` and the hybrid retrieval fusion.
 
-`buildNodeContext` injects the **learner profile** into every AI context. Chat
+`buildNodeContext` injects the **learner profile** into the AI contexts that teach
+or explain; the mastery check, the quiz writer, placement and the answer check
+leave it out, and the question writers and the answer check leave out the
+learner's private notes (`server/promptContract.js`). Each call's context is held
+to its row's token budget, every cut marked (`nodeContext(nodeId, { call })`). Chat
 surfaces additionally get the project's completed leaf titles; quiz and flashcard
 generation deliberately do not: it distracts small models from the current node,
 and the mastery check must stay a pure per-node assessment.
@@ -690,7 +694,10 @@ may make up to `MAX_CALLS_PER_TURN` calls to read-only tools: `search_web` (only
 when "Let answers use the web" is on), `find_in_library` (local search over projects, topics, saved links
 and documents) and `project_state` (`server/projectState.js`: one course in depth,
 its progress, pace, open topics in order with their mastery, due cards and recent
-scores). An OpenAI-compatible endpoint gets native `tool_calls`; one that refuses
+scores), plus `find_in_chats` (`server/chatSearch.js`: the learner's other
+conversations, on the same index as the drawer's search, at most three quoted per
+lookup inside a fence marked as reference material; a deleted conversation is gone
+from the index with it). An OpenAI-compatible endpoint gets native `tool_calls`; one that refuses
 them, and Ollama, get a short text protocol whose parser is the safety boundary.
 The rounds are bounded too: at most `NATIVE_MAX_ROUNDS` with native tools, and
 `MAX_ROUNDS` of up to `MAX_CALLS_PER_ROUND` calls on the text protocol, all inside
@@ -706,7 +713,7 @@ The assistant holds all three on every turn; only the web is a setting.
 
 **One assistant, the page decides** (`server/pageContext.js`). The client sends
 where the learner is as ids; the server reads what is there. With a topic open,
-the prompt carries that topic's whole context (`buildNodeContext`: Overview,
+the prompt carries that topic's context, each piece held to its cap (`buildNodeContext`: Overview,
 the learner's notes, subtopics, finished topics, the next topic with its id),
 the card on screen and recent wrong answers, and the vault search starts with
 that topic's and course's documents before the whole library. The teaching
@@ -757,6 +764,26 @@ not offered or added; a page is opened once (only with web search on) and saved
 under its own title, and a page that does not exist is not saved. Verdicts are
 kept by content in `assistant_checks`, so a re-read pays nothing. Deletion, dates,
 a course's lesson language and closing a topic are deliberately not on the list.
+
+**A line for About you** (`server/rememberLine.js`, `REMEMBER_GUIDE` in
+`server/ai.js`). When the learner tells it something about themselves that
+changes how to teach them, the assistant may offer one sentence in a
+```remember block; the card is drawn only after `POST /api/assistant/remember/check`
+says `ok`, and Add (`POST /api/assistant/remember`) checks again and appends it as
+its own line, through the same refusal and validator as the settings writer.
+The sentence must be one unbroken stretch of one message the learner typed in
+that conversation: spans they pasted or dropped, a screen's own text and a tapped
+answer are recorded per message in `chat_messages.untyped` and never count, nor
+do files, library documents or the assistant's own words. Code then refuses ID,
+account and card numbers, passwords, contact details, other people and dates, and
+a model call sorts the rest (moods too); no readable verdict, no offer. A copy
+whose extension sets `rememberStrict` also refuses health, religion, origin,
+sexuality and politics. A span edited after it was pasted makes the whole
+message count as not typed. Graders and verifiers never receive About you, nor
+do the answer check's question source (`questionSource`), the mastery check, the
+quiz and placement (`promptContract.js`); the other question and card writers
+(WRITE-TEST rows) read it to fit practice to the learner.
+`tools/remember-line-gates.mjs` holds all of it.
 
 **Answers to tap** (`server/chatChoices.js`, `src/utils/assistantChoices.ts`). When
 its question has a few short answers, the assistant may end the message with a
@@ -1045,8 +1072,8 @@ and a route an earlier one answers first.
 
 | Area | Routes |
 |---|---|
-| Projects | `/projects`, `/projects/:id`, `/projects/reorder`, `/projects/:id/pace`, `/projects/:id/insights`, `/projects/:projectId/study-dashboard`, `/projects/:projectId/daily-plan` (no screen or gate requests it since the Dashboard's daily list was removed; the gates call `generateDailyPlan` directly), `/projects/:projectId/completion` (+ `/seen`), `/projects/:projectId/teaching` |
-| Nodes | `/projects/:projectId/nodes`, `/nodes` (POST), `/nodes/:id` (PUT/DELETE), `/nodes/:id/move`, `/nodes/:id/weight`, `/nodes/reorder`, `/nodes/labels`, `/nodes/:nodeId/resources`, `/resources`, `/resources/:id`, `/resources/reorder` |
+| Projects | `/projects`, `/projects/:id`, `/projects/reorder`, `/projects/:id/pace`, `/projects/:projectId/study-dashboard`, `/projects/:projectId/daily-plan` (no screen or gate requests it since the Dashboard's daily list was removed; the gates call `generateDailyPlan` directly), `/projects/:projectId/completion` (+ `/seen`), `/projects/:projectId/teaching` |
+| Nodes | `/projects/:projectId/nodes`, `/nodes` (POST), `/nodes/:id` (PUT/DELETE), `/nodes/:id/move`, `/nodes/:id/wrap`, `/nodes/:id/undo-move`, `/nodes/:id/delete-effect`, `/nodes/:id/weight`, `/nodes/reorder`, `/nodes/labels`, `/nodes/:nodeId/resources`, `/resources`, `/resources/:id`, `/resources/reorder` |
 | Scheduling | `/projects/:id/schedule` (POST/DELETE), `/projects/:id/recalibrate`, `/schedule/overview` |
 | Mock exams, look back | `/projects/:projectId/mock-exams` (+ `/draw`), `/projects/:projectId/exam`, `/mock-exams/papers/:paperId` (+ `/sittings`), `/mock-sittings/:id` (+ `/answers`, `/scores`, `/pause`, `/resume`, `/stop`, `/finish`, `/away`), `/projects/:projectId/look-back` (GET offer, POST start, + `/skip`) |
 | Feed | `/feed` (`?projectId=` / `?nodeId=` scopes), `/feed/consume`, `/feed/items/:id`, `/feed/nodes/:id/pre-questions`, `/feed/lessons/:id/explain`, `/projects/:projectId/ghost-questions` |
@@ -1054,9 +1081,9 @@ and a route an earlier one answers first.
 | Placement | `/placement/:projectId` (GET/DELETE), `/placement/:projectId/start`, `/placement/probe/:probeId/answer`, `/placement/probe/:probeId/finish` |
 | Cards and decks | `/projects/:projectId/flashcards` (+ `/due`), `/flashcards/due`, `/ai/flashcards*`, `/projects/:projectId/deck` (+ `/queue`, `/settings`), `/srs/status`, `/srs/optimize`, `/srs/params` |
 | Quizzes | `/ai/quiz*`, `/ai/quizzes/:nodeId`, `/ai/quizzes/:quizId` (DELETE), `/ai/quizzes/:quizId/attempt`, `/ai/quizzes/:quizId/draw`, `/projects/:projectId/quizzes` |
-| Assistant | `/ai/assistant/stream` (one turn; `conversationId` null starts a conversation), `/ai/conversations` (GET the list; `?q=` the conversations with a message or title holding every word, best first, each with its best message, a snippet and the matched ranges), `/ai/conversations/:id/messages`, `/ai/conversations/:id` (DELETE), `/ai/chat/message/:id` (PUT a repaired visual back), `/ai/attachments` (POST a file for the chat), `/ai/attachments/:id` (GET/DELETE, + `/file`), `/ai/today-briefing/stream`, `/assistant/cards` (POST adds a proposed card, `DELETE /assistant/cards/:id` undoes it only while it has never been reviewed) |
+| Assistant | `/ai/assistant/stream` (one turn; `conversationId` null starts a conversation), `/ai/conversations` (GET the list; `?q=` the conversations with a message or title holding every word, best first, each with its best message, a snippet and the matched ranges), `/ai/conversations/:id/messages`, `/ai/conversations/:id` (DELETE), `/ai/chat/message/:id` (PUT a repaired visual back), `/ai/attachments` (POST a file for the chat), `/ai/attachments/:id` (GET/DELETE, + `/file`), `/assistant/cards` (POST adds a proposed card, `DELETE /assistant/cards/:id` undoes it only while it has never been reviewed) |
 | Paper | `/paper/capability`, `/paper/:feedItemId/grade`, `/self-grade`, `/solution`, `/paper/attempts/:id/image` |
-| AI | `/ai/insights*`, `/ai/create-project`, `/ai/cancel-creation`, `/ai/creation-status`, `/ai/generation-status`, `/ai/check-answer`, `/ai/explain-question`, `/ai/nodes/:id/find-resources`, `/ai/bulk` (+ `/projects/:id/bulk-candidates`), `/ai/models*`, `/ai/status`, `/ai/endpoints`, `/ai/key` (write-only), `/ai/openrouter/start\|finish`, `/ai/chatgpt/start`, `/ai/efforts`, `/ai/connections` (GET/POST), `/ai/connections/:id` (PATCH/DELETE), `/ai/connections/:id/test\|use\|models\|plan-notice` |
+| AI | `/ai/create-project`, `/ai/cancel-creation`, `/ai/creation-status`, `/ai/generation-status`, `/ai/check-answer`, `/ai/explain-question`, `/ai/nodes/:id/find-resources`, `/ai/bulk` (+ `/projects/:id/bulk-candidates`), `/ai/models*`, `/ai/status`, `/ai/endpoints`, `/ai/key` (write-only), `/ai/openrouter/start\|finish`, `/ai/chatgpt/start`, `/ai/efforts`, `/ai/connections` (GET/POST), `/ai/connections/:id` (PATCH/DELETE), `/ai/connections/:id/test\|use\|models\|plan-notice` |
 | Visuals | `/ai/repair-visual`, `/ai/widget/compile`, `/ai/visual/author`, `/ai/visual/caption`, `/ai/visual/build-failed`, `/visual-feedback` (+ `/export`) |
 | Authoring | `/authoring/outline-brief`, `/projects/:projectId/authoring/phases\|material-brief\|material` |
 | Vault | `/documents*`, `/documents/upload`, `/documents/search`, `/documents/:id/text\|original\|recover` |
@@ -1070,7 +1097,7 @@ and a route an earlier one answers first.
 | Devices | `/devices`, `/devices/pair`, `/devices/:id` (DELETE), `/devices/tailscale` (PUT), `/devices/tailscale/serve` |
 | Updates | `/version`, `/build`, `/updates`, `/updates/check`, `/updates/auto`, `/updates/channel` (stable or nightly) |
 | Desktop | `/desktop/status` and `/desktop/ping` (public), `/desktop/info`, `/desktop/quit`, `/desktop/keep-running`, `/desktop/start-at-login`, `/desktop/autostart-window`, `/desktop/window-mode`, `/desktop/open-data-dir`, `/desktop/restore-library` |
-| Misc | `/health`, `/settings`, `/settings/:key` (secret keys refused), `/today`, `/today/activity`, `/today/briefing`, `/onboarding` (+ `/dismiss`), `/languages`, `/activity` (+ `/export`) |
+| Misc | `/health`, `/settings`, `/settings/:key` (secret keys refused), `/today`, `/today/activity`, `/onboarding` (+ `/dismiss`), `/languages`, `/activity` (+ `/export`) |
 | Study time | `/study-time` (POST a flush), `/study-time/nodes/:id`, `/study-time/projects/:id` |
 
 Streaming endpoints use **SSE**. Long-running generations register in

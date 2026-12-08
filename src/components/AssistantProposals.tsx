@@ -2,8 +2,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2, Loader2,
-    MessageSquareWarning, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, Undo2,
+    Folder, FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCcw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound,
 } from 'lucide-react';
+import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
 import { ItemQuote, ReportedNote, reasonLabel, reportedLine, undoItemReport } from './ui/ReportItem';
 import { keyWasShown, reportWriteMark, useItemReports } from '../utils/itemReportStore';
@@ -19,7 +20,7 @@ import { ProjectIcon, PROJECT_ICONS } from './ProjectIcon';
 import { useLanguages } from './ProjectFormFields';
 import {
     linkOf, liveOutcome, similarFront, shortCourseMade, shownAddress, PROJECT_FIELDS, type CardProposal, type CheckTarget, type CourseDraftProposal, type LinkProposal,
-    type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
+    type OutlineProposal, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
     type WrongProposal,
 } from '../utils/assistantWrites';
 import { REPORT_FORMS } from '../utils/report';
@@ -27,7 +28,7 @@ import { accentSolidTriplet } from '../utils/color';
 import { projectColourName } from '../../server/projectFields.js';
 import { useCreationRuns } from './creation/creationRuns';
 import { useNumberFormat } from '../hooks/useNumberFormat';
-import { uiLocale } from '../utils/locale';
+import { listFormat, uiLocale } from '../utils/locale';
 import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
@@ -36,7 +37,7 @@ import { READ_REASON, READ_REASON_OTHER } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import type { TFunction } from 'i18next';
-import type { AssistantCheck, AssistantEditKind, ChatAttachment } from '../types';
+import type { AssistantCheck, AssistantEditKind, ChatAttachment, OutlineFacts, OutlinePlace, OutlinePlan, OutlineStep } from '../types';
 import { compareCheck, type CompareCardProposal, type DiffRun } from '../utils/compareBlocks';
 import { diffWords, type WordPart } from '../utils/wordDiff';
 import { MarkedText, PairSeam } from './CompareCard';
@@ -403,7 +404,7 @@ function useAppliedChange({ kind, targetId, projectId, changes, outcomeKey, sour
         if (!editOutcomes.has(outcomeKey) && source) {
             api.getAssistantEdit(source)
                 .then(({ edit }) => {
-                    if (!live || !edit) return;
+                    if (!live || !edit || edit.kind === 'outline') return;
                     setOutcome({ state: edit.undone ? 'undone' : 'applied', editId: edit.id, before: edit.before });
                 })
                 .catch(() => { /* no record is a fresh preview */ });
@@ -796,6 +797,402 @@ export function TopicChangeProposals({ topics, labels, turnKey }: { topics: Topi
     );
 }
 
+// ---------------------------------------------------------------------------
+// A course's outline: topics added, moved, re-described, removed or skipped
+// ---------------------------------------------------------------------------
+
+type OutlineOutcome = { state: 'applied' | 'undone'; editId: number; steps: OutlineStep[]; kept?: string[] };
+const outlineOutcomes = new Map<string, OutlineOutcome>();
+
+const HELD_STATUS: Record<string, string> = { in_progress: k("Started"), completed: k("Done"), skipped: k("Skipped") };
+
+/** What a topic holds of the learner's, in words: "Started · 3 cards met · Your notes". */
+function heldWords(t: TFunction, num: (n: number) => string, f: OutlineFacts | undefined): string | null {
+    if (!f?.hasState) return null;
+    const out: string[] = [];
+    if (HELD_STATUS[f.status]) out.push(t(HELD_STATUS[f.status]));
+    if (f.cardsSeen) out.push(t("{{count}} cards met", { count: f.cardsSeen }));
+    if (f.answers) out.push(t("{{answers}} answers given", { count: f.answers, answers: num(f.answers) }));
+    if (f.chats) out.push(t("{{chats}} chats", { count: f.chats, chats: num(f.chats) }));
+    if (f.notes) out.push(t("Your notes"));
+    // Study time or a file of the learner's, with nothing above to name.
+    if (!out.length) out.push(t("Your study time or files"));
+    return out.join(' · ');
+}
+
+const ADDED = 'text-emerald-700 dark:text-emerald-300';
+const DELETED = 'text-red-700 dark:text-red-300';
+const QUIET = 'text-slate-500 dark:text-slate-400';
+const MUTED = 'text-sm text-slate-600 dark:text-slate-300';
+
+const ROW_ICON = { section: FolderPlus, add: Plus, move: MoveRight, describe: Pencil, remove: Trash2, skip: SkipForward } as const;
+/** What each row is, for a screen reader: sighted learners read it from the icon and the colour. */
+const ROW_WORD = { section: k("New section"), add: k("New topic"), move: k("Moved"), describe: k("New description"), remove: k("Deleted"), skip: k("Skipped") } as const;
+
+/** `fate` is the delete or skip of an existing section whose contents also change: it heads the group. */
+type OutlineGroup = { key: string; place: OutlinePlace | null; head: OutlineStep | null; fate?: OutlineStep; becomes: boolean; items: OutlineItem[] };
+type OutlineItem = { step: OutlineStep } | { group: OutlineGroup; at?: boolean };
+
+const placeKey = (p: OutlinePlace | null | undefined) => (p == null ? 'root' : p.new ? `new:${p.title}` : `id:${p.id}`);
+
+/**
+ * The steps drawn by section: each section named once, its changes under it
+ * in the order the block gives them, so no row has to say where it goes. A
+ * new section sits inside the section it is made in; a section that is
+ * deleted or skipped while its contents change sits where it is, struck.
+ */
+function outlineTree(steps: OutlineStep[]): OutlineGroup {
+    const root: OutlineGroup = { key: 'root', place: null, head: null, becomes: false, items: [] };
+    const groups = new Map<string, OutlineGroup>([['root', root]]);
+    const groupOf = (p: OutlinePlace | null | undefined): OutlineGroup => {
+        const key = placeKey(p);
+        let g = groups.get(key);
+        if (!g) {
+            g = { key, place: p ?? null, head: null, becomes: false, items: [] };
+            groups.set(key, g);
+            root.items.push({ group: g });
+        }
+        return g;
+    };
+    for (const s of steps) {
+        if (!s.ok) continue;
+        if (s.op === 'section') {
+            const place: OutlinePlace = { id: null, new: true, title: s.title ?? '' };
+            const g: OutlineGroup = { key: placeKey(place), place, head: s, becomes: false, items: [] };
+            groups.set(g.key, g);
+            groupOf(s.parent).items.push({ group: g });
+        } else {
+            groupOf(s.parent).items.push({ step: s });
+        }
+        if (s.becomesSection) groupOf(s.becomesSection).becomes = true;
+    }
+    // A section deleted or skipped while a topic in it changes: one heading, not a
+    // folder that reads as staying plus a struck row elsewhere.
+    const moved = new Set<OutlineGroup>();
+    for (const holder of groups.values()) {
+        holder.items = holder.items.map((it): OutlineItem => {
+            if (!('step' in it) || (it.step.op !== 'remove' && it.step.op !== 'skip') || it.step.node == null) return it;
+            const g = groups.get(`id:${it.step.node}`);
+            if (!g || g === holder) return it;
+            g.fate = it.step;
+            moved.add(g);
+            return { group: g, at: true };
+        });
+    }
+    // Its first place was at the top, where its first change put it.
+    root.items = root.items.filter(x => !('group' in x) || !moved.has(x.group) || x.at);
+    return root;
+}
+
+/** The ok steps in the order the tree draws them. */
+function treeOrder(g: OutlineGroup): OutlineStep[] {
+    const out: OutlineStep[] = [];
+    if (g.head) out.push(g.head);
+    if (g.fate) out.push(g.fate);
+    for (const it of g.items) out.push(...('group' in it ? treeOrder(it.group) : [it.step]));
+    return out;
+}
+
+function OutlineTreeItems({ items, applied, explained, nested }: { items: OutlineItem[]; applied: boolean; explained: Set<OutlineStep>; nested?: boolean }) {
+    return (
+        <ul className={cx('space-y-1', nested && 'ms-2 border-s border-slate-200 ps-4 dark:border-slate-700')}>
+            {items.map((it, i) => ('group' in it
+                ? <OutlineTreeGroup key={it.group.key} group={it.group} applied={applied} explained={explained} />
+                : <OutlineTreeRow key={i} step={it.step} applied={applied} explained={explained} />))}
+        </ul>
+    );
+}
+
+/** A section: new ones green, the course's own ones quiet, the changes inside under it. */
+function OutlineTreeGroup({ group, applied, explained }: { group: OutlineGroup; applied: boolean; explained: Set<OutlineStep> }) {
+    const { t } = useTranslation();
+    const made = !!group.head;
+    const Icon = made ? FolderPlus : Folder;
+    if (group.fate) {
+        return (
+            <OutlineTreeRow step={group.fate} applied={applied} explained={explained} group={group.place?.title ?? ''}>
+                {group.items.length > 0 && <OutlineTreeItems items={group.items} applied={applied} explained={explained} nested />}
+            </OutlineTreeRow>
+        );
+    }
+    return (
+        <li {...(made ? { 'data-outline-step': 'section', 'data-ok': 'yes' } : {})} data-outline-group={group.place?.title ?? ''}>
+            <div className="flex items-start gap-2 py-1">
+                <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', made ? ADDED : QUIET)} aria-hidden="true" />
+                <p dir="auto" className={cx('min-w-0 break-words text-sm font-medium', made ? ADDED : 'text-slate-700 dark:text-slate-200')}>
+                    {made && <span className="sr-only">{t(ROW_WORD.section)}: </span>}
+                    {group.place?.title}
+                    {group.becomes && <span className={cx('font-normal', QUIET)}> · {t("becomes a section")}</span>}
+                </p>
+            </div>
+            {group.items.length > 0 && <OutlineTreeItems items={group.items} applied={applied} explained={explained} nested />}
+        </li>
+    );
+}
+
+/** One topic's change: what happens to it, said by its colour and icon, with the detail under it. */
+function OutlineTreeRow({ step: s, applied, explained, group, children }: { step: OutlineStep; applied: boolean; explained: Set<OutlineStep>; group?: string; children?: ReactNode }) {
+    const { t } = useTranslation();
+    const num = useNumberFormat();
+    const Icon = ROW_ICON[s.op] ?? Pencil;
+    const tone = s.op === 'add' ? ADDED : s.op === 'remove' ? DELETED : 'text-slate-800 dark:text-slate-100';
+    const held = heldWords(t, num, s.facts);
+    const where: string[] = [];
+    if (s.op === 'move') {
+        if (s.from !== undefined && placeKey(s.from) !== placeKey(s.parent)) {
+            where.push(s.from ? t("from “{{from}}”", { from: s.from.title }) : t("from the top level"));
+        }
+        if (s.anchor) where.push(s.anchor.where === 'after' ? t("after “{{other}}”", { other: s.anchor.title }) : t("before “{{other}}”", { other: s.anchor.title }));
+    }
+    if (s.op === 'remove' && s.section) where.push(t("with everything in it"));
+    // Asked to delete, kept: the one surprise on the card, so it is said on the row itself.
+    if (s.op === 'skip') where.push(s.asked === 'remove' ? t("skipped instead of deleted") : t("skipped"));
+    const topics = Array.isArray(s.topics) ? s.topics : [];
+    // A skip of one topic names what it holds on its own line; a section's skip lists each topic.
+    const alone = s.op === 'skip' && topics.length === 1 && topics[0].id === s.node;
+    return (
+        <li data-outline-step={s.op} data-ok="yes" {...(group !== undefined ? { 'data-outline-group': group } : {})} className="flex gap-2 py-1">
+            <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', s.op === 'add' ? ADDED : s.op === 'remove' ? DELETED : QUIET)} aria-hidden="true" />
+            <div className="min-w-0 flex-1 space-y-1">
+                <p dir="auto" className="break-words text-sm">
+                    <span className="sr-only">{t(ROW_WORD[s.op])}: </span>
+                    {s.op === 'remove'
+                        ? <del className={cx('font-medium', tone)}>{s.title}</del>
+                        : <span className={cx('font-medium', tone)}>{s.title}</span>}
+                    {where.length > 0 && <span className={QUIET}> · {where.join(' · ')}</span>}
+                </p>
+                {s.op === 'add' && s.description && <p dir="auto" className={MUTED}>{s.description}</p>}
+                {s.op === 'describe' && (() => {
+                    const [was, will] = markedTexts(String(s.was ?? '').trim(), String(s.description ?? ''));
+                    return (
+                        <div className="grid gap-1.5">
+                            <div dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
+                                <p className="text-xs text-slate-500 dark:text-slate-400">{applied ? t("Before") : t("Now")}</p>
+                                {String(s.was ?? '').trim() ? was : <p className="italic text-slate-500 dark:text-slate-400">{t("No description")}</p>}
+                            </div>
+                            <div dir="auto" className="min-w-0 break-words text-sm text-slate-800 dark:text-slate-100">
+                                <p className="text-xs text-slate-500 dark:text-slate-400">{applied ? t("After") : t("After you apply")}</p>
+                                {will}
+                            </div>
+                        </div>
+                    );
+                })()}
+                {s.op === 'describe' && !!s.clears && (
+                    <p className={MUTED}>{t("What you have read of its lesson stays; the rest is written again for the new description.")}</p>
+                )}
+                {s.op === 'skip' && explained.has(s) && (
+                    <p className={MUTED}>{s.asked === 'remove'
+                        ? t("It holds your progress, so it stays in the outline and is no longer offered to study.")
+                        : t("It stays in the outline and is no longer offered to study.")}</p>
+                )}
+                {s.op === 'skip' && (alone
+                    ? heldWords(t, num, topics[0].facts) && <p className={MUTED}>{heldWords(t, num, topics[0].facts)}</p>
+                    : topics.length > 0 && (
+                        <ul className="space-y-0.5">
+                            {topics.map(x => {
+                                const words = heldWords(t, num, x.facts);
+                                return (
+                                    <li key={x.id} dir="auto" className="text-sm text-slate-700 dark:text-slate-200">
+                                        <span className="font-medium">{x.title}</span>
+                                        {words && <span className="text-slate-500 dark:text-slate-400"> · {words}</span>}
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    ))}
+                {(s.op === 'move' || s.op === 'describe') && held && (
+                    <p className={MUTED}>{t("Your progress in it stays: {{what}}", { what: held })}</p>
+                )}
+                {children}
+            </div>
+        </li>
+    );
+}
+
+/** The skips that carry the one sentence saying what a skip does: the first of each kind. */
+function firstSkips(steps: OutlineStep[]): Set<OutlineStep> {
+    const out = new Set<OutlineStep>();
+    const seen = new Set<string>();
+    for (const s of steps) {
+        if (!s.ok || s.op !== 'skip') continue;
+        const kind = s.asked === 'remove' ? 'asked' : 'plain';
+        if (!seen.has(kind)) { seen.add(kind); out.add(s); }
+    }
+    return out;
+}
+
+/** The steps that cannot be done, once, under one heading at the foot of the card. */
+function OutlineRefused({ steps }: { steps: OutlineStep[] }) {
+    const { t } = useTranslation();
+    if (!steps.length) return null;
+    return (
+        <div data-outline-refused className="px-3 pt-3">
+            <p className="flex items-center gap-1.5 text-sm font-medium text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {t("Not done")}
+            </p>
+            <ul className="mt-1 space-y-1 ps-[1.375rem]">
+                {steps.map((s, i) => {
+                    // The kind of step for a screen reader; no icon, since a grey + here would read as "added".
+                    return (
+                        <li key={i} data-outline-step={s.op} data-ok="no">
+                            <p dir="auto" className="min-w-0 break-words text-sm text-slate-700 dark:text-slate-200">
+                                {ROW_WORD[s.op] && <span className="sr-only">{t(ROW_WORD[s.op])}: </span>}
+                                {s.title && <span className="font-medium">{s.title}: </span>}
+                                {t(s.reason ?? '', s.params ?? {})}
+                            </p>
+                        </li>
+                    );
+                })}
+            </ul>
+        </div>
+    );
+}
+
+function OutlinePreview({ proposal, turnKey, index }: { proposal: OutlineProposal; turnKey: string; index: number }) {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    const loadProjects = useStore(s => s.loadProjects);
+    const refreshNodes = useStore(s => s.refreshNodes);
+    const courseName = useStore(s => s.projects.find(p => p.id === proposal.projectId)?.name);
+    const outcomeKey = `${turnKey}:outline:${index}`;
+    const source = sourceOf(turnKey, 'outline', index);
+    const [plan, setPlan] = useState<OutlinePlan | null | 'missing'>(null);
+    const [outcome, setOutcomeState] = useState<OutlineOutcome | undefined>(() => outlineOutcomes.get(outcomeKey));
+    const [busy, setBusy] = useState(false);
+    const [note, setNote] = useState<string | null>(null);
+    const setOutcome = (o: OutlineOutcome) => { outlineOutcomes.set(outcomeKey, o); setOutcomeState(o); };
+    const opsKey = JSON.stringify(proposal.ops);
+    const liveRef = useRef(true);
+    const readPlan = () => api.previewAssistantOutline({ projectId: proposal.projectId, ops: proposal.ops })
+        .then(p => { if (liveRef.current) setPlan(p); })
+        .catch(() => { if (liveRef.current) setPlan('missing'); });
+
+    useEffect(() => {
+        liveRef.current = true;
+        // A preview drawn again after a reload: its Apply is on record, and the
+        // record, not a new plan, is what it shows.
+        const recorded = !outlineOutcomes.has(outcomeKey) && source
+            ? api.getAssistantEdit(source).then(r => r.edit).catch(() => null)
+            : Promise.resolve(null);
+        void recorded.then(edit => {
+            if (!liveRef.current) return;
+            if (edit?.kind === 'outline') setOutcome({ state: edit.undone ? 'undone' : 'applied', editId: edit.id, steps: edit.after.steps ?? [] });
+            const known = edit?.kind === 'outline' ? (edit.undone ? 'undone' : 'applied') : outlineOutcomes.get(outcomeKey)?.state;
+            if (known !== 'applied') void readPlan();
+        });
+        return () => { liveRef.current = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [outcomeKey, source, opsKey]);
+
+    const applied = outcome?.state === 'applied';
+    const current = plan && plan !== 'missing' ? plan : null;
+    // The course gone, or a plan that cannot be read: nothing to offer, unless
+    // an Apply or Undo is on record (its steps and what Undo kept still show).
+    if (!outcome && !current) return null;
+    const steps = applied || !current ? outcome!.steps : current.steps;
+    const course = courseName ?? current?.course ?? '';
+
+    // The course's hub too, when it is the one open: a skip, a move or a delete
+    // changes its "Next up" and its progress.
+    const reload = () => {
+        void loadProjects({ silent: true });
+        void refreshNodes();
+        const s = useStore.getState();
+        if (s.currentProjectId === proposal.projectId && s.dashboardData) void s.loadDashboard(proposal.projectId);
+    };
+    const apply = async () => {
+        if (!current) return;
+        setBusy(true);
+        setNote(null);
+        try {
+            const r = await api.applyAssistantOutline({ projectId: proposal.projectId, ops: proposal.ops, stamp: current.stamp, source });
+            setOutcome({ state: 'applied', editId: r.id, steps: r.steps });
+            setNote(null);
+            reload();
+        } catch (e) {
+            const err = e as { status?: number; data?: { preview?: OutlinePlan } };
+            if (err.status === 409 && err.data?.preview) {
+                // The course moved since the preview was drawn: show what Apply
+                // would do now, and let the learner decide again.
+                setPlan(err.data.preview);
+                setNote(t("Nothing was applied: the course changed after the assistant wrote this. The list now shows what Apply will do; check it, then press Apply again."));
+            } else {
+                addToast('error', t("Could not apply the change"), e instanceof Error ? e.message : String(e));
+            }
+        } finally { setBusy(false); }
+    };
+    const undo = async () => {
+        if (!outcome) return;
+        setBusy(true);
+        setNote(null);
+        try {
+            const r = await api.undoAssistantEdit(outcome.editId);
+            setOutcome({ ...outcome, state: 'undone', kept: r.gone ? undefined : r.kept });
+            reload();
+            // Apply again needs a plan of the course as it is after the Undo.
+            await readPlan();
+        } catch (e) {
+            addToast('error', t("Could not undo the change"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
+
+    return (
+        <div data-outline-preview className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+            <div className="flex items-start gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
+                <ListTree className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                {/* The course's name in full: on a phone it is most of the line. */}
+                <span dir="auto" className="min-w-0 break-words">{applied
+                    ? t("Changed the outline of “{{course}}”", { course })
+                    : t("Suggested changes to the outline of “{{course}}”", { course })}</span>
+            </div>
+            {steps.some(s => s.ok) && (
+                <div className="mt-2 border-y border-slate-200 px-3 py-2 dark:border-slate-700">
+                    {(() => {
+                        const tree = outlineTree(steps);
+                        return <OutlineTreeItems items={tree.items} applied={applied} explained={firstSkips(treeOrder(tree))} />;
+                    })()}
+                    {steps.some(s => s.ok && s.op === 'remove') && (
+                        <p className={cx('mt-2', MUTED)}>{t("Deleted parts can be brought back from Recently deleted in Settings.")}</p>
+                    )}
+                </div>
+            )}
+            <OutlineRefused steps={steps.filter(s => !s.ok)} />
+            <div className="px-3 pt-3 space-y-2 empty:hidden">
+                {note && <StaleNote text={note} />}
+                {/* With no plan to apply again the foot is empty: say it here. */}
+                {outcome?.state === 'undone' && !current && outcome.kept?.length === 0 && (
+                    <p className="text-sm text-slate-500 dark:text-slate-400">{t("Undone: it is back as it was.")}</p>
+                )}
+                {outcome?.state === 'undone' && !!outcome.kept?.length && (
+                    <p className="text-sm text-slate-600 dark:text-slate-300">
+                        {t("Kept as they are now: {{titles}}. The rest is back as it was.", { titles: listFormat(outcome.kept) })}
+                    </p>
+                )}
+            </div>
+            <div className="pt-3 empty:hidden">
+                <ApplyFoot
+                    // A refused Apply after an Undo: its note says what happened, not "Undone".
+                    outcome={outcome && !(note && outcome.state === 'undone') ? { state: outcome.state, editId: outcome.editId, before: {}, kept: outcome.kept } : undefined}
+                    busy={busy} inPlace={false} canApply={applied || !!current?.steps.some(s => s.ok)}
+                    onApply={apply} onUndo={undo}
+                    applyLabel={t("Apply")} appliedLabel={t("Applied")}
+                />
+            </div>
+        </div>
+    );
+}
+
+/** Each proposed change to a course's outline: every step judged, applied as one on the press, with Undo. */
+export function OutlineProposals({ outlines, turnKey }: { outlines: OutlineProposal[]; turnKey: string }) {
+    if (!outlines.length) return null;
+    return (
+        <div className="space-y-2">
+            {outlines.map((o, i) => <OutlinePreview key={i} proposal={o} turnKey={turnKey} index={i} />)}
+        </div>
+    );
+}
+
 type LinkOutcome = { state: 'saved' | 'existed' | 'undone'; editId?: number; title?: string };
 const linkOutcomes = new Map<string, LinkOutcome>();
 const linkOpened = new Map<string, AssistantCheck>();
@@ -818,7 +1215,7 @@ function LinkPreview({ link, label, turnKey, index, check: previewed }: { link: 
         if (linkOutcomes.has(key) || !source) return;
         let live = true;
         api.getAssistantEdit(source)
-            .then(({ edit }) => { if (live && edit) setOutcome({ state: edit.undone ? 'undone' : 'saved', editId: edit.id, title: String(edit.after.title ?? '') }); })
+            .then(({ edit }) => { if (live && edit && edit.kind !== 'outline') setOutcome({ state: edit.undone ? 'undone' : 'saved', editId: edit.id, title: String(edit.after.title ?? '') }); })
             .catch(() => { });
         return () => { live = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -945,7 +1342,7 @@ function SavePreview({ save, attachment, heading, turnKey, index, conversationId
         let live = true;
         api.getAssistantEdit(source)
             .then(({ edit }) => {
-                if (!live || !edit) return;
+                if (!live || !edit || edit.kind === 'outline') return;
                 setOutcome(edit.undone && edit.kept?.length && edit.current
                     ? { state: 'kept', editId: edit.id, projectId: edit.current.projectId, nodeId: edit.current.nodeId }
                     : { state: edit.undone ? 'undone' : 'saved', editId: edit.id, projectId: Number(edit.after.projectId), nodeId: edit.after.nodeId == null ? null : Number(edit.after.nodeId) });
@@ -1073,6 +1470,139 @@ export function SaveProposals({ saves, attachments, labels, turnKey, conversatio
             {shown.map(x => (
                 <SavePreview key={x.i} save={x.s} attachment={x.att} heading={x.heading} turnKey={turnKey} index={x.i} conversationId={conversationId} onOpen={onOpen} />
             ))}
+        </div>
+    );
+}
+
+type RememberCheck = Awaited<ReturnType<typeof api.checkRememberLine>>;
+/**
+ * The check and the press, per offered sentence, for the life of the page (like
+ * `outcomes`). "Already in About you" is not kept: Settings may take the line
+ * out, so a card drawn again asks again.
+ */
+const rememberChecks = new Map<string, RememberCheck>();
+const keepCheck = (key: string, c: RememberCheck) => { if (!c.existed) rememberChecks.set(key, c); };
+/** `gone`: Undo found the line already taken out; Add is offered again, with no "Removed". */
+const rememberOutcomes = new Map<string, 'added' | 'undone' | 'gone'>();
+/** The edit each card's Add wrote: its Undo takes back that line, never another card's. */
+const rememberEdits = new Map<string, number>();
+
+/**
+ * A sentence the learner wrote about themselves, offered as a line of About
+ * you. The server decides whether it may be offered at all: words the learner
+ * typed in this conversation, none of the kinds About you never holds. Until
+ * it says yes, nothing is drawn, and a refusal or a failed check draws nothing
+ * either: a sentence that was not theirs is never put in front of them.
+ */
+export function RememberProposals({ remembers, turnKey, conversationId, onEdit }: {
+    remembers: string[];
+    turnKey: string;
+    conversationId: number | null;
+    /** Open About you in Settings. */
+    onEdit: () => void;
+}) {
+    if (!remembers.length || conversationId == null) return null;
+    return (
+        <div className="space-y-2">
+            {remembers.map((sentence, i) => (
+                <RememberPreview key={i} sentence={sentence} turnKey={turnKey} index={i} conversationId={conversationId} onEdit={onEdit} />
+            ))}
+        </div>
+    );
+}
+
+function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
+    sentence: string; turnKey: string; index: number; conversationId: number; onEdit: () => void;
+}) {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    const key = `${conversationId}:${turnKey}:remember:${index}:${sentence}`;
+    const [check, setCheckState] = useState<RememberCheck | undefined>(() => rememberChecks.get(key));
+    const setCheck = (c: RememberCheck) => { keepCheck(key, c); setCheckState(c); };
+    const [outcome, setOutcomeState] = useState(() => rememberOutcomes.get(key));
+    const setOutcome = (o: 'added' | 'undone' | 'gone') => { rememberOutcomes.set(key, o); setOutcomeState(o); };
+    const [busy, setBusy] = useState(false);
+    // A save of About you elsewhere (Settings beside a docked drawer) may have
+    // taken the line out: an "Already in About you" card asks again.
+    const saves = useAboutYou(s => s.saves);
+    useEffect(() => {
+        if (rememberChecks.has(key)) return;
+        let live = true;
+        api.checkRememberLine({ conversationId, sentence })
+            .then(r => { keepCheck(key, r); if (live) setCheckState(r); })
+            .catch(() => { /* no verdict, no offer */ });
+        return () => { live = false; };
+    }, [key, conversationId, sentence, saves]);
+    if (check?.verdict !== 'ok') return null;
+
+    const add = async () => {
+        setBusy(true);
+        try {
+            const r = await api.addRememberLine({ conversationId, sentence });
+            if (r.existed) setCheck({ verdict: 'ok', existed: true });
+            else {
+                if (r.edit != null) rememberEdits.set(key, r.edit);
+                setOutcome('added');
+            }
+            refreshAboutYou();
+        } catch (e) {
+            // Refused on the second look (a sentence checked before the
+            // rules changed): it goes, with the reason in the toast. A check
+            // that could not run this time ('unchecked') keeps the card: the
+            // next press may get a verdict.
+            const why = (e as { status?: number; data?: { why?: string } })?.status === 409 ? (e as { data?: { why?: string } }).data?.why : undefined;
+            if (why && why !== 'unchecked') setCheck({ verdict: 'refused' });
+            addToast('error', t("Could not add it to About you"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
+    const undo = async () => {
+        setBusy(true);
+        try {
+            const edit = rememberEdits.get(key);
+            const r = edit == null ? { gone: true } : await api.undoRememberLine(edit);
+            // Already taken out (in Settings, meanwhile): nothing was removed
+            // now, so the card says so instead of "Removed".
+            if (r.gone) addToast('info', t("That line was no longer in About you"));
+            setOutcome(r.gone ? 'gone' : 'undone');
+            refreshAboutYou();
+        } catch (e) {
+            addToast('error', t("Could not take it out of About you"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
+    const editButton = (
+        <Button size="sm" variant="quiet" icon={<Pencil className="w-3.5 h-3.5" aria-hidden="true" />} onClick={onEdit}>{t("Edit")}</Button>
+    );
+
+    return (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+            <div className="flex items-center gap-2 px-3 pt-2.5 text-sm text-slate-500 dark:text-slate-400">
+                <UserRound className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0">{t("Remember this?")}</span>
+            </div>
+            <p className="px-3 py-2 text-sm leading-6 font-medium text-slate-800 dark:text-slate-100 break-words">{sentence}</p>
+            <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+                {check.existed && outcome !== 'added' ? (
+                    <>
+                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400">
+                            <Check className="w-4 h-4" aria-hidden="true" />{t("Already in About you")}
+                        </span>
+                        {editButton}
+                    </>
+                ) : outcome === 'added' ? (
+                    <>
+                        <span className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300">
+                            <Check className="w-4 h-4 text-accent-fg" aria-hidden="true" />{t("Added to About you")}
+                        </span>
+                        <Button size="sm" variant="quiet" icon={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={undo}>{t("Undo")}</Button>
+                        {editButton}
+                    </>
+                ) : (
+                    <>
+                        <Button size="sm" variant="neutral" icon={<Plus className="w-3.5 h-3.5" aria-hidden="true" />} busy={busy} onClick={add}>{t("Add to About you")}</Button>
+                        {outcome === 'undone' && <span className="text-sm text-slate-500 dark:text-slate-400">{t("Removed")}</span>}
+                    </>
+                )}
+            </div>
         </div>
     );
 }

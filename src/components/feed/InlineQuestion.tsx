@@ -11,12 +11,16 @@ import { formatOf, answerHint, defaultAnswer, answerIsComplete, answerAsText, co
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import { gradeAnswer, GradedAnswer } from '../../utils/grading';
+import { holdReload } from '../../utils/freshness';
 import { QuizQuestion } from '../../types';
 import { X } from 'lucide-react';
 import { verdictKind, VERDICT_LOOK } from '../answer/verdict';
 import { useTranslation } from 'react-i18next';
 import UncheckedKeyNote, { isUnchecked } from '../UncheckedKeyNote';
 import { ReportLink, ReportScope } from '../ui/ReportItem';
+import { UncheckedNote } from '../ConnectionLine';
+import { useServerDown } from '../../hooks/useServerDown';
+import { isSlowCheck, isUnreached } from '../../utils/serverReach';
 
 export type { GradedAnswer };
 
@@ -72,11 +76,43 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
         if (!result) { setRetry(null); setSecond(null); }
     }, [result]);
 
+    // The computer cannot be reached (the line under the header says so): a
+    // format the checker grades is greyed out under the reason. `unreached`:
+    // one check got no answer (`lost`) or timed out with the computer there
+    // (`slow`), so the answer stays as typed, unmarked, and Check becomes Try
+    // again. Both clear when the computer answers again.
+    const down = useServerDown();
+    const [unreached, setUnreached] = useState<false | 'lost' | 'slow'>(false);
+    useEffect(() => { if (!down) setUnreached(false); }, [down]);
+    // A code question the runner grades needs the computer too: the runner
+    // page (`/runner.html`) is loaded from it on every run.
+    const blocked = down && format.grading === 'ai';
+    // An answer typed and not yet checked, or one whose check got no verdict,
+    // lives only on this screen: an update's reload waits for it
+    // (`utils/freshness.ts`), or it would be wiped when the computer is back.
+    const unsettled = (!!draft.trim() && (!result || retry === 'open')) || !!unreached;
+    useEffect(() => (unsettled ? holdReload('inline-question') : undefined), [unsettled]);
+
+    /** A verdict, or null when there is none to give (no answer from the checker). */
+    const check = async (answer: string): Promise<GradedAnswer | null> => {
+        try {
+            const res = await gradeAnswer(question, answer, { nodeId });
+            setUnreached(false);
+            return res;
+        } catch (err) {
+            if (isUnreached(err)) setUnreached('lost');
+            else if (isSlowCheck(err)) setUnreached('slow');
+            else throw err;
+            return null;
+        }
+    };
+
     const grade = async (answer: string) => {
         if (!answer.trim() || result || checking) return;
         setChecking(true);
         try {
-            const res = await gradeAnswer(question, answer, { nodeId });
+            const res = await check(answer);
+            if (!res) return;
             // Batched with the parent's write of `res`: the key never shows
             // before the second try is offered.
             if (res.formMiss && !res.correct) {
@@ -99,7 +135,9 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
         }
         setChecking(true);
         try {
-            setSecond(await gradeAnswer(question, draft, { nodeId }));
+            const res = await check(draft);
+            if (!res) return;
+            setSecond(res);
             setRetry('tried');
         } finally {
             setChecking(false);
@@ -167,7 +205,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         value={draft}
                         onChange={setDraft}
                         onCommit={format.commitsOnSelect ? grade : undefined}
-                        onSubmit={() => { if (open) void checkAgain(); else if (submittable) void submit(); }}
+                        onSubmit={() => { if (blocked) return; if (open) void checkAgain(); else if (submittable) void submit(); }}
                         disabled={checking}
                         result={open ? null : final}
                         // Only after the learner's own Check opened the second try.
@@ -178,11 +216,13 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
 
                 {!format.commitsOnSelect && !result && !reportedNote && (
                     <div className="flex items-center justify-between gap-3 mt-2">
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
-                            {hint ? t(hint) : ''}
-                        </p>
-                        <Button variant="primary" size="md" busy={checking} disabled={!submittable} onClick={submit} className="shrink-0">
-                            {t("Check answer")}
+                        {blocked || unreached ? <UncheckedNote why={blocked ? 'down' : unreached || 'lost'} /> : (
+                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                                {hint ? t(hint) : ''}
+                            </p>
+                        )}
+                        <Button variant="primary" size="md" busy={checking} disabled={!submittable || blocked} onClick={submit} className="shrink-0">
+                            {unreached && !blocked ? t("Try again") : t("Check answer")}
                         </Button>
                     </div>
                 )}
@@ -208,12 +248,13 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                         <p className="text-sm leading-6 text-slate-600 dark:text-slate-400 mt-1.5">
                             <MathText content={tryHint} />
                         </p>
+                        {(blocked || unreached) && <UncheckedNote why={blocked ? 'down' : unreached || 'lost'} className="mt-3" />}
                         <div className="flex flex-wrap items-center justify-end gap-2 mt-3">
                             <Button size="md" disabled={checking} onClick={() => setRetry('shown')}>
                                 {t("Show the answer")}
                             </Button>
-                            <Button variant="primary" size="md" busy={checking} disabled={!draft.trim()} onClick={() => void checkAgain()}>
-                                {t("Check again")}
+                            <Button variant="primary" size="md" busy={checking} disabled={!draft.trim() || blocked} onClick={() => void checkAgain()}>
+                                {unreached && !blocked ? t("Try again") : t("Check again")}
                             </Button>
                         </div>
                     </div>

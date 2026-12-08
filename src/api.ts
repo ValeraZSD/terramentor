@@ -6,13 +6,15 @@ import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
+import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
-import type { ShortCourseCreate, ShortCourseRow, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { LessonSummary, LessonWrite, LookBackOffer, ProjectUpdate, RetentionForecast } from './types';
+import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
+import type { EmptiedRow, LessonSummary, LessonWrite, LookBackOffer, ProjectUpdate, QuizQuestion, RetentionForecast } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, LearningInsights, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import type { OutlineOp } from './utils/assistantWrites';
 
 const BASE = '/api';
 
@@ -68,11 +70,28 @@ function clientTimeZone(): string | undefined {
  * caller passes are kept as passed; a FormData body still gets no
  * Content-Type, so the browser writes its boundary.
  */
-function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+function apiFetch(url: string, init: RequestInit = {}, background = false): Promise<Response> {
     const headers = new Headers(init.headers);
     const zone = clientTimeZone();
     if (zone && !headers.has('X-Time-Zone')) headers.set('X-Time-Zone', zone);
-    return fetch(url, { ...init, headers });
+    // Every answer and every silence is reported to `utils/serverReach.ts`,
+    // which decides when to say the computer cannot be reached. A request the
+    // caller (or our own timeout) aborted is not a silence here: `sendRequest`
+    // reports its timeouts itself, and a caller's abort says nothing.
+    return fetch(url, { ...init, headers }).then(
+        (res) => {
+            if (answeredByServer(res)) noteAnswered();
+            else noteNoAnswer(undefined, background);
+            return res;
+        },
+        (err) => {
+            if (!init.signal?.aborted) {
+                noteNoAnswer(undefined, background);
+                markUnreached(err, background);
+            }
+            throw err;
+        },
+    );
 }
 
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
@@ -92,11 +111,26 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
     }
 
     try {
-        const res = await apiFetch(`${BASE}${url}`, {
-            headers: { 'Content-Type': 'application/json' },
-            ...options,
-            signal: controller.signal,
-        });
+        let res: Response;
+        try {
+            res = await apiFetch(`${BASE}${url}`, {
+                headers: { 'Content-Type': 'application/json' },
+                ...options,
+                signal: controller.signal,
+            });
+        } catch (err) {
+            // Our own timeout, not the caller's abort: the server may only be
+            // slow (a model call), so the probe decides; the error says it
+            // timed out for a caller that wants to ask (`utils/grading.ts`).
+            if (controller.signal.aborted && !userSignal?.aborted && err && typeof err === 'object') {
+                (err as { timedOut?: boolean }).timedOut = true;
+                noteNoAnswer(err);
+            }
+            throw err;
+        }
+        // A proxy in front of the server answering for it (`answeredByServer`):
+        // the same as no answer to every caller.
+        if (!answeredByServer(res)) throw unreachedError(`API error: ${res.status}`);
 
         if (!res.ok) {
             let errorMessage = `API error: ${res.status}`;
@@ -125,7 +159,21 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             throw err;
         }
 
-        const body = await res.json();
+        let body: T;
+        try {
+            body = await res.json();
+        } catch (err) {
+            // The headers came, the body did not: our own timeout ran out
+            // while it streamed (the probe decides, as above), or the
+            // connection dropped mid-body. A body that came whole but is not
+            // JSON is the server's answer and stays an ordinary error.
+            if (!(err instanceof SyntaxError) && !userSignal?.aborted && err && typeof err === 'object') {
+                if (controller.signal.aborted) (err as { timedOut?: boolean }).timedOut = true;
+                else markUnreached(err);
+                noteNoAnswer(err);
+            }
+            throw err;
+        }
         noteEvidenceWrite(url, options?.method);
         return body;
     } finally {
@@ -416,8 +464,12 @@ export interface LiveTreeNode {
     depth: number;
 }
 
-/** What decided a new course's size (server/courseShape.js). */
-export type ShapeBy = 'bounds' | 'model' | 'fallback';
+/** What decided a new course's size (server/courseShape.js); 'learner' = the
+ *  New course form's Size row. */
+export type ShapeBy = 'bounds' | 'model' | 'fallback' | 'learner';
+
+/** The New course form's Size row (server/courseSize.js SIZE_CHOICES). */
+export type SizeChoice = 'auto' | 'short' | 'medium' | 'full';
 
 export interface AIProjectProgress {
     phase: string;
@@ -512,6 +564,8 @@ export interface AIProjectProgress {
     shape?: 'short' | 'phased';
     /** On `sized`: what judged it; 'bounds' = the material's length alone. */
     by?: ShapeBy;
+    /** On `sized`: the size the learner picked in the form ('auto' = none). */
+    size?: SizeChoice;
     /** On `topics_written`: a short course's topics, written in one call. */
     topics?: Array<{ title: string; description: string }>;
     /** On `topics_written`: the short course's answer was unusable, and the
@@ -679,6 +733,8 @@ async function* streamChatSse(
         body: JSON.stringify(payload),
         signal,
     });
+    // A proxy answering for a server that is gone: no answer, as in `sendRequest`.
+    if (!answeredByServer(response)) throw unreachedError(`Chat request failed (HTTP ${response.status})`);
 
     // A non-2xx never carries an SSE stream (e.g. 409 while a previous turn
     // is still generating) — surface the server's JSON error instead of
@@ -893,6 +949,7 @@ export const api = {
             /** Once judged: short (one level of topics) or in phases. */
             shape?: 'short' | 'phased' | null;
             shapeBy?: ShapeBy | null;
+            sizeChoice?: SizeChoice | null;
             /** How many topics a short course's write made. */
             topicsWritten?: number | null;
         }>;
@@ -911,13 +968,24 @@ export const api = {
 
     // Nodes
     getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`),
-    createNode: (nodeData: Partial<Node>) => request<Node>('/nodes', { method: 'POST', body: JSON.stringify(nodeData) }),
+    // `first_topic` makes a phase together with its first topic, in one write.
+    createNode: (nodeData: Partial<Node> & { first_topic?: string }) =>
+        request<Node & { first_topic?: Node }>('/nodes', { method: 'POST', body: JSON.stringify(nodeData) }),
     updateNode: (id: number, updates: Partial<Node> & { override?: boolean }) => request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
-    deleteNode: (id: number) => request<{ success: boolean }>(`/nodes/${id}`, { method: 'DELETE' }),
+    // `removed`: the phase or section that went with it, having held nothing else.
+    deleteNode: (id: number) => request<{ success: boolean; removed?: EmptiedRow | null }>(`/nodes/${id}`, { method: 'DELETE' }),
+    deleteEffect: (id: number) => request<{ removes: EmptiedRow | null }>(`/nodes/${id}/delete-effect`),
     moveNode: (id: number, parent_id: number | null, position: number) =>
         request<Node[]>(`/nodes/${id}/move`, { method: 'PUT', body: JSON.stringify({ parent_id, position }) }),
     reorderNodes: (nodeIds: number[], parentId: number | null) =>
-        request<{ success: boolean }>('/nodes/reorder', { method: 'PUT', body: JSON.stringify({ nodeIds, parentId }) }),
+        request<{ success: boolean; removed?: EmptiedRow[] }>('/nodes/reorder', { method: 'PUT', body: JSON.stringify({ nodeIds, parentId }) }),
+    // A topic into a new phase or section (it keeps its id), with a topic to
+    // add (`add`) or a row to move in (`move`) after it.
+    wrapNode: (id: number, body: { title: string; add?: string; move?: number }) =>
+        request<{ container: Node; nodes: Node[]; removed: EmptiedRow[] }>(`/nodes/${id}/wrap`, { method: 'POST', body: JSON.stringify(body) }),
+    // Takes back a move that removed an emptied phase or section (`restore`).
+    undoMove: (id: number, body: { parent_id: number; position: number; restore: number; from: number | null }) =>
+        request<Node[]>(`/nodes/${id}/undo-move`, { method: 'POST', body: JSON.stringify(body) }),
 
     // Resources
     getResources: (nodeId: number) => request<Resource[]>(`/nodes/${nodeId}/resources`),
@@ -1128,8 +1196,9 @@ export const api = {
             }),
         }),
 
-    getProjectPace: (projectId: number) =>
-        request<PaceData>(`/projects/${projectId}/pace`),
+    /** `series`: also the work day by day since the start (the plan dialog's chart). */
+    getProjectPace: (projectId: number, { series = false }: { series?: boolean } = {}) =>
+        request<PaceData>(`/projects/${projectId}/pace${series ? '?series=1' : ''}`),
 
     removeSchedule: (projectId: number) =>
         request<{ success: boolean }>(`/projects/${projectId}/schedule`, { method: 'DELETE' }),
@@ -1200,49 +1269,6 @@ export const api = {
             method: 'PUT',
             body: JSON.stringify({ teaches }),
         }),
-
-    getInsights: (projectId: number) =>
-        request<LearningInsights>('/ai/insights', {
-            method: 'POST',
-            body: JSON.stringify({ projectId })
-        }),
-
-    // Streaming variant of getInsights: reports the model's reasoning character
-    // count (`onThinking`) and running output length (`onProgress`) over SSE
-    // (mirrors streamGenerateQuiz), so the dashboard can show a live
-    // "Thinking… / Generating…" count instead of a static spinner.
-    streamGetInsights: async (
-        projectId: number,
-        onProgress?: (chars: number) => void,
-        onThinking?: (chars: number) => void,
-        signal?: AbortSignal,
-    ): Promise<LearningInsights> => {
-        const response = await apiFetch(`${SSE_BASE}/ai/insights/stream`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ projectId }),
-            signal,
-        });
-
-        const body = response.body;
-        if (!body) throw new Error('No response body');
-
-        for await (const json of readSse(body, { signal })) {
-            if (typeof json.progress === 'number') onProgress?.(json.progress);
-            if (typeof json.thinking === 'number') onThinking?.(json.thinking);
-            if (json.cancelled) {
-                throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
-            }
-            if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
-            }
-            if (json.done) return { stats: json.stats, insights: json.insights };
-        }
-        throw new Error('Insights stream ended without a result');
-    },
-
-    getCachedInsights: (projectId: number) =>
-        request<{ insights: any; generatedAt: string | null }>(`/projects/${projectId}/insights`),
 
     // AI
     // `fresh`: a person pressed a check button; otherwise the server may answer
@@ -1365,7 +1391,7 @@ export const api = {
      */
     streamAssistant: async function* (
         message: string,
-        { conversationId, context, attachments = [], picked = false }: {
+        { conversationId, context, attachments = [], picked = false, untyped }: {
             conversationId: number | null;
             context: {
                 view?: string; projectId?: number | null; nodeId?: number | null; feedItemId?: number | null;
@@ -1376,12 +1402,16 @@ export const api = {
             attachments?: number[];
             /** The message is an answer pressed under the assistant's question, not typed. */
             picked?: boolean;
+            /** Text in the message the learner did not type (pasted, dropped,
+             *  filled in by a screen): never offered back as theirs. `[]` says
+             *  all of it was typed; left out, none of it counts as typed. */
+            untyped?: string[];
         },
         handlers: ChatStreamHandlers,
     ) {
         yield* streamChatSse(
             `${SSE_BASE}/ai/assistant/stream`,
-            { message, conversationId, context, attachments, timeZone: clientTimeZone(), ...(picked ? { picked: true } : {}) },
+            { message, conversationId, context, attachments, timeZone: clientTimeZone(), ...(picked ? { picked: true } : {}), ...(untyped ? { untyped } : {}) },
             handlers,
         );
     },
@@ -1545,15 +1575,28 @@ export const api = {
      */
     checkAnswer: (
         question: string, correctAnswer: string, userAnswer: string,
-        opts: { format?: string; language?: string; testsForm?: boolean; nodeId?: number } = {},
+        opts: { format?: string; language?: string; testsForm?: boolean; nodeId?: number; tests?: QuizQuestion['tests'] } = {},
     ) =>
         request<AnswerCheckResult>('/ai/check-answer', {
             method: 'POST',
             body: JSON.stringify({
                 question, correctAnswer, userAnswer, format: opts.format, language: opts.language,
-                // A task that tests form, and the topic whose course language it is judged in.
-                ...(opts.testsForm ? { testsForm: true, nodeId: opts.nodeId } : {}),
+                // A code task's own inputs, for the checker to trace its code on.
+                ...(opts.tests?.length ? { tests: opts.tests } : {}),
+                // A task that tests form is judged in the topic's course language,
+                // and every explanation is written in it.
+                ...(opts.testsForm ? { testsForm: true } : {}),
+                ...(opts.nodeId != null ? { nodeId: opts.nodeId } : {}),
             }),
+        }),
+
+    /** What a selected piece of a lesson means: 1-3 sentences, stored nowhere.
+     *  Only ever called from a press on Explain, never from the selection.
+     *  `part` is the lesson part around it, so the answer fits the lesson. */
+    explainSelection: (nodeId: number, text: string, sentence: string, part: string) =>
+        request<{ explanation: string }>('/ai/explain-selection', {
+            method: 'POST',
+            body: JSON.stringify({ nodeId, text, sentence, part }),
         }),
 
     /**
@@ -1575,7 +1618,7 @@ export const api = {
 
     /** A card the assistant proposed, added on the learner's press. `existed`:
      *  that topic already had a card with this front, and nothing was added. */
-    addAssistantCard: (card: { nodeId: number; front: string; back: string; extra?: string | null }) =>
+    addAssistantCard: (card: { nodeId: number; front: string; back: string; extra?: string | null; byLearner?: boolean }) =>
         request<{ id: number; existed: boolean }>('/assistant/cards', {
             method: 'POST',
             body: JSON.stringify(card),
@@ -1586,6 +1629,31 @@ export const api = {
     /** Undo an added card: removed only while it has never been reviewed. */
     undoAssistantCard: (id: number) =>
         request<{ removed?: boolean; kept?: boolean; reviews?: number; gone?: boolean }>(`/assistant/cards/${id}`, { method: 'DELETE' }),
+
+    /** Whether a ```remember sentence may be offered: it must come from words
+     *  the learner typed in this conversation, and be none of the kinds About
+     *  you never holds (server/rememberLine.js). Nothing is shown otherwise. */
+    checkRememberLine: (body: { conversationId: number; sentence: string }) =>
+        request<{ verdict: 'ok' | 'refused'; why?: string; existed?: boolean }>('/assistant/remember/check', {
+            method: 'POST',
+            body: JSON.stringify(body),
+            timeout: 120000,
+        }),
+
+    /** Add the sentence as a line of About you; checked again first. */
+    addRememberLine: (body: { conversationId: number; sentence: string }) =>
+        request<{ added?: boolean; existed?: boolean; line: string; edit?: number }>('/assistant/remember', {
+            method: 'POST',
+            body: JSON.stringify(body),
+            timeout: 120000,
+        }),
+
+    /** Take the line one Add wrote (`edit`, its id) back out of About you. */
+    undoRememberLine: (edit: number) =>
+        request<{ removed?: boolean; gone?: boolean }>('/assistant/remember/undo', {
+            method: 'POST',
+            body: JSON.stringify({ edit }),
+        }),
 
     /** The checks behind the assistant's previews: one verdict per card and per
      *  link, paid for once (server/assistantChecks.js). */
@@ -1644,6 +1712,14 @@ export const api = {
         request<{ restored?: string[]; kept?: string[]; alreadyUndone?: boolean; gone?: boolean; current?: Record<string, string | number> }>(
             `/assistant/edits/${id}/undo`, { method: 'POST' }),
 
+    /** What an ```outline block would do to a course, judged step by step; nothing is written. */
+    previewAssistantOutline: (body: { projectId: number; ops: OutlineOp[] }) =>
+        request<OutlinePlan>('/assistant/outline/preview', { method: 'POST', body: JSON.stringify(body) }),
+
+    /** Apply a previewed outline change; a course changed since is a 409 with the new plan in `data.preview`. */
+    applyAssistantOutline: (body: { projectId: number; ops: OutlineOp[]; stamp: string; source?: string | null }) =>
+        request<{ id: number; steps: OutlineStep[]; created: number[] }>('/assistant/outline', { method: 'POST', body: JSON.stringify(body) }),
+
     /** The change applied from one block of a stored message, for a preview drawn again. */
     getAssistantEdit: (source: string) =>
         request<{ edit: AssistantEditRecord | null }>(`/assistant/edits?source=${encodeURIComponent(source)}`),
@@ -1695,10 +1771,12 @@ export const api = {
     // but never the completion gate's raw-assessment clause (practice ≠ proof).
     // `items` names each answer (`drillItemKey`), so a reported item can be
     // taken out of this round again.
-    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[]) =>
+    // `attemptId`: one per round, the same on a resend (a round kept on the
+    // device while the computer was gone), so the round is written once.
+    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string) =>
         request<{ mastery_score: number }>(`/nodes/${nodeId}/mastery/drill`, {
             method: 'POST',
-            body: JSON.stringify({ score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}) }),
+            body: JSON.stringify({ score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}) }),
         }),
 
     // The last full round of each drill on a topic, keyed by `drillKeyOf`.
@@ -1711,11 +1789,12 @@ export const api = {
     // show live repair progress; `onProgress` receives the running character
     // count of the model's output. Resolves with the final corrected spec.
     /** A drafted title + caption for a visual being saved as a file. */
-    captionVisual: async (kind: string, spec: string, context?: string): Promise<{ title: string; caption: string }> => {
+    /** `nodeId` is the topic the visual sits under: the caption is in its course's language. */
+    captionVisual: async (kind: string, spec: string, context?: string, nodeId?: number): Promise<{ title: string; caption: string }> => {
         const response = await apiFetch(`${SSE_BASE}/ai/visual/caption`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ kind, spec, context }),
+            body: JSON.stringify({ kind, spec, context, ...(nodeId != null ? { nodeId } : {}) }),
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(serverText(data) || `caption request failed (${response.status})`);
@@ -2091,8 +2170,6 @@ export const api = {
             method: 'POST', body: JSON.stringify(body), timeout: 120_000,
         }),
 
-    listShortCourses: () => request<{ courses: ShortCourseRow[] }>('/short-courses'),
-
     retryShortCourse: (projectId: number) =>
         request<{ projectId: number; taskId: string | null }>(`/short-courses/${projectId}/retry`, { method: 'POST' }),
 
@@ -2208,9 +2285,11 @@ export const api = {
         signal?: AbortSignal,
         contentLanguage = '',
         /** Staged files the course is built from (stageDocumentFiles). */
-        documentIds: string[] = []
+        documentIds: string[] = [],
+        /** The form's Size row; 'auto' leaves it to the model. */
+        size: SizeChoice = 'auto'
     ): AsyncGenerator<AIProjectProgress> =>
-        streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds }, signal),
+        streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds, size }, signal),
 
     /** Carry on a creation that stopped: the server writes only what is missing
      *  from the project (a phase's sections, a section's topics, a topic's link
@@ -2356,6 +2435,11 @@ export const api = {
     // The learner's own account of a lesson part, marked against the part.
     explainBack: (feedItemId: number, text: string) =>
         request<{ verdict: 'good' | 'weak' | 'unsure'; reason: string }>(`/feed/lessons/${feedItemId}/explain`, { method: 'POST', body: JSON.stringify({ text }) }),
+
+    // The cards the topic's lesson made, for the list at its end; `words` when
+    // the course teaches a language (glossed words, not terms).
+    getLessonCards: (nodeId: number) =>
+        request<{ cards: { id: number; term: string | null; front: string; back: string }[]; words: boolean }>(`/ai/flashcards/${nodeId}/from-lesson`),
 
     // A checkpoint card's numbers as they are now (CheckpointCard re-asks as
     // the learner answers the topic above it).
@@ -2615,7 +2699,9 @@ export const api = {
         signal?: AbortSignal,
         onChat?: (change: { conversationId: number }) => void,
     ): Promise<void> => {
-        const response = await apiFetch(`${SSE_BASE}/tasks/stream`, { signal });
+        // Background: it reconnects every few seconds through an outage, and no
+        // screen toasts its failures (`seemsNoAnswer`'s window is for theirs).
+        const response = await apiFetch(`${SSE_BASE}/tasks/stream`, { signal }, true);
         const body = response.body;
         if (!body) throw new Error('No response body');
 

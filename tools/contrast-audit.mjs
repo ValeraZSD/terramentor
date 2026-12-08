@@ -76,9 +76,9 @@ const SHADES = ['50', '100', '200', '300', '400', '500', '600', '700', '800', '9
 // so accent findings are flagged "default accent (varies per project)".
 const ACCENT = {
   // solid accent stays dark in both modes (white text sits on it)
-  accent: { light: '#0e7490', dark: '#0e7490' },
+  accent: { light: '#0369a1', dark: '#0369a1' },
   // accent-fg is brightened in dark mode for AA
-  'accent-fg': { light: '#0e7490', dark: '#22d3ee' },
+  'accent-fg': { light: '#0369a1', dark: '#38bdf8' },
 };
 
 // Canonical surfaces text is expected to render on (by frequency in the code).

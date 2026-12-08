@@ -25,7 +25,7 @@
 import db from './database.js';
 import { getAISettings, withAnswerScope } from './ai.js';
 import { generateMaterial } from './studyMaterial.js';
-import { WORK_LEAF } from './today.js';
+import { WORK_LEAF, WAITING_CONTAINER } from './today.js';
 import { refreshTopicDates } from './topicDates.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import * as tasks from './tasks.js';
@@ -112,7 +112,7 @@ export function bulkCandidates(projectId) {
     const rows = db.prepare(`
         SELECT n.id, n.title, n.status, n.parent_id, n.position, n.scheduled_end
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${WORK_LEAF}
+        WHERE n.project_id = ? AND ${WORK_LEAF} AND NOT ${WAITING_CONTAINER}
         ORDER BY n.position ASC, n.id ASC
     `).all(projectId);
 
@@ -361,6 +361,14 @@ async function runJob(j) {
                     j.done++;
                 } catch (err) {
                     if (j.cancelled) throw new Error('cancelled');
+                    // Every card the writer returned is already in the course
+                    // (another topic teaches the same words): the topic is
+                    // covered, which is what "fill in what is missing" asked.
+                    if (err?.alreadyCarded) {
+                        j.done++;
+                        console.log(`[Bulk] ${target.title} (${kind}): every card is already in this course`);
+                        continue;
+                    }
                     // One topic's failure is a line in the report, not the end
                     // of the run — the next topic is a completely independent
                     // request and may well succeed.

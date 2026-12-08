@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import ReadAloudButton from '../ui/ReadAloudButton';
 import ReadingLine from '../ui/ReadingLine';
+import SelectionExplain from './SelectionExplain';
 import { ExplainBack, PreQuestions } from './LessonPrompts';
 import { useStreamHeading } from './streamCourse';
 import { useStore } from '../../store';
@@ -9,10 +10,12 @@ import Markdown from '../Markdown';
 import { FlashcardDrillLauncher } from '../drills/DrillLauncher';
 import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
-import ReportItem, { ReportScope, reportedLine } from '../ui/ReportItem';
+import ReportItem, { ReportScope, reportedLine, WrittenByAi } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { useReportOn, useSetAside } from '../../utils/itemReportStore';
+import { useKeptFeedAnswer } from '../../utils/keptAnswers';
+import { KeptNote } from '../ConnectionLine';
 import { FeedLessonCard, FeedReadPart } from '../../types';
 import { uiLocale } from '../../utils/locale';
 import { ArrowDown, ArrowLeft, CheckCircle2, Info, Loader2 } from 'lucide-react';
@@ -122,7 +125,7 @@ function EarlierParts({ card }: { card: FeedLessonCard }) {
             {parts?.map(p => {
                 const { heading, body } = splitLessonHeading(p.markdown ?? '', p.partTitle);
                 return (
-                    <section key={p.partIndex} className="py-3 first:pt-1 border-t border-slate-200 dark:border-slate-700 first:border-t-0">
+                    <section key={p.partIndex} data-explainable="" className="py-3 first:pt-1 border-t border-slate-200 dark:border-slate-700 first:border-t-0">
                         <p className="text-2xs font-semibold text-accent-fg">
                             {t("Part {{n}} of {{total}}", { n: p.partIndex, total: p.partCount ?? card.partCount })}
                         </p>
@@ -198,7 +201,11 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     // this same button is the retry, with the same attempt id. The stream moves
     // on only once the save landed, as a question card's does: advancing first
     // scrolled the reader past a lesson that then reopened out of sight.
-    const [attemptId] = useState(newAttemptId);
+    // Read while the computer was gone, the save is kept on this device and
+    // sent by itself later (`utils/keptAnswers.ts`): the part is read, and
+    // says it is not saved yet.
+    const kept = useKeptFeedAnswer(card.key);
+    const [attemptId] = useState(() => kept?.id ?? newAttemptId());
     const [weakExplain, setWeakExplain] = useState(false);
     const handleContinue = async () => {
         if (read) return;
@@ -225,7 +232,9 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     const { aside, setAside } = useSetAside(reportRef, card.key, !!reported, release);
     const read = done && !aside;
     const bodyRef = useRef<HTMLDivElement>(null);
-    const flag = reportRef && (
+    // The Overview has no row to report, but a model may have written it:
+    // the mark rides where the flag would be (EU AI Act Art. 50).
+    const flag = !reportRef ? (card.writtenBy && <WrittenByAi model={card.writtenBy.model} />) : (
         <span className="inline-flex items-center gap-1">
             <ReadAloudButton target={bodyRef} className="-mt-1" />
             <ReportItem
@@ -329,7 +338,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             )}
 
             <ReadingLine>
-            <div ref={bodyRef}>
+            <div ref={bodyRef} data-explainable="">
             <Markdown
                 content={body}
                 nodeId={card.nodeId}
@@ -368,6 +377,8 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                         {t("Read on {{date}}", { date: readOn })}
                     </p>
                 )
+            ) : read && kept ? (
+                <KeptNote className="mt-4" />
             ) : read ? (
                 <p className="mt-4 flex items-center gap-1.5 text-sm font-medium text-emerald-600 dark:text-emerald-400">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -397,6 +408,9 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 </div>
             )}
             </>)}
+            {/* Select a piece of the text, press Explain (or, with no model,
+                make a card of a term). Nothing happens on the selection alone. */}
+            <SelectionExplain nodeId={card.nodeId} nodeTitle={card.nodeTitle} rootRef={articleRef} />
         </article>
         </ReportScope>
     );

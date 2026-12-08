@@ -37,7 +37,10 @@ const ALIASES = {
 };
 
 /** The client's defaults (store.ts), so an absent row reads as what the app shows. */
-const DEFAULT_ACCENT = '#0E7490';
+const DEFAULT_ACCENT = '#0369a1';
+/** Former defaults a library may still hold; read as today's (`FORMER_DEFAULT_ACCENTS`, color.ts). */
+const FORMER_DEFAULT_ACCENTS = ['#0e7490'];
+const accentOrDefault = (v) => (!v || FORMER_DEFAULT_ACCENTS.includes(String(v).trim().toLowerCase()) ? DEFAULT_ACCENT : v);
 const NO_TINT = '#ffffff';
 
 const SET_MARKER_RE = /\[\[\s*set\s*:\s*([a-z_ -]+?)\s*:\s*([^\]]+?)\s*\]\]/gi;
@@ -126,7 +129,7 @@ export function readSettable(getSetting) {
         // at all follows the system.
         theme: theme === 'dark' || theme === 'black' ? 'dark' : !theme || theme === 'system' ? 'system' : 'light',
         theme_tint: !tint || tint === NO_TINT ? 'none' : tint,
-        accent_color: getSetting('accent_color', null) || DEFAULT_ACCENT,
+        accent_color: accentOrDefault(getSetting('accent_color', null)),
         ui_scale: Number.isFinite(scale) && scale > 0 ? Math.round(scale) : 100,
         ui_language: getSetting('ui_language', null) || 'auto',
         number_format: getSetting('number_format', null) || 'auto',

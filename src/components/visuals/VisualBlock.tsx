@@ -1131,6 +1131,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 code={activeCode}
                 stage={containerRef.current}
                 palette={palette}
+                nodeId={nodeId}
             />
 
             {status === 'error' && (

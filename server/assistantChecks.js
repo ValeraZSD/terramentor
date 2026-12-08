@@ -26,7 +26,10 @@
  */
 import crypto from 'node:crypto';
 import db from './database.js';
-import { generateResponse, AI_PROMPTS } from './ai.js';
+import { generateResponse, AI_PROMPTS, TAUGHT_TEXT_CHARS } from './ai.js';
+import { lessonSourcesFor, passagesForReading, taughtLesson } from './lessonSources.js';
+import { sourceFor, languagePiece } from './promptContext.js';
+import { storedSpaceIsStale, vecTableExists } from './embeddings.js';
 import { parseObjectResponse } from './agentic.js';
 import { sameAnswer } from './feedQuality.js';
 import { sameOption } from './questionOptions.js';
@@ -43,7 +46,62 @@ export const LINK_CHECK_TIMEOUT_MS = 10_000;
 const LINK_READ_BYTES = 64 * 1024;
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-export const cardCheckKey = (nodeId, front, back) => sha(`card\u0000${Number(nodeId)}\u0000${String(front).trim()}\u0000${String(back).trim()}`);
+// Which card check a stored verdict came from: 2 reads the topic's material,
+// lessons and files. A verdict the check before it gave (on the title alone)
+// is not reused, so a right card it disputed is checked again.
+const CARD_CHECK_GENERATION = 2;
+// `reading`: a stamp of what the check reads (cardReadingStamp), so a verdict
+// is reused only while the topic's text, lessons, language and the course's
+// files are as they were when it was given.
+export const cardCheckKey = (nodeId, front, back, reading = '') => sha(`card\u0000${CARD_CHECK_GENERATION}\u0000${Number(nodeId)}\u0000${String(front).trim()}\u0000${String(back).trim()}\u0000${reading}`);
+
+let courseFilesStmt = null;
+/**
+ * What a card check of one topic reads, as a stamp: its material and lessons
+ * (`sourceFor`), the course language, and which of the course's files hold
+ * text (how many chunks, the newest). A file added, removed or read again, an
+ * Overview or a lesson edited: the cards are checked again rather than keep a
+ * verdict given on what the topic said before. Synchronous and model-free;
+ * the passages themselves are found only when a check runs.
+ */
+export function cardReadingStamp(nodeId) {
+    const projectId = db.prepare('SELECT project_id FROM live_nodes nodes WHERE id = ?').get(nodeId)?.project_id ?? null;
+    courseFilesStmt ??= db.prepare(`
+        SELECT COUNT(*) AS n, COALESCE(MAX(dc.id), 0) AS last
+        FROM document_chunks dc JOIN live_documents d ON d.id = dc.document_id
+        WHERE d.project_id = ? OR d.node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)
+    `);
+    const files = projectId == null ? { n: 0, last: 0 } : courseFilesStmt.get(projectId, projectId);
+    return sha([
+        sourceFor(nodeId, { lessons: taughtLesson(nodeId, TAUGHT_TEXT_CHARS) }).text,
+        languagePiece(nodeId).text,
+        files.n, files.last,
+        projectId == null ? '' : searchState(projectId),
+    ].join('\u0000'));
+}
+
+let embeddedStmt = null;
+/**
+ * Which passages a search finds depends on the vectors too, not only on the
+ * chunks: how many of the course's chunks are embedded (indexing finishes
+ * after a file is added) and in which space (a new embedding model re-embeds
+ * every chunk under the same ids; a stale space searches by keyword alone).
+ */
+function searchState(projectId) {
+    let embedded = 0;
+    try {
+        if (vecTableExists()) {
+            embeddedStmt ??= db.prepare(`
+                SELECT COUNT(*) AS n FROM vec_chunks WHERE rowid IN (
+                    SELECT dc.id FROM document_chunks dc JOIN live_documents d ON d.id = dc.document_id
+                    WHERE d.project_id = ? OR d.node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?))
+            `);
+            embedded = embeddedStmt.get(projectId, projectId).n;
+        }
+    } catch { /* no vector table in this build: keyword search alone, counted as none */ }
+    const space = db.prepare("SELECT value FROM settings WHERE key = 'embedding_space'").get()?.value ?? '';
+    return `${embedded}\u0000${space}\u0000${storedSpaceIsStale() ? 'stale' : ''}`;
+}
 export const linkCheckKey = (url) => sha(`link\u0000${String(url).trim()}`);
 
 const readStmt = () => db.prepare('SELECT verdict, reason, detail FROM assistant_checks WHERE key = ?');
@@ -87,8 +145,13 @@ const once = (key, run) => {
 export async function checkCards(cards, { signal } = {}) {
     const out = new Array(cards.length).fill(null);
     const todo = [];
+    const stamps = new Map();
+    const stampOf = (nodeId) => {
+        if (!stamps.has(nodeId)) stamps.set(nodeId, cardReadingStamp(nodeId));
+        return stamps.get(nodeId);
+    };
     cards.forEach((c, i) => {
-        const key = cardCheckKey(c.nodeId, c.front, c.back);
+        const key = cardCheckKey(c.nodeId, c.front, c.back, stampOf(c.nodeId));
         const stored = storedVerdict(key);
         if (stored) out[i] = stored;
         else todo.push({ ...c, i, key });
@@ -100,18 +163,52 @@ export async function checkCards(cards, { signal } = {}) {
     }
     for (const [nodeId, group] of byTopic) {
         const groupKey = group.map(c => c.key).join(',');
-        const verdicts = await once(groupKey, () => checkTopicCards(bankTitle(nodeId), group, { signal }));
+        const verdicts = await once(groupKey, async () => {
+            // A reading that cannot be had leaves the cards unchecked, as a
+            // model that cannot be asked does: a check without the text would
+            // dispute a card about the learner's file.
+            let reading;
+            try {
+                reading = await cardCheckReading(nodeId, group);
+            } catch (err) {
+                if (err?.name === 'AbortError') throw err;
+                return group.map(() => ({ verdict: 'unchecked', reason: `the topic's text could not be read (${String(err?.message || err).slice(0, 120)})` }));
+            }
+            return checkTopicCards(bankTitle(nodeId), group, { signal, ...reading });
+        });
         group.forEach((c, k) => { out[c.i] = remember(c.key, 'card', verdicts[k]); });
     }
     return out;
 }
 
-async function checkTopicCards(title, group, { signal }) {
+/**
+ * What the card check reads beside the cards (promptContext.js `sourceFor`):
+ * the topic's material, the lessons taught on it, and the passages of the
+ * learner's files the cards' fronts match, never a linked page (nothing is
+ * opened before a press). A card about the learner's own file ("When does
+ * Tuesday training start?") has no answer from the subject alone, and the
+ * check without the file disputed its right back. Never the backs: the check
+ * answers cold.
+ */
+async function cardCheckReading(nodeId, group) {
+    const grounding = await lessonSourcesFor(nodeId, {
+        topicTitle: bankTitle(nodeId), partTitle: group.map(c => c.front).join(' '), links: false,
+    });
+    // A search that failed is not a search that found nothing: the cards stay
+    // unchecked (checkCards), never judged and stored without their files.
+    if (grounding.failed) throw new Error('the course files could not be searched');
+    return {
+        source: sourceFor(nodeId, { lessons: taughtLesson(nodeId, TAUGHT_TEXT_CHARS), passages: passagesForReading(grounding.passages) }).text,
+        language: languagePiece(nodeId).text,
+    };
+}
+
+async function checkTopicCards(title, group, { signal, source = '', language = '' }) {
     const set = { title: `${title} — flashcards`, items: group.map(c => ({ prompt: c.front, answer: c.back, distractors: [] })) };
     let cold = null;
     try {
-        const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null);
-        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check' });
+        const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null, { source, language });
+        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card' });
         const answers = parseObject(resp, 'answers')?.answers;
         if (Array.isArray(answers)) {
             cold = new Map();
@@ -146,8 +243,8 @@ async function checkTopicCards(title, group, { signal }) {
     });
     let looks = null;
     try {
-        const { system, user } = AI_PROMPTS.feed_drill_arbiter(title, set, rows);
-        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check' });
+        const { system, user } = AI_PROMPTS.feed_drill_arbiter(title, set, rows, { source, language });
+        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' });
         const list = parseObject(resp, 'verdicts')?.verdicts;
         if (Array.isArray(list)) looks = new Map(list.map((x, k) => [Number.isInteger(x?.n) ? x.n : k + 1, String(x?.correct || '').trim().toLowerCase()]));
     } catch (err) {

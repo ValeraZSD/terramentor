@@ -86,7 +86,7 @@ function page({ tasks = [] } = {}) {
     // An upload that never answers: the chip stays, uploading.
     w.XMLHttpRequest = class { constructor() { this.upload = {}; } open() { } send() { } abort() { } setRequestHeader() { } };
     const requests = [];
-    w.fetch = (url, init = {}) => new Promise((ok) => { requests.push({ url: String(url), method: init.method || 'GET', body: init.body, ok, answered: false }); });
+    w.fetch = (url, init = {}) => new Promise((ok, no) => { requests.push({ url: String(url), method: init.method || 'GET', body: init.body, ok, no, answered: false }); });
     w.eval(bundle);
     const { useStore, mount, act } = w.__gate;
     useStore.setState({ aiTasks: tasks, themeChoice: 'light', theme: 'light', _navigate: () => { } });
@@ -102,6 +102,14 @@ function page({ tasks = [] } = {}) {
         if (!q) return false;
         q.answered = true;
         await act(async () => { q.ok(typeof response === 'function' ? response() : response); await settle(); });
+        return true;
+    };
+    /** The request never reaches the computer: the browser's own "Failed to fetch". */
+    const refuse = async (pattern, opts) => {
+        const q = find(pattern, opts);
+        if (!q) return false;
+        q.answered = true;
+        await act(async () => { q.no(new w.TypeError('Failed to fetch')); await settle(); });
         return true;
     };
     /** A response whose body the gate writes into, frame by frame. */
@@ -133,7 +141,7 @@ function page({ tasks = [] } = {}) {
     };
     const button = (pattern) => [...w.document.querySelectorAll('button')].find(b => pattern.test(b.textContent || '') || pattern.test(b.getAttribute('aria-label') || ''));
     return {
-        w, useStore, act, requests, answer, stream, type, fire, button, resizes,
+        w, useStore, act, requests, answer, refuse, stream, type, fire, button, resizes,
         mount: async () => {
             await act(async () => {
                 r = mount(el, { open: true, onClose: () => { }, docked: true, width: 420, onResize: (n) => resizes.push(n) });
@@ -572,6 +580,29 @@ section('a no-model refusal offers Try again while the chat job has a model of i
     await p.answer(/\/ai\/status/, json({ ...base, chatReady: false }), { last: true });
     check('…and with no model on its list either, the connect buttons take Try again\'s place',
         !p.button(/^Try again/) && !!p.button(/^Connect /), p.text().slice(-300));
+    p.close();
+}
+
+section('a message sent while the computer cannot be reached goes back to the box, with no card after it');
+{
+    // The connection line says why, and Send and the suggestions are greyed until
+    // the computer answers, as every control that needs it is: a card under the
+    // log saying the same again is a failure after the press.
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/status/, json({ provider: 'ollama', ollamaUrl: '', baseUrl: '', hasApiKey: false, connected: true, chatReady: true, model: 'm', enabled: true, available: true }));
+    await p.answer(/\/ai\/conversations$/, json([]));
+    await p.type('what is a vector?');
+    const refused = await p.refuse(/\/ai\/assistant\/stream$/);
+    // The app asks whether the computer is there at all before it says it is not.
+    for (let i = 0; i < 3 && await p.refuse(/\/api\/build/); i++) { /* every probe gets no answer */ }
+    const ta = p.w.document.querySelector('textarea');
+    check('the send got no answer', refused, p.requests.map(q => q.url).join(' '));
+    check('…the question is back in the box', ta?.value === 'what is a vector?', `box holds "${ta?.value}"`);
+    check('…and no card says it again under the log', !p.w.document.querySelector('[data-turn-error]'),
+        p.w.document.querySelector('[data-turn-error]')?.textContent);
+    const send = p.button(/^Send$/);
+    check('…Send is greyed while the computer is away', !!send && send.disabled, send ? 'enabled' : 'no Send button');
     p.close();
 }
 

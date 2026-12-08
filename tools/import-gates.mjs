@@ -675,6 +675,17 @@ check('a mark that is not a model name is dropped, never the question', [oddMark
 check('...and says so', /generated_by/.test(oddMark.warnings[0] || ''), true);
 check('an absurdly long mark is dropped the same way',
     'generated_by' in withQuestions([{ ...MC, generated_by: 'm'.repeat(LIMITS.modelName + 1) }]).nodes[0].questions[0], false);
+// Settings accept a model id up to some length, and the app stamps what it
+// wrote with that id; an export of it must import with its mark. The longest
+// id is read from the settings row's own check, not from LIMITS.
+const { SETTINGS } = await import(B + 'settingsSchema.js');
+const settingsTakes = (n) => { try { SETTINGS.ai_model.validate('m'.repeat(n)); return true; } catch { return false; } };
+let longestModelId = 1;
+while (longestModelId < 10_000 && settingsTakes(longestModelId + 1)) longestModelId++;
+check('the longest model id Settings accept is kept as a question\'s mark',
+    withQuestions([{ ...MC, generated_by: 'm'.repeat(longestModelId) }]).nodes[0].questions[0].generated_by, 'm'.repeat(longestModelId));
+check('...and as a card\'s',
+    withCards([{ ...CARD, generated_by: 'm'.repeat(longestModelId) }]).nodes[0].flashcards[0].generated_by, 'm'.repeat(longestModelId));
 const cardByModel = withCards([{ ...CARD, generated_by: 'qwen3.6-35b' }, LISTEN]);
 check('a card keeps the model the file says wrote it', cardByModel.nodes[0].flashcards[0].generated_by, 'qwen3.6-35b');
 check('...and a card with no mark keeps its old shape', Object.keys(cardByModel.nodes[0].flashcards[1]), ['front', 'back', 'extra', 'extra_front', 'media']);

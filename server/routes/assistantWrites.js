@@ -4,6 +4,8 @@
 import { addAssistantCard, undoAssistantCard } from '../assistantWrites.js';
 import { applyAssistantEdit, currentValues, editBySource, EditError, saveAssistantAttachment, saveAssistantLink, undoAssistantEdit } from '../assistantEdits.js';
 import { checkCards, checkLink, peekLink } from '../assistantChecks.js';
+import { applyOutline, planOutline } from '../outlineEdits.js';
+import { addRememberLine, checkRememberLine, undoRememberLine } from '../rememberLine.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
@@ -18,12 +20,16 @@ const app = routeTable('assistantWrites');
 // disputes is not added, whatever the button said.
 app.post('/api/assistant/cards', async (req, res) => {
     const { nodeId, front, back, extra } = req.body || {};
+    // A back the learner typed is theirs to get wrong: no model checks it and
+    // no model's name goes on it (a card made from a lesson selection with no
+    // model in the app, src/components/feed/SelectionExplain.tsx).
+    const byLearner = req.body?.byLearner === true;
     try {
-        if (front && back) {
+        if (front && back && !byLearner) {
             const [check] = await checkCards([{ nodeId, front: String(front), back: String(back) }]);
             if (check?.verdict === 'disputed') return res.status(409).json({ ...keyed('Not added: {{reason}}.', { reason: check.reason }), check });
         }
-        res.json(addAssistantCard({ nodeId, front, back, extra }));
+        res.json(addAssistantCard({ nodeId, front, back, extra, byLearner }));
     } catch (e) {
         res.status(400).json(errorBody(e, 400));
     }
@@ -91,6 +97,28 @@ app.post('/api/assistant/edits/:id/undo', (req, res) => {
     }
 });
 
+// A change to a course's outline (server/outlineEdits.js): the preview is the
+// plan judged against the course now, with a stamp; Apply brings the stamp
+// back and is refused (409, the new plan attached) when the plan differs.
+// Undo goes through /api/assistant/edits/:id/undo like every other change.
+app.post('/api/assistant/outline/preview', (req, res) => {
+    const { projectId, ops } = req.body || {};
+    try {
+        res.json(planOutline(projectId, ops));
+    } catch (e) {
+        sendEditError(res, e);
+    }
+});
+
+app.post('/api/assistant/outline', (req, res) => {
+    const { projectId, ops, stamp, source } = req.body || {};
+    try {
+        res.json(applyOutline({ projectId, ops, stamp, source }));
+    } catch (e) {
+        sendEditError(res, e);
+    }
+});
+
 // A page saved on a topic. Checked first: a page that does not exist is not
 // saved, and a page that was opened is saved under its OWN title.
 app.post('/api/assistant/links', async (req, res) => {
@@ -117,6 +145,38 @@ app.post('/api/assistant/attachments/:id/save', (req, res) => {
         res.json(saveAssistantAttachment({ attachmentId: req.params.id, projectId, nodeId, title, description, conversationId, source }));
     } catch (e) {
         sendEditError(res, e);
+    }
+});
+
+// "Remember this?" (server/rememberLine.js): one sentence for About you. The
+// preview asks the check first and draws nothing unless it is `ok`; Add runs
+// it again, so a sentence it refuses is never written, whatever was pressed.
+app.post('/api/assistant/remember/check', async (req, res) => {
+    const { conversationId, sentence } = req.body || {};
+    try {
+        res.json(await checkRememberLine({ conversationId, sentence }));
+    } catch (e) {
+        const status = e?.status || 500;
+        res.status(status).json(errorBody(e, status));
+    }
+});
+
+app.post('/api/assistant/remember', async (req, res) => {
+    const { conversationId, sentence } = req.body || {};
+    try {
+        res.json(await addRememberLine({ conversationId, sentence }));
+    } catch (e) {
+        const status = e?.status || 500;
+        res.status(status).json({ ...errorBody(e, status), ...(e?.why ? { why: e.why } : {}) });
+    }
+});
+
+app.post('/api/assistant/remember/undo', (req, res) => {
+    try {
+        res.json(undoRememberLine({ edit: req.body?.edit }));
+    } catch (e) {
+        const status = e?.status || 500;
+        res.status(status).json(errorBody(e, status));
     }
 });
 

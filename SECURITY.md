@@ -524,8 +524,10 @@ different cases, covered with the other limits under "What is NOT protected".
   stops and asks you to choose again rather than falling back to the main model. With nothing
   chosen, every request goes to the connection in use, as above. The job that checks answers is
   sent the topic's material with each question it checks, as the job that wrote the question was:
-  the topic's Overview, your notes on it and, for a feed question, its lesson part (up to 12,000
-  characters), so a model you choose for checking receives that text too. Each key still goes
+  the topic's Overview, the notes filed under it and the lesson parts written for the topic (for
+  a feed question, its own part and the parts before it), cut to fit 9,200 tokens, each cut
+  marked, so a model you choose for checking receives that text
+  too; your private notes on the topic are not sent to it, nor to the job that wrote the question. Each key still goes
   only to its own service. Beside each model on that screen the server shows its price and, for
   the job that reads pictures, whether the model can, asked of that model's own connection only:
   OpenRouter's public model list and its `/models/<id>/endpoints` route, or a local Ollama's own model details.
@@ -708,7 +710,14 @@ These are the edges of what the app can promise, and what to do at each one.
   also carry up to two excerpts of the web pages linked on its topic (about 700 characters each),
   so a course with no documents but with links sends those. With embeddings
   on, the topic and part title of each such lesson also goes to the embedding endpoint to rank
-  the passages. A file you attach in the assistant goes there too: a picture as itself, to the
+  the passages. Text you select in a lesson goes there when you press Explain on it, with the
+  sentence around it, up to 4,000 characters of the lesson part it sits in, and the topic's
+  context, cut to fit 2,000 tokens with each cut marked: the course's name and languages, the
+  topic's place in the course, its overview, subtopics, the notes filed under it, resource titles
+  and your notes on it, the descriptions of the
+  pictures on its cards, the titles of topics you completed, and your learner profile. Nothing
+  goes when you only select it; the answer is not stored. A file you attach in the assistant
+  goes there too: a picture as itself, to the
   chat model, in the message it was attached to and again in the next messages while it is
   among the newest pictures of that conversation (or when the assistant reopens it), and a
   document as its extracted text. A phone photo is redrawn in the browser before it is

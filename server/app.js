@@ -5,6 +5,7 @@ import express from 'express';
 import cors from 'cors';
 import db, { DB_PATH } from './database.js';
 import { aiConcurrency, withAnswerScope } from './ai.js';
+import { manifestFacts } from './promptContext.js';
 import { identifyRemoteAccess, mayPressUpdates, ownerPresent, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
 import { taskStore } from './taskStore.js';
@@ -50,7 +51,6 @@ import * as visualsApi from './routes/visuals.js';
 import * as flashcardsApi from './routes/flashcards.js';
 import * as bulkGenerationApi from './routes/bulkGeneration.js';
 import * as optimizersApi from './routes/optimizers.js';
-import * as insightsApi from './routes/insights.js';
 import * as todayApi from './routes/today.js';
 import * as createProjectApi from './routes/createProject.js';
 import * as searchApi from './routes/search.js';
@@ -97,9 +97,10 @@ tasks.setRunScope(withAnswerScope);
 // providers echo the request back.
 tasks.setTaskObserver(({ phase, id, kind, projectId, ms, origin }) => {
     const what = origin ? `${kind} · from ${origin}` : kind;
-    const why = phase === 'error'
-        ? failureFacts(tasks.listTasks().find(t => t.id === id)?.failure)
-        : null;
+    const failure = phase === 'error' ? tasks.listTasks().find(t => t.id === id)?.failure : null;
+    // ...and what the failed call's topic context held, by piece name and size.
+    const context = failure ? manifestFacts(failure.context) : '';
+    const why = phase === 'error' ? failureFacts(failure) + (context ? ` · ${context}` : '') : null;
     // `unusable` follows a `done` of the same task: the browser could not
     // draw what it returned (tasks.resultUnusable). A warning, not a second
     // error for one run.
@@ -521,8 +522,6 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(bulkGenerationApi.routes);
     mount(flashcardsApi.cardRoutes);
     mount(optimizersApi.routes);
-    mount(insightsApi.routes);
-    mount(todayApi.briefingRoutes);
     mount(createProjectApi.routes);
     mount(searchApi.routes);
     mount(documentsApi.routes);

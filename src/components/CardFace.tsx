@@ -251,7 +251,8 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
                     <p dir="auto" className={`${big} max-w-lg text-accent-fg font-medium`}>
                         <span><CardText content={back} tail={backSound} /></span>
                     </p>
-                    <hr className="w-16 border-t border-slate-300 dark:border-slate-600" />
+                    {/* The line divides the answer from the notes under it: no notes, no line. */}
+                    {(restLines ?? '').trim() && <hr className="w-16 border-t border-slate-300 dark:border-slate-600" />}
                     <CardExtra text={restLines} size={size} className="max-w-lg text-center" soundFor={lineButton} />
                 </>
             )}

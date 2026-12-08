@@ -9,6 +9,7 @@ import { testsToGradeBy, runnableLanguage } from '../runner/languages';
 import { runVerdict } from '../runner/verdict';
 import { loadRunner } from '../runner/load';
 import type { RunResult } from '../runner/protocol';
+import { gotNoAnswer, isUnreached, slowCheckError, unreachedError } from './serverReach';
 
 /** Result of grading one question — reported up exactly once. */
 export interface GradedAnswer {
@@ -38,16 +39,24 @@ export interface GradedAnswer {
 }
 
 /**
+ * Can this code question be graded by running it here, in the browser? Then a
+ * lost computer does not stop its Check.
+ */
+export function runsHere(question: QuizQuestion): boolean {
+    return question.type === 'code' && !!useStore.getState().codeRunner
+        && !!runnableLanguage(question.language) && testsToGradeBy(question.tests).length > 0;
+}
+
+/**
  * A code answer in a language the runner knows, on a question that carries
  * tests: run the reference and the answer on them, here, and let the rows
  * decide. Null when the run cannot speak for the answer (see `runVerdict`),
  * and the model judges it instead.
  */
 async function gradeByRunning(question: QuizQuestion, answer: string): Promise<GradedAnswer | null> {
-    if (!useStore.getState().codeRunner) return null;
-    const language = runnableLanguage(question.language);
+    if (!runsHere(question)) return null;
+    const language = runnableLanguage(question.language)!;
     const tests = testsToGradeBy(question.tests);
-    if (!language || tests.length === 0) return null;
     let run: RunResult;
     try {
         const { checkCode } = await loadRunner();
@@ -113,9 +122,11 @@ export function gradeLocally(
 /**
  * Grade one answer the way every question surface does: closed formats by
  * local match, open ones through the checker with an honest fallback when it
- * cannot be reached. The feed and the quiz carrying their own copies, with
- * slightly different fallbacks, leaves a format added to one silently
- * ungradeable in the other — so there is exactly one.
+ * answers with an error, and an `isUnreached` throw when the computer could
+ * not be reached at all (no verdict, nothing to record). The feed and the
+ * quiz carrying their own copies, with slightly different fallbacks, leaves a
+ * format added to one silently ungradeable in the other — so there is exactly
+ * one.
  */
 export async function gradeAnswer(
     question: QuizQuestion,
@@ -138,9 +149,12 @@ export async function gradeAnswer(
         const res = await api.checkAnswer(question.question, question.correct_answer, answer, {
             format: question.type,
             language: question.language,
-            // Only for a task that tests form: the server then marks the form,
-            // in the language of the topic's course.
-            ...(form ? { testsForm: true, ...(nodeId ? { nodeId } : {}) } : {}),
+            tests: question.type === 'code' ? question.tests : undefined,
+            // A task that tests form: the server then marks the form, in the
+            // language of the topic's course, the language every explanation
+            // is written in.
+            ...(form ? { testsForm: true } : {}),
+            ...(nodeId ? { nodeId } : {}),
         });
         return {
             correct: !!res.correct,
@@ -151,13 +165,38 @@ export async function gradeAnswer(
             ...(res.partial && !res.correct ? { partial: true } : {}),
             ...(form && res.formMiss && !res.correct ? { formMiss: true, hint: typeof res.hint === 'string' ? res.hint : '' } : {}),
         };
-    } catch {
-        // Grader unreachable — the same bare comparison the server would have
-        // made, and reported as such so it is never written as evidence.
+    } catch (err) {
+        // No answer from the computer at all: there is no verdict to give. A
+        // letter-by-letter comparison here marked a right answer in other
+        // words "Not quite" on a phone that had lost the computer, so the
+        // question says it could not be checked and keeps the answer instead
+        // (`isUnreached` at the caller). A timeout may be a slow model on a
+        // server that is fine: the probe decides which it was.
+        if (await gotNoAnswer(err)) throw isUnreached(err) ? err : unreachedError();
+        // Timed out with the computer there (a slow model, or an answer that
+        // came in while the probe was out): still no verdict from the checker,
+        // so none is made up here either.
+        if ((err as { timedOut?: unknown } | null)?.timedOut === true) throw slowCheckError();
+        // A 200 whose JSON ends early (the connection closed mid-body): the
+        // checker's verdict never arrived whole, so there is none to show.
+        if (err instanceof SyntaxError) throw unreachedError();
+        // The server answered with an error: the same bare comparison the
+        // server would have made, and reported as such so it is never written
+        // as evidence.
         // On a form task every letter counts, but capitals and punctuation
         // only when the task is about them, which a bare comparison cannot
         // tell: the server's fallback leaves both out the same way.
         const same = form ? normalizeTyped(answer) === normalizeTyped(question.correct_answer) : norm(answer) === norm(question.correct_answer);
         return { correct: same, answer, gradedBy: 'fallback', explanation: question.explanation };
     }
+}
+
+/**
+ * No verdict came: the checker could not be reached, or gave none it could
+ * read, and the bare comparison behind it found no match. Not `unsure`, which
+ * is a verdict. An assessment leaves such an answer out of its score and its
+ * total, as it does a reported question; a drill offers it again.
+ */
+export function notMarked(graded: Pick<GradedAnswer, 'correct' | 'gradedBy' | 'unsure'>): boolean {
+    return graded.gradedBy === 'fallback' && !graded.unsure && !graded.correct;
 }

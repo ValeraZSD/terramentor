@@ -16,6 +16,7 @@ import ScheduleModal from './ScheduleModal';
 import { LayoutGrid, CalendarClock, BarChart3, Library, Layers, Menu, BookOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { countsInCards, treeIsOneRow } from '../utils/projectShape';
+import { outlineShape } from '../utils/outlineShape';
 import { isRtl, scrolledFromStart } from '../utils/direction';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
@@ -99,7 +100,15 @@ export default function Workspace() {
     // every course keep it. A boolean selector, so a tree write that keeps the
     // answer does not re-render the workspace.
     const oneRowTree = useStore(s => treeIsOneRow(s.tree, project?.node_count));
-    const nothingToNavigate = cardsOnly && oneRowTree;
+    // A course with no phases is one list of topics, which the Outline draws
+    // whole: a Navigation column beside it would list the same titles again.
+    // Such a course starts without dates, so Set Schedule is not urged on it.
+    const shape = useStore(s => outlineShape(s.tree, project));
+    const topicsOnly = shape === 'topics';
+    // An Outline that draws topic rows gives one of them the screen's filled
+    // Study button, so Set Schedule beside it is not filled too.
+    const studyIsPrimary = shape !== 'phases' && workspaceView === 'tree';
+    const nothingToNavigate = (cardsOnly && oneRowTree) || (topicsOnly && workspaceView === 'tree');
 
     // The columns are drawn in the room the row HAS, which is the window less a
     // docked assistant (and nothing at all of the window's own width): see
@@ -173,8 +182,8 @@ export default function Workspace() {
     // verdict speaks in weeks and does not.
     //
     // A card-only project names its first tab "Deck" rather than "Dashboard" —
-    // it is not a summary of a plan, it is the cards — and drops the category
-    // board, whose whole vocabulary (categories, items, "Add Category") belongs
+    // it is not a summary of a plan, it is the cards — and drops the Outline
+    // board, whose whole vocabulary (phases, items, "Add phase") belongs
     // to a project with topics. Its stages are reachable from the card page's
     // ladder, which is a better list of them than a grid of cards would be.
     //
@@ -367,7 +376,7 @@ export default function Workspace() {
                         // end to schedule towards, so the accent-filled "you
                         // have not done this yet" treatment is a nudge in the
                         // wrong direction.
-                        variant={hasSchedule || cardsOnly ? 'quiet' : 'primary'}
+                        variant={hasSchedule || cardsOnly || topicsOnly || studyIsPrimary ? 'quiet' : 'primary'}
                         icon={<CalendarClock className="w-4 h-4" aria-hidden="true" />}
                         className="relative shrink-0"
                         title={dotVerdict ? tr(VERDICT_LABEL[dotVerdict.band]) : undefined}
@@ -382,7 +391,8 @@ export default function Workspace() {
             {/* Main content area */}
             <div ref={rowRef} className="flex-1 flex overflow-hidden">
                 {/* Sidebar: inline on desktop, off-canvas drawer on mobile —
-                    and absent on Study, during an exam and on a one-part deck
+                    and absent on Study, during an exam, on a one-part deck and
+                    on the Outline of a course with no phases
                     (`nothingToNavigate`) either way. On a
                     desktop too narrow for it beside a topic's panel it steps
                     aside until the panel closes. */}

@@ -14,7 +14,9 @@
  * Inbox: that project stays as an ordinary course under the name the learner
  * knows, with its topics and evidence, and the setting that marked it is
  * dropped at startup. A card collection and a short course keep their
- * standing slot in the feed: they share the code the Inbox used.
+ * standing slot in the feed: they share the code the Inbox used. The same
+ * start drops the old daily briefing's cached settings row, and the insights
+ * and briefing routes, which no screen called, answer 404.
  *
  * --root runs the same cases against another checkout; on the code before the
  * removal every line fails.
@@ -68,6 +70,8 @@ const captured = node(inbox, null, 'A pasted article');
 node(inbox, captured, 'Captured text', { note: true, description: 'Standing waves form when two waves of equal frequency travel in opposite directions.' });
 db.prepare("INSERT INTO mastery_evidence (node_id, evidence_type, score, total) VALUES (?, 'quiz', 1, 1)").run(captured);
 db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('inbox_project_id', ?)").run(String(inbox));
+// The daily briefing's cached copy, as a library from before its removal holds it.
+db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('today_briefing', ?)").run(JSON.stringify({ insights: { message: 'm', actions: [] }, generatedAt: '2026-11-10T08:00:00.000Z' }));
 // No window: a course with one derives its own topic dates (server/topicDates.js), so these stored overdue dates stand for a course without one.
 const course = project('Waves');
 for (let i = 0; i < 8; i++) node(course, null, 'Overdue topic ' + i, { start: '2026-11-02', end: '2026-11-05' });
@@ -116,8 +120,8 @@ try {
     const home = getFocusNodes({ now: NOW }).focus;
     const fromInbox = home.filter(f => f.projectId === ids.inbox).length;
     const fromDeck = home.filter(f => f.projectId === ids.deck).length;
-    check('the card collection keeps its standing slot; the old Inbox, with no cards and no dates, holds none (cards would give it one, as they give any undated course)',
-        fromDeck >= 1 && fromInbox === 0 && home.some(f => f.projectId === ids.course),
+    check('the card collection keeps its standing slot, and so does the old Inbox, a course with no phases and no dates like any other; the dated work is served too',
+        fromDeck >= 1 && fromInbox >= 1 && home.some(f => f.projectId === ids.course),
         JSON.stringify(home.map(f => [f.projectId, f.nodeId])));
 
     console.log('\n4. the assistant offers no Inbox');
@@ -149,7 +153,7 @@ try {
     check('the app frame binds no `c` key and draws no Capture button; CaptureModal is gone',
         layout !== '' && !/key === 'c'/.test(layout) && !/CaptureModal|setCaptureOpen|t\("Capture"\)/.test(layout)
         && !existsSync(join(ROOT, 'src/components/CaptureModal.tsx')));
-    const client = read('src/api.ts') + read('src/components/shortCourses/ShortCourses.tsx') + read('src/components/AssistantProposals.tsx')
+    const client = read('src/api.ts') + read('src/components/ProjectCard.tsx') + read('src/components/AssistantProposals.tsx')
         + read('src/utils/taskPlace.ts') + read('src/components/feed/OnboardingCard.tsx')
         + read('src/components/settings/GeneralSettings.tsx');
     check('no client path saves to an Inbox: no api.capture, no "Save to Inbox" under a short source, no Inbox task place, no capture key in the shortcut list',
@@ -158,6 +162,23 @@ try {
     const mcp = read('mcp/tools.js');
     check('the MCP server has no add_capture tool and names no Inbox',
         mcp !== '' && !/add_capture|Inbox|\/api\/capture/.test(mcp));
+
+    // The per-project insights and the daily briefing had no screen left; their
+    // routes went, and so did the briefing's cached copy in settings.
+    console.log('\n6. no insights or briefing routes, and no cached briefing');
+    const gone = [
+        ['POST', '/api/ai/insights'], ['POST', '/api/ai/insights/stream'], ['GET', `/api/projects/${ids.course}/insights`],
+        ['POST', '/api/ai/today-briefing/stream'], ['GET', '/api/today/briefing'],
+    ];
+    const answers = [];
+    for (const [method, path] of gone) {
+        const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, body: method === 'POST' ? JSON.stringify({ projectId: ids.course }) : undefined });
+        answers.push(`${method} ${path} ${r.status}`);
+        await r.body?.cancel();
+    }
+    check('the insights and briefing routes answer 404', answers.every(a => a.endsWith(' 404')), answers.join('; '));
+    check('the today_briefing row is dropped at startup',
+        db.prepare("SELECT 1 FROM settings WHERE key = 'today_briefing'").get() === undefined);
 } finally {
     server.close();
     try { db.close(); } catch { /* closed */ }

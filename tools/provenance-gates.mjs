@@ -329,16 +329,20 @@ eq(reStamp('hand written'), null, 'an Anki import leaves an untagged card unstam
 // A shared deck's tags are anyone's: the claim is bounded as a course file's is.
 const { splitAiWrittenTag } = await import('../server/ankiAiTag.js');
 eq(splitAiWrittenTag(['AI-Written::m:1', 'verbs']), { model: 'm:1', tags: ['verbs'] }, 'the tag is read whatever its case');
-eq(splitAiWrittenTag([`ai-written::${'x'.repeat(201)}`, 'ai-written::second:2']), { model: 'second:2', tags: [] },
+const { LIMITS: CURRICULUM_LIMITS } = await import('../server/curriculumSchema.js');
+const MODEL_MAX = CURRICULUM_LIMITS.modelName;
+eq(splitAiWrittenTag([`ai-written::${'x'.repeat(MODEL_MAX + 1)}`, 'ai-written::second:2']), { model: 'second:2', tags: [] },
     'a name longer than a course file may claim is no claim, and every ai-written tag leaves the deck\'s tags');
+eq(splitAiWrittenTag([`ai-written::${'x'.repeat(MODEL_MAX)}`]).model, 'x'.repeat(MODEL_MAX),
+    'a name as long as a course file may claim is read whole');
 eq(splitAiWrittenTag(['ai-written::evil\u202emodel\u0007']).model, 'evilmodel', 'control and direction characters are dropped from the name');
 eq(splitAiWrittenTag(['ai-written::', 'ai-written::\u200b']), { model: null, tags: [] }, 'an empty name claims nothing');
-// A settings row may name a model in 256 characters; the importer reads 200.
+// A stamp names the model whole; a name longer than the importer reads is cut.
 const { aiWrittenTag } = await import('../server/ankiAiTag.js');
-const longName = 'm'.repeat(250);
-eq(splitAiWrittenTag([aiWrittenTag(JSON.stringify({ model: longName }))]).model, 'm'.repeat(200),
+const longName = 'm'.repeat(MODEL_MAX + 50);
+eq(splitAiWrittenTag([aiWrittenTag(JSON.stringify({ model: longName }))]).model, 'm'.repeat(MODEL_MAX),
     'a model name longer than the importer reads is cut on export, so the card keeps its mark');
-eq(aiWrittenTag(JSON.stringify({ model: `${'m'.repeat(199)}:${'x'.repeat(50)}` })), `ai-written::${'m'.repeat(199)}`,
+eq(aiWrittenTag(JSON.stringify({ model: `${'m'.repeat(MODEL_MAX - 1)}:${'x'.repeat(50)}` })), `ai-written::${'m'.repeat(MODEL_MAX - 1)}`,
     'a cut that ends on a colon drops it, so the tag adds no empty level');
 
 await new Promise(r => server.close(r));
@@ -492,6 +496,43 @@ ok(/This is wrong/.test(noneHtml), 'and still carries its flag');
     globalThis.fetch = realFetch;
 }
 
+// The Overview card has no row and no flag; the server says who wrote it.
+// Its own bundle, loaded last: the card's modules start loads of their own,
+// which would count in the asks above.
+{
+    const overviewBundle = join(SCRATCH, 'overview-card.mjs');
+    await build({
+        stdin: {
+            contents: `
+                import React from 'react';
+                import { createRoot } from 'react-dom/client';
+                import LessonCard from './components/feed/LessonCard';
+                export function overview(card) {
+                    const el = document.createElement('div');
+                    const root = createRoot(el);
+                    React.act(() => root.render(React.createElement(LessonCard, { card, done: false, onDone: () => {} })));
+                    const html = el.innerHTML;
+                    React.act(() => root.unmount());
+                    return html;
+                }
+            `,
+            resolveDir: join(repoRoot, 'src'), loader: 'tsx',
+        },
+        bundle: true, format: 'esm', platform: 'node', outfile: overviewBundle, logLevel: 'silent', jsx: 'automatic',
+        banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+        loader: { '.css': 'empty', '.svg': 'text', '.png': 'dataurl', '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty' },
+        define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true', 'import.meta.env.MODE': '"production"', 'import.meta.env.BASE_URL': '"/"' },
+    });
+    const O = await import(pathToFileURL(overviewBundle).href);
+    const overviewCard = (extra) => ({
+        key: 'read-9', kind: 'lesson', feedItemId: null, nodeId: 9, projectId: 1, projectName: 'C', projectColor: '#3B82F6', nodeTitle: 'T',
+        partIndex: 1, partCount: 1, partTitle: null, markdown: 'The topic, as written.', degraded: true, source: 'authored', saved: true, readAt: null, ...extra,
+    });
+    const modelOverview = readMark(O.overview(overviewCard({ writtenBy: { model: 'gate-model:9b' } })));
+    eq([modelOverview?.seen, modelOverview?.hover], ['Written by AI', 'Written by AI (gate-model:9b)'], 'a model-written Overview card shows the mark and names the model');
+    ok(!/Written by AI/.test(O.overview(overviewCard({}))), 'an Overview the learner wrote says nothing about AI');
+}
+
 db.close();
 rmSync(SCRATCH, { recursive: true, force: true });
 
@@ -502,3 +543,5 @@ if (failures.length) {
     process.exit(1);
 }
 console.log(`\n${passed} passed, 0 failed`);
+// The mounted lesson card's modules leave timers behind; they hold no result.
+process.exit(0);

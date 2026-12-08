@@ -13,7 +13,8 @@
 //
 //   1. after the restart, a finished topic's read parts and its outline are
 //      there, word for word and in order, and a skipped topic's too; its
-//      unanswered question and its paper exercise are gone;
+//      unanswered question and its paper exercise are gone; an outline with
+//      no part written from it stays too;
 //   2. Study on the finished topic shows those parts, read-only, with no model
 //      call and nothing written (no evidence, no mastery, no status, no feed
 //      row, no log); a topic finished before parts were kept shows its
@@ -96,7 +97,7 @@ const T = {
     B: 'Wave behaviour',      // skipped: one part read, no bank
     C: 'Sound waves',         // open: part 1 written, not read
     D: 'Echoes',              // open: part 1 read, part 2 written
-    E: 'Heat transfer',       // finished before parts were kept: nothing saved
+    E: 'Heat transfer',       // finished before parts were kept: an outline, no part
     F: 'Pressure',            // open: part 1 written, not read
 };
 const OVERVIEW = (title) => `Overview of ${title.toLowerCase()}: what it is and why it matters.`;
@@ -173,6 +174,7 @@ if (phase === 'seed') {
     part('C', 1, 2, C1, false);
     plan('D', ['Reflected sound', 'Distance']);
     part('D', 1, 2, D1, true); part('D', 2, 2, D2, false);
+    plan('E', ['Conduction', 'Convection']);
     plan('F', ['Force and area', 'Units']);
     part('F', 1, 2, F1, false);
 
@@ -317,7 +319,10 @@ ok('the skipped topic\'s part is there too', JSON.stringify(lessonTexts(N.B)) ==
 ok('its unanswered question and its paper exercise are gone (a closed topic asks nothing more)',
     !rows(N.A, 'question').some(r => r.status === 'ready') && rows(N.A, 'practice').length === 0,
     JSON.stringify([rows(N.A, 'question').map(r => r.status), rows(N.A, 'practice').length]));
-ok('an open topic is untouched', JSON.stringify(rows(N.D, 'lesson').map(r => r.content)) === JSON.stringify([D1, D2]));
+ok('a finished topic\'s outline stays even with no part written from it (as a course update keeps it)',
+    rows(N.E, 'plan').length === 1 && json(rows(N.E, 'plan')[0].content)?.parts?.[1]?.title === 'Convection' && rows(N.E, 'lesson').length === 0,
+    JSON.stringify([rows(N.E, 'plan').length, rows(N.E, 'lesson').length]));
+ok('an open topic is untouched',JSON.stringify(rows(N.D, 'lesson').map(r => r.content)) === JSON.stringify([D1, D2]));
 
 console.log('\n2. Study on a finished topic shows those parts, and writes nothing');
 await settle();
@@ -525,6 +530,60 @@ await call('POST', `/api/feed/nodes/${N.B}/lesson/write`);
 await until(() => rows(N.B, 'lesson').some(r => r.content === STUB_LESSON), 8000);
 ok('…pressed again, it is written at once, in the old part\'s slot and as read', JSON.stringify(rows(N.B, 'lesson').map(r => [r.seq, r.content === STUB_LESSON, r.status])) === JSON.stringify([[1, true, 'consumed']]),
     JSON.stringify(rows(N.B, 'lesson').map(r => [r.seq, r.content.slice(0, 12), r.status])));
+await settle();
+
+// Practice pressed on a section's page: the press names the finished topic
+// under it (its revisit card's node), and the round is that topic's own.
+const unit = db.prepare('SELECT parent_id FROM nodes WHERE id = ?').get(N.A)?.parent_id;
+const onUnit = await feedOf(unit);
+const heldOnUnit = (onUnit.items || []).map(c => c.key).join(',');
+const unitRound = await feedOf(unit, `&exclude=${encodeURIComponent(heldOnUnit)}&practice=${N.A}&rounds=1`);
+const unitPractised = (unitRound.items || []).filter(c => c.kind === 'question' && c.nodeId === N.A && c.practice === true);
+ok('on its section\'s page: the finished topic\'s card, and Practice there asks five of its own bank',
+    Number.isInteger(unit) && unit !== N.A && !!revisitOf(onUnit, N.A) && unitPractised.length === 5
+    && unitPractised.every(c => bankStems.has(c.question?.question)),
+    JSON.stringify([unit, !!revisitOf(onUnit, N.A), (unitRound.items || []).map(c => [c.kind, c.nodeId])]));
+await settle();
+
+// The earlier version a new part keeps names the model that wrote it. The
+// insert throws here, so the swap rolls back and the part stays as it was.
+const { replaceLessonPart } = await import(`${B}savedLessons.js`);
+const aPart = rows(N.A, 'lesson')[0];
+let handedOver = null;
+try { replaceLessonPart(aPart.id, () => true, (previous) => { handedOver = previous; throw new Error('roll back'); }); } catch { /* expected */ }
+ok('a part written again keeps which model wrote the one it replaces', json(aPart.meta)?.model === 'stub-model'
+    && handedOver?.generatedBy?.model === 'stub-model', JSON.stringify([json(aPart.meta)?.model, handedOver?.generatedBy]));
+ok('…and a failed insert puts the old part back', rows(N.A, 'lesson')[0]?.id === aPart.id && rows(N.A, 'lesson')[0]?.content === aPart.content);
+
+// A finished topic's parts written but not read are part of its lesson too:
+// Study shows them in their slots, read-only, with no read date.
+const eSaved = rows(N.E, 'lesson');
+const eShown = lessonCards(await feedOf(N.E), N.E);
+ok('a finished topic\'s parts not read yet are shown, read-only and with no read date',
+    eSaved.length === 2 && eSaved.every(r => r.status === 'ready' && r.consumed_at == null)
+    && JSON.stringify(eShown.map(c => [c.feedItemId, c.saved, c.readAt ?? null])) === JSON.stringify(eSaved.map(r => [r.id, true, null])),
+    JSON.stringify([eSaved.map(r => [r.id, r.status]), eShown.map(c => [c.feedItemId, c.saved, c.readAt])]));
+
+// A finished topic whose only part was reported as wrong (a report closes the
+// row with the report's time) has nothing saved to show. The press writes that
+// part again in its slot, and the new text is shown unread: the reported text
+// was never taught.
+const [bReported] = rows(N.B, 'lesson');
+db.prepare('UPDATE feed_items SET result = ? WHERE id = ?').run(JSON.stringify({ reported: true }), bReported.id);
+const bBefore = lessonCards(await feedOf(N.B), N.B);
+ok('fixture: the skipped topic\'s one part is reported, so nothing is saved to show', rows(N.B, 'lesson').length === 1
+    && !bBefore.some(c => c.feedItemId != null) && bReported.status === 'consumed',
+    JSON.stringify([rows(N.B, 'lesson').map(r => [r.id, r.seq, r.status]), bBefore.map(c => [c.key, c.feedItemId])]));
+const bAgain = await call('POST', `/api/feed/nodes/${N.B}/lesson/write`);
+await until(() => !rows(N.B, 'lesson').some(r => r.id === bReported.id), 8000);
+const bNew = rows(N.B, 'lesson');
+ok('pressed: the reported part is written again in its slot, one row, shown unread',
+    bAgain.json?.newVersion === true && bNew.length === 1 && bNew[0].id !== bReported.id && bNew[0].seq === bReported.seq
+    && bNew[0].status === 'ready' && bNew[0].consumed_at == null && !json(bNew[0].result)?.reported,
+    JSON.stringify([bAgain.json, bNew.map(r => [r.id, r.seq, r.status, r.consumed_at, r.result])]));
+const bShown = lessonCards(await feedOf(N.B), N.B);
+ok('…and the page shows it, with no read date', bShown.length === 1 && bShown[0].feedItemId === bNew[0]?.id && bShown[0].readAt == null,
+    JSON.stringify(bShown.map(c => [c.feedItemId, c.readAt])));
 await settle();
 
 server.close();

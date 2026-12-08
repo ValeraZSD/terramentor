@@ -1,5 +1,5 @@
 import db, { NOT_REPORTED } from './database.js';
-import { generateResponse, getAISettings, AI_PROMPTS, buildNodeContext, questionSource, aiProvenanceFields, withAnswerScope } from './ai.js';
+import { generateResponse, getAISettings, AI_PROMPTS, questionSource, aiProvenanceFields, withAnswerScope } from './ai.js';
 import { parseObjectResponse, parseQuestionReply } from './agentic.js';
 import { getFocusNodes, normalizeModelQuestion, getFeedSettings, safeParse } from './feed.js';
 import { codeLanguageIn, countsProcedure, showsAssembly } from './answerFormats.js';
@@ -10,18 +10,20 @@ import {
     vetLessonVisuals, vetLessonDrills, verifyQuestion, auditLesson, MAX_ELIMINABLE_OPTIONS, DRILL_CHECK_GENERATION,
 } from './feedQuality.js';
 import { getNodeLanguage } from './language.js';
-import { generateMaterial, checkLessons, checkWantsLessons, bankLessons, retireOutlineBanks } from './studyMaterial.js';
+import { generateMaterial, writeLessonCards, checkLessons, checkWantsLessons, bankLessons, retireOutlineBanks } from './studyMaterial.js';
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
 import { recordBuildFailure } from './visualBuilds.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
-import { lessonSourcesFor, resolveLessonCitations, teachingText, SPEC_FENCES } from './lessonSources.js';
+import { lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
+import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES, withdrawUnseenLessonCards } from './lessonCards.js';
+import { contextBudget, contextFor, coursePiece, languagePiece, nodeContext, nodeRecipe, passagesPiece, sourceFor } from './promptContext.js';
 import { markUnverified, pendingVerifications, applyVerdict, adoptLegacyFeedFlags, reverifyWait, settleFormFlag } from './questionTrust.js';
 import { findDrills, parseDrillBody } from './drillCheck.js';
-import { learnerFaultForSlot, rewriteAskedFor, setRewrite } from './itemReports.js';
-import { askNewVersion, newVersionPending, replaceLessonPart, savedLessonParts } from './savedLessons.js';
+import { learnerFaultForSlot, rewriteAskedFor, setRewrite, settleSlotRewrites } from './itemReports.js';
+import { askNewVersion, lessonReading, newVersionPending, replaceLessonPart } from './savedLessons.js';
 import { topicSourceHash } from './topicSource.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import * as tasks from './tasks.js';
@@ -68,10 +70,9 @@ const MAX_PARTS = 5;             // a deep topic may earn up to five
 const PRACTICE_SEQ = 100;
 // What the look-ahead writes per topic. The bank matches what the gate asks for
 // when it generates one itself (MasteryGateModal requests 10), so a prepared
-// check and a waited-for check are the same assessment; the card count matches
-// the bulk dialog's default.
+// check and a waited-for check are the same assessment. Its cards are the
+// lesson's (LESSON_CARDS_MAX, server/lessonCards.js).
 const MATERIAL_QUESTIONS = 10;
-const MATERIAL_CARDS = 8;
 const LESSON_MAX_CHARS = 12000;  // DB growth cap per lesson card (a lesson with
                                  // rich ```animation runs 4–6k — see clampLesson)
 const LESSON_CONTEXT_CHARS = 4000; // lesson text fed back into question gen
@@ -257,11 +258,14 @@ const closedAsked = new Set();
  * a new version (`askNewVersion`), or a part they reported with a rewrite
  * asked (server/itemReports.js)?
  */
+let reportedPartsStmt = null;
 function lessonAskedAgain(nodeId) {
     if (newVersionPending(nodeId)) return true;
-    return db.prepare(`SELECT * FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND NOT (${NOT_REPORTED()})`)
-        .all(nodeId).some(row => rewriteAskedFor(row) != null);
+    reportedPartsStmt ??= db.prepare(`SELECT * FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND NOT (${NOT_REPORTED()})`);
+    return reportedPartsStmt.all(nodeId).some(row => rewriteAskedFor(row) != null);
 }
+
+let requestedRowStmt = null;
 
 /** The requested topics still worth generating for, in request order, as focus-shaped targets. */
 function requestedTargets() {
@@ -269,11 +273,12 @@ function requestedTargets() {
     const out = [];
     for (const [nodeId, until] of requested) {
         if (until < now) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
-        const row = db.prepare(`
+        requestedRowStmt ??= db.prepare(`
             SELECT n.id, n.title, n.description, n.notes, n.is_note, n.project_id, n.status,
                    p.name AS project_name, p.color AS project_color
             FROM live_nodes n LEFT JOIN live_projects p ON p.id = n.project_id WHERE n.id = ?
-        `).get(nodeId);
+        `);
+        const row = requestedRowStmt.get(nodeId);
         // Not a note, not a slice of card order, and in a project whose topics
         // may be taught at all — `nodeIsTeachable` is both halves (nodeRole.js).
         if (!row || row.is_note || !nodeIsTeachable(row.id)) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
@@ -307,13 +312,14 @@ export function writeClosedLesson(nodeId) {
     // Pressed again after a failed try: its backoff ends now, as Try again's
     // does (`retryLessonWrite`).
     if (lastFailure?.nodeId === nodeId) backoffUntil = 0;
-    // A new version rides on the stream's rows; parts kept only as records
-    // (their rows swept) are written as the lesson is written new, each new
-    // part taking its slot with the old one kept as its earlier version.
-    if (savedLessonParts(nodeId, { withText: false }).some(p => p.feedItemId != null)) {
-        // A version already asked for is picked up where it stopped, never
-        // asked again over the parts it has already replaced.
-        if (!newVersionPending(nodeId)) askNewVersion(nodeId);
+    // A version already asked for is picked up where it stopped, never asked
+    // again over the parts it has already replaced. A topic whose only parts
+    // were reported as wrong has nothing saved to show, but its parts are
+    // marked and written again in their slots all the same. The mark rides on
+    // the stream's rows: parts kept only as records (their rows swept) are
+    // written as the lesson is written new, each new part taking its slot
+    // with the old one kept as its earlier version.
+    if (newVersionPending(nodeId) || askNewVersion(nodeId) > 0) {
         requestNode(nodeId);
         return { newVersion: true, lessonWrite: null };
     }
@@ -471,15 +477,17 @@ function heldBackTargets() {
 
 /**
  * What the answer check reads for a feed question: the lesson part it was
- * written from, then the topic's material, as the writer had them but without
- * the learner profile. The part goes first, so the check's length cap cuts the
- * topic's material before the part.
+ * written from, then the topic's material with the parts before it
+ * (`partIndex`, numbered from 1), as the writer had them but without the
+ * learner profile. With no part number it reads no other part: never the
+ * part a second time, nor one written after it. The part goes first, so the
+ * check's length cap cuts the topic's material before the part.
  *
  * Exported for `tools/verifier-source-gates.mjs`.
  */
-export function feedVerifySource(nodeId, partTitle, lessonContent) {
+export function feedVerifySource(nodeId, partTitle, lessonContent, partIndex) {
     const lessonText = teachingText(lessonContent || '').slice(0, LESSON_CONTEXT_CHARS);
-    const material = questionSource(nodeId);
+    const material = questionSource(nodeId, { lessons: Number.isInteger(partIndex) ? { before: partIndex } : false });
     if (!lessonText) return material;
     return `${partTitle ? `Lesson part "${partTitle}"` : 'Lesson part'}:\n${lessonText}\n\n${material}`;
 }
@@ -510,7 +518,13 @@ export function feedQuestionSource(feedItemId) {
     if (!partTitle && lesson) {
         try { partTitle = JSON.parse(lesson.meta || '{}')?.partTitle || ''; } catch { /* no part title then */ }
     }
-    return feedVerifySource(row.node_id, partTitle, lesson?.content);
+    // The part the row names, when it names a whole number; else its slot.
+    let partIndex = Math.ceil(row.seq / 2);
+    try {
+        const named = Number(JSON.parse(row.meta || '{}')?.partIndex);
+        if (Number.isInteger(named) && named > 0) partIndex = named;
+    } catch { /* the slot names the part then */ }
+    return feedVerifySource(row.node_id, partTitle, lesson?.content, partIndex);
 }
 
 /**
@@ -525,10 +539,13 @@ async function reverifyOne(f, entry, signal) {
     // solution as the model answer to its brief.
     const practice = entry.kind === 'practice';
     // What the first check read: a paper exercise was written from the
-    // topic's material alone, a feed question from its lesson part as well.
-    const source = entry.where === 'feed' && !practice ? feedQuestionSource(entry.feedItemId) : questionSource(entry.nodeId ?? f.nodeId);
-    // A bank written from the lessons is re-checked against them as well.
+    // topic's material and its written lesson parts (`questionSource`), a
+    // feed question from its own part and the parts before it
+    // (`feedQuestionSource`).
+    // A bank written from the lessons is re-checked against them as well, and
+    // is then not sent the lesson a second time inside the material (vetQuiz).
     const taught = entry.where === 'bank' ? bankLessons(entry.quizId) : '';
+    const source = entry.where === 'feed' && !practice ? feedQuestionSource(entry.feedItemId) : questionSource(entry.nodeId ?? f.nodeId, { lessons: !taught });
     const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source, taught });
     const outcome = applyVerdict(entry, verdict);
     console.log(`[FeedGen] Re-verified a ${practice ? 'paper exercise' : `${entry.where} question`} on "${f.title}": ${outcome}${verdict.available ? '' : ` (${verdict.reason})`}`);
@@ -594,8 +611,20 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
     let content = row.content;
     const patch = {};
     let noVerdict = false;
+    const partIndex = Number.isInteger(meta.partIndex) ? meta.partIndex : Math.ceil(row.seq / 2);
+    const planRow = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(f.nodeId);
+    const parts = (safeParse(planRow?.content)?.parts || []).map(normalizePart).filter(Boolean);
+    const priorParts = collectPriorParts(f.nodeId, parts, partIndex);
+    const part = parts[partIndex - 1];
+    // The checks read what the part was written from, built again now: the
+    // passages of the learner's files are found again for the part, and an
+    // Overview edited since is read as it is now. Linked pages are not opened
+    // again for a re-check, and nothing is read when nothing is checked.
+    const checks = drills || facts
+        ? lessonChecksSource(f.nodeId, await lessonSourcesFor(f.nodeId, { topicTitle: f.title, partTitle: meta.partTitle || part?.title, partFocus: part?.focus, links: false }), priorParts)
+        : null;
     if (drills) {
-        const v = await vetLessonDrills(content, f.title, { signal });
+        const v = await vetLessonDrills(content, f.title, { signal, ...checks.drills });
         content = v.markdown;
         for (const r of v.removed) {
             console.warn(`[FeedGen] Re-check of "${f.title}": removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : r.label ? `the question "${r.label}"` : 'a drill'} (${r.reason})`);
@@ -605,11 +634,7 @@ async function recheckLesson(f, { row, meta, drills, facts }, signal) {
         else patch.drillsChecked = DRILL_CHECK_GENERATION;
     }
     if (facts) {
-        const partIndex = Number.isInteger(meta.partIndex) ? meta.partIndex : Math.ceil(row.seq / 2);
-        const planRow = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(f.nodeId);
-        const parts = (safeParse(planRow?.content)?.parts || []).map(normalizePart).filter(Boolean);
-        const priorParts = collectPriorParts(f.nodeId, parts, partIndex);
-        const audit = await auditLesson(f.title, meta.partTitle || parts[partIndex - 1]?.title || f.title, teachingText(content), { priorParts, signal });
+        const audit = await auditLesson(f.title, meta.partTitle || part?.title || f.title, teachingText(content), { priorParts, signal, ...checks.audit });
         if (audit.available === false) {
             noVerdict = true;
         } else if (audit.ok) {
@@ -703,14 +728,17 @@ export function isTransient(err, signal) {
  * the rows that were deleted to make room for it.
  */
 async function generateStep(target, missing, signal) {
+    // Read once for both tries: the retry reuses what was read for the first
+    // (its parts, its lesson), so a scope changed in between drops it too.
+    const scope = scopeOf(target.nodeId);
     try {
-        await generateOne(target, missing, signal);
+        await generateOne(target, missing, signal, scope);
     } catch (err) {
         if (!isTransient(err, signal)) throw err;
         console.warn(`[FeedGen] Transient failure on "${target.title}" (${missing.type}), retrying once: ${err.message}`);
         await new Promise(r => setTimeout(r, RETRY_DELAY_MS));
         if (signal?.aborted) throw err;
-        await generateOne(target, missing, signal);
+        await generateOne(target, missing, signal, scope);
     }
 }
 
@@ -828,25 +856,22 @@ function normalizePart(p) {
 /**
  * Text of the parts written BEFORE `curIndex`, so the next part continues the
  * sequence instead of re-teaching. Fenced visual SPECS are stripped (the next
- * part needs to know what was TAUGHT, not carry an SVG); real code blocks are
+ * part needs to know what was TAUGHT, not carry an SVG), a drill reads as its
+ * pairs (specFences.js); real code blocks are
  * KEPT, because in a programming topic the code is the taught thing and the
  * running example lives in it. Each prior part is
  * capped at an EQUAL share of PRIOR_PARTS_TOTAL (total / number-of-prior-parts),
  * so every part stays represented rather than the nearest ones eating the budget.
- * Returned in reading order [{ title, content }].
+ * Returned in reading order [{ title, content }]. Exported for
+ * tools/drill-reading-gates.mjs.
  */
-function collectPriorParts(nodeId, parts, curIndex) {
-    // Gather every earlier part that actually has taught text.
-    const collected = [];
-    // A part the learner reported is not taught text the next part builds on
-    // (`savedLessonParts` leaves it out).
-    for (const part of savedLessonParts(nodeId, { before: curIndex })) {
-        // Without its sources line: a later part shown a finished source list
-        // writes one of its own instead of leaving it to the app.
-        const content = teachingText(part.markdown || '').replace(SPEC_FENCES, '[visual]').trim();
-        if (!content) continue;
-        collected.push({ title: parts[part.partIndex - 1]?.title || `Part ${part.partIndex}`, content });
-    }
+export function collectPriorParts(nodeId, parts, curIndex) {
+    // Every earlier part with taught text, as the one lesson reader gives it:
+    // a part the learner reported is not taught text the next part builds on,
+    // and a later part shown a finished source list writes one of its own
+    // instead of leaving it to the app (savedLessons.js `lessonReading`).
+    const collected = lessonReading(nodeId, { before: curIndex })
+        .map(part => ({ title: parts[part.partIndex - 1]?.title || part.title, content: part.text }));
     if (collected.length === 0) return [];
     // Even split: each part gets total / n, truncated (never dropped).
     const perPart = Math.max(1, Math.floor(PRIOR_PARTS_TOTAL / collected.length));
@@ -854,6 +879,25 @@ function collectPriorParts(nodeId, parts, curIndex) {
         title,
         content: content.length > perPart ? content.slice(0, perPart).trim() + ' …' : content,
     }));
+}
+
+/**
+ * What the checks of one lesson part read beside it (promptContext.js
+ * `sourceFor`), as `{ audit, drills }` options for `auditLesson` and
+ * `vetLessonDrills`: the topic's material and the passages from the learner's
+ * files the part was written from, and the course's language line. The drill
+ * check also reads the earlier parts, which the writer was shown; the audit
+ * already reads them as the parts the segment must agree with. The part being
+ * checked is not in it: its drills' keys are written there.
+ */
+export function lessonChecksSource(nodeId, grounding, priorParts = []) {
+    const passages = passagesForReading(grounding?.passages || []);
+    const language = languagePiece(nodeId).text;
+    const lessons = priorParts.map(p => `PART: ${p.title}\n${p.content}`).join('\n\n');
+    return {
+        audit: { source: sourceFor(nodeId, { passages }).text, language },
+        drills: { source: sourceFor(nodeId, { lessons, passages }).text, language },
+    };
 }
 
 /**
@@ -1015,11 +1059,13 @@ export function nextMissing(nodeId, { lessonsOnly = false } = {}) {
         const lesson = bySeq.get(i * 2 - 1);
         if (!lesson) return { type: 'lesson', i, parts, plan };
         // A part the learner reported as wrong is not taught text: no
-        // question is written from it. A rewrite asked writes it again.
+        // question is written from it. A rewrite asked writes it again, and
+        // so does a new version asked on a finished topic (`askNewVersion`
+        // marks a reported part too).
         const reported = !!safeParse(lesson.result)?.reported;
         const reportId = reported ? rewriteAskedFor(lesson) : null;
         if (reportId != null) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id, reportId } };
-        if (!reported && safeParse(lesson.meta)?.newVersionAsked) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id } };
+        if (safeParse(lesson.meta)?.newVersionAsked) return { type: 'lesson', i, parts, plan, replaces: { id: lesson.id } };
         if (lessonsOnly) continue;
         if (checkFirst && !bankWritten) return { type: 'material', kind: 'mastery_check', plan };
         if (reported) continue;
@@ -1114,6 +1160,8 @@ function ownedQuestions(nodeId, { provable = false } = {}) {
 export function pendingMaterial(nodeId) {
     const fs = getFeedSettings();
     if (!fs.prepareCheck && !fs.prepareCards) return null;
+    const cards = pendingLessonCards(nodeId);
+    if (cards) return cards;
     if (nextMissing(nodeId)) return null; // still being taught
     const plan = db.prepare(`SELECT id, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
     if (!plan) return null;
@@ -1126,12 +1174,25 @@ export function pendingMaterial(nodeId) {
     // ask from the one `skippedCheck` closed (that was a bank from the outline),
     // so it does not stop this one.
     if (fs.prepareCheck && !meta.lessonCheck && checkWantsLessons(nodeId)) return { type: 'material', kind: 'mastery_check', plan };
-
-    if (fs.prepareCards && !meta.skippedCards) {
-        const has = db.prepare(`SELECT 1 FROM live_flashcards flashcards WHERE node_id = ? LIMIT 1`).get(nodeId);
-        if (!has) return { type: 'material', kind: 'flashcards', plan };
-    }
     return null;
+}
+
+/**
+ * The cards a topic's lesson makes (server/lessonCards.js), due as soon as
+ * every planned part is written: before the topic's questions, paper and
+ * bank, because they are served in the topic's own stream before its
+ * checkpoint. Once per topic, whatever cards it already holds (an older
+ * outline-only set, an import: the course-wide dedupe keeps them apart). A
+ * failure waits and is asked again (`lessonCardsFailed`), and only a run of
+ * them stops it; the `skippedCards` an older version wrote is not read.
+ */
+export function pendingLessonCards(nodeId) {
+    if (!getFeedSettings().prepareCards) return null;
+    const plan = db.prepare(`SELECT id, content, meta FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
+    if (!plan || planIsStale(nodeId, plan)) return null;
+    if (!lessonCardsDue(safeParse(plan.meta))) return null;
+    if (!lessonPartsWritten(nodeId, plan.content)) return null;
+    return { type: 'material', kind: 'flashcards', plan };
 }
 
 /**
@@ -1157,7 +1218,8 @@ function clampLesson(md) {
 
 /**
  * Store a topic's lesson plan. With `replace`, the plan it supersedes goes
- * first, with every lesson and question written from it — in one transaction,
+ * first, with every lesson and question written from it and the lesson cards
+ * no review has met (`withdrawUnseenLessonCards`) — in one transaction,
  * and only if the topic is STILL unstarted: the new plan took a model call to
  * produce, and a learner who began the old sequence meanwhile keeps it.
  * Practice and the question bank are left alone; neither was written from the
@@ -1171,6 +1233,7 @@ export function writePlan(nodeId, parts, meta, { replace = false } = {}) {
         if (replace) {
             if (teachingStarted(nodeId)) return false;
             db.prepare(`DELETE FROM feed_items WHERE node_id = ? AND kind IN ('plan', 'lesson', 'question')`).run(nodeId);
+            withdrawUnseenLessonCards(nodeId);
         }
         db.prepare(`
             INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
@@ -1181,7 +1244,23 @@ export function writePlan(nodeId, parts, meta, { replace = false } = {}) {
 }
 
 /** Generate exactly one missing item for a focus node. Throws on hard failure. */
-async function generateOne(f, missing, signal) {
+/** What a topic's lessons are written from: its title and what it covers. */
+function scopeOf(nodeId) {
+    const row = db.prepare('SELECT title, description FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    return row ? `${row.title}
+${row.description ?? ''}` : null;
+}
+
+async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
+    // The scope as the step started. A new scope applied while it is writing
+    // (server/outlineEdits.js clears the unread items written before it) makes
+    // what it wrote stale: it stores nothing, and the next step writes anew.
+    const scopeMoved = () => {
+        // A topic deleted meanwhile has no scope: nothing is written for it.
+        if (scope != null && scopeOf(f.nodeId) === scope) return false;
+        console.warn(`[FeedGen] Dropped a ${missing.type} for "${f.title}": its topic changed while it was written`);
+        return true;
+    };
     // A second verdict on a question already written: no teaching context.
     if (missing.type === 'verify') {
         await reverifyOne(f, missing.entry, signal);
@@ -1234,7 +1313,7 @@ async function generateOne(f, missing, signal) {
         // Outline stays PINNED to this node (no completedTopics — quiz-gen rule),
         // but it DOES get the neighbouring topic titles, which are scope, not
         // prior knowledge: they tell it where its own topic ends.
-        const context = buildNodeContext(f.nodeId);
+        const { text: context, manifest } = nodeContext(f.nodeId, { call: 'feed.outline' });
         const actionNode = isActionNode(f.title);
         // A topic with a head start is planned as a REVIEW (headStart.js): a
         // lower ceiling, and a planner told why. The cap is enforced as well as
@@ -1248,7 +1327,7 @@ async function generateOne(f, missing, signal) {
         });
         let parts = null;
         for (let attempt = 0; attempt < 2 && !parts; attempt++) {
-            const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, job: 'courses' });
+            const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, job: 'courses', callId: 'feed.outline', manifest });
             const parsed = parseObjectResponse(resp);
             const candidate = Array.isArray(parsed?.parts)
                 ? parsed.parts.map(normalizePart).filter(Boolean).slice(0, shape.cap)
@@ -1279,6 +1358,7 @@ async function generateOne(f, missing, signal) {
                 },
             } : {}),
         };
+        if (scopeMoved()) return;
         if (writePlan(f.nodeId, parts, meta, { replace: !!missing.replace }) && missing.replace) {
             console.log(`[FeedGen] Re-planned "${f.title}" as ${shape.review ? `a review of ≤${shape.cap} parts` : 'a full sequence'} (its head start changed before it was started)`);
         }
@@ -1301,7 +1381,7 @@ async function generateOne(f, missing, signal) {
             for (let attempt = 0; attempt < 2 && !assigned; attempt++) {
                 let resp;
                 try {
-                    resp = await generateResponse(user, system, [], { temperature: 0.2, signal, operation: 'authoring' });
+                    resp = await generateResponse(user, system, [], { temperature: 0.2, signal, operation: 'authoring', callId: 'feed.bank_map' });
                 } catch (err) {
                     // A final refusal is no verdict on the map: it ends the burst, unrecorded.
                     if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err; // retried by generateStep
@@ -1339,6 +1419,46 @@ async function generateOne(f, missing, signal) {
         return;
     }
 
+    if (missing.type === 'material' && missing.kind === 'flashcards') {
+        // The lesson's cards: written once, and a failure is asked again
+        // after a wait (`lessonCardsFailed`), until a run of failures says
+        // the lesson cannot be carded. A lesson the course already holds
+        // every card of is written too.
+        const record = (next) => {
+            const row = db.prepare(`SELECT meta FROM feed_items WHERE id = ?`).get(missing.plan.id);
+            if (row) db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(next(safeParse(row.meta) || {})), missing.plan.id);
+        };
+        try {
+            const { count, noLesson } = await writeLessonCards(f.nodeId, { signal });
+            if (noLesson) {
+                // The lesson is being rewritten: its cards wait for it, no try used.
+                record(meta => lessonCardsWait(meta));
+                console.log(`[FeedGen] Cards from the lesson of "${f.title}" wait: no lesson text to write them from`);
+                return;
+            }
+            record(meta => lessonCardsWritten(meta, count));
+            console.log(`[FeedGen] Wrote ${count} cards from the lesson of "${f.title}"`);
+        } catch (err) {
+            if (signal?.aborted || err?.final === true) throw err;
+            if (isTransient(err, signal)) {
+                // Retried once by generateStep; a second failure leaves this
+                // wait in place (a success overwrites it).
+                record(meta => lessonCardsWait(meta));
+                throw err;
+            }
+            let gaveUp = false;
+            record(meta => {
+                const next = lessonCardsFailed(meta);
+                gaveUp = !!next.lessonCards.gaveUp;
+                return next;
+            });
+            console.warn(gaveUp
+                ? `[FeedGen] Cards from the lesson of "${f.title}" failed ${LESSON_CARD_TRIES} times in a row and are not asked for again (the topic's card panel still writes them): ${err.message}`
+                : `[FeedGen] Cards from the lesson of "${f.title}" failed, asked again later: ${err.message}`);
+        }
+        return;
+    }
+
     if (missing.type === 'material') {
         // A check written from the lessons is tried once per topic
         // (`pendingMaterial`): recorded however it ends, unless the burst ends
@@ -1355,20 +1475,18 @@ async function generateOne(f, missing, signal) {
         };
         try {
             const { count } = await generateMaterial(f.nodeId, missing.kind, {
-                questionCount: MATERIAL_QUESTIONS, cardCount: MATERIAL_CARDS, signal,
+                questionCount: MATERIAL_QUESTIONS, signal,
             });
-            console.log(`[FeedGen] Prepared ${count} ${missing.kind === 'flashcards' ? 'cards' : 'questions'} ahead of "${f.title}"`);
+            console.log(`[FeedGen] Prepared ${count} questions ahead of "${f.title}"`);
             // A write that left the bank short (the vetting kept too few) would
             // be asked for again on every burst: count it as a skip too.
-            const short = missing.kind === 'flashcards'
-                ? !count
-                : ownedQuestions(f.nodeId) < MIN_GATE_QUESTIONS;
+            const short = ownedQuestions(f.nodeId) < MIN_GATE_QUESTIONS;
             if (short || fromLessons) {
                 markPlan({
-                    ...(short ? { [missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck']: true } : {}),
+                    ...(short ? { skippedCheck: true } : {}),
                     ...(fromLessons ? { lessonCheck: true } : {}),
                 });
-                if (short) console.warn(`[FeedGen] ${missing.kind} for "${f.title}" came out short; not asked for again`);
+                if (short) console.warn(`[FeedGen] The check for "${f.title}" came out short; not asked for again`);
             }
         } catch (err) {
             // A final refusal is no verdict on the topic either: it ends the burst, unrecorded.
@@ -1386,18 +1504,21 @@ async function generateOne(f, missing, signal) {
             // otherwise spend the whole background budget on itself.
             // A failed check from the lessons on a topic that still holds a bank
             // closes only that ask: `skippedCheck` is for a topic left with none.
-            const holdsBank = missing.kind === 'mastery_check' && ownedQuestions(f.nodeId) >= MIN_GATE_QUESTIONS;
+            const holdsBank = ownedQuestions(f.nodeId) >= MIN_GATE_QUESTIONS;
             markPlan({
-                ...(holdsBank ? {} : { [missing.kind === 'flashcards' ? 'skippedCards' : 'skippedCheck']: true }),
+                ...(holdsBank ? {} : { skippedCheck: true }),
                 ...(fromLessons ? { lessonCheck: true } : {}),
             });
-            console.warn(`[FeedGen] Skipped ${missing.kind} for "${f.title}": ${err.message}`);
+            console.warn(`[FeedGen] Skipped the check for "${f.title}": ${err.message}`);
         }
         return;
     }
 
     if (missing.type === 'practice') {
-        const exercise = await generatePaperExercise(f.nodeId, f.title, { signal });
+        // An exercise written again because the learner reported the last one
+        // starts from what they said, as a reported lesson does.
+        const priorFault = learnerFaultForSlot(f.nodeId, 'paper', PRACTICE_SEQ);
+        const exercise = await generatePaperExercise(f.nodeId, f.title, { signal, priorFault });
         if (!exercise) {
             // Same contract as an ungradeable question: record the failure on the
             // plan and move on. No paper card is strictly better than one whose
@@ -1406,12 +1527,15 @@ async function generateOne(f, missing, signal) {
             meta.skippedPractice = true;
             db.prepare(`UPDATE feed_items SET meta = ? WHERE id = ?`).run(JSON.stringify(meta), missing.plan.id);
             console.warn(`[FeedGen] Skipped paper exercise for "${f.title}" (no valid exercise authored)`);
+            if (priorFault) settleSlotRewrites(f.nodeId, 'paper', PRACTICE_SEQ, 'failed');
             return;
         }
+        if (scopeMoved()) return;
         db.prepare(`
             INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
             VALUES (?, 'practice', ?, ?, ?, 'ready')
         `).run(f.nodeId, PRACTICE_SEQ, JSON.stringify(exercise), JSON.stringify({ mode: exercise.mode, ...aiProvenanceFields({ job: 'questions' }) }));
+        if (priorFault) settleSlotRewrites(f.nodeId, 'paper', PRACTICE_SEQ, 'done');
         return;
     }
 
@@ -1459,8 +1583,15 @@ async function generateOne(f, missing, signal) {
         const grounding = await lessonSourcesFor(f.nodeId, {
             topicTitle: f.title, partTitle: partInfo.title, partFocus: partInfo.focus,
         });
-        const lessonContext = buildNodeContext(f.nodeId, { completedTopics: true }) + courseContextForNode(f.nodeId) + grounding.text;
+        const { text: lessonContext, manifest } = contextFor(f.nodeId, [...nodeRecipe({ completedTopics: true }), 'course', 'passages'], {
+            given: { course: coursePiece(courseContextForNode(f.nodeId)), passages: passagesPiece(grounding) },
+            budget: contextBudget('feed.lesson'),
+        });
         const priorParts = collectPriorParts(f.nodeId, missing.parts, missing.i);
+        // What the checks of this part read: the material it was written
+        // from, the passages from the learner's files among it. Built here,
+        // beside the writer's own, so writer and checkers read one topic.
+        const checks = lessonChecksSource(f.nodeId, grounding, priorParts);
         // A plan sized as a review is written as one, part by part. Read off
         // the PLAN, not the live head start: the parts must agree with the
         // outline they belong to, and a changed head start re-plans instead.
@@ -1503,7 +1634,7 @@ async function generateOne(f, missing, signal) {
             );
             const answered = {};
             const candidate = stripSelfCertifyingCloser(
-                clampLesson(await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered })),
+                clampLesson(await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson', manifest })),
                 lang,
             );
             writer = answered;
@@ -1540,7 +1671,7 @@ async function generateOne(f, missing, signal) {
             // Nothing else in this pipeline reads the teaching's own facts and
             // arithmetic, which is where a model states things from memory and
             // hand-computes, and therefore where it is most likely to be wrong.
-            const audit = await auditLesson(f.title, partTitle, check.markdown, { priorParts, signal });
+            const audit = await auditLesson(f.title, partTitle, check.markdown, { priorParts, signal, ...checks.audit });
             auditRead = audit.available !== false;
             if (audit.ok) {
                 unresolved = null;
@@ -1555,7 +1686,7 @@ async function generateOne(f, missing, signal) {
         // A drill's items are prompt → answer pairs the player grades against,
         // and a model-written key. Disputed items
         // come out; the lesson is not rewritten for them (feedQuality.js).
-        const drills = await vetLessonDrills(vetted ? vetted.markdown : md, f.title, { signal });
+        const drills = await vetLessonDrills(vetted ? vetted.markdown : md, f.title, { signal, ...checks.drills });
         for (const r of drills.removed) {
             console.warn(`[FeedGen] Drill on "${f.title}" part ${missing.i}: removed ${r.prompt ? `"${r.prompt}" → "${r.key}"` : r.label ? `the question "${r.label}"` : 'the drill'} (${r.reason})`);
         }
@@ -1574,6 +1705,7 @@ async function generateOne(f, missing, signal) {
         // The markers become a Sources line of document titles, exactly as a
         // chat answer's do; one naming a passage that was not offered is
         // dropped. A lesson written without passages is stored as written.
+        if (scopeMoved()) return;
         const { text: stored, cited } = resolveLessonCitations(vetted ? vetted.markdown : md, grounding.sources);
         const rowMeta = {
             ...JSON.parse(partMeta),
@@ -1615,9 +1747,12 @@ async function generateOne(f, missing, signal) {
         // On a finished topic the new part takes the old one's place as read,
         // when the old one was read (not now: nothing was read today): the
         // stream never serves it as new, and it stays part of the lesson the
-        // next topic's writer reads and a course update leaves alone.
+        // next topic's writer reads and a course update leaves alone. Not
+        // when the old one was reported as wrong: its text was never taught
+        // (a report closes an unread part with the report's time), so the new
+        // one is shown unread.
         const insert = (previous) => {
-            const read = !!(f.closed && previous?.status === 'consumed' && previous.readAt);
+            const read = !!(f.closed && previous?.status === 'consumed' && previous.readAt && !previous.result?.reported);
             db.prepare(`
                 INSERT INTO feed_items (node_id, kind, seq, content, meta, status, consumed_at)
                 VALUES (?, 'lesson', ?, ?, ?, ?, ?)
@@ -1650,8 +1785,11 @@ async function generateOne(f, missing, signal) {
     // Assessment context stays PINNED: the node's own curriculum (Overview
     // included — that is where a topic's real expectations live) and the
     // outline, but never the completed-topics list.
-    const qContext = buildNodeContext(f.nodeId);
-    const verifySource = feedVerifySource(f.nodeId, partTitle, missing.lesson.content);
+    // The parts before this one ride in the context (the `lessons` piece), so
+    // a question on part 3 may build on what parts 1 and 2 taught; this
+    // part's own text is the prompt's lesson.
+    const { text: qContext, manifest } = nodeContext(f.nodeId, { call: 'feed.question', lessons: { before: missing.i } });
+    const verifySource = feedVerifySource(f.nodeId, partTitle, missing.lesson.content, missing.i);
 
     let question = null;
     let veto = null;
@@ -1687,7 +1825,7 @@ async function generateOne(f, missing, signal) {
             language: type === 'code' ? qLanguage : null,
             priorFault: fault,
         });
-        const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions' });
+        const resp = await generateResponse(user, system, [], { temperature: 0.4, signal, operation: 'questions', callId: 'feed.question', manifest });
         const candidate = normalizeModelQuestion(parseQuestionReply(resp));
         if (!candidate) {
             fault = 'the previous attempt did not produce a valid JSON object in the required shape';
@@ -1768,6 +1906,7 @@ async function generateOne(f, missing, signal) {
     // said so too; unchecked, it waits for the re-check with the rest.
     const settled = settleFormFlag(question, questionCheck);
     const storedQuestion = unchecked ? markUnverified(settled, questionCheck.reason) : settled;
+    if (scopeMoved()) return;
     db.prepare(`
         INSERT INTO feed_items (node_id, kind, seq, content, meta, status)
         VALUES (?, 'question', ?, ?, ?, 'ready')
@@ -1833,10 +1972,13 @@ async function runBurst() {
             const creating = interactiveWorkActive();
             // A finished topic is on the list only for the lesson the learner
             // asked for, and drops off once it is written: no questions, no
-            // material, no re-checks.
+            // material, no lesson cards, no re-checks. Once taught, an open
+            // topic's lesson cards come next: they are served on its page
+            // before its checkpoint.
             let hit = pickTarget(wanted, f => {
                 const step = nextMissing(f.nodeId, { lessonsOnly: f.closed });
-                return creating && step && !TEACHING_STEPS.has(step.type) ? null : step;
+                if (creating) return step && !TEACHING_STEPS.has(step.type) ? null : step;
+                return step ?? (f.closed ? null : pendingLessonCards(f.nodeId));
             }, f => {
                 if (f.closed) { requested.delete(f.nodeId); closedAsked.delete(f.nodeId); }
                 else if (!creating && !pendingMaterial(f.nodeId)) requested.delete(f.nodeId);
@@ -1875,6 +2017,12 @@ async function runBurst() {
             // run whatever the buffer says.
             if (!hit) {
                 hit = pickTarget([...wantedOpen, ...teachable], f => pendingLessonCheck(f.nodeId));
+            }
+            // A written lesson's cards: served in the topic's stream before its
+            // checkpoint, so they go before anything only that checkpoint
+            // needs, and never wait behind other topics' widgets and paper.
+            if (!hit) {
+                hit = pickTarget([...wantedOpen, ...teachable], f => pendingLessonCards(f.nodeId));
             }
             // The check (and the cards) of a topic the learner opened on
             // purpose. The focus window's topics wait for the last tier, because

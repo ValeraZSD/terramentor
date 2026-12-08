@@ -16,6 +16,7 @@ import {
 } from './aiTools.js';
 import { getUiLanguage } from './language.js';
 import { passageTitle } from './libraryReads.js';
+import { findInChatsTool } from './chatSearch.js';
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, readSettable, settingsBefore } from './assistantSettings.js';
 import {
@@ -103,7 +104,8 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     // always on — listing, reading and searching the learner's own documents and
     // topics is local, free and needs no permission, so there is no switch for
     // it (the tutor's "Use docs" was one, and it only ever took answers away).
-    // Plus what this conversation alone has — open_attachment, when it holds files.
+    // Plus the per-conversation ones: find_in_chats (every other conversation)
+    // and open_attachment, when this one holds files.
     const tools = [...chatTools({ web: webSearchEnabled(), library: true }), ...extraTools];
 
     // The excerpts are three PASSAGES ranked by the question's wording, and a
@@ -161,7 +163,10 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
     // the thing from memory, and the line underneath it says the web was
     // searched for exactly that. The model decided it could not be sure — an
     // empty result is the answer to that, not a reason to forget the doubt.
-    const empty = calls.filter(c => !c.failed && (!c.summary || /^(no results|nothing)$/.test(c.summary)));
+    // The old-chats lookup is left out: its own empty result already says what
+    // to do, and "answer from what you know" is wrong for "what did we say".
+    const empty = calls.filter(c => !c.failed && c.tool !== 'find_in_chats'
+        && (!c.summary || /^(no results|nothing)$/.test(c.summary)));
     const broke = calls.filter(c => c.failed);
     const gap = (empty.length
         ? `\n\nLooked up and found NOTHING: ${empty.map(c => `“${c.arg}”`).join(', ')}. `
@@ -334,7 +339,7 @@ const CHAT_TEMPERATURE = 0.35;
 // goes into the prompt and its ids scope the first vault search. With a topic
 // open, that text carries the topic's whole context — which is all the old
 // per-topic tutor had that this did not.
-async function runChatTurn({ conversationId, message, page = {}, attachments = [], emit: emitFrame, signal, timeZone = undefined }) {
+async function runChatTurn({ conversationId, message, page = {}, attachments = [], untyped = null, emit: emitFrame, signal, timeZone = undefined }) {
     // Said first, before anything can be slow: a turn that started a new
     // conversation has to tell the device that asked which one it is in.
     emitFrame({ conversationId });
@@ -424,7 +429,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     ({ text: ragContext, sources: ragSources, calls: toolCalls = [], tools: ragTools, items: ragItems, context: ragLooked, images: ragImages = [] } = await buildSourceContext(
         page.nodeId ?? null, page.projectId ?? null, searchText, {
             pageContext: page.text || '', history, emit, signal, native: tryNativeTools,
-            extraTools: convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : [],
+            // The learner's other conversations, read only when the model asks.
+            extraTools: [
+                findInChatsTool({ conversationId, zone }),
+                ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : []),
+            ],
         }));
     // The snapshot names the projects it leaves out, and the tool that reads
     // one of them when this turn holds it.
@@ -437,6 +446,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         documents: hasDocumentTools(ragTools),
         settingsBlock: assistantSettingsBlock({ now: readSettable(getSetting), recent: recentSettingChanges() }),
         model: { id: aiSettings.model },
+        // The outline block needs a course's ids, which only project_state reads.
+        outline: ragTools.some(t => t.name === 'project_state'),
     });
     // How to look at, point into and save a file — only for a conversation that has one.
     if (convHasFiles) system = `${system}\n\n${ATTACHMENTS_GUIDE}`;
@@ -451,8 +462,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
 
     const touch = () => db.prepare('UPDATE chat_conversations SET updated_at = ? WHERE id = ?')
         .run(new Date().toISOString(), conversationId);
-    const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, ?, ?)')
-        .run(conversationId, 'user', message).lastInsertRowid);
+    // `untyped`: what in it the learner did not type (routes/chat.js); `[]`
+    // says all of it was typed, null that nobody said (server/rememberLine.js
+    // then counts none of it as theirs).
+    const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, untyped) VALUES (?, ?, ?, ?)')
+        .run(conversationId, 'user', message, Array.isArray(untyped) ? JSON.stringify(untyped) : null).lastInsertRowid);
     touch();
     emit({ userMessageId });
 
@@ -543,7 +557,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // the answer and its continuation — each pass gets a fresh guard.
     const streamPass = async (userPrompt, hist, think) => {
         const guard = createTailGuard({ tools: ragTools, onChunk: t => emit({ chunk: t }) });
-        for await (const part of streamResponse(userPrompt, system, hist, { temperature: CHAT_TEMPERATURE, think, signal, images, job: 'conversation' })) {
+        for await (const part of streamResponse(userPrompt, system, hist, { temperature: CHAT_TEMPERATURE, think, signal, images, job: 'conversation', callId: 'assistant.answer' })) {
             let chunkText = '';
             if (typeof part === 'string') {
                 chunkText = part;
@@ -595,6 +609,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // this a refused attempt would hand the retry a fresh allowance and one
     // question could run the turn's lookups twice over.
     let spentBeforeRetry = 0;
+    let nativeRefusedNow = false;
     for (;;) try {
         // Native mode first: the model decides by itself whether to look
         // things up, round by round, over the wire's own `tool_calls` — no
@@ -603,7 +618,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         // The text protocol below stays: for the Ollama provider, for an
         // endpoint that refused, and for any turn without tools.
         let nativeHandled = false;
-        if (tryNativeTools && ragTools.length) {
+        // Not again after a refusal this turn: a picture retry loops back here.
+        if (tryNativeTools && !nativeRefusedNow && ragTools.length) {
             let nativePartial = '';
             let nativeThinking = '';
             let nativeSawOutput = false;
@@ -618,6 +634,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                     system, history, message: user, images, pictureCap: PICTURES_PER_REQUEST,
                     tools: ragTools, items: ragItems, context: ragLooked, calls: toolCalls, spent: spentBeforeRetry,
                     startRound: (msgs, withTools) => streamResponse(msgs, '', [], {
+                        callId: 'assistant.native',
                         temperature: CHAT_TEMPERATURE,
                         think: true,
                         signal,
@@ -643,6 +660,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                     // the one that refused, which after a fallback is not the
                     // first choice (`failedOn`, ai.js).
                     nativeToolsRefused.add(e.failedOn ? endpointKey(e.failedOn) : nativeKey);
+                    // The native context left out the text protocol's lookup
+                    // lines; without them a turn told to run project_state cannot.
+                    nativeRefusedNow = true;
+                    system = `${system}${toolTailRule(ragTools)}`;
                     console.log('[tools] endpoint refused native tools; falling back to the text protocol');
                 } else {
                     // A turn that streamed and then died keeps its partial,
@@ -694,7 +715,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                         // glued onto the first read as one line ("…for
                         // files:You're right — here are…"), live and stored.
                         let opening = true;
-                        for await (const part of streamResponse(contUser, system, contHistory, { temperature: CHAT_TEMPERATURE, think: false, signal, images, job: 'conversation' })) {
+                        for await (const part of streamResponse(contUser, system, contHistory, { temperature: CHAT_TEMPERATURE, think: false, signal, images, job: 'conversation', callId: 'assistant.continue' })) {
                             let chunkText = '';
                             if (typeof part === 'string') chunkText = part;
                             else if (part && typeof part === 'object' && part.type === 'content' && part.content) chunkText = part.content;

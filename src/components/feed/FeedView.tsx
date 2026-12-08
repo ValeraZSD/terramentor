@@ -19,6 +19,8 @@ import MockSittingScreen from '../mockExam/MockSittingScreen';
 import OnboardingCard from './OnboardingCard';
 import LibraryNoticeCard from './LibraryNoticeCard';
 import AiSetupCard from './AiSetupCard';
+import StartHereCard from './StartHereCard';
+import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
 import { feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
 import { ArrowLeft, FolderOpen, History, Loader2, ListTree } from 'lucide-react';
@@ -27,12 +29,14 @@ import { Button } from '../ui/Button';
 import { findNode, getNodePath } from '../../utils/tree';
 import { feedCardActivity, type StudyActivity } from '../../utils/studyTime';
 import { useStudyClock } from '../../hooks/useStudyClock';
+import { useServerDown } from '../../hooks/useServerDown';
 import { ContentLang } from '../../utils/contentLang';
 import { motionReduced } from '../../utils/accessibility';
 import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
 import { useItemReports } from '../../utils/itemReportStore';
 import { feedRowRef } from '../../utils/itemReports';
 import OwnLine from '../ui/OwnLine';
+import { LoadFailedPage } from '../LoadFailed';
 
 /**
  * The home page: a vertical learning feed, read like a book.
@@ -72,6 +76,13 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const tree = useStore(s => s.tree);
     const currentProjectId = useStore(s => s.currentProjectId);
     const projects = useStore(s => s.projects);
+    // The course being written, if any: a run this window started or reattached
+    // to, else a project the server still marks as generating. '' = a course
+    // with no name yet (a run from a link or file names itself later).
+    const writingCourse = useCreationRuns(s => {
+        const live = s.order.map(k => s.runs[k]).find(r => isRunLive(r));
+        return live ? live.name.trim() : null;
+    }) ?? projects.find(p => p.ai_generating === 1)?.name ?? null;
     const studyNode = studying ? findNode(tree, studyNodeId) : null;
     const studyPath = studying ? getNodePath(tree, studyNodeId).slice(0, -1) : [];
     const studyProject = scoped ? projects.find(p => p.id === currentProjectId) ?? null : null;
@@ -83,8 +94,17 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         : courseStudying ? `project:${studyProjectId}` : '';
     const scopeMatches = scopeKey(feedScope) === wantScope;
     const feedCards = useStore(s => s.feedCards);
+    const firstCourseWriting = writingCourse != null && feedCards.every(c => c.kind === 'notice');
+    // "Create your first course" only to a library with no course at all: one
+    // whose courses are all finished or archived has an empty Today too.
+    // Before the list arrives an empty `projects` says nothing, so neither
+    // message shows until it does.
+    const projectsLoaded = useStore(s => s.projectsLoaded);
+    const startHere = writingCourse != null || (projectsLoaded && projects.length === 0);
+    const noActiveCourse = !startHere && projectsLoaded;
     const feedHeader = useStore(s => s.feedHeader);
     const feedLoading = useStore(s => s.feedLoading);
+    const feedLoadError = useStore(s => s.feedLoadError);
     const feedExhausted = useStore(s => s.feedExhausted);
     const feedDone = useStore(s => s.feedDone);
     // A part reported before it was read is done but not read (LessonCard).
@@ -104,6 +124,15 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const loadFeed = useStore(s => s.loadFeed);
     const extendFeed = useStore(s => s.extendFeed);
     const pullFeedUpdates = useStore(s => s.pullFeedUpdates);
+    // The feed sends no "nothing to study" notice while a course is written, so
+    // an empty Today must ask again once the writing ends, or it would keep
+    // showing the card's empty state beside a course that now exists.
+    const wasWriting = useRef(writingCourse != null);
+    useEffect(() => {
+        const now = writingCourse != null;
+        if (wasWriting.current && !now && !scoped) void pullFeedUpdates({ force: true });
+        wasWriting.current = now;
+    }, [writingCourse, scoped, pullFeedUpdates]);
     const retryLessonWrite = useStore(s => s.retryLessonWrite);
     const retryStreamLessonWrite = useStore(s => s.retryStreamLessonWrite);
     const setView = useStore(s => s.setView);
@@ -131,11 +160,11 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         else cardRefs.current.delete(key);
     }, []);
 
-    // The feed's own strip is sticky, so a card the stream scrolls to has to
-    // stop clear of it (chapter headers are not sticky: see ChapterGroup). Its
-    // height changes with the viewport (the chip row wraps on a phone), so
-    // measure it and publish it as --feed-top rather than guessing an offset
-    // that would overlap on one breakpoint or the other.
+    // A card the stream scrolls to stops this far down: the height of the
+    // feed's strip, which scrolls away with the page (only a course block's
+    // header pins: CourseBlock). Its height changes with the viewport (the
+    // chip row wraps on a phone), so measure it and publish it as --feed-top
+    // rather than guessing an offset that fits one breakpoint only.
     const headerWrapRef = useRef<HTMLDivElement | null>(null);
     const [headerHeight, setHeaderHeight] = useState(0);
     useEffect(() => {
@@ -224,7 +253,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     useEffect(() => () => setFeedFocusItem(null), [setFeedFocusItem]);
 
     // Which topic the study clock is running for: the card a third of the way
-    // down the reading area, below the sticky header — where the eyes are while
+    // down the reading area, below the header — where the eyes are while
     // reading, so a lesson whose last line is still showing at the top does
     // not keep the time once the next card fills the screen. A gap between
     // cards goes to the nearest one. Measured on scroll, a frame at a time,
@@ -281,6 +310,19 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         if (!feedHeader && !feedLoading && feedCards.length === 0) void loadFeed();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    // The computer could not be reached, so the stream came back empty: it is
+    // loaded again the moment the computer answers, rather than left saying
+    // there is nothing to study.
+    const down = useServerDown();
+    const wasDown = useRef(false);
+    useEffect(() => {
+        if (down) { wasDown.current = true; return; }
+        if (!wasDown.current) return;
+        wasDown.current = false;
+        const s = useStore.getState();
+        if (s.feedCards.length === 0 && !s.feedLoading) void loadFeed(s.feedScope);
+    }, [down, loadFeed]);
 
     // Pick up lessons as the generator writes them, instead of making the reader
     // reload the page to discover them. The task's detail line changes when it
@@ -343,8 +385,10 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // own page, notes and tutor) is a different destination, so the two
     // buttons never lead to the same place.
     const studyHeader = studying ? (
-        <div className="sticky top-0 z-10 bg-slate-100/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-700">
-            <div className="max-w-2xl mx-auto px-3 sm:px-4 py-2.5 flex items-center gap-2">
+        // Drawn on the page like the home feed's strip (FeedHeader): it
+        // scrolls away with the page, so a fill would only hide the pattern.
+        <div className="max-w-2xl mx-auto px-3 sm:px-4">
+            <div className="py-2.5 flex items-center gap-2 border-b border-slate-200 dark:border-slate-700">
                 <Button
                     size="sm"
                     variant="quiet"
@@ -390,6 +434,26 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             </div>
         );
     }
+
+    // Empty because the load failed or the computer could not be reached, not
+    // because the course has nothing: the same state as every other screen,
+    // under the course's own header. The store toasts no failure with no
+    // cards on screen, so "Nothing to study" here would hide it. Before the
+    // spinner: with the computer gone a course's scope never resolves, and
+    // "Building your feed…" would spin for the whole outage.
+    const failedPage = (
+        <LoadFailedPage className={scoped ? 'flex-1' : 'h-full'} title={tr("Couldn't load your feed")} waiting={tr("Waiting for your feed")} error={feedLoadError} onRetry={() => loadFeed(useStore.getState().feedScope)} />
+    );
+    const failedHere = feedCards.length === 0 && (down || (feedLoadError != null && !feedLoading && (!scoped || scopeMatches)));
+    if (failedHere && scoped) {
+        return (
+            <div className="h-full flex flex-col page-canvas">
+                {studyHeader}
+                {failedPage}
+            </div>
+        );
+    }
+    if (failedHere && !feedHeader) return failedPage;
 
     if ((feedLoading && feedCards.length === 0) || (scoped && !scopeMatches)) {
         return (
@@ -453,19 +517,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         );
     }
 
-    if (!feedHeader && feedCards.length === 0) {
-        return (
-            <div className="h-full flex items-center justify-center page-canvas">
-                <div className="text-center text-slate-400">
-                    <FolderOpen className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                    <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("Couldn't load your feed")}</p>
-                    <Button variant="primary" onClick={() => loadFeed()} className="mt-3">
-                        {tr("Try again")}
-                    </Button>
-                </div>
-            </div>
-        );
-    }
+    if (!feedHeader && feedCards.length === 0) return failedPage;
 
     // No cards at all with a healthy header = nothing to study and no projects
     // (composeFeed emits an all-clear notice whenever projects exist).
@@ -479,15 +531,31 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             // things that say what the app is for, on a screen nobody had
             // reached yet.
             <div className="h-full overflow-y-auto page-canvas">
-                <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 space-y-5">
+                {/* A column as tall as the page, so the Start here step can sit
+                    in its middle (a little above, where the eye lands) while
+                    the notices above it stay at the top; the bottom padding
+                    keeps it clear of the task dock. */}
+                <div
+                    className="max-w-2xl mx-auto px-3 sm:px-4 pt-4 min-h-full flex flex-col gap-5"
+                    style={{ paddingBottom: 'calc(1rem + var(--task-dock-h, 0px))' }}
+                >
                     {/* The library warning first: on this one screen it outranks
                         everything, because the empty library it explains is the
                         screen itself — and "Create your first project" below it
                         would be the wrong next step in the wrong library. */}
                     {!scoped && <LibraryNoticeCard />}
                     {!scoped && <AiSetupCard />}
-                    {!scoped && <OnboardingCard cta={false} />}
-                    <div className="text-center max-w-sm mx-auto px-6 py-8">
+                    {/* One next step, not a checklist of five: make a course, or
+                        wait for the one being written (composeFeed sends no
+                        "nothing to study" notice while it is). */}
+                    {!scoped && startHere && (
+                        <>
+                            <div className="flex-[2]" aria-hidden="true" />
+                            <StartHereCard writing={writingCourse} />
+                            <div className="flex-[3]" aria-hidden="true" />
+                        </>
+                    )}
+                    {(scoped || noActiveCourse) && <div className="text-center max-w-sm mx-auto px-6 py-8">
                         <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
                         <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active projects yet")}</p>
                         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">
@@ -496,7 +564,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                         <Button variant="primary" onClick={() => setView('projects')}>
                             {tr("Go to Projects")}
                         </Button>
-                    </div>
+                    </div>}
                 </div>
             </div>
         );
@@ -624,7 +692,10 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     what a model adds, and which size to run. Nothing once AI answers
                     or once the learner chooses to go without. */}
                 {!scoped && <AiSetupCard />}
-                {!scoped && <OnboardingCard />}
+                {/* A first course still being written, with nothing on Today but
+                    notices: say where its first lesson will appear, in place of
+                    the checklist. The lesson's own card replaces it. */}
+                {!scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && <OnboardingCard />}
                 {scoped ? groups.map(renderGroup) : blocks.map(block => {
                     const lead = groupLead(block.groups[0]);
                     if (block.course == null || lead.kind === 'notice') {

@@ -355,7 +355,8 @@ try {
             /const keptInLog = !keepComposer && \(terminal \|\| !fromComposer\);/.test(drawer)
             && /const keptFiles = keptInLog \? sentFiles\.filter\(f => f\.server && !missing\.includes\(f\.server\.id\)\) : undefined;/.test(drawer)
             && /keptIn: keepComposer \? 'choices' : keptInLog \? 'chat' : undefined, files: keptFiles,/.test(drawer)
-            && /send\(t, \{ keepComposer: tapped, resend: retryFiles \}\)/.test(drawer)
+            // (and the question's untyped spans, so a retry is still not theirs)
+            && /send\(t, \{ keepComposer: tapped, resend: retryFiles, untyped: turnError\.untyped \}\)/.test(drawer)
             && /const retryFiles = turnError \? turnError\.files \?\? \(turnError\.keptIn === 'chat' \? \[\] : undefined\) : undefined;/.test(drawer)
             && /retryDisabled=\{streaming \|\| cannotAnswer \|\| \(!turnError\.text && \(retryFiles \? !retryFiles\.length : !composer\.ready\.length\)\)\}/.test(drawer)
             && /const sentFiles: ComposerFile\[\] = keepComposer \? \[\] : resend \?\? files\.take\(\);/.test(drawer)
@@ -396,7 +397,8 @@ try {
             && /!isAIUsable\(status\) && !\(noModelCard && !showList\) && !\(isAINotConnected\(status\) && status\.chatReady === true\) && \(\s*<AIUnavailableNotice/.test(drawer),
             JSON.stringify({ listAt, closedAt, cardAt, branchEnd }));
         check('the panel holds every way to send on the server\'s answer, not on the main model',
-            /const cannotAnswer = status\?\.chatReady === false;/.test(drawer)
+            // `|| down`: the computer known gone holds Send too (offline-answers-gates).
+            /const cannotAnswer = status\?\.chatReady === false( \|\| down)?;/.test(drawer)
             && /if \(!cannotAnswer\) send\(input\);/.test(drawer)
             && /<Chip key=\{p\} disabled=\{cannotAnswer\}/.test(drawer)
             && /disabled=\{cannotAnswer \|\| composer\.busy/.test(drawer)
@@ -435,8 +437,8 @@ try {
 
     console.log('\n--- the checks the server runs before a call ---');
     const ai = await import('../server/ai.js');
-    const reach = await ai.probeAiReachable({ job: 'conversation' });
-    check('probeAiReachable (quiz, insights): not ok, the no-model sentence', reach.ok === false && saysNoModel(reach), words(reach));
+    const reach = await ai.probeAiReachable({ job: 'questions' });
+    check('probeAiReachable (questions, as before a quiz): not ok, the no-model sentence', reach.ok === false && saysNoModel(reach), words(reach));
     const reachMain = await ai.probeAiReachable();
     check('…and for the main model', reachMain.ok === false && saysNoModel(reachMain), words(reachMain));
     check('visionAvailability: no', (await ai.visionAvailability('llava', ai.getAISettings())) === 'no');

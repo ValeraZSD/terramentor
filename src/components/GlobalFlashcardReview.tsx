@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { usePortalAccent } from '../hooks/usePortalAccent';
 import { focusIsLost } from '../utils/a11y';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { useInertPage } from '../hooks/useInertPage';
 import { usePhysicalKeyboard } from '../utils/platform';
 import { api } from '../api';
 import { Flashcard } from '../types';
@@ -13,13 +14,14 @@ import { useStore } from '../store';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, formatInterval, requeueAt, isStaleUndo, retryOrNew, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, formatInterval, spokenInterval, requeueAt, isStaleUndo, retryOrNew, ReviewRating, UnsentRating } from '../utils/srs';
 import {
     ArrowLeft, RotateCcw, Brain,
     BookOpen, ChevronRight, CheckCircle2, Check,
-    Loader2, SkipForward, Pencil, Undo2, CircleStop, AlertCircle
+    Loader2, SkipForward, Pencil, Undo2, CircleStop
 } from 'lucide-react';
 import { Button, IconButton } from './ui/Button';
+import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import ProgressBar from './ui/ProgressBar';
 import { RatingButton } from './flashcards/RatingButton';
 import ReportItem, { reportedLine } from './ui/ReportItem';
@@ -32,6 +34,9 @@ import { RATING_ORDER, RATING_STYLES as DIFFICULTY_CONFIG } from './flashcards/r
 import { ContentLang } from '../utils/contentLang';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
+import { useServerDown } from '../hooks/useServerDown';
+import { lostWithServer, serverDown } from '../utils/serverReach';
+import { ConnectionLine, RateLaterNote } from './ConnectionLine';
 
 interface EnrichedFlashcard extends Flashcard {
     node_title?: string;
@@ -142,6 +147,9 @@ function SessionSurface({ className = '', label, children }: { className?: strin
     // arrow, and a session is not something a stray key should end.
     // `data-owns-keyboard` keeps the app-wide `c` / `a` from opening a panel
     // UNDER the session and taking focus out of it.
+    // The page behind is inert as well: a screen reader's browse mode moves by
+    // its own keys, not by Tab, and walked out onto the page and pressed it.
+    useInertPage(true);
     const surfaceRef = useRef<HTMLDivElement>(null);
     useDialogFocus(true, surfaceRef);
     return (
@@ -157,6 +165,10 @@ function SessionSurface({ className = '', label, children }: { className?: strin
                     className={`${className ? `${SURFACE} ${className}` : SURFACE} outline-none`}
                     style={accent}
                 >
+                    {/* The session covers the header and its line: it says
+                        itself that the computer cannot be reached, which is
+                        why the ratings are greyed out. */}
+                    <ConnectionLine />
                     {children}
                 </div>
             ), document.body)}
@@ -221,11 +233,16 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const keyShortcuts = useStore(s => s.keyShortcuts);
     const hasKeyboard = usePhysicalKeyboard() && keyShortcuts;
     const sessionLabel = title ?? t("Flashcard Review");
+    // A rating needs the computer: greyed out while it cannot be reached (the
+    // line at the top says why), flipping and reading still work. Not kept for
+    // later: a rating carries the card's next state, and sent later it could
+    // write over a review done on the computer meanwhile.
+    const down = useServerDown();
 
     const [cards, setCards] = useState<EnrichedFlashcard[]>([]);
     const [loading, setLoading] = useState(true);
     /** The due cards could not be fetched: said as such, never as an empty deck. */
-    const [loadError, setLoadError] = useState<string | null>(null);
+    const [loadError, setLoadError] = useState<unknown>(null);
     const [skipped, setSkipped] = useState(0);
     const [removed, setRemoved] = useState(0);
     const [editing, setEditing] = useState(false);
@@ -271,11 +288,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         } catch (e: any) {
             // On screen, with a way to try again. A toast alone left `cards`
             // empty, and an empty session reads as "No Cards Due".
-            setLoadError(e?.message || '');
+            setLoadError(e ?? new Error(''));
         } finally {
             setLoading(false);
         }
     };
+    useReloadOnReturn(loadError !== null, loadDueCards);
 
     const currentCard = cards[queue.index];
     // A load error may have no message (''), so it is tested against null.
@@ -343,7 +361,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     }, [queue.flipped, currentCard?.id]);
 
     const handleRate = useCallback(async (rating: ReviewRating) => {
-        if (!cardOnScreen || !currentCard || writing.current || reportHolds) return;
+        if (!cardOnScreen || !currentCard || writing.current || reportHolds || serverDown()) return;
         writing.current = true;
         setSaving(true);
         try {
@@ -367,7 +385,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             // still belong on the ladder.
             queue.advance(requeueAt(update));
         } catch (e: any) {
-            addToast('error', t("Failed to update card"), e.message);
+            // The computer is gone: the line at the top says so and the
+            // ratings grey out until it answers. No toast per press.
+            if (!(await lostWithServer(e))) addToast('error', t("Failed to update card"), e.message);
         } finally {
             writing.current = false;
             setSaving(false);
@@ -385,7 +405,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
      * the screen still describes the truth.
      */
     const handleUndo = useCallback(async () => {
-        if (writing.current || !queue.canGoBack) return;
+        // Undo writes too: greyed while the computer is gone, like the ratings.
+        if (writing.current || !queue.canGoBack || serverDown()) return;
         const step = undoSteps.current[undoSteps.current.length - 1];
         if (!step) return;
         const card = cards[step.index];
@@ -499,23 +520,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     if (loadError !== null) {
         return (
             <SessionSurface label={sessionLabel} className="items-center justify-center safe-p-8">
-                <div role="alert" className="max-w-sm w-full text-center space-y-5">
-                    <div className="w-20 h-20 mx-auto rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-700">
-                        <AlertCircle className="w-10 h-10 text-slate-400" aria-hidden="true" />
-                    </div>
-                    <div>
-                        <h2 className="text-xl font-bold text-slate-900 dark:text-white">{t("Failed to load flashcards")}</h2>
-                        {loadError && <p className="mt-2 text-slate-600 dark:text-slate-300 break-words">{loadError}</p>}
-                    </div>
-                    <div className="flex flex-col gap-2">
-                        <Button {...SESSION_ACTION} variant="primary" onClick={() => void loadDueCards()}>
-                            {t("Try again")}
-                        </Button>
-                        <Button {...SESSION_ACTION} onClick={onClose}>
-                            {t("Close")}
-                        </Button>
-                    </div>
-                </div>
+                <LoadFailed title={t("Couldn't load your cards")} waiting={t("Waiting for your cards")} error={loadError} onRetry={loadDueCards} onClose={onClose} />
             </SessionSurface>
         );
     }
@@ -719,6 +724,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             {...SESSION_TOOL}
                             onClick={() => void handleUndo()}
                             busy={undoing}
+                            disabled={down}
                             // The label is `hidden sm:inline`, so on a phone the
                             // button is an icon and a title attribute — neither
                             // of which a screen reader announces.
@@ -941,9 +947,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             do (and the header shows its key), so the line stays
                             empty: it only holds its height for the question
                             the ratings answer. */}
-                        <p className="text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
-                            {queue.flipped ? t("How well did you know this?") : ' '}
-                        </p>
+                        {/* Greyed ratings say why where the question stood. */}
+                        {queue.flipped && down ? <RateLaterNote className="text-xs sm:text-sm" /> : (
+                            <p className="text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
+                                {queue.flipped ? t("How well did you know this?") : ' '}
+                            </p>
+                        )}
                         {/* Before the flip, Reveal answer covers the row the
                             ratings will fill: the same place under the thumb,
                             and a real button for a keyboard or a screen reader
@@ -961,14 +970,17 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         )}
                         <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1}
                             className={`grid grid-cols-4 gap-2 sm:gap-3 transition-opacity outline-none ${queue.flipped ? '' : 'invisible opacity-0'}`} aria-hidden={!queue.flipped}>
-                            {RATING_ORDER.map((rating, idx) => (
+                            {RATING_ORDER.map((rating, idx) => {
+                                const days = computeNextInterval(currentCard, rating, new Date(), retention).intervalDays;
+                                return (
                                 <RatingButton
                                     key={rating}
                                     rating={rating}
-                                    when={formatInterval(computeNextInterval(currentCard, rating, new Date(), retention).intervalDays, t)}
+                                    when={formatInterval(days, t)}
+                                    spoken={spokenInterval(days, t)}
                                     onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                     armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
-                                    disabled={!queue.flipped || saving}
+                                    disabled={!queue.flipped || saving || down}
                                     tabIndex={queue.flipped ? 0 : -1}
                                     // The digit is a KEYCAP, not a rank — it
                                     // names the key that presses this button.
@@ -980,7 +992,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                     // breakpoint).
                                     keycap={hasKeyboard ? String(idx + 1) : undefined}
                                 />
-                            ))}
+                                );
+                            })}
                         </div>
                         </div>
                         </>
