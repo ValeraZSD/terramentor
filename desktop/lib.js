@@ -524,9 +524,11 @@ export function profileInUse(profileDir, { platform = process.platform, fs = { r
     // as on Windows, since clearing under a running browser is the harm.
     try { link = fs.readlinkSync(join(profileDir, 'SingletonLock')); } catch (e) { return e?.code !== 'ENOENT'; }
     const at = String(link).lastIndexOf('-');
-    const pid = Number(String(link).slice(at + 1));
-    // Another machine's lock (a home folder shared over the network): cannot be checked, so held.
-    if (at < 0 || String(link).slice(0, at) !== host || !Number.isInteger(pid)) return true;
+    const raw = String(link).slice(at + 1);
+    const pid = Number(raw);
+    // Another machine's lock (a home folder shared over the network), or one
+    // with no usable process id (cut short, 0, a sign): cannot be checked, so held.
+    if (at < 0 || String(link).slice(0, at) !== host || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(pid)) return true;
     return alive(pid);
 }
 

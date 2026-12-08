@@ -436,17 +436,21 @@ export function createDesktop({
     // pings with the build on disk, the marker names that build again and the
     // next launcher leaves the profile alone; when none has in WINDOW_WATCH_MS,
     // this says so in the log, and the next launcher clears the profile's
-    // saved pages. Only the window's own pings count (fromWindow: its cookie).
-    const watch = { openedAt: 0, started: false, warned: false, lastBuild: null };
+    // saved pages. Only the window's own pings count (fromWindow: its cookie),
+    // and only from a page that was not already there when it opened: a
+    // second window shares the first one's cookie, and the first one's
+    // heartbeat is not the second one starting.
+    const watch = { openedAt: 0, started: false, warned: false, lastBuild: null, before: new Set() };
     const marker = profileDir ? join(profileDir, WINDOW_MARKER) : null;
     const secondsSince = (t) => Math.round((t - watch.openedAt) / 1000);
     function windowOpened() {
-        Object.assign(watch, { openedAt: now(), started: false, warned: false, lastBuild: null });
+        Object.assign(watch, { openedAt: now(), started: false, warned: false, lastBuild: null, before: new Set(state.clients.keys()) });
         if (marker) {
             try { rmSync(marker, { force: true }); } catch { /* the launcher reads it as missing or stale either way */ }
         }
     }
-    function pagePinged(build) {
+    function pagePinged(clientId, build) {
+        if (watch.before.has(clientId)) return;
         if (build) watch.lastBuild = build;
         const current = buildId();
         if (!watch.openedAt || watch.started || !current || build !== current) return;
@@ -506,7 +510,7 @@ export function createDesktop({
             const build = typeof req.body?.build === 'string' && /^[0-9a-f]{6,64}$/i.test(req.body.build) ? req.body.build : null;
             let mine = false;
             try { mine = fromWindow(req); } catch { /* the heartbeat itself must still answer */ }
-            if (mine) pagePinged(build);
+            if (mine) pagePinged(id, build);
         }
         res.json({ ok: true });
     });

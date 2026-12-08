@@ -516,15 +516,19 @@ console.log('\n--- 6b. the window watch starts from a taken proof only ---');
     // the launch route told the lifecycle a window opened.
     const marker = join(process.env.TERRAMENTOR_BROWSER_PROFILE, 'window-build.txt');
     const FROM_THE_PAGE = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
-    writeFileSync(marker, 'kept\n');
-    const bad = await launch('v1.0.0.0', { headers: FROM_THE_PAGE });
+    // Spent first, so the marker written next is there for all three.
     const spent = proof();
     await launch(spent, { headers: FROM_THE_PAGE });
     writeFileSync(marker, 'kept\n');
+    const kept = [];
+    const bad = await launch('v1.0.0.0', { headers: FROM_THE_PAGE });
+    kept.push(existsSync(marker));
     const again = await launch(spent, { headers: FROM_THE_PAGE });
+    kept.push(existsSync(marker));
     const under = await call(`/api/auth/launch/x?proof=${encodeURIComponent(proof())}`, { headers: FROM_THE_PAGE });
+    kept.push(existsSync(marker));
     ok('a launch with a bad proof, a spent one, or under another path does not count as a window opening',
-        existsSync(marker) && bad.status === 303 && again.status === 303 && !ownCookieOf(again), `marker ${existsSync(marker)}, ${bad.status} ${again.status} ${under.status}`);
+        kept.every(Boolean) && bad.status === 303 && again.status === 303 && !ownCookieOf(again), `marker kept ${kept.join(' ')}, ${bad.status} ${again.status} ${under.status}`);
     const good = await launch(proof(), { headers: FROM_THE_PAGE });
     ok('a launch whose proof is taken does (the marker waits for its page)', !existsSync(marker) && !!ownCookieOf(good), `marker ${existsSync(marker)}`);
 

@@ -43,12 +43,13 @@ self.addEventListener('install', (event) => {
             // leave the app with no worker at all. Fetched and put by hand, not
             // `cache.add`, which follows a redirect and stores where it landed:
             // a maintenance page answering for '/' would become the shell. And
-            // only '/' may be a page: one answering for a script is never kept
-            // under the script's name (see the fetch handler below).
+            // '/' must be a page and nothing else may: one answering for a
+            // script is never kept under the script's name (see the fetch
+            // handler below).
             await Promise.all(PRECACHE.map(async (url) => {
                 try {
                     const res = await fetch(url, { cache: 'no-cache' });
-                    if (res.ok && !res.redirected && (url === '/' || !isPage(res))) await cache.put(url, res);
+                    if (res.ok && !res.redirected && (url === '/') === isPage(res)) await cache.put(url, res);
                 } catch { /* this one stays out; the rest still install */ }
             }));
         })()
@@ -159,8 +160,9 @@ self.addEventListener('fetch', (event) => {
                     // ok); `redirected` covers a request that followed one.
                     // A page that is not the app's own (one a deployment serves
                     // beside it, server/extension.js) says so, and never becomes
-                    // the cached shell the next visitor sees.
-                    if (res.ok && !res.redirected && !res.headers.has('X-Not-App-Shell')) keep('/', res.clone());
+                    // the cached shell the next visitor sees; nor does a file
+                    // opened as a page (the icon, a script in the address bar).
+                    if (res.ok && !res.redirected && isPage(res) && !res.headers.has('X-Not-App-Shell')) keep('/', res.clone());
                     return res;
                 } catch {
                     return (await fromCache('/')) || (await fromCache('/index.html')) || Response.error();

@@ -247,7 +247,8 @@ different cases, covered with the other limits under "What is NOT protected".
   refuse every relayed sign-in, your own phone's included, for 15 minutes; signing in on this
   computer is unaffected) covers every `/api` route
   except the sign-in endpoints themselves, the desktop launcher's status and heartbeat probe,
-  and the app icon and manifest (none of which carries library data). It is
+  the app icon and manifest, and the boot report a page that never started sends (one
+  sanitised, rate-limited line in the server log); none of these carries library data. It is
   **off by default**, because on a loopback-only bind there is nothing to authenticate against.
   - **A sign-in is a record on the server** (`server/authSessions.js`, table `auth_sessions`):
     the HttpOnly cookie carries a random id signed with the session secret, and the library

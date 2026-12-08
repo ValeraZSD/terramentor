@@ -10,9 +10,10 @@
 //      removes the marker that lets the launcher skip clearing, and only that
 //      window's page starting the build on disk writes it back; a window that
 //      never starts it is logged.
-//   4. desktop/lib.js clearStaleWindowContent: before it opens the window, the
-//      launcher drops the profile's saved pages (service worker, caches) when
-//      the build changed or the last window never started it.
+//   4. desktop/lib.js clearStaleWindowContent: before its server listens (so
+//      before any window can open on it), the launcher drops the profile's
+//      saved pages (service worker, caches) when the build changed or the
+//      last window never started it.
 //
 // No browser, no network, no real profile: jsdom, stub timers, a temp folder.
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
@@ -107,6 +108,8 @@ function page({ build = 'aaaa1111bbbb2222', lang = 'en', serverBuild = 'cccc3333
             did.probes++;
             if (reachable === 'hang') return never();
             if (reachable === 'refused') return Promise.resolve({ ok: false, status: 401, json: async () => ({ error: 'locked' }) });
+            // A proxy in front (tailscale serve, nginx) answering for a server that is not there.
+            if (reachable === 'proxy-down') return Promise.resolve({ ok: false, status: 502, json: async () => { throw new SyntaxError('not JSON'); } });
             if (!reachable) return Promise.reject(new TypeError('Failed to fetch'));
             return Promise.resolve({ ok: true, json: async () => ({ buildId: serverBuild }) });
         }
@@ -218,6 +221,31 @@ if (guardSource !== null) {
         check('a server that refuses the probe is a server that is there: reported and repaired', [r?.reason, r?.server, p.did.reloads], ['timeout', '', 1]);
     }
     {
+        // A proxy's 5xx is not the server: dropping the caches then would
+        // reload onto the proxy's error page and lose the offline copy.
+        const p = page({ reachable: 'proxy-down' });
+        await p.clock.advance(30_000);
+        check('a proxy answering 502 for a server that is not there: nothing dropped, nothing reloads by itself',
+            [p.did.unregistered, p.did.cachesDeleted.length, p.did.reloads], [0, 0, 0]);
+        ok('...the panel shows', !!p.panel());
+        p.panel()?.querySelector('button')?.click();
+        await p.clock.advance(5_000);
+        check('...and its button is a plain reload that keeps the offline copy', [p.did.cachesDeleted.length, p.did.reloads], [0, 1]);
+    }
+    {
+        // The repair takes seconds (here a cache storage that hangs, 3 s):
+        // an app that comes up meanwhile must not be reloaded under the
+        // learner, nor reported as recovered by a repair that did not run.
+        const p = page({ cachesHang: true });
+        await p.clock.advance(15_500);
+        check('the repair is under way', [p.did.beacons.length, p.did.unregistered, p.did.reloads], [1, 1, 0]);
+        p.mount();
+        await p.clock.advance(10_000);
+        check('an app that comes up during the repair is not reloaded', p.did.reloads, 0);
+        check('...nor reported as recovered', (await p.reports()).map((r) => r.reason), ['timeout']);
+        ok('...and the tab forgets the attempt', !p.store.has('terramentor:boot-repair'));
+    }
+    {
         const p = page({ reachable: 'hang' });
         await p.clock.advance(30_000);
         ok('a probe that never answers is given up on: the panel shows', !!p.panel());
@@ -256,7 +284,7 @@ if (guardSource !== null) {
         hung.setReady('loading');
         await hung.clock.advance(50_000);
         check('...and one that never arrives, at the cap', (await hung.reports())[0]?.reason, 'timeout');
-        ok('the stamp sits within the first 1024 bytes after the charset, which must stay there',
+        ok('the stamp goes before the guard, and the charset stays within the first 1024 bytes',
             stamped.indexOf('<meta charset') < 1024 && stamped.indexOf('<meta name="build-id"') < cut);
     }
     // Storage that refuses (every site's data blocked) or drops the write: a
@@ -343,6 +371,11 @@ if (bootReport) {
         lines.length = 0;
         await post({ reason: 'timeout', page: 'aaaa' });
         check('...and logging resumes later', lines.length, 1);
+        for (let i = 0; i < 40; i++) await post({ reason: 'timeout', page: 'aaaa' });
+        clock -= 7_200_000;
+        lines.length = 0;
+        await post({ reason: 'timeout', page: 'aaaa' });
+        check('...and after the clock is set back, too', lines.length, 1);
     } finally {
         server.close();
     }
@@ -420,6 +453,22 @@ const { createDesktop } = await import('../server/desktop.js');
             clock += 61_000; d.tick();
             ok('a ping with no build, or a garbled one, does not count as a start', lines.length === 1 && /no page has reported/.test(lines[0]), lines.join(' | '));
             check('...and leaves no marker', markerNames(), null);
+
+            // A second window (a later launch on the running app) shares the
+            // first one's cookie: the first window's heartbeat is not the
+            // second one starting.
+            lines.length = 0;
+            d.windowOpened?.();
+            await ping({ clientId: 'w4', build: 'b2b2b2b2b2b2b2b2' });
+            check('a first window starts', [lines.length, markerNames()], [1, 'b2b2b2b2b2b2b2b2']);
+            lines.length = 0;
+            d.windowOpened?.();
+            clock += 5_000;
+            await ping({ clientId: 'w4', build: 'b2b2b2b2b2b2b2b2' });
+            check('a second window opens: the first one\'s heartbeat is not its start', [lines, markerNames()], [[], null]);
+            await ping({ clientId: 'w5', build: 'b2b2b2b2b2b2b2b2' });
+            ok('...its own page is', lines.length === 1 && /^\[window\]/.test(lines[0]), lines.join(' | '));
+            check('...and the marker names the build again', markerNames(), 'b2b2b2b2b2b2b2b2');
         } finally {
             server.close();
         }
@@ -513,16 +562,31 @@ if (typeof lib.profileInUse === 'function') {
     check('...a lock it cannot read: in use, to be safe, as on Windows', posix(err('EACCES'), () => false), true);
     check('...a lock that is not a link: in use, to be safe', posix(err('EINVAL'), () => false), true);
     check('...another machine\'s lock (a shared home): in use, to be safe', posix(() => 'other-4242', () => false), true);
+    for (const cut of ['box-', 'box-0', 'box--1', 'box-12x', 'box-1e3', 'box-99999999999999999999'])
+        check(`...a lock with no usable process id (${cut}): in use, to be safe`, posix(() => cut, () => false), true);
 }
 {
     const src = readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8');
     const at = (s) => src.indexOf(s);
     ok('the launcher names the profile to the server before it starts it',
         at('process.env.TERRAMENTOR_BROWSER_PROFILE') > 0 && at('process.env.TERRAMENTOR_BROWSER_PROFILE') < at("join(appRoot, 'server', 'index.js')"));
-    ok('...and clears the profile in the run that serves the app, before its window opens',
-        at('clearStaleWindowContent(') > at('appProfile = profileDir;') && at('clearStaleWindowContent(') < at('openWindow(ready.url'));
+    // Once the server listens, a second launch finds it (settleStart asks
+    // find() before the start lock) and opens its own window on the profile:
+    // the clearing must be done by then.
+    const serverImport = at("import(pathToFileURL(join(appRoot, 'server', 'index.js'))");
+    ok('...and clears the profile in the run that will serve the app, before its server listens',
+        serverImport > 0 && at('clearStaleWindowContent(') > at('settleStart(') && at('clearStaleWindowContent(') < serverImport);
     ok('...never from a launch that only opens a window on a running app',
         at('clearStaleWindowContent(') > at('openWindow(running.url'));
+    // `--check` starts a server too, and leaves the profile alone: the
+    // clearing sits inside the block that `checkOnly` skips.
+    const block = at('if (!checkOnly) {');
+    let depth = 0, end = -1;
+    for (let i = src.indexOf('{', block); i < src.length; i++) {
+        if (src[i] === '{') depth++;
+        else if (src[i] === '}' && --depth === 0) { end = i; break; }
+    }
+    ok('...and never from a --check run', block > 0 && at('clearStaleWindowContent(') > block && at('clearStaleWindowContent(') < end, `block ${block}-${end}`);
     // Under the desktop's owner proof /api/build answers only the window,
     // which holds the cookie; the launcher holds none. Read the file instead.
     ok('...naming the build from dist/index.html, as the server does, not over HTTP',

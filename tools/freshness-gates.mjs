@@ -223,7 +223,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // shell. Run the emitted worker for real, against stub `self`/`caches`/
     // `fetch`, and navigate once per kind of answer.
     const { runInNewContext } = await import('node:vm');
-    const navigate = async ({ status = 200, redirected = false, headers = {} } = {}) => {
+    const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' } } = {}) => {
         const puts = [];
         const listeners = {};
         const cache = { put: async (key) => { puts.push(key); }, match: async () => undefined, add: async () => { } };
@@ -248,7 +248,12 @@ console.log('\n--- the service worker is a build artefact ----------------------
         check('a proxy\'s 502 is NOT kept as the offline shell', bad.puts, []);
         ok('...but the page still sees the answer the network gave', bad.got === bad.res);
         check('nor is a page reached by a redirect', (await navigate({ redirected: true })).puts, []);
-        check('nor a page that says it is not the app\'s own', (await navigate({ headers: { 'X-Not-App-Shell': '1' } })).puts, []);
+        check('nor a page that says it is not the app\'s own', (await navigate({ headers: { 'content-type': 'text/html', 'X-Not-App-Shell': '1' } })).puts, []);
+        // A file opened as a page (the icon, a script typed into the address
+        // bar) is not the shell: kept under '/', it would be what an offline
+        // launch shows instead of the app.
+        check('nor a file that is not a page', (await navigate({ headers: { 'content-type': 'image/svg+xml' } })).puts, []);
+        check('nor an answer that does not say what it is', (await navigate({ headers: {} })).puts, []);
     }
 
     // Install precaches the shell, and the same holds there: '/' redirected to
@@ -256,34 +261,39 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // `add` behaves as the real one does (fetch, follow, store if ok), so code
     // still calling it is caught.
     {
-        const puts = [];
-        const listeners = {};
         // '/lang-boot.js' answered by the page, as an older server's fallback
         // did for a file it did not have: never kept under the script's name.
         const typed = (type) => ({ headers: new Headers({ 'content-type': type }) });
-        const answer = (url) => url === '/'
-            ? { ok: true, status: 200, redirected: true, ...typed('text/html') }
-            : url === '/theme-boot.js' ? { ok: false, status: 404, redirected: false, ...typed('text/plain') }
-            : url === '/lang-boot.js' ? { ok: true, status: 200, redirected: false, ...typed('text/html; charset=utf-8') }
-            : { ok: true, status: 200, redirected: false, ...typed('text/javascript') };
-        const cache = {
-            put: async (key) => { puts.push(key); },
-            add: async (url) => { if (!answer(url).ok) throw new TypeError('bad status'); puts.push(url); },
-            match: async () => undefined,
+        const install = async (root) => {
+            const puts = [];
+            const listeners = {};
+            const answer = (url) => url === '/' ? root
+                : url === '/theme-boot.js' ? { ok: false, status: 404, redirected: false, ...typed('text/plain') }
+                : url === '/lang-boot.js' ? { ok: true, status: 200, redirected: false, ...typed('text/html; charset=utf-8') }
+                : { ok: true, status: 200, redirected: false, ...typed('text/javascript') };
+            const cache = {
+                put: async (key) => { puts.push(key); },
+                add: async (url) => { if (!answer(url).ok) throw new TypeError('bad status'); puts.push(url); },
+                match: async () => undefined,
+            };
+            runInNewContext(first.source, {
+                self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
+                caches: { open: async () => cache, keys: async () => [], delete: async () => true },
+                fetch: async (url) => answer(url),
+                AbortController, URL, setTimeout, clearTimeout,
+            });
+            let installing;
+            listeners.install({ waitUntil: (p) => { installing = p; } });
+            await installing;
+            return puts;
         };
-        runInNewContext(first.source, {
-            self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
-            caches: { open: async () => cache, keys: async () => [], delete: async () => true },
-            fetch: async (url) => answer(url),
-            AbortController, URL, setTimeout, clearTimeout,
-        });
-        let installing;
-        listeners.install({ waitUntil: (p) => { installing = p; } });
-        await installing;
+        const puts = await install({ ok: true, status: 200, redirected: true, ...typed('text/html') });
         ok('install keeps the entry script', puts.includes('/assets/index-1.js'));
         ok('install does NOT keep a redirected \'/\' as the shell', !puts.includes('/'));
         ok('...nor a precache url that failed', !puts.includes('/theme-boot.js'));
         ok('...nor a page that answered for a script', !puts.includes('/lang-boot.js'), puts.join(', '));
+        ok('...nor a \'/\' that is not a page', !(await install({ ok: true, status: 200, redirected: false, ...typed('application/json') })).includes('/'));
+        ok('install keeps a \'/\' that is the page', (await install({ ok: true, status: 200, redirected: false, ...typed('text/html; charset=utf-8') })).includes('/'));
     }
 
     // The boot guard (public/boot-guard.js) is part of the shell: precached,

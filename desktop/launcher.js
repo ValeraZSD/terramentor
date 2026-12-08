@@ -590,6 +590,23 @@ async function startedMidSwap() {
             process.exitCode = 0;
             return;
         }
+        // This run will serve the app. Before any window of it (its own, or
+        // one a later launch opens on it): the first start of a new build, or
+        // one after a window that never came up, drops the profile's saved
+        // pages, so a service worker or cache left by the previous build
+        // cannot hold the window blank. Before the server listens, because
+        // from then on a second launch finds it and opens a window on this
+        // profile; never while a browser runs on it; never in a --check run.
+        // The build is read from the file, as the server reads it: under the
+        // owner proof the server names it only to the window, which holds the
+        // cookie.
+        try {
+            const { cleared, why } = clearStaleWindowContent({ profileDir, build: buildIdOf(join(appRoot, 'dist', 'index.html')) });
+            if (cleared.length) console.log(`Cleared the window's saved pages (${cleared.join(', ')}): ${why}`);
+            else if (why === 'in use') console.log('Left the window\'s saved pages: a browser is still running on its profile');
+        } catch (e) {
+            console.warn(`Could not check the window's saved pages: ${e?.message || e}`);
+        }
     }
 
     // 2. Start the server in THIS process. The import has side effects on
@@ -720,20 +737,6 @@ async function startedMidSwap() {
     // for an update those stayed — the old window reloaded onto the new version
     // and the new version opened its own, so there were two.
     appProfile = profileDir;
-    // Before any window of this run (this one, or one a later launch opens on
-    // it): the first start of a new build, or one after a window that never
-    // came up, drops the profile's saved pages, so a service worker or cache
-    // left by the previous build cannot hold the window blank. Only here, in
-    // the run that serves the app; never while a browser runs on the profile.
-    // The build is read from the file, as the server reads it: under the owner
-    // proof the server names it only to the window, which holds the cookie.
-    try {
-        const { cleared, why } = clearStaleWindowContent({ profileDir, build: buildIdOf(join(appRoot, 'dist', 'index.html')) });
-        if (cleared.length) console.log(`Cleared the window's saved pages (${cleared.join(', ')}): ${why}`);
-        else if (why === 'in use') console.log('Left the window\'s saved pages: a browser is still running on its profile');
-    } catch (e) {
-        console.warn(`Could not check the window's saved pages: ${e?.message || e}`);
-    }
     let openedWindow = false;
     if (wantWindow) {
         let mode = DEFAULT_WINDOW_MODE;

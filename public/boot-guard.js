@@ -15,11 +15,12 @@
 //     failure (POST /api/boot-report, one line in the server log), and the
 //     first time in this tab it drops the origin's service workers and caches
 //     and reloads, so the next load comes from the server alone. After that,
-//     with the server unreachable (offline: the cached copy is all there is,
-//     so nothing is dropped), or in a tab that cannot remember it tried (its
-//     storage refused: it would reload forever), it shows a line and a Reload
-//     button.
-//   - a page that does come up after a repair reports that it recovered.
+//     with the server unreachable (offline, or a proxy's 5xx: the cached copy
+//     is all there is, so nothing is dropped), or in a tab that cannot
+//     remember it tried (its storage refused: it would reload forever), it
+//     shows a line and a Reload button.
+//   - a page that does come up after a repair reports that it recovered; one
+//     that comes up while the repair runs is left running.
 //
 // The build id is stamped first in <head> (server/buildId.js), so it is
 // already there when this runs; a page without one is the dev server's, and
@@ -57,6 +58,9 @@
     if (!build) return;
 
     var started = Date.now();
+    // Whether this load follows a repair: a flag set during this load is
+    // this load's own repair under way, not one that worked.
+    var repairedBefore = tried();
     var failed = false;
     var stopped = false;
     var detail = '';
@@ -103,12 +107,16 @@
         });
     }
     /** The server's build id ('' if it does not say), or null when it cannot be
-     *  reached. Any answer means it is there: a locked app (a password, the
-     *  desktop's owner proof) refuses to name its build to a page with no session. */
+     *  reached. A refusal means it is there: a locked app (a password, the
+     *  desktop's owner proof) will not name its build to a page with no
+     *  session. A 5xx is a proxy in front (tailscale serve, nginx) answering
+     *  for a server that is not: dropping the caches then would reload onto
+     *  the proxy's error page and lose the offline copy. */
     function probe() {
         return step(function () {
             return fetch('/api/build', { cache: 'no-store', credentials: 'same-origin' })
                 .then(function (res) {
+                    if (res.status >= 500) return null;
                     if (!res.ok) return '';
                     return res.json().then(function (body) { return String((body && body.buildId) || ''); }, function () { return ''; });
                 });
@@ -218,7 +226,7 @@
     function up() {
         if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
         panel = null;
-        if (tried()) {
+        if (repairedBefore) {
             remember(false);
             report({ reason: 'recovered', waitedMs: Date.now() - started, page: build, worker: workerPath(), repaired: true });
         }
@@ -236,7 +244,12 @@
             // Reload by itself only once it is sure the next load will know
             // it already tried.
             if (online && !again && remember(true)) {
-                repair().then(function () { location.reload(); });
+                repair().then(function () {
+                    // The app came up while the repair ran (it can take
+                    // seconds): leave it running, and forget the attempt.
+                    if (stopped || mounted()) { remember(false); return; }
+                    location.reload();
+                });
             } else {
                 showPanel(online);
             }

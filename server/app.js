@@ -421,9 +421,10 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     //
     // PUBLIC, and above the auth gate on purpose: a locked app still has a tab and
     // still has to be installable, and the one thing these endpoints disclose is a
-    // logo. They are also the reason the pictures live under `/api` at all — the
-    // service worker caches every other same-origin GET cache-FIRST, which would
-    // pin an icon to the build rather than to the setting.
+    // logo. The pictures live under `/api` because the service worker leaves
+    // `/api` alone: every other same-origin file it keeps a copy of, and an
+    // icon served from that copy (offline, or a hashed name read cache-first)
+    // would follow the build rather than the setting.
     app.use(createAppIconRouter({ readIcon: currentAppIcon, readColors: currentManifestColors }));
 
     // --- A page that never came up (server/bootReport.js) -------------------------

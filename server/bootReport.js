@@ -19,9 +19,10 @@ const WINDOW_MS = 10 * 60_000;
 const hex = (v) => (typeof v === 'string' && /^[0-9a-f]{4,64}$/i.test(v) ? v : '?');
 const ownPath = (v) => (typeof v === 'string' && /^\/[A-Za-z0-9._~/-]{0,120}$/.test(v) ? v : null);
 const seconds = (ms) => (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? Math.round(ms / 1000) : null);
-/** Control characters (C0, DEL, C1, the two JS line separators) become spaces; then cut. */
+/** Control characters (C0, DEL, C1, the two JS line separators) become spaces; then cut.
+ *  Cut first as well: the body may be 64 KB, and only `max` of it is kept. */
 const printable = (v, max) => (typeof v === 'string'
-    ? Array.from(v, (c) => {
+    ? Array.from(v.slice(0, max * 4), (c) => {
         const n = c.codePointAt(0);
         return n < 32 || (n >= 127 && n < 160) || n === 0x2028 || n === 0x2029 ? ' ' : c;
     }).join('').replace(/ {2,}/g, ' ').trim().slice(0, max)
@@ -52,11 +53,15 @@ export function createBootReportRouter({ log = (line) => console.warn(line), now
     let written = 0;
     const router = Router();
     router.post('/api/boot-report', (req, res) => {
-        const line = bootReportLine(req.body);
-        if (!line) return res.status(400).end();
+        if (!REASONS.has(req.body?.reason)) return res.status(400).end();
         const t = now();
-        if (t - since >= WINDOW_MS) { since = t; written = 0; }
-        if (written < MAX_LINES) { written++; log(line); }
+        // A clock set back starts a new window too, or the cut would hold
+        // until the wall clock caught up again.
+        if (t < since || t - since >= WINDOW_MS) { since = t; written = 0; }
+        // Over the cut, a report is dropped before any work on its body.
+        if (written >= MAX_LINES) return res.status(204).end();
+        written++;
+        log(bootReportLine(req.body));
         res.status(204).end();
     });
     return router;
