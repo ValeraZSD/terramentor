@@ -25,6 +25,7 @@ import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { clearProjectSetting } from './projectSettings.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
 import { sweepOrphanMedia } from './ankiImport.js';
+import { stampUnstampedLessons } from './topicSource.js';
 
 export { CONTENT_TABLES };
 
@@ -129,6 +130,9 @@ export function restore(table, id, { app = false } = {}) {
         for (const t of CONTENT_TABLES) {
             restored += prep(`UPDATE ${t} SET deleted_at = NULL, deleted_by = NULL WHERE deleted_by = ? AND deleted_at IS NOT NULL`).run(mark).changes;
         }
+        // A saved lesson of a topic that was deleted when the app last opened
+        // the library has no stamp yet: stamped now, before it can be edited.
+        if (table === 'projects' || table === 'nodes') stampUnstampedLessons(db);
         return { restored, row };
     })();
 }
@@ -143,6 +147,7 @@ export function revive(table, ids) {
     const back = prep(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL WHERE id = ? AND deleted_at IS NOT NULL`);
     let n = 0;
     for (const id of ids) n += back.run(id).changes;
+    if (n && (table === 'projects' || table === 'nodes')) stampUnstampedLessons(db);
     return n;
 }
 

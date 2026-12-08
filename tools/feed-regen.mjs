@@ -68,15 +68,27 @@ if (targets.length === 0) {
  * and a renumbered row would orphan that write. Column list comes from the rows
  * themselves, so a future migration needs no change here.
  */
-function restore(nodeId, rows) {
+function restore(nodeId, backup) {
+    // A backup file from before the lesson record holds the stream's rows only.
+    const { feed: rows, lessons = null } = Array.isArray(backup) ? { feed: backup } : backup;
     if (!rows.length) return;
-    const cols = Object.keys(rows[0]);
-    const stmt = db.prepare(
-        `INSERT OR REPLACE INTO feed_items (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
-    );
+    const insertAll = (table, list) => {
+        if (!list?.length) return;
+        const cols = Object.keys(list[0]);
+        const stmt = db.prepare(`INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`);
+        for (const r of list) stmt.run(cols.map(c => r[c]));
+    };
     const tx = db.transaction(() => {
         db.prepare('DELETE FROM feed_items WHERE node_id = ?').run(nodeId);
-        for (const r of rows) stmt.run(cols.map(c => r[c]));
+        insertAll('feed_items', rows);
+        // Putting the stream's rows back fires the lesson record's triggers as
+        // if each part were written anew (a new version, a new uuid, the old
+        // earlier version dropped). The record goes back as it was instead,
+        // ids and uuids included.
+        if (lessons) {
+            db.prepare('DELETE FROM lessons WHERE node_id = ?').run(nodeId);
+            insertAll('lessons', lessons);
+        }
     });
     tx();
     console.error(`    restored ${rows.length} previous item(s) — the topic is unchanged.`);
@@ -120,8 +132,14 @@ for (const nodeId of targets) {
     // hoping leaves the topic emptier than it started — the old rows were
     // servable, and re-authoring is an improvement, not a rescue. So keep them
     // in hand and put them back if the rebuild doesn't land.
-    const backup = db.prepare('SELECT * FROM feed_items WHERE node_id = ?').all(nodeId);
-    if (backup.length) fs.writeFileSync(backupPath(nodeId), JSON.stringify(backup));
+    // The lesson record with it: the purge drops the record of every part not
+    // read yet (server/database.js), and putting the rows back alone would
+    // count each part as written again.
+    const backup = {
+        feed: db.prepare('SELECT * FROM feed_items WHERE node_id = ?').all(nodeId),
+        lessons: db.prepare('SELECT * FROM lessons WHERE node_id = ?').all(nodeId),
+    };
+    if (backup.feed.length) fs.writeFileSync(backupPath(nodeId), JSON.stringify(backup));
     db.prepare('DELETE FROM feed_items WHERE node_id = ?').run(nodeId);
     try {
         const t0 = Date.now();
