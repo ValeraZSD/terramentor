@@ -226,10 +226,10 @@
     function up() {
         if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
         panel = null;
-        if (repairedBefore) {
-            remember(false);
-            report({ reason: 'recovered', waitedMs: Date.now() - started, page: build, worker: workerPath(), repaired: true });
-        }
+        // Forgotten at once, also when this load's own repair is still
+        // running: a reload before it ends must not read as one after it.
+        if (repairedBefore || failed) remember(false);
+        if (repairedBefore) report({ reason: 'recovered', waitedMs: Date.now() - started, page: build, worker: workerPath(), repaired: true });
         stop();
     }
     function fail(reason) {

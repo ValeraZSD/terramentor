@@ -240,6 +240,11 @@ if (guardSource !== null) {
         await p.clock.advance(15_500);
         check('the repair is under way', [p.did.beacons.length, p.did.unregistered, p.did.reloads], [1, 1, 0]);
         p.mount();
+        await p.clock.advance(1_000);
+        // The repair still runs (its cache step is bounded at 3 s): a reload
+        // in that time must not find the flag and take the next load for one
+        // that follows a repair.
+        ok('the tab forgets the attempt as soon as the app is up', !p.store.has('terramentor:boot-repair'));
         await p.clock.advance(10_000);
         check('an app that comes up during the repair is not reloaded', p.did.reloads, 0);
         check('...nor reported as recovered', (await p.reports()).map((r) => r.reason), ['timeout']);

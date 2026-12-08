@@ -332,18 +332,24 @@ console.log('\n--- the service worker is a build artefact ----------------------
             };
         };
         const answer = (body) => ({ ok: true, status: 200, redirected: false, type: 'basic', headers: new Headers(), body, clone() { return this; } });
-        const network = (body) => async () => answer(body);
+        // What a real server sends: a page for a navigation, a script for a
+        // file (the worker keeps a navigation only when it is a page).
+        const network = (body) => async (req) => ({ ...answer(body), headers: new Headers({ 'content-type': req?.mode === 'navigate' ? 'text/html; charset=utf-8' : 'text/javascript' }) });
         const offline = async () => { throw new TypeError('Failed to fetch'); };
         const within = (p, ms) => Promise.race([Promise.resolve(p).catch((e) => `REJECTED ${e?.message}`), new Promise((r) => setTimeout(() => r('HUNG'), ms))]);
         const never = () => new Promise(() => { });
         const kept = { match: async () => answer('kept'), put: async () => { } };
 
-        const hanging = runWorker({ open: never, fetchImpl: network('fresh') });
+        // Counted, so a navigation is seen to reach the cache it must not wait on.
+        const opened = { hanging: 0, failing: 0 };
+        const hanging = runWorker({ open: () => { opened.hanging++; return never(); }, fetchImpl: network('fresh') });
         check('a navigation answers from the network while cache storage hangs',
             (await within(hanging('/', 'navigate'), 1500))?.body ?? 'no answer', 'fresh');
-        const failing = runWorker({ open: async () => { throw new Error('cache storage is broken'); }, fetchImpl: network('fresh') });
+        ok('...having gone to keep it as the shell', opened.hanging > 0, String(opened.hanging));
+        const failing = runWorker({ open: async () => { opened.failing++; throw new Error('cache storage is broken'); }, fetchImpl: network('fresh') });
         check('...and while cache storage fails',
             (await within(failing('/', 'navigate'), 1500))?.body ?? 'no answer', 'fresh');
+        ok('...having gone to keep it there too', opened.failing > 0, String(opened.failing));
         check('an asset answers from the network, within the bound, while cache storage hangs',
             (await within(hanging('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'fresh');
         check('...and while it fails',
