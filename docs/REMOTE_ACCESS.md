@@ -128,16 +128,23 @@ Everyone on your tailnet can REACH the app once step 2 is done. Who gets IN:
 
 Install Tailscale from the App Store or Play Store, sign in to **the same
 account**, and leave it connected. Open the `https://…ts.net` address in Safari
-or Chrome, and connect it with the code from the computer (*Scan code*).
+or Chrome.
 
-Then install it as an app:
+On an iPhone or iPad, add it to the Home Screen first and connect from the icon:
+an icon keeps its own sign-in, apart from the Safari tab. The tab says how
+(Share, the square with an arrow, then *Add to Home Screen*); open the new icon
+and connect it with the code from the computer (*Scan code*).
 
-- **iPhone:** Safari → Share → *Add to Home Screen*
-- **Android:** Chrome → ⋮ → *Install app* / *Add to Home screen*
+On Android, connect it with the code in Chrome, then install it as an app:
+Chrome → ⋮ → *Install app* / *Add to Home screen*.
 
 You get an icon, a full-screen app with no address bar, and it remembers you are
 signed in. Reviews, the feed, your courses and the atlas all work; so does
 everything that needs the model, because the model call happens on the computer.
+When the phone cannot reach the computer (it is asleep, off, or the app is
+closed), a line under the header says so and each screen waits for it. An
+answer you typed stays in its box, unmarked, and Check waits until the computer
+answers again; a code question the phone runs itself is still checked.
 
 ---
 
