@@ -220,8 +220,11 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     check('…from its start (a fresh copy of the scene)', !!scene() && scene() !== before);
     check('…the strip is back', strip()?.style.visibility !== 'hidden', strip()?.getAttribute('style') ?? 'no strip');
     check('…and focus is on its pause button, not lost with the veil', window.document.activeElement === pauseButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
+    const leaving = host.querySelector('.vb-veil-leave');
+    check('…the veil\'s picture fades out over it, a picture and not a control (hidden from assistive tech, no button)', !!leaving && leaving.tagName === 'DIV' && leaving.getAttribute('aria-hidden') === 'true' && !leaving.querySelector('button, [tabindex]'), leaving?.outerHTML?.slice(0, 160) ?? 'no fading veil');
     const played = scene();
     await resize(560);
+    check('…and is gone after it, even where the animation never reports its end', !host.querySelector('.vb-veil-leave'), host.querySelector('.vb-veil-leave')?.outerHTML?.slice(0, 120));
     check('after Play, a new width redraws it playing, not covered again', !veil() && scene()?.__paused === false && scene() !== played, `veil ${!!veil()}, paused ${scene()?.__paused}, redrawn ${scene() !== played}`);
     m.render({ ...lessonProps, code: SPEC2 });
     // Twice: the source is debounced, and act flushes the debounced value only
@@ -303,6 +306,7 @@ console.log('\n--- motion reduced: still, a press or not ---');
     await click(veil());
     await settle(200);
     check('…and Play is the explicit start it waits for', !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    check('…its veil goes at once, with no fade', !host.querySelector('.vb-veil-leave'), host.querySelector('.vb-veil-leave')?.outerHTML?.slice(0, 120));
     // A redraw after Play (a new width, a theme change) must not read "motion
     // reduced" as "arrives still" again: the reader already asked it to move.
     const playedReduced = scene();
@@ -323,6 +327,8 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('…and under the veil the sketch is out of reach (Tab and a screen reader) until Play', /if \(held\) frame\.inert = true;/.test(p5) && /const play = \(\) => \{[^}]*frame\.inert = false;/.test(p5));
     check('the renderer hands the shell its Play', /ctx\.onStill\?\.\(/.test(p5));
     check('the shell veils both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
+    const css = read('src/index.css');
+    check('the veil\'s fade is short and stops for reduced motion', /\.vb-veil-leave \{\s*animation: vb-veil-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-veil-leave \{\s*animation: none;/.test(css));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the OS will */ }

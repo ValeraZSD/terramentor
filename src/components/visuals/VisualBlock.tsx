@@ -21,7 +21,7 @@ import { FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { motionReduced } from '../../utils/accessibility';
-import PlayOverlay from '../ui/PlayOverlay';
+import PlayOverlay, { PlayVeilLeaving } from '../ui/PlayOverlay';
 
 /** Kinds rendered inside a sandboxed iframe, whose pixels the page cannot read. */
 const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'widget']);
@@ -453,6 +453,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     /** The drawing on the stage is held still, and this plays it. */
     const [held, setHeld] = useState(false);
     const playRef = useRef<(() => void) | null>(null);
+    /** Play was pressed with motion on: the veil's picture fades out over the started drawing. */
+    const [veilLeaving, setVeilLeaving] = useState(false);
+    const veilGone = useCallback(() => setVeilLeaving(false), []);
+    // Held again before the fade ended (a new source): that fade is over.
+    useEffect(() => { if (held) setVeilLeaving(false); }, [held]);
 
     const debouncedCode = useDebounced(code, 350);
     // What we actually render: the AI-repaired spec if we have one, else the source.
@@ -683,6 +688,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         playRef.current = null;
         play?.();
         setHeld(false);
+        setVeilLeaving(!motionReduced());
         // The veil had focus and is going: an animation hands it to its pause
         // button; a sketch's controls are inside its frame, so the stage takes it.
         const stage = containerRef.current;
@@ -1358,6 +1364,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         arriving={arriving}
                     />
                 )}
+                {status === 'ok' && !held && veilLeaving && <PlayVeilLeaving onDone={veilGone} />}
             </div>
             {status === 'ok' && twinHasBody(twin) && <TwinText id={twinId} twin={twin} />}
 
