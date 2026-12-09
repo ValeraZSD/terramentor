@@ -60,6 +60,17 @@ const check = (label, cond, extra = '') => {
     else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${String(extra).slice(0, 400)}` : ''}`); }
 };
 
+// The clock is PINNED, never read: the fixtures' dates, every composed page,
+// the real route and the assertions all see this one instant. Noon UTC, with
+// the learner's zone set to UTC below, keeps them on the same day. A
+// constructor with arguments still builds that date.
+const PINNED_MS = Date.parse('2026-03-04T12:00:00Z');
+const RealDate = globalThis.Date;
+globalThis.Date = class PinnedDate extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [PINNED_MS])); }
+    static now() { return PINNED_MS; }
+};
+
 // A model that never answers: the writer stays on its first step.
 const held = [];
 const stub = createServer((req, res) => { held.push(res); });
@@ -81,6 +92,7 @@ setting('embedding_enabled', 'false');
 setting('feed_widgets', 'false');
 setting('feed_practice', 'false');
 setting('ui_language', 'en');
+setting('time_zone', 'UTC');
 
 const { ROLE_TOPIC } = await import(`${B}nodeRole.js`);
 const { composeFeed } = await import(`${B}feed.js`);
@@ -88,8 +100,8 @@ const { getGateConfig } = await import(`${B}settingsStore.js`);
 const { createApp } = await import(`${B}app.js`);
 const gate = getGateConfig();
 
-// One instant for the fixtures and every composed page: no assertion reads the clock.
-const NOW = new Date();
+// The pinned instant, also passed to every composed page.
+const NOW = new Date(PINNED_MS);
 const day = (n) => new Date(NOW.getTime() + n * 86400000).toISOString().split('T')[0];
 const mkCourse = (name, position, kind = null) => Number(db.prepare('INSERT INTO projects (name, position, start_date, deadline, kind) VALUES (?, ?, ?, ?, ?)')
     .run(name, position, day(-10), day(300), kind).lastInsertRowid);
@@ -247,6 +259,14 @@ console.log('\n--- 4b. a pull for teaching only stays teaching only ---');
     const redoState = nextLessonState(redo);
     check('a plan written over names part 1 as the next, not the part after the old ones',
         redoState?.state === 'writing' && redoState.part === 1, JSON.stringify(redoState));
+}
+
+console.log('\n--- a page is composed for the instant it is given ---');
+{
+    // The stream's focus, and the week it ranks by, read composeFeed's `now`,
+    // not the clock: a page composed for a later day ranks that day.
+    const later = composeFeed({ gate, now: new Date(PINNED_MS + 30 * 86400000), courses: [waves] });
+    check('the stream\'s focus ranks the day the page is composed for', later.capacity?.today === day(30), JSON.stringify(later.capacity?.today));
 }
 
 console.log('\n--- 2b. the real route ---');
@@ -439,6 +459,11 @@ console.log('\n--- the page and the store use them ---');
     check('a lessons-end line still writing or failed asks again when AI settings change',
         /waitingOnWrite\.current = [^;]*courseNext[^;]*'writing'[^;]*'failed'/.test(view));
     check('Try again on the lessons-end line keeps naming the part', /retryCourseNext[\s\S]{0,900}state: 'writing', part: next\.part/.test(store));
+    // A pull the server answered before it took a Try again may land after
+    // "Writing" is shown: the retry count moves again once the server has
+    // answered, on every Try again, so that pull's 'failed' is not taken.
+    check('every Try again moves the retry count again once the server has taken it',
+        (store.match(/await api\.retryLessonWrite\([\w.]+\);\s*lessonRetrySeq\+\+;/g) || []).length === 3);
     // Every page and pull asks each course's marker what comes next: its
     // statements are prepared once, not on every call.
     const gen = readFileSync(fileURLToPath(new URL('../server/feedGen.js', import.meta.url)), 'utf8');

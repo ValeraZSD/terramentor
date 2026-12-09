@@ -738,7 +738,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     const projectScope = !scoped && Number.isInteger(projectId) && projectId > 0 ? projectId : null;
     const { focus, projectInfos, capacity } = scoped
         ? getFocusForNode(nodeId)
-        : getFocusNodes(projectScope ? { projectId: projectScope } : {});
+        : getFocusNodes(projectScope ? { projectId: projectScope, now } : { now });
     // The topic's first lesson, while the writer is on it, or after it failed.
     // Only on that topic's own page: there the page draws the lesson's slot
     // under the Overview (`lessonSlot`, feedPlacement.ts), and while it is
