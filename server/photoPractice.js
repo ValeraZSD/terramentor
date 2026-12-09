@@ -235,8 +235,10 @@ export function answerPhoto(projectId, { photo, picked, attemptId }) {
     const topicOf = (id) => topics.find(t => t.nodeId === id)
         ?? (everyTopic ??= sightTopics(projectId, { keepReported: true })).find(t => t.nodeId === id);
     const pickedTopic = topicOf(picked);
-    if (!pickedTopic) throw statusError(400, 'Pick one of the topics offered');
     const { duplicate, outcome } = recordOnce('sight', attemptId, () => {
+        // Checked inside, so a retry of an answer already written replays it
+        // even if the topic it picked has gone since.
+        if (!pickedTopic) throw statusError(400, 'Pick one of the topics offered');
         const correct = pickedTopic.nodeId === own.nodeId;
         // Proof once per photo: a course keeps a few photos per topic and
         // rounds come back to them, so an answer to a photo met before is

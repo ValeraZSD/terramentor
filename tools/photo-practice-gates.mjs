@@ -348,6 +348,9 @@ const nonePhoto = await answer(asia, chinese.photos[2], chinese.id);
 ok('an example with no photo cannot be answered', nonePhoto.status === 404, nonePhoto.status);
 const offList = await answer(asia, korean.photos[0], asia.topics[2].id);
 ok('a pick that is not one of the course\'s by-sight topics is refused', offList.status === 400 && evidenceRows(korean.id).length === 0, offList.status);
+const replayed = await answer(asia, plainPhoto, asia.topics[2].id, attempt);
+ok('...but a retry of an answer already written replays it, whatever it picks now', replayed.status === 200 && replayed.body?.duplicate === true
+    && replayed.body?.correct === false && evidenceRows(japanese.id).length === 1, JSON.stringify({ s: replayed.status, b: replayed.body?.duplicate }));
 
 // ---- 4. the comparison --------------------------------------------------------------
 section('4. a wrong pick shows both photos, each credited');
