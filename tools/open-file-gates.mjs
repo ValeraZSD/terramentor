@@ -42,7 +42,7 @@ process.env.DB_PATH = join(scratch, 'gate.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.TERRAMENTOR_DESKTOP = '1';
 
-const { openRequest, openFileUrl, registerOpenFile, OPEN_FILE_PARAM } = await import('../desktop/lib.js');
+const { openRequest, openFileUrl, registerOpenFile, writeLaunchPage, OPEN_FILE_PARAM } = await import('../desktop/lib.js');
 const { openFileProof, provesOpenFile, instanceProof, loadInstanceKey, newNonce, ownerCookie } = await import('../server/instanceKey.js');
 const { openRefusal, createOpenedFiles, OPENABLE, MAX_OPENED_BYTES, TOKEN_TTL_MS, MAX_WAITING } = await import('../server/openedFiles.js');
 
@@ -84,6 +84,26 @@ for (const [argv, want] of ARGS) check(`openRequest ${JSON.stringify(argv)}`, op
     const launcher = readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8');
     const windowCalls = [...launcher.matchAll(/openWindow\(([^\n]*)\)/g)].map((m) => m[1]);
     ok('no window the launcher opens is handed the file itself', windowCalls.length > 0 && windowCalls.every((a) => !/\bopening\b/.test(a)), windowCalls.join(' | '));
+
+    // The window opens on a one-time page that spends the owner proof
+    // (writeLaunchPage); the token must survive that hop, or the file opened
+    // by double-click lands on the plain front page.
+    const pageDir = mkdtempSync(join(tmpdir(), 'open-file-launch-'));
+    try {
+        const pageFor = (appUrl) => {
+            const made = writeLaunchPage({ appUrl, key: Buffer.alloc(32, 1), profileDir: pageDir, proof: () => 'v1.1.proof' });
+            return made ? readFileSync(made.page, 'utf8') : '';
+        };
+        const opened = pageFor(openFileUrl('http://127.0.0.1:3001', token));
+        ok('the launch page goes on to the launch address with the token in its fragment',
+            opened.includes(`location.replace("http://127.0.0.1:3001/api/auth/launch?proof=v1.1.proof#${OPEN_FILE_PARAM}=${token}")`), opened);
+        ok('…and the plain window keeps none', pageFor('http://127.0.0.1:3001/').includes('location.replace("http://127.0.0.1:3001/api/auth/launch?proof=v1.1.proof")'));
+        for (const [label, hash] of [['another fragment', '#course=1.abc'], ['a short token', `#${OPEN_FILE_PARAM}=${token.slice(1)}`], ['more after it', `#${OPEN_FILE_PARAM}=${token}&x=<b>`]]) {
+            ok(`…nor one with ${label}`, !pageFor(`http://127.0.0.1:3001/${hash}`).includes('#'));
+        }
+    } finally {
+        rmSync(pageDir, { recursive: true, force: true });
+    }
 }
 
 // The tray program on Windows (desktop/wrappers/Launcher.cs) splits the same

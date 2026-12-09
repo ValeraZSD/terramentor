@@ -457,7 +457,11 @@ export function writeLaunchPage({ appUrl, key, profileDir, proof = ownerProof, n
     let target;
     try {
         const url = new URL(appUrl);
-        target = `${url.origin}/api/auth/launch?proof=${encodeURIComponent(proof(key, Number(url.port) || (url.protocol === 'https:' ? 443 : 80)))}`;
+        // A file the window was asked to open rides along in the fragment
+        // (openFileUrl): a redirect without a fragment of its own keeps the
+        // request's, so it reaches "/" with the cookie.
+        const opening = OPEN_FILE_FRAGMENT.test(url.hash) ? url.hash : '';
+        target = `${url.origin}/api/auth/launch?proof=${encodeURIComponent(proof(key, Number(url.port) || (url.protocol === 'https:' ? 443 : 80)))}${opening}`;
     } catch { return null; }
     const dir = join(profileDir, LAUNCH_PAGE_FOLDER);
     try {
@@ -477,9 +481,10 @@ export function writeLaunchPage({ appUrl, key, profileDir, proof = ownerProof, n
 
 /** The page: go on to the launch address at once, replacing itself in the window's history. */
 export function launchPageHtml(target) {
-    // The address is ours (origin, path, a token of [A-Za-z0-9._-]), but it is
+    // The address is ours (origin, path, a token of [A-Za-z0-9._-], at most an
+    // #open-file=<hex> fragment), but it is
     // written into a script and an attribute, so nothing in it may end either.
-    const safe = String(target).replace(/[^A-Za-z0-9:/?=&%._~-]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+    const safe = String(target).replace(/[^A-Za-z0-9:/?=&%._~#-]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
     return [
         '<!doctype html>',
         '<meta charset="utf-8">',
@@ -656,6 +661,8 @@ export function openRequest(argv) {
 
 /** The fragment the window opens with: read by the page (src/utils/openedCourseLink.ts), never sent to the server. */
 export const OPEN_FILE_PARAM = 'open-file';
+/** That fragment and nothing else: the token the server handed out. */
+const OPEN_FILE_FRAGMENT = new RegExp(`^#${OPEN_FILE_PARAM}=[0-9a-f]{64}$`);
 
 export function openFileUrl(url, token) {
     return `${url.replace(/\/+$/, '')}/#${OPEN_FILE_PARAM}=${token}`;
