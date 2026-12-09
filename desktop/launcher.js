@@ -811,7 +811,9 @@ async function startedMidSwap() {
             if (status?.autostartWindow) autostartWindow = status.autostartWindow;
         } catch { /* a preference, not a requirement */ }
         if (opening != null || shouldOpenWindow({ wantWindow, autostart, autostartWindow, trayHosted })) {
-            openWindow(await windowAddress(ready.url, Number(new URL(ready.url).port)), mode);
+            // The bound port itself: a URL drops 80 and 443, and a file's proof
+            // is made for the port the server checks it on.
+            openWindow(await windowAddress(ready.url, ready.port), mode);
             openedWindow = true;
         } else {
             // The tray host watches this stream for exactly this line and says,

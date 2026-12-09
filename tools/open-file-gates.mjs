@@ -84,6 +84,11 @@ for (const [argv, want] of ARGS) check(`openRequest ${JSON.stringify(argv)}`, op
     const launcher = readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8');
     const windowCalls = [...launcher.matchAll(/openWindow\(([^\n]*)\)/g)].map((m) => m[1]);
     ok('no window the launcher opens is handed the file itself', windowCalls.length > 0 && windowCalls.every((a) => !/\bopening\b/.test(a)), windowCalls.join(' | '));
+    // The proof names the port the server reads off its socket; a URL's port
+    // is '' for 80 and 443, which would make it a proof for port 0.
+    const portArgs = [...launcher.matchAll(/await windowAddress\(([^\n]*?)\)(?:,|;|\))/g)].map((m) => m[1]);
+    ok('the file\'s proof is made for the bound port, never one read back from a URL',
+        portArgs.length >= 2 && portArgs.every((a) => /^\w+\.url, \w+\.port$/.test(a.trim())), portArgs.join(' | '));
 
     // The window opens on a one-time page that spends the owner proof
     // (writeLaunchPage); the token must survive that hop, or the file opened
