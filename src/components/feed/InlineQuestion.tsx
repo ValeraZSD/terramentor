@@ -73,10 +73,13 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     const result = graded;
     // Explain pressed on the question before its first answer: that answer
     // goes up `helped` and is recorded as no evidence. A second try is not
-    // recorded, so help during it changes nothing.
+    // recorded, so help during it changes nothing. Cleared for another
+    // question, not for the same one handed down anew: a feed reload or a
+    // repaired drawing gives a card still on screen a new object.
     const regionRef = useRef<HTMLDivElement>(null);
     const helped = useRef(false);
-    useEffect(() => { helped.current = false; }, [question]);
+    const questionId = question.uuid ?? question.question;
+    useEffect(() => { helped.current = false; }, [questionId]);
     useExplainHelp(regionRef, () => { if (!result) helped.current = true; });
     const format = formatOf(question);
     const hint = answerHint(question, useStore(s => s.forgiveSpelling));
@@ -194,7 +197,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
             {/* Explain on selected text (`SelectionExplain`), before the
                 answer too: then, and while a second try is open, it explains
                 the selected words alone and never answers the question. */}
-            <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open })} data-explainable="">
+            <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open, uncounted: !result })} data-explainable="">
                 <div className="flex items-start gap-2 mb-3">
                     <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />
@@ -277,6 +280,14 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                             <Mark className="w-4 h-4 shrink-0" aria-hidden="true" />
                             {headline}
                         </p>
+                        {/* Marked as any answer, and recorded as no evidence
+                            (`helped`): said right under the verdict, so a
+                            "Correct" does not read as progress made. */}
+                        {result?.helped && (
+                            <p className="text-sm text-slate-700 dark:text-slate-300 mt-1">
+                                {t("You used Explain before answering, so this answer does not count toward your progress.")}
+                            </p>
+                        )}
                         {/* Half right reads as a step, not a failure, and still
                             says plainly that it is not a right answer. */}
                         {said === 'partial' && (

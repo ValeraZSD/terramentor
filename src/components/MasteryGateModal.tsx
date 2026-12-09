@@ -690,9 +690,11 @@ export default function MasteryGateModal({
     // first option takes the focus the answer box held, as in a drill.
     const answerArea = useRef<HTMLDivElement>(null);
     useEffect(() => { setHelped(new Set()); }, [questions]);
+    // Not while a sent sitting waits for its reply either: it is resent as
+    // it went, under the same attempt, and help given now came after it.
     useExplainHelp(answerArea, item => {
         const i = Number(item);
-        if (submitted || !Number.isInteger(i) || i < 0) return;
+        if (submitted || awaitingReply || !Number.isInteger(i) || i < 0) return;
         setHelped(h => (h.has(i) ? h : new Set(h).add(i)));
     });
     useEffect(() => {
@@ -853,7 +855,7 @@ export default function MasteryGateModal({
                                     // Explain on the question's words before Submit
                                     // too (`SelectionExplain`): it never answers it,
                                     // and the answer is left out of the score.
-                                    <div ref={answerArea} {...(() => { const at = questionTopic(q, { nodeId, nodeTitle }); return explainRegion(at.nodeId, at.nodeTitle, 'question', { unanswered: true, item: currentQ }); })()} data-explainable="">
+                                    <div ref={answerArea} {...(() => { const at = questionTopic(q, { nodeId, nodeTitle }); return explainRegion(at.nodeId, at.nodeTitle, 'question', { unanswered: true, uncounted: !awaitingReply, item: currentQ }); })()} data-explainable="">
                                         <div className="flex items-start gap-2 mb-4">
                                             <div className="min-w-0 flex-1 text-slate-800 dark:text-slate-100 font-medium">
                                                 <QuestionStem content={q.question} nodeId={nodeId} surface="mastery-check" media={q.media} mediaSize="review" />

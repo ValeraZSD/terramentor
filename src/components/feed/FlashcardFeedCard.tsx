@@ -51,8 +51,9 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const [flipped, setFlipped] = useState(false);
     const faceRef = useRef<HTMLDivElement>(null);
     // A click turns the card only when it was a tap: the end of a selection
-    // drag on the answer (to Explain a word of it, or copy it) is a click too.
-    const plateTap = useTapGuard(useCallback(() => setFlipped(f => !f), []));
+    // drag on the answer (to Explain a word of it, or copy it) is a click too,
+    // and so is a press that only lets such a selection go.
+    const plateTap = useTapGuard(useCallback(() => setFlipped(f => !f), []), false, true);
     const confirmRate = useConfirmPress<ReviewRating>(`${card.key}:${flipped}`);
     const [saving, setSaving] = useState(false);
     const [ratedWith, setRatedWith] = useState<ReviewRating | null>(null);

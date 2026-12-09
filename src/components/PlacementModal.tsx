@@ -383,7 +383,7 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
                             topic and its question: the topic reads as the
                             question's label, apart from the counter. */}
                         <div ref={questionArea} className="p-5 pt-7 space-y-4" data-explainable=""
-                            {...explainRegion(question.nodeId, question.nodeTitle, 'question', { unanswered: !verdict })}>
+                            {...explainRegion(question.nodeId, question.nodeTitle, 'question', { unanswered: !verdict, uncounted: !verdict })}>
                             <div className="flex items-start gap-2">
                                 <div className="min-w-0 flex-1 space-y-2">
                                     {/* Muted, not the accent: in the accent it read as a

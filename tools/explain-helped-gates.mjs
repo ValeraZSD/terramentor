@@ -12,11 +12,15 @@
  *
  * - a feed question sends its answer up `helped` (the server then writes no
  *   evidence: tools/select-explain-gates.mjs §3b); one with no Explain does not;
+ *   It says so under the verdict, and the same question handed down as a new
+ *   object keeps the press;
  * - the mastery check leaves a helped answer out of the score and of the
  *   sitting it sends, and says so; with too few answered without Explain it
- *   sends nothing and says why;
- * - the review session's card is a region unanswered until its back is shown,
- *   and a press that ends a selection on it does not turn it, while a tap does.
+ *   sends nothing and says why; a press while a sent sitting waits for its
+ *   reply changes nothing in the resend;
+ * - a card (the review session's, the feed's) is a region unanswered until
+ *   its back is shown, and a press that ends a selection on it, or only lets
+ *   one go, does not turn it, while a tap does.
  *
  * Each case mounts the real components with the real store, `api.ts` and i18n
  * in a jsdom page of its own; only `fetch` is replaced. The press itself is
@@ -55,7 +59,8 @@ const bundle = (await esbuild.build({
             import QuestionCard from './src/components/feed/QuestionCard';
             import GlobalFlashcardReview from './src/components/GlobalFlashcardReview';
             import MasteryGateModal from './src/components/MasteryGateModal';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, M: { QuestionCard, GlobalFlashcardReview, MasteryGateModal } };`,
+            import FlashcardFeedCard from './src/components/feed/FlashcardFeedCard';
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, M: { QuestionCard, GlobalFlashcardReview, MasteryGateModal, FlashcardFeedCard } };`,
         resolveDir: ROOT, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -122,6 +127,7 @@ const MCQ = (i = 0) => ({ type: 'multiple_choice', question: `What is two and tw
 const COMMON = { nodeId: 5, nodeTitle: 'Word order', projectId: 1, projectName: 'Dutch', projectColor: '#3b82f6' };
 const QCARD = (i) => ({ ...COMMON, key: `question:${11 + i}`, kind: 'question', feedItemId: 11 + i, source: 'generated', question: MCQ(i) });
 const CONSUME = '/api/feed/consume';
+const HELPED_LINE = 'You used Explain before answering, so this answer does not count toward your progress.';
 const STATS = { itemsDoneToday: 1, cardsReviewedToday: 0, newCardsIntroducedToday: 0 };
 
 function feedCard(p, Card, card) {
@@ -152,7 +158,38 @@ console.log('--- a feed question ---');
     check('Explain pressed before the answer: the answer goes up `helped`, its verdict unchanged',
         second?.body?.result?.helped === true && second.body.result.correct === true, JSON.stringify(second?.body?.result));
     check('...and the verdict still shows', /Correct|Right|correct/i.test(helped.host.textContent), helped.host.textContent.slice(0, 200));
+    check('...with a line saying the answer does not count', helped.host.textContent.includes(HELPED_LINE), helped.host.textContent.slice(-300));
+    const line = [...helped.host.querySelectorAll('p')].find(el => el.textContent === HELPED_LINE);
+    check('...right under the verdict, before the explanation', /Correct/.test(line?.previousElementSibling?.textContent ?? '') && /Two and two/.test(line?.nextElementSibling?.textContent ?? ''),
+        `${line?.previousElementSibling?.textContent} | ${line?.nextElementSibling?.textContent}`);
+    check('...which an answer with no Explain does not have', !plain.host.textContent.includes(HELPED_LINE));
     check('...once answered, the question is no longer unanswered', !helped.host.querySelector('[data-explain-unanswered]'));
+    p.close();
+}
+{
+    // The same question handed down anew while it is on screen (a feed
+    // reload, a repaired drawing): the press before still counts.
+    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    let swap = null;
+    const card = QCARD(2);
+    function Swapping() {
+        const [c, setC] = p.g.React.useState(card);
+        swap = () => setC(was => ({ ...was, question: { ...was.question } }));
+        const done = p.g.useStore(s => !!s.feedDone[c.key]);
+        return p.h(p.g.M.QuestionCard, { card: c, done, onDone() { }, inChapter: true });
+    }
+    const m = p.mount(p.h(Swapping));
+    await p.wait();
+    const region = m.host.querySelector('[data-explain-unanswered]');
+    check('an unanswered feed question tells Explain its answer will not count', !!region?.hasAttribute('data-explain-uncounted'), region?.outerHTML.slice(0, 200));
+    await p.pressExplainIn(m.host);
+    await p.g.act(async () => { swap(); });
+    await p.wait();
+    await p.click(p.buttons(m.host, '4')[0]);
+    await p.wait(300);
+    const sentNow = p.sent(CONSUME)[0];
+    check('a new object for the same question keeps the press: the answer still goes up `helped`',
+        sentNow?.body?.result?.helped === true, JSON.stringify(sentNow?.body?.result));
     p.close();
 }
 
@@ -206,50 +243,110 @@ async function sitting({ minQuestions, helpOn }) {
 }
 
 // ---------------------------------------------------------------------------
-console.log('--- the review session ---');
 {
-    const FC = {
-        id: 9, front: 'de fiets', back: 'the bicycle', project_id: 1, node_id: 5, project_name: 'Dutch', project_color: '#3b82f6', node_title: 'Words',
-        ease_factor: 2.5, interval_days: 3, repetitions: 2, next_review: '2026-12-01T00:00:00.000Z', last_reviewed: '2026-11-28T00:00:00.000Z',
-        stability: 3, difficulty: 5, state: 2, lapses: 0, media: null,
-    };
-    const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC) } });
-    p.mount(p.h(p.g.M.GlobalFlashcardReview, { fetchCards: async () => [FC], onClose() { } }));
+    // A sitting sent whose reply came back cut short: it may be stored, so it
+    // waits with its answers locked as sent, and Submit resends it as it went,
+    // under the same attempt. Explain pressed now comes after that sitting:
+    // the panel does not say the answer will not count, and the resend is
+    // the sitting as it was sent.
+    const questions = [0, 1, 2, 3].map(MCQ);
+    let calls = 0;
+    const p = page({ routes: {
+        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 3, status: 'in_progress', questions }),
+        [CHECK]: () => {
+            if (++calls > 1) return json({ passed: true, pass_threshold: 0.8, completed: false });
+            const cut = new Response('{', { status: 200, headers: { 'Content-Type': 'application/json' } });
+            cut.json = async () => { throw new p.w.SyntaxError('Unexpected end of JSON input'); };
+            return cut;
+        },
+    } });
+    const m = p.mount(p.h(p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
     await p.wait(300);
+    const body = p.w.document.body;
+    for (let i = 0; i < 4; i++) {
+        await p.click(p.buttons(body, '4')[0]);
+        if (i < 3) await p.click(p.buttons(body, 'Next')[0]);
+    }
+    const before = body.querySelector('[data-explain-unanswered]');
+    check('control: a question of the check not sent yet tells Explain its answer will not count', !!before?.hasAttribute('data-explain-uncounted'), before?.outerHTML.slice(0, 200));
+    await p.click(p.buttons(body, 'Submit mastery check')[0]);
+    await p.wait(400);
+    const waiting = body.querySelector('[data-explain-unanswered]');
+    check('fixture: the first send got a reply cut short, and the check waits', calls === 1 && !!waiting, `${calls} calls`);
+    check('...while it waits, Explain is not told the answer will not count', !!waiting && !waiting.hasAttribute('data-explain-uncounted'), waiting?.outerHTML.slice(0, 200));
+    await p.pressExplainIn(body);
+    await p.click(p.buttons(body, 'Submit mastery check')[0]);
+    await p.wait(400);
+    const [first, again] = p.sent(CHECK);
+    check('Explain pressed while it waits: Submit resends the same sitting, same attempt, all four answers',
+        !!again && again.body?.attemptId === first.body?.attemptId && again.body?.review?.length === 4 && again.body?.score === 4,
+        JSON.stringify({ calls, first: first?.body?.attemptId, again: again?.body?.attemptId, review: again?.body?.review?.length, score: again?.body?.score }));
+    check('...and the result leaves no answer out for Explain', !/after you used Explain/.test(body.textContent), body.textContent.slice(-300));
+    m.done(); p.close();
+}
+
+// ---------------------------------------------------------------------------
+const FC = {
+    id: 9, front: 'de fiets', back: 'the bicycle', project_id: 1, node_id: 5, project_name: 'Dutch', project_color: '#3b82f6', node_title: 'Words',
+    ease_factor: 2.5, interval_days: 3, repetitions: 2, next_review: '2026-12-01T00:00:00.000Z', last_reviewed: '2026-11-28T00:00:00.000Z',
+    stability: 3, difficulty: 5, state: 2, lapses: 0, media: null,
+};
+/**
+ * A card that a tap turns: a press that ends with its words selected does not
+ * turn it, nor the next press, which only lets that selection go (a mouse
+ * clears it on the press, so by the click nothing reads as selected); a
+ * plain tap does.
+ */
+async function tapCases(p, plate, where) {
     const doc = p.w.document;
-    const card = doc.querySelector('[data-review-card]');
-    const region = card?.querySelector('[data-explain-node]');
-    check('the card is a region of its topic, unanswered before the flip, its words explainable',
+    const region = plate?.querySelector('[data-explain-node]');
+    check(`${where}: the card is a region of its topic, unanswered before the flip, its words explainable`,
         region?.getAttribute('data-explain-node') === '5' && region.getAttribute('data-explain-kind') === 'card' && region.hasAttribute('data-explain-unanswered') && region.hasAttribute('data-explainable'),
         region?.outerHTML.slice(0, 200) ?? 'no region');
-    check('...and its text can be selected', !/\bselect-none\b/.test(card?.className ?? ''), card?.className);
-    const flipped = () => /the bicycle/.test(card?.textContent ?? '');
-    // A drag that ends with the word selected: the click after it is no tap.
-    const word = [...card.querySelectorAll('*')].find(el => el.childNodes.length === 1 && el.firstChild.nodeType === 3 && /de fiets/.test(el.textContent))?.firstChild;
+    check('...and its text can be selected', !/\bselect-none\b/.test(plate?.className ?? ''), plate?.className);
+    const flipped = () => /the bicycle/.test(plate?.textContent ?? '');
+    const word = [...plate.querySelectorAll('*')].find(el => el.childNodes.length === 1 && el.firstChild.nodeType === 3 && /de fiets/.test(el.textContent))?.firstChild;
     const press = (x) => new p.w.MouseEvent('pointerdown', { bubbles: true, clientX: x, clientY: 10 });
+    const click = (x) => new p.w.MouseEvent('click', { bubbles: true, clientX: x, clientY: 10 });
     await p.g.act(async () => {
-        card.dispatchEvent(press(10));
+        plate.dispatchEvent(press(10));
         const r = doc.createRange(); r.setStart(word, 0); r.setEnd(word, 2);
         p.w.getSelection().removeAllRanges(); p.w.getSelection().addRange(r);
-        card.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, clientX: 60, clientY: 10 }));
+        plate.dispatchEvent(click(60));
     });
     await p.wait();
-    check('a press that selects words on the card does not turn it', !!word && !flipped(), card?.textContent.slice(0, 120));
-    // The next press lets that selection go: still no turn.
+    check('a press that selects words on the card does not turn it', !!word && !flipped(), plate?.textContent.slice(0, 120));
     await p.g.act(async () => {
-        card.dispatchEvent(press(20));
+        plate.dispatchEvent(press(20));
         p.w.getSelection().removeAllRanges();
-        card.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, clientX: 20, clientY: 10 }));
+        plate.dispatchEvent(click(20));
     });
     await p.wait();
-    check('...nor the press that only lets the selection go', !flipped(), card?.textContent.slice(0, 120));
+    check('...nor the press that only lets the selection go', !flipped(), plate?.textContent.slice(0, 120));
     await p.g.act(async () => {
-        card.dispatchEvent(press(20));
-        card.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, clientX: 20, clientY: 10 }));
+        plate.dispatchEvent(press(20));
+        plate.dispatchEvent(click(20));
     });
     await p.wait();
     check('...while a plain tap turns it, and then it is no longer unanswered',
-        flipped() && !card.querySelector('[data-explain-unanswered]'), card?.textContent.slice(0, 120));
+        flipped() && !plate.querySelector('[data-explain-unanswered]'), plate?.textContent.slice(0, 120));
+}
+
+console.log('--- the review session ---');
+{
+    const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC) } });
+    p.mount(p.h(p.g.M.GlobalFlashcardReview, { fetchCards: async () => [FC], onClose() { } }));
+    await p.wait(300);
+    await tapCases(p, p.w.document.querySelector('[data-review-card]'), 'review session');
+    p.close();
+}
+
+console.log('--- a card in the feed ---');
+{
+    const p = page();
+    p.mount(p.h(p.g.M.FlashcardFeedCard, { card: { key: 'flashcard:9', kind: 'flashcard', card: FC, isNew: false }, done: false, onDone() { } }));
+    await p.wait(300);
+    await tapCases(p, p.w.document.querySelector('[data-card-plate]'), 'feed');
     p.close();
 }
 

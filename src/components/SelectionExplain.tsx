@@ -95,6 +95,9 @@ export default function SelectionExplain() {
     const [phase, setPhaseState] = useState<Phase>('offer');
     const [answer, setAnswer] = useState('');
     const [error, setError] = useState('');
+    // Pressed on a question whose answer the surface then leaves out
+    // (`explainRegion` `uncounted`): the panel says so.
+    const [uncounted, setUncounted] = useState(false);
     const [meaning, setMeaning] = useState('');
     const [card, setCard] = useState<CardState>({ kind: 'idle' });
     const boxRef = useRef<HTMLDivElement>(null);
@@ -288,6 +291,7 @@ export default function SelectionExplain() {
         // Told before the model is asked: the help is given at the press,
         // whether or not the answer comes back.
         if (unanswered && region?.isConnected) region.dispatchEvent(new CustomEvent(EXPLAIN_HELP_EVENT, { bubbles: true }));
+        setUncounted(unanswered && !!region?.hasAttribute('data-explain-uncounted'));
         const mine = ++asked.current;
         const { text, sentence, part } = chosen;
         setPhase('explaining');
@@ -391,6 +395,11 @@ export default function SelectionExplain() {
             <p className="text-sm font-semibold text-slate-900 dark:text-white line-clamp-2 break-words">
                 {t("“{{text}}”", { text: chosen?.text ?? '' })}
             </p>
+            {uncounted && phase !== 'write' && (
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                    {t("Your answer to this question will not count toward your progress.")}
+                </p>
+            )}
             {phase === 'explaining' && (
                 <p className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300" role="status">
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

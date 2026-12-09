@@ -289,6 +289,43 @@ if (S) {
     quiz.innerHTML = '<div data-explainable=""><p>See (<button>Parabolas</button>) for the shape.</p></div>';
     r = S.readLessonSelection(select(quiz.querySelector('p').firstChild, 4, quiz.querySelector('p').lastChild, 1), quiz);
     ok('…while a button inside a line of text stays part of that line', r?.text === '(Parabolas)' && r.sentence === 'See (Parabolas) for the shape.', JSON.stringify(r));
+
+    // A question not answered yet (`data-explain-unanswered`, read at the
+    // press): the sentence comes from the one unit both ends sit in, a
+    // paragraph of the stem (`MathText` with `lines`) or one option, never
+    // across the options, which would hand the model every option with the word.
+    const sealedQuiz = (unanswered) => {
+        quiz.innerHTML = `<div${unanswered ? ' data-explain-unanswered=""' : ''}><div data-explainable="">`
+            + '<div><span data-stem-paragraph="">A bike in Dutch is a fiets. Which word below means train</span><span data-stem-paragraph="">Pick one of the three</span></div>'
+            + '<div><button>de fiets</button><button>de auto</button><button>de trein</button></div></div></div>';
+        return { paras: quiz.querySelectorAll('[data-stem-paragraph]'), opts: quiz.querySelectorAll('button'), region: quiz.firstElementChild };
+    };
+    const said = (x) => JSON.stringify(x && x !== 'visual' ? { text: x.text, sentence: x.sentence } : x);
+    let sq = sealedQuiz(true);
+    r = S.readLessonSelection(selectText(sq.opts[2], 'trein'), quiz);
+    ok('unanswered: a word in an option reads that option alone, no other option with it', r?.text === 'trein' && r.sentence === 'de trein', said(r));
+    r = S.readLessonSelection(selectText(sq.paras[0], 'means'), quiz);
+    ok('…a word in the stem reads its sentence in that paragraph: not the next paragraph, not the options',
+        r?.sentence === 'Which word below means train', said(r));
+    r = S.readLessonSelection(selectText(sq.paras[1], 'three'), quiz);
+    ok('…a stem paragraph with no full stop reads as itself alone', r?.sentence === 'Pick one of the three', said(r));
+    r = S.readLessonSelection(select(sq.paras[1].firstChild, 16, sq.opts[0].firstChild, 8), quiz);
+    ok('…and a selection from the stem into an option reads the selected text alone',
+        r?.text === 'three de fiets' && r.sentence === r.text, said(r));
+    // A drill's prompt: words in spans of their own, marked one unit.
+    quiz.innerHTML = '<div data-explain-unanswered=""><div data-explainable=""><p>Translate into Dutch</p>'
+        + '<div data-explain-unit=""><span>the old </span><span>bicycle</span></div><div><button>fiets</button></div></div></div>';
+    r = S.readLessonSelection(selectText(quiz.querySelectorAll('span')[1], 'bicycle'), quiz);
+    ok('…a drill\'s prompt (`data-explain-unit`) reads as one unit, without the label or the options', r?.sentence === 'the old bicycle', said(r));
+    // The same question answered: read across the question, as before.
+    sq = sealedQuiz(false);
+    r = S.readLessonSelection(selectText(sq.opts[2], 'trein'), quiz);
+    ok('answered, the same word reads its sentence across the question as before', !!r?.sentence.includes('de fiets de auto de trein'), said(r));
+    ok('…and the part keeps a space between the stem\'s paragraphs', !!r?.part.includes('means train Pick one of the three'), JSON.stringify(r?.part));
+    // Read once answered, then a second try opens before the press: the
+    // answered reading is not reused for the question now unanswered.
+    sq.region.setAttribute('data-explain-unanswered', '');
+    ok('…and a reading made while answered is not reused once the question is unanswered again', r?.sentence === 'de trein', said(r));
     quiz.remove();
     window.getSelection().removeAllRanges();
 }
@@ -357,6 +394,7 @@ if (S) {
 // ---- stub model --------------------------------------------------------------------
 const modelCalls = [];
 const ANSWER = 'Modal verbs are helping verbs such as kunnen (can) and moeten (must) that say whether something is possible or needed.';
+const UNCOUNTED_LINE = 'Your answer to this question will not count toward your progress.';
 let cold = ANSWER;
 const stub = createServer((req, res) => {
     let raw = '';
@@ -628,10 +666,10 @@ if (C) {
 
     // One host for the page, as the layout mounts it; the text is a region
     // marked the way the app marks one (`explainRegion`).
-    async function mountLesson(html, { kind = 'lesson', unanswered = false, item, focusable = true } = {}) {
+    async function mountLesson(html, { kind = 'lesson', unanswered = false, uncounted = false, item, focusable = true } = {}) {
         const article = doc.createElement('article');
         if (focusable) article.tabIndex = -1;
-        for (const [k, v] of Object.entries(S.explainRegion(7, 'Modal verbs', kind, { unanswered, item }))) article.setAttribute(k, v);
+        for (const [k, v] of Object.entries(S.explainRegion(7, 'Modal verbs', kind, { unanswered, uncounted, item }))) article.setAttribute(k, v);
         article.innerHTML = `<div data-explainable="">${html}</div>`;
         doc.body.appendChild(article);
         const host = doc.createElement('div');
@@ -889,7 +927,7 @@ if (C) {
     // the answer that follows counts as helped, and sends no text around it.
     globalThis.__calls = [];
     m = await mountLesson('<p>A quadratic equation has a discriminant of zero. Which statement is right?</p><ul><li>The vertex is on the axis.</li></ul>',
-        { kind: 'question', unanswered: true, item: 3 });
+        { kind: 'question', unanswered: true, uncounted: true, item: 3 });
     const heard = [];
     m.article.addEventListener(S.EXPLAIN_HELP_EVENT, (e) => heard.push(e.target.getAttribute('data-explain-item')));
     selectText(m.article, 'discriminant');
@@ -904,11 +942,13 @@ if (C) {
         JSON.stringify(q));
     ok('…and tells the question it was helped, naming its item', heard.length === 1 && heard[0] === '3', JSON.stringify(heard));
     ok('…and the answer shows', bar()?.textContent.includes(ANSWER), bar()?.textContent.slice(0, 200));
+    ok('…with a line saying the answer to the question will not count (the surface leaves it out: `uncounted`)',
+        !!bar()?.textContent.includes(UNCOUNTED_LINE), bar()?.textContent.slice(0, 300));
     await act(async () => { bar() && [...bar().querySelectorAll('button')].find(b => b.textContent.trim() === 'Close')?.click(); });
     await settle();
     // Answered with the text still selected: read at the press, so it goes
     // as an answered question with the text around it, and tells nobody.
-    await act(async () => { m.article.removeAttribute('data-explain-unanswered'); });
+    await act(async () => { m.article.removeAttribute('data-explain-unanswered'); m.article.removeAttribute('data-explain-uncounted'); });
     selectText(m.article, 'discriminant');
     await fire();
     await act(async () => { button('Explain')?.click(); });
@@ -917,6 +957,7 @@ if (C) {
     ok('once answered, the press sends the question with the text around it, not unanswered, and tells nobody',
         q.length === 2 && q[1][5] === 'question' && /Which statement is right\?/.test(q[1][4] ?? '') && /vertex is on the axis/.test(q[1][4] ?? '') && q[1][6] === false && heard.length === 1,
         JSON.stringify(q[1]) + ' heard ' + heard.length);
+    ok('…and says nothing about the answer not counting', !!bar() && !bar().textContent.includes(UNCOUNTED_LINE), bar()?.textContent.slice(0, 300));
     await act(async () => { bar() && [...bar().querySelectorAll('button')].find(b => b.textContent.trim() === 'Close')?.click(); });
     await settle();
     // A second try opened while the answer was selected: unanswered again at the press.
@@ -927,6 +968,7 @@ if (C) {
     q = calls('explainSelection');
     ok('…and unanswered again in the moment before a press (a second try), it goes as unanswered and tells the question',
         q.length === 3 && q[2][4] === '' && q[2][6] === true && heard.length === 2, JSON.stringify(q[2]) + ' heard ' + heard.length);
+    ok('…but a second try is not recorded either way, so no line says it will not count', !!bar() && !bar().textContent.includes(UNCOUNTED_LINE), bar()?.textContent.slice(0, 300));
     await act(async () => { bar() && [...bar().querySelectorAll('button')].find(b => b.textContent.trim() === 'Close')?.click(); });
     window.getSelection().removeAllRanges();
     await fire();
@@ -1171,35 +1213,44 @@ ok('the lesson\'s text and the earlier parts\' text are marked explainable',
     /<div ref=\{bodyRef\} data-explainable="">/.test(lesson) && /<section key=\{p\.partIndex\} data-explainable=""/.test(lesson));
 const inlineQ = read('src/components/feed/InlineQuestion.tsx');
 ok('a question is a region unanswered until it is answered, and while its second try is open',
-    /\{\.\.\.explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: !result \|\| open \}\)\} data-explainable=""/.test(inlineQ));
+    /\{\.\.\.explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: !result \|\| open, uncounted: !result \}\)\} data-explainable=""/.test(inlineQ));
 ok('…and its first answer goes up helped when Explain was pressed on it before',
     /useExplainHelp\(regionRef, \(\) => \{ if \(!result\) helped\.current = true; \}\)/.test(inlineQ) && /onGraded\(helped\.current \? \{ \.\.\.res, helped: true \} : res\)/.test(inlineQ));
 const feedCard = read('src/components/feed/FlashcardFeedCard.tsx');
 ok('a flashcard is a region unanswered until its back is shown',
     /data-explainable=""\s*\{\.\.\.explainRegion\(fc\.node_id, fc\.node_title, 'card', \{ unanswered: !flipped \}\)\}/.test(feedCard));
-ok('…and a selection on it does not turn it: the plate flips on a tap only (useTapGuard)',
-    /const plateTap = useTapGuard\(/.test(feedCard) && /\{\.\.\.\(locked \? \{\} : plateTap\)\}/.test(feedCard) && !/onClick=\{\(\) => !locked && setFlipped/.test(feedCard));
+ok('…and a selection on it does not turn it, nor a press that lets one go: the plate flips on a tap only (useTapGuard)',
+    /const plateTap = useTapGuard\([\s\S]{0,80}\), false, true\);/.test(feedCard) && /\{\.\.\.\(locked \? \{\} : plateTap\)\}/.test(feedCard) && !/onClick=\{\(\) => !locked && setFlipped/.test(feedCard));
 const review = read('src/components/GlobalFlashcardReview.tsx');
 ok('the review session\'s card is a region unanswered until its back is shown, its text selectable',
     /data-explainable=""\s*\{\.\.\.explainRegion\(currentCard\.node_id, currentCard\.node_title, 'card', \{ unanswered: !queue\.flipped \}\)\}/.test(review)
     && !/data-review-card[\s\S]{0,400}select-none/.test(review));
 ok('…and turns on a tap only (useTapGuard), never on a press that lets a selection on it go',
-    /const plateTap = useTapGuard\(/.test(review) && /onClick=\{e => \{ if \(!heldSelection\.current\) plateTap\.onClick\(e\); \}\}/.test(review) && !/onClick=\{\(\) => queue\.setFlipped\(!queue\.flipped\)\}/.test(review));
+    /const plateTap = useTapGuard\([\s\S]{0,80}\), false, true\);/.test(review) && /data-review-card\s*onPointerDown=\{plateTap\.onPointerDown\}\s*onClick=\{plateTap\.onClick\}/.test(review) && !/onClick=\{\(\) => queue\.setFlipped\(!queue\.flipped\)\}/.test(review));
 ok('…and its keys (Space, 1-4) stand down while the Explain panel holds the focus',
     /closest\?\.\('\[data-selection-explain\]'\)\) return;/.test(read('src/hooks/useFlashcardKeys.ts')));
 // Every surface that shows a question or a card to answer or rate is a region,
 // unanswered while it is still a test. Out: the mock exam (an exam: the host is
 // not mounted there) and the assistant's proposals (no course text yet).
 const surfaces = [
-    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, item: currentQ \}\)/],
-    ['placement, until its verdict', 'src/components/PlacementModal.tsx', /explainRegion\(question\.nodeId, question\.nodeTitle, 'question', \{ unanswered: !verdict \}\)/],
-    ['a drill, until its feedback', 'src/components/drills/DrillPlayer.tsx', /explainRegion\(spec\.nodeId, spec\.nodeTitle \?\? '', 'question', \{ unanswered: !feedback \}\)/],
+    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, uncounted: !awaitingReply, item: currentQ \}\)/],
+    ['placement, until its verdict', 'src/components/PlacementModal.tsx', /explainRegion\(question\.nodeId, question\.nodeTitle, 'question', \{ unanswered: !verdict, uncounted: !verdict \}\)/],
+    ['a drill, until its feedback', 'src/components/drills/DrillPlayer.tsx', /explainRegion\(spec\.nodeId, spec\.nodeTitle \?\? '', 'question', \{ unanswered: !feedback, uncounted: !feedback \}\)/],
     ['paper practice, until its result', 'src/components/feed/PracticeCard.tsx', /explainRegion\(card\.nodeId, card\.nodeTitle, 'question', \{ unanswered: phase !== 'result' \}\)/],
     ['a question asked before a part (never answered here)', 'src/components/feed/LessonPrompts.tsx', /explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: true \}\)/],
     ['an answered question on a results list', 'src/components/answer/AnswerReviewItem.tsx', /explainRegion\(helpTopic\.nodeId, helpTopic\.nodeTitle \?\? nodeTitle, 'question'\)/],
     ['a question still shaky, on the topic\'s evidence', 'src/components/evidence/TopicEvidence.tsx', /explainRegion\(nodeId, title, 'question'\)/],
 ];
 for (const [what, file, re] of surfaces) ok(`a region: ${what}`, re.test(read(file)), file);
+// `uncounted` where the surface leaves the answer after Explain out of what it
+// records (the panel then says so); never where nothing is recorded (paper
+// practice, a question before a part) nor on a card, whose rating stays the
+// learner's own.
+const uncountedIn = ['src/components/feed/InlineQuestion.tsx', 'src/components/MasteryGateModal.tsx', 'src/components/PlacementModal.tsx', 'src/components/drills/DrillPlayer.tsx'];
+const countedIn = ['src/components/feed/PracticeCard.tsx', 'src/components/feed/LessonPrompts.tsx', 'src/components/feed/FlashcardFeedCard.tsx', 'src/components/GlobalFlashcardReview.tsx'];
+ok('the four surfaces that leave a helped answer out say so (`uncounted`); paper practice, prompts and cards do not',
+    uncountedIn.every(f => /explainRegion\([^\n]*uncounted: /.test(read(f))) && countedIn.every(f => !/uncounted/.test(read(f))),
+    JSON.stringify([...uncountedIn.filter(f => !/explainRegion\([^\n]*uncounted: /.test(read(f))), ...countedIn.filter(f => /uncounted/.test(read(f)))]));
 const helpedHere = [
     ['the mastery check leaves a helped answer out of the score and of what it sends', 'src/components/MasteryGateModal.tsx',
         /const left = \(i: number\) => out\.has\(i\) \|\| unmarked\.has\(i\) \|\| helpedOut\.has\(i\);/],

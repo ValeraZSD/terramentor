@@ -57,14 +57,16 @@ export const EXPLAIN_HELP_EVENT = 'explainhelp';
  * is still a test (a question before its answer, a card before its back is
  * shown): Explain still works there, on the selected words alone, and the
  * region is told (`EXPLAIN_HELP_EVENT`), so the answer that follows counts as
- * helped. `item` names the item, where one list holds several.
+ * helped. `uncounted`, with `unanswered`: the surface leaves that answer out
+ * of what it records, and the Explain panel says so. `item` names the item,
+ * where one list holds several.
  * Nothing at all without a topic: there is nothing to explain it from.
  */
 export function explainRegion(
     nodeId: number | null | undefined,
     title: string | null | undefined,
     kind: ExplainKind,
-    { unanswered = false, item }: { unanswered?: boolean; item?: string | number } = {},
+    { unanswered = false, uncounted = false, item }: { unanswered?: boolean; uncounted?: boolean; item?: string | number } = {},
 ): Record<string, string> {
     if (typeof nodeId !== 'number' || !Number.isInteger(nodeId) || nodeId <= 0) return {};
     return {
@@ -72,6 +74,7 @@ export function explainRegion(
         'data-explain-title': title ?? '',
         'data-explain-kind': kind,
         ...(unanswered ? { 'data-explain-unanswered': '' } : {}),
+        ...(unanswered && uncounted ? { 'data-explain-uncounted': '' } : {}),
         ...(item != null ? { 'data-explain-item': String(item) } : {}),
     };
 }
@@ -124,9 +127,16 @@ function elementOf(node: Node | null): Element | null {
 
 /** Elements that stand as their own block: read with a space before them,
  *  since JSX puts none between siblings (`<p>a</p><p>b</p>` reads "ab"). */
-const SPACED = `${BLOCK}, div, section, article, header, footer, aside, nav, figure, table, tr, ul, ol, dl, details, summary, form, fieldset`;
+const SPACED = `${BLOCK}, div, section, article, header, footer, aside, nav, figure, table, tr, ul, ol, dl, details, summary, form, fieldset, [data-stem-paragraph]`;
 /** A question's options and the like: apart, as tiles, unless they sit inside a line of text. */
 const TILE = 'button, label';
+/**
+ * Where the sentence of a question not answered yet is read from: one
+ * paragraph, one option, one paragraph of a stem (`MathText` with `lines`), or
+ * what a surface marks as one (`data-explain-unit`, a drill's prompt). Read
+ * from the whole question, a word in one option would carry every option.
+ */
+const UNIT = `${BLOCK}, ${TILE}, [data-stem-paragraph], [data-explain-unit]`;
 /** A field a typed answer shows in, read as its value. */
 const FIELD = 'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="number"]';
 
@@ -245,19 +255,24 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
     const block = common && startHome.contains(common) ? common : startHome;
     // The sentence and the part are read on first use (the press), not on
     // every selectionchange of a drag: across paragraphs `block` is the whole part.
-    let sentence: string | undefined;
-    const readSentence = () => {
-        if (!block.contains(range.startContainer)) return text;
+    // A question not answered yet (asked at the press, as `SelectionExplain`
+    // does): only the one unit both ends sit in (`UNIT`), or the selection alone.
+    const sealedNow = () => !!startEl.closest('[data-explain-unanswered]');
+    const sentences: { open?: string; sealed?: string } = {};
+    const readSentence = (sealed: boolean) => {
+        const unit = sealed ? elementOf(range.commonAncestorContainer)?.closest(UNIT) : block;
+        const home = unit && startHome.contains(unit) ? unit : null;
+        if (!home || !home.contains(range.startContainer)) return text;
         // How much of the block's reading comes before a point in it, measured
         // on the same reading as the whole: a formula before the selection
         // counts as its TeX, a block as its leading space, on both sides.
         const upTo = (node: Node, offset: number) => {
-            const r = block.ownerDocument.createRange();
-            r.selectNodeContents(block);
+            const r = home.ownerDocument.createRange();
+            r.selectNodeContents(home);
             r.setEnd(node, offset);
             return readRange(r).length;
         };
-        const whole = readable(block, block.parentElement);
+        const whole = readable(home, home.parentElement);
         let from = Math.min(upTo(range.startContainer, range.startOffset), whole.length);
         let to = Math.min(whole.length, Math.max(from, upTo(range.endContainer, range.endOffset)));
         // An end on the edge of a block lands on the space read between two.
@@ -283,8 +298,10 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
     return {
         text, tooLong: text.length > SELECTION_MAX, term: isTerm(text),
         get sentence() {
-            sentence ??= unchanged() ? readSentence() : text;
-            return sentence;
+            const sealed = sealedNow();
+            const key = sealed ? 'sealed' : 'open';
+            sentences[key] ??= unchanged() ? readSentence(sealed) : text;
+            return sentences[key];
         },
         get part() {
             part ??= unchanged() ? readPart() : '';

@@ -573,7 +573,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
             {/* Explain on the item's words (`SelectionExplain`), before the
                 answer too: then it never answers it, and the round is not scored. */}
             <div ref={itemArea} className="relative py-1" data-explainable=""
-                {...explainRegion(spec.nodeId, spec.nodeTitle ?? '', 'question', { unanswered: !feedback })}>
+                {...explainRegion(spec.nodeId, spec.nodeTitle ?? '', 'question', { unanswered: !feedback, uncounted: !feedback })}>
                 {/* The verdict, said: there from the first item, so the words
                     are a change a screen reader reads, emptied for the next. */}
                 <p className="sr-only" role="status">
@@ -609,7 +609,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                     {(currentItem.context || spec.promptLabel) && (
                         <p className={`mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400 ${promptLong ? 'text-start' : 'text-center'}`}><MathText content={currentItem.context || spec.promptLabel || ''} /></p>
                     )}
-                    <div className={`mt-2 ${promptMedia.length ? 'mb-3' : 'mb-5'} font-semibold text-slate-900 dark:text-white break-words ${promptSize} ${promptLong ? 'text-start leading-snug' : 'text-center leading-tight'}`}>
+                    <div data-explain-unit="" className={`mt-2 ${promptMedia.length ? 'mb-3' : 'mb-5'} font-semibold text-slate-900 dark:text-white break-words ${promptSize} ${promptLong ? 'text-start leading-snug' : 'text-center leading-tight'}`}>
                         <MathText content={currentItem.prompt} />
                     </div>
                     {/* A listening card's sound IS the question: played as the
