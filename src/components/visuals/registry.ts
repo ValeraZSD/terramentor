@@ -99,6 +99,15 @@ export interface VisualContext {
     still?: boolean;
     /** Called once a still drawing is on its frame, with the call that plays it. */
     onStill?: (play: () => void) => void;
+    /**
+     * The reader paused the running drawing (a click on the picture, or the
+     * renderer's own pause): it stands where it stopped, and the shell covers
+     * it with its Play again; calling `resume` runs it on from that frame and
+     * gives the renderer's controls back. Only a host with that Play passes
+     * this; without it a click on the picture does nothing (the settings
+     * gallery) and a renderer's own pause pauses in place.
+     */
+    onPaused?: (resume: () => void) => void;
 }
 
 /**

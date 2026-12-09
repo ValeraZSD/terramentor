@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { cx } from './vocabulary';
 
 /**
@@ -9,30 +9,41 @@ import { cx } from './vocabulary';
  * mark in the middle that says what the tap does: a play sign in a ring, drawn
  * in lines, the outline play of Apple's SF Symbols (`play.circle`), Material
  * Symbols (`play_circle`, outlined) and lucide (`CirclePlay`). The drawing
- * under it waits at half strength (index.css `.vb-held`), so the mark reads
- * first and the picture is plainly not running yet. A labelled button rather
- * than an icon alone for assistive tech (Polaris VideoThumbnail), and obvious,
- * because learners miss a simulation's small play control (PhET's design
- * research on its simulations).
+ * under it waits at 70% strength (index.css `.vb-held`), so the mark reads
+ * first and the picture is plainly not running yet. The same button comes
+ * back when the reader pauses the drawing, and plays it on from there. A
+ * labelled button rather than an icon alone for assistive tech (Polaris
+ * VideoThumbnail), and obvious, because learners miss a simulation's small
+ * play control (PhET's design research on its simulations).
  *
  * The mark is in the theme's ink (near black on light paper, near white on
  * dark), never the accent: a drawing is mostly accent lines, and an accent
  * mark merged with them. It sits on a disc of the stage's own paper a little
  * wider than its ring, so it stays whole where a line of the picture crosses
  * it and nothing of the picture runs through it, at full strength too
- * (Higher contrast and forced colours do not dim). Sized in rem (4rem, 64px at 100%), so the interface scale grows
- * it with the text. It never moves unless motion is on and the pointer can hover.
+ * (Higher contrast and forced colours do not dim). Sized in rem (4rem, 64px
+ * at 100%), so the interface scale grows it with the text. It never moves
+ * unless motion is on and the pointer can hover.
  */
-export default function PlayOverlay({ label, onPlay, arriving = false }: {
+export default function PlayOverlay({ label, onPlay, arriving = false, entering = false, takeFocus = false }: {
     /** What the press plays ("Play the animation"): the button's whole name. */
     label: string;
     /** `hovered`: a pointer rested on it at the press, so its mark had grown. */
     onPlay: (hovered: boolean) => void;
     /** Arrives with the stage it covers (the stage's first paint). */
     arriving?: boolean;
+    /** Comes back over a drawing the reader just paused: the mark fades in (`.vb-play-enter`). */
+    entering?: boolean;
+    /** The pause was pressed with focus in the drawing: focus moves here, so a key plays it on. */
+    takeFocus?: boolean;
 }) {
+    const ref = useRef<HTMLButtonElement>(null);
+    // On mount only: the pause that brought it back took focus with it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => { if (takeFocus) ref.current?.focus({ preventScroll: true }); }, []);
     return (
         <button
+            ref={ref}
             type="button"
             aria-label={label}
             title={label}
@@ -41,7 +52,7 @@ export default function PlayOverlay({ label, onPlay, arriving = false }: {
             // outline-none is a transparent one, which they paint): the card
             // clips it to a stray line along the toolbar, and the mark's ring
             // already shows the focus.
-            className={cx(OVER, 'group cursor-pointer outline-none forced-colors:outline-0', arriving && 'vb-arrive')}
+            className={cx(OVER, 'group cursor-pointer outline-none forced-colors:outline-0', arriving && 'vb-arrive', entering && 'vb-play-enter')}
         >
             <Mark />
         </button>

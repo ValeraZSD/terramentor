@@ -79,6 +79,39 @@ export const HELD_CLOCK_JS = `
         window.loop();
     }`;
 
+/**
+ * When a press pauses the sketch, inlined into the bootstrap beside
+ * HELD_CLOCK_JS (and after PAUSABLE; send() is the bootstrap's): a running
+ * sketch, for a host that shows it paused (VisualBlock's Play). Not one held
+ * already (hold() is a noLoop()), not one that stopped itself (a noLoop() at
+ * its end stays), never one that answers the mouse or a touch itself (the
+ * press is the sketch's then), and never a press on one of its own controls
+ * (createSlider(), createButton() and the rest are pressed, not the picture).
+ * A key on the host's stage asks by the same rule, with no target.
+ * tools/still-first-gates.mjs runs this text as is.
+ */
+export const CLICK_PAUSE_JS = `
+    function ownsTheMouse() {
+        var own = ['mousePressed', 'mouseReleased', 'mouseClicked', 'doubleClicked', 'mouseDragged', 'mouseWheel', 'touchStarted', 'touchMoved', 'touchEnded'];
+        for (var i = 0; i < own.length; i++) if (typeof window[own[i]] === 'function') return true;
+        return false;
+    }
+    function onAControl(t) {
+        return !!(t && t.closest && t.closest('a, button, input, select, textarea, label, summary, [contenteditable], [tabindex]'));
+    }
+    function pressPauses(target) {
+        return typeof window.isLooping === 'function' && window.isLooping() && !ownsTheMouse() && !onAControl(target);
+    }
+    function pauseHere(target) {
+        if (!PAUSABLE || !pressPauses(target)) return;
+        hold();
+        send('paused');
+    }
+    function showCursor(target) {
+        var c = PAUSABLE && pressPauses(target) ? 'pointer' : '';
+        if (document.documentElement.style.cursor !== c) document.documentElement.style.cursor = c;
+    }`;
+
 // Helper library injected ahead of every sketch (documented for the model in
 // VISUALS_GUIDE, server/ai.js). Arrowhead trig and label layout are exactly
 // what a small local model hallucinates (rotated-90° heads, labels positioned
@@ -114,9 +147,11 @@ function legend(entries) {
  * posts `play`, and its own reduced-motion overlay is left out, since the
  * button is that overlay. `moving`: the host says the reader already asked for
  * it to run (`ctx.still === false`), so reduced motion does not stop it again
- * when it is drawn anew (a resize, a theme change).
+ * when it is drawn anew (a resize, a theme change). `pausable`: the host
+ * shows it paused under that Play (`ctx.onPaused`), so a click in the running
+ * sketch holds it and says `paused` (CLICK_PAUSE_JS).
  */
-export function buildSketchDoc(sketch: string, token: string, validate: boolean, themeJs: string, { still = false, moving = false }: { still?: boolean; moving?: boolean } = {}): string {
+export function buildSketchDoc(sketch: string, token: string, validate: boolean, themeJs: string, { still = false, moving = false, pausable = false }: { still?: boolean; moving?: boolean; pausable?: boolean } = {}): string {
     const stopForMotion = !still && !moving && motionReduced();
     // Blank-canvas guard (probe only): a draw() with off-screen coordinates or
     // no real drawing runs fine but renders nothing. After the manual first
@@ -204,13 +239,23 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
 (function () {
     var TOKEN = ${JSON.stringify(token)};
     var STILL = ${still ? 'true' : 'false'};
+    var PAUSABLE = ${pausable ? 'true' : 'false'};
     // The host's Play may land before the first frame does: then it never stops.
     var playAsked = false;
     var reported = false;
     // Held, the sketch's time stands still (HELD_CLOCK_JS).
 ${HELD_CLOCK_JS}
+${CLICK_PAUSE_JS}
     function send(type, extra) {
         try { parent.postMessage(Object.assign({ __p5: TOKEN, type: type }, extra || {}), '*'); } catch (e) {}
+    }
+    // A click in the running sketch pauses it under the host's Play, which
+    // runs it on from there (the same play message as the first one). A real
+    // press only: the sketch's own code clicking its controls is not one.
+    // Where a press pauses, the pointer says so.
+    if (PAUSABLE) {
+        document.addEventListener('click', function (e) { if (e.isTrusted) pauseHere(e.target); });
+        document.addEventListener('pointermove', function (e) { showCursor(e.target); });
     }
     function overlay(text, isError) {
         var d = document.createElement('div');
@@ -247,11 +292,13 @@ ${HELD_CLOCK_JS}
     ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach(function (t) {
         window.addEventListener(t, active, { capture: true, passive: true });
     });
-    // The THREE things the host may ask a running sketch to do, each of them a
-    // doorbell: react (nudge), draw itself as switched off (mute), and run
-    // (play, for a sketch held still under the host's Play button). A sketch
-    // that defines the function gets it called; every other sketch ignores the
-    // first two, nothing comes back, and nothing else is accepted.
+    // The FOUR things the host may ask a running sketch to do, each of them a
+    // doorbell: react (nudge), draw itself as switched off (mute), run (play,
+    // for a sketch held still under the host's Play button), and pause (a key
+    // on the host's stage, by the click's own rule; it answers paused as a
+    // click does). A sketch that defines the function gets it called; every
+    // other sketch ignores the first two, nothing else comes back, and nothing
+    // else is accepted.
     //
     // (No backticks in here: this whole bootstrap is a template literal, and
     // one in a comment ends the string — it cost a round.)
@@ -268,11 +315,12 @@ ${HELD_CLOCK_JS}
         try {
             if (e.data.type === 'nudge' && typeof window.nudge === 'function') window.nudge();
             else if (e.data.type === 'mute' && typeof window.setMuted === 'function') window.setMuted(!!e.data.on);
+            else if (e.data.type === 'pause') pauseHere();
             else if (e.data.type === 'play') {
                 playAsked = true;
                 var tap = document.querySelector('[data-p5-play]');
                 if (tap) tap.remove();
-                if (window.loop) resume();
+                if (window.loop) { resume(); showCursor(); }
             }
         } catch (err) { fail(err && err.message ? err.message : err); }
     });
@@ -300,6 +348,7 @@ ${geomGuard}
                 try { if (typeof window.draw === 'function') window.draw(); } catch (e) {}${geomVerdict}${blankCheck}
                 // Held for the host's Play: this frame is the still picture.
                 if (STILL && !playAsked && window.noLoop) hold();
+                showCursor();
                 // Grace window: a setup() that throws right after createCanvas()
                 // must report the error, not a premature ok.
                 setTimeout(function () {
@@ -453,7 +502,7 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
     // already proved the first frame renders — no need to re-judge on replay.
     // Held for the shell's Play (`ctx.still`), it stops on its first frame.
     const held = !!ctx.still;
-    const stopShowing = showInSandbox(frame, buildSketchDoc(sketch, token, false, themeJs, { still: held, moving: ctx.still === false }));
+    const stopShowing = showInSandbox(frame, buildSketchDoc(sketch, token, false, themeJs, { still: held, moving: ctx.still === false, pausable: !!ctx.onPaused }));
 
     // The shell's Play. Pressed before the sandbox has booted, the message
     // finds no listener, so it is sent again when the sketch says it is up.
@@ -474,7 +523,20 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
         // after the checks above, and from nowhere else.
         if (e.data.type === 'active') reportFrameActivity();
         if (e.data.type === 'ok' && e.data.h) frame.style.height = `${Math.min(e.data.h, MAX_HEIGHT)}px`;
-        if (e.data.type === 'ok' && played) play();
+        // Up while the shell shows it held or paused (up again, too: moving a
+        // frame reloads it, sandboxFrame.ts): it holds as well, rather than
+        // run under the Play. Otherwise a Play that came first is sent again.
+        if (e.data.type === 'ok') {
+            if (frame.inert) frame.contentWindow?.postMessage({ __p5: token, type: 'pause' }, '*');
+            else if (played) play();
+        }
+        // Paused by a click in it, or a key on the stage: out of reach under
+        // the shell's Play again, which runs it on from the frame it stopped
+        // on. Once: a second word while it waits there changes nothing.
+        if (e.data.type === 'paused' && ctx.onPaused && !frame.inert) {
+            frame.inert = true;
+            ctx.onPaused(play);
+        }
     };
     window.addEventListener('message', onMessage);
 

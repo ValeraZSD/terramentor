@@ -8,7 +8,7 @@
 // reader who scrolled to it met it halfway through. Video players and the
 // learning apps that show motion start on a still frame with a play button
 // over it; the reader starts it. So a drawn ```animation or ```p5 now arrives
-// paused on its frame at half strength, under one Play button with an
+// paused on its frame at 70% strength, under one Play button with an
 // outline mark (src/components/ui/PlayOverlay.tsx), and:
 //   - Play runs it from its start, and the strip's pause and replay take
 //     over, with focus on pause (the button that held it is gone);
@@ -17,6 +17,9 @@
 //   - with motion reduced, everything arrives still, a press or not;
 //   - after Play, a resize or a theme change does not cover it again; a new
 //     source does;
+//   - in a lesson, a click on the running drawing (or the strip's pause)
+//     pauses it under the same Play, which runs it on from that frame;
+//     outside one (the settings gallery) a click on it does nothing;
 //   - a drawing that is not ready keeps its own states (no Play over an
 //     offer, a progress line or an error), and a graph or a widget is never
 //     held: they do not move by themselves.
@@ -163,6 +166,11 @@ await esbuild.build({
             import * as React from 'react';
             import { createRoot } from 'react-dom/client';
             import VisualBlock from './src/components/visuals/VisualBlock';
+            import renderAnimation from './src/components/visuals/renderAnimation';
+            import { readVisualPalette } from './src/components/visuals/palette';
+            // The renderer as a host with no Play of its own draws it (the settings gallery).
+            globalThis.__renderAnimation = renderAnimation;
+            globalThis.__palette = readVisualPalette('light:#ffffff');
             const act = React.act;
             globalThis.__act = (fn) => act(fn);
             globalThis.__mount = (el, props) => {
@@ -233,7 +241,7 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     const v = playButton();
     check('…the button spans the stage it sits on (one button over the whole picture)', !!v && /(^|\s)absolute(\s|$)/.test(v.className) && /(^|\s)inset-0(\s|$)/.test(v.className), v?.className);
     check('…inside the card that clips it', !!v?.closest('.visual-block'));
-    check('…over the drawing at half strength (the stage is marked held)', stage()?.classList.contains('vb-held') === true && !stage()?.classList.contains('vb-release'), stage()?.className);
+    check('…over the drawing at 70% strength (the stage is marked held)', stage()?.classList.contains('vb-held') === true && !stage()?.classList.contains('vb-release'), stage()?.className);
     const mark = v?.querySelector('svg');
     check('…its mark drawn in lines: a ring and a triangle, outlined in the theme\'s ink, no fill', mark?.getAttribute('fill') === 'none' && mark?.getAttribute('stroke') === 'currentColor' && !!mark?.querySelector('circle') && !!mark?.querySelector('polygon'), mark?.outerHTML?.slice(0, 200) ?? 'no mark');
     check('the strip\'s pause and replay wait under it, keeping their room', strip()?.style.visibility === 'hidden', strip()?.getAttribute('style') ?? 'no strip');
@@ -273,6 +281,156 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     await settle(450);
     check('…which is gone after the fade, even where the fade never reports its end', !fading(), fading()?.outerHTML?.slice(0, 120));
     m.unmount();
+}
+
+console.log('\n--- a click on the running picture pauses it, under the same Play ---');
+{
+    // A video in a feed pauses where it is tapped and waits under its play
+    // mark; here the paused drawing takes the look it had before its first
+    // Play, and its Play goes on from the frame it stopped on.
+    const replayButton = () => [...(stage()?.querySelectorAll('button') ?? [])].find(b => b.title === 'Restart the animation');
+    const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+    await settle(600);
+    await click(playButton());
+    await settle(450);
+    const running = scene();
+    check('playing, the picture runs uncovered', !!running && running.__paused === false && !playButton() && !fading(), `paused ${running?.__paused}, play ${!!playButton()}`);
+    check('…and says a press does something there (a pointer cursor over the running picture)', running?.parentElement?.style.cursor === 'pointer', running?.parentElement?.getAttribute('style') ?? 'no stage');
+    const clockBefore = running?.__t;
+    stage()?.focus();
+    await click(running);
+    check('a click on the running picture pauses it where it is: the same scene, its clock not moved', scene() === running && running.__paused === true && running.__t === clockBefore, `same ${scene() === running}, paused ${running?.__paused}, t ${clockBefore} -> ${running?.__t}`);
+    check('…dimmed, under the same Play as before its first one', stage()?.classList.contains('vb-held') === true && !!playButton() && !stage()?.classList.contains('vb-release'), `${stage()?.className}, play ${!!playButton()}`);
+    check('…the dim easing in and the mark fading in, not snapping', stage()?.classList.contains('vb-hold-ease') === true && /(^|\s)vb-play-enter(\s|$)/.test(playButton()?.className ?? ''), `${stage()?.className} / ${playButton()?.className}`);
+    check('…the strip waits under it again, keeping its room', strip()?.style.visibility === 'hidden', strip()?.getAttribute('style') ?? 'no strip');
+    check('…and focus, which was on the picture, is on that Play', window.document.activeElement === playButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
+    await click(running);
+    check('…a click that reaches the paused picture itself changes nothing (the Play covering it answers presses)', running.__paused === true && !!playButton() && stage()?.classList.contains('vb-held') === true, `paused ${running.__paused}, play ${!!playButton()}`);
+    await click(playButton());
+    await settle(200);
+    check('its Play goes on from there: the same scene runs again, not a fresh copy from its start', scene() === running && running.__paused === false && !playButton() && running.__t === clockBefore, `same ${scene() === running}, paused ${running?.__paused}, play ${!!playButton()}, t ${running?.__t}`);
+    check('…at full strength, with no ease left behind', !stage()?.classList.contains('vb-held') && !stage()?.classList.contains('vb-hold-ease'), stage()?.className);
+    check('…the strip back, focus on its pause button', strip()?.style.visibility !== 'hidden' && window.document.activeElement === pauseButton(), `${strip()?.getAttribute('style')} / ${window.document.activeElement?.outerHTML?.slice(0, 120)}`);
+    await settle(450);
+    await click(replayButton());
+    check('a press of the strip\'s replay is not a press on the picture: it restarts, and runs', !playButton() && scene()?.__paused === false && scene() !== running, `play ${!!playButton()}, paused ${scene()?.__paused}`);
+    const replayed = scene();
+    pauseButton()?.focus();
+    await click(pauseButton());
+    check('the strip\'s pause gives the same paused look: the same scene, dimmed, under Play, the strip waiting', scene() === replayed && replayed.__paused === true && !!playButton() && stage()?.classList.contains('vb-held') === true && strip()?.style.visibility === 'hidden', `same ${scene() === replayed}, paused ${replayed?.__paused}, play ${!!playButton()}, ${stage()?.className}`);
+    check('…with focus moved to the Play that took its place, not dropped with the hidden strip', window.document.activeElement === playButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
+    await resize(540);
+    check('paused, a new width redraws it still under Play, not playing', !!playButton() && scene()?.__paused === true && scene() !== replayed && stage()?.classList.contains('vb-held') === true, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== replayed}`);
+    check('…arriving held, with no ease (a redraw is not the reader\'s press)', !stage()?.classList.contains('vb-hold-ease') && !/(^|\s)vb-play-enter(\s|$)/.test(playButton()?.className ?? ''), `${stage()?.className} / ${playButton()?.className}`);
+    await click(playButton());
+    await settle(200);
+    check('…and that Play runs it', !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
+    const playedOn = scene();
+    await resize(620);
+    check('…and played on, a new width redraws it running: that Play ended the pause', !playButton() && scene() !== playedOn && scene()?.__paused === false && !stage()?.classList.contains('vb-held'), `play ${!!playButton()}, redrawn ${scene() !== playedOn}, paused ${scene()?.__paused}`);
+    m.render({ ...lessonProps, code: SPEC2 });
+    await settle(450);
+    await settle(700);
+    await click(playButton());
+    await settle(450);
+    check('a new source after a pause is its own drawing: its Play runs it, and it runs', !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
+    m.unmount();
+}
+
+console.log('\n--- a pause belongs to its drawing: a new source asked for plays ---');
+{
+    globalThis.__author.answer = SPEC2;
+    const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+    await settle(600);
+    await click(playButton());
+    await settle(450);
+    await click(scene());
+    check('paused under its Play', !!playButton() && scene()?.__paused === true, `play ${!!playButton()}, paused ${scene()?.__paused}`);
+    m.render({ ...lessonProps, code: BRIEF });
+    await settle(600);
+    await click(button(/Draw it/));
+    await settle(700);
+    check('a new source then drawn on request plays when it lands (the press was the ask), not held by the old pause', !!scene() && !playButton() && scene()?.__paused === false, `scene ${!!scene()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
+    m.unmount();
+}
+
+console.log('\n--- paused while a redraw is drawn: under Play now, and the redraw arrives held ---');
+{
+    // A new width is drawn behind the running picture, which shows until the
+    // swap; a click on it in that moment is a pause like any other.
+    const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+    await settle(600);
+    await click(playButton());
+    await settle(450);
+    const old = scene();
+    let open;
+    globalThis.__imageGate = new Promise(r => { open = r; });
+    await resize(globalThis.__widths.block - 60);
+    check('a new width is being drawn, the running picture still showing', scene() === old && old?.__paused === false, `same ${scene() === old}, paused ${old?.__paused}`);
+    await click(old);
+    check('…a click on it pauses it under Play all the same, not frozen with no Play', old.__paused === true && !!playButton() && stage()?.classList.contains('vb-held') === true, `paused ${old.__paused}, play ${!!playButton()}, ${stage()?.className}`);
+    globalThis.__imageGate = null;
+    open();
+    await settle(700);
+    check('…and the redraw arrives held under that Play, not playing', scene() !== old && scene()?.__paused === true && !!playButton(), `redrawn ${scene() !== old}, paused ${scene()?.__paused}, play ${!!playButton()}`);
+    await click(playButton());
+    await settle(200);
+    check('…which runs it', !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
+    m.unmount();
+}
+
+console.log('\n--- Space or Enter on the stage pauses a running sketch ---');
+{
+    // jsdom runs no sandbox: a stand-in frame with the doorbell renderP5
+    // leaves on it (data-p5-token), listening as the sketch would.
+    const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+    await settle(600);
+    const frame = window.document.createElement('iframe');
+    frame.dataset.p5Token = 'tok';
+    const asked = [];
+    Object.defineProperty(frame, 'contentWindow', { value: { postMessage: (msg) => asked.push(msg) } });
+    stage().appendChild(frame);
+    const key = async (k, on = stage()) => {
+        const ev = new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+        await act(async () => { on.dispatchEvent(ev); });
+        return ev;
+    };
+    stage().focus();
+    await key(' ');
+    check('held under Play, a key on the stage asks nothing (Play is the press there)', asked.length === 0, JSON.stringify(asked));
+    await click(playButton());
+    await settle(450);
+    const space = await key(' ');
+    check('running, Space on the stage asks the sketch in it to pause, by its token, and does not scroll the page', asked.length === 1 && asked[0].type === 'pause' && asked[0].__p5 === 'tok' && space.defaultPrevented, `${JSON.stringify(asked)}, prevented ${space.defaultPrevented}`);
+    await key('Enter');
+    check('…Enter too', asked.length === 2, JSON.stringify(asked));
+    await key('a');
+    await key(' ', scene());
+    check('…not another key, nor one that comes from inside the stage', asked.length === 2, JSON.stringify(asked));
+    frame.inert = true;
+    await key(' ');
+    check('…nor while the sketch waits under Play (its frame out of reach)', asked.length === 2, JSON.stringify(asked));
+    m.unmount();
+}
+
+console.log('\n--- outside a lesson, a click on the picture is not a pause ---');
+{
+    // The settings gallery draws through the same renderer with no Play of
+    // its own (no onPaused): its strip toggles as it always did.
+    const host2 = window.document.createElement('div');
+    window.document.body.appendChild(host2);
+    const renderAnimation = globalThis.__renderAnimation;
+    if (renderAnimation) {
+        await act(async () => { await renderAnimation(host2, SPEC, { width: 400, palette: globalThis.__palette, isDark: false }); });
+        const svg = host2.querySelector('svg[viewBox]');
+        await click(svg);
+        const toggle = [...host2.querySelectorAll('button')].find(b => b.title === 'Pause the animation');
+        check('a click on the picture changes nothing there', svg?.__paused !== true && !!toggle, `paused ${svg?.__paused}`);
+        await click(toggle);
+        check('…and its pause button pauses in place, offering play', svg?.__paused === true && [...host2.querySelectorAll('button')].some(b => b.title === 'Play the animation'), `paused ${svg?.__paused}`);
+        check('…with no pointer cursor promising a press', svg?.parentElement?.style.cursor !== 'pointer', svg?.parentElement?.getAttribute('style') ?? '');
+    } else check('the gallery renderer is reachable from the gate', false, 'no __renderAnimation');
+    host2.remove();
 }
 
 console.log('\n--- a fade cut short stays gone ---');
@@ -416,6 +574,10 @@ console.log('\n--- a rebuild from "Fix this" is a new drawing: its own Play ---'
     await settle(600);
     await rebuild(SPEC2);
     check('motion on: a rebuild they asked for plays when it lands, with no Play', radius() === '10' && !playButton() && scene()?.__paused === false, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
+    await click(scene());
+    check('…paused, it waits under Play', !!playButton() && scene()?.__paused === true, `play ${!!playButton()}, paused ${scene()?.__paused}`);
+    await rebuild(SPEC);
+    check('…and a rebuild asked for then plays when it lands too: the pause was the old drawing\'s', radius() === '8' && !playButton() && scene()?.__paused === false, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
     globalThis.__repairAnswer = '';
 }
@@ -449,9 +611,9 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
 {
     const p5 = read('src/components/visuals/renderP5.ts');
     const block = read('src/components/visuals/VisualBlock.tsx');
-    check('the display sketch is built still when the shell holds it, and moving when the reader set it moving', /buildSketchDoc\(sketch, token, false, themeJs, \{ still: held, moving: ctx\.still === false \}\)/.test(p5), 'no still display doc');
+    check('the display sketch is built still when the shell holds it, and moving when the reader set it moving', /buildSketchDoc\(sketch, token, false, themeJs, \{ still: held, moving: ctx\.still === false, pausable: !!ctx\.onPaused \}\)/.test(p5), 'no still display doc');
     check('…stops after its first frame, unless Play came first', /if \(STILL && !playAsked && window\.noLoop\) hold\(\);/.test(p5));
-    check('…and runs on the host\'s Play, the one new message it accepts', /e\.data\.type === 'play'/.test(p5) && /if \(window\.loop\) resume\(\);/.test(p5));
+    check('…and runs on the host\'s Play message', /e\.data\.type === 'play'/.test(p5) && /if \(window\.loop\) \{ resume\(\);/.test(p5));
     check('…its own reduced-motion stop is kept only for a sketch nobody holds and nobody set moving', /const stopForMotion = !still && !moving && motionReduced\(\);/.test(p5) && /if \(\$\{stopForMotion \? 'true' : 'false'\} && window\.noLoop\) \{\s*hold\(\);/.test(p5));
     check('…and its tap to play resumes the same way', /p\.addEventListener\('click', function \(\) \{ p\.remove\(\); resume\(\); \}\)/.test(p5));
     // Time runs on through noLoop(): without the held clock the first frame
@@ -493,16 +655,72 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     }
     check('…and under the Play button the sketch is out of reach (Tab and a screen reader) until Play', /if \(held\) frame\.inert = true;/.test(p5) && /const play = \(\) => \{[^}]*frame\.inert = false;/.test(p5));
     check('the renderer hands the shell its Play', /ctx\.onStill\?\.\(/.test(p5));
+    // Paused by a click: in the frame, where the press lands.
+    const pauseJs = p5.match(/export const CLICK_PAUSE_JS = `([^`$\\]*)`;/)?.[1];
+    check('a click in a running sketch pauses it by a rule inlined in the bootstrap, plain text run here as the sketch runs it', !!pauseJs && /\r?\n\$\{CLICK_PAUSE_JS\}\r?\n/.test(p5));
+    if (clockJs && pauseJs) {
+        // The bootstrap's own PAUSABLE and send() around it, and a page with no DOM but its cursor.
+        const run = (win, pausable = true) => {
+            const sent = [];
+            const doc = { documentElement: { style: { cursor: '' } } };
+            const s = vm.runInNewContext(`(function () {var PAUSABLE = ${pausable};\nfunction send(type) { sent.push(type); }\n${clockJs}\n${pauseJs}\n    return { hold: hold, resume: resume, pressPauses: pressPauses, ownsTheMouse: ownsTheMouse, pauseHere: pauseHere, showCursor: showCursor }; })()`, { window: win, document: doc, sent, performance: { now: () => 1000 }, Date: { now: () => 1.7e12 }, Math });
+            return Object.assign(s, { sent, cursor: () => doc.documentElement.style.cursor });
+        };
+        const page = (extra = {}) => { const w = { looping: true, requestAnimationFrame: () => 0, noLoop() { w.looping = false; }, loop() { w.looping = true; }, isLooping() { return w.looping; }, ...extra }; return w; };
+        // A press target as the DOM gives it: the canvas is no control; a slider
+        // (createSlider() is an <input>) is one, and so is what it sits in.
+        const canvas = { closest: () => null };
+        const slider = { closest: (sel) => sel.split(',').map(x => x.trim()).includes('input') ? slider : null };
+        let w = page(); let s = run(w);
+        check('…a click on a running sketch pauses it', s.pressPauses() === true && s.pressPauses(canvas) === true);
+        check('…not a press on one of its own controls (createSlider(), createButton()): that is pressed, not the picture', s.pressPauses(slider) === false);
+        s.showCursor(canvas);
+        const pointerOnPicture = s.cursor();
+        s.showCursor(slider);
+        check('…the pointer says so over the picture, and not over its controls', pointerOnPicture === 'pointer' && s.cursor() === '', `${pointerOnPicture} / ${s.cursor()}`);
+        s.pauseHere(slider);
+        check('…so a press on a control leaves it running and tells the host nothing', w.looping === true && s.sent.length === 0, `looping ${w.looping}, sent ${s.sent}`);
+        s.pauseHere(canvas);
+        check('…a press on the picture holds it and tells the host, once', w.looping === false && s.sent.join() === 'paused', `looping ${w.looping}, sent ${s.sent}`);
+        s.pauseHere(canvas);
+        s.showCursor(canvas);
+        check('…not one that is held already (held is noLoop(); the host\'s Play covers it): no second word, no pointer', s.pressPauses() === false && s.sent.join() === 'paused' && s.cursor() === '', `sent ${s.sent}, cursor ${s.cursor()}`);
+        s.resume();
+        check('…and once played on, a click pauses it again', s.pressPauses() === true);
+        w = page(); s = run(w); w.looping = false;
+        s.showCursor(canvas);
+        check('…nor one that stopped itself (its noLoop() at its end stays), and no pointer over it', s.pressPauses() === false && s.cursor() === '', `cursor ${s.cursor()}`);
+        for (const name of ['mousePressed', 'mouseClicked', 'touchStarted', 'mouseDragged']) {
+            w = page({ [name]: () => {} }); s = run(w);
+            check(`…nor one that answers the mouse itself (${name}): the press is the sketch's`, s.pressPauses() === false && s.ownsTheMouse() === true);
+        }
+        w = page(); s = run(w, false);
+        s.pauseHere(canvas);
+        s.showCursor(canvas);
+        check('…and never for a host with no Play of its own (not PAUSABLE): it runs on, no pointer', w.looping === true && s.sent.length === 0 && s.cursor() === '', `looping ${w.looping}, sent ${s.sent}, cursor ${s.cursor()}`);
+    }
+    check('…for a host that shows it paused only (the shell\'s onPaused); a real press only, not the sketch clicking its own controls', /pausable: !!ctx\.onPaused/.test(p5) && /if \(PAUSABLE\) \{\s*document\.addEventListener\('click', function \(e\) \{ if \(e\.isTrusted\) pauseHere\(e\.target\); \}\);\s*document\.addEventListener\('pointermove', function \(e\) \{ showCursor\(e\.target\); \}\);/.test(p5));
+    check('…the pointer set at its first frame and again when it runs on', /\n\s*showCursor\(\);\s*\n/.test(p5) && /if \(window\.loop\) \{ resume\(\); showCursor\(\); \}/.test(p5));
+    check('…a key on the stage asks the sketch by the same rule (its pause message)', /else if \(e\.data\.type === 'pause'\) pauseHere\(\);/.test(p5));
+    check('…and the renderer hands the shell the Play that goes on from there, the sketch out of reach under it again, once', /e\.data\.type === 'paused' && ctx\.onPaused && !frame\.inert\) \{\s*frame\.inert = true;\s*ctx\.onPaused\(play\);/.test(p5));
+    check('…a frame that comes up (again) while the shell shows it waiting holds too, and only an unheld one gets a Play sent again', /if \(e\.data\.type === 'ok'\) \{\s*if \(frame\.inert\) frame\.contentWindow\?\.postMessage\(\{ __p5: token, type: 'pause' \}, '\*'\);\s*else if \(played\) play\(\);\s*\}/.test(p5));
+    const anim = read('src/components/visuals/renderAnimation.ts');
+    check('the animation pauses the same way, only for a host that shows it paused', /if \(ctx\.onPaused\) \{/.test(anim) && /stage\.addEventListener\('click'/.test(anim));
+    check('the shell keeps a paused drawing held through a redraw', /const arrivesStill = \(\) => STILL_KINDS\.has\(kind\)\s*&& \(pausedRef\.current \|\| !motionAskedRef\.current/.test(block));
     check('the shell holds both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
     const css = read('src/index.css');
     const overlay = read('src/components/ui/PlayOverlay.tsx');
     check('the fading mark keeps the size the press left it, grown under a resting pointer (no shrink as it fades)', /onPlay\(e\.currentTarget\.matches\(':hover'\)\)/.test(overlay) && /lifted && 'can-hover:motion-on:scale-105'/.test(overlay) && /hovered \? 'lifted' : 'rest'/.test(block));
     check('the mark\'s fade is short and stops for reduced motion', /\.vb-play-leave \{\s*animation: vb-play-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-play-leave \{\s*animation: none;/.test(css));
     check('source: the Play button sets forced-colors:outline-0 (Tailwind 3 outline-none is a transparent outline, which forced colours paint)', /'group cursor-pointer outline-none forced-colors:outline-0'/.test(overlay));
-    check('held, the drawing is at half strength, toward the stage paper in either theme (not brightness, which greys a light stage), by opacity alone (a filter takes the paper-coloured backdrop along: a box on a tinted theme)', /\.visual-block-stage\.vb-held > \* \{\s*opacity: 0\.5;\s*\}/.test(css) && !/vb-(held|release)[^{]*\{[^}]*(brightness|filter)/.test(css));
+    check('held, the drawing is at 70% strength, toward the stage paper in either theme (not brightness, which greys a light stage), by opacity alone (a filter takes the paper-coloured backdrop along: a box on a tinted theme)', /\.visual-block-stage\.vb-held > \* \{\s*opacity: 0\.7;\s*\}/.test(css) && !/vb-(held|release|hold-ease)[^{]*\{[^}]*(brightness|filter)/.test(css));
     const leave = css.match(/\.vb-play-leave \{\s*animation: vb-play-leave (\d+)ms (cubic-bezier\([^)]*\))/);
     const back = css.match(/\.visual-block-stage\.vb-release > \* \{\s*transition: opacity (\d+)ms (cubic-bezier\([^)]*\));\s*\}/);
     check('…and Play brings it back on the mark\'s own fade, the same length and ease', !!leave && !!back && back[1] === leave[1] && back[2] === leave[2], `${leave?.slice(1)} / ${back?.slice(1)}`);
+    const enter = css.match(/\.vb-play\.vb-play-enter \{\s*animation: vb-play-enter (\d+)ms (cubic-bezier\([^)]*\)) both;\s*\}/);
+    const dim = css.match(/\.visual-block-stage\.vb-hold-ease > \* \{\s*transition: opacity (\d+)ms (cubic-bezier\([^)]*\));\s*\}/);
+    check('paused by the reader, the dim eases in on the mark\'s own fade in, the same length and ease, as long as Play\'s fade out', !!enter && !!dim && enter[1] === dim[1] && enter[2] === dim[2] && enter[1] === leave?.[1], `${enter?.slice(1)} / ${dim?.slice(1)} / ${leave?.[1]}`);
+    check('…and the mark\'s fade in stops for reduced motion', /html\[data-motion="reduce"\] \.vb-play\.vb-play-enter \{\s*animation: none;/.test(css));
     check('…its class set in the same frame as the swap, before the state that renders it', /el\.classList\.toggle\('vb-held', heldBy\.play != null\);\s*setHeld\(heldBy\.play != null\);/.test(block) && /\$\{held \? 'vb-held' : ''\}/.test(block));
     check('…and the ease only while the fading mark is on screen, never beside the held class', /\$\{status === 'ok' && !held && playLeaving \? 'vb-release' : ''\}/.test(block) && /\{status === 'ok' && !held && playLeaving && <PlayLeaving /.test(block));
     check('Higher contrast and forced colours do not dim it: the drawing keeps its full strength and the mark alone says it waits, by selector, not by source order', /html\[data-contrast="more"\] \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*\}/.test(css) && /@media \(forced-colors: active\) \{\s*html \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*\}/.test(css));

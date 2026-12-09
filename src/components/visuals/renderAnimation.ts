@@ -165,13 +165,40 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
         holdOnPoster();
     };
 
+    /** Paused under the host's Play (`ctx.onPaused`): the scene stands where it
+     *  stopped, the strip waits under the Play as before the first one, and
+     *  the Play goes on from that frame. */
+    const pauseUnderPlay = (onPaused: (resume: () => void) => void) => {
+        paused = true;
+        applyPauseState();
+        controls.style.visibility = 'hidden';
+        onPaused(() => {
+            paused = false;
+            controls.style.visibility = '';
+            applyPauseState();
+            playBtn.focus({ preventScroll: true });
+        });
+    };
+
     // Until the reader touches a control, a paused scene stands on its poster.
     let untouched = true;
     playBtn.addEventListener('click', () => {
         untouched = false;
+        if (!paused && ctx.onPaused) { pauseUnderPlay(ctx.onPaused); return; }
         paused = !paused;
         applyPauseState();
     });
+    // A click on the running picture pauses it, as a tap on a playing video
+    // does, for a host that shows it paused. Not a drag that selected a label.
+    if (ctx.onPaused) {
+        const onPaused = ctx.onPaused;
+        stage.style.cursor = 'pointer';
+        stage.addEventListener('click', () => {
+            if (held || paused || window.getSelection()?.isCollapsed === false) return;
+            untouched = false;
+            pauseUnderPlay(onPaused);
+        });
+    }
     replayBtn.addEventListener('click', () => {
         untouched = false;
         paused = false;

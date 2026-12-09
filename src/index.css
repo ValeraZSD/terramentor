@@ -1396,16 +1396,30 @@ pre:has(> .visual-block) {
 .vb-play.vb-arrive {
   animation: vb-arrive 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
-/* Held under Play, the drawing waits at half strength: half way to the
-   stage's paper, which halves both its contrast and its colour, so the mark
-   reads first and the picture is plainly not running yet. Toward the paper
-   rather than brightness(0.5), which turned the white stage grey: lighter on
+/* Held under Play, the drawing waits at 70% strength: 30% of the way to the
+   stage's paper, so the mark reads first and the picture is plainly not
+   running yet, while its captions stay readable (5.4:1 on light paper, 8.5:1
+   on dark; half strength took them to 3.0:1 and 4.9:1). Toward the paper
+   rather than brightness(), which turned the white stage grey: lighter on
    light paper, darker on dark. Opacity alone, no filter: a sketch's frame and
    an SVG's own backdrop are painted in the paper's colour (palette.ts), and a
    filter takes that backdrop along, a faint box on a tinted theme (the
    settings sample's `.vk-sample.vk-muted > iframe` below). */
 .visual-block-stage.vb-held > * {
-  opacity: 0.5;
+  opacity: 0.7;
+}
+/* Paused by the reader (a click on the running drawing, or its own pause):
+   the dim eases in and the mark fades in, as long as Play's fade out and
+   easing out, so the pause answers the press rather than blinking. */
+.visual-block-stage.vb-hold-ease > * {
+  transition: opacity 160ms cubic-bezier(0, 0, 0.2, 1);
+}
+.vb-play.vb-play-enter {
+  animation: vb-play-enter 160ms cubic-bezier(0, 0, 0.2, 1) both;
+}
+@keyframes vb-play-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 /* Play pressed: the mark (ui/PlayOverlay `PlayLeaving`) fades out over the
    drawing that has started while the drawing comes back to full strength,
@@ -1461,6 +1475,9 @@ html[data-motion="reduce"] .visual-block-stage.vb-arrive [data-vb-arrive] {
 html[data-motion="reduce"] .vb-play-leave {
   animation: none;
   opacity: 0;
+}
+html[data-motion="reduce"] .vb-play.vb-play-enter {
+  animation: none;
 }
 
 /* Settings → Visuals: a switched-off kind's sample is greyed and dimmed, and
