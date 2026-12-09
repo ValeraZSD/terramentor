@@ -48,6 +48,8 @@ const enPlurals: Record<string, string> = {
     "{{count}} AI task is running and will stop. You can start it again afterwards._other": "{{count}} AI tasks are running and will stop. You can start them again afterwards.",
     "{{count}} AI tasks_one": "{{count}} AI task",
     "{{count}} AI tasks_other": "{{count}} AI tasks",
+    "{{count}} answers came after you used Explain on their question, so they are left out of the score._one": "{{count}} answer came after you used Explain on its question, so it is left out of the score.",
+    "{{count}} answers came after you used Explain on their question, so they are left out of the score._other": "{{count}} answers came after you used Explain on their question, so they are left out of the score.",
     "{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score._one": "{{count}} answer could not be marked because the AI model could not be reached, so it is left out of the score.",
     "{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score._other": "{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.",
     "{{count}} answers_one": "{{count}} answer",

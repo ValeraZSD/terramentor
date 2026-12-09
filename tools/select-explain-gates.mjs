@@ -59,7 +59,7 @@ const { window } = dom;
 globalThis.window = window;
 globalThis.document = window.document;
 Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
-for (const k of ['HTMLElement', 'Element', 'Node', 'Event', 'KeyboardEvent', 'MouseEvent', 'FocusEvent', 'MutationObserver', 'Range', 'DocumentFragment']) {
+for (const k of ['HTMLElement', 'Element', 'Node', 'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'FocusEvent', 'MutationObserver', 'Range', 'DocumentFragment']) {
     if (window[k]) globalThis[k] = window[k];
 }
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
@@ -246,13 +246,16 @@ if (S) {
         <section class="free"><div data-explainable=""><p>Text in no region at all.</p></div></section>`;
     doc.body.appendChild(page);
     const [qSec, cSec, freeSec] = page.querySelectorAll('section');
-    mark(qSec, 12, 'Quadratic equations', 'question', { locked: true });
+    mark(qSec, 12, 'Quadratic equations', 'question', { unanswered: true, item: 2 });
     mark(cSec, 13, 'Parabolas', 'card');
     let reg = S.selectionRegion(selectText(qSec, 'quadratic equation'));
-    ok('a region names its topic, its title and its kind, and says when it is still a test',
-        reg?.nodeId === 12 && reg.title === 'Quadratic equations' && reg.kind === 'question' && reg.locked === true && reg.element === qSec, JSON.stringify(reg && { ...reg, element: reg.element.className }));
+    ok('a region names its topic, its title and its kind, and says when it is still unanswered',
+        reg?.nodeId === 12 && reg.title === 'Quadratic equations' && reg.kind === 'question' && reg.unanswered === true && reg.element === qSec, JSON.stringify(reg && { ...reg, element: reg.element.className }));
+    ok('…and which item of a list it is', qSec.getAttribute('data-explain-item') === '2', qSec.outerHTML.slice(0, 200));
     reg = S.selectionRegion(selectText(cSec, 'vertex'));
-    ok('…and an open one is not locked', reg?.nodeId === 13 && reg.kind === 'card' && reg.locked === false);
+    ok('…and an answered one is not unanswered, and names no item', reg?.nodeId === 13 && reg.kind === 'card' && reg.unanswered === false && !cSec.hasAttribute('data-explain-item'));
+    ok('no region is locked any more: Explain is offered before an answer too',
+        !Object.keys(S.explainRegion(1, 'x', 'question', { unanswered: true })).some(k => /lock/.test(k)));
     ok('text in no region is no one\'s', S.selectionRegion(selectText(freeSec, 'no region')) === null);
     select(qSec.querySelector('p').firstChild, 2, cSec.querySelector('p').firstChild, 5);
     ok('a selection running from one region into another is no one\'s', S.selectionRegion(window.getSelection()) === null);
@@ -494,6 +497,22 @@ const { AI_PROMPTS } = await import('../server/ai.js');
 const inherited = AI_PROMPTS.explain_selection('Lenses', 'D = 0', 'S', null, { part: QPART, kind: 'toString' });
 const asLesson = AI_PROMPTS.explain_selection('Lenses', 'D = 0', 'S', null, { part: QPART });
 ok('…and a name every object inherits (toString) reads as a lesson too', inherited.system === asLesson.system && inherited.user === asLesson.user, inherited.system.slice(0, 80));
+// Not answered yet: the words alone, and a rule against giving the answer away.
+const NO_ANSWER = /^9\. They have not answered yet\. Say only what the selected words mean; never say, hint at or rule out what the answer is/m;
+const unQ = AI_PROMPTS.explain_selection('Lenses', 'D = 0', 'S', null, { part: QPART, kind: 'question', unanswered: true });
+ok('a question not answered yet: the prompt says it is being answered, forbids giving the answer, and carries no text around the sentence',
+    /^A learner is answering a question on "Lenses"/.test(unQ.system) && NO_ANSWER.test(unQ.system) && !unQ.user.includes(QPART) && !/Correct answer/.test(unQ.user),
+    unQ.system.slice(0, 120) + ' | ' + unQ.user);
+const unC = AI_PROMPTS.explain_selection('Lenses', 'D = 0', 'S', null, { part: QPART, kind: 'card', unanswered: true });
+ok('…a card not turned yet: recalled, the same rule, no back', /^A learner is recalling a flashcard/.test(unC.system) && NO_ANSWER.test(unC.system) && !unC.user.includes(QPART), unC.system.slice(0, 120));
+ok('…an answered question has no such rule, and only a literal true makes one unanswered',
+    !NO_ANSWER.test(asQuestion.sys) && AI_PROMPTS.explain_selection('Lenses', 'D = 0', 'S', null, { part: QPART, kind: 'question', unanswered: 'yes' }).system === asQuestion.sys);
+modelCalls.length = 0;
+await call('POST', '/api/ai/explain-selection', { nodeId: optics, text: 'D = 0', sentence: 'What does D = 0 say about the graph?', part: QPART, kind: 'question', unanswered: true });
+const unRoute = modelCalls[0]?.messages ?? [];
+ok('the route sends no part for an unanswered question, whatever the client sent, and the prompt carries the rule',
+    NO_ANSWER.test(unRoute.find(x => x.role === 'system')?.content ?? '') && !(unRoute.find(x => x.role === 'user')?.content ?? '').includes('Correct answer'),
+    unRoute.find(x => x.role === 'user')?.content.slice(-300));
 const src = read('server/routes/quizzes.js');
 const route = src.slice(src.indexOf("'/api/ai/explain-selection'"), src.indexOf("'/api/ai/check-answer'"));
 ok('the call names operation explain and the conversation job', /operation: 'explain', job: 'conversation'/.test(route));
@@ -538,6 +557,54 @@ ok('only a literal true skips the check (a stray value does not)',
     truthy.status === 409 && !db.prepare("SELECT 1 FROM flashcards WHERE front = 'zullen'").get(), JSON.stringify(truthy.json));
 cold = ANSWER;
 
+// ---- 3b. an answer given after Explain is no evidence -------------------------------
+section('3b. an answer given after Explain on its question is marked, and is no evidence');
+{
+    const { consumeFeedItem } = await import('../server/feed.js');
+    const { createProbe, setProbeQuestions, recordProbeAnswer } = await import('../server/placement.js');
+    const evidenceOn = (nodeId) => db.prepare('SELECT COUNT(*) AS n FROM mastery_evidence WHERE node_id = ?').get(nodeId).n;
+    const pid = Number(db.prepare("INSERT INTO projects (name, status) VALUES ('Helped', 'archived')").run().lastInsertRowid);
+    const hnode = addNode(pid, 'Adding small numbers');
+    const mcq = (text) => ({ question: text, type: 'multiple_choice', options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.' });
+    const feedRow = (seq, text) => Number(db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'question', ?, ?, ?, 'ready')")
+        .run(hnode, seq, JSON.stringify(mcq(text)), JSON.stringify({ questionType: 'multiple_choice', verified: true })).lastInsertRowid);
+    const plainRow = feedRow(2, 'What is 2 + 2?');
+    const helpedRow = feedRow(4, 'What is 1 + 3?');
+    consumeFeedItem({ key: `fi-${plainRow}`, kind: 'question', feedItemId: plainRow, nodeId: hnode, result: { correct: true, gradedBy: 'local' } });
+    ok('control: a feed answer with no Explain writes evidence', evidenceOn(hnode) === 1, evidenceOn(hnode));
+    const out = consumeFeedItem({ key: `fi-${helpedRow}`, kind: 'question', feedItemId: helpedRow, nodeId: hnode, result: { correct: true, gradedBy: 'local', helped: true } });
+    ok('a feed answer given after Explain writes none, and is still taken as answered',
+        evidenceOn(hnode) === 1 && out?.helped === true && db.prepare('SELECT status FROM feed_items WHERE id = ?').get(helpedRow).status !== 'ready',
+        `${evidenceOn(hnode)} rows; ${JSON.stringify(out)}; ${db.prepare('SELECT status FROM feed_items WHERE id = ?').get(helpedRow).status}`);
+
+    // Placement: a helped answer neither seeds a head start nor is evidence.
+    const probeRun = (helped) => {
+        const ppid = Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(`Probe helped ${helped}`).lastInsertRowid);
+        const phase = addNode(ppid, 'Phase');
+        for (let i = 0; i < 8; i++) db.prepare("INSERT INTO nodes (project_id, parent_id, title, position, status) VALUES (?, ?, ?, ?, 'not_started')").run(ppid, phase, `Topic ${i + 1}`, i);
+        const probe = createProbe(ppid, { limit: 4 });
+        setProbeQuestions(probe.id, probe.targets.map((t, i) => ({
+            node_id: t.node_id, seq: t.seq, type: 'multiple_choice', question: `Probe question ${i}?`,
+            options: ['a', 'b', 'c', 'd'], correct_answer: 'a', explanation: 'because', verified: true,
+        })));
+        recordProbeAnswer(probe.id, { questionIndex: 3, correct: true, helped });
+        db.prepare("UPDATE projects SET status = 'archived' WHERE id = ?").run(ppid);
+        return {
+            seeded: db.prepare('SELECT COUNT(*) AS n FROM node_mastery nm JOIN nodes n ON n.id = nm.node_id WHERE n.project_id = ? AND nm.placement_prior IS NOT NULL').get(ppid).n,
+            evidence: db.prepare("SELECT COUNT(*) AS n FROM mastery_evidence me JOIN nodes n ON n.id = me.node_id WHERE n.project_id = ? AND me.evidence_type = 'placement'").get(ppid).n,
+            answers: JSON.parse(db.prepare('SELECT answers FROM placement_probes WHERE id = ?').get(probe.id).answers),
+        };
+    };
+    const plainProbe = probeRun(false);
+    ok('control: a placement answer with no Explain seeds its topic and writes evidence', plainProbe.seeded > 0 && plainProbe.evidence === 1, JSON.stringify(plainProbe));
+    const helpedProbe = probeRun(true);
+    ok('a placement answer given after Explain seeds nothing and writes no evidence, and is kept as answered and helped',
+        helpedProbe.seeded === 0 && helpedProbe.evidence === 0 && helpedProbe.answers.length === 1 && helpedProbe.answers[0].helped === true,
+        JSON.stringify(helpedProbe));
+    const placementRoute = read('server/routes/placement.js');
+    ok('the placement route takes `helped` only as a literal true', /helped: req\.body\?\.helped === true/.test(placementRoute));
+}
+
 server.close(); stub.close();
 
 // ---- 4. the component --------------------------------------------------------------
@@ -561,10 +628,10 @@ if (C) {
 
     // One host for the page, as the layout mounts it; the text is a region
     // marked the way the app marks one (`explainRegion`).
-    async function mountLesson(html, { kind = 'lesson', locked = false, focusable = true } = {}) {
+    async function mountLesson(html, { kind = 'lesson', unanswered = false, item, focusable = true } = {}) {
         const article = doc.createElement('article');
         if (focusable) article.tabIndex = -1;
-        for (const [k, v] of Object.entries(S.explainRegion(7, 'Modal verbs', kind, { locked }))) article.setAttribute(k, v);
+        for (const [k, v] of Object.entries(S.explainRegion(7, 'Modal verbs', kind, { unanswered, item }))) article.setAttribute(k, v);
         article.innerHTML = `<div data-explainable="">${html}</div>`;
         doc.body.appendChild(article);
         const host = doc.createElement('div');
@@ -817,41 +884,101 @@ if (C) {
         landed && !m.article.hasAttribute('tabindex'), `${doc.activeElement?.tagName} | tabindex ${m.article.getAttribute('tabindex')}`);
     await m.unmount();
 
-    // A question not answered yet: Explain would be its answer key. The
-    // selection says when it comes, and asks nothing.
+    // A question not answered yet: Explain is offered all the same, on the
+    // selected words alone. The press tells the question (`explainhelp`), so
+    // the answer that follows counts as helped, and sends no text around it.
     globalThis.__calls = [];
-    m = await mountLesson('<p>A quadratic equation has a discriminant of zero. Which statement is right?</p>', { kind: 'question', locked: true });
+    m = await mountLesson('<p>A quadratic equation has a discriminant of zero. Which statement is right?</p><ul><li>The vertex is on the axis.</li></ul>',
+        { kind: 'question', unanswered: true, item: 3 });
+    const heard = [];
+    m.article.addEventListener(S.EXPLAIN_HELP_EVENT, (e) => heard.push(e.target.getAttribute('data-explain-item')));
     selectText(m.article, 'discriminant');
     await fire();
-    ok('in a question not answered yet there is no Explain (nor a card), only when it comes',
-        !button('Explain') && !button('Make a card') && /Explain works once you have answered\./.test(bar()?.textContent ?? ''), bar()?.outerHTML ?? 'no bar');
-    ok('…and nothing is asked', calls('explainSelection').length === 0);
-    // Answered with the text still selected: the lock goes and no selection
-    // changes, so no selectionchange comes; Explain comes all the same.
-    await act(async () => { m.article.removeAttribute('data-explain-locked'); });
-    await settle();
-    ok('answered with the text still selected, Explain comes at once (no new selection needed)', !!button('Explain'), bar()?.outerHTML ?? 'no bar');
+    ok('in a question not answered yet the selection offers Explain', !!button('Explain'), bar()?.outerHTML ?? 'no bar');
+    ok('…and the selection alone asks nothing, nor tells the question', calls('explainSelection').length === 0 && heard.length === 0, JSON.stringify(heard));
     await act(async () => { button('Explain')?.click(); });
     await settle();
-    const q = calls('explainSelection');
-    ok('once answered the same text offers Explain, sent as a question with the text around it',
-        q.length === 1 && q[0][2] === 'discriminant' && q[0][5] === 'question' && /Which statement is right\?/.test(q[0][4] ?? ''), JSON.stringify(q));
-    // A second try opened while the answer shows: it is a test again, and the panel goes.
-    await act(async () => { m.article.setAttribute('data-explain-locked', ''); });
+    let q = calls('explainSelection');
+    ok('the press sends the words and their sentence, marked unanswered, with NO text around them (not the options)',
+        q.length === 1 && q[0][2] === 'discriminant' && q[0][3] === 'A quadratic equation has a discriminant of zero.' && q[0][4] === '' && q[0][5] === 'question' && q[0][6] === true,
+        JSON.stringify(q));
+    ok('…and tells the question it was helped, naming its item', heard.length === 1 && heard[0] === '3', JSON.stringify(heard));
+    ok('…and the answer shows', bar()?.textContent.includes(ANSWER), bar()?.textContent.slice(0, 200));
+    await act(async () => { bar() && [...bar().querySelectorAll('button')].find(b => b.textContent.trim() === 'Close')?.click(); });
     await settle();
-    ok('a second try opened beside the answer closes it', !bar(), bar()?.outerHTML);
-    // Locked again in the moment before the press (the watcher has not run yet): the press asks nothing.
-    await act(async () => { m.article.removeAttribute('data-explain-locked'); });
+    // Answered with the text still selected: read at the press, so it goes
+    // as an answered question with the text around it, and tells nobody.
+    await act(async () => { m.article.removeAttribute('data-explain-unanswered'); });
     selectText(m.article, 'discriminant');
     await fire();
-    const beforeLock = calls('explainSelection').length;
-    await act(async () => { m.article.setAttribute('data-explain-locked', ''); button('Explain')?.click(); });
+    await act(async () => { button('Explain')?.click(); });
     await settle();
-    ok('…and locked in the moment before a press, the press asks nothing and says when Explain comes',
-        !!bar() && calls('explainSelection').length === beforeLock && /Explain works once you have answered\./.test(bar()?.textContent ?? ''), bar()?.outerHTML ?? 'no bar');
-    await act(async () => { m.article.removeAttribute('data-explain-locked'); });
+    q = calls('explainSelection');
+    ok('once answered, the press sends the question with the text around it, not unanswered, and tells nobody',
+        q.length === 2 && q[1][5] === 'question' && /Which statement is right\?/.test(q[1][4] ?? '') && /vertex is on the axis/.test(q[1][4] ?? '') && q[1][6] === false && heard.length === 1,
+        JSON.stringify(q[1]) + ' heard ' + heard.length);
+    await act(async () => { bar() && [...bar().querySelectorAll('button')].find(b => b.textContent.trim() === 'Close')?.click(); });
+    await settle();
+    // A second try opened while the answer was selected: unanswered again at the press.
+    selectText(m.article, 'discriminant');
+    await fire();
+    await act(async () => { m.article.setAttribute('data-explain-unanswered', ''); button('Explain')?.click(); });
+    await settle();
+    q = calls('explainSelection');
+    ok('…and unanswered again in the moment before a press (a second try), it goes as unanswered and tells the question',
+        q.length === 3 && q[2][4] === '' && q[2][6] === true && heard.length === 2, JSON.stringify(q[2]) + ' heard ' + heard.length);
+    await act(async () => { bar() && [...bar().querySelectorAll('button')].find(b => b.textContent.trim() === 'Close')?.click(); });
     window.getSelection().removeAllRanges();
     await fire();
+    await m.unmount();
+
+    // Inside a dialog (the mastery check, placement) and inside the review
+    // session (a cover beside #root that keeps Tab as a dialog does, without
+    // being one): Tab walks the panel's own buttons, Escape closes the panel
+    // alone, and the cover's own keys never hear either.
+    for (const where of ['a dialog', 'the review session']) {
+        const pageRoot = doc.createElement('div');
+        pageRoot.id = 'root';
+        doc.body.appendChild(pageRoot);
+        const cover = doc.createElement('div');
+        if (where === 'a dialog') { cover.setAttribute('role', 'dialog'); cover.setAttribute('aria-modal', 'true'); }
+        cover.innerHTML = '<button type="button">Before</button><article></article><button type="button">After</button>';
+        doc.body.appendChild(cover);
+        const art = cover.querySelector('article');
+        for (const [k, v] of Object.entries(S.explainRegion(7, 'Modal verbs', 'question', { unanswered: true }))) art.setAttribute(k, v);
+        art.innerHTML = '<div data-explainable=""><p>Which modal verb takes an infinitive?</p></div>';
+        // The cover's keys as `useDialogFocus` has them: Tab pulled back
+        // inside it, Escape closes it.
+        let coverHeard = 0;
+        const coverKeys = (e) => {
+            if (e.key === 'Escape') coverHeard++;
+            else if (e.key === 'Tab' && !e.defaultPrevented && !cover.contains(doc.activeElement)) { coverHeard++; e.preventDefault(); cover.querySelector('button').focus(); }
+        };
+        doc.addEventListener('keydown', coverKeys);
+        const host = doc.createElement('div');
+        doc.body.appendChild(host);
+        const root = createRoot(host);
+        await act(() => root.render(React.createElement(Comp)));
+        selectText(art, 'modal verb');
+        await fire();
+        await act(async () => { button('Explain')?.click(); });
+        await settle();
+        const inPanel = () => !!bar() && bar().contains(doc.activeElement);
+        const opened = inPanel();
+        const btns = [...(bar()?.querySelectorAll('button') ?? [])];
+        btns[btns.length - 1]?.focus();
+        await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })); });
+        const tabbed = inPanel();
+        await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+        await settle();
+        ok(`inside ${where}, Tab walks the panel's own buttons and Escape closes the panel alone`,
+            opened && tabbed && !bar() && coverHeard === 0, `opened ${opened}, after Tab in panel ${tabbed}, bar ${!!bar()}, cover heard ${coverHeard}`);
+        doc.removeEventListener('keydown', coverKeys);
+        await act(() => root.unmount());
+        host.remove(); cover.remove(); pageRoot.remove();
+        window.getSelection().removeAllRanges();
+    }
+    m = await mountLesson('<p>Text.</p>');
     // Text the app shows that is no course's (a setting, a toast): nothing.
     const loose = doc.createElement('div');
     loose.innerHTML = '<div data-explainable=""><p>Settings text the app wrote.</p></div>';
@@ -1033,7 +1160,8 @@ section('5. where it is mounted, and what SECURITY.md says it sends');
         && /completedTopics \? \['completed'\]/.test(aiSrc) && /profile \? \['profile'\]/.test(aiSrc), says);
 }
 // ONE host, in the layout, out of an exam; every place a course is read marks
-// itself as a region, a test (a question, a card's front) locked until answered.
+// itself as a region, a test (a question, a card's front) unanswered until
+// answered, its answer then counted as helped.
 const layout = read('src/components/Layout.tsx');
 ok('the layout mounts the one host, never in an exam', /\{!examFocus && <SelectionExplain \/>\}/.test(layout));
 const lesson = read('src/components/feed/LessonCard.tsx');
@@ -1042,13 +1170,47 @@ ok('the lesson marks its whole card as its topic\'s region, and mounts no host o
 ok('the lesson\'s text and the earlier parts\' text are marked explainable',
     /<div ref=\{bodyRef\} data-explainable="">/.test(lesson) && /<section key=\{p\.partIndex\} data-explainable=""/.test(lesson));
 const inlineQ = read('src/components/feed/InlineQuestion.tsx');
-ok('a question is a region locked until it is answered, and while its second try is open',
-    /\{\.\.\.explainRegion\(nodeId, nodeTitle, 'question', \{ locked: !result \|\| open \}\)\} data-explainable=""/.test(inlineQ));
+ok('a question is a region unanswered until it is answered, and while its second try is open',
+    /\{\.\.\.explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: !result \|\| open \}\)\} data-explainable=""/.test(inlineQ));
+ok('…and its first answer goes up helped when Explain was pressed on it before',
+    /useExplainHelp\(regionRef, \(\) => \{ if \(!result\) helped\.current = true; \}\)/.test(inlineQ) && /onGraded\(helped\.current \? \{ \.\.\.res, helped: true \} : res\)/.test(inlineQ));
 const feedCard = read('src/components/feed/FlashcardFeedCard.tsx');
-ok('a flashcard is a region locked until its back is shown',
-    /data-explainable=""\s*\{\.\.\.explainRegion\(fc\.node_id, fc\.node_title, 'card', \{ locked: !flipped \}\)\}/.test(feedCard));
+ok('a flashcard is a region unanswered until its back is shown',
+    /data-explainable=""\s*\{\.\.\.explainRegion\(fc\.node_id, fc\.node_title, 'card', \{ unanswered: !flipped \}\)\}/.test(feedCard));
 ok('…and a selection on it does not turn it: the plate flips on a tap only (useTapGuard)',
     /const plateTap = useTapGuard\(/.test(feedCard) && /\{\.\.\.\(locked \? \{\} : plateTap\)\}/.test(feedCard) && !/onClick=\{\(\) => !locked && setFlipped/.test(feedCard));
+const review = read('src/components/GlobalFlashcardReview.tsx');
+ok('the review session\'s card is a region unanswered until its back is shown, its text selectable',
+    /data-explainable=""\s*\{\.\.\.explainRegion\(currentCard\.node_id, currentCard\.node_title, 'card', \{ unanswered: !queue\.flipped \}\)\}/.test(review)
+    && !/data-review-card[\s\S]{0,400}select-none/.test(review));
+ok('…and turns on a tap only (useTapGuard), never on a press that lets a selection on it go',
+    /const plateTap = useTapGuard\(/.test(review) && /onClick=\{e => \{ if \(!heldSelection\.current\) plateTap\.onClick\(e\); \}\}/.test(review) && !/onClick=\{\(\) => queue\.setFlipped\(!queue\.flipped\)\}/.test(review));
+ok('…and its keys (Space, 1-4) stand down while the Explain panel holds the focus',
+    /closest\?\.\('\[data-selection-explain\]'\)\) return;/.test(read('src/hooks/useFlashcardKeys.ts')));
+// Every surface that shows a question or a card to answer or rate is a region,
+// unanswered while it is still a test. Out: the mock exam (an exam: the host is
+// not mounted there) and the assistant's proposals (no course text yet).
+const surfaces = [
+    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, item: currentQ \}\)/],
+    ['placement, until its verdict', 'src/components/PlacementModal.tsx', /explainRegion\(question\.nodeId, question\.nodeTitle, 'question', \{ unanswered: !verdict \}\)/],
+    ['a drill, until its feedback', 'src/components/drills/DrillPlayer.tsx', /explainRegion\(spec\.nodeId, spec\.nodeTitle \?\? '', 'question', \{ unanswered: !feedback \}\)/],
+    ['paper practice, until its result', 'src/components/feed/PracticeCard.tsx', /explainRegion\(card\.nodeId, card\.nodeTitle, 'question', \{ unanswered: phase !== 'result' \}\)/],
+    ['a question asked before a part (never answered here)', 'src/components/feed/LessonPrompts.tsx', /explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: true \}\)/],
+    ['an answered question on a results list', 'src/components/answer/AnswerReviewItem.tsx', /explainRegion\(helpTopic\.nodeId, helpTopic\.nodeTitle \?\? nodeTitle, 'question'\)/],
+    ['a question still shaky, on the topic\'s evidence', 'src/components/evidence/TopicEvidence.tsx', /explainRegion\(nodeId, title, 'question'\)/],
+];
+for (const [what, file, re] of surfaces) ok(`a region: ${what}`, re.test(read(file)), file);
+const helpedHere = [
+    ['the mastery check leaves a helped answer out of the score and of what it sends', 'src/components/MasteryGateModal.tsx',
+        /const left = \(i: number\) => out\.has\(i\) \|\| unmarked\.has\(i\) \|\| helpedOut\.has\(i\);/],
+    ['placement sends `helped` with the answer', 'src/components/PlacementModal.tsx', /helped/],
+    ['a drill with Explain used is not scored', 'src/components/drills/DrillPlayer.tsx', /Explain was used \(not scored\)/],
+];
+for (const [what, file, re] of helpedHere) ok(what, re.test(read(file)), file);
+const reportSurfaces = ['src/components/GlobalFlashcardReview.tsx', 'src/components/feed/LessonPrompts.tsx', 'src/components/evidence/TopicEvidence.tsx',
+    'src/components/MasteryGateModal.tsx', 'src/components/PlacementModal.tsx', 'src/components/drills/DrillPlayer.tsx', 'src/components/feed/InlineQuestion.tsx',
+    'src/components/feed/FlashcardFeedCard.tsx', 'src/components/feed/PracticeCard.tsx', 'src/components/answer/AnswerReviewItem.tsx'];
+ok('no surface still asks for the old lock', reportSurfaces.every(f => !/locked: /.test(read(f)) || f.endsWith('FlashcardFeedCard.tsx')) && !/data-explain-locked/.test(read('src/utils/lessonSelection.ts')));
 const notesSrc = read('src/components/MarkdownNotes.tsx'), detail = read('src/components/DetailPanel.tsx');
 ok('a topic\'s Overview, Material and notes are regions of their topic, as its own text',
     /\{ \.\.\.explainRegion\(nodeId, explainTitle, 'text'\), 'data-explainable': '' \}/.test(notesSrc) && (detail.match(/explainTitle=\{node\?\.title\}/g) ?? []).length === 2);

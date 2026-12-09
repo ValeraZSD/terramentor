@@ -68,7 +68,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         kind: card.kind,
         feedItemId: card.kind === 'question' ? card.feedItemId : null,
         nodeId: card.nodeId,
-        result: { correct: result.correct, answer: result.answer, gradedBy: result.gradedBy },
+        result: { correct: result.correct, answer: result.answer, gradedBy: result.gradedBy, ...(result.helped ? { helped: true } : {}) },
         attemptId,
         // A bank question is named by its uuid, not only by its key's
         // position: a sibling reported from this page moves the positions.

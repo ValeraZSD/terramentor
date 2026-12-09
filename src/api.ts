@@ -1596,10 +1596,10 @@ export const api = {
      *  selection. `part` is the text around it (a lesson part, a question with
      *  its answer, a topic's text, a card), `kind` says which, so the answer
      *  fits where it was asked. */
-    explainSelection: (nodeId: number, text: string, sentence: string, part: string, kind: ExplainKind = 'lesson') =>
+    explainSelection: (nodeId: number, text: string, sentence: string, part: string, kind: ExplainKind = 'lesson', unanswered = false) =>
         request<{ explanation: string }>('/ai/explain-selection', {
             method: 'POST',
-            body: JSON.stringify({ nodeId, text, sentence, part, kind }),
+            body: JSON.stringify({ nodeId, text, sentence, part, kind, ...(unanswered ? { unanswered: true } : {}) }),
         }),
 
     /**
@@ -2661,10 +2661,10 @@ export const api = {
         throw new Error('The placement stream ended without finishing.');
     },
 
-    answerPlacement: (probeId: number, questionIndex: number, answer: string) =>
+    answerPlacement: (probeId: number, questionIndex: number, answer: string, helped = false) =>
         request<PlacementAnswerResult>(`/placement/probe/${probeId}/answer`, {
             method: 'POST',
-            body: JSON.stringify({ questionIndex, answer }),
+            body: JSON.stringify({ questionIndex, answer, ...(helped ? { helped: true } : {}) }),
             // An open answer is graded by the model, which on a cold local model
             // can outlast the default timeout.
             timeout: 120000,

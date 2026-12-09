@@ -259,10 +259,11 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                         says the question first (`sayQuestion`), since nothing
                         said it yet. The polite region reads the answer once
                         on the flip. */}
-                    {/* Explain on a word of the card once its back is shown:
-                        on the front alone it would be the answer. */}
+                    {/* Explain on a word of the card, its front too: before
+                        the flip the model gets the selected words alone. The
+                        rating stays the learner's own, made knowing it. */}
                     <div ref={faceRef} aria-live="polite" className="w-full" data-explainable=""
-                        {...explainRegion(fc.node_id, fc.node_title, 'card', { locked: !flipped })}>
+                        {...explainRegion(fc.node_id, fc.node_title, 'card', { unanswered: !flipped })}>
                         <CardFace
                             front={fc.front}
                             back={fc.back}

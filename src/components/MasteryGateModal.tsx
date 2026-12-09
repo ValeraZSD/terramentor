@@ -27,9 +27,14 @@ import { gotNoAnswer, isSlowCheck } from '../utils/serverReach';
 import { holdReload } from '../utils/freshness';
 import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
+import { explainRegion } from '../utils/lessonSelection';
+import { questionTopic } from '../utils/questionTopic';
+import { useExplainHelp } from '../hooks/useExplainHelp';
 
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
-type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+/** `helped`: Explain was pressed on the question before Submit; marked and
+ *  shown, and left out of the score like an answer nobody marked. */
+type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -76,6 +81,9 @@ export default function MasteryGateModal({
     // learner exactly which questions they missed (they can pass with a few wrong).
     const [answerResults, setAnswerResults] = useState<Record<number, CheckResult>>({});
     const [submitted, setSubmitted] = useState(false);
+    // Questions Explain was pressed on before Submit (`useExplainHelp`): their
+    // answers are marked and left out of the score. A new draw starts clean.
+    const [helped, setHelped] = useState<ReadonlySet<number>>(() => new Set());
     // `completed`: the server finished the topic in the same write that
     // recorded this pass (server/masteryCheck.js), so nothing here has to.
     const [result, setResult] = useState<{ score: number; total: number; passed: boolean; passThreshold: number; completed: boolean } | null>(null);
@@ -485,7 +493,7 @@ export default function MasteryGateModal({
             // since that send is a new sitting, graded afresh.
             // Keyed on each answer as it is graded: an ordering left as served
             // and one moved and put back are the same answer.
-            const answerKey = JSON.stringify([questions.map((q, i) => answers[i] || defaultAnswer(q)), [...out]]);
+            const answerKey = JSON.stringify([questions.map((q, i) => answers[i] || defaultAnswer(q)), [...out], [...helped]]);
             const resend = sentRef.current?.questions === questions && sentRef.current.answers === answerKey ? sentRef.current : null;
             let correct = resend ? resend.correct : 0;
             const results: Record<number, CheckResult> = resend ? resend.results : {};
@@ -500,18 +508,21 @@ export default function MasteryGateModal({
                 // untouched input already answers (an ordering: the served
                 // order; anything else: nothing, which is wrong).
                 const userAnswer = answers[i] || defaultAnswer(q);
-                if (!userAnswer.trim()) { results[i] = { correct: false, explanation: q.explanation }; continue; }
+                const wasHelped = helped.has(i) ? { helped: true } : {};
+                if (!userAnswer.trim()) { results[i] = { correct: false, explanation: q.explanation, ...wasHelped }; continue; }
                 const graded = await gradeAnswer(q, userAnswer, { nodeId: q.ghostNodeId ?? nodeId });
-                if (graded.correct) correct++;
-                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true } : {}), explanation: graded.explanation, run: graded.run };
+                if (graded.correct && !helped.has(i)) correct++;
+                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true } : {}), ...wasHelped, explanation: graded.explanation, run: graded.run };
             }
             setAnswerResults(results);
 
             // An answer the checker gave no verdict on leaves the check the
             // way a reported question does: not scored, not counted, not
-            // recorded as asked. Its row on the result says why.
+            // recorded as asked. Its row on the result says why. So does one
+            // given after Explain on its question, marked all the same.
             const unmarked = new Set(questions.flatMap((_, i) => (results[i]?.unmarked ? [i] : [])));
-            const left = (i: number) => out.has(i) || unmarked.has(i);
+            const helpedOut = new Set(questions.flatMap((_, i) => (results[i]?.helped && !results[i]?.unmarked ? [i] : [])));
+            const left = (i: number) => out.has(i) || unmarked.has(i) || helpedOut.has(i);
             const kept = questions.filter((_, i) => !left(i));
             const total = kept.length;
             // Too few marked to make a check (below the minimum, the server
@@ -520,6 +531,12 @@ export default function MasteryGateModal({
             if (unmarked.size > 0 && total < minQ) {
                 const tooFew = t("The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.", { marked: total, total: questions.length - out.size, min: minQ });
                 setSubmitError(`${tooFew} ${t("Your answers are still here: submit them again to try once more.")}`);
+                return;
+            }
+            // Too few answered without Explain: no check either, and answering
+            // again changes nothing; a new start draws new questions.
+            if (helpedOut.size > 0 && total < minQ) {
+                setSubmitError(t("You used Explain on {{used}} of these questions, and a mastery check needs at least {{min}} answered without it. Nothing was recorded: close the check and start it again for new questions.", { used: helpedOut.size, min: minQ }));
                 return;
             }
 
@@ -598,7 +615,7 @@ export default function MasteryGateModal({
         } finally {
             setSubmitting(false);
         }
-    }, [questions, answers, nodeId, projectId, onPassed, t, isReported, minQ]);
+    }, [questions, answers, helped, nodeId, projectId, onPassed, t, isReported, minQ]);
 
     // Counted among the questions still in the check: a reported one is
     // neither answered nor waiting for an answer.
@@ -615,12 +632,14 @@ export default function MasteryGateModal({
     })();
     // Answers the checker gave no verdict on, left out of the score.
     const unmarkedCount = Object.values(answerResults).filter(r => r.unmarked).length;
+    // Answers given after Explain on their question, left out of it too.
+    const helpedCount = Object.values(answerResults).filter(r => r.helped && !r.unmarked).length;
     // The result as it stands now: a question reported on the results screen
     // is taken out of the check on the server (re-scored, and below the
     // minimum no check at all), so the score here follows it.
     const shownResult = (() => {
         if (!result) return null;
-        const graded = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !isReported(i) ? [i] : []));
+        const graded = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !answerResults[i].helped && !isReported(i) ? [i] : []));
         if (graded.length === result.total) return { ...result, tooFew: false };
         const score = graded.filter(i => answerResults[i].correct).length;
         const total = graded.length;
@@ -670,6 +689,12 @@ export default function MasteryGateModal({
     // Moved on by Enter to a question with nothing to type in (a choice): its
     // first option takes the focus the answer box held, as in a drill.
     const answerArea = useRef<HTMLDivElement>(null);
+    useEffect(() => { setHelped(new Set()); }, [questions]);
+    useExplainHelp(answerArea, item => {
+        const i = Number(item);
+        if (submitted || !Number.isInteger(i) || i < 0) return;
+        setHelped(h => (h.has(i) ? h : new Set(h).add(i)));
+    });
     useEffect(() => {
         if (!typeOn) return;
         const id = requestAnimationFrame(() => {
@@ -825,7 +850,10 @@ export default function MasteryGateModal({
                                 const q = questions[currentQ];
                                 const ref = questionRef(q);
                                 return (
-                                    <div ref={answerArea}>
+                                    // Explain on the question's words before Submit
+                                    // too (`SelectionExplain`): it never answers it,
+                                    // and the answer is left out of the score.
+                                    <div ref={answerArea} {...(() => { const at = questionTopic(q, { nodeId, nodeTitle }); return explainRegion(at.nodeId, at.nodeTitle, 'question', { unanswered: true, item: currentQ }); })()} data-explainable="">
                                         <div className="flex items-start gap-2 mb-4">
                                             <div className="min-w-0 flex-1 text-slate-800 dark:text-slate-100 font-medium">
                                                 <QuestionStem content={q.question} nodeId={nodeId} surface="mastery-check" media={q.media} mediaSize="review" />
@@ -943,6 +971,11 @@ export default function MasteryGateModal({
                                 {!result.tooFew && unmarkedCount > 0 && (
                                     <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
                                         {t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
+                                    </p>
+                                )}
+                                {!result.tooFew && helpedCount > 0 && (
+                                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
+                                        {t("{{count}} answers came after you used Explain on their question, so they are left out of the score.", { count: helpedCount })}
                                     </p>
                                 )}
                             </div>

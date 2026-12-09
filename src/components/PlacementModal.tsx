@@ -20,6 +20,8 @@ import ReportItem, { ReportLink, ReportScope, reportedLine } from './ui/ReportIt
 import { probeRef } from '../utils/itemReports';
 import { useReportOn } from '../utils/itemReportStore';
 import OwnLine from './ui/OwnLine';
+import { explainRegion } from '../utils/lessonSelection';
+import { useExplainHelp } from '../hooks/useExplainHelp';
 
 interface Props {
     isOpen: boolean;
@@ -194,13 +196,19 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
     );
 
     // ---- answering -----------------------------------------------------------
+    // The question Explain was pressed on before its answer (`useExplainHelp`):
+    // that answer is marked and shown, and seeds nothing.
+    const questionArea = useRef<HTMLDivElement>(null);
+    const helpedAt = useRef<number | null>(null);
+    useExplainHelp(questionArea, () => { if (question && !verdict) helpedAt.current = question.index; });
+
     async function submit(answer: string) {
         if (!probe || !question || busy) return;
         // A banner from an earlier failed save is about that save, not this one.
         setError(null);
         setBusy(true);
         try {
-            const res = await api.answerPlacement(probe.id, question.index, answer);
+            const res = await api.answerPlacement(probe.id, question.index, answer, helpedAt.current === question.index);
             setProbe(res.probe);
             setUnmarked(!!res.ungraded);
             if (!res.ungraded) setVerdict({ correct: res.correct, explanation: res.explanation, correctAnswer: res.correctAnswer });
@@ -374,7 +382,8 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
                         {/* More air under the header's rule than between the
                             topic and its question: the topic reads as the
                             question's label, apart from the counter. */}
-                        <div className="p-5 pt-7 space-y-4">
+                        <div ref={questionArea} className="p-5 pt-7 space-y-4" data-explainable=""
+                            {...explainRegion(question.nodeId, question.nodeTitle, 'question', { unanswered: !verdict })}>
                             <div className="flex items-start gap-2">
                                 <div className="min-w-0 flex-1 space-y-2">
                                     {/* Muted, not the accent: in the accent it read as a

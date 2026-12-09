@@ -39,29 +39,40 @@ export interface ExplainRegion {
     nodeId: number;
     title: string;
     kind: ExplainKind;
-    /** A question not answered yet, a card not turned yet: Explain would be its answer key. */
-    locked: boolean;
+    /** A question not answered yet, a card not turned yet: Explain says what
+     *  the words mean and nothing that answers it, and the item hears of it. */
+    unanswered: boolean;
 }
 
 /**
+ * Sent on a region (bubbling) when Explain is pressed in it while it is
+ * `unanswered`: its answer, given now, was helped (`useExplainHelp`). The
+ * region's `item` names which one, where one element holds several.
+ */
+export const EXPLAIN_HELP_EVENT = 'explainhelp';
+
+/**
  * The attributes that make an element a place Explain is offered: the topic
- * its text belongs to and what kind of text it is. `locked` while the text is
- * still a test (a question before its answer, a card before its back is
- * shown): the help comes after the answer, never during it, as `AnswerHelp`'s
- * does. Nothing at all without a topic: there is nothing to explain it from.
+ * its text belongs to and what kind of text it is. `unanswered` while the text
+ * is still a test (a question before its answer, a card before its back is
+ * shown): Explain still works there, on the selected words alone, and the
+ * region is told (`EXPLAIN_HELP_EVENT`), so the answer that follows counts as
+ * helped. `item` names the item, where one list holds several.
+ * Nothing at all without a topic: there is nothing to explain it from.
  */
 export function explainRegion(
     nodeId: number | null | undefined,
     title: string | null | undefined,
     kind: ExplainKind,
-    { locked = false }: { locked?: boolean } = {},
+    { unanswered = false, item }: { unanswered?: boolean; item?: string | number } = {},
 ): Record<string, string> {
     if (typeof nodeId !== 'number' || !Number.isInteger(nodeId) || nodeId <= 0) return {};
     return {
         [REGION_ATTR]: String(nodeId),
         'data-explain-title': title ?? '',
         'data-explain-kind': kind,
-        ...(locked ? { 'data-explain-locked': '' } : {}),
+        ...(unanswered ? { 'data-explain-unanswered': '' } : {}),
+        ...(item != null ? { 'data-explain-item': String(item) } : {}),
     };
 }
 
@@ -79,7 +90,7 @@ export function selectionRegion(sel: Selection | null): ExplainRegion | null {
     return {
         element: start, nodeId, kind,
         title: start.getAttribute('data-explain-title') ?? '',
-        locked: start.hasAttribute('data-explain-locked'),
+        unanswered: start.hasAttribute('data-explain-unanswered'),
     };
 }
 
@@ -100,8 +111,8 @@ export interface LessonSelection {
     term: boolean;
 }
 
-/** 'visual': inside a drawing. 'locked': in a question or card not answered yet. */
-export type SelectionRefusal = 'visual' | 'locked';
+/** 'visual': inside a drawing, whose labels mean nothing without it. */
+export type SelectionRefusal = 'visual';
 
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 

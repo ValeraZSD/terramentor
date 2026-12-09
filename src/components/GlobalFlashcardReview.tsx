@@ -26,6 +26,8 @@ import ProgressBar from './ui/ProgressBar';
 import { RatingButton } from './flashcards/RatingButton';
 import ReportItem, { reportedLine } from './ui/ReportItem';
 import { cardRef } from '../utils/itemReports';
+import { explainRegion } from '../utils/lessonSelection';
+import { useTapGuard } from '../hooks/useTapGuard';
 import { useItemReports, useReportOn } from '../utils/itemReportStore';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
@@ -226,6 +228,12 @@ function readyIn(at: number, now: number): string {
 const difficultyTone = (d: number): ChipTone => (d >= 3 ? 'hard' : d >= 2 ? 'medium' : 'easy');
 const difficultyLabel = (d: number): string => (d >= 3 ? k("Hard") : d >= 2 ? k("Medium") : k("Easy"));
 
+/** Text inside `el` is selected (a drag, a double click, a long press). */
+function selectionIn(el: Element): boolean {
+    const s = window.getSelection();
+    return !!s && !s.isCollapsed && s.rangeCount > 0 && el.contains(s.getRangeAt(0).commonAncestorContainer);
+}
+
 export default function GlobalFlashcardReview({ projectId, fetchCards, title, onClose, onComplete }: Props) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
@@ -336,6 +344,11 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // never out of a control the learner moved to.
     const revealRef = useRef<HTMLButtonElement>(null);
     const cardTextRef = useRef<HTMLDivElement>(null);
+    // A tap turns the card; a drag that selects its words for Explain does not
+    // (`useTapGuard`), nor a press that only lets such a selection go.
+    const { setFlipped } = queue;
+    const plateTap = useTapGuard(useCallback(() => setFlipped(f => !f), [setFlipped]));
+    const heldSelection = useRef(false);
     const readAloud = useStore(s => s.a11y.readAloud);
     // The chip row leaves the corner group its room. The group's width moves
     // with the language ("Written by AI" is half again as long in Dutch) and
@@ -849,11 +862,15 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         <ReadAloudButton key={`${currentCard.id}-${queue.flipped}`} target={cardTextRef} size="md" />
                         <ReportItem key={currentCard.id} itemRef={currentRef} surface="review" hideKey={!queue.flipped} />
                     </div>
+                    {/* Its words can be selected for Explain: a press that
+                        selects, or that lets a selection on it go, does not
+                        turn the card. */}
                     <div
                         ref={cardTextRef}
                         data-review-card
-                        onClick={() => queue.setFlipped(!queue.flipped)}
-                        className="cursor-pointer select-none flex-1 min-h-0 flex flex-col rounded-2xl"
+                        onPointerDown={e => { heldSelection.current = selectionIn(e.currentTarget); plateTap.onPointerDown(e); }}
+                        onClick={e => { if (!heldSelection.current) plateTap.onClick(e); }}
+                        className="cursor-pointer flex-1 min-h-0 flex flex-col rounded-2xl"
                     >
                         <div className={`flex flex-1 min-h-0 flex-col rounded-2xl border-2 transition-colors duration-300 bg-white dark:bg-slate-800 shadow-lg shadow-slate-200/50 dark:shadow-slate-900/30 ${queue.flipped
                             ? 'border-accent/40'
@@ -900,8 +917,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 pushing content out of both ends. */}
                             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-10 sm:py-6">
                                 {/* Polite live region: each new card, and its
-                                    answer on the flip, is read out once. */}
-                                <div className="flex min-h-full flex-col justify-center" aria-live="polite">
+                                    answer on the flip, is read out once.
+                                    Explain on its words, the front too: before
+                                    the flip the model gets the selected words
+                                    alone, and the rating stays the learner's. */}
+                                <div className="flex min-h-full flex-col justify-center" aria-live="polite" data-explainable=""
+                                    {...explainRegion(currentCard.node_id, currentCard.node_title, 'card', { unanswered: !queue.flipped })}>
                                     <ContentLang projectId={currentCard.project_id ?? projectId}>
                                     <CardFace
                                         front={currentCard.front}

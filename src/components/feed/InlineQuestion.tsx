@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useArrivalFocus } from '../../hooks/useArrivalFocus';
 import QuestionStem from '../QuestionStem';
 import AnswerHelp from '../AnswerHelp';
@@ -22,6 +22,7 @@ import { UncheckedNote } from '../ConnectionLine';
 import { useServerDown } from '../../hooks/useServerDown';
 import { isSlowCheck, isUnreached } from '../../utils/serverReach';
 import { explainRegion } from '../../utils/lessonSelection';
+import { useExplainHelp } from '../../hooks/useExplainHelp';
 
 export type { GradedAnswer };
 
@@ -70,6 +71,13 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     const [retry, setRetry] = useState<null | 'open' | 'shown' | 'tried'>(null);
     const [second, setSecond] = useState<GradedAnswer | null>(null);
     const result = graded;
+    // Explain pressed on the question before its first answer: that answer
+    // goes up `helped` and is recorded as no evidence. A second try is not
+    // recorded, so help during it changes nothing.
+    const regionRef = useRef<HTMLDivElement>(null);
+    const helped = useRef(false);
+    useEffect(() => { helped.current = false; }, [question]);
+    useExplainHelp(regionRef, () => { if (!result) helped.current = true; });
     const format = formatOf(question);
     const hint = answerHint(question, useStore(s => s.forgiveSpelling));
 
@@ -120,7 +128,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                 setDraft(res.answer);
                 setRetry('open');
             }
-            onGraded(res);
+            onGraded(helped.current ? { ...res, helped: true } : res);
         } finally {
             setChecking(false);
         }
@@ -183,11 +191,10 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
         // One item: the flag at the stem and the line under a wrong verdict
         // open the same dialog.
         <ReportScope>
-            {/* Explain on selected text (`SelectionExplain`) once the question
-                is answered: before it, or while a second try is open, the
-                explanation would be the answer key, so a selection only says
-                when it comes. */}
-            <div {...explainRegion(nodeId, nodeTitle, 'question', { locked: !result || open })} data-explainable="">
+            {/* Explain on selected text (`SelectionExplain`), before the
+                answer too: then, and while a second try is open, it explains
+                the selected words alone and never answers the question. */}
+            <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open })} data-explainable="">
                 <div className="flex items-start gap-2 mb-3">
                     <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />

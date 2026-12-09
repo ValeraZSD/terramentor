@@ -390,7 +390,11 @@ app.post('/api/ai/explain-selection', async (req, res) => {
     // in the part word for word. Searched in the squashed part, cut only at a
     // megabyte (far past any lesson part; squashing a 25 MB body would hold the
     // server for a second), so a selection far down a long part is found.
-    const whole = squash(typeof req.body?.part === 'string' ? req.body.part.slice(0, EXPLAIN_PART_MAX * 256) : '');
+    // A question not answered yet (a card not turned): the selected words and
+    // their sentence only, never its options or the rest of it, whatever the
+    // client sent, and the prompt says not to answer it.
+    const unanswered = req.body?.unanswered === true;
+    const whole = unanswered ? '' : squash(typeof req.body?.part === 'string' ? req.body.part.slice(0, EXPLAIN_PART_MAX * 256) : '');
     const found = whole.indexOf(sentence);
     const at = Math.max(0, found >= 0 ? found : whole.indexOf(text));
     const from = Math.min(Math.max(0, at - Math.floor(EXPLAIN_PART_MAX / 2)), Math.max(0, whole.length - EXPLAIN_PART_MAX));
@@ -398,7 +402,7 @@ app.post('/api/ai/explain-selection', async (req, res) => {
     const kind = EXPLAIN_KINDS.includes(req.body?.kind) ? req.body.kind : 'lesson';
     try {
         const { text: context, manifest } = nodeContext(nodeId, { call: 'explain.selection', completedTopics: true });
-        const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part, kind });
+        const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part, kind, unanswered });
         const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation', callId: 'explain.selection', manifest });
         if (!explanation || !explanation.trim()) {
             return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));

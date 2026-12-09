@@ -10,12 +10,13 @@ import { Button } from './ui/Button';
 import { TextArea } from './ui/Field';
 import { SelectionSurface, endOutsidePress } from './ui/Popover';
 import { useBackClose } from '../hooks/dialogHistory';
+import { trapTab } from '../hooks/useDialogFocus';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { failureText } from '../utils/failureText';
 import { isTextEntry } from '../utils/escapeKey';
 import { isAIUsable } from '../utils/aiStatus';
 import {
-    readLessonSelection, selectionRegion, SELECTION_MAX,
+    readLessonSelection, selectionRegion, SELECTION_MAX, EXPLAIN_HELP_EVENT,
     type ExplainKind, type LessonSelection, type SelectionRefusal,
 } from '../utils/lessonSelection';
 
@@ -24,15 +25,19 @@ import {
  * to three sentences, beside the text. A short term can then become a card.
  *
  * WHERE: mounted ONCE, in the layout, and offered on any region
- * `explainRegion()` marks (a lesson, a question, a topic's Overview,
- * Material or the learner's notes, a flashcard in the feed), for its
- * `data-explainable` text.
+ * `explainRegion()` marks (a lesson, a question in the feed, the mastery
+ * check, placement or a drill, a list of answers looked back on, a topic's
+ * Overview, Material or the learner's notes, a flashcard in the feed or a
+ * review), for its `data-explainable` text, inside a dialog too.
  * The region names the topic, so the answer is told the right course.
+ * Not in a mock exam (`examFocus`), which keeps a real exam's conditions.
  *
- * A QUESTION IS NOT EXPLAINED BEFORE IT IS ANSWERED (nor a card before its
- * back is shown): the explanation would be its answer key, as `AnswerHelp`'s
- * would be. Such a region is `locked`, and a selection in it says when Explain
- * comes instead of offering it, so the learner knows it is there.
+ * A QUESTION NOT ANSWERED YET IS EXPLAINED TOO (and a card before its back is
+ * shown): the learner may not know a word the question is asked in. Such a
+ * region is `unanswered`: the model gets the selected words and their
+ * sentence, never the options or the rest of the question, and is told not to
+ * answer it; the region hears of the press (`EXPLAIN_HELP_EVENT`), so the
+ * answer that follows is recorded as helped, not as evidence.
  *
  * NOTHING HAPPENS ON THE SELECTION ITSELF. Selecting is also how people copy,
  * look a word up in the system's own menu, or just keep their place, and a
@@ -161,8 +166,7 @@ export default function SelectionExplain() {
             regionRef.current = region.element;
             setTopic(was => (was && was.nodeId === region.nodeId && was.title === region.title && was.kind === region.kind
                 ? was : { nodeId: region.nodeId, title: region.title, kind: region.kind }));
-            // Still a test: say when Explain comes, offer nothing that answers it.
-            setSel(region.locked ? 'locked' : read);
+            setSel(read);
             void aiReady().then(r => { if (r !== null) setReady(r); });
         };
         const onDown = (e: PointerEvent) => {
@@ -176,27 +180,17 @@ export default function SelectionExplain() {
             window.setTimeout(() => { pressing.current = false; }, 0);
             if (was) onChange();
         };
-        // A test answered or a card turned with its text still selected, or a
-        // second try opened: the lock changed and the selection did not, so no
-        // selectionchange comes. The offer reads the region again; a panel
-        // whose text is a test again closes rather than stand beside it.
-        const locks = new MutationObserver(() => {
-            if (phaseRef.current === 'offer') onChange();
-            else if (regionRef.current?.hasAttribute('data-explain-locked')) close();
-        });
-        locks.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-explain-locked'] });
         document.addEventListener('selectionchange', onChange);
         document.addEventListener('pointerdown', onDown, true);
         document.addEventListener('pointerup', onUp, true);
         document.addEventListener('pointercancel', onUp, true);
         return () => {
-            locks.disconnect();
             document.removeEventListener('selectionchange', onChange);
             document.removeEventListener('pointerdown', onDown, true);
             document.removeEventListener('pointerup', onUp, true);
             document.removeEventListener('pointercancel', onUp, true);
         };
-    }, [close]);
+    }, []);
 
     // After a press the panel takes the focus, so a keyboard or screen reader
     // follows the answer instead of being left on a button that is gone.
@@ -217,14 +211,29 @@ export default function SelectionExplain() {
         if (!open) return;
         const onKey = (e: KeyboardEvent) => {
             const box = boxRef.current;
+            const region = regionRef.current;
             // Nothing drawn (no model and a passage, say), or a dialog opened
-            // over it: the key is not this surface's.
-            if (!box || [...document.querySelectorAll('[aria-modal="true"]')].some(d => !box.contains(d))) return;
+            // over it: the key is not this surface's. The dialog its text sits
+            // in (a mastery check, a review) is under it, not over it.
+            if (!box || [...document.querySelectorAll('[aria-modal="true"]')].some(d => !box.contains(d) && !(region && d.contains(region)))) return;
             const inside = box.contains(document.activeElement);
-            // A key pressed in the selected text's region, or with focus
-            // nowhere; one in a field or panel elsewhere is that field's.
+            const at = document.activeElement;
+            // A key pressed in the selected text's region, on the dialog or
+            // page around it, or with focus nowhere; one in a field or panel
+            // elsewhere is that field's.
             const fromLesson = !e.defaultPrevented && !e.isComposing && !isTextEntry(e.target)
-                && (document.activeElement === document.body || !!regionRef.current?.contains(document.activeElement));
+                && (at === document.body || (!!region && !!at && (region.contains(at) || at.contains(region))));
+            // In a dialog, or the review session that covers the page (a
+            // portal beside `#root` keeping Tab as a dialog does), Tab walks
+            // this panel's own buttons: their trap would pull it back in at
+            // the first press.
+            const page = document.getElementById('root');
+            const covered = !!region && (!!region.closest('[aria-modal="true"]') || (!!page && !page.contains(region)));
+            if (e.key === 'Tab' && inside && covered) {
+                trapTab(e, box);
+                e.stopPropagation();
+                return;
+            }
             if (e.key === 'Escape') {
                 if (e.isComposing || (!inside && !fromLesson)) return;
                 // One Escape closes the topmost thing only: this, not a dialog
@@ -255,7 +264,7 @@ export default function SelectionExplain() {
     useBackClose(open && phase !== 'offer', dismiss);
 
     if (!open || !sel || !topic) return null;
-    const refused = sel === 'visual' || sel === 'locked';
+    const refused = sel === 'visual';
     const chosen = refused ? null : sel;
     const canExplain = !!ready && !!chosen;
     const canWrite = ready === false && !!chosen?.term;
@@ -272,20 +281,20 @@ export default function SelectionExplain() {
 
     const explain = async () => {
         if (!chosen || chosen.tooLong) return;
-        // Locked again since the offer showed (a second try opened, before
-        // the lock's watcher ran): the key stays unsaid.
-        if (regionRef.current?.hasAttribute('data-explain-locked')) {
-            setPhase('offer');
-            setSel('locked');
-            return;
-        }
+        // Read at the press, not at the selection: the item may have been
+        // answered (or a second try opened) with its text still selected.
+        const region = regionRef.current;
+        const unanswered = !!region?.hasAttribute('data-explain-unanswered');
+        // Told before the model is asked: the help is given at the press,
+        // whether or not the answer comes back.
+        if (unanswered && region?.isConnected) region.dispatchEvent(new CustomEvent(EXPLAIN_HELP_EVENT, { bubbles: true }));
         const mine = ++asked.current;
         const { text, sentence, part } = chosen;
         setPhase('explaining');
         leaveSelection();
         setError('');
         try {
-            const res = await api.explainSelection(topic.nodeId, text, sentence, part, topic.kind);
+            const res = await api.explainSelection(topic.nodeId, text, sentence, unanswered ? '' : part, topic.kind, unanswered);
             if (mine !== asked.current) return;
             setAnswer(res.explanation);
             setPhase('answer');
@@ -333,8 +342,9 @@ export default function SelectionExplain() {
         },
     };
 
+    // A drill launched from a lesson knows its topic but not the topic's name.
     const cardLine = card.kind === 'added'
-        ? (card.existed ? t("This topic already has that card.") : t("Card added to {{topic}}.", { topic: topic.title }))
+        ? (card.existed ? t("This topic already has that card.") : topic.title ? t("Card added to {{topic}}.", { topic: topic.title }) : t("Card added."))
         : card.kind === 'refused' ? card.text : null;
 
     // A lone button floats on its own shadow: a bordered button inside a
@@ -348,7 +358,7 @@ export default function SelectionExplain() {
         <div className={`flex flex-wrap items-center gap-2 ${lone ? '' : 'p-1.5'}`}>
             {refused ? (
                 <p className="px-2 py-1 text-sm text-slate-600 dark:text-slate-300">
-                    {sel === 'locked' ? t("Explain works once you have answered.") : t("Explain works on the text, not on a drawing.")}
+                    {t("Explain works on the text, not on a drawing.")}
                 </p>
             ) : canExplain ? (<>
                 <Button
