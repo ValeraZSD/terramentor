@@ -411,6 +411,20 @@ console.log('\n--- the page and the store use them ---');
     check('a lessons-end line still writing or failed asks again when AI settings change',
         /waitingOnWrite\.current = [^;]*courseNext[^;]*'writing'[^;]*'failed'/.test(view));
     check('Try again on the lessons-end line keeps naming the part', /retryCourseNext[\s\S]{0,900}state: 'writing', part: next\.part/.test(store));
+    // Every page and pull asks each course's marker what comes next: its
+    // statements are prepared once, not on every call.
+    const gen = readFileSync(fileURLToPath(new URL('../server/feedGen.js', import.meta.url)), 'utf8');
+    const feedSrc = readFileSync(fileURLToPath(new URL('../server/feed.js', import.meta.url)), 'utf8');
+    const bodyOf = (text, name) => {
+        const src = text.replace(/\r\n/g, '\n');
+        const i = src.indexOf(`function ${name}(`);
+        const e = i < 0 ? -1 : src.indexOf('\n}\n', i);
+        return e < 0 ? '' : src.slice(i, e);
+    };
+    const stateBody = bodyOf(gen, 'nextLessonState');
+    check('the lessons-end line\'s statements are prepared once, not on every page',
+        /nextLessonStmts \?\?= \{/.test(stateBody) && !/db\.prepare\(/.test(stateBody.replace(/nextLessonStmts \?\?= \{[\s\S]*?\};/, ''))
+        && /nextTopicStmt \?\?= db\.prepare\(/.test(feedSrc));
 }
 
 for (const res of held) res.destroy();

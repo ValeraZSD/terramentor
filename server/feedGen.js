@@ -434,18 +434,24 @@ export function streamLessonWriter(asks = STREAM_LESSON_ASKS) {
  * topic is closed, not taught, or AI is off). A part asked to be written again
  * over a reported one is not a next part: the learner has read past it.
  */
+let nextLessonStmts = null;
 export function nextLessonState(nodeId) {
     if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiEnabled()) return null;
-    const row = db.prepare('SELECT is_note, status FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    nextLessonStmts ??= {
+        node: db.prepare('SELECT is_note, status FROM live_nodes nodes WHERE id = ?'),
+        written: db.prepare(`SELECT COUNT(*) AS c FROM feed_items WHERE node_id = ? AND kind = 'lesson'`),
+        plan: db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`),
+    };
+    const row = nextLessonStmts.node.get(nodeId);
     if (!row || row.is_note || row.status === 'completed' || row.status === 'skipped' || !nodeIsTeachable(nodeId)) return null;
     // The writer's next step may be the question on the part before (it writes
     // part i's question ahead of part i + 1): what counts is a part not yet
     // written, with the writer still having a step to take on the topic.
     const missing = nextMissing(nodeId);
     if (!missing) return null;
-    const written = db.prepare(`SELECT COUNT(*) AS c FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).get(nodeId).c;
+    const written = nextLessonStmts.written.get(nodeId).c;
     if (missing.type !== 'plan') {
-        const plan = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
+        const plan = nextLessonStmts.plan.get(nodeId);
         const parts = safeParse(plan?.content)?.parts;
         const planned = Array.isArray(parts) ? parts.map(normalizePart).filter(Boolean).length : 0;
         if (written >= planned) return null;

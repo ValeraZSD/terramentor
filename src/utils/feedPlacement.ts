@@ -250,13 +250,15 @@ export function frontIn(before: FeedCard[], after: FeedCard[], front: string | n
 /**
  * The keys a merged page shows the reader for the first time (`deliverAhead`):
  * the pulled cards, and the cards that were hidden behind a topic's "Writing
- * the lesson" (`streamWait`) and are not after it. `writesAfter`: the write
- * states the page brought; a topic it no longer waits on (closed, AI off)
- * stops hiding its course's next topics even with no lesson landed.
+ * the lesson" (`streamWait`) and are not after it. `writes`: the write states
+ * before the page; `writesAfter`: the ones it brought (required: the old ones
+ * passed again would hide that a wait ended). A topic it no longer waits on
+ * (closed, AI off) stops hiding its course's next topics even with no lesson
+ * landed.
  */
 export function unseenAfterMerge(
     fresh: FeedCard[], before: FeedCard[], after: FeedCard[],
-    writes: Readonly<Record<number, LessonWrite>>, writesAfter: Readonly<Record<number, LessonWrite>> = writes,
+    writes: Readonly<Record<number, LessonWrite>>, writesAfter: Readonly<Record<number, LessonWrite>>,
 ): Set<string> {
     const out = new Set(fresh.map(c => c.key));
     const stillHidden = streamWait(after, writesAfter).hidden;

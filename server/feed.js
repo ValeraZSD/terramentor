@@ -685,6 +685,9 @@ function previousTopicOf(nodeId, projectId, leavesOf) {
 // How many of a finished topic's bank questions one press of Practice asks.
 const PRACTICE_ROUND = 5;
 
+// A course's next open topic outside today's focus (`composeFeed`'s courseNext).
+let nextTopicStmt = null;
+
 /**
  * Compose the next batch of feed cards.
  * excludeKeys: keys the client already holds — never re-served.
@@ -1488,7 +1491,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // The course's next open topic outside today's focus: planned for a later
     // day, or past the focus window's share. Its date only when it is ahead.
     const today = studyToday({ now });
-    const nextTopicStmt = db.prepare(`
+    nextTopicStmt ??= db.prepare(`
         SELECT n.id, n.title, n.role, n.scheduled_start
         FROM plan_nodes n
         WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER}
