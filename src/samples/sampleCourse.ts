@@ -10,16 +10,17 @@ import type { ExportData } from '../types';
  * any other interface language. `tools/sample-course-gates.mjs` studies it
  * end to end with no model.
  *
- * A press while an import is running joins it rather than starting another:
- * React disables the button in a microtask, so two clicks in one task both
- * reach here, and each would import the course. One that failed may be
- * tried again.
+ * The course is imported once per page. A press while the import runs joins
+ * it (React disables the button in a microtask, so two clicks in one task
+ * both reach here), and a press after it worked imports nothing: the feed's
+ * reload takes the card away and may bring a new one back, with no memory of
+ * the first. One that failed may be tried again.
  */
-let running: ReturnType<typeof importSample> | null = null;
+let imported: ReturnType<typeof importSample> | null = null;
 
 export function addSampleCourse() {
-    running ??= importSample().finally(() => { running = null; });
-    return running;
+    imported ??= importSample().catch((e: unknown) => { imported = null; throw e; });
+    return imported;
 }
 
 async function importSample() {

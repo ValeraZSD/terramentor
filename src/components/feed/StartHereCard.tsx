@@ -58,43 +58,50 @@ function FirstCourse() {
     const addToast = useStore(s => s.addToast);
     const [sample, setSample] = useState(false);
     // Whether the card may show yet: once the status answers (or fails), or
-    // after a short wait. Shown at once, a library with no model saw the AI
-    // pitch with Create a course as the primary, then both flipped.
+    // after a wait longer than the server's model check (5 s, for a model
+    // that does not answer). Shown at once, a library with no model saw the
+    // AI pitch with Create a course as the primary, then both flipped; so an
+    // answer that comes after the card has shown changes nothing.
     const [known, setKnown] = useState(false);
     const [adding, setAdding] = useState(false);
     const live = useRef(true);
-    const added = useRef(false);
+    const shown = useRef(false);
     useEffect(() => {
         live.current = true;
-        const wait = window.setTimeout(() => setKnown(true), 1500);
+        shown.current = false;
+        const show = () => { shown.current = true; setKnown(true); };
+        const wait = window.setTimeout(show, 6000);
         api.getAIStatus()
-            .then(s => { if (live.current) setSample(offersSampleCourse(s)); })
+            .then(s => { if (live.current && !shown.current) setSample(offersSampleCourse(s)); })
             .catch(() => { })
-            .finally(() => { if (live.current) setKnown(true); });
+            .finally(() => { if (live.current) show(); });
         return () => { live.current = false; window.clearTimeout(wait); };
     }, []);
     // The stream first: once it holds the lesson, FeedView takes this card
     // away and the lesson stands in its place. Then the course list. A card
-    // still here afterwards (no lesson came back) is free to press again, and
-    // a course already added is only loaded again, never imported twice.
+    // still here afterwards (no lesson came back) is free to press again; the
+    // course is imported once (`addSampleCourse`), so a press only reloads.
+    // The toast is the import's alone: each reload reports its own failure.
     const openSample = async () => {
         setAdding(true);
         try {
-            if (!added.current) {
+            try {
                 await addSampleCourse();
-                added.current = true;
+            } catch (e) {
+                addToast('error', t("The sample course could not be added"), e instanceof Error ? e.message : undefined);
+                return;
             }
             await loadFeed();
             await loadProjects();
-        } catch (e) {
-            addToast('error', t("The sample course could not be added"), e instanceof Error ? e.message : undefined);
         } finally {
             if (live.current) setAdding(false);
         }
     };
     const english = (i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('en');
     const rowRef = useRef<HTMLDivElement>(null);
-    const stacked = useRowOrStack(rowRef, sample ? [t("Create a course"), t("Open the sample course")] : [t("Create a course")]);
+    // `adding` sizes the row too: the busy button gains a spinner beside its
+    // label, so a row that only just fit is measured again and may stack.
+    const stacked = useRowOrStack(rowRef, sample ? [t("Create a course"), t("Open the sample course"), adding ? 'busy' : ''] : [t("Create a course")]);
     return (
         // Held invisible (its space kept) until `known`.
         <div className={known ? undefined : 'invisible'}>
