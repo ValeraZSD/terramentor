@@ -79,8 +79,8 @@ function FirstCourse() {
     }, []);
     // The stream first: once it holds the lesson, FeedView takes this card
     // away and the lesson stands in its place. Then the course list. A card
-    // still here afterwards (no lesson came back) is free to press again; the
-    // course is imported once (`addSampleCourse`), so a press only reloads.
+    // still here afterwards (no lesson came back) is free to press again; while
+    // the course it added is still there, a press only reloads (`addSampleCourse`).
     // The toast is the import's alone: each reload reports its own failure.
     const openSample = async () => {
         setAdding(true);

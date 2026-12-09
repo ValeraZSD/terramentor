@@ -296,12 +296,19 @@ try {
             // Two presses before the card re-renders (React applies `busy`
             // in a microtask, so two clicks in one task both reach the
             // handler) import the course once: the second press joins the
-            // first import. One that failed may be tried again.
+            // first import. One that failed may be tried again. The stub keeps
+            // the library's live courses as the server does: an import adds
+            // one, and `live` is what the course list returns.
             const apiStub = join(scratch, 'api-stub.js');
             writeFileSync(apiStub, [
                 'export const calls = { n: 0, fail: false };',
-                'export const api = { importProject: () => { calls.n++; const failing = calls.fail;',
-                '  return new Promise((ok, no) => setTimeout(() => failing ? no(new Error("refused")) : ok({ projectId: 1 }), 20)); } };',
+                'export const live = [];',
+                'let next = 1;',
+                'export const api = {',
+                '  importProject: () => { calls.n++; const failing = calls.fail;',
+                '    return new Promise((ok, no) => setTimeout(() => { if (failing) return no(new Error("refused")); const p = { id: next++ }; live.push(p); ok(p); }, 20)); },',
+                '  getProjects: () => Promise.resolve(live.slice()),',
+                '};',
                 '',
             ].join('\n'));
             const addOut = join(scratch, 'sampleCourse.mjs');
@@ -311,7 +318,7 @@ try {
                 plugins: [{ name: 'stub-api', setup(build) { build.onResolve({ filter: /(^|\/)api$/ }, () => ({ path: pathToFileURL(apiStub).href, external: true })); } }],
             });
             const A = await import(pathToFileURL(addOut).href);
-            const { calls } = await import(pathToFileURL(apiStub).href);
+            const { calls, live } = await import(pathToFileURL(apiStub).href);
             calls.fail = true;
             const failed = await Promise.allSettled([A.addSampleCourse(), A.addSampleCourse()]);
             check('two presses at once while the import fails: one import, both told', calls.n === 1 && failed.every(r => r.status === 'rejected'), `${calls.n} imports, ${failed.map(r => r.status)}`);
@@ -322,6 +329,10 @@ try {
             // back: its press after an import that worked imports nothing.
             const again = await A.addSampleCourse().then(() => 'fulfilled', () => 'rejected');
             check('a press after an import that worked imports nothing more', calls.n === 1 && again === 'fulfilled', `${calls.n} imports, ${again}`);
+            // Deleted, the course is gone and the card is back: a press adds it again.
+            live.length = 0;
+            const back = await A.addSampleCourse().then(() => 'fulfilled', () => 'rejected');
+            check('a press after the course was deleted imports it again', calls.n === 2 && back === 'fulfilled' && live.length === 1, `${calls.n} imports, ${back}, ${live.length} live`);
         }
     }
 } catch (err) {

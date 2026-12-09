@@ -10,20 +10,28 @@ import type { ExportData } from '../types';
  * any other interface language. `tools/sample-course-gates.mjs` studies it
  * end to end with no model.
  *
- * The course is imported once per page. A press while the import runs joins
- * it (React disables the button in a microtask, so two clicks in one task
- * both reach here), and a press after it worked imports nothing: the feed's
- * reload takes the card away and may bring a new one back, with no memory of
- * the first. One that failed may be tried again.
+ * A press while an import runs joins it (React disables the button in a
+ * microtask, so two clicks in one task both reach here). A press after one
+ * worked imports nothing while that course is still in the library: the
+ * feed's reload takes the card away and may bring a new one back, with no
+ * memory of the first. Once it is deleted, a press adds it again. One that
+ * failed may be tried again. The course is known by the id the import gave
+ * it, not the file's uuid: the import gives a copy a new uuid when the
+ * file's one is taken.
  */
-let imported: ReturnType<typeof importSample> | null = null;
+let running: Promise<void> | null = null;
+let importedId: number | null = null;
 
 export function addSampleCourse() {
-    imported ??= importSample().catch((e: unknown) => { imported = null; throw e; });
-    return imported;
+    running ??= importSample().finally(() => { running = null; });
+    return running;
 }
 
 async function importSample() {
+    if (importedId != null) {
+        const id = importedId;
+        if ((await api.getProjects()).some(p => p.id === id)) return;
+    }
     const { default: course } = await import('./how-memory-works.json');
-    return api.importProject(course as unknown as ExportData);
+    importedId = (await api.importProject(course as unknown as ExportData)).id;
 }
