@@ -175,6 +175,10 @@ console.log('\n--- the installer and the app agree ---');
         && run[0].Filename === `{app}\\${APP_NAME}.exe` && ['postinstall', 'skipifsilent', 'nowait'].every((f) => run[0].Flags.split(/\s+/).includes(f)), JSON.stringify(run));
     ok('the uninstaller removes a sign-in shortcut only when it starts THIS copy',
         /\{userstartup\}\\\{#AppName\}\.lnk/.test(iss) && /LinkNamesFolder\(Startup, Dir\) then DeleteFile\(Startup\)/.test(iss));
+    // A portable copy in "Terramentor-portable" beside the installed folder
+    // keeps its own sign-in shortcut: the folder is matched with its separator.
+    ok('…a folder whose name only starts the same is not this copy',
+        /Needle := Lowercase\(AddBackslash\(Dir\)\);/.test(iss) && !/Needle := Lowercase\(RemoveBackslash\(Dir\)\);/.test(iss));
     ok('…which is the name "Start when I sign in" writes', /name = APP_NAME/.test(read('desktop', 'lib.js')) && /`\$\{name\}\.lnk`/.test(read('desktop', 'lib.js')));
 }
 
@@ -279,6 +283,9 @@ console.log('\n--- Windows\' list of apps after a one-click update ---');
     const launcher = read('desktop', 'launcher.js');
     ok('only an installed, packaged Windows copy touches it', /const installed = packaged && process\.platform === 'win32' && installedBySetup\(appRoot\)/.test(launcher)
         && /function refreshUninstallEntry\(\) \{\s*if \(!installed\) return;/.test(launcher));
+    const refresh = launcher.slice(launcher.indexOf('function refreshUninstallEntry()'), launcher.indexOf('function refreshUninstallEntry()') + 1500);
+    ok('…reading the entry once reg\'s output is all in (close, never exit)',
+        /query\.on\('close', \(code\) =>/.test(refresh) && !/query\.on\('exit'/.test(refresh));
     ok('…and an installed copy makes no Start menu shortcut of its own (the installer\'s is there)',
         /if \(process\.platform !== 'win32' \|\| !packaged \|\| !chosen\.dir \|\| installed\) return;/.test(launcher));
 }

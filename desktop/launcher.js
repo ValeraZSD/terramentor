@@ -474,7 +474,9 @@ function refreshUninstallEntry() {
         let out = '';
         query.stdout.on('data', (d) => { out += d; });
         query.on('error', () => { /* no reg.exe: the entry keeps its number */ });
-        query.on('exit', (code) => {
+        // 'close', not 'exit': a process can end before its output is read,
+        // and an empty answer would leave the entry on the old version.
+        query.on('close', (code) => {
             const update = uninstallVersionUpdate(code === 0 ? out : null, version);
             if (!update) return;
             const add = spawn(update.cmd, update.args, { stdio: 'ignore', windowsHide: true });

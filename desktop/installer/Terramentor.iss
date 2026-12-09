@@ -363,8 +363,11 @@ begin
   end;
 end;
 
-{ Whether the shortcut at Path names the app folder anywhere in its text
-  (target, working folder, arguments). }
+{ Whether the shortcut at Path names a file inside the app folder anywhere in
+  its text (target, working folder, arguments). With the separator, so a copy
+  in a folder whose name only starts the same (Terramentor-portable) is not
+  taken for this one: the shortcut "Start when I sign in" writes always
+  targets a program inside its own folder. }
 function LinkNamesFolder(const Path, Dir: String): Boolean;
 var
   Raw: AnsiString;
@@ -372,7 +375,7 @@ var
 begin
   Result := False;
   if not LoadStringFromFile(Path, Raw) then Exit;
-  Needle := Lowercase(RemoveBackslash(Dir));
+  Needle := Lowercase(AddBackslash(Dir));
   Result := (Pos(Needle, Lowercase(Utf16Text(Raw, 0))) > 0) or (Pos(Needle, Lowercase(Utf16Text(Raw, 1))) > 0);
 end;
 
