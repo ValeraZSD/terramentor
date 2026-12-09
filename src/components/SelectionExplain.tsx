@@ -1,37 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MouseEvent as ReactMouseEvent, RefObject } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Layers, Loader2, MessageCircleQuestion } from 'lucide-react';
-import { api } from '../../api';
-import type { AIStatus } from '../../types';
-import Markdown from '../Markdown';
-import AiDisclosure from '../AiDisclosure';
-import { Button } from '../ui/Button';
-import { TextArea } from '../ui/Field';
-import { SelectionSurface } from '../ui/Popover';
-import { useBackClose } from '../../hooks/dialogHistory';
-import { useMediaQuery } from '../../hooks/useMediaQuery';
-import { failureText } from '../../utils/failureText';
-import { isTextEntry } from '../../utils/escapeKey';
-import { isAIUsable } from '../../utils/aiStatus';
-import { readLessonSelection, SELECTION_MAX, type LessonSelection, type SelectionRefusal } from '../../utils/lessonSelection';
+import { api } from '../api';
+import type { AIStatus } from '../types';
+import Markdown from './Markdown';
+import AiDisclosure from './AiDisclosure';
+import { Button } from './ui/Button';
+import { TextArea } from './ui/Field';
+import { SelectionSurface } from './ui/Popover';
+import { useBackClose } from '../hooks/dialogHistory';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import { failureText } from '../utils/failureText';
+import { isTextEntry } from '../utils/escapeKey';
+import { isAIUsable } from '../utils/aiStatus';
+import {
+    readLessonSelection, selectionRegion, SELECTION_MAX,
+    type ExplainKind, type LessonSelection, type SelectionRefusal,
+} from '../utils/lessonSelection';
 
 /**
- * Select a piece of a lesson, then press Explain: what it means, in one to
- * three sentences, beside the text. A short term can then become a card.
+ * Select a piece of a course's text, then press Explain: what it means, in one
+ * to three sentences, beside the text. A short term can then become a card.
+ *
+ * WHERE: mounted ONCE, in the layout, and offered on any region
+ * `explainRegion()` marks (a lesson, a question, a topic's Overview or
+ * Material, a flashcard, a check's review), for its `data-explainable` text.
+ * The region names the topic, so the answer is told the right course.
+ *
+ * A QUESTION IS NOT EXPLAINED BEFORE IT IS ANSWERED (nor a card before its
+ * back is shown): the explanation would be its answer key, as `AnswerHelp`'s
+ * would be. Such a region is `locked`, and a selection in it says when Explain
+ * comes instead of offering it, so the learner knows it is there.
  *
  * NOTHING HAPPENS ON THE SELECTION ITSELF. Selecting is also how people copy,
  * look a word up in the system's own menu, or just keep their place, and a
  * model call on every selection would spend the learner's money on all of
  * those. The selection only offers the button; the press asks.
  *
- * Two shapes, by the pointer. Under a finger the phone draws its own Copy /
- * Look Up menu by the selection, and a page cannot add a button to it, so the
- * offer is a bar along the bottom of the screen, clear of that menu. With a
- * mouse it is a small popover under the selection, where the eye is.
+ * Under a finger the phone draws its own Copy / Select all menu by the
+ * selection, and a page cannot add a button to it; Chrome on Android may also
+ * lay its search bar over the foot of the page. The offer stands by the
+ * selection, clear of both (`placeTouchOffer`); the opened panel is a bar along
+ * the bottom, and the press clears the selection so neither stays over it.
+ * With a mouse it is a small popover under the selection, where the eye is.
  *
  * The answer is stored nowhere (not in the assistant's history either), and
- * this surface claims no study time: it is a look-up inside the lesson, whose
+ * this surface claims no study time: it is a look-up inside the page, whose
  * own clock is already running.
  *
  * With no model to ask, there is no Explain (it would only fail); a short term
@@ -62,50 +77,58 @@ function aiReady(): Promise<boolean | null> {
 
 type Phase = 'offer' | 'explaining' | 'answer' | 'failed' | 'write';
 type CardState = { kind: 'idle' } | { kind: 'busy' } | { kind: 'added'; existed: boolean } | { kind: 'refused'; text: string };
+/** The topic the selected text belongs to, read from its region. */
+type Topic = { nodeId: number; title: string; kind: ExplainKind };
 
-interface Props {
-    nodeId: number;
-    nodeTitle: string;
-    /** The lesson; only text under a `data-explainable` element inside it is offered. */
-    rootRef: RefObject<HTMLElement | null>;
-}
-
-export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) {
+export default function SelectionExplain() {
     const { t } = useTranslation();
     const touch = useMediaQuery('(pointer: coarse)');
     const [sel, setSel] = useState<LessonSelection | SelectionRefusal | null>(null);
+    const [topic, setTopic] = useState<Topic | null>(null);
     const [ready, setReady] = useState<boolean | null>(null);
-    const [phase, setPhase] = useState<Phase>('offer');
+    const [phase, setPhaseState] = useState<Phase>('offer');
     const [answer, setAnswer] = useState('');
     const [error, setError] = useState('');
     const [meaning, setMeaning] = useState('');
     const [card, setCard] = useState<CardState>({ kind: 'idle' });
     const boxRef = useRef<HTMLDivElement>(null);
     const rangeRef = useRef<Range | null>(null);
+    // The region the selection was made in: focus goes back to it on close.
+    const regionRef = useRef<HTMLElement | null>(null);
     const pressing = useRef(false);
     const dragging = useRef(false);
     const asked = useRef(0);
+    // Read by the selection listener at once: a press that clears the page's
+    // selection must not be taken for the learner deselecting, in the moment
+    // before the listener is re-made with the new phase.
+    const phaseRef = useRef<Phase>('offer');
+    const setPhase = useCallback((p: Phase) => { phaseRef.current = p; setPhaseState(p); }, []);
 
-    const open = sel !== null && (phase !== 'offer' || ready !== null);
+    const open = sel !== null && topic !== null && (phase !== 'offer' || ready !== null);
 
     const close = useCallback(() => {
         asked.current++;
         setSel(null);
+        setTopic(null);
         setPhase('offer');
         setAnswer('');
         setError('');
         setMeaning('');
         setCard({ kind: 'idle' });
         rangeRef.current = null;
-    }, []);
+    }, [setPhase]);
 
     // Closed from the keyboard or its own Close button: focus goes back to the
-    // lesson, not to the top of the page.
+    // text it was opened on (when that can hold focus), not to the top of the page.
     const dismiss = useCallback(() => {
         const at = document.activeElement;
-        if (!at || at === document.body || boxRef.current?.contains(at)) rootRef.current?.focus({ preventScroll: true });
+        if (!at || at === document.body || boxRef.current?.contains(at)) {
+            const region = regionRef.current;
+            if (region?.isConnected && region.hasAttribute('tabindex')) region.focus({ preventScroll: true });
+            else if (at instanceof HTMLElement && boxRef.current?.contains(at)) at.blur();
+        }
         close();
-    }, [close, rootRef]);
+    }, [close]);
 
     // Follow the selection while only the offer is showing. Once a press has
     // started something, the panel holds what was selected then, and a phone
@@ -116,12 +139,17 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
             // page's selection: the offer keeps what was selected. While a
             // mouse is still dragging out the selection nothing is offered
             // yet, so the popover never lands under the pointer mid-drag.
-            if (pressing.current || dragging.current || phase !== 'offer' || boxRef.current?.contains(document.activeElement)) return;
+            if (pressing.current || dragging.current || phaseRef.current !== 'offer' || boxRef.current?.contains(document.activeElement)) return;
             const s = window.getSelection();
-            const read = readLessonSelection(s, rootRef.current);
-            if (!read) { setSel(null); rangeRef.current = null; return; }
+            const region = selectionRegion(s);
+            const read = region ? readLessonSelection(s, region.element) : null;
+            if (!region || !read) { setSel(null); setTopic(null); rangeRef.current = null; return; }
             rangeRef.current = s && s.rangeCount ? s.getRangeAt(0).cloneRange() : null;
-            setSel(read);
+            regionRef.current = region.element;
+            setTopic(was => (was && was.nodeId === region.nodeId && was.title === region.title && was.kind === region.kind
+                ? was : { nodeId: region.nodeId, title: region.title, kind: region.kind }));
+            // Still a test: say when Explain comes, offer nothing that answers it.
+            setSel(region.locked ? 'locked' : read);
             void aiReady().then(r => { if (r !== null) setReady(r); });
         };
         const onDown = (e: PointerEvent) => {
@@ -145,7 +173,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
             document.removeEventListener('pointerup', onUp, true);
             document.removeEventListener('pointercancel', onUp, true);
         };
-    }, [phase, rootRef]);
+    }, []);
 
     // After a press the panel takes the focus, so a keyboard or screen reader
     // follows the answer instead of being left on a button that is gone.
@@ -170,10 +198,10 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
             // over it: the key is not this surface's.
             if (!box || [...document.querySelectorAll('[aria-modal="true"]')].some(d => !box.contains(d))) return;
             const inside = box.contains(document.activeElement);
-            // A key pressed in the lesson, or with focus nowhere; one in a field
-            // or panel elsewhere on the page is that field's.
+            // A key pressed in the selected text's region, or with focus
+            // nowhere; one in a field or panel elsewhere is that field's.
             const fromLesson = !e.defaultPrevented && !e.isComposing && !isTextEntry(e.target)
-                && (document.activeElement === document.body || !!rootRef.current?.contains(document.activeElement));
+                && (document.activeElement === document.body || !!regionRef.current?.contains(document.activeElement));
             if (e.key === 'Escape') {
                 if (e.isComposing || (!inside && !fromLesson)) return;
                 // One Escape closes the topmost thing only: this, not a dialog
@@ -193,27 +221,37 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         document.addEventListener('keydown', onKey, true);
         document.addEventListener('pointerdown', onDown, true);
         return () => { document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', onDown, true); };
-    }, [open, phase, close, dismiss, rootRef]);
+    }, [open, phase, close, dismiss]);
 
     // The phone's Back closes an opened panel, as Escape does; the offer alone
     // holds no history entry.
     useBackClose(open && phase !== 'offer', dismiss);
 
-    if (!open || !sel) return null;
-    const refused = sel === 'visual';
+    if (!open || !sel || !topic) return null;
+    const refused = sel === 'visual' || sel === 'locked';
     const chosen = refused ? null : sel;
     const canExplain = !!ready && !!chosen;
     const canWrite = ready === false && !!chosen?.term;
-    // Nothing this surface could do: no bar at all.
+    // Nothing this surface could do: no bar at all. A refusal is said only
+    // where Explain would otherwise be offered.
     if (phase === 'offer' && !canExplain && !canWrite && !(refused && ready)) return null;
+
+    // Under a finger the phone's own menu, the selection's handles and
+    // Chrome's search bar stay up as long as the selection does, over the
+    // panel at the foot of the screen. The panel holds the text: let it go.
+    const leaveSelection = () => {
+        if (touch) window.getSelection()?.removeAllRanges();
+    };
 
     const explain = async () => {
         if (!chosen || chosen.tooLong) return;
         const mine = ++asked.current;
+        const { text, sentence, part } = chosen;
         setPhase('explaining');
+        leaveSelection();
         setError('');
         try {
-            const res = await api.explainSelection(nodeId, chosen.text, chosen.sentence, chosen.part);
+            const res = await api.explainSelection(topic.nodeId, text, sentence, part, topic.kind);
             if (mine !== asked.current) return;
             setAnswer(res.explanation);
             setPhase('answer');
@@ -224,6 +262,13 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         }
     };
 
+    // The sentence is read later from the range kept when the text was
+    // selected, which letting the page's selection go leaves alone.
+    const write = () => {
+        setPhase('write');
+        leaveSelection();
+    };
+
     const addCard = async (back: string, byLearner: boolean) => {
         if (!chosen || !back.trim()) return;
         // Closed before the write came back: its result belongs to nothing on screen.
@@ -231,7 +276,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
         setCard({ kind: 'busy' });
         try {
             const res = await api.addAssistantCard({
-                nodeId, front: chosen.text, back: back.trim(),
+                nodeId: topic.nodeId, front: chosen.text, back: back.trim(),
                 extra: chosen.sentence !== chosen.text ? chosen.sentence : null,
                 byLearner,
             });
@@ -255,7 +300,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
     };
 
     const cardLine = card.kind === 'added'
-        ? (card.existed ? t("This topic already has that card.") : t("Card added to {{topic}}.", { topic: nodeTitle }))
+        ? (card.existed ? t("This topic already has that card.") : t("Card added to {{topic}}.", { topic: topic.title }))
         : card.kind === 'refused' ? card.text : null;
 
     // A lone button floats on its own shadow: a bordered button inside a
@@ -268,7 +313,9 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
     const body = phase === 'offer' ? (
         <div className={`flex flex-wrap items-center gap-2 ${lone ? '' : 'p-1.5'}`}>
             {refused ? (
-                <p className="px-2 py-1 text-sm text-slate-600 dark:text-slate-300">{t("Explain works on the text, not on a drawing.")}</p>
+                <p className="px-2 py-1 text-sm text-slate-600 dark:text-slate-300">
+                    {sel === 'locked' ? t("Explain works once you have answered.") : t("Explain works on the text, not on a drawing.")}
+                </p>
             ) : canExplain ? (<>
                 <Button
                     size={touch ? 'lg' : 'sm'}
@@ -288,7 +335,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
                     size={touch ? 'lg' : 'sm'}
                     variant="neutral"
                     className={chip}
-                    onClick={() => setPhase('write')}
+                    onClick={write}
                     icon={<Layers className="w-4 h-4" aria-hidden="true" />}
                 >
                     {t("Make a card")}
@@ -313,7 +360,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
                 <div aria-live="polite">
                     <Markdown
                         content={answer}
-                        nodeId={nodeId}
+                        nodeId={topic.nodeId}
                         autoBuild={false}
                         className="text-[0.9375rem] leading-6 text-slate-700 dark:text-slate-200"
                     />
@@ -371,7 +418,7 @@ export default function SelectionExplain({ nodeId, nodeTitle, rootRef }: Props) 
             framed={!lone}
             label={t("Selected text")}
             role={phase === 'offer' ? 'toolbar' : 'dialog'}
-            className={phase === 'offer' ? (touch ? 'w-fit' : 'w-max') : touch ? '' : 'w-[24rem]'}
+            className={phase === 'offer' ? 'w-max' : touch ? '' : 'w-[24rem]'}
             {...hold}
         >
             {body}

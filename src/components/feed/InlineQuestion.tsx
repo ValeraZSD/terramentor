@@ -21,6 +21,7 @@ import { ReportLink, ReportScope } from '../ui/ReportItem';
 import { UncheckedNote } from '../ConnectionLine';
 import { useServerDown } from '../../hooks/useServerDown';
 import { isSlowCheck, isUnreached } from '../../utils/serverReach';
+import { explainRegion } from '../../utils/lessonSelection';
 
 export type { GradedAnswer };
 
@@ -182,7 +183,11 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
         // One item: the flag at the stem and the line under a wrong verdict
         // open the same dialog.
         <ReportScope>
-            <div>
+            {/* Explain on selected text (`SelectionExplain`) once the question
+                is answered: before it, or while a second try is open, the
+                explanation would be the answer key, so a selection only says
+                when it comes. */}
+            <div {...explainRegion(nodeId, nodeTitle, 'question', { locked: !result || open })} data-explainable="">
                 <div className="flex items-start gap-2 mb-3">
                     <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />

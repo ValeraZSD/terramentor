@@ -1,8 +1,15 @@
-// What a learner selected in a lesson, read for "Explain" and "Add as card".
+// What a learner selected in a course's text, read for "Explain" and "Add as card".
 //
 // Pure DOM reading, no React, so the jsdom gate drives it directly
 // (tools/select-explain-gates.mjs). Nothing here asks a model: a selection
 // only ever becomes a request when the learner presses a button.
+//
+// WHERE: an element made a region by `explainRegion()` (a lesson, a question,
+// a topic's Overview or Material, a flashcard, a check's review) names the
+// topic its text belongs to; inside it, only text under a `data-explainable`
+// element is offered. One host (`SelectionExplain`, mounted once in the
+// layout) serves every region, so a new place to read course text needs the
+// two attributes and nothing else.
 
 /** Longest selection Explain takes. The server holds the same number (`EXPLAIN_SELECTION_MAX`). */
 export const SELECTION_MAX = 300;
@@ -16,6 +23,65 @@ export const TERM_WORDS_MAX = 6;
 
 /** Only text inside an element carrying this attribute is offered (the lesson's own text). */
 export const EXPLAINABLE_ATTR = 'data-explainable';
+
+/**
+ * What the text around a selection is, which the model is told: a lesson part,
+ * a question with its answer and feedback, a topic's own text (Overview,
+ * Material), a flashcard. The server's `EXPLAIN_KINDS`.
+ */
+export const EXPLAIN_KINDS = ['lesson', 'question', 'text', 'card'] as const;
+export type ExplainKind = typeof EXPLAIN_KINDS[number];
+
+const REGION_ATTR = 'data-explain-node';
+
+export interface ExplainRegion {
+    element: HTMLElement;
+    nodeId: number;
+    title: string;
+    kind: ExplainKind;
+    /** A question not answered yet, a card not turned yet: Explain would be its answer key. */
+    locked: boolean;
+}
+
+/**
+ * The attributes that make an element a place Explain is offered: the topic
+ * its text belongs to and what kind of text it is. `locked` while the text is
+ * still a test (a question before its answer, a card before its back is
+ * shown): the help comes after the answer, never during it, as `AnswerHelp`'s
+ * does. Nothing at all without a topic: there is nothing to explain it from.
+ */
+export function explainRegion(
+    nodeId: number | null | undefined,
+    title: string | null | undefined,
+    kind: ExplainKind,
+    { locked = false }: { locked?: boolean } = {},
+): Record<string, string> {
+    if (typeof nodeId !== 'number' || !Number.isInteger(nodeId) || nodeId <= 0) return {};
+    return {
+        [REGION_ATTR]: String(nodeId),
+        'data-explain-title': title ?? '',
+        'data-explain-kind': kind,
+        ...(locked ? { 'data-explain-locked': '' } : {}),
+    };
+}
+
+/** The region both ends of the selection sit in; null for none, or for two different ones. */
+export function selectionRegion(sel: Selection | null): ExplainRegion | null {
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    const start = elementOf(range.startContainer)?.closest<HTMLElement>(`[${REGION_ATTR}]`);
+    const end = elementOf(range.endContainer)?.closest<HTMLElement>(`[${REGION_ATTR}]`);
+    if (!start || start !== end) return null;
+    const nodeId = Number(start.getAttribute(REGION_ATTR));
+    if (!Number.isInteger(nodeId) || nodeId <= 0) return null;
+    const named = start.getAttribute('data-explain-kind') ?? '';
+    const kind = (EXPLAIN_KINDS as readonly string[]).includes(named) ? named as ExplainKind : 'lesson';
+    return {
+        element: start, nodeId, kind,
+        title: start.getAttribute('data-explain-title') ?? '',
+        locked: start.hasAttribute('data-explain-locked'),
+    };
+}
 
 /** Inside a drawn visual a selection is its labels, without the picture they label. */
 const VISUAL = 'svg, canvas, iframe, img, video, [data-visual]';
@@ -34,7 +100,8 @@ export interface LessonSelection {
     term: boolean;
 }
 
-export type SelectionRefusal = 'visual';
+/** 'visual': inside a drawing. 'locked': in a question or card not answered yet. */
+export type SelectionRefusal = 'visual' | 'locked';
 
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 

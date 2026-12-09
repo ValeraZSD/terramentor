@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { countWords } from '../utils/wordCount';
+import { explainRegion } from '../utils/lessonSelection';
 
 /** `false`, or a throw, means the text was NOT written; anything else is a save. */
 type SaveResult = boolean | void;
@@ -34,11 +35,14 @@ interface MarkdownNotesProps {
     nodeId?: number;
     /** Which field this is (`overview`, `material`, `notes`), for a feedback report. */
     surface?: string;
+    /** The topic's title: with `nodeId`, text selected in the preview offers
+     *  Explain (`SelectionExplain`), told it is this topic's own text. */
+    explainTitle?: string;
 }
 
 type ViewMode = 'preview' | 'edit';
 
-export default function MarkdownNotes({ value, onChange, onSave, placeholder, label, icon: Icon = FileText, badge, nodeId, surface }: MarkdownNotesProps) {
+export default function MarkdownNotes({ value, onChange, onSave, placeholder, label, icon: Icon = FileText, badge, nodeId, surface, explainTitle }: MarkdownNotesProps) {
     const { t: tr } = useTranslation();
     const lowerLabel = label.toLowerCase();
     const BadgeChip = badge && (
@@ -300,7 +304,8 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
                         <>
                             <div className="p-4 max-h-[22.5rem] overflow-y-auto overscroll-contain custom-scrollbar select-text">
                                 <ReadingLine>
-                                <div ref={readRef} className="prose prose-sm dark:prose-invert max-w-none prose-p:my-2 prose-headings:my-3 prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-pre:my-2">
+                                <div ref={readRef} className="prose prose-sm dark:prose-invert max-w-none prose-p:my-2 prose-headings:my-3 prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-pre:my-2"
+                                    {...(explainTitle != null ? { ...explainRegion(nodeId, explainTitle, 'text'), 'data-explainable': '' } : {})}>
                                     <Markdown
                                         content={localValue}
                                         nodeId={nodeId}

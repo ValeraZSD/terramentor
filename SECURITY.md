@@ -738,8 +738,11 @@ These are the edges of what the app can promise, and what to do at each one.
   also carry up to two excerpts of the web pages linked on its topic (about 700 characters each),
   so a course with no documents but with links sends those. With embeddings
   on, the topic and part title of each such lesson also goes to the embedding endpoint to rank
-  the passages. Text you select in a lesson goes there when you press Explain on it, with the
-  sentence around it, up to 4,000 characters of the lesson part it sits in, and the topic's
+  the passages. Text you select in a lesson, in a question you have answered, on a flashcard
+  whose answer is shown, or in a topic's overview, material or your notes on it goes there when
+  you press Explain on it, with the sentence around it, up to 4,000 characters of the lesson
+  part, card or text it sits in (for a question: the question, your answer and its feedback),
+  and the topic's
   context, cut to fit 2,000 tokens with each cut marked: the course's name and languages, the
   topic's place in the course, its overview, subtopics, the notes filed under it, resource titles
   and your notes on it, the descriptions of the

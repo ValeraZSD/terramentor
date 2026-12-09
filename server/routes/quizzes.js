@@ -357,8 +357,9 @@ app.post('/api/ai/explain-question', async (req, res) => {
 // What a piece of a lesson means, on the learner's press after selecting it
 // (src/components/feed/SelectionExplain.tsx). Blocking and stored nowhere, for
 // the same reasons as explain-question: one short answer, never a chat turn.
-// The client sends the selection, the sentence around it and the lesson part
-// it sits in, each bounded here as they are there (src/utils/lessonSelection.ts).
+// The client sends the selection, the sentence around it and the text it sits
+// in (a lesson part, an answered question, a topic's text, a card: `kind`),
+// each bounded here as they are there (src/utils/lessonSelection.ts).
 // The course, its languages, the learner's profile and the topic's place come
 // from the library (nodeContext), so the answer fits this learner and this
 // lesson rather than the sentence alone. A one-to-three-sentence answer reads
@@ -368,6 +369,10 @@ app.post('/api/ai/explain-question', async (req, res) => {
 export const EXPLAIN_SELECTION_MAX = 300;
 export const EXPLAIN_SENTENCE_MAX = 600;
 export const EXPLAIN_PART_MAX = 4000;
+// What the text around the selection is (the client's `EXPLAIN_KINDS`): the
+// prompt names it, so a question's answer and feedback are read as that and
+// not as a lesson. Anything else is a lesson part, as before kinds existed.
+export const EXPLAIN_KINDS = ['lesson', 'question', 'text', 'card'];
 app.post('/api/ai/explain-selection', async (req, res) => {
     const squash = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
     const text = squash(req.body?.text);
@@ -390,9 +395,10 @@ app.post('/api/ai/explain-selection', async (req, res) => {
     const at = Math.max(0, found >= 0 ? found : whole.indexOf(text));
     const from = Math.min(Math.max(0, at - Math.floor(EXPLAIN_PART_MAX / 2)), Math.max(0, whole.length - EXPLAIN_PART_MAX));
     const part = whole.slice(from, from + EXPLAIN_PART_MAX);
+    const kind = EXPLAIN_KINDS.includes(req.body?.kind) ? req.body.kind : 'lesson';
     try {
         const { text: context, manifest } = nodeContext(nodeId, { call: 'explain.selection', completedTopics: true });
-        const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part });
+        const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part, kind });
         const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation', callId: 'explain.selection', manifest });
         if (!explanation || !explanation.trim()) {
             return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));
