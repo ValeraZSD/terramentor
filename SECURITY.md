@@ -148,8 +148,9 @@ different cases, covered with the other limits under "What is NOT protected".
     differently a moment later (DNS rebinding) cannot move it; the URL keeps its name, so the
     TLS certificate is still checked against that name;
   - a redirect is not followed blindly: each hop is resolved, checked and pinned again, three
-    at most, and a hop to another origin (scheme, host or port) carries only `Accept`, `Accept-Language`, `User-Agent`
-    and `Content-Type`, so a search engine's API key cannot be redirected to someone else; a
+    at most, and a hop to another origin (scheme, host or port) carries only `Accept`, `Accept-Language`, `User-Agent`,
+    `Content-Type` and `Range` (which bytes to send; an update downloads only the files that changed
+    from the host a release download is sent on to), so a search engine's API key cannot be redirected to someone else; a
     caller whose body holds a credential (the ChatGPT sign-in) also names which hosts a
     redirect may reach, and any other is refused before anything is sent.
 

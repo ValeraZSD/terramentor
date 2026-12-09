@@ -476,13 +476,16 @@ function pinnedLookup(host, addresses) {
  * could as easily take `X-Goog-Api-Key`, `Api-Key` or `X-Auth-Token`; each one
  * missed is a key handed to whatever host the redirect named. What a page
  * fetch needs on the far side is only these: what it accepts, in which
- * language, from which client, and the type of a body that is still being
- * carried (a 307/308).
+ * language, from which client, the type of a body that is still being
+ * carried (a 307/308), and which bytes of the answer it wants. `Range` holds
+ * no secret, and a release download is a redirect from github.com to the host
+ * that serves the file: without it that host sent the whole package for every
+ * update, and a cut download began again from byte 0.
  *
  * Lower-case and matched case-insensitively, because a header name is
  * case-insensitive and `'User-Agent'` must match `'user-agent'`.
  */
-const CROSS_ORIGIN_HEADERS = new Set(['accept', 'accept-language', 'user-agent', 'content-type']);
+const CROSS_ORIGIN_HEADERS = new Set(['accept', 'accept-language', 'user-agent', 'content-type', 'range']);
 /** The headers that describe a request body, dropped with the body. */
 const BODY_HEADERS = new Set(['content-type', 'content-length', 'content-encoding', 'content-language', 'content-location']);
 
