@@ -178,6 +178,26 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
     // The host's Play may land before the first frame does: then it never stops.
     var playAsked = false;
     var reported = false;
+    // Held, p5's clocks run on: millis() and the next frame's deltaTime would
+    // count the whole wait, and a sketch that moves by them would leap on its
+    // first frame after Play. Resuming moves them on by the wait (p5 1.x keeps
+    // them on its instance; a field it lacks is left alone).
+    var heldAt = 0;
+    function hold() {
+        heldAt = performance.now();
+        window.noLoop();
+    }
+    function resume() {
+        var p = window.p5 && window.p5.instance;
+        if (heldAt && p) {
+            var gap = performance.now() - heldAt;
+            if (typeof p._lastRealFrameTime === 'number') p._lastRealFrameTime += gap;
+            if (typeof p._lastTargetFrameTime === 'number') p._lastTargetFrameTime += gap;
+            if (typeof p._millisStart === 'number' && p._millisStart >= 0) p._millisStart += gap;
+        }
+        heldAt = 0;
+        window.loop();
+    }
     function send(type, extra) {
         try { parent.postMessage(Object.assign({ __p5: TOKEN, type: type }, extra || {}), '*'); } catch (e) {}
     }
@@ -241,7 +261,7 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
                 playAsked = true;
                 var tap = document.querySelector('[data-p5-play]');
                 if (tap) tap.remove();
-                if (window.loop) window.loop();
+                if (window.loop) resume();
             }
         } catch (err) { fail(err && err.message ? err.message : err); }
     });
@@ -268,7 +288,7 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
 ${geomGuard}
                 try { if (typeof window.draw === 'function') window.draw(); } catch (e) {}${geomVerdict}${blankCheck}
                 // Held for the host's Play: this frame is the still picture.
-                if (STILL && !playAsked && window.noLoop) window.noLoop();
+                if (STILL && !playAsked && window.noLoop) hold();
                 // Grace window: a setup() that throws right after createCanvas()
                 // must report the error, not a premature ok.
                 setTimeout(function () {
@@ -277,10 +297,10 @@ ${geomGuard}
                     var r = c.getBoundingClientRect();
                     send('ok', { w: Math.round(r.width), h: Math.round(r.height) });
                     if (${stopForMotion ? 'true' : 'false'} && window.noLoop) {
-                        window.noLoop();
+                        hold();
                         var p = overlay('▶ tap to play', false);
                         p.setAttribute('data-p5-play', '1');
-                        p.addEventListener('click', function () { p.remove(); window.loop(); });
+                        p.addEventListener('click', function () { p.remove(); resume(); });
                     }
                 }, 250);
             } else if ((waited += 50) >= 3000) {

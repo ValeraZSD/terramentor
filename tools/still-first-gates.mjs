@@ -94,7 +94,14 @@ Object.assign(window.SVGSVGElement.prototype, {
 // 0.55 and 0.8 of the loop) has __ink[i] pixels drawn over a white page. The
 // scene below draws itself in: most of it is there at 0.55 of the loop.
 globalThis.__ink = [40, 90, 400, 260];
-window.Image = globalThis.Image = class { set src(_) { setTimeout(() => this.onload?.(), 0); } };
+// A test holds a render mid-way by setting __imageGate to a promise: the probe's
+// frames load once it settles.
+window.Image = globalThis.Image = class {
+    set src(_) {
+        const load = () => setTimeout(() => this.onload?.(), 0);
+        if (globalThis.__imageGate) globalThis.__imageGate.then(load); else load();
+    }
+};
 let probeFrame = 0;
 window.HTMLCanvasElement.prototype.getContext = () => ({
     clearRect() { }, drawImage() { },
@@ -366,14 +373,87 @@ console.log('\n--- motion reduced: still, a press or not ---');
     window.document.documentElement.removeAttribute('data-motion');
 }
 
+console.log('\n--- a rebuild from "Fix this" is a new drawing: its own Play ---');
+{
+    const typeNote = async (value) => {
+        const area = host.querySelector('textarea');
+        if (!area) return;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(area, value);
+            area.dispatchEvent(new window.Event('input', { bubbles: true }));
+        });
+    };
+    const rebuild = async (answer) => {
+        globalThis.__repairAnswer = answer;
+        await click(button(/^Fix this$/));
+        await typeNote('The ball should be bigger.');
+        await click(button(/^Save and rebuild$/));
+        await settle(700);
+    };
+    const radius = () => scene()?.querySelector('circle')?.getAttribute('r');
+
+    window.document.documentElement.setAttribute('data-motion', 'reduce');
+    let m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+    await settle(600);
+    await click(veil());
+    await settle(200);
+    check('motion reduced: the first drawing plays after its Play', !!scene() && !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    await rebuild(SPEC2);
+    check('…the rebuilt drawing arrives held, under its own Play (the press was on the old one)', radius() === '10' && !!veil() && scene()?.__paused === true, `r ${radius()}, veil ${!!veil()}, paused ${scene()?.__paused}`);
+    await click(veil());
+    await settle(200);
+    check('…and its Play starts it', radius() === '10' && !veil() && scene()?.__paused === false, `r ${radius()}, veil ${!!veil()}, paused ${scene()?.__paused}`);
+    m.unmount();
+    window.document.documentElement.removeAttribute('data-motion');
+
+    m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+    await settle(600);
+    await rebuild(SPEC2);
+    check('motion on: a rebuild they asked for plays when it lands, with no veil', radius() === '10' && !veil() && scene()?.__paused === false, `r ${radius()}, veil ${!!veil()}, paused ${scene()?.__paused}`);
+    m.unmount();
+    globalThis.__repairAnswer = '';
+}
+
+console.log('\n--- Play on the old picture while a new source is drawn ---');
+{
+    // A new source is drawn behind the old picture, which keeps its veil until
+    // the swap. A press there plays the old picture; the new one is a
+    // different drawing and arrives held, under its own Play.
+    const radius = () => scene()?.querySelector('circle')?.getAttribute('r');
+    const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+    await settle(600);
+    check('the first source is held under Play', radius() === '8' && !!veil(), `r ${radius()}, veil ${!!veil()}`);
+    let open;
+    globalThis.__imageGate = new Promise(r => { open = r; });
+    m.render({ ...lessonProps, code: SPEC2 });
+    await settle(450);
+    await settle(200);
+    check('…while the new source is drawn, the old picture and its veil stay', radius() === '8' && !!veil(), `r ${radius()}, veil ${!!veil()}`);
+    await click(veil());
+    await settle(100);
+    check('…its Play plays the old picture', radius() === '8' && !veil() && scene()?.__paused === false, `r ${radius()}, veil ${!!veil()}, paused ${scene()?.__paused}`);
+    globalThis.__imageGate = null;
+    open();
+    await settle(700);
+    check('…and the new drawing arrives held, under its own Play', radius() === '10' && !!veil() && scene()?.__paused === true, `r ${radius()}, veil ${!!veil()}, paused ${scene()?.__paused}`);
+    m.unmount();
+}
+
 console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
 {
     const p5 = read('src/components/visuals/renderP5.ts');
     const block = read('src/components/visuals/VisualBlock.tsx');
     check('the display sketch is built still when the shell holds it, and moving when the reader set it moving', /buildSketchDoc\(sketch, token, false, themeJs, \{ still: held, moving: ctx\.still === false \}\)/.test(p5), 'no still display doc');
-    check('…stops after its first frame, unless Play came first', /if \(STILL && !playAsked && window\.noLoop\) window\.noLoop\(\);/.test(p5));
-    check('…and runs on the host\'s Play, the one new message it accepts', /e\.data\.type === 'play'/.test(p5) && /window\.loop\(\)/.test(p5));
-    check('…its own reduced-motion stop is kept only for a sketch nobody veils and nobody set moving', /const stopForMotion = !still && !moving && motionReduced\(\);/.test(p5) && /if \(\$\{stopForMotion \? 'true' : 'false'\} && window\.noLoop\)/.test(p5));
+    check('…stops after its first frame, unless Play came first', /if \(STILL && !playAsked && window\.noLoop\) hold\(\);/.test(p5));
+    check('…and runs on the host\'s Play, the one new message it accepts', /e\.data\.type === 'play'/.test(p5) && /if \(window\.loop\) resume\(\);/.test(p5));
+    check('…its own reduced-motion stop is kept only for a sketch nobody veils and nobody set moving', /const stopForMotion = !still && !moving && motionReduced\(\);/.test(p5) && /if \(\$\{stopForMotion \? 'true' : 'false'\} && window\.noLoop\) \{\s*hold\(\);/.test(p5));
+    check('…and its tap to play resumes the same way', /p\.addEventListener\('click', function \(\) \{ p\.remove\(\); resume\(\); \}\)/.test(p5));
+    // p5 keeps its clocks running through noLoop(): unshifted, the first frame
+    // after Play has a deltaTime and a millis() that count the whole hold.
+    const resumeFn = p5.match(/function resume\(\) \{[\s\S]*?\n    \}/)?.[0] ?? '';
+    check('…which moves p5\'s three clocks on by the time it was held', /heldAt = performance\.now\(\);\s*window\.noLoop\(\);/.test(p5) && /var gap = performance\.now\(\) - heldAt;/.test(resumeFn) && ['_lastRealFrameTime', '_lastTargetFrameTime', '_millisStart'].every(f => new RegExp(`p\\.${f} \\+= gap`).test(resumeFn)) && /window\.loop\(\);/.test(resumeFn), resumeFn.slice(0, 200) || 'no resume()');
+    const p5Lib = read('node_modules/p5/lib/p5.min.js');
+    check('…clocks the p5 the app ships still keeps under those names', ['_lastRealFrameTime', '_lastTargetFrameTime', '_millisStart'].every(f => p5Lib.includes(`.${f}=`)));
     check('…and under the veil the sketch is out of reach (Tab and a screen reader) until Play', /if \(held\) frame\.inert = true;/.test(p5) && /const play = \(\) => \{[^}]*frame\.inert = false;/.test(p5));
     check('the renderer hands the shell its Play', /ctx\.onStill\?\.\(/.test(p5));
     check('the shell veils both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));

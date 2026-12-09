@@ -448,6 +448,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
      */
     const motionAskedRef = useRef(false);
     const playedRef = useRef(false);
+    /** The source generation (sourceGenRef) of the picture on the stage: a Play on a picture of an older source plays that picture only. */
+    const shownGenRef = useRef(0);
     /** The revised spec this block handed its host (onRepaired), until it comes back as `code`. */
     const ownRevisionRef = useRef<string | null>(null);
     /** The drawing on the stage is held still, and this plays it. */
@@ -487,6 +489,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         if (!own) {
             motionAskedRef.current = false;
             playedRef.current = false;
+        } else {
+            // The picture on the stage is this source's drawing already.
+            shownGenRef.current = sourceGenRef.current;
         }
     }, [debouncedCode]);
 
@@ -685,8 +690,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     /** The veil's Play: the renderer runs its drawing from the start. */
     const playStill = (hovered: boolean) => {
         const play = playRef.current;
-        motionAskedRef.current = true;
-        playedRef.current = true;
+        // Pressed on the picture of an older source while a new one is drawn:
+        // it plays that picture, and the new one waits for its own Play.
+        if (shownGenRef.current === sourceGenRef.current) {
+            motionAskedRef.current = true;
+            playedRef.current = true;
+        }
         playRef.current = null;
         play?.();
         setHeld(false);
@@ -724,9 +733,14 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 if (stale()) return;
                 const trimmed = (revised || '').trim();
                 // They asked for a new drawing and are watching for it: it
-                // plays. Set only when one lands, so a rebuild cancelled or
-                // brought back unchanged leaves the old drawing as it was.
-                if ((trimmed && trimmed !== currentCode.trim()) || redrawn) motionAskedRef.current = true;
+                // plays, but with motion reduced it waits for its own Play (a
+                // press on the old drawing was not one on this). Set only when
+                // one lands, so a rebuild cancelled or brought back unchanged
+                // leaves the old drawing as it was.
+                if ((trimmed && trimmed !== currentCode.trim()) || redrawn) {
+                    motionAskedRef.current = true;
+                    playedRef.current = false;
+                }
                 if (trimmed && trimmed !== currentCode.trim()) {
                     repairTriedRef.current = false;   // a new spec deserves its own repair budget
                     setRepairedCode(trimmed);
@@ -845,6 +859,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
 
         let cancelled = false;
         let cleanup: void | (() => void);
+        const gen = sourceGenRef.current;
         // Lets a long-running renderer (widget compile) stop its network work
         // when the block unmounts or the source changes; a server-side build
         // task deliberately keeps running (a remount reattaches to it).
@@ -935,6 +950,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 }
                 if (lookupOnly) lookupOnlyRef.current = false;
                 el.replaceChildren(...Array.from(scratch.childNodes));
+                shownGenRef.current = gen;
                 // The veil goes on or off with the picture it covers, never
                 // before it: until the swap the old picture is still showing.
                 // Play pressed on the old picture while this one was drawn
