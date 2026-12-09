@@ -382,6 +382,9 @@ export async function renameWithRetry(from, to, { tries = 40, delayMs = 250, ren
     }
 }
 
+/** What swapIn puts after `previous` when it sets one aside (sweepAside looks for it). */
+const ASIDE_MARK = '.old-';
+
 /**
  * Trade the app's top-level entries for the staged ones. Every rename is
  * written to `journal` BEFORE it is made, so a swap cut short (power, a kill)
@@ -439,8 +442,6 @@ export async function swapIn({ appRoot, nextDir, previousDir, names, journalFile
     try { save(); } catch { /* startsMidSwap reads the moves instead */ }
     return journal;
 }
-
-const ASIDE_MARK = '.old-';
 
 /** Remove every earlier `previous` that swapIn set aside in `updateDir`. Never
  *  throws: what cannot be removed now is removed after the next update. */
