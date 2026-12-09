@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { ArrowLeft, Check, Minus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
@@ -10,9 +10,11 @@ import { BrandMark } from '../BrandMark';
 import Checkbox from '../Checkbox';
 import { Button } from '../ui/Button';
 import { Field, TextArea, TextInput } from '../ui/Field';
-import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
+import { LanguageRow, ThemeCards, autoLanguageLabel } from '../settings/AppearanceControls';
+import ExplainStyleChoices, { StyleChoicesBlock } from '../ExplainStyleChoices';
 import ConnectModel from './ConnectModel';
 import PrivacyNote from './PrivacyNote';
+import { noteAboutYou } from '../../utils/aboutYou';
 
 /**
  * The first screen of a new library, before the app itself.
@@ -42,9 +44,15 @@ const QUESTIONS = [
     { id: 'name', label: k("What should the tutor call you?"), placeholder: k("Your first name"), rows: 0 },
     { id: 'work', label: k("What do you do?"), placeholder: k("e.g. second-year nursing student, working part-time in a pharmacy"), rows: 0 },
     { id: 'know', label: k("What do you already know, and where are you weaker?"), placeholder: k("e.g. comfortable with algebra, rusty on statistics; fluent English, beginner French"), rows: 3 },
-    { id: 'style', label: k("How do you like things explained?"), placeholder: k("e.g. a worked example first, then the rule; short paragraphs"), rows: 2 },
+    { id: 'style', label: k("How do you like things explained?"), placeholder: k("Pick any that fit, or say it in your own words"), rows: 3 },
 ] as const;
 type QuestionId = typeof QUESTIONS[number]['id'];
+
+/** The style box grows with the lines the choices add, so none is hidden
+ *  behind a scroll; one empty row stays free for typing, up to eight. */
+function styleRows(text: string, min: number): number {
+    return Math.min(8, Math.max(min, text.split('\n').length + 1));
+}
 
 function readStep(): number {
     try {
@@ -55,7 +63,7 @@ function readStep(): number {
 
 export default function WelcomeFlow() {
     const { t } = useTranslation();
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const finishWelcome = useStore(s => s.finishWelcome);
     const theme = useStore(s => s.theme);
     const uiLanguage = useStore(s => s.uiLanguage);
@@ -98,6 +106,7 @@ export default function WelcomeFlow() {
             setProfileError(null);
             try {
                 await api.setSetting('user_profile', text);
+                noteAboutYou(text);
                 setSavedProfile(text);
                 setFreeProfile(text);
             } catch (e: any) {
@@ -131,7 +140,7 @@ export default function WelcomeFlow() {
     };
 
     const languageName = uiLanguage === 'auto'
-        ? t("Same as the browser")
+        ? autoLanguageLabel(t)
         : LANGUAGES.find(l => l.code === uiLanguage)?.name ?? uiLanguage;
 
     return (
@@ -149,7 +158,7 @@ export default function WelcomeFlow() {
                         {/* Two numerals and a slash, like the Getting started checklist:
                             how far through, with nothing for a translator to get wrong. */}
                         <span role="img" className="text-sm tabular-nums text-slate-500 dark:text-slate-400" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: STEP_COUNT })}>
-                            {step + 1} / {STEP_COUNT}
+                            <span dir="ltr">{step + 1} / {STEP_COUNT}</span>
                         </span>
                         {step < STEP_COUNT - 1 && (
                             <Button size="sm" variant="quiet" onClick={() => void finish('/')}>
@@ -166,7 +175,7 @@ export default function WelcomeFlow() {
                                 <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{t("Welcome to Terramentor")}</h1>
                                 <p className="mt-1 text-sm font-medium text-accent-fg">{t("AI gets better, so do you.")}</p>
                                 <p className="mt-3 text-base text-slate-600 dark:text-slate-300">
-                                    {t("Tell it what you want to learn. An AI model drafts the course and writes every lesson, diagram and question; the app plans it against your deadline, checks what you have really learned, and brings back what you are starting to forget.")}
+                                    {t("Tell it what you want to learn. An AI model drafts the course and writes every lesson, diagram and question; the app plans it against your deadline, checks what you have really learned, and makes sure you remember it.")}
                                 </p>
                                 <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
                                     {t("Four short steps. Everything here can be changed later in Settings.")}
@@ -197,21 +206,46 @@ export default function WelcomeFlow() {
                                 </p>
                             </div>
                             {savedProfile === null ? null : savedProfile ? (
-                                <Field label={t("Your learner profile")}>
-                                    {id => (
-                                        <TextArea
-                                            id={id}
-                                            rows={8}
-                                            maxLength={PROFILE_MAX}
-                                            value={freeProfile}
-                                            onChange={e => setFreeProfile(e.target.value)}
-                                        />
-                                    )}
-                                </Field>
+                                <>
+                                    <Field label={t("Your learner profile")}>
+                                        {id => (
+                                            <TextArea
+                                                id={id}
+                                                rows={8}
+                                                maxLength={PROFILE_MAX}
+                                                value={freeProfile}
+                                                onChange={e => setFreeProfile(e.target.value)}
+                                            />
+                                        )}
+                                    </Field>
+                                    <StyleChoicesBlock
+                                        value={freeProfile}
+                                        onChange={setFreeProfile}
+                                        max={PROFILE_MAX}
+                                    />
+                                </>
                             ) : (
                                 QUESTIONS.map(q => (
                                     <Field key={q.id} label={t(q.label)}>
-                                        {id => q.rows ? (
+                                        {id => q.id === 'style' ? (
+                                            // Ready-made answers above the box: each one
+                                            // pressed lands in it as a line, so what is
+                                            // saved is still the text the learner sees.
+                                            <div className="space-y-3">
+                                                <ExplainStyleChoices
+                                                    label={t(q.label)}
+                                                    value={answers.style}
+                                                    onChange={style => setAnswers(a => ({ ...a, style }))}
+                                                />
+                                                <TextArea
+                                                    id={id}
+                                                    rows={styleRows(answers.style, q.rows)}
+                                                    value={answers.style}
+                                                    onChange={e => setAnswers(a => ({ ...a, style: e.target.value }))}
+                                                    placeholder={t(q.placeholder)}
+                                                />
+                                            </div>
+                                        ) : q.rows ? (
                                             <TextArea
                                                 id={id}
                                                 rows={q.rows}
@@ -282,7 +316,7 @@ export default function WelcomeFlow() {
                             </ul>
                             {!ai.ready && (
                                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                                    {t("Without a model you can still build or import courses and study their saved lessons, questions and flashcards. New lessons, questions, visuals and the tutor need one: connect it in Settings → AI & Models whenever you are ready.")}
+                                    {t("Without a model you can still import courses, including one another chatbot wrote, and study their saved lessons, questions and flashcards. New lessons, questions, visuals and the tutor need one: connect it in Settings → AI & Models whenever you are ready.")}
                                 </p>
                             )}
                             {/* Desktop only, and off until ticked: an app that
@@ -330,7 +364,7 @@ function StepActions({ onBack, children }: { onBack?: () => void; children: Reac
             {onBack
                 ? <Button variant="quiet" onClick={onBack} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
                 : <span />}
-            <div className="ml-auto flex flex-wrap justify-end gap-2">{children}</div>
+            <div className="ms-auto flex flex-wrap justify-end gap-2">{children}</div>
         </div>
     );
 }
@@ -347,7 +381,7 @@ function SummaryRow({ done, label, value }: { done: boolean; label: string; valu
                 {done ? <Check className="w-3 h-3" /> : <Minus className="w-3 h-3" />}
             </span>
             <span className="text-sm font-medium text-slate-800 dark:text-slate-100 shrink-0">{label}</span>
-            <span className="ml-auto min-w-0 truncate text-sm text-slate-500 dark:text-slate-400 text-right">{value}</span>
+            <span className="ms-auto min-w-0 truncate text-sm text-slate-500 dark:text-slate-400 text-end">{value}</span>
         </li>
     );
 }

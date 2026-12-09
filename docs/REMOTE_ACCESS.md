@@ -30,10 +30,16 @@ On the computer:
 On the phone:
 
 4. Install Tailscale, sign in **to the same account**.
-5. Scan the code, or open the computer's `https://…ts.net` address. The same
-   Tailscale account opens the app straight away, with no password. Add it to
-   your home screen.
+5. Scan the code. It connects the phone, which then opens the app at the
+   computer's `https://…ts.net` address with no password. Add it to your home
+   screen. On an iPhone or iPad, do it the other way round: open the address in
+   Safari, add it to the Home Screen, open the new icon and press *Scan code*
+   there ([The phone](#5-the-phone) below). The address is under *Can't scan? Open this address on
+   the phone*, beside the code. Copy it and delete the `#pair=…` end: that end is
+   the one-time code, and if Safari opens it, the Safari tab uses it up and the
+   icon cannot.
 
+The computer has to stay on and awake while you use the app from the phone.
 That is the whole thing. The rest of this page explains each step and what to do
 when one of them does not go to plan.
 
@@ -45,7 +51,7 @@ when one of them does not go to plan.
 
 Download it from [tailscale.com/download](https://tailscale.com/download) and
 sign in with any account it offers (Google, Microsoft, GitHub…). The account is
-Tailscale's, not ours; Terramentor has no accounts and never will.
+Tailscale's, not ours; the app on your computer has no accounts.
 
 Your machine is now on a private network of your own devices, with an address
 only those devices can reach.
@@ -94,13 +100,23 @@ computer* on *In the background* and the app is simply always there.
 
 Everyone on your tailnet can REACH the app once step 2 is done. Who gets IN:
 
-- **Your own devices.** A device signed in to Tailscale with the same account
-  as the computer opens the app with no password and no code, from anywhere.
-  Tailscale tells the app which account is connecting and removes any forged
-  claim. It is a switch in Settings → Devices & security → *Other devices*. It works only
-  while no password is set: the claim reaches the app the same way a program
-  running on the computer would, so it is trusted exactly as far as the
-  computer itself is, and a password says you do not trust everything on it.
+- **Your own devices, if you turn it on.** With *Let my Tailscale devices in*
+  on (Settings → Devices & security → *Other devices*; it starts off), a device
+  signed in to Tailscale with the same account as the computer opens the app
+  with no password and no code, from anywhere. Tailscale tells the app which
+  account is connecting and removes any forged claim. It works only while no
+  password is set: the claim reaches the app the same way a program running on
+  the computer would, so it is trusted exactly as far as the computer itself
+  is, and a password says you do not trust everything on it. The desktop app on
+  Windows and Linux also checks that Tailscale's own service made the
+  connection and that the relayed address is not this computer's own, so other
+  people's programs on the computer cannot pass for you. That service is the
+  one Tailscale installs (named `Tailscale` on Windows, running as root on
+  Linux). On macOS, or where Tailscale runs another way, it lets no device in
+  like this: connect yours with the one-time code from Settings → Devices &
+  security → *Other devices*. Run from source or in Docker, leave it off on a
+  computer other people sign in to, since their programs can send the same
+  claim.
 - **Any other device** (a shared machine, someone else's account on your
   tailnet, a phone on your home Wi-Fi) gets a *Connect this device* screen.
   Connect it by scanning the code in Settings → Devices & security → *Other devices* on the
@@ -120,14 +136,24 @@ Install Tailscale from the App Store or Play Store, sign in to **the same
 account**, and leave it connected. Open the `https://…ts.net` address in Safari
 or Chrome.
 
-Then install it as an app:
+On an iPhone or iPad, add it to the Home Screen first and connect from the icon:
+an icon can keep its own sign-in, apart from the Safari tab. The tab says how
+(Share, the square with an arrow, then *Add to Home Screen*); open the new icon
+and connect it with the code from the computer (*Scan code*).
 
-- **iPhone:** Safari → Share → *Add to Home Screen*
-- **Android:** Chrome → ⋮ → *Install app* / *Add to Home screen*
+On Android, connect it with the code in Chrome, then install it as an app:
+Chrome → ⋮ → *Install app* / *Add to Home screen*.
 
 You get an icon, a full-screen app with no address bar, and it remembers you are
 signed in. Reviews, the feed, your courses and the atlas all work; so does
 everything that needs the model, because the model call happens on the computer.
+When the phone cannot reach the computer (it is asleep, off, or the app is
+closed), a line under the header says so and anything that needs the computer
+waits for it. An answer the model checks (a short written answer or code) stays
+in its box, unmarked, and Check waits until the computer answers again; in the
+feed, choices, numbers, filled-in blanks and answers you put in order are still
+checked on the phone. A mastery check keeps your answers, and *Submit mastery check* works again
+once the computer answers.
 
 ---
 

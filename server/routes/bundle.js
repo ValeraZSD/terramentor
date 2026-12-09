@@ -17,7 +17,7 @@ import { queueRecovery } from '../pdfRecovery.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import {
     applyImportedCardDial, childrenLookup, claimUuid, exportedFlashcards, exportedQuestions, exportedResourceRows,
-    insertImportedTree, newPerDaySetting, projectMediaNames,
+    insertImportedTree, newPerDaySetting, projectMediaNames, provenanceModel,
 } from '../courseFiles.js';
 import { BUNDLE_ZIP_LIMITS, BundleRefusal, readBundleCourse, restoreCardMedia, underlying } from '../bundleCourse.js';
 import { wrap } from './request.js';
@@ -111,6 +111,8 @@ function buildBundleZip(projectId, { includeNotes = false, includeProgress = fal
             completed_at: includeProgress && n.status === 'completed' && n.completed_at ? n.completed_at : undefined,
             is_note: n.is_note ? true : undefined,
             role: n.role && n.role !== 'topic' ? n.role : undefined,
+            // As the JSON export: the model that wrote the topic, by id alone.
+            generated_by: provenanceModel(n.generated_by) || undefined,
             questions: exportedQuestions(n.id),
             flashcards: exportedFlashcards(n.id, media.names),
             // The topic's photos with their credit, each file under media/ (topicPhotos.js).
@@ -321,9 +323,11 @@ async function importBundleZip(zip, { spent = { bytes: 0 }, limit = BUNDLE_ZIP_L
         const importedPdfIds = [];
 
         const result = db.transaction(() => {
+            // `creation_finished` 1: no run of this library writes an imported
+            // course (creationState.js).
             const projectResult = db.prepare(`
-                INSERT INTO projects (name, description, color, icon, position, content_language, learning_language, version, uuid)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO projects (name, description, color, icon, position, content_language, learning_language, version, uuid, creation_finished)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
             `).run(project.name, project.description, project.color, project.icon, nextProjectPosition(),
                 project.content_language, project.learning_language, project.version, claimUuid('projects', project.uuid));
             const newProjectId = projectResult.lastInsertRowid;

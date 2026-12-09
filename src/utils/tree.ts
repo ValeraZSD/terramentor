@@ -33,6 +33,36 @@ export function isWorkLeaf(node: TreeNode): boolean {
 }
 
 /**
+ * A course with no phases: every row at its top is a topic. A short course is
+ * one, and so is any course whose topics all sit at the top. Its top rows are
+ * topics, so nothing may draw them as phases (the sidebar's course badge and
+ * tint, the dashboard's Phase progress). A course written in phases is not
+ * one while it is written, nor after a run that stopped before its sections
+ * (`creation_finished` 0): its phases start out empty. Mirrors `oneLevel` in
+ * server/routes/studyDashboard.js.
+ */
+export function isOneLevelCourse(
+    tree: TreeNode[],
+    project?: { creation_finished?: number | null } | null,
+): boolean {
+    const tops = tree.filter(n => !n.is_note);
+    if (tops.length === 0) return false;
+    if (isWrittenInPhases(project)) return false;
+    return tops.every(isLeafNode);
+}
+
+/**
+ * A course whose run in phases has not finished: being written now, or
+ * stopped before its sections. Its top rows are phases. `creation_finished`
+ * is the one record of that run (0 from its start, 1 when it completes);
+ * `ai_generating` only says a run of some kind is writing now. Mirrors
+ * server/creationState.js.
+ */
+export function isWrittenInPhases(project: { creation_finished?: number | null } | null | undefined): boolean {
+    return project?.creation_finished === 0;
+}
+
+/**
  * How much of one topic is done, 0–1. Mirrors `topicFraction` in
  * server/progress.js, and must keep mirroring it: a closed topic is 1, a topic
  * whose content is cards is the share of them met, anything else is 0.
@@ -53,12 +83,14 @@ export function topicDone(node: Pick<Node, 'status' | 'cards' | 'seen'>): number
  * is more of its deck than an 86-card one, and a written course, where every
  * topic weighs 1, is exactly the count it always was.
  */
-export function topicWeight(node: Pick<Node, 'cards' | 'taught'>): number {
+export function topicWeight(node: Pick<Node, 'cards' | 'taught' | 'lesson_cards'>): number {
     // A TAUGHT topic is one unit of its course, whatever it carries: a language
     // course's listening topic with sixty clips is not sixty times the topic
     // beside it. Only a topic that is nothing but its cards weighs its cards.
     if (node.taught) return 1;
-    return Math.max(1, node.cards ?? 0);
+    // Cards a lesson wrote (server/lessonCards.js) add no weight: they arrive
+    // with the lesson, and twelve of them must not make one topic twelve.
+    return Math.max(1, (node.cards ?? 0) - (node.lesson_cards ?? 0));
 }
 
 /**

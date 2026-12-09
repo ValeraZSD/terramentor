@@ -8,7 +8,7 @@ import { projectTeaches, setProjectTeaches } from '../nodeRole.js';
 import { ImportError, normalizeImportProject, normalizeImportTree } from '../curriculumSchema.js';
 import {
     applyImportedCardDial, childrenLookup, claimUuid, exportedFlashcards, exportedQuestions, exportedResourceRows,
-    IMPORT_QUESTION_DEPS, insertImportedTree, newPerDaySetting,
+    IMPORT_QUESTION_DEPS, insertImportedTree, newPerDaySetting, provenanceModel,
 } from '../courseFiles.js';
 import { nextProjectPosition } from './projectRows.js';
 import { routeTable } from './routeTable.js';
@@ -38,6 +38,9 @@ app.get('/api/export/:projectId', (req, res) => {
                     // Only when it is not a topic: a re-imported deck's stage
                     // must not come back as something to teach.
                     role: n.role && n.role !== 'topic' ? n.role : undefined,
+                    // The model that wrote the topic's title and Overview, as
+                    // its questions and cards name theirs (courseFiles.js).
+                    generated_by: provenanceModel(n.generated_by) || undefined,
                     questions: exportedQuestions(n.id),
                     flashcards: exportedFlashcards(n.id),
                     // Examples and credit; the photos themselves travel only in a bundle.
@@ -105,7 +108,7 @@ app.post('/api/import', (req, res) => {
     let normalized;
     try {
         const header = normalizeImportProject(req.body?.project, { isSupportedLanguage });
-        const tree = normalizeImportTree(req.body?.nodes, IMPORT_QUESTION_DEPS);
+        const tree = normalizeImportTree(req.body?.nodes, { ...IMPORT_QUESTION_DEPS, learningLanguage: header.project.learning_language });
         normalized = {
             project: header.project, nodes: tree.nodes, questionCount: tree.questionCount, cardCount: tree.cardCount,
             warnings: [...header.warnings, ...tree.warnings],
@@ -141,9 +144,12 @@ app.post('/api/import', (req, res) => {
     }
 
     const transaction = db.transaction(() => {
+        // `creation_finished` 1: no run of this library writes an imported
+        // course, so "Continue creating" never plans around its outline
+        // (creationState.js).
         const projectResult = db.prepare(`
-            INSERT INTO projects (name, description, color, icon, position, content_language, learning_language, version, uuid)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO projects (name, description, color, icon, position, content_language, learning_language, version, uuid, creation_finished)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         `).run(project.name, project.description, project.color, project.icon, nextProjectPosition(),
             project.content_language, project.learning_language, project.version, claimUuid('projects', project.uuid));
         const newProjectId = projectResult.lastInsertRowid;

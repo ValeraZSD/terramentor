@@ -464,6 +464,44 @@ section('a connection saved in the Add dialog is reported however the dialog clo
     delete globalThis.__api;
 }
 
+section('the key field links where a spending limit is set, only for the providers that offer one');
+{
+    // A key with a limit costs at most the limit if it leaks. The pages are
+    // the providers' own, named here rather than read from providers.ts.
+    const { AddConnectionDialog } = surfaces;
+    const kinds = {
+        openrouter: { baseUrl: 'https://openrouter.ai/api/v1', key: 'required', keyUrl: 'https://openrouter.ai/settings/keys' },
+        anthropic: { baseUrl: 'https://api.anthropic.com/v1', key: 'required', format: 'anthropic', keyUrl: 'https://platform.claude.com/settings/keys' },
+        openai: { baseUrl: 'https://api.openai.com/v1', key: 'required', keyUrl: 'https://platform.openai.com/api-keys' },
+        ollama: { baseUrl: 'http://127.0.0.1:11434', key: 'none', editable: true },
+        custom: { baseUrl: 'http://127.0.0.1:1234/v1', key: 'optional', editable: true },
+    };
+    const mountKind = (kind) => act(() => {
+        root1 ??= createRoot(host);
+        root1.render(h(AddConnectionDialog, { open: kind != null, kinds, initialKind: kind ?? undefined, onClose() { }, onDone() { } }));
+    });
+    const limitLinks = () => [...doc.querySelectorAll('[role="dialog"] a')].filter((a) => /spending limit/i.test(a.textContent));
+    renderModal(false);
+    for (const [kind, href] of [
+        ['openrouter', 'https://openrouter.ai/settings/keys'],
+        ['openai', 'https://platform.openai.com/settings/organization/limits'],
+        ['anthropic', 'https://platform.claude.com/settings/spend-limits'],
+    ]) {
+        mountKind(kind);
+        const links = limitLinks();
+        // (This harness's t() does not fill in {{site}}; ai-key-limit-gates checks the site's name.)
+        check(`${kind}: one link, to its own limits page`, links.length === 1 && links[0].getAttribute('href') === href,
+            JSON.stringify(links.map((a) => [a.getAttribute('href'), a.textContent])));
+        check(`${kind}: …opened in a new tab without the opener`, links[0]?.target === '_blank' && /noopener/.test(links[0]?.rel ?? ''));
+        mountKind(null);
+    }
+    for (const kind of ['ollama', 'custom']) {
+        mountKind(kind);
+        check(`${kind}: no spending-limit link (it runs on the learner's own machine)`, limitLinks().length === 0, limitLinks().map((a) => a.textContent).join(' | '));
+        mountKind(null);
+    }
+}
+
 section('closing gives focus and scroll back');
 {
     renderModal(false);
@@ -559,7 +597,7 @@ section('a dialog whose foot holds its Close draws no ✕, and still closes');
     const xClasses = new Set(xButton ? xButton.className.split(/\s+/) : []);
     check('without the ✕ its place keeps the ✕\'s box (size classes and margin)',
         spacer?.tagName === 'SPAN' && spacer.getAttribute('aria-hidden') === 'true'
-            && ['h-8', 'w-8', '-mr-1.5'].every(c => spacerClasses.includes(c)) && spacerClasses.every(c => c === 'shrink-0' || xClasses.has(c)),
+            && ['h-8', 'w-8', '-me-1.5'].every(c => spacerClasses.includes(c)) && spacerClasses.every(c => c === 'shrink-0' || xClasses.has(c)),
         `spacer "${spacerClasses.join(' ')}"`);
     renderModal(false);
     const run = read('src/components/creation/CreationRunView.tsx');
@@ -779,7 +817,7 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
     let stageNow = stage;
     const draw = (open) => act(() => r.render(h(React.Fragment, null,
         h(surfaces.ExportVisualModal, {
-            open, onClose: () => { closed++; }, kind: 'mermaid', code: 'graph TD; A-->B', stage: stageNow,
+            open, onClose: () => { closed++; }, kind: 'mermaid', code: 'graph TD; A-->B', stage: stageNow, nodeId: 7,
             palette: { bg: '#ffffff', fg: '#0f172a', muted: '#64748b', border: '#e2e8f0' },
         }), h(ConfirmDialog))));
     const dlg = () => doc.querySelector('[aria-labelledby="export-visual-title"]');
@@ -815,8 +853,8 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
         await act(async () => { release(); await new Promise(res => setTimeout(res, 10)); });
 
         // A caption draft that comes back after the dialog was closed and reopened.
-        let answer = null;
-        globalThis.__api = { captionVisual: () => new Promise((res) => { answer = res; }) };
+        let answer = null, captionArgs = null;
+        globalThis.__api = { captionVisual: (...args) => { captionArgs = args; return new Promise((res) => { answer = res; }); } };
         const framedFields = async () => {
             act(() => { dlg().querySelector('input[name="export-frame"][type="radio"]:not(:checked)')?.click(); });
             await settle();
@@ -826,6 +864,7 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
         await framedFields();
         act(() => { button('Draft with AI')?.click(); });
         check('control: the draft was asked for', answer !== null);
+        check('the draft names the visual\'s topic, whose course language the caption is in', captionArgs?.[3] === 7, JSON.stringify(captionArgs));
         draw(false);
         draw(true);
         const after = await framedFields();

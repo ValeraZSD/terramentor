@@ -10,6 +10,7 @@ import { parseCardMedia } from './CardMedia';
 import QuestionStem from './QuestionStem';
 import AnswerInput from './answer/AnswerInput';
 import { Button, IconButton } from './ui/Button';
+import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { Field, TextInput, Select } from './ui/Field';
 import { Plus, Loader2, Trash2, RotateCcw, Pencil, Eye } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -32,16 +33,6 @@ type ListKind = 'questions' | 'cards';
  * would read as this topic's own.
  */
 const ownQuestions = (quiz: Quiz) => quiz.questions.filter(q => !q.isGhost);
-
-/** A list that could not be read says so, with a retry, instead of looking empty. */
-function ListFailed({ text, retry, onRetry }: { text: string; retry: string; onRetry: () => void }) {
-    return (
-        <div role="alert" className="flex items-center justify-between gap-2 text-sm text-slate-600 dark:text-slate-300">
-            <span>{text}</span>
-            <Button size="sm" variant="neutral" onClick={onRetry}>{retry}</Button>
-        </div>
-    );
-}
 
 /**
  * A card in the list: its front over its back. A card whose front is only a
@@ -155,7 +146,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     // predates the change and would bring a deleted card or set back.
     const latestRead = useRef<Record<ListKind, number>>({ questions: 0, cards: 0 });
     const writes = useRef<Record<ListKind, number>>({ questions: 0, cards: 0 });
-    const [failed, setFailed] = useState<Record<ListKind, boolean>>({ questions: false, cards: false });
+    /** Each list's failure, for its reason; null while the list is good. */
+    const [failed, setFailed] = useState<Record<ListKind, unknown>>({ questions: null, cards: null });
     const readList = async (kind: ListKind) => {
         for (let attempt = 0; attempt < 3; attempt++) {
             const read = ++latestRead.current[kind];
@@ -166,18 +158,18 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 if (writes.current[kind] !== revision) continue;
                 if (kind === 'questions') setQuizzes(data as Quiz[]);
                 else setFlashcards(data as Flashcard[]);
-                setFailed(prev => ({ ...prev, [kind]: false }));
+                setFailed(prev => ({ ...prev, [kind]: null }));
                 return;
             } catch (error) {
                 if (latestRead.current[kind] !== read) return;
                 console.error(`Failed to load the topic's ${kind}:`, error);
-                setFailed(prev => ({ ...prev, [kind]: true }));
+                setFailed(prev => ({ ...prev, [kind]: error ?? new Error('') }));
                 return;
             }
         }
         // Every attempt was voided by a write made while it was out: the list
         // on screen may be stale, so offer the retry rather than leave it.
-        setFailed(prev => ({ ...prev, [kind]: true }));
+        setFailed(prev => ({ ...prev, [kind]: new Error('') }));
     };
     const noteWrite = (kind: ListKind) => { writes.current[kind]++; };
 
@@ -186,6 +178,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         const kinds: ListKind[] = only ? [only] : ['questions', 'cards'];
         await Promise.all(kinds.map(readList));
     };
+    // A list the computer never answered for comes back by itself with it.
+    useReloadOnReturn(failed.questions != null || failed.cards != null, () => loadData());
     const loadFirst = async () => {
         setLoading(true);
         await loadData();
@@ -360,7 +354,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     if (loading) {
         return (
             <div className="flex items-center justify-center py-12 text-slate-500 dark:text-slate-400">
-                <Loader2 className="w-5 h-5 animate-spin mr-2" />
+                <Loader2 className="w-5 h-5 animate-spin me-2" />
                 {t("Loading...")}
             </div>
         );
@@ -447,11 +441,11 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     </div>
                 )}
 
-                {failed.questions && (
-                    <ListFailed text={t("Could not load these questions")} retry={t("Try again")} onRetry={() => loadData('questions')} />
+                {failed.questions != null && (
+                    <LoadFailed compact title={t("Couldn't load these questions")} waiting={t("Waiting for these questions")} error={failed.questions} onRetry={() => loadData('questions')} />
                 )}
                 {quizzes.length === 0 ? (
-                    !showQuizOptions && !failed.questions && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No questions yet")}</p>
+                    !showQuizOptions && failed.questions == null && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No questions yet")}</p>
                 ) : (
                     <ul className="space-y-2">
                         {quizzes.map(quiz => {
@@ -530,11 +524,11 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     : t("Study shows each card on the day it is due."))}
                 {generationCounter('cards')}
 
-                {failed.cards && (
-                    <ListFailed text={t("Could not load these cards")} retry={t("Try again")} onRetry={() => loadData('cards')} />
+                {failed.cards != null && (
+                    <LoadFailed compact title={t("Couldn't load these cards")} waiting={t("Waiting for these cards")} error={failed.cards} onRetry={() => loadData('cards')} />
                 )}
                 {flashcards.length === 0 ? (
-                    !failed.cards && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No flashcards yet")}</p>
+                    failed.cards == null && <p className="text-sm text-slate-500 dark:text-slate-400">{t("No flashcards yet")}</p>
                 ) : (
                     // No inner scroll box and no height cap: the tab that
                     // hosts this is already `flex-1 overflow-auto`, so a

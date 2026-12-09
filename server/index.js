@@ -6,8 +6,7 @@
 import './ownerOnlyUmask.js';
 import { closeDatabase, DB_PATH } from './database.js';
 import { announceSetupCode, isAuthEnabled } from './auth.js';
-import { hostedStartProblem, restoreMarkerPath } from './hosted.js';
-import { isSiteLibrary, siteLibraryStartProblem, siteSocketPath } from './siteLibrary.js';
+import { extension, loadExtension } from './extension.js';
 import { syncBuiltinProviders } from './searchProviders.js';
 import * as feedGen from './feedGen.js';
 import { logActivity } from './activityLog.js';
@@ -24,11 +23,13 @@ import http from 'node:http';
 import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { resumePendingRecovery } from './pdfRecovery.js';
+import { resumeWordListWork } from './wordListDeck.js';
 import { startEventLoopMonitor } from './slowLog.js';
 import { isDesktop } from './desktop.js';
 import { refreshDesktopIcon } from './desktopIcon.js';
 import { createApp, distDir, servingSPA } from './app.js';
-import { getGateConfig } from './settingsStore.js';
+import { getGateConfig, getSetting } from './settingsStore.js';
+import { appVersion, updateChannel } from './version.js';
 import { bootMark, bootLine } from './bootTimes.js';
 import { currentAppIcon } from './appIconSettings.js';
 import { startUpdatePoll } from './updatePoll.js';
@@ -62,6 +63,16 @@ process.on('uncaughtException', (err) => {
     process.exit(1);
 });
 
+// A deployment's own server hooks (server/extension.js), loaded before the app
+// is built: one that cannot be loaded stops the start here, before any port.
+try {
+    await loadExtension();
+} catch (e) {
+    console.error(`[server] Refusing to start: ${e.message}`);
+    process.exit(1);
+}
+const hooks = extension();
+
 // The port this process actually bound (it can move under PORT_FALLBACK); the
 // desktop lifecycle inside the app asks for it.
 let boundPort = Number(process.env.PORT) || 3001;
@@ -76,8 +87,10 @@ const PORT = Number(process.env.PORT) || 3001;
 const certDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.certs');
 const keyPath = path.join(certDir, 'key.pem');
 const certPath = path.join(certDir, 'cert.pem');
-// A site library never: it answers the front desk in plain HTTP on its socket.
-const httpsOpts = servingSPA && !isSiteLibrary() && fs.existsSync(keyPath) && fs.existsSync(certPath)
+// An extension's socket (server/extension.js `listenPath`) is plain HTTP, and
+// so is the port a socket replaces.
+const LISTEN_PATH = String(hooks.listenPath || '');
+const httpsOpts = servingSPA && !LISTEN_PATH && fs.existsSync(keyPath) && fs.existsSync(certPath)
     ? { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }
     : null;
 
@@ -87,20 +100,15 @@ const httpsOpts = servingSPA && !isSiteLibrary() && fs.existsSync(keyPath) && fs
 // only if you explicitly want to expose it on all interfaces (and then a password
 // via the security settings is strongly recommended).
 const HOST = process.env.HOST || '127.0.0.1';
-// A library run by a site's front desk listens on a socket inside its own
-// folder and on no port (server/siteLibrary.js).
-const SITE_SOCKET = siteSocketPath();
 
-// A hosted copy (server/hosted.js) never opens its port unlocked: bound beyond
-// loopback it needs a password already set or the operator's setup token.
-// Checked before anything listens, so a refused copy was never reachable.
+// An extension's own reason not to start (server/extension.js), asked before
+// anything listens, so a refused server was never reachable.
 {
-    let passwordSet = false;
-    try { passwordSet = isAuthEnabled(); } catch (e) { console.error(`[hosted] Could not read whether a password is set: ${e.message}`); }
-    const problem = siteLibraryStartProblem()
-        || hostedStartProblem({ passwordSet, restoreIncomplete: fs.existsSync(restoreMarkerPath(DB_PATH)) });
+    let problem = null;
+    // A hook that throws refuses the start, whatever it threw.
+    try { problem = hooks.startProblem?.() || null; } catch (e) { problem = String(e?.message || e || '') || 'the startProblem hook failed'; }
     if (problem) {
-        console.error(`[hosted] Refusing to start: ${problem}`);
+        console.error(`[server] Refusing to start: ${problem}`);
         process.exit(1);
     }
 }
@@ -153,13 +161,13 @@ function listenWithFallback(port, attemptsLeft) {
         };
         server.once('error', onError);
         server.once('listening', onListening);
-        if (SITE_SOCKET) {
-            // A socket file left by a library that was killed would refuse the
+        if (LISTEN_PATH) {
+            // A socket file left by a server that was killed would refuse the
             // bind. Only a socket is removed: anything else at the path is an error.
             if (process.platform !== 'win32') {
-                try { if (fs.lstatSync(SITE_SOCKET).isSocket()) fs.unlinkSync(SITE_SOCKET); } catch { /* none there */ }
+                try { if (fs.lstatSync(LISTEN_PATH).isSocket()) fs.unlinkSync(LISTEN_PATH); } catch { /* none there */ }
             }
-            server.listen(SITE_SOCKET);
+            server.listen(LISTEN_PATH);
         } else {
             server.listen(port, HOST);
         }
@@ -174,9 +182,9 @@ function listenWithFallback(port, attemptsLeft) {
 export const serverReady = listenWithFallback(PORT, PORT_ATTEMPTS).then((port) => {
     boundPort = port;
     const proto = httpsOpts ? 'https' : 'http';
-    if (SITE_SOCKET) console.log('Library listening on its socket (site mode)');
+    if (LISTEN_PATH) console.log('Server listening on its socket');
     else console.log(`Server running at ${proto}://localhost:${port} (bound to ${HOST})`);
-    if (!SITE_SOCKET && HOST !== '127.0.0.1' && HOST !== 'localhost') {
+    if (!LISTEN_PATH && HOST !== '127.0.0.1' && HOST !== 'localhost') {
         console.log(`[security] Listening on ${HOST} — reachable beyond this machine. Set a password in Settings → Devices & security.`);
         // Printed up front here, where a remote first visit is the likely one
         // (a container is always this case): the operator reading the start-up
@@ -198,10 +206,15 @@ export const serverReady = listenWithFallback(PORT, PORT_ATTEMPTS).then((port) =
     // A restart is the boundary between two runs, and half of reading a log is
     // knowing which run a line belongs to. No path here: `DB_PATH` is a place on
     // someone's disk, which is exactly the kind of fact the export must not carry.
+    // The version, install kind, channel and commit say which code wrote the
+    // lines after it, so a report can be read against that release.
+    const me = appVersion();
     logActivity({
         area: 'server',
         event: 'server.started',
-        detail: `${servingSPA ? 'standalone' : 'api-only'} · node ${process.versions.node} · ${process.platform}`,
+        detail: `version ${me.version} · ${me.deployment} · channel ${updateChannel(getSetting('update_channel', 'stable'))}`
+            + (me.commitShort ? ` · commit ${me.commitShort}` : '')
+            + ` · ${servingSPA ? 'standalone' : 'api-only'} · node ${process.versions.node} · ${process.platform}`,
     });
     // Catch the shell up on a boot, not only on a change: an install that was
     // packaged before this existed still has the built-in mark on disk, and a
@@ -237,21 +250,19 @@ export function shutdownProcess(reason = 'signal') {
         process.exit(0);
     });
 }
-if (isDesktop() || isSiteLibrary()) {
+if (isDesktop() || hooks.stopOnSignals === true) {
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => shutdownProcess(sig));
 }
 
-// A site library is started because its person opened a page, and stopped
-// again when they leave: a wake is not an app launch. The start-up work that
-// asks a model (filling the feed, embeddings, head starts, search words, PDF
-// recovery) would be paid for on every visit, so none of it starts here; the
-// feed still fills when the person opens it. The update poll is the
-// operator's business on a server.
-const wakeStartsModelWork = !isSiteLibrary();
-if (!wakeStartsModelWork) console.log('[site] Woken: start-up model work is not started');
+// An extension may start the server quietly (server/extension.js `quietStart`):
+// the start-up work that asks a model (filling the feed, embeddings, head
+// starts, search words, PDF recovery) and the update poll are then left out.
+// The feed still fills when the learner opens it.
+const startsModelWork = hooks.quietStart !== true;
+if (!startsModelWork) console.log('[server] Quiet start: start-up model work is not started');
 
 // Warm the learning feed's teaching buffer once the server has settled.
-if (wakeStartsModelWork) feedGen.startupKick();
+if (startsModelWork) feedGen.startupKick();
 
 // Nodes written before `nodes.role` existed: demote the stages the Anki importer
 // cut out of card order. One shot (it records a flag), synchronous because it is
@@ -277,7 +288,7 @@ try {
 
 // The opt-in update poll. A no-op unless the learner turned it on, which is what
 // keeps SECURITY.md's idle-and-capture procedure true on a default install.
-if (wakeStartsModelWork) startUpdatePoll();
+if (startsModelWork) startUpdatePoll();
 
 // "Updated" is shown for the run the update started: a success written before
 // this process began is from an earlier run (server/appUpdate.js).
@@ -289,16 +300,20 @@ try { expireResult(); } catch (e) { console.error('[Update] could not clear the 
 // so startup is the one place that guarantees the map is never permanently
 // behind the curriculum. Deferred well past boot: it wants the model, and the
 // feed buffer asked first.
-if (wakeStartsModelWork) scheduleNodeSync({ delay: 20000 });
+if (startsModelWork) scheduleNodeSync({ delay: 20000 });
 
 // ...and the head starts that ride on it. Behind the embedding sweep, because a
 // topic with no vector yet has no twins to find.
-if (wakeStartsModelWork) scheduleTransferSweep({ delay: 45000, ...getGateConfig() });
+if (startsModelWork) scheduleTransferSweep({ delay: 45000, ...getGateConfig() });
 
 // Resume any PDF math recovery interrupted by a restart (its in-memory queue was
 // lost but the DB still shows it running/pending). Deferred so it doesn't compete
 // with startup; runs on its own serial chain and yields to interactive work.
-if (wakeStartsModelWork) setTimeout(() => { try { resumePendingRecovery(); } catch { /* never fatal */ } }, 8000);
+if (startsModelWork) setTimeout(() => { try { resumePendingRecovery(); } catch { /* never fatal */ } }, 8000);
+
+// A word list's translations and example sentences a restart interrupted: the
+// words still waiting are kept per deck (server/wordListDeck.js).
+if (startsModelWork) setTimeout(() => { try { resumeWordListWork(); } catch { /* never fatal */ } }, 9000);
 
 // Card media the database no longer points at. A staged import holds its blobs
 // in memory-free storage rather than in memory, so a crash or a restart between
@@ -329,7 +344,7 @@ setTimeout(() => {
 // Search words for every course that has none yet (server/searchWords.js):
 // courses made before them, and any whose last try was interrupted. One model
 // call per course, once; behind the embedding sweep on the shared chain.
-if (wakeStartsModelWork) scheduleSearchWords({ delay: 35000 });
+if (startsModelWork) scheduleSearchWords({ delay: 35000 });
 
 // Started last, and after the warm-up timers above, so the sweeps this file
 // schedules on purpose are not reported as if they were the problem. Silent

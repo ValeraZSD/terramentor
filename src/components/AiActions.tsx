@@ -1,4 +1,4 @@
-import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen } from 'lucide-react';
+import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { AiAction } from '../types';
@@ -34,6 +34,7 @@ const TOOL_ICON: Record<string, typeof Globe> = {
     list_documents: Files,
     read_document: FileText,
     read_topic: BookOpen,
+    find_in_chats: MessagesSquare,
 };
 
 /** Tools whose single result is the thing named on the row, never "1 result". */
@@ -65,6 +66,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 // socket and the others read their own database.
                 const verb = a.tool === 'search_web' ? tr("Searched the web")
                     : a.tool === 'find_in_library' ? tr("Looked through your library")
+                    : a.tool === 'find_in_chats' ? tr("Looked through your old chats")
                         // A label, not a verb: "Read the state of" before a
                         // quoted name has an English word order.
                         : a.tool === 'project_state' ? tr("Project state")
@@ -135,6 +137,8 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
                 return tr("searched the web {{count}} times", { count });
             case 'find_in_library':
                 return tr("looked through your library {{count}} times", { count });
+            case 'find_in_chats':
+                return tr("looked through your old chats {{count}} times", { count });
             case 'project_state':
                 return names.length && names.length <= 2
                     ? tr("looked up {{names}}", { names: named })

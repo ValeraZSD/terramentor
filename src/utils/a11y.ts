@@ -29,11 +29,14 @@ export function onActivateKey(handler: () => void) {
 /**
  * Focus that no control holds: nowhere (the body), or a surface that took it
  * only to keep the keyboard inside it (`data-owns-keyboard`, focused when it
- * opens by `useDialogFocus`). A screen may move focus on from there; from a
- * control the learner moved to, never.
+ * opens by `useDialogFocus`), or a control disabled under it (an answer
+ * option once graded: the browser may leave focus there or drop it to the
+ * body, and either way nothing there can be pressed). A screen may move focus
+ * on from there; from a control the learner moved to, never.
  */
 export function focusIsLost(active: Element | null): boolean {
     if (!active || active === active.ownerDocument.body) return true;
+    if ((active as HTMLButtonElement).disabled === true) return true;
     return active.hasAttribute('data-owns-keyboard');
 }
 

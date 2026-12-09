@@ -125,8 +125,13 @@ for (let w = 0; w < 8; w++) for (let k = 0; k < 3; k++) {
 // First in the list, so the old order (by position, then urgency) met it first.
 const far = mkProject('Due next year', { deadline: ahead(300), start: ago(10) });
 topics(far, 30, 'far');
+// In phases: a course with no phases is a few topics to read now and keeps a
+// standing slot past capacity (feed.js `isStanding`).
 const undated = mkProject('No date');
-topics(undated, 5, 'undated');
+const undatedPhase = mkTopic(undated, 'Phase 1');
+for (let i = 0; i < 5; i++) {
+    db.prepare(`INSERT INTO nodes (project_id, parent_id, title, is_note, role) VALUES (?, ?, ?, 0, 'topic')`).run(undated, undatedPhase, `undated ${i + 1}`);
+}
 const exam = mkProject('Exam in 17 days', { deadline: ahead(17), start: ago(10) });
 topics(exam, 20, 'exam');
 const small = mkProject('Small, due in 10', { deadline: ahead(10), start: ago(10) });

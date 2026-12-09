@@ -908,9 +908,15 @@ if (existsSync(at('src/components/atlas/StudyNext.tsx'))) {
     ];
     await React.act(async () => root.render(React.createElement(StudyNext, { next, regions })));
     const rows = [...el.querySelectorAll('button[data-row]')];
+    // Each name is wrapped in a first-strong isolate (U+2068 .. U+2069) so it
+    // keeps its own direction inside an Arabic sentence; the reading drops them.
+    const [fsi, pdi] = [String.fromCharCode(0x2068), String.fromCharCode(0x2069)];
+    const plainText = (s) => s.split(fsi).join('').split(pdi).join('');
     check('a suggestion is drawn as a row: the topic, then what it is near and its course',
-        rows.length === 1 && rows[0].textContent.includes('Derivatives') && rows[0].textContent.includes('Near Limits · Calculus'),
-        rows.map(r => r.textContent).join(' | '));
+        rows.length === 1 && rows[0].textContent.includes('Derivatives') && plainText(rows[0].textContent).includes('Near Limits · Calculus'),
+        rows.map(r => plainText(r.textContent)).join(' | '));
+    check('…each name in that line keeps its own direction (isolated)',
+        rows.length === 1 && rows[0].textContent.includes(`${fsi}Limits${pdi}`) && rows[0].textContent.includes(`${fsi}Calculus${pdi}`));
     await React.act(async () => { rows[0]?.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); });
     check('…and pressing it starts that topic\'s lesson in its course', JSON.stringify(globalThis.__opened) === '[[10,5]]',
         JSON.stringify(globalThis.__opened));
@@ -990,6 +996,109 @@ if (existsSync(at('src/components/atlas/StudyNext.tsx'))) {
         await React.act(async () => r.unmount());
         setNumberPreference('auto');
     }
+}
+
+// ---- the hand on the map: wheel, keys, buttons, the open card ---------------
+console.log('\n--- the hand on the map');
+{
+    const I = await load('src/components/atlas/globeInput.ts', ['wheelPixels', 'globeKeyAction', 'pressesMap', 'resolveHeld']);
+    if (I) {
+        // A line-mode wheel (Firefox, some mice) reports 3 for a notch; read as
+        // pixels it zoomed about thirty times slower than a pixel-mode one.
+        const line = I.wheelPixels({ deltaMode: 1, deltaY: 3 });
+        check('a line-mode wheel notch zooms about as far as a pixel-mode one (3 lines ~ 100 px)',
+            line >= 80 && line <= 120, `${line} px`);
+        check('a pixel-mode wheel is read as it is', I.wheelPixels({ deltaMode: 0, deltaY: 100 }) === 100);
+        const page = I.wheelPixels({ deltaMode: 2, deltaY: 1 });
+        check('a page-mode wheel step is a big step, not a screenful of zoom', page >= 200 && page <= 800, `${page} px`);
+
+        check('Ctrl + minus is the browser\'s page zoom, not the map\'s',
+            I.globeKeyAction({ key: '-', ctrlKey: true }) === null);
+        check('…and Cmd + plus, Alt + 0 too',
+            I.globeKeyAction({ key: '+', metaKey: true }) === null && I.globeKeyAction({ key: '0', altKey: true }) === null);
+        check('AltGr (Ctrl and Alt together on Windows) is not a chord: a layout typing minus with it still zooms',
+            I.globeKeyAction({ key: '-', ctrlKey: true, altKey: true, getModifierState: k => k === 'AltGraph' }) === 'zoomOut');
+        check('plain minus still zooms the map out, an arrow still turns it',
+            I.globeKeyAction({ key: '-' }) === 'zoomOut' && I.globeKeyAction({ key: 'ArrowLeft' }) === 'left');
+
+        check('a right or middle mouse button neither drags nor picks',
+            !I.pressesMap({ pointerType: 'mouse', button: 2 }) && !I.pressesMap({ pointerType: 'mouse', button: 1 }));
+        check('the main button, a finger and a pen do',
+            I.pressesMap({ pointerType: 'mouse', button: 0 }) && I.pressesMap({ pointerType: 'touch', button: 0 })
+            && I.pressesMap({ pointerType: 'pen', button: 0 }));
+        check('a pen\'s barrel button and eraser do not',
+            !I.pressesMap({ pointerType: 'pen', button: 2 }) && !I.pressesMap({ pointerType: 'pen', button: 5 }));
+
+        const region = (id, label, topics) => ({ region: { id, label }, topics: topics.map(t => ({ topic: t })) });
+        const before = [region(1, 'Mechanics', [{ id: 10, title: 'Momentum' }]), region(2, 'Optics', [{ id: 20, title: 'Lenses' }])];
+        const pinned = { kind: 'region', region: before[0].region, topic: null };
+        const renamed = [region(1, 'Classical mechanics', [{ id: 10, title: 'Momentum' }]), before[1]];
+        check('an open region card shows the region\'s new name after a rename',
+            I.resolveHeld(pinned, renamed)?.region.label === 'Classical mechanics', JSON.stringify(I.resolveHeld(pinned, renamed)));
+        check('…and closes once the region is gone', I.resolveHeld(pinned, [before[1]]) === null);
+        const topicCard = { kind: 'topic', region: before[0].region, topic: before[0].topics[0].topic };
+        const moved = [region(1, 'Mechanics', []), region(2, 'Optics', [{ id: 20, title: 'Lenses' }, { id: 10, title: 'Momentum' }])];
+        check('an open topic card follows its topic into another region',
+            I.resolveHeld(topicCard, moved)?.region.id === 2 && I.resolveHeld(topicCard, moved)?.topic.id === 10);
+        check('…and closes once the topic is gone', I.resolveHeld(topicCard, [region(1, 'Mechanics', [])]) === null);
+        // A rebuild numbers the regions afresh: id 1 now names another region.
+        const signed = (id, signature, label, topics) => ({ region: { id, signature, label }, topics: topics.map(t => ({ topic: t })) });
+        const held = { kind: 'region', region: { id: 1, signature: 'mech', label: 'Mechanics' }, topic: null };
+        const renumbered = [signed(1, 'optics', 'Optics', [{ id: 20, title: 'Lenses' }]), signed(2, 'mech', 'Mechanics', [{ id: 10, title: 'Momentum' }])];
+        check('an open region card stays on its region when a rebuild renumbers the regions',
+            I.resolveHeld(held, renumbered)?.region.label === 'Mechanics' && I.resolveHeld(held, renumbered)?.region.id === 2,
+            JSON.stringify(I.resolveHeld(held, renumbered)));
+        check('…and closes when only a region with its old id is left',
+            I.resolveHeld(held, [renumbered[0]]) === null);
+    }
+
+    // The renderer wires them in, at the place each one decides.
+    const globe = read('src/components/atlas/GlobeMap.tsx') ?? '';
+    const body = (head) => {
+        const at = globe.indexOf(head);
+        if (at < 0) return '';
+        let depth = 0;
+        for (let i = globe.indexOf('{', at + head.length - 1); i < globe.length; i++) {
+            if (globe[i] === '{') depth++;
+            else if (globe[i] === '}' && --depth === 0) return globe.slice(at, i + 1);
+        }
+        return '';
+    };
+    check('the wheel zooms by the pixels the wheel means, whatever its unit',
+        /Math\.exp\(-wheelPixels\(e\) \* /.test(body('const onWheel = (e: WheelEvent) => {')));
+    const down = body('const onDown = (e: PointerEvent) => {');
+    check('a press that is not the main button returns before it captures the pointer or starts a drag',
+        /^const onDown = \(e: PointerEvent\) => \{\s*(\/\/[^\n]*\n\s*)*if \(!pressesMap\(e\)\) return;/.test(down), down.slice(0, 200));
+    const keys = body('const onKeyDown = (e: ReactKeyboardEvent) => {');
+    const asks = keys.indexOf('globeKeyAction(e)'), stops = keys.indexOf('e.preventDefault()');
+    check('a key press asks globeKeyAction before it takes the key from the browser',
+        asks > 0 && stops > asks && /if \(!action\) return;/.test(keys.slice(asks, stops)));
+
+    // Every field the frame reads from `live` must redraw a still planet when
+    // it changes: the draw loop stops once nothing moves.
+    const draw = body('drawRef.current = () => {');
+    const readByDraw = new Set();
+    for (const m of draw.matchAll(/const \{([^}]*)\} = live\.current/g)) {
+        for (const part of m[1].split(',')) {
+            const key = part.split(':')[0].trim();
+            if (key) readByDraw.add(key);
+        }
+    }
+    const deps = /useEffect\(\(\) => \{ requestDraw\(\); \},\s*\[([^\]]*)\]\)/.exec(globe)?.[1] ?? '';
+    const depSet = new Set(deps.split(',').map(s => s.trim()).filter(Boolean));
+    const missing = [...readByDraw].filter(k => !depSet.has(k));
+    check('the redraw effect lists every field the frame reads from live (region names and pace included)',
+        readByDraw.size >= 10 && readByDraw.has('regionNames') && missing.length === 0,
+        `read ${readByDraw.size}, missing ${missing.join(', ') || '(none)'}`);
+    check('an open card is looked up again whenever the layout is rebuilt',
+        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?resolveHeld\(pinnedRef\.current, placed\)[\s\S]{0,1200}?\}, \[placed\]\)/.test(globe));
+    // The page owns the selection and carries it across a rebuild by signature,
+    // so the map must not drop it by an id that may now name another region.
+    const view = read('src/components/AtlasView.tsx') ?? '';
+    check('the page carries its selection across a rebuild by region signature, and drops it once the region is gone',
+        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?setSelectedId\(id => \{[\s\S]{0,300}?was\.find\(r => r\.id === id\)\?\.signature;[\s\S]{0,120}?now\.find\(r => r\.signature === signature\)\?\.id \?\? null;[\s\S]{0,40}?\}\);[\s\S]{0,20}?\}, \[data\?\.regions\]\)/.test(view));
+    check('…and the map no longer drops the selection by region id',
+        !/placed\.some\(p => p\.region\.id === sel\)/.test(globe));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

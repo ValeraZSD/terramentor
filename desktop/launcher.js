@@ -23,7 +23,7 @@
 //         --autostart  this run came from the login item, so whether a window
 //                      opens is the stored preference rather than a given.
 
-import { existsSync, appendFileSync, writeFileSync, readFileSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, appendFileSync, writeFileSync, readFileSync, copyFileSync, linkSync, mkdirSync, rmSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
@@ -33,12 +33,15 @@ import {
     startMenuShortcutAction, START_MENU_FOLDER,
     DEFAULT_WINDOW_MODE, launchCommand, launchTargetEnv, shouldOpenWindow, DEFAULT_AUTOSTART_WINDOW, LIBRARY_POINTER,
     LAST_LIBRARY, libraryFallbackNotice, userDataDir, relaunchCommand, launcherInstanceKey,
-    whenStarted, START_LOCK, settleStart, markStartLockUp, releaseStartLock,
+    whenStarted, START_LOCK, settleStart, markStartLockUp, releaseStartLock, writeLaunchPage,
+    clearStaleWindowContent,
+    removeAsides,
 } from './lib.js';
 import { libraryId, resolveDataPaths } from '../server/paths.js';
-import { INSTANCE_KEY_FILE, newNonce, provesInstance } from '../server/instanceKey.js';
+import { INSTANCE_KEY_FILE, OWNER_PROOF_HEADER, OWNER_PROOF_TTL_S, newNonce, ownerProof, provesInstance } from '../server/instanceKey.js';
 import { appPlacement } from '../server/appPlacement.js';
 import { bootMark } from '../server/bootTimes.js';
+import { buildId as buildIdOf } from '../server/buildId.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, '..');
@@ -275,15 +278,27 @@ if (!existsSync(join(appRoot, 'dist', 'index.html'))) {
 /* The app's own browser profile: every window of this library opens on it,
  * whichever launch opened it. */
 const profileDir = join(chosen.dir || join(appRoot, 'server'), 'browser-profile');
+// For the server's window watch, which marks the profile once a page of the
+// build on disk has started in it (server/desktop.js).
+process.env.TERRAMENTOR_BROWSER_PROFILE = profileDir;
 /* What quitting closes. Armed by the launcher that RUNS the server (main,
  * below), never by a transient open. */
 let appProfile = null;
+/** The window's saved pages this start set aside (lib.js clearStaleWindowContent). */
+let staleAsides = [];
 
 /** Resolves once the start has been answered (and any fallback started), so a
  *  transient launch can wait for it before it exits. */
-function openWindow(url, windowMode = DEFAULT_WINDOW_MODE) {
+function openWindow(appUrl, windowMode = DEFAULT_WINDOW_MODE) {
+    // The window proves it belongs to this library's owner (server/auth.js):
+    // it opens on a one-time page in the profile folder, never on a command
+    // line other accounts can read (lib.js writeLaunchPage). Without a key it
+    // opens the plain address, where the app says how to get in.
+    const launchPage = writeLaunchPage({ appUrl, key: instanceKey, profileDir });
+    if (launchPage) forgetLaunchPage(launchPage.page);
+    const url = launchPage?.address || appUrl;
     const browser = findBrowser();
-    if (!browser) return openDefault(url);
+    if (!browser) return openDefault(launchPage?.address || appUrl);
     return new Promise((done) => {
         // On macOS this is `open -n -a <browser>.app --args …` (lib.js
         // browserCommand), so the browser is an application macOS launched
@@ -304,7 +319,7 @@ function openWindow(url, windowMode = DEFAULT_WINDOW_MODE) {
             started: () => { console.log(`Opened app window with ${browser}`); done(); },
             failed: (e) => {
                 console.warn(`Could not start ${browser}: ${e.message}; opening the default browser instead`);
-                openDefault(url).then(done);
+                openDefault(launchPage?.address || appUrl).then(done);
             },
             // Quitting stops a window still starting; no other browser then.
             stopped: (e) => { console.log(`The window starting in ${browser} was stopped (${e.signal}); no other browser is opened`); done(); },
@@ -371,6 +386,14 @@ process.on('exit', () => {
     } catch { /* leaving anyway; the page's own screen says the app has stopped */ }
 });
 
+/* A launch page is spent within seconds; it is deleted once its proof has
+ * expired. A run that leaves sooner (a transient "already running" open) leaves
+ * it to the next launch's sweep (lib.js sweepLaunchPages). */
+function forgetLaunchPage(page) {
+    setTimeout(() => { try { rmSync(page, { force: true }); } catch { /* gone already */ } }, OWNER_PROOF_TTL_S * 1000).unref();
+}
+
+/** `url` is an address or a launch page's path: the default browser opens either. */
 function openDefault(url) {
     const { cmd, args, byExit = false } = defaultBrowserCommand(url);
     return new Promise((done) => {
@@ -426,8 +449,8 @@ function ensureStartMenuShortcut() {
 // The server downloads and stages the next version (server/appUpdate.js); it
 // never installs it. "Restart to update" hands over to this function, which
 // starts desktop/updater.js as a separate, detached process and lets this one
-// exit. The updater runs from a COPY under `.update/runner/` — the runtime, the
-// updater and the three modules it imports — because the folders it moves are
+// exit. The updater runs from `.update/runner/` — the runtime (a link, below),
+// the updater and the three modules it imports — because the folders it moves are
 // the ones this process runs from, and Windows refuses to rename a folder while
 // a program inside it is open. `request` is what the server's Restart handed
 // over; its `channels` are the release channels the copy follows.
@@ -436,7 +459,11 @@ function startUpdater(request) {
     rmSync(runner, { recursive: true, force: true });
     for (const d of ['desktop', 'server', 'runtime']) mkdirSync(join(runner, d), { recursive: true });
     const node = join(runner, 'runtime', basename(process.execPath));
-    copyFileSync(process.execPath, node);
+    // A hard link where the disk allows it: a fresh copy of the ~90 MB runtime
+    // is a new file to the antivirus, which scanned it before it would run
+    // (2.24 s measured on Windows, 0.07 s through a link). The swap still
+    // renames runtime/ away beneath a running link.
+    try { linkSync(process.execPath, node); } catch { copyFileSync(process.execPath, node); }
     copyFileSync(join(here, 'updater.js'), join(runner, 'desktop', 'updater.js'));
     copyFileSync(join(here, 'updateCore.js'), join(runner, 'desktop', 'updateCore.js'));
     copyFileSync(join(appRoot, 'server', 'version.js'), join(runner, 'server', 'version.js'));
@@ -495,9 +522,33 @@ async function finishInterruptedSwap() {
     }
 }
 
+/* Did this start come while an update was moving the app's files
+ * (updateCore.js `startsMidSwap`)? Then it may be half one version and half
+ * the other, and it leaves the start to the updater, which opens the window. */
+async function startedMidSwap() {
+    // The updater's mark is for this start alone, not for whatever it starts in turn.
+    const env = { ...process.env };
+    delete process.env.TERRAMENTOR_UPDATER_START;
+    if (!existsSync(join(updateDir, 'swap.json'))) return false;
+    try {
+        const core = await import('./updateCore.js');
+        return core.startsMidSwap({ updateDir, startedAt: performance.timeOrigin, updaterAlive: () => updaterRunning(), env });
+    } catch {
+        // Its own module could not be read: the files are moving under it.
+        return env.TERRAMENTOR_UPDATER_START !== '1' && updaterRunning();
+    }
+}
+
 // --- main --------------------------------------------------------------------------
 (async () => {
-    if (packaged) await finishInterruptedSwap();
+    // Not behind `packaged`: a swap moves build.json, which `packaged` reads,
+    // early on (names go in sorted order). Both look for the swap's journal,
+    // which no checkout has and the swap never moves.
+    await finishInterruptedSwap();
+    if (await startedMidSwap()) {
+        console.log('An update is replacing the app\'s files; it starts the new version and opens its window once they are in place');
+        process.exit(0);
+    }
     // 1. Someone already running on this library, or starting on it right now?
     if (!checkOnly) {
         if (!instanceKey) console.warn(`Could not read or create ${join(keyDir, INSTANCE_KEY_FILE)}; not looking for a running copy`);
@@ -546,6 +597,24 @@ async function finishInterruptedSwap() {
             process.exitCode = 0;
             return;
         }
+        // This run will serve the app. Before any window of it (its own, or
+        // one a later launch opens on it): the first start of a new build, or
+        // one after a window that never came up, drops the profile's saved
+        // pages, so a service worker or cache left by the previous build
+        // cannot hold the window blank. Before the server listens, because
+        // from then on a second launch finds it and opens a window on this
+        // profile; never while a browser runs on it; never in a --check run.
+        // The build is read from the file, as the server reads it: under the
+        // owner proof the server names it only to the window, which holds the
+        // cookie.
+        try {
+            const { cleared, why, asides } = clearStaleWindowContent({ profileDir, build: buildIdOf(join(appRoot, 'dist', 'index.html')) });
+            staleAsides = asides || [];
+            if (cleared.length) console.log(`Cleared the window's saved pages (${cleared.join(', ')}): ${why}`);
+            else if (why === 'in use') console.log('Left the window\'s saved pages: a browser is still running on its profile');
+        } catch (e) {
+            console.warn(`Could not check the window's saved pages: ${e?.message || e}`);
+        }
     }
 
     // 2. Start the server in THIS process. The import has side effects on
@@ -562,7 +631,12 @@ async function finishInterruptedSwap() {
         server = await import(pathToFileURL(join(appRoot, 'server', 'index.js')).href);
         ready = await server.serverReady;
     } catch (e) {
-        fatal(`The server failed to start.\n\n${e?.message || e}\n\nThe full log is in logs/app.log beside your library.`, 1);
+        // A refusal the server wrote for the person (a key with its values, the
+        // text already in the library's language: the copy before a schema
+        // change that could not be made) says what happened and what to do.
+        fatal(e?.messageKey
+            ? e.message
+            : `The server failed to start.\n\n${e?.message || e}\n\nThe full log is in logs/app.log beside your library.`, 1);
     }
     console.log(`Serving at ${ready.url}`);
 
@@ -628,7 +702,11 @@ async function finishInterruptedSwap() {
         // Prove the whole thing works end to end, then leave: the build script
         // and CI run this against a packaged copy in a scratch data directory.
         try {
-            const res = await fetch(`${ready.url}/api/version`);
+            // Past the status probe, this server asks every loopback caller to
+            // prove it owns the library (server/auth.js); one fresh proof a request.
+            const port = Number(new URL(ready.url).port);
+            const owner = () => ({ [OWNER_PROOF_HEADER]: instanceKey ? ownerProof(instanceKey, port) : '' });
+            const res = await fetch(`${ready.url}/api/version`, { headers: owner() });
             const v = await res.json();
             const nonce = newNonce();
             const status = await (await fetch(`${ready.url}/api/desktop/status?nonce=${nonce}`)).json();
@@ -640,13 +718,17 @@ async function finishInterruptedSwap() {
             // …and the challenge every later launch will send, so a build whose
             // server cannot answer it fails here rather than quietly opening a
             // second server on every double-click.
-            if (!provesInstance(status, { key: instanceKey, nonce, port: Number(new URL(ready.url).port) })) {
+            if (!provesInstance(status, { key: instanceKey, nonce, port })) {
                 throw new Error('the server did not answer the instance challenge');
             }
+            // …and the rule that keeps other accounts out: a loopback request
+            // that proves nothing is refused for library data.
+            const unproven = await fetch(`${ready.url}/api/version`);
+            if (unproven.status !== 401) throw new Error(`a request without the owner proof was answered ${unproven.status}`);
             console.log(`Check OK: version ${v.version}, ${v.deployment} install, data at ${chosen.dir || 'the checkout layout'}`);
             const info = readFileSync(join(appRoot, 'package.json'), 'utf8');
             if (JSON.parse(info).version !== v.version) throw new Error('version mismatch');
-            await fetch(`${ready.url}/api/desktop/quit`, { method: 'POST' });
+            await fetch(`${ready.url}/api/desktop/quit`, { method: 'POST', headers: owner() });
         } catch (e) {
             console.error('Check FAILED:', e.message);
             process.exit(1);
@@ -686,4 +768,8 @@ async function finishInterruptedSwap() {
     // only if this one did not.
     markStartLockUp(startLockFile, startLockToken, { window: openedWindow });
     ensureStartMenuShortcut();
+    // The saved pages renamed aside before the server started go now, in the
+    // background and a little after the window, so the delete does not
+    // compete with its first page for the disk.
+    if (staleAsides.length) setTimeout(() => { removeAsides(staleAsides); }, 10_000).unref();
 })();

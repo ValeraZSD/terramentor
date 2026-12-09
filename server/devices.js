@@ -23,14 +23,20 @@
 // What the second one rests on: the header is believed only on a request that
 // looks exactly like `tailscale serve` relaying to this computer
 // (tailscaleLoginOf). Any program on this machine could send the same thing,
-// so it is worth what a request from this machine is worth, and no more. A
-// local reverse proxy that forwards a client's headers unchanged and keeps
-// the tailnet Host would defeat it, as it would any proxy-asserted identity.
+// so it is worth what a request from this machine is worth, and no more. In
+// the desktop app a request from this machine is worth the owner proof, which
+// serve cannot add, so there the Tailscale daemon itself must hold the other
+// end of the connection and the relayed device must not be this computer
+// (openedByTailscale, below). A local reverse proxy that forwards a client's
+// headers unchanged and keeps the tailnet Host would defeat it, as it would any
+// proxy-asserted identity.
 
 import crypto from 'crypto';
 import net from 'net';
 import os from 'os';
+import path from 'path';
 import { execFile } from 'child_process';
+import { readFile } from 'fs/promises';
 import db from './database.js';
 import { logActivity } from './activityLog.js';
 
@@ -40,7 +46,11 @@ export const DEVICE_COOKIE_MAX_AGE_S = 400 * 24 * 60 * 60;
 const OFFER_TTL_MS = 10 * 60 * 1000;
 const TOUCH_EVERY_MS = 10 * 60 * 1000;
 
-/** `off` turns Tailscale sign-in off; absent (the default) is on. Written only by its own route. */
+/**
+ * `on` turns Tailscale sign-in on; absent (a new library) or `off` is off,
+ * because the headers it trusts are ones any program on this computer could
+ * send, another account's included. Written only by its own route.
+ */
 const TAILSCALE_SETTING = 'auth_tailscale_trust';
 export const DEVICE_SETTING_KEYS = [TAILSCALE_SETTING];
 
@@ -284,10 +294,10 @@ export function serveProblemOf(result) {
 }
 
 /**
- * This computer on Tailscale: `{ login, host }` — the login it is signed in
- * with and its own name on the tailnet (`pc.tail1234.ts.net`) — or null (no
- * Tailscale, not running, or a TAGGED machine, which belongs to no person and
- * so has no owner to recognise).
+ * This computer on Tailscale: `{ login, host, ips }` — the login it is signed
+ * in with, its own name on the tailnet (`pc.tail1234.ts.net`) and its own
+ * tailnet addresses — or null (no Tailscale, not running, or a TAGGED machine,
+ * which belongs to no person and so has no owner to recognise).
  */
 export function ownerFromStatus(status) {
     const self = status && status.Self;
@@ -296,7 +306,26 @@ export function ownerFromStatus(status) {
     const user = status.User && status.User[self.UserID];
     const login = user && typeof user.LoginName === 'string' ? user.LoginName.trim() : '';
     const host = typeof self.DNSName === 'string' ? self.DNSName.trim().replace(/\.$/, '').toLowerCase() : '';
-    return login && login !== 'tagged-devices' && host ? { login, host } : null;
+    const ips = Array.isArray(self.TailscaleIPs) ? self.TailscaleIPs.filter(ip => typeof ip === 'string').map(bareIp) : [];
+    return login && login !== 'tagged-devices' && host ? { login, host, ips } : null;
+}
+
+/**
+ * An address as compared here: lower case, IPv6 in its canonical form (so
+ * `fd7a:115c:a1e0:0:0:0:0:7` is `fd7a:115c:a1e0::7`), and an IPv4-mapped
+ * address as the IPv4 address it carries.
+ */
+function bareIp(ip) {
+    let s = String(ip || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (net.isIPv6(s)) {
+        try { s = new URL(`http://[${s}]`).hostname.replace(/^\[|\]$/g, ''); } catch { /* kept as typed */ }
+        const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(s);
+        if (mapped) {
+            const hi = parseInt(mapped[1], 16), lo = parseInt(mapped[2], 16);
+            s = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+        }
+    }
+    return s;
 }
 
 /** A minute: signing out of Tailscale or switching accounts reaches the app that quickly. */
@@ -328,12 +357,12 @@ export async function tailscaleOwner() {
 }
 
 /** For the gates: put this computer's Tailscale identity in the cache without a CLI. */
-export function setTailscaleOwnerForTest(login, host = 'desk.tail1234.ts.net') {
-    ownerCache = { self: login ? { login, host } : null, at: login === undefined ? 0 : Date.now(), pending: null };
+export function setTailscaleOwnerForTest(login, host = 'desk.tail1234.ts.net', ips = []) {
+    ownerCache = { self: login ? { login, host, ips: ips.map(bareIp) } : null, at: login === undefined ? 0 : Date.now(), pending: null };
 }
 
 export function tailscaleTrustOn() {
-    try { return q().getSetting.get(TAILSCALE_SETTING)?.value !== 'off'; } catch { return true; }
+    try { return q().getSetting.get(TAILSCALE_SETTING)?.value === 'on'; } catch { return false; }
 }
 export function setTailscaleTrust(on) {
     q().setSetting.run(TAILSCALE_SETTING, on ? 'on' : 'off');
@@ -437,13 +466,14 @@ export function setTailscalePeersForTest(map) {
  * Tailscale account), or null. Stored on `req.remoteAccess` by
  * `identifyRemoteAccess`, which runs before every /api route.
  *
- * Tailscale counts only while NO password is set. The header it rests on is
+ * Tailscale counts only once the owner turned it on, and only while NO
+ * password is set. The header it rests on is
  * one any program on this computer could also send, so it is exactly as
  * trustworthy as a request from this computer — which is let in without a
  * password and stopped by one. A password set means the owner does not trust
  * everything on this machine, and then neither does this.
  */
-export async function remoteAccessOf(req, cookies, { passwordSet = false } = {}) {
+export async function remoteAccessOf(req, cookies, { passwordSet = false, ownerProof = false } = {}) {
     const device = deviceForToken(cookies[DEVICE_COOKIE]);
     if (device) { req.device = device; return 'device'; }
     if (passwordSet || !tailscaleTrustOn()) return null;
@@ -453,7 +483,245 @@ export async function remoteAccessOf(req, cookies, { passwordSet = false } = {})
     if (!self || self.login.toLowerCase() !== claim.login.toLowerCase() || self.host !== claim.host) return null;
     // And Tailscale itself must agree that the relayed address is the owner's.
     const peer = await loginOfPeer(claim.ip);
-    return peer && peer.toLowerCase() === self.login.toLowerCase() ? 'tailscale' : null;
+    if (!peer || peer.toLowerCase() !== self.login.toLowerCase()) return null;
+    if (ownerProof) {
+        // Under the desktop owner proof, "this computer" is not enough: the
+        // headers must come from the Tailscale daemon itself, relaying another
+        // device. A browser on this computer opening its own tailnet name is
+        // relayed by the real daemon with the owner's login (measured), so this
+        // computer's own addresses count as this computer: the proof decides.
+        const ips = Array.isArray(self.ips) ? self.ips : [];
+        if (!ips.length || ips.includes(bareIp(claim.ip))) return null;
+        if (!(await openedByTailscale(req.socket))) return null;
+    }
+    return 'tailscale';
+}
+
+// --- which program opened a loopback connection ------------------------------
+//
+// Under the desktop launcher (auth.js `ownerProofRequired`) a loopback request
+// is the owner's only with the owner proof, and `tailscale serve` relays the
+// owner's other devices with no proof, in headers any account on this computer
+// can type. What another account cannot make is a connection that belongs to
+// the Tailscale daemon, so there the Tailscale path also asks which program
+// holds the client end of the connection:
+//
+//   - Windows: `netstat -ano` names the process at the client end, the row
+//     matched on both addresses and both ports (another account can open a
+//     connection from 127.0.0.2 on the daemon's own client port). It must be
+//     the Tailscale service's process, or one whose parent is the service and
+//     that started after it: a parent id outlives its process and can be given
+//     to a new one, so the id alone proves nothing. Measured on tailscale
+//     1.104.7: serve connects from a child of the service. A standard account
+//     can neither run a program as the service nor give one the service as its
+//     parent. Both tables are read after the request arrived.
+//   - Linux: /proc/net/tcp and tcp6 name the owner of the ESTABLISHED row with
+//     both ends; the daemon runs as root.
+//   - Anywhere else, or when the answer cannot be read: not the daemon, so the
+//     Tailscale path stays closed there and the proof or a password decides.
+//
+// Asked once per connection (`tailscale serve` keeps its connections open);
+// each table is read by one program at a time, and connections that ask while
+// it runs share the read after it.
+
+const SYSTEM_ROOT = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+const NETSTAT_EXE = path.join(SYSTEM_ROOT, 'System32', 'NETSTAT.EXE');
+const POWERSHELL_EXE = path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+// The Tailscale service's process (`S <pid> <created>`) and the processes
+// whose parent id is the service's (`C <pid> <created>`), creation as a FILETIME.
+const SERVICE_PROCESSES_SCRIPT = "$s = Get-CimInstance Win32_Service -Filter \"Name='Tailscale'\"; "
+    + "if ($s -and $s.ProcessId) { $p = Get-CimInstance Win32_Process -Filter \"ProcessId=$($s.ProcessId)\"; "
+    + "if ($p) { 'S ' + $p.ProcessId + ' ' + $p.CreationDate.ToFileTimeUtc(); "
+    + "Get-CimInstance Win32_Process -Filter \"ParentProcessId=$($s.ProcessId)\" | ForEach-Object { 'C ' + $_.ProcessId + ' ' + $_.CreationDate.ToFileTimeUtc() } } }";
+
+/** An endpoint as compared here: `address|port`, IPv6 canonical, an IPv4-mapped address as plain IPv4. */
+function endpointKey(address, port) {
+    return `${bareIp(address)}|${Number(port)}`;
+}
+
+/** A netstat endpoint (`127.0.0.1:53044`, `[::1]:53044`) as an endpointKey, or null. */
+function netstatEndpoint(text) {
+    const m = /^\[?([^\]]*?)\]?:(\d+)$/.exec(String(text || ''));
+    return m ? endpointKey(m[1], m[2]) : null;
+}
+
+/**
+ * The process id `netstat -ano` gives the client end of one connection, or
+ * null: `client` and `server` are `{ address, port }`. Only a row with both
+ * ends exactly; a closed connection waiting out TIME_WAIT (process 0) is not
+ * an owner, and two owners for one connection is no answer.
+ */
+export function pidOfConnection(text, { client, server }) {
+    const from = endpointKey(client.address, client.port);
+    const to = endpointKey(server.address, server.port);
+    const pids = new Set();
+    for (const line of String(text || '').split(/\r?\n/)) {
+        const f = line.trim().split(/\s+/);
+        if (f.length < 4 || !/^TCP/i.test(f[0])) continue;
+        if (netstatEndpoint(f[1]) !== from || netstatEndpoint(f[2]) !== to) continue;
+        const pid = Number(f[f.length - 1]);
+        if (Number.isInteger(pid) && pid > 0) pids.add(pid);
+    }
+    return pids.size === 1 ? [...pids][0] : null;
+}
+
+/** A /proc/net/tcp{,6} endpoint (`0100007F:CEB4`) as an endpointKey, or null. */
+function procEndpoint(text) {
+    const [hex, portHex] = String(text || '').split(':');
+    if (!/^([0-9A-F]{8}|[0-9A-F]{32})$/i.test(hex || '') || !/^[0-9A-F]{4}$/i.test(portHex || '')) return null;
+    // Each 32-bit word in host (little-endian) order: 127.0.0.1 is 0100007F.
+    const bytes = hex.match(/.{8}/g).flatMap(w => w.match(/../g).reverse().map(b => parseInt(b, 16)));
+    const address = bytes.length === 4
+        ? bytes.join('.')
+        : Array.from({ length: 8 }, (_, i) => ((bytes[2 * i] << 8) | bytes[2 * i + 1]).toString(16)).join(':');
+    return endpointKey(address, parseInt(portHex, 16));
+}
+
+/**
+ * The uid /proc/net/tcp{,6} gives the client end of one ESTABLISHED
+ * connection (state 01), or null: `client` and `server` are `{ address, port }`.
+ */
+export function uidOfConnection(text, { client, server }) {
+    const from = endpointKey(client.address, client.port);
+    const to = endpointKey(server.address, server.port);
+    const uids = [];
+    for (const line of String(text || '').split('\n')) {
+        const f = line.trim().split(/\s+/);
+        if (f.length < 8 || !/^\d+:$/.test(f[0]) || f[3] !== '01') continue;
+        if (procEndpoint(f[1]) !== from || procEndpoint(f[2]) !== to) continue;
+        const uid = Number(f[7]);
+        if (Number.isInteger(uid) && uid >= 0) uids.push(uid);
+    }
+    return uids.length === 1 ? uids[0] : null;
+}
+
+/**
+ * Is `pid` the Tailscale service's process, or one it started? From the
+ * output of SERVICE_PROCESSES_SCRIPT: a process whose parent id is the
+ * service's counts only if it was created after the service was, and, given
+ * `seenBy` (a Windows file time), no later than that: a child created after
+ * the connection table was read may have been given the id of the process
+ * that held the connection and has since exited.
+ */
+export function serviceOwnsPid(scriptOutput, pid, { seenBy = null } = {}) {
+    let service = null;
+    const children = [];
+    for (const line of String(scriptOutput || '').split(/\r?\n/)) {
+        const m = /^([SC]) (\d+) (\d+)$/.exec(line.trim());
+        if (!m) continue;
+        const entry = { pid: Number(m[2]), created: BigInt(m[3]) };
+        if (m[1] === 'S') service = entry; else children.push(entry);
+    }
+    if (!service) return null;
+    if (pid === service.pid) return true;
+    return children.some(c => c.pid === pid && c.created >= service.created && (seenBy == null || c.created <= seenBy));
+}
+
+/** Now as a Windows file time (100 ns ticks since 1601 UTC), the clock the service query prints. */
+export const fileTimeNow = () => (BigInt(Date.now()) + 11_644_473_600_000n) * 10_000n;
+
+/**
+ * Runs of `read`, at most one at a time, each answering only callers that
+ * asked before it started (a table read before a connection existed says
+ * nothing about it): a caller that arrives mid-run waits for the next run,
+ * which every such caller shares and which starts when the current one ends.
+ * `since` is the caller's process.hrtime.bigint() when it asked.
+ */
+export function sharedRun(read) {
+    let running = null; // { startedAt, promise }
+    let next = null;
+    const start = () => {
+        const run = { startedAt: process.hrtime.bigint(), promise: null };
+        run.promise = read().catch(() => null).finally(() => { if (running === run) running = null; });
+        running = run;
+        return run.promise;
+    };
+    return (since) => {
+        if (!running) return start();
+        if (running.startedAt >= since) return running.promise;
+        next ||= running.promise.then(() => { next = null; return start(); });
+        return next;
+    };
+}
+const netstatRuns = {
+    TCP: sharedRun(async () => stdoutOf(await runCli(NETSTAT_EXE, ['-ano', '-p', 'TCP'], 10_000))),
+    TCPv6: sharedRun(async () => stdoutOf(await runCli(NETSTAT_EXE, ['-ano', '-p', 'TCPv6'], 10_000))),
+};
+const serviceRuns = sharedRun(async () => stdoutOf(await runCli(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-Command', SERVICE_PROCESSES_SCRIPT], 10_000)));
+const procRuns = sharedRun(async () => {
+    const read = (f) => readFile(f, 'utf8').catch(() => '');
+    const text = (await read('/proc/net/tcp')) + '\n' + (await read('/proc/net/tcp6'));
+    return text.trim() ? text : null;
+});
+
+/** Whether this system has a way to tell which program opened a connection (below). */
+export const connectionOwnerReadable = () => process.platform === 'win32' || process.platform === 'linux';
+
+/**
+ * Whether the Tailscale daemon holds the client end of this loopback
+ * connection: true, false, or null when it cannot be told.
+ */
+async function connectionOwnerIsTailscale({ localAddress, localPort, remoteAddress, remotePort }) {
+    const ends = { client: { address: remoteAddress, port: remotePort }, server: { address: localAddress, port: localPort } };
+    const asked = process.hrtime.bigint();
+    if (process.platform === 'win32') {
+        const table = await netstatRuns[bareIp(remoteAddress).includes(':') ? 'TCPv6' : 'TCP'](asked);
+        // The table has been read by now: whatever held the row's id then was
+        // created before this moment.
+        const seenBy = fileTimeNow();
+        const pid = table == null ? null : pidOfConnection(table, ends);
+        if (pid == null) return null;
+        // Read after the row, so the process now holding that id is the one
+        // judged, and a child created since the row was read does not count.
+        return serviceOwnsPid(await serviceRuns(process.hrtime.bigint()), pid, { seenBy });
+    }
+    if (process.platform === 'linux') {
+        const table = await procRuns(asked);
+        const uid = table == null ? null : uidOfConnection(table, ends);
+        return uid == null ? null : uid === 0;
+    }
+    return null;
+}
+let connectionOwner = connectionOwnerIsTailscale;
+
+/** For the gates: stand in for the lookup (`fn({ localAddress, localPort, remoteAddress, remotePort })` → true, false or null). */
+export function setConnectionOwnerForTest(fn) {
+    connectionOwner = fn || connectionOwnerIsTailscale;
+}
+/** For the gates: the real lookup, run on a socket of their own. */
+export const connectionOwnerForTest = (socket) => connectionOwnerIsTailscale(endsOf(socket));
+
+const endsOf = (socket) => ({
+    localAddress: String(socket.localAddress || ''), localPort: socket.localPort,
+    remoteAddress: String(socket.remoteAddress || ''), remotePort: socket.remotePort,
+});
+
+const connectionVerdicts = new WeakMap(); // socket -> Promise<boolean>
+let unreadableSaid = false;
+/**
+ * Did the Tailscale daemon open this loopback connection? Asked once per
+ * connection; an answer that could not be read is refused and asked again on
+ * the connection's next request.
+ */
+export function openedByTailscale(socket) {
+    if (!socket || !isLoopback(String(socket.remoteAddress || ''))) return Promise.resolve(false);
+    const known = connectionVerdicts.get(socket);
+    if (known) return known;
+    const asked = Promise.resolve()
+        .then(() => connectionOwner(endsOf(socket)))
+        .then((v) => v, () => null)
+        .then((v) => {
+            if (v === null || v === undefined) {
+                connectionVerdicts.delete(socket);
+                if (!unreadableSaid) {
+                    unreadableSaid = true;
+                    console.warn('[devices] could not tell which program opened a Tailscale connection; it gets in only with the owner proof');
+                }
+            }
+            return v === true;
+        });
+    connectionVerdicts.set(socket, asked);
+    return asked;
 }
 
 // --- where a phone can reach this app ----------------------------------------

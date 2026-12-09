@@ -381,7 +381,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
                                     {stopped
                                         ? <span className="text-red-700 dark:text-red-300">{tr("Stopped: its connection was removed. Choose another.")}</span>
                                         : was.length ? chainText(was) : mainText}
-                                    {unsaved && <span className="ml-1.5 text-amber-700 dark:text-amber-300">{tr("Changes not saved yet")}</span>}
+                                    {unsaved && <span className="ms-1.5 text-amber-700 dark:text-amber-300">{tr("Changes not saved yet")}</span>}
                                 </span>
                                 {fallbacks[id] && <FallbackNoteText note={fallbacks[id]} />}
                             </>}
@@ -476,6 +476,7 @@ function FallbackNoteText({ note }: { note: AIFallbackNote }) {
         down: tr("{{when}}: {{model}} was down, so the next model was tried.", v),
         key: tr("{{when}}: {{model}} refused the key, so the next model was tried.", v),
         credit: tr("{{when}}: {{model}} was out of credit, so the next model was tried.", v),
+        limit: tr("{{when}}: {{model}} reached a spending limit set at its provider, so the next model was tried.", v),
         notFound: tr("{{when}}: {{model}} was not found (HTTP 404), so the next model was tried.", v),
         refused: tr("{{when}}: {{model}} refused the request (HTTP {{status}}), so the next model was tried.", v),
         unreachable: tr("{{when}}: {{model}} could not be reached, so the next model was tried.", v),

@@ -12,9 +12,10 @@
 // requests; this draws them.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-    AlertCircle, BookOpen, CircleAlert, File, FileText, FileX, FolderOpen, Globe, Link2, Loader2, Plus, SquarePlay, X,
+    AlertCircle, BookOpen, File, FileText, FileX, FolderOpen, Globe, Link2, Loader2, Plus, SquarePlay, X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import type { StagedDocument } from '../../types';
 import { useStore } from '../../store';
 import { Button, IconButton } from '../ui/Button';
@@ -27,6 +28,9 @@ import type { NumberOptions } from '../../utils/numberFormat';
 import { serverText } from '../../utils/serverText';
 import { READ_REASON, READ_REASON_OTHER } from '../shortCourses/readReasons';
 import type { ShortReadFail } from '../shortCourses/shortCourseTypes';
+import OwnLine from '../ui/OwnLine';
+import { KEEP_ORIGINAL_BYTES, LINK_MAX_BYTES } from '../../utils/uploadLimits';
+import { PROBLEM_BOX, PROBLEM_REASON, PROBLEM_TONE } from './problemStyle';
 
 /** One piece of material: a file or a link, being read, read, or refused. */
 export interface SourceFile {
@@ -45,9 +49,6 @@ export interface SourceFile {
     fail?: ShortReadFail;
 }
 
-/** The per-file cap the server enforces (`MAX_FILE_BYTES`, server/extract.js). */
-export const MAX_FILE_BYTES = 25 * 1024 * 1024;
-
 /** The digits follow the interface language (`fmt`); KB and MB are the symbols. */
 const humanSize = (bytes: number, fmt: (value: number, options?: NumberOptions) => string) =>
     bytes < 1024 * 1024
@@ -56,6 +57,21 @@ const humanSize = (bytes: number, fmt: (value: number, options?: NumberOptions) 
 
 /** Material the run can build from: read, with text in it. */
 export const usableSource = (f: SourceFile) => f.status === 'done' && !!f.doc?.ok && !f.doc.noText;
+
+/** Why a row is refused, as its row says it: a link that could not be read, a
+ *  file refused here or by the server. Null for a row Create sends, which
+ *  includes a file with no text: the course keeps that one in its Vault. */
+export function whyRefused(f: SourceFile, t: TFunction): string | null {
+    if (f.fail) return t(READ_REASON[f.fail.reason] ?? READ_REASON_OTHER, { size: Math.round(LINK_MAX_BYTES / 1024 / 1024) });
+    const why = f.error ?? (f.doc && !f.doc.ok ? serverText(f.doc) ?? t("It could not be read.") : null);
+    // A video file is never read here, whatever stopped it; its link is.
+    // Said here, not by the server: the Vault and the chat take no links.
+    return why && VIDEO_FILE.test(f.name) ? `${why} ${t("For a video, paste its YouTube link, or add its transcript as a text file.")}` : why;
+}
+const VIDEO_FILE = /\.(mp4|m4v|mov|webm|mkv|avi|wmv)$/i;
+
+/** A row's name as it is drawn: a link the reader could name, by its title. */
+export const rowName = (f: SourceFile) => f.fail?.title || f.name;
 
 /** The site of a link, for "Reading youtube.com"; the text itself when it is not one. */
 export function hostOf(raw: string): string {
@@ -154,25 +170,38 @@ export interface LinkFixes {
     onUseTitle: (key: string) => void;
 }
 
-export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes }: {
+export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes, draft = '', onDraft }: {
     files: SourceFile[];
     onAdd: (files: File[]) => void;
     onRemove: (key: string) => void;
     /** Links pasted, typed or dropped: each is read and listed. */
     onLinks: (urls: string[]) => void;
     fixes: LinkFixes;
+    /** The link box's text when it shows again: the window keeps it across a step. */
+    draft?: string;
+    /** The link box's text not yet added, as it changes: the window counts it
+     *  as typed work before it closes. */
+    onDraft?: (text: string) => void;
 }) {
     const { t } = useTranslation();
+    const fmt = useNumberFormat();
     const addToast = useStore(s => s.addToast);
     const inputRef = useRef<HTMLInputElement>(null);
     const folderRef = useRef<HTMLInputElement>(null);
     const addRef = useRef<HTMLButtonElement>(null);
     const [menuOpen, setMenuOpen] = useState(false);
     const [dragOver, setDragOver] = useState(false);
-    const [text, setText] = useState('');
+    // Seeded from the window: ← to the first choice and back again keeps a typed
+    // link, as it keeps the name and the goal, so it stays work to lose.
+    const [text, setText] = useState(draft);
+    const onDraftRef = useRef(onDraft);
+    onDraftRef.current = onDraft;
+    useEffect(() => { onDraftRef.current?.(text); }, [text]);
     // A failed link whose "Choose a file" opened the picker: the files picked
     // take its place in the list.
     const replacing = useRef<string | null>(null);
+    // The group each row was last drawn in, by its key (refused or not).
+    const groupOf = useRef(new Map<string, boolean>());
     // The latest list, read when a pick is accepted rather than when it began.
     const filesNow = useRef(files);
     filesNow.current = files;
@@ -236,6 +265,25 @@ export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes }: 
     // goes straight to the files.
     const canFolder = !touch;
     const addFiles = () => (canFolder ? setMenuOpen(o => !o) : chooseFiles());
+    // Each group keeps the order the rows were added in. A refused row read
+    // again ("Try again", a pasted transcript) stays in its group until the
+    // read ends: moved mid-read, it would mount anew and drop the focus.
+    const group = groupOf.current;
+    const isRefused = new Map(files.map(f => {
+        const now = whyRefused(f, t) != null;
+        const was = f.status === 'reading' ? group.get(f.key) : undefined;
+        group.set(f.key, was ?? now);
+        return [f.key, was ?? now] as const;
+    }));
+    const refused = files.filter(f => isRefused.get(f.key));
+    const rest = files.filter(f => !isRefused.get(f.key));
+    const row = (f: SourceFile) => <SourceRow
+        key={f.key}
+        file={f}
+        onRemove={() => onRemove(f.key)}
+        fixes={fixes}
+        onChooseFile={() => chooseFiles(f.key)}
+    />;
 
     return (
         // LAST in the window and optional: a course is made from a name and a
@@ -329,15 +377,30 @@ export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes }: 
                     : t("Web pages, YouTube videos, PDF, Word, PowerPoint, Excel or text files · or drop them here")}
             </p>
             {files.length > 0 && (
-                <ul className="mt-3 space-y-1.5" aria-live="polite">
-                    {files.map(f => <SourceRow
-                        key={f.key}
-                        file={f}
-                        onRemove={() => onRemove(f.key)}
-                        fixes={fixes}
-                        onChooseFile={() => chooseFiles(f.key)}
-                    />)}
-                </ul>
+                // What cannot be added is its own group, ABOVE the rest: with
+                // twenty files a refused row among the good ones was missed,
+                // and its fix is the one thing on the list to act on.
+                <div className="mt-3 space-y-3" aria-live="polite">
+                    {refused.length > 0 && (
+                        <section aria-labelledby="course-material-refused">
+                            <h3 id="course-material-refused" className={cx('mb-1.5 flex items-center gap-2 text-sm font-semibold', PROBLEM_TONE)}>
+                                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                {t("Can't be added: {{n}} of {{total}}", { n: fmt(refused.length), total: fmt(files.length) })}
+                            </h3>
+                            <ul className="space-y-1.5">{refused.map(row)}</ul>
+                        </section>
+                    )}
+                    {rest.length > 0 && (
+                        <section aria-labelledby={refused.length ? 'course-material-rest' : undefined}>
+                            {refused.length > 0 && (
+                                <h3 id="course-material-rest" className="mb-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200">
+                                    {t("Will be added: {{n}}", { n: fmt(rest.length) })}
+                                </h3>
+                            )}
+                            <ul className="space-y-1.5">{rest.map(row)}</ul>
+                        </section>
+                    )}
+                </div>
             )}
             <input ref={inputRef} type="file" multiple className="hidden" onChange={e => {
                 // Only the picker a failed row's "Choose a file" opened replaces
@@ -362,6 +425,12 @@ export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes }: 
 }
 
 const quietIcon = 'h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400';
+// A refused row keeps the plain mark of what it is (a file, a link): the
+// group's heading carries the one warning mark, and the tinted row and red
+// reason say the rest. A warning mark on every row repeated it four times over.
+const refusedIcon = (isLink: boolean) => isLink
+    ? <Link2 className={quietIcon} aria-hidden="true" />
+    : <FileText className={quietIcon} aria-hidden="true" />;
 
 function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     file: SourceFile;
@@ -379,7 +448,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     let tone = 'text-slate-500 dark:text-slate-400';
     let title: string | undefined;
     let fix: ReactNode = null;
-    let note = '';
+    let kept = '';
     const [pasting, setPasting] = useState(false);
     const [transcript, setTranscript] = useState('');
     const pasteRef = useRef<HTMLTextAreaElement>(null);
@@ -388,24 +457,22 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     if (file.status === 'reading') {
         // As it was pasted until the reader names it.
     } else if (file.fail) {
-        // A link that could not be read is not the learner's mistake: an
-        // amber mark, the reason in plain words, and the way on beside it.
+        // A link that could not be read: drawn as every row that is not added
+        // (a tinted row, the reason in plain dark text), and the way on beside it.
         const fail = file.fail;
-        icon = <CircleAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />;
-        line = t(READ_REASON[fail.reason] ?? READ_REASON_OTHER, { size: Math.round(MAX_FILE_BYTES / 1024 / 1024) });
-        tone = 'text-slate-600 dark:text-slate-300';
+        icon = refusedIcon(isLink);
+        line = whyRefused(file, t);
+        tone = PROBLEM_REASON;
         fix = fail.fix === 'file' ? <Button size="sm" variant="neutral" onClick={onChooseFile}>{t("Choose a file")}</Button>
             : fail.fix === 'retry' && file.url ? <Button size="sm" variant="neutral" onClick={() => fixes.onRetry(file.key)}>{t("Try again")}</Button>
                 : fail.fix === 'transcript' && !pasting ? <Button size="sm" variant="neutral" onClick={() => setPasting(true)}>{t("Paste the transcript")}</Button>
                     : fail.fix === 'topic' && fail.title ? <Button size="sm" variant="neutral" onClick={() => fixes.onUseTitle(file.key)}>{t("Use its title as the name")}</Button>
                         : null;
-        // Create goes ahead without it, so the row says so, as a file with no
-        // text does.
-        note = fix || pasting ? t("Left out unless it is fixed.") : t("It will be left out.");
+        // The group's heading says it is not added; the row needs no line for it.
     } else if (file.error || (doc && !doc.ok)) {
-        icon = <AlertCircle className="h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />;
-        line = file.error || (doc && !doc.ok ? serverText(doc) ?? '' : '');
-        tone = 'text-red-700 dark:text-red-300';
+        icon = refusedIcon(isLink);
+        line = whyRefused(file, t);
+        tone = PROBLEM_REASON;
     } else if (doc?.ok && doc.noText) {
         // Not drawn as an error: an amber triangle on a screen about to be
         // confirmed read as "I did something wrong", amber text as a failure.
@@ -440,26 +507,32 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         icon = s.method === 'none' ? <FileText className={quietIcon} aria-hidden="true" /> : <BookOpen className={quietIcon} aria-hidden="true" />;
         // A file with neither (plain text, notes) still says it was READ.
         line = [pages, chapters].filter(Boolean).join(' · ') || t("Read in full");
+        // Used like any other file; only its original is not kept.
+        if (doc.textOnly) kept = t("Only its text is kept: the file is over {{mb}} MB.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) });
+        // Past the read limit the rest of the text is cut (server/extract.js).
+        if (doc.truncated) kept = [kept, t("Only the first part of its text is used: it is longer than one file may be.")].filter(Boolean).join(' ');
     }
 
     // The size shows only beside a failed FILE, where it is the reason (the
-    // 25 MB cap); a link has none.
+    // per-file limit); a link has none.
     const failed = !isLink && !!(file.error || (doc && !doc.ok));
-    const leftOut = !!(doc?.ok && doc.noText) || !!note;
-    const name = file.fail?.title || file.name;
+    const refused = whyRefused(file, t) != null;
+    const leftOut = !!(doc?.ok && doc.noText);
+    const name = rowName(file);
     return (
         // Every row is the height of a two-line one, and a one-line row
         // CENTRES in it: rows of three heights in one list read as ragged.
-        <li className="rounded-lg border border-slate-200 bg-slate-100/70 px-3 py-2 dark:border-transparent dark:bg-slate-700/40">
+        <li data-refused={refused || undefined} className={cx('rounded-lg border px-3 py-2', refused ? PROBLEM_BOX
+            : 'border-slate-200 bg-slate-100/70 dark:border-transparent dark:bg-slate-700/40')}>
             <div className={cx('flex min-h-10 gap-3', line ? 'items-start' : 'items-center')}>
                 <span className={cx(line && 'mt-0.5')}>{icon}</span>
                 <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
-                        <span className={cx('min-w-0 truncate text-sm font-medium', leftOut ? 'text-slate-500 dark:text-slate-400' : 'text-slate-800 dark:text-slate-100')} title={file.url || undefined}>{name}</span>
-                        {failed && <span className="shrink-0 text-sm text-slate-500 dark:text-slate-400">{humanSize(file.size, fmt)}</span>}
+                        <span className={cx('min-w-0 truncate text-sm font-medium', leftOut ? 'text-slate-500 dark:text-slate-400' : 'text-slate-800 dark:text-slate-100')} title={file.url || undefined}><OwnLine>{name}</OwnLine></span>
+                        {failed && <span className="shrink-0 text-sm text-slate-600 dark:text-slate-400">{humanSize(file.size, fmt)}</span>}
                     </div>
                     {line && <p className={cx('text-sm', tone)} title={title}>{line}</p>}
-                    {note && <p className="text-sm text-slate-500 dark:text-slate-400">{note}</p>}
+                    {kept && <p className="text-sm text-slate-500 dark:text-slate-400">{kept}</p>}
                     {fix && <div className="mt-2">{fix}</div>}
                 </div>
                 <IconButton size="sm" label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />

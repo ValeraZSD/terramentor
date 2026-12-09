@@ -1,0 +1,477 @@
+// tools/word-list-deck-gates.mjs — a pasted or opened word list becomes a deck.
+//
+// Run:  node tools/word-list-deck-gates.mjs
+//
+// Asserted here, with a stub model on loopback (nothing billed) and a scratch
+// library:
+//   1. the reader (src/utils/wordList.ts): tab, semicolon and comma lists,
+//      CSV quotes, the first comma only, Anki's `#separator:` line, a header
+//      row, blank lines, a line with no word, a too-long line, a duplicate
+//      (named with the line it repeats), the same word with another meaning
+//      kept, and the row bound reported with its count, never dropped silently;
+//   2. without a model: a pasted 50-word list makes a deck project with 50
+//      cards (word on the front, translation on the back, the list's own
+//      example under the answer), and no task; a row with no translation makes
+//      no card and is counted as waiting;
+//   3. with a model: a translation and an example sentence are written only
+//      after the cold card check passes them; a sentence that uses the word in
+//      another sense, a sentence with no bolded word, and a translation the
+//      check disputes are left out; a check that cannot be had writes nothing
+//      (fails closed) and is counted; every written line names its model and
+//      which fields it wrote; the learner's own sentence is never replaced;
+//   4. the work left survives a restart (resumed at boot); a cancel holds it,
+//      words kept, until the deck page's Continue;
+//   5. the route: POST /api/decks/word-list.
+
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+
+const scratch = mkdtempSync(join(tmpdir(), 'word-list-deck-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+let pass = 0, fail = 0;
+const check = (name, ok, detail = '') => {
+    ok ? pass++ : fail++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok || !detail ? '' : `  (${detail})`}`);
+};
+const done = () => {
+    console.log(`\n${pass} passed, ${fail} failed`);
+    process.exit(fail ? 1 : 0);
+};
+
+// ---- the stub model ---------------------------------------------------------
+// The TRUE meaning of each word, which the stub checker answers from. The
+// writer gets some of them wrong on purpose.
+const TRUTH = {
+    fiets: 'bicycle', bank: 'bench', huis: 'house', kat: 'cat', hond: 'dog', boom: 'tree',
+    zzz: 'sleep', vraag: 'question', hotel: 'hotel', lang: 'long', duur: 'not cheap',
+};
+// duur: the writer's meaning is a PART of the true one ("cheap" in "not
+// cheap"), the reversal a containment match would let through.
+// zzz: a wrong one, disputed. hotel: a meaning spelled like its word. lang: too
+// long for the cold pass, so never written.
+const WRITES_TRANSLATION = { zzz: 'banana', vraag: 'question', hotel: 'hotel', lang: 'a word that is said about a long thing', duur: 'cheap' };
+// The word a check prompt asks about, in each of the shapes the module sends.
+const askedWord = (text) => /form of "([^"]+)"/.exec(text)?.[1] ?? /^the word "([^"]+)"$/.exec(text)?.[1] ?? text.replace(/ \(.*\)$/, '').trim();
+let checkerDown = false;
+// Only the pass that shows no pool fails: the pool pass alone still answers.
+let freePassDown = false;
+// When set: the words the pass with no pool answers; it says nothing about the rest.
+let freePassOnly = null;
+// When set: every sentence the writer sends has no bolded word (unusable).
+let unusableExamples = false;
+// Called on every writing call (a test deletes a deck mid-run with it).
+let onWrite = null;
+const prompts = { write: [], check: [], arbiter: [] };
+const stub = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+        const msgs = (() => { try { return JSON.parse(body).messages || []; } catch { return []; } })();
+        const system = msgs.find(m => m.role === 'system')?.content || '';
+        const user = msgs.find(m => m.role === 'user')?.content || '';
+        let content;
+        if (/study a vocabulary list/.test(system)) {
+            prompts.write.push({ system, user });
+            onWrite?.();
+            const items = [];
+            for (const m of user.matchAll(/^(\d+)\. (\S+)(?: = (.+)| \(translate\))$/gm)) {
+                const [, n, word] = m;
+                const item = { n: Number(n) };
+                if (!m[3]) item.translation = WRITES_TRANSLATION[word] ?? TRUTH[word] ?? 'thing';
+                if (/"example"/.test(system)) item.example = unusableExamples ? `Ik zie de ${word} vandaag.` // no bold: unusable
+                    : word === 'boom' ? 'Er staat een boom in de tuin.' // no bold: unusable
+                    : word === 'bank' ? 'Ik zet geld op de **bank**.' // the other sense
+                        : `Ik zie de **${word}** vandaag.`;
+                items.push(item);
+            }
+            content = JSON.stringify({ items });
+        } else if (/checking a practice drill/.test(system)) {
+            if (checkerDown || (freePassDown && !/POOL/.test(user))) { res.writeHead(500); res.end('{"error":{"message":"stub: checker down"}}'); return; }
+            prompts.check.push({ system, user });
+            const answers = [];
+            for (const m of user.matchAll(/^(\d+)\. (.+)$/gm)) {
+                const text = m[2];
+                const word = askedWord(text);
+                if (freePassOnly && !/POOL/.test(user) && !freePassOnly.has(word)) continue;
+                // A sentence about money uses "bank" as the institution.
+                const answer = /geld op de \*\*bank\*\*/.test(text) ? 'financial institution' : (TRUTH[word] ?? 'thing');
+                answers.push({ n: Number(m[1]), answer });
+            }
+            content = JSON.stringify({ answers });
+        } else if (/settling disagreements/.test(system)) {
+            prompts.arbiter.push({ system, user });
+            const verdicts = [];
+            for (const m of user.matchAll(/^(\d+)\. (.+)\n\s+A: (.+)\n\s+B: (.+)$/gm)) {
+                const [, n, prompt, a, b] = m;
+                const right = /geld op de \*\*bank\*\*/.test(prompt) ? 'financial institution'
+                    : TRUTH[askedWord(prompt)];
+                verdicts.push({ n: Number(n), correct: a === right ? 'A' : b === right ? 'B' : 'neither' });
+            }
+            content = JSON.stringify({ verdicts });
+        } else {
+            res.writeHead(400, { 'content-type': 'application/json' });
+            res.end('{"error":{"message":"stub: not part of this gate"}}');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 20 } }));
+    });
+});
+await new Promise(r => stub.listen(0, '127.0.0.1', r));
+process.env.AI_PROVIDER = 'openai';
+process.env.AI_BASE_URL = `http://127.0.0.1:${stub.address().port}/v1`;
+process.env.AI_MODEL = 'stub-model';
+process.env.AI_API_KEY = 'stub-key';
+
+const root = new URL('../', import.meta.url);
+let reader, deck, db;
+try {
+    reader = await import(new URL('src/utils/wordList.ts', root).href);
+    ({ default: db } = await import(new URL('server/database.js', root).href));
+    deck = await import(new URL('server/wordListDeck.js', root).href);
+} catch (err) {
+    check('the word-list reader and deck module load', false, err.message);
+    done();
+}
+const setAi = (on) => db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'true' : 'false');
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 1. the reader ---');
+const { parseWordList, WORD_LIST_MAX_ROWS } = reader;
+const rowsOf = (t) => parseWordList(t).rows.map(r => [r.word, r.translation, r.example]);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+check('tab: word, translation, example', same(rowsOf('huis\thouse\tHet huis is groot.'), [['huis', 'house', 'Het huis is groot.']]));
+check('semicolon: a comma in the translation stays', same(rowsOf('huis;house, home\nkat;cat'), [['huis', 'house, home', ''], ['kat', 'cat', '']]));
+check('comma: only the first comma splits', same(rowsOf('huis,house, home\nkat,cat'), [['huis', 'house, home', ''], ['kat', 'cat', '']]));
+check('CSV quotes and a doubled quote', same(rowsOf('"huis, het",house\n"zeggen","to say ""hi"""'), [['huis, het', 'house', ''], ['zeggen', 'to say "hi"', '']]));
+check('one word per line, blank lines skipped, CRLF and a BOM', same(rowsOf('\uFEFFhuis\r\n\r\n  kat  \r\n'), [['huis', '', ''], ['kat', '', '']]));
+check('a separator inside a quoted field does not decide the list\'s separator',
+    same(rowsOf('"huis","house; home"\n"kat","cat"'), [['huis', 'house; home', ''], ['kat', 'cat', '']]));
+check("Anki's #separator:space splits at the space",
+    same(rowsOf('#separator:space\nhuis house'), [['huis', 'house', '']]));
+check('...an indented line or a doubled space is no empty field',
+    same(rowsOf('#separator:space\n  huis house\nkat  cat'), [['huis', 'house', ''], ['kat', 'cat', '']]));
+check('...and the spaces inside a quoted field are kept',
+    same(rowsOf('#separator:space\n"ice  cream" ijs'), [['ice  cream', 'ijs', '']]), JSON.stringify(rowsOf('#separator:space\n"ice  cream" ijs')));
+check('one meaning written "house; home" in a comma list does not make it a semicolon list',
+    same(rowsOf('huis,house; home\nkat,cat'), [['huis', 'house; home', ''], ['kat', 'cat', '']]), JSON.stringify(rowsOf('huis,house; home\nkat,cat')));
+check('a one-column list of quoted words reads them without their quotes',
+    same(rowsOf('"huis, het"\n"kat, de"'), [['huis, het', '', ''], ['kat, de', '', '']]));
+check("Anki's #separator line is obeyed and # lines are skipped",
+    same(rowsOf('#separator:semicolon\n#html:false\nhuis;house,home'), [['huis', 'house,home', '']]));
+check("Anki's tags column is not read as an example sentence",
+    same(rowsOf('#separator:tab\n#html:false\n#tags column:3\nhuis\thouse\tnoun A1'), [['huis', 'house', '']]));
+check("...nor its id column as the word",
+    same(rowsOf('#separator:tab\n#guid column:1\nf8Kq2*x\thuis\thouse\tHet huis is groot.'), [['huis', 'house', 'Het huis is groot.']]));
+check('a # line below the first word is a word, not a skipped comment',
+    same(rowsOf('#separator:semicolon\nhuis;house\n#hashtag;hashtag'), [['huis', 'house', ''], ['#hashtag', 'hashtag', '']]));
+const header = parseWordList('Word;Translation\nhuis;house');
+check('a header row is reported, not made a card', same(header.rows.map(r => r.word), ['huis']) && header.problems[0]?.reason === 'header');
+const odd = parseWordList(`huis;house\n;house\n${'x'.repeat(201)};long\nhuis;house\nbank;bench\nbank;bank (money)`);
+check('a line with no word is reported', odd.problems.some(p => p.reason === 'no-word' && p.line === 2));
+check('a too-long word is reported', odd.problems.some(p => p.reason === 'too-long' && p.line === 3));
+check('a duplicate is reported with the line it repeats', odd.problems.some(p => p.reason === 'duplicate' && p.line === 4 && p.firstLine === 1));
+check('the same word with another meaning is two cards', odd.rows.filter(r => r.word === 'bank').length === 2);
+const big = parseWordList(Array.from({ length: WORD_LIST_MAX_ROWS + 7 }, (_, i) => `w${i};t${i}`).join('\n'));
+check(`the row bound (${WORD_LIST_MAX_ROWS}) is reported with what it left out`,
+    big.rows.length === WORD_LIST_MAX_ROWS && big.overLimit === 7 && big.problems.some(p => p.reason === 'over-limit'));
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 2. without a model ---');
+setAi(false);
+const fifty = Array.from({ length: 50 }, (_, i) => `woord${i + 1};word ${i + 1}${i === 0 ? ';Dit is woord een.' : ''}`).join('\n');
+const made = deck.createWordListDeck({ name: 'Fifty words', text: `${fifty}\nzonder` });
+const project = db.prepare('SELECT kind, name FROM projects WHERE id = ?').get(made.projectId);
+const cards = db.prepare('SELECT f.front, f.back, f.extra, f.generated_by FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').all(made.projectId);
+check('a pasted 50-word list makes a deck project', project?.kind === 'deck' && project?.name === 'Fifty words');
+check('...with 50 cards, word on the front and translation on the back',
+    cards.length === 50 && made.cards === 50 && cards[0].front === 'woord1' && cards[0].back === 'word 1' && cards[49].front === 'woord50');
+check("...the list's own example under the answer, and no model stamp on the learner's words",
+    cards[0].extra === 'Dit is woord een.' && cards.every(c => c.generated_by === null));
+check('a row with no translation makes no card and is counted as waiting', made.waitingTranslation === 1 && !cards.some(c => c.front === 'zonder'));
+check('no task starts without a model', deck.startWordListWork(made.projectId) === null);
+{
+    // The "lines left out" count, from what this list holds and nothing else:
+    // 1 column-titles line, 250 lines with no word (more than the 200 the
+    // problem list shows), 1 repeated row, and 5 rows past the 5,000-row limit.
+    const noWord = Array.from({ length: 250 }, (_, i) => `;meaning ${i}`);
+    const words = Array.from({ length: 5005 }, (_, i) => `w${i};t${i}`);
+    // w0;t0 comes first on its own, so the w0;t0 that opens `words` is the repeat,
+    // and w0..w5004 are 5,005 different rows: 5 past the limit.
+    const text = ['Word;Translation', ...noWord, 'w0;t0', ...words].join('\n');
+    const capped = deck.createWordListDeck({ name: 'Past the limit', text, examples: false });
+    check('lines left out = 1 title line + 250 with no word + 1 repeat + 5 past the limit = 257',
+        capped.skipped === 257 && capped.cards === 5000, JSON.stringify({ skipped: capped.skipped, cards: capped.cards }));
+    const few = deck.createWordListDeck({ name: 'Two left out', text: 'huis;house\n;house\nkat;cat\nhuis;house', examples: false });
+    check('...and with no limit reached, only the problem lines (2)', few.skipped === 2 && few.cards === 2, JSON.stringify(few.skipped));
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 3. with a model ---');
+setAi(true);
+const list = deck.createWordListDeck({
+    name: 'Mixed', wordLanguage: 'nl', translateTo: 'en',
+    text: 'fiets;bicycle\nbank;bench\nboom;tree\nkat;cat;De kat slaapt.\nzzz\nvraag',
+});
+check('three cards need a sentence, two words a translation', list.waitingExample === 3 && list.waitingTranslation === 2, JSON.stringify(list));
+const result = await deck.runWordListWork(list.projectId);
+const byFront = Object.fromEntries(db.prepare('SELECT f.front, f.back, f.extra, f.generated_by FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').all(list.projectId).map(c => [c.front, c]));
+check('a checked sentence is written under the answer, without its bold marks', byFront.fiets?.extra === 'Ik zie de fiets vandaag.', byFront.fiets?.extra);
+check('...and names its model and that it wrote the sentence only',
+    (() => { try { const g = JSON.parse(byFront.fiets.generated_by); return g.model === 'stub-model' && same(g.fields, ['extra']); } catch { return false; } })());
+check('a sentence using the word in another sense is left out', byFront.bank && byFront.bank.extra === null && byFront.bank.generated_by === null);
+check('a sentence with no bolded word is never written', byFront.boom && byFront.boom.extra === null);
+check("the learner's own sentence is kept", byFront.kat?.extra === 'De kat slaapt.');
+check('a written translation that passes the check makes a card', byFront.vraag?.back === 'question'
+    && (() => { try { return JSON.parse(byFront.vraag.generated_by).fields.includes('back'); } catch { return false; } })());
+check('a translation the check disputes makes no card', !byFront.zzz && result.translationsLeftOut === 1, JSON.stringify(result));
+const zzzLeft = () => JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'word_list_pending_' || (SELECT uuid FROM projects WHERE id = ?)").pluck().get(list.projectId) || '{"items":[]}').items;
+check("...but the learner's word is kept for the next run, not dropped",
+    result.waiting === 1 && same(zzzLeft().map(i => [i.word, i.runs, !!i.parked]), [['zzz', 1, false]]), JSON.stringify(zzzLeft()));
+check('the writing call lists each word with its meaning, or asks for one',
+    prompts.write.length > 0 && /1\. fiets = bicycle/.test(prompts.write[0].user) && /zzz \(translate\)/.test(prompts.write[0].user));
+check('the translation check ran its pool pass',
+    prompts.check.some(p => /POOL/.test(p.user) && /words and their meaning/.test(p.user)));
+check('only that word waits once the work is done', deck.pendingCount(list.projectId) === 1);
+// The boom sentence came back unusable each round: retried, then counted.
+check('an example sentence with no usable result is retried, then given up and counted', result.unchecked === 1, JSON.stringify(result));
+await deck.runWordListWork(list.projectId);
+await deck.runWordListWork(list.projectId);
+check(`after ${deck.MAX_RUNS} runs the word is parked: still kept, no longer asked for`,
+    same(zzzLeft().map(i => [i.word, i.runs, !!i.parked]), [['zzz', deck.MAX_RUNS, true]]) && deck.startWordListWork(list.projectId) === null,
+    JSON.stringify(zzzLeft()));
+check('...and the deck page is told it waits for the learner',
+    same(deck.wordListStatus(list.projectId), { words: 1, sentences: 0, running: false, held: true }), JSON.stringify(deck.wordListStatus(list.projectId)));
+deck.continueWordList(list.projectId);
+check('Continue asks for a parked word again, its runs counted from zero',
+    deck.wordListStatus(list.projectId)?.running === true && !zzzLeft().some(i => i.parked || i.runs), JSON.stringify(zzzLeft()));
+{
+    const { listTasks } = await import(new URL('server/tasks.js', root).href);
+    for (let i = 0; i < 200 && listTasks().some(t => ['queued', 'running'].includes(t.status)); i++) await new Promise(r => setTimeout(r, 50));
+}
+
+// No language named: the check still never reads a cognate as an echo.
+const auto = deck.createWordListDeck({ name: 'Automatic', text: 'hotel\nlang\nhuis\nhuis;house\nfiets;a bicycle, which has two wheels and pedals' });
+const writesBeforeAuto = prompts.write.length;
+const rAuto = await deck.runWordListWork(auto.projectId);
+const autoCards = db.prepare('SELECT f.front, f.back, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').all(auto.projectId);
+check('a meaning spelled like its word ("hotel") passes and makes a card',
+    autoCards.some(c => c.front === 'hotel' && c.back === 'hotel'), JSON.stringify(autoCards));
+check('a written meaning too long for the cold pass is never written', !autoCards.some(c => c.front === 'lang'), JSON.stringify(autoCards));
+check('the same word and meaning twice in a list makes one card', autoCards.filter(c => c.front === 'huis').length === 1, JSON.stringify(autoCards));
+check('a sentence for a meaning too long to check is left out, not retried',
+    autoCards.find(c => c.front === 'fiets')?.extra === null && rAuto.examplesLeftOut >= 1
+    && prompts.write.slice(writesBeforeAuto).filter(p => /fiets = a bicycle/.test(p.user)).length === 1, JSON.stringify(rAuto));
+
+checkerDown = true;
+const closed = deck.createWordListDeck({ name: 'Checker down', text: 'huis;house\nhond;dog\nvraag' });
+const r2 = await deck.runWordListWork(closed.projectId);
+const closedCards = db.prepare('SELECT f.front, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').all(closed.projectId);
+check('with no check to be had, no sentence is written (fails closed)', closedCards.every(c => c.extra === null), JSON.stringify(closedCards));
+check('...and no unchecked translation makes a card', !closedCards.some(c => c.front === 'vraag'));
+check("...the two sentences are counted and wait with the learner's word for the next run or a Continue",
+    r2.unchecked === 2 && r2.waiting === 3 && deck.pendingCount(closed.projectId) === 3, JSON.stringify(r2));
+checkerDown = false;
+
+// Mixed rounds: the first sentence finds the checker down, the later ones come
+// back unusable. The check never judged it, so the sentence still waits.
+{
+    let writes = 0;
+    checkerDown = true;
+    onWrite = () => { if (++writes === 2) { checkerDown = false; unusableExamples = true; } };
+    const mixed = deck.createWordListDeck({ name: 'Down, then unusable', text: 'huis;house' });
+    const rMixed = await deck.runWordListWork(mixed.projectId);
+    onWrite = null;
+    checkerDown = false;
+    unusableExamples = false;
+    check('a sentence the check could not judge once still waits, though later rounds came back unusable',
+        writes >= 2 && rMixed.unchecked === 1 && rMixed.waiting === 1 && deck.pendingCount(mixed.projectId) === 1,
+        JSON.stringify({ writes, rMixed }));
+}
+
+// One pass of the two failing is not a check: nothing it alone passed is written.
+freePassDown = true;
+const half = deck.createWordListDeck({ name: 'Half a check', text: 'huis;house\nkat' });
+const r3 = await deck.runWordListWork(half.projectId);
+const halfCards = db.prepare('SELECT f.front, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').all(half.projectId);
+check('with one of the two check passes down, no sentence and no written meaning goes in',
+    halfCards.length === 1 && halfCards[0].extra === null && r3.waiting === 2, JSON.stringify({ halfCards, r3 }));
+freePassDown = false;
+
+// Both passes ran, but each answered a different word: no word had its two verdicts.
+freePassOnly = new Set(['hond']);
+const split = deck.createWordListDeck({ name: 'Split check', text: 'kat\nhond', examples: false });
+await deck.runWordListWork(split.projectId);
+const splitCards = db.prepare('SELECT f.front FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').pluck().all(split.projectId);
+check('a meaning only one of the two passes answered is not written', !splitCards.includes('kat') && splitCards.includes('hond'), JSON.stringify(splitCards));
+freePassOnly = null;
+
+// The checker's "not cheap" contains the writer's "cheap": a reversal, sent to
+// the second look, which keeps it out.
+const reversal = deck.createWordListDeck({ name: 'Reversal', text: 'duur', examples: false });
+await deck.runWordListWork(reversal.projectId);
+const revCards = db.prepare('SELECT f.back FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').pluck().all(reversal.projectId);
+check('a meaning the check answers the opposite of is not written', !revCards.includes('cheap'), JSON.stringify(revCards));
+
+// The same word twice, once with its meaning and once with only a sentence:
+// the sentence reaches the one card.
+const dupSentence = deck.createWordListDeck({ name: 'Sentence twin', text: 'kat;cat\nkat;;De kat slaapt.', examples: false });
+await deck.runWordListWork(dupSentence.projectId);
+const twinCards = db.prepare('SELECT f.front, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').all(dupSentence.projectId);
+check("a duplicate row's own sentence goes on the card that had none",
+    twinCards.length === 1 && twinCards[0].extra === 'De kat slaapt.', JSON.stringify(twinCards));
+
+// The learner edits a card's meaning before its sentence is written: the
+// sentence, checked against the old meaning, is not put beside the new one.
+const edited = deck.createWordListDeck({ name: 'Edited back', text: 'huis;house' });
+db.prepare("UPDATE flashcards SET back = 'home' WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)").run(edited.projectId);
+await deck.runWordListWork(edited.projectId);
+const editedCard = db.prepare('SELECT f.back, f.extra FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').get(edited.projectId);
+check('a sentence for a meaning the learner changed meanwhile is not written', editedCard.back === 'home' && editedCard.extra === null, JSON.stringify(editedCard));
+
+check('a sentence in a script with no spaces between words is usable', !!deck.usableExample('毎朝**猫**に餌をやる。'));
+check('...a bare bolded word still is not', deck.usableExample('**猫**') === null && deck.usableExample('**kat** slaapt') === null);
+
+// The cards and the row of work left are one write: a failed row write
+// leaves no card, so the next run cannot write one twice.
+const twice = deck.createWordListDeck({ name: 'One write', text: 'huis\nkat', examples: false });
+db.exec(`CREATE TEMP TRIGGER wl_no_ins BEFORE INSERT ON settings WHEN NEW.key LIKE 'word!_list!_pending!_%' ESCAPE '!' BEGIN SELECT RAISE(ABORT, 'row write failed'); END;
+    CREATE TEMP TRIGGER wl_no_upd BEFORE UPDATE ON settings WHEN NEW.key LIKE 'word!_list!_pending!_%' ESCAPE '!' BEGIN SELECT RAISE(ABORT, 'row write failed'); END;
+    CREATE TEMP TRIGGER wl_no_del BEFORE DELETE ON settings WHEN OLD.key LIKE 'word!_list!_pending!_%' ESCAPE '!' BEGIN SELECT RAISE(ABORT, 'row write failed'); END;`);
+let threw = false;
+try { await deck.runWordListWork(twice.projectId); } catch { threw = true; }
+db.exec('DROP TRIGGER wl_no_ins; DROP TRIGGER wl_no_upd; DROP TRIGGER wl_no_del;');
+const cardsOf = (id) => db.prepare('SELECT f.front FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.front').pluck().all(id);
+check('with sentences switched off, the writing call asks for none',
+    prompts.write.length > 0 && !/"example"/.test(prompts.write.at(-1).system) && /translation/.test(prompts.write.at(-1).system));
+check('a failed write of the work left writes no card either', threw && cardsOf(twice.projectId).length === 0, JSON.stringify(cardsOf(twice.projectId)));
+await deck.runWordListWork(twice.projectId);
+check('...and the next run writes each card once', same(cardsOf(twice.projectId), ['huis', 'kat']), JSON.stringify(cardsOf(twice.projectId)));
+
+// A deck deleted while the model works costs no more calls.
+const doomed = deck.createWordListDeck({ name: 'Deleted', text: Array.from({ length: 45 }, (_, i) => `d${i}`).join('\n'), examples: false });
+const writesBefore = prompts.write.length;
+const checksBefore = prompts.check.length;
+onWrite = () => { db.prepare("UPDATE projects SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(doomed.projectId); };
+await deck.runWordListWork(doomed.projectId);
+onWrite = null;
+check('a deck deleted mid-run stops the run after the batch in flight', prompts.write.length - writesBefore === 1, `${prompts.write.length - writesBefore} writing calls`);
+check('...and asks for no check of what that call wrote', prompts.check.length === checksBefore, `${prompts.check.length - checksBefore} check calls`);
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 4. restart and cancel ---');
+const later = deck.createWordListDeck({ name: 'Later', text: 'huis;house\nkat;cat' });
+check('the work left is kept on disk per deck', deck.pendingCount(later.projectId) === 2);
+const resumed = deck.resumeWordListWork();
+check('boot resumes it as a task', resumed >= 1 && deck.wordListStatus(later.projectId)?.running === true);
+const { listTasks, cancelTask } = await import(new URL('server/tasks.js', root).href);
+const waitIdle = async () => { for (let i = 0; i < 200 && listTasks().some(t => ['queued', 'running'].includes(t.status)); i++) await new Promise(r => setTimeout(r, 50)); };
+await waitIdle();
+check('...and finishes it', deck.pendingCount(later.projectId) === 0
+    && db.prepare("SELECT COUNT(*) AS n FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.extra IS NOT NULL").get(later.projectId).n === 2);
+// Words with no meaning live only in the row: a cancel must not lose them.
+const cancelled = deck.createWordListDeck({ name: 'Cancelled', text: Array.from({ length: 60 }, (_, i) => `w${i}`).join('\n') });
+const writesBeforeCancel = prompts.write.length;
+const task = deck.startWordListWork(cancelled.projectId);
+cancelTask(task.id);
+await waitIdle();
+const cardsMade = (id) => db.prepare('SELECT COUNT(*) FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ?').pluck().get(id);
+check('a cancel keeps every word: the ones not yet cards wait in the deck',
+    deck.pendingCount(cancelled.projectId) + cardsMade(cancelled.projectId) === 60 && deck.pendingCount(cancelled.projectId) > 0,
+    `${deck.pendingCount(cancelled.projectId)} waiting, ${cardsMade(cancelled.projectId)} cards`);
+check('...stops the work: at most the call in flight', prompts.write.length - writesBeforeCancel <= 1, `${prompts.write.length - writesBeforeCancel} writing calls`);
+deck.resumeWordListWork();
+check('...and holds it: neither a start nor a boot resumes it',
+    deck.wordListStatus(cancelled.projectId)?.held === true && deck.startWordListWork(cancelled.projectId) === null
+    && deck.wordListStatus(cancelled.projectId)?.running === false);
+await waitIdle();
+
+// Cancelled while still queued behind another task: the same hold.
+const { createTask } = await import(new URL('server/tasks.js', root).href);
+let release;
+const blocker = createTask({ kind: 'flashcards', label: 'blocker', origin: { surface: 'app' }, run: () => new Promise(r => { release = r; }) }).task;
+const queuedDeck = deck.createWordListDeck({ name: 'Queued', text: 'huis\nkat', examples: false });
+const queuedTask = deck.startWordListWork(queuedDeck.projectId);
+const wasQueued = queuedTask?.status === 'queued';
+cancelTask(queuedTask.id);
+// The blocker's run starts on a later tick: wait for it before letting it go.
+for (let i = 0; i < 100 && !release; i++) await new Promise(r => setTimeout(r, 10));
+release({});
+await waitIdle();
+check('a cancel before the run started holds the words the same way',
+    wasQueued && blocker.status !== 'queued' && deck.pendingCount(queuedDeck.projectId) === 2 && deck.wordListStatus(queuedDeck.projectId)?.held === true,
+    JSON.stringify({ wasQueued, status: deck.wordListStatus(queuedDeck.projectId) }));
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 5. the route ---');
+const { createApp } = await import(new URL('server/app.js', root).href);
+const server = createServer(createApp());
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const call = async (method, path, body) => {
+    const res = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, body: await res.json().catch(() => null) };
+};
+setAi(false);
+const posted = await call('POST', '/api/decks/word-list', { name: 'Posted', text: fifty, translateTo: 'nl' });
+check('POST makes the deck and says no model work started', posted.status === 200 && posted.body.cards === 50 && posted.body.modelWork === false, JSON.stringify(posted.body).slice(0, 200));
+const empty = await call('POST', '/api/decks/word-list', { text: '\n\n#only a comment\n' });
+check('an empty list is refused in words', empty.status === 400 && /no words/i.test(empty.body?.error || empty.body?.message || ''), JSON.stringify(empty.body));
+const badLang = await call('POST', '/api/decks/word-list', { text: 'a;b', translateTo: 'xx-nope' });
+check('an unknown language is refused', badLang.status === 400);
+
+// Words that waited for a model: connecting one starts them, without a restart.
+const waiting = await call('POST', '/api/decks/word-list', { name: 'Waiting', text: 'huis;house\nkat', examples: false });
+check('...a word with no meaning waits while there is no model', waiting.body?.waitingTranslation === 1 && deck.pendingCount(waiting.body.projectId) === 1);
+const dump = await call('GET', '/api/settings');
+check('...and its queue is not sent with every settings load', dump.status === 200 && 'ai_enabled' in dump.body
+    && !Object.keys(dump.body).some(k => k.startsWith(deck.PENDING_PREFIX)));
+const turnedOn = await call('PUT', '/api/settings/ai_enabled', { value: 'true' });
+// The resume is debounced: wait for its effect, not for a fixed time.
+for (let i = 0; i < 200 && deck.pendingCount(waiting.body.projectId) !== 0; i++) await new Promise(r => setTimeout(r, 50));
+await waitIdle();
+check('turning the model on writes the words that waited, with no restart',
+    turnedOn.status === 200 && deck.pendingCount(waiting.body.projectId) === 0
+    && db.prepare('SELECT f.back FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.front = ?').pluck().get(waiting.body.projectId, 'kat') === 'cat',
+    JSON.stringify(turnedOn));
+const held = await call('GET', `/api/projects/${cancelled.projectId}/deck`);
+check('the deck page reads what still waits, and that it is held',
+    held.status === 200 && held.body?.wordList?.held === true && held.body.wordList.words === deck.pendingCount(cancelled.projectId), JSON.stringify(held.body?.wordList));
+const plain = await call('GET', `/api/projects/${later.projectId}/deck`);
+check('...and a deck with nothing waiting carries no such line', plain.status === 200 && !('wordList' in plain.body));
+const rowKey = `${deck.PENDING_PREFIX}${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(cancelled.projectId)}`;
+const forged = await call('PUT', `/api/settings/${rowKey}`, { value: '{"v":1,"items":[]}' });
+check('a client cannot write the work-left row', forged.status === 403 && deck.pendingCount(cancelled.projectId) > 0, String(forged.status));
+setAi(false);
+const noModel = await call('POST', `/api/projects/${cancelled.projectId}/deck/word-list/continue`);
+check('Continue with no model is refused in words, the words kept', noModel.status === 409 && deck.wordListStatus(cancelled.projectId)?.held === true, JSON.stringify(noModel.body));
+setAi(true);
+const cont = await call('POST', `/api/projects/${cancelled.projectId}/deck/word-list/continue`);
+for (let i = 0; i < 200 && deck.pendingCount(cancelled.projectId) !== 0; i++) await new Promise(r => setTimeout(r, 50));
+await waitIdle();
+check('Continue writes every word that waited', cont.status === 200 && !!cont.body?.taskId && deck.pendingCount(cancelled.projectId) === 0 && cardsMade(cancelled.projectId) === 60,
+    `${cont.status} ${deck.pendingCount(cancelled.projectId)} waiting, ${cardsMade(cancelled.projectId)} cards`);
+const none = await call('POST', `/api/projects/${later.projectId}/deck/word-list/continue`);
+check('...and on a deck with nothing waiting it is a 404', none.status === 404);
+server.close();
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 6. the doors into the dialog ---');
+const src = (p) => readFileSync(fileURLToPath(new URL(p, root)), 'utf8');
+const zone = src('src/components/ProjectImportZone.tsx');
+check('the import zone takes .csv, .tsv and .txt files',
+    /IMPORT_ACCEPT = '[^']*\.csv,\.tsv,\.txt/.test(zone) && /IMPORTABLE_RE = [^\n]*csv\|tsv\|txt/.test(zone));
+check('...and hands them to the word-list dialog, not the course importer',
+    /\\\.\(csv\|tsv\|txt\)\$\/i\.test\(file\.name\)\)\s*\{\s*onDone\(\);\s*openWordList\(file\)/.test(src('src/hooks/useCourseFileImport.ts')));
+const dialog = src('src/components/WordListModal.tsx');
+check("the dialog's preview reads the list with the server's own reader", /from '\.\.\/utils\/wordList'/.test(dialog) && /parseWordList\(/.test(dialog));
+check('the dialog is mounted once, at the root', (src('src/components/Layout.tsx').match(/<WordListModal \/>/g) || []).length === 1);
+check('the New course import view opens it', /openWordList\(\)/.test(src('src/components/NewProjectModal.tsx')));
+stub.close();
+done();

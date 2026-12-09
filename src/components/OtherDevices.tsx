@@ -266,7 +266,11 @@ export default function OtherDevices({ active }: { active: boolean }) {
                 {tailscale?.login && !authEnabled && (
                     <SettingRow
                         label={t("Tailscale")}
-                        hint={t("Your devices signed in to Tailscale as {{login}} open this app without a password, wherever they are.", { login: tailscale.login })}
+                        // Off is how a new library starts (server/devices.js),
+                        // so the off hint says what the switch would do.
+                        hint={tailscale.on
+                            ? t("Your devices signed in to Tailscale as {{login}} open this app without a password, wherever they are.", { login: tailscale.login })
+                            : t("Turn it on to let your devices signed in to Tailscale as {{login}} open this app without a password. Leave it off on a computer other people sign in to.", { login: tailscale.login })}
                         // The switch is permission and the button is reach: one
                         // lets your devices in, the other shares the app on the
                         // tailnet so they can get to it. Both are said here, with
@@ -309,7 +313,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                                 <div className="min-w-0 flex-1">
                                     <p className="font-medium text-slate-900 dark:text-white truncate">
                                         {d.name}
-                                        {d.current && <span className="ml-2 text-sm font-normal text-slate-500 dark:text-slate-400">{t("(this device)")}</span>}
+                                        {d.current && <span className="ms-2 text-sm font-normal text-slate-500 dark:text-slate-400">{t("(this device)")}</span>}
                                     </p>
                                     <p className="text-sm text-slate-500 dark:text-slate-400">
                                         {t("Connected {{date}}", { date: date(d.createdAt) })}

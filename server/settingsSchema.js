@@ -36,9 +36,17 @@ import { KeyedError, k } from './clientError.js';
 /** A value the reader would not understand; the words are a message key. */
 export class SettingValueError extends KeyedError {}
 
+/** @typedef {(value: unknown) => string} Validate A value in, the string to store out; throws a SettingValueError. */
+/** @typedef {'ui' | 'learning' | 'ai' | 'network' | 'desktop' | 'internal'} Sensitivity */
+/** @typedef {{ writable: 'client' | 'server', sensitivity: Sensitivity, validate?: Validate, apiOnly?: boolean }} SettingSpecEntry */
+
+/** @type {(key: string, params?: import('./clientError.js').KeyParams) => never} */
 const refuse = (key, params) => { throw new SettingValueError(key, params); };
 
-/** A value arrives as JSON; a client sends strings, a script may send a number or a boolean. */
+/**
+ * A value arrives as JSON; a client sends strings, a script may send a number or a boolean.
+ * @param {unknown} value
+ */
 const asText = (value) => {
     if (typeof value === 'string') return value;
     if (typeof value === 'number' && Number.isFinite(value)) return String(value);
@@ -51,6 +59,10 @@ const asText = (value) => {
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
+/**
+ * @param {number} max
+ * @returns {Validate}
+ */
 const text = (max, { lines = false } = {}) => (value) => {
     // Word and some PDFs paste a vertical tab or a form feed where a line ends.
     const s = lines ? asText(value).replace(/[\u000b\u000c]/g, '\n') : asText(value);
@@ -59,6 +71,10 @@ const text = (max, { lines = false } = {}) => (value) => {
     return s;
 };
 
+/**
+ * @param {...string} allowed
+ * @returns {Validate}
+ */
 const oneOf = (...allowed) => (value) => {
     const s = asText(value);
     return allowed.includes(s) ? s : refuse(k('One of: {{values}}'), { values: allowed.map(a => a || '(empty)').join(', ') });
@@ -66,6 +82,11 @@ const oneOf = (...allowed) => (value) => {
 
 const bool = oneOf('true', 'false');
 
+/**
+ * @param {number} min
+ * @param {number} max
+ * @returns {Validate}
+ */
 const int = (min, max) => (value) => {
     const s = asText(value).trim();
     if (!/^-?\d+$/.test(s)) refuse(k('A whole number'));
@@ -73,12 +94,14 @@ const int = (min, max) => (value) => {
     return n >= min && n <= max ? String(n) : refuse(k('A whole number from {{min}} to {{max}}'), { min, max });
 };
 
+/** @type {Validate} */
 const fraction = (value) => {
     const s = asText(value).trim();
     const n = Number(s);
     return s !== '' && Number.isFinite(n) && n >= 0 && n <= 1 ? String(n) : refuse(k('A number from 0 to 1'));
 };
 
+/** @type {Validate} */
 const hex = (value) => {
     const s = asText(value).trim();
     // Six digits: the readers (appIcon.js hex6) take nothing shorter, and the
@@ -86,6 +109,11 @@ const hex = (value) => {
     return /^#[0-9a-fA-F]{6}$/.test(s) ? s : refuse(k('A colour written #rrggbb'));
 };
 
+/**
+ * @param {number} max
+ * @param {(parsed: unknown) => boolean} isShape
+ * @returns {Validate}
+ */
 const json = (max, isShape) => (value) => {
     const s = asText(value);
     if (s.length > max) refuse(k('At most {{count}} characters'), { count: max });
@@ -93,7 +121,20 @@ const json = (max, isShape) => (value) => {
     try { parsed = JSON.parse(s); } catch { refuse(k('Not valid JSON')); }
     return isShape(parsed) ? s : refuse(k('Not the expected shape'));
 };
+/** @param {unknown} v */
 const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** @param {unknown} c */
+const isHex6 = (c) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
+/** The page pattern's colour (pagePattern.ts `PatternColour`): which one is
+ *  drawn, and the colour each choice keeps while another is picked.
+ *  @param {unknown} v */
+const isPatternColour = (v) => {
+    if (!isPlainObject(v)) return false;
+    const o = /** @type {Record<string, unknown>} */ (v);
+    return Object.keys(o).every((key) => key === 'mode' || key === 'solid' || key === 'corners')
+        && (o.mode === 'page' || o.mode === 'solid' || o.mode === 'gradient')
+        && isHex6(o.solid) && Array.isArray(o.corners) && o.corners.length === 4 && o.corners.every(isHex6);
+};
 
 /**
  * An address the app will send requests to: http or https, parseable, no
@@ -101,6 +142,7 @@ const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
  * line and every error that quotes it), at most 2048 characters. Stored as
  * typed (trimmed), because the readers already normalise a trailing slash or a
  * missing `/v1` (normalizeOpenAIBaseUrl).
+ * @returns {Validate}
  */
 const address = ({ allowEmpty = false } = {}) => (value) => {
     const s = asText(value).trim();
@@ -123,12 +165,22 @@ const FEED_NUMBERS = {
     feed_max_parts: [1, 5],
 };
 
+/**
+ * @param {Sensitivity} sensitivity
+ * @param {Validate} validate
+ * @param {{ apiOnly?: boolean }} [extra]
+ * @returns {SettingSpecEntry}
+ */
 const client = (sensitivity, validate, extra = {}) => ({ writable: 'client', sensitivity, validate, ...extra });
+/**
+ * @param {Sensitivity} sensitivity
+ * @returns {SettingSpecEntry}
+ */
 const server = (sensitivity) => ({ writable: 'server', sensitivity });
 
 const MODEL_ID = text(256);
 
-/** @type {Record<string, { writable: 'client'|'server', sensitivity: string, validate?: (v: unknown) => string, apiOnly?: boolean }>} */
+/** @type {Record<string, SettingSpecEntry>} */
 export const SETTINGS = {
     // ---- How the app looks ------------------------------------------------------
     // 'system' follows the device's light or dark mode (src/store.ts resolveTheme).
@@ -140,6 +192,16 @@ export const SETTINGS = {
     app_icon_style: client('ui', oneOf('full', 'simple')),
     app_icon_bg: client('ui', hex),
     app_icon_radius: client('ui', int(0, 50)),
+    // The drawing behind a screen's content (src/utils/pagePattern.ts PAGE_PATTERN_IDS).
+    page_pattern: client('ui', oneOf('none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots')),
+    page_pattern_strength: client('ui', int(10, 100)),
+    // Its size and how close its shapes sit, in percent of the default
+    // (MIN/MAX_PATTERN_SIZE and _SPACING there; older libraries hold the step
+    // names small/medium/large and close/normal/wide, which the client reads).
+    page_pattern_size: client('ui', int(75, 140)),
+    page_pattern_spacing: client('ui', int(90, 125)),
+    // Its colour: { mode: page|solid|gradient, solid: hex, corners: [4 hex] } (clampPatternColour).
+    page_pattern_colour: client('ui', json(256, isPatternColour)),
     ui_scale: client('ui', int(80, 160)),
     ui_language: client('ui', (value) => {
         const s = asText(value).trim();
@@ -270,8 +332,14 @@ export const SETTINGS = {
     // The zone the learner's page last sent (server/studyDay.js): which day
     // "today" is for work with no request. Kept from the request, never typed.
     time_zone: server('learning'),
+    // Cached the old daily briefing; deleted at startup (database.js), never written.
     today_briefing: server('internal'),
     app_version: server('internal'),
+    // The migration code and the schema the last finished start left (database.js).
+    schema_code: server('internal'),
+    schema_fingerprint: server('internal'),
+    // The snapshot a start that has not finished migrating belongs to (database.js).
+    migration_attempt: server('internal'),
     openai_address_migration_done: server('internal'),
 };
 
@@ -279,12 +347,16 @@ export const SETTINGS = {
  * Rows named at run time from a fixed prefix (a project id, an operation).
  * All are written by the server or by a route of their own.
  */
+/** @type {(SettingSpecEntry & { prefix: string, perProject?: boolean })[]} */
 export const SETTING_FAMILIES = [
     // Per project, named by the project's uuid (server/projectSettings.js).
     { prefix: 'deck_new_per_day_', writable: 'server', sensitivity: 'learning', perProject: true },
     { prefix: 'teach_topics_', writable: 'server', sensitivity: 'learning', perProject: true },
     // The course's recall target (server/decks.js `getRetention`), 0.70-0.97.
     { prefix: 'desired_retention_', writable: 'server', sensitivity: 'learning', perProject: true },
+    // A word-list deck's model work still to do (server/wordListDeck.js): the
+    // words waiting for a translation or an example sentence. Cleared when done.
+    { prefix: 'word_list_pending_', writable: 'server', sensitivity: 'learning', perProject: true },
     // Per kind of run: how long this computer's model took.
     { prefix: 'creation_avg_ms_', writable: 'server', sensitivity: 'internal' },
     { prefix: 'bulk_avg_ms_', writable: 'server', sensitivity: 'internal' },
@@ -324,6 +396,7 @@ export const SETTING_SCOPES = Object.freeze({
     ],
     device: [
         'theme', 'theme_tint', 'theme_surfaces', 'accent_color', 'app_icon_style', 'app_icon_bg', 'app_icon_radius',
+        'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour',
         'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer',
         'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',
@@ -333,6 +406,7 @@ export const SETTING_SCOPES = Object.freeze({
         'update_latest', 'update_last_check', 'update_last_error', 'update_answer_channel', 'update_channel',
         'update_check', 'update_check_asked',
         'inbox_project_id', 'node_roles_backfilled', 'time_zone', 'today_briefing', 'app_version',
+        'schema_code', 'schema_fingerprint', 'migration_attempt',
         // Lists of integer project ids, which name other projects in another
         // copy: device until they hold uuids.
         'placement_dismissed', 'celebrated_projects',
@@ -340,16 +414,19 @@ export const SETTING_SCOPES = Object.freeze({
         'study_time_since',
         'openai_address_migration_done',
         'creation_avg_ms_', 'bulk_avg_ms_',
+        // Work THIS computer's model will do: a second copy must not do it too.
+        'word_list_pending_',
     ],
 });
 
 /**
  * 'library', 'device', or null for a key no list names (a credential, or a row
  * nobody classed) — which a sync must treat as device: only 'library' travels.
+ * @param {unknown} key
  */
 export function settingScope(key) {
     if (typeof key !== 'string') return null;
-    for (const scope of ['library', 'device']) {
+    for (const scope of /** @type {const} */ (['library', 'device'])) {
         if (SETTING_SCOPES[scope].includes(key)) return scope;
     }
     const family = SETTING_FAMILIES.find(f => key.startsWith(f.prefix) && key.length > f.prefix.length);
@@ -358,7 +435,10 @@ export function settingScope(key) {
         : SETTING_SCOPES.device.includes(family.prefix) ? 'device' : null;
 }
 
-/** The entry for `key`, or null for a name this table does not know. */
+/**
+ * The entry for `key`, or null for a name this table does not know.
+ * @param {unknown} key
+ */
 export function settingSpec(key) {
     if (typeof key !== 'string') return null;
     if (Object.hasOwn(SETTINGS, key)) return SETTINGS[key];

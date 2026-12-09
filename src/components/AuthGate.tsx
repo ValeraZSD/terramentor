@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { KeyRound, Lock, LockOpen, Loader2, Smartphone, QrCode, Globe, Camera, RefreshCw } from 'lucide-react';
+import { KeyRound, Lock, LockOpen, Loader2, Smartphone, QrCode, Globe, Camera, RefreshCw, AppWindow, MonitorSmartphone, Share } from 'lucide-react';
 import QrScanner, { canScanLive, usePhotoScan } from './QrScanner';
 import { useStore } from '../store';
 import { api } from '../api';
 import { useTranslation } from 'react-i18next';
+import { failureText } from '../utils/failureText';
+import { iosBrowserTab } from '../utils/homeScreen';
 import { Button } from './ui/Button';
 import { PasswordInput, TextInput } from './ui/Field';
 
@@ -35,6 +37,8 @@ const RECHECK_MS = 10000;
  */
 export default function AuthGate() {
     const setupRequired = useStore(s => s.authSetupRequired);
+    const launchRequired = useStore(s => s.authLaunchRequired);
+    if (launchRequired) return <OpenFromIcon />;
     return setupRequired ? <RemoteSetup /> : <Login />;
 }
 
@@ -109,7 +113,7 @@ function usePairing(recheckRef: RecheckRef) {
                     st.addToast('success', t("This device is connected. It stays connected unless it is removed on the computer or goes unused for six months."));
                 }
             })
-            .catch((err: any) => setState({ busy: false, error: err?.message || t("This code did not work. Show a new one on the computer.") }));
+            .catch((err: any) => setState({ busy: false, error: failureText(err, t("This code did not work. Show a new one on the computer.")) }));
     };
     useEffect(() => {
         const code = takePairCode();
@@ -120,6 +124,43 @@ function usePairing(recheckRef: RecheckRef) {
 }
 
 const CARD = "w-full max-w-sm bg-white dark:bg-slate-800 rounded-2xl shadow-xl p-6 sm:p-8";
+
+/**
+ * A browser on the server's own computer that the desktop app did not open,
+ * while no password exists (server/auth.js `launchRequired`). On a computer
+ * several people sign in to, every account reaches this address, so the
+ * library opens only in the window its owner's app opens, or with a password.
+ * Whoever sees this is either another account (nothing here is theirs) or the
+ * owner in another browser, who needs the two ways in. The screen re-asks on
+ * its own, so a password set in the app's window brings the sign-in form here.
+ */
+function OpenFromIcon() {
+    const { t } = useTranslation();
+    useRecheck();
+    return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-100 dark:bg-slate-900 safe-px-4 safe-py-8">
+            <div className={CARD}>
+                <div className="flex flex-col items-center text-center mb-5">
+                    <div className="p-3 bg-accent/10 rounded-2xl mb-3">
+                        <Lock className="w-7 h-7 text-accent-fg" aria-hidden="true" />
+                    </div>
+                    <h1 className="text-xl font-semibold text-slate-900 dark:text-white">{t("Open Terramentor from its icon")}</h1>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                        {t("On this computer, your library opens in the window Terramentor starts, so other people who use this computer cannot open it.")}
+                    </p>
+                </div>
+                <ol className="space-y-4">
+                    <Way icon={<AppWindow className="w-5 h-5" aria-hidden="true" />} title={t("Open the app")}>
+                        {t("Start Terramentor from its icon, the way you usually open it. It opens your library in a window of its own.")}
+                    </Way>
+                    <Way icon={<MonitorSmartphone className="w-5 h-5" aria-hidden="true" />} title={t("Use this browser instead")}>
+                        {t("In the app's window, set a password in Settings → Devices & security. This page then asks for it.")}
+                    </Way>
+                </ol>
+            </div>
+        </div>
+    );
+}
 
 /**
  * How a device that is not the server's machine gets in, when no password
@@ -137,6 +178,7 @@ function RemoteSetup() {
     const recheckRef = useRecheck();
     const pairing = usePairing(recheckRef);
     const scan = useScan(pairing);
+    const [homeScreenFirst] = useState(iosBrowserTab);
     const [withCode, setWithCode] = useState(false);
     const [checking, setChecking] = useState(false);
     const tryAgain = async () => {
@@ -176,6 +218,14 @@ function RemoteSetup() {
                 )}
 
                 <ol className="space-y-4">
+                    {/* An iPhone's Home Screen app may not share the browser
+                        tab's sign-in, so a tab connected first could have to
+                        connect again from the icon: put it there first. */}
+                    {homeScreenFirst && (
+                        <Way icon={<Share className="w-5 h-5" aria-hidden="true" />} title={t("First, add it to the Home Screen")}>
+                            {t("Tap Share (the square with an arrow), then Add to Home Screen. Open the new Terramentor icon and connect it from there with the step below.")}
+                        </Way>
+                    )}
                     <Way icon={<QrCode className="w-5 h-5" aria-hidden="true" />} title={t("At the computer")}>
                         {t("On the computer, open Terramentor: Settings → Devices & security → Other devices → Show code. Then press Scan code.")}
                     </Way>
@@ -272,7 +322,7 @@ function SetupCodeForm({ recheckRef }: { recheckRef: RecheckRef }) {
         try {
             await setupFromRemote(password, code);
         } catch (err: any) {
-            setError(err?.message || t("Failed to set password."));
+            setError(failureText(err, t("Failed to set password.")));
             // A password may have been set from elsewhere meanwhile.
             void recheckRef.current();
         } finally {
@@ -352,7 +402,7 @@ function Login() {
         try {
             await login(password);
         } catch (err: any) {
-            setError(err?.message || 'Login failed');
+            setError(failureText(err, t("Could not unlock. Try again.")));
             setPassword('');
             // The password may have been changed or removed while this form was
             // open — a wrong answer is the moment to find out, not to insist.

@@ -1,8 +1,12 @@
 # Nightly builds of main, and stable releases promoted from them.
 #
-# NIGHTLY. Every hour the schedule asks one question, and almost every run
-# answers no in a few seconds: has main moved since the last nightly, and is that
-# nightly at least six hours old? When both hold it publishes main as a GitHub
+# NIGHTLY. Every hour the schedule asks one question, and so does every Gates
+# run that passes on main; almost every run answers no in a few seconds: has
+# main moved since the last nightly, and is that nightly at least six hours old?
+# GitHub delays scheduled runs under load and drops many of them (some days
+# only one of 24 ran), so the schedule alone left main's changes waiting a day;
+# a passing Gates run on main is an event GitHub delivers, and it starts the
+# same check. When both hold it publishes main as a GitHub
 # prerelease `X.Y.Z-nightly.YYYYMMDD.N`, where X.Y.Z is the next minor after the
 # newest stable tag (or package.json's version when a release pull request has
 # put it further ahead) and N counts that day's nightlies. Its image is tagged
@@ -11,19 +15,24 @@
 # by hand with "nightly" skips the six-hour wait and retries a failed commit,
 # but never publishes an unchanged one.
 #
-# STABLE. Running it by hand with "stable" releases the commit of the latest
-# nightly, not main's head, so what reaches everyone is the code nightly users
-# already ran (rebuilt from that commit, since the version is part of the
-# build), and work merged since does not ride along. Its version is the one
-# package.json carries at that commit, so the order is:
+# STABLE. Running it by hand with "stable" releases the nightly NAMED in the
+# "nightly" input (its tag: the build that was tried), not main's head and not
+# whichever nightly is newest, so what reaches everyone is the code nightly
+# users already ran (rebuilt, since the version is part of the build), and main
+# can keep merging while it is checked. When a fix for that release was needed,
+# it went onto `release/X.Y`, a branch started at the named nightly's commit,
+# and the stable is built from that branch's head instead. Its version is the
+# one package.json carries at the commit built, so the order is:
 #   1. merge a release pull request (package.json version + its CHANGELOG.md line);
-#   2. let a nightly build it (or run this with "nightly");
-#   3. run this with "stable".
+#   2. let a nightly build it (or run this with "nightly"), and try that build;
+#   3. run this with "stable" and that nightly's tag.
 # It refuses, saying which step is missing, when package.json there is not
 # newer than the latest stable tag or CHANGELOG.md has no section for it.
+# CONTRIBUTING.md (Releasing) has the whole cut, release branch included.
 #
 # Pushing a `vX.Y.Z` tag by hand still releases exactly that commit, through
-# release.yml directly, for the day the commit to ship is not a nightly's.
+# release.yml directly, for the day the commit to ship is not a nightly's; it
+# has to be on main or on release/X.Y.
 #
 # The decisions are tools/release.mjs (plan, promote), unit-tested in
 # tools/release-gates.mjs. `node tools/release.mjs plan` on any clone prints
@@ -38,21 +47,47 @@ on:
   schedule:
     # Off the hour: scheduled runs at :00 are the ones GitHub delays most.
     - cron: '23 * * * *'
+  # After main's guard suite passes. A workflow_run workflow runs from main with
+  # main's token whoever started the run it follows, and a fork's pull request
+  # can come from a branch it named `main`: the plan job below only goes on for
+  # a run of this repository's own push or dispatch on main. Nothing here checks
+  # out or runs code from that run; the plan reads main as fetched.
+  workflow_run:
+    workflows: [Gates]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       channel:
-        description: 'nightly: publish main now if it has new commits. stable: release the latest nightly''s commit.'
+        description: 'nightly: publish main now if it has new commits. stable: release the nightly named below.'
         type: choice
         options: [nightly, stable]
         default: nightly
+      nightly:
+        description: 'stable only: the tag of the nightly that was tried, e.g. v1.7.0-nightly.20261201.1 (built from release/X.Y when that branch exists).'
+        type: string
+        required: false
+        default: ''
 
 # One at a time per channel, and never cancelled: a run that is publishing must
 # finish, and the next one has to see what it published to decide anything.
 # Nightly and stable queue separately because GitHub keeps one PENDING run per
 # group and a newer one replaces it: in a shared group, the next hourly tick
 # would silently cancel a stable release waiting behind a nightly build.
+#
+# A Gates run that the plan job below turns away (it failed, or it is not this
+# repository's own run on main) gets a group of its own: in `release-nightly`
+# it would replace a pending run there, a nightly asked for by hand included.
 concurrency:
-  group: release-${{ github.event_name == 'schedule' && 'nightly' || inputs.channel }}
+  group: >-
+    release-${{ github.event_name == 'workflow_dispatch' && inputs.channel
+    || (github.event_name != 'workflow_run' || (
+    github.event.workflow_run.conclusion == 'success'
+    && github.event.workflow_run.head_branch == 'main'
+    && github.event.workflow_run.head_repository.full_name == github.repository
+    && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    && 'nightly'
+    || format('turned-away-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions:
@@ -60,6 +95,12 @@ permissions:
 
 jobs:
   plan:
+    if: >-
+      github.event_name != 'workflow_run' || (
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -88,12 +129,13 @@ jobs:
       - id: decide
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ github.event_name == 'schedule' && 'nightly' || inputs.channel }}
+          CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'nightly' }}
           MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+          NIGHTLY: ${{ inputs.nightly }}
         run: |
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           if [ "$CHANNEL" = stable ]; then
-            node tools/release.mjs promote
+            node tools/release.mjs promote --nightly "$NIGHTLY"
           elif [ "$MANUAL" = true ]; then
             node tools/release.mjs plan --force
           else
@@ -109,6 +151,7 @@ jobs:
       contents: write
       packages: write
       actions: read
+      checks: read          # verify asks whether Gates already passed the commit
       id-token: write       # only release.yml's attest job asks for these two
       attestations: write
     uses: ./.github/workflows/release.yml

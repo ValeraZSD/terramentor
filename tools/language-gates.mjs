@@ -213,7 +213,7 @@ check('project language resolves from the DB', lang?.code, 'nl');
 
 const ctx = buildNodeContext(nid);
 check('buildNodeContext states it (reaches tutor/quiz/flashcards)',
-    /Language of this project: Dutch \(Nederlands\)/.test(ctx), true);
+    /Language of this course: Dutch \(Nederlands\)/.test(ctx), true);
 
 check('feed_lesson orders Dutch', /Write EVERY word in Dutch \(Nederlands\)/.test(
     AI_PROMPTS.feed_lesson('Breking', [{ title: 'Snellius', focus: 'de wet' }], 1, ctx, [], { lang }).system), true);

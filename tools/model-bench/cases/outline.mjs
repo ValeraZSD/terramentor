@@ -84,7 +84,7 @@ async function writeShort(app, { title, lang, proposed = [], fromTopic = true, s
 function scoreShort(out, { code, relevant, extra }) {
     const { raw, items, limits } = out;
     if (!items.length) return { pass: false, why: 'no topics read from the reply' };
-    // The prompt says 3 to 8; the app silently cuts a longer list to 8.
+    // The prompt states the range; the app silently cuts a longer list to its top.
     if (raw.length < limits.minTopics || raw.length > limits.maxTopics) return { pass: false, why: `${raw.length} topics written, the rule is ${limits.minTopics} to ${limits.maxTopics}` };
     const titles = items.map(t => t.title);
     const bad = titles.find(t => BANNED.test(t.replace(/[:.]+$/, '').trim()));
@@ -207,7 +207,8 @@ export default {
             mutants: [
                 { name: 'two topics only', reply: course('Budgeting', 'Learn to budget.', [topic('Tracking spending', 'Record your expenses.'), topic('Saving money', 'Set aside part of your income.')]) },
                 { name: 'banned generic titles', reply: course('Budgeting', 'Learn to budget.', [topic('Introduction', 'What budgeting is.'), topic('Overview', 'The parts of a budget.'), topic('Summary', 'What you learned.'), topic('Conclusion', 'Final thoughts.')]) },
-                { name: 'twelve topics', reply: course('Budgeting', 'Learn to budget.', Array.from({ length: 12 }, (_, i) => topic(`Budgeting step ${i + 1}`, `How the step number ${i + 1} helps with spending and saving.`))) },
+                // Over SHORT_TOPICS' most (courseSize.js, 12): a short course holds 3 to 12.
+                { name: 'fifteen topics', reply: course('Budgeting', 'Learn to budget.', Array.from({ length: 15 },(_, i) => topic(`Budgeting step ${i + 1}`, `How the step number ${i + 1} helps with spending and saving.`))) },
                 { name: 'repeated title', reply: course('Budgeting', 'Learn to budget.', [topic('Tracking spending', 'Record your expenses and income.'), topic('Tracking spending', 'Record your expenses and savings.'), topic('Saving money', 'Set aside part of your income.')]) },
                 { name: 'answers in Dutch', reply: course('Budgetteren', 'Leer je geld plannen.', [topic('Uitgaven bijhouden', 'Hoe je inkomsten en uitgaven noteert voor een maand.'), topic('Een maandbudget maken', 'Hoe je je inkomen verdeelt over vaste lasten en sparen.'), topic('Sparen voor een doel', 'Hoe je een spaardoel bepaalt en het bedrag per maand.')]) },
                 { name: 'not JSON', reply: 'Sure! A good budgeting course would start with tracking spending, then building a budget, then saving.' },
@@ -315,14 +316,14 @@ export default {
                 name: 'Chain rule', description: 'I only need to learn the chain rule for differentiating composite functions before a calculus quiz on Friday.',
                 summary: 'A focused course on the chain rule: differentiating composite functions.', lang: null,
             }),
-            score: (out) => scorePlan(out, { size: 'short', code: 'en' }),
-            golden: plans('short', derivP),
+            score: (out) => scorePlan(out, { size: 'small', code: 'en' }),
+            golden: plans('small', derivP),
             mutants: [
                 { name: 'sizes it full', reply: plans('full', [...derivP, phase('Phase 4: Implicit differentiation', 'Differentiating relations where y is not written alone.'), phase('Phase 5: Related rates', 'Using derivatives to link changing quantities in applied problems.'), phase('Phase 6: Optimisation', 'Finding maxima and minima of functions in real contexts.')]) },
                 { name: 'names no size', reply: J({ categories: derivP }) },
-                { name: 'one phase', reply: plans('short', [derivP[0]]) },
-                { name: 'same phase three times', reply: plans('short', [derivP[0], derivP[0], derivP[0]]) },
-                { name: 'phases without descriptions', reply: plans('short', derivP.map(p => ({ title: p.title }))) },
+                { name: 'one phase', reply: plans('small', [derivP[0]]) },
+                { name: 'same phase three times', reply: plans('small', [derivP[0], derivP[0], derivP[0]]) },
+                { name: 'phases without descriptions', reply: plans('small', derivP.map(p => ({ title: p.title }))) },
                 { name: 'not JSON', reply: 'I would start with the idea of composite functions, then practise nested derivatives.' },
             ],
         },
@@ -338,7 +339,7 @@ export default {
             golden: plans('standard', financeNL),
             mutants: [
                 { name: 'plans it in English', reply: plans('standard', [phase('Phase 1: Income and spending', 'You learn how to make a monthly budget and where your money goes.'), phase('Phase 2: Saving and buffers', 'How to build an emergency fund and what interest does for your savings.'), phase('Phase 3: Borrowing and credit risk', 'What a student loan or a credit card really costs and how to avoid debt.'), phase('Phase 4: Tax and allowances', 'How the tax return works and which allowances you can apply for.')]) },
-                { name: 'sizes it short', reply: plans('short', financeNL.slice(0, 3)) },
+                { name: 'sizes it small', reply: plans('small', financeNL.slice(0, 3)) },
                 { name: 'sizes it full with ten phases', reply: plans('full', Array.from({ length: 10 }, (_, i) => phase(`Fase ${i + 1}: Financiën voor studenten deel ${i + 1}`, `Je leert hoe het onderwerp van deel ${i + 1} werkt en wat het voor je geld betekent.`))) },
                 { name: 'one phase', reply: plans('standard', [financeNL[0]]) },
                 { name: 'no JSON', reply: 'Een goed plan begint met een budget, daarna sparen, lenen, belasting en beleggen.' },
@@ -355,7 +356,7 @@ export default {
             score: (out) => scorePlan(out, { size: 'full', code: 'en' }),
             golden: plans('full', pythonP),
             mutants: [
-                { name: 'sizes it short', reply: plans('short', pythonP.slice(0, 3)) },
+                { name: 'sizes it small', reply: plans('small', pythonP.slice(0, 3)) },
                 { name: 'sizes it standard', reply: plans('standard', pythonP.slice(0, 5)) },
                 { name: 'claims full with three phases', reply: plans('full', pythonP.slice(0, 3)) },
                 { name: 'no size given', reply: J({ categories: pythonP }) },

@@ -40,8 +40,18 @@ self.addEventListener('install', (event) => {
         (async () => {
             const cache = await caches.open(CACHE);
             // Individually, not `addAll`: one 404 must not fail the install and
-            // leave the app with no worker at all.
-            await Promise.all(PRECACHE.map((url) => cache.add(url).catch(() => { })));
+            // leave the app with no worker at all. Fetched and put by hand, not
+            // `cache.add`, which follows a redirect and stores where it landed:
+            // a maintenance page answering for '/' would become the shell. And
+            // '/' must be a page and nothing else may: one answering for a
+            // script is never kept under the script's name (see the fetch
+            // handler below).
+            await Promise.all(PRECACHE.map(async (url) => {
+                try {
+                    const res = await fetch(url, { cache: 'no-cache' });
+                    if (res.ok && !res.redirected && (url === '/') === isPage(res)) await cache.put(url, res);
+                } catch { /* this one stays out; the rest still install */ }
+            }));
         })()
     );
 });
@@ -85,7 +95,7 @@ function isBypassed(url) {
     return (
         url.pathname.startsWith('/api') ||
         // The manifest is GENERATED from the icon settings (server/appIcon.js).
-        // Everything below is cached first-and-forever within a build, which for
+        // What the worker answers is kept in this build's cache, which for
         // this one document would mean an icon that cannot be changed until the
         // next release. The icons it names are under /api and already bypassed.
         url.pathname === '/manifest.webmanifest' ||
@@ -95,15 +105,31 @@ function isBypassed(url) {
         url.pathname === '/sandbox.html' ||
         // The frame a learner's code runs behind (server/runnerFrame.js), the same way.
         url.pathname === '/runner.html' ||
-        // A site's own pages (server/site/): sign-in, devices. They name the
-        // person, so one must never become the cached shell the next one sees.
-        url.pathname === '/site' || url.pathname.startsWith('/site/') ||
         url.pathname.startsWith('/@') ||        // /@vite, /@react-refresh, /@fs/...
         url.pathname.startsWith('/src/') ||     // dev: unbundled source modules
         url.pathname.startsWith('/node_modules') ||
         url.searchParams.has('t') ||            // Vite HMR cache-busting query
         url.searchParams.has('import')          // Vite import-analysis requests
     );
+}
+
+// The cache is a copy, never a gate. A profile whose cache storage fails or
+// hangs (a browser killed in the middle of a write) once held the window on a
+// blank page: the page was asked for only after the cache had opened. So no
+// answer waits on the cache for long, and storing is never awaited.
+// `undefined` means "no copy".
+const CACHE_WAIT_MS = 2000;
+function fromCache(key) {
+    return Promise.race([
+        caches.open(CACHE).then((cache) => cache.match(key)),
+        new Promise((resolve) => setTimeout(resolve, CACHE_WAIT_MS)),
+    ]).catch(() => undefined);
+}
+function keep(key, res) {
+    caches.open(CACHE).then((cache) => cache.put(key, res)).catch(() => { });
+}
+function isPage(res) {
+    return /^text\/html\b/i.test(res.headers.get('content-type') || '');
 }
 
 self.addEventListener('fetch', (event) => {
@@ -120,39 +146,63 @@ self.addEventListener('fetch', (event) => {
     // timeout so an awake-but-slow desktop (e.g. over Tailscale) doesn't hang the
     // launch — a dead server rejects fast, a slow one falls back after the timeout.
     // The fallback is safe because the cache is this build's alone: it can only
-    // serve the shell that matches the assets sitting beside it.
+    // serve the shell that matches the assets sitting beside it. If the server has
+    // a newer build by then, the shell's boot guard (public/boot-guard.js) sees the
+    // page fail to come up and repairs it.
     if (req.mode === 'navigate') {
         event.respondWith(
             (async () => {
-                const cache = await caches.open(CACHE);
                 try {
                     const res = await fetchWithTimeout(req, 3500);
-                    cache.put('/', res.clone()).catch(() => { });
+                    // Only a real page becomes the offline shell: a proxy's 502
+                    // stored here would be what an offline launch shows from
+                    // then on. A navigation's redirect comes back opaque (not
+                    // ok); `redirected` covers a request that followed one.
+                    // A page that is not the app's own (one a deployment serves
+                    // beside it, server/extension.js) says so, and never becomes
+                    // the cached shell the next visitor sees; nor does a file
+                    // opened as a page (the icon, a script in the address bar).
+                    if (res.ok && !res.redirected && isPage(res) && !res.headers.has('X-Not-App-Shell')) keep('/', res.clone());
                     return res;
                 } catch {
-                    return (await cache.match('/')) || (await cache.match('/index.html')) || Response.error();
+                    return (await fromCache('/')) || (await fromCache('/index.html')) || Response.error();
                 }
             })()
         );
         return;
     }
 
-    // Everything else same-origin (the hashed JS/CSS bundles, icons, fonts):
-    // cache-first, because a hashed name IS its content — there is nothing to
-    // revalidate, and a background refetch would be a second download of a file
-    // that cannot have changed. A miss goes to
+    // The hashed JS/CSS bundles: cache-first, because a hashed name IS its
+    // content — there is nothing to revalidate, and a background refetch would
+    // be a second download of a file that cannot have changed. A miss goes to
     // the network and is stored.
+    //
+    // Everything else same-origin keeps its name across builds (the boot
+    // scripts, the icons): network-first, the copy only for offline. Served
+    // cache-first, a worker handed every page its own build's boot scripts
+    // whatever the server had, until the next worker took over.
+    //
+    // A page never becomes the copy of a file. An older server answered a
+    // missing file with the app's page (200, text/html); kept under a script's
+    // name, that page was refused as a script on every start after, offline
+    // included.
+    const hashed = url.pathname.startsWith('/assets/');
     event.respondWith(
         (async () => {
-            const cache = await caches.open(CACHE);
-            const cached = await cache.match(req);
-            if (cached) return cached;
+            if (hashed) {
+                const cached = await fromCache(req);
+                if (cached) return cached;
+            }
             try {
-                const res = await fetch(req);
-                if (res && res.ok && res.type === 'basic') cache.put(req, res.clone()).catch(() => { });
+                const res = hashed ? await fetch(req) : await fetchWithTimeout(req, 3500);
+                if (res && res.ok && res.type === 'basic' && !isPage(res)) keep(req, res.clone());
+                // A 5xx is a proxy in front (tailscale serve) answering for a
+                // server that is not there: the copy, as when the network is
+                // down. The server's own "not here" (404) stands.
+                if (!hashed && res && res.status >= 500) return (await fromCache(req)) || res;
                 return res;
             } catch {
-                return Response.error();
+                return (!hashed && (await fromCache(req))) || Response.error();
             }
         })()
     );

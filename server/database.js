@@ -2,16 +2,20 @@ import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { existsSync, readFileSync, statSync, readdirSync, unlinkSync, renameSync } from 'fs';
+import { copyFileSync, existsSync, readFileSync, statSync, readdirSync, rmSync, unlinkSync, renameSync } from 'fs';
 import { dataPaths } from './paths.js';
 import { makePrivateFile, warnIfOpenToOthers } from './privateFiles.js';
 import { migrateToConversations } from './chatConversations.js';
 import {
-  ACTIVE_KEY, ACTIVE_KEY_ORIGIN, credentialsHeldInLibrary, getSecret, moveSecretsOutOfLibrary, scrubLibraryCopy, secretsFile, setSecret,
+  ACTIVE_KEY, ACTIVE_KEY_ORIGIN, COMPACT_PENDING, credentialsHeldInLibrary, getSecret, moveSecretsOutOfLibrary, scrubLibraryCopy, secretsFile, setSecret,
 } from './secrets.js';
 import { CONTENT_TABLES, FIRST_UUID_TABLES, LOCAL_DEVICE, UUID_SQL, UUID_TABLES, deriveMissingUuids } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { bootMark } from './bootTimes.js';
+import { stampUnstampedLessons } from './topicSource.js';
+import {
+  BUILD_COPY, MIGRATE_WITHOUT_BACKUP, migrationCodeId, roomForCopy, schemaFingerprint, snapshotLabel, snapshotRefusal,
+} from './schemaGuard.js';
 
 // The app's modules are all read and linked before the first one runs, and
 // this is the first that does real work (server/index.js imports it right
@@ -100,19 +104,26 @@ try {
 // the author's. It is not fine during months of fast releases against other
 // people's libraries, where a single bad migration is somebody's year of study.
 //
-// So: whenever the app version changes, copy the database first. Once per
-// version transition, not once per start — otherwise a machine that restarts the
-// server twenty times a day fills the disk with identical copies.
+// So: whenever this start may change the schema, copy the database first. That
+// is when the version changed, and also when the version is the same but the
+// migration code or the schema is not what the last finished start recorded
+// (a nightly, a checkout: server/schemaGuard.js). Once per change, not once
+// per start — otherwise a machine that restarts the server twenty times a day
+// fills the disk with identical copies.
 //
-// `VACUUM INTO` rather than a file copy: it is SQLite's own snapshot, it folds in
-// whatever is sitting in the WAL, and it is synchronous, which matters because
-// this must finish before the first migration runs. A plain `copyFileSync` of a
-// WAL-mode database copies the main file and leaves the recent writes behind in
-// a `-wal` it does not take.
+// The WAL folded into the file first, then a file copy (`snapshotInto`). A
+// plain `copyFileSync` of a WAL-mode database copies the main file and leaves
+// the recent writes behind in a `-wal` it does not take; after a full
+// checkpoint, with the write lock held, the main file is the whole library.
+// `VACUUM INTO`, SQLite's own snapshot, is the fallback whenever the
+// checkpoint cannot finish: it rewrites every page, which took 347-438 ms of
+// the first start after every update on a 75 MB library, against 23-66 ms for
+// the checkpoint and copy (9 Dec 2026). Both are synchronous, which matters
+// because this must finish before the first migration runs.
 //
-// Every failure here is swallowed. A backup is insurance; refusing to start the
-// app because the insurance could not be written is a worse outcome than the one
-// it insures against.
+// A copy that cannot be made (a full disk, a folder that cannot be written)
+// stops the start before anything is changed, with a message saying why and
+// what to do. MIGRATE_WITHOUT_BACKUP=1 lets that one start migrate without it.
 
 /** Version of the code about to touch this database. Read from package.json
  *  directly rather than imported from version.js, which would make the schema
@@ -125,9 +136,13 @@ function currentAppVersion() {
   }
 }
 
-/** Keep the three most recent snapshots. Enough to walk back through a bad
- *  release; bounded, because these are full copies of the whole library. */
+/** Keep the three most recent snapshots taken before a new version: enough to
+ *  walk back through a bad release; bounded, because these are full copies of
+ *  the whole library. Of the copies taken between two builds of one version
+ *  (a checkout whose code moved), only the newest: a checkout can take one a
+ *  day, and they must never push the copy before a release out. */
 const KEEP_BACKUPS = 3;
+const KEEP_BUILD_COPIES = 1;
 
 function pruneBackups() {
   try {
@@ -137,45 +152,130 @@ function pruneBackups() {
       .filter((f) => f.startsWith(base + '.pre-') && f.endsWith('.bak'))
       .map((f) => ({ f, at: statSync(join(dir, f)).mtimeMs }))
       .sort((a, b) => b.at - a.at);
-    for (const { f } of mine.slice(KEEP_BACKUPS)) unlinkSync(join(dir, f));
-    // The ones kept may predate owner-only files.
-    for (const { f } of mine.slice(0, KEEP_BACKUPS)) makePrivateFile(join(dir, f));
+    for (const [pool, keep] of [[mine.filter((c) => !BUILD_COPY.test(c.f)), KEEP_BACKUPS], [mine.filter((c) => BUILD_COPY.test(c.f)), KEEP_BUILD_COPIES]]) {
+      for (const { f } of pool.slice(keep)) unlinkSync(join(dir, f));
+      // The ones kept may predate owner-only files.
+      for (const { f } of pool.slice(0, keep)) makePrivateFile(join(dir, f));
+    }
   } catch { /* housekeeping, never fatal */ }
 }
 
+/** Copy the whole library to `partial`: every write in the WAL checkpointed
+ *  into the file, then the file copied while this connection holds the write
+ *  lock, so nothing can land between the two. A checkpoint another reader
+ *  keeps from finishing, a write lock it holds, or a WAL that is not empty
+ *  after it, takes `VACUUM INTO` instead, and so does a library whose unused
+ *  pages may still hold moved credentials (COMPACT_PENDING): a file copy
+ *  carries those pages, VACUUM INTO writes only live rows. A checkpoint or
+ *  copy that fails takes VACUUM INTO as well. Returns which way it went. */
+function snapshotInto(partial) {
+  const compactPending = !!db.prepare('SELECT 1 FROM settings WHERE key = ?').get(COMPACT_PENDING);
+  // The checkpoint and the lock are taken only if they are free now: with
+  // the connection's busy timeout, a reader holding the WAL made the
+  // checkpoint wait 5 s before VACUUM INTO, which needs neither, ran anyway.
+  const timeout = db.pragma('busy_timeout', { simple: true });
+  try {
+    db.pragma('busy_timeout = 0');
+    let copied = false;
+    const [cp] = compactPending ? [] : db.pragma('wal_checkpoint(TRUNCATE)');
+    if (cp?.busy === 0) {
+      try { db.exec('BEGIN IMMEDIATE'); } catch { /* another writer: VACUUM INTO needs only a read */ }
+      if (db.inTransaction) {
+        try {
+          const wal = statSync(`${DB_FILE}-wal`, { throwIfNoEntry: false });
+          if (!wal || wal.size === 0) {
+            copyFileSync(DB_FILE, partial);
+            copied = true;
+          }
+        } finally {
+          db.exec('ROLLBACK');
+        }
+      }
+    }
+    if (copied) {
+      // The copy carries the library's WAL mark in its header; VACUUM INTO's
+      // copy never did. Set back to a plain file, so it opens (and is
+      // scrubbed, below) the way those always were, with no -wal beside it.
+      try {
+        const copy = new Database(partial);
+        try { copy.pragma('journal_mode = DELETE'); } finally { copy.close(); }
+      } finally {
+        dropJournals(partial);
+      }
+      return 'copy';
+    }
+  } catch {
+    // A checkpoint or copy that failed (an I/O error, a scanner holding the
+    // new file) does not refuse the start: VACUUM INTO writes the snapshot
+    // its own way, and says so itself if it cannot either.
+    if (db.inTransaction) {
+      try { db.exec('ROLLBACK'); } catch { /* VACUUM INTO below refuses inside one */ }
+    }
+    rmSync(partial, { force: true });
+    dropJournals(partial);
+  } finally {
+    db.pragma(`busy_timeout = ${Number.isInteger(timeout) ? timeout : 5000}`);   // better-sqlite3's default
+  }
+  db.prepare('VACUUM INTO ?').run(partial);
+  return 'vacuum';
+}
+
+/** The -wal, -shm and -journal SQLite may leave beside a copy, a crash
+ *  mid-copy among them: one left there would be read with the next copy made
+ *  under that name. Each goes on its own, so one held file keeps none. */
+function dropJournals(path) {
+  for (const side of ['-wal', '-shm', '-journal']) {
+    try { rmSync(`${path}${side}`, { force: true }); } catch { /* the others still go */ }
+  }
+}
+
+/** The migration code about to run (server/schemaGuard.js), recorded with the schema once it has run. */
+const MIGRATION_CODE = migrationCodeId();
+
 function backupBeforeMigrations() {
   const version = currentAppVersion();
-  if (!version) return;
-  let previous = null;
-  try {
-    // No settings table means a database this app has never opened — there is
-    // nothing to migrate FROM, so there is nothing worth snapshotting.
-    const hasSettings = db.prepare(
-      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").get();
-    if (!hasSettings) return;
-    previous = db.prepare("SELECT value FROM settings WHERE key='app_version'").get()?.value || null;
-  } catch {
+  // No settings table means a database this app has never opened — there is
+  // nothing to migrate FROM, so there is nothing worth snapshotting.
+  const hasSettings = db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").get();
+  if (!hasSettings) return;
+  const setting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value || null;
+  // `previous` is null the first time this feature exists on an old library —
+  // still worth a snapshot, and 'unknown' says honestly which build it was.
+  const previous = setting('app_version');
+  const label = snapshotLabel({
+    previousVersion: previous, version,
+    recordedFingerprint: setting('schema_fingerprint'), fingerprint: schemaFingerprint(db),
+    recordedCode: setting('schema_code'), code: MIGRATION_CODE,
+  });
+  if (!label) return;                           // same code, same schema: nothing will move
+  const target = `${DB_FILE}.pre-${label.replace(/[^\w.-]/g, '_')}.bak`;
+  // A snapshot under this name from a start that failed half-way IS the
+  // original: the version stamp and the schema record are written only after
+  // every migration has run, so that start arrives here again with the same
+  // name, and replacing the snapshot then would swap the untouched library for
+  // a half-migrated one — at exactly the moment it is needed. Such a start is
+  // known by `migration_attempt`, written below once the copy is in place and
+  // cleared only with the stamp. A copy under the same name whose attempt
+  // FINISHED (the same upgrade again after a downgrade, a schema change that
+  // comes back within one build) is older than everything written since, so
+  // it is taken again.
+  if (existsSync(target) && setting('migration_attempt') === label) {
+    console.log(`[DB] Keeping the snapshot taken before the first attempt at this upgrade: ${target}`);
     return;
   }
-  if (previous === version) return;             // same build: nothing has moved
+  // Written under a temporary name and renamed only once complete, so a failed
+  // or interrupted copy never leaves a partial file under the real name.
+  const partial = `${target}.partial`;
+  let room = null;
   try {
-    // `previous` is null the first time this feature exists on an old library —
-    // still worth a snapshot, and 'unknown' says honestly which build it was.
-    const target = `${DB_FILE}.pre-${(previous || 'unknown').replace(/[^\w.-]/g, '_')}.bak`;
-    // A snapshot already named for this source version IS the original: the
-    // version stamp is written only after every migration has run, so a start
-    // that failed half-way arrives here again with the same `previous`, and
-    // replacing the snapshot then would swap the untouched library for a
-    // half-migrated one — at exactly the moment it is needed.
-    if (existsSync(target)) {
-      console.log(`[DB] Keeping the snapshot taken before the first attempt at this upgrade: ${target}`);
-      return;
+    room = roomForCopy(DB_FILE);
+    if (room && room.free < room.needed) {
+      throw Object.assign(new Error(`${room.free} bytes free, the copy needs about ${room.needed}`), { code: 'ENOSPC' });
     }
-    // Written under a temporary name and renamed only once complete, so a failed
-    // or interrupted VACUUM never leaves a partial file under the real name.
-    const partial = `${target}.partial`;
     if (existsSync(partial)) unlinkSync(partial);  // VACUUM INTO refuses to overwrite
-    db.prepare('VACUUM INTO ?').run(partial);
+    dropJournals(partial);
+    const how = snapshotInto(partial);
     // A start whose credentials could not be moved still has them in the
     // library; this copy is kept for three upgrades, so it is made without
     // them (the library keeps its own until a start moves them).
@@ -190,15 +290,53 @@ function backupBeforeMigrations() {
     }
     // A full copy of the library, kept for three upgrades: owner-only like it.
     makePrivateFile(partial);
-    renameSync(partial, target);
+    renameSync(partial, target);   // over a finished attempt's copy, when there is one
+    db.prepare("INSERT INTO settings (key, value) VALUES ('migration_attempt', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(label);
     pruneBackups();
-    console.log(`[DB] Snapshot before upgrading ${previous || 'an earlier build'} -> ${version}: ${target}`);
+    console.log(previous === version
+      ? `[DB] Snapshot before this build of ${version} changes the schema (${how}): ${target}`
+      : `[DB] Snapshot before upgrading ${previous || 'an earlier build'} -> ${version} (${how}): ${target}`);
   } catch (e) {
-    console.warn('[DB] Could not snapshot before migrating (continuing):', e.message);
+    const cause = e?.code || e?.message || 'unknown';
+    // A copy that died half-way is not kept either way: it is not whole, and a
+    // full disk needs its space back.
+    try { if (existsSync(partial)) unlinkSync(partial); } catch { /* the refusal below names the same place */ }
+    dropJournals(partial);
+    if (process.env[MIGRATE_WITHOUT_BACKUP] === '1') {
+      console.warn(`[DB] Could not snapshot before migrating (${cause}: ${e?.message}); migrating without a copy because ${MIGRATE_WITHOUT_BACKUP}=1`);
+      return;
+    }
+    // No migration has run. The credentials move above has, as on every start:
+    // it changes no table a learner reads, and no copy is ever meant to hold them.
+    let lang = null;
+    try { lang = setting('ui_language'); } catch { /* the message falls back to English */ }
+    const refusal = snapshotRefusal({ target, cause, free: room?.free, needed: room?.needed, lang });
+    console.error(`[DB] Could not snapshot before migrating (${cause}: ${e?.message}); the library was not changed.`);
+    db.close();
+    throw refusal;
   }
 }
 
 backupBeforeMigrations();
+
+// --- WHICH SCHEMA STEPS RAN ----------------------------------------------------
+//
+// Every step below that changes the schema (a column added, a table rebuilt or
+// renamed) writes its name here the first time it runs, with the version that
+// ran it, so a later change can ask whether one has run on this library. A
+// library from before the ledger has none of its earlier steps listed: they ran
+// before there was a place to say so, and its schema is compared by fingerprint
+// (schemaGuard.js), not by this list.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS schema_ledger (
+    name TEXT PRIMARY KEY,
+    app_version TEXT,
+    ran_at TEXT NOT NULL
+  )
+`);
+const insertStep = db.prepare('INSERT INTO schema_ledger (name, app_version, ran_at) VALUES (?, ?, ?) ON CONFLICT(name) DO NOTHING');
+const stepVersion = currentAppVersion();
+const recordStep = (name) => insertStep.run(name, stepVersion, new Date().toISOString());
 
 // `addons` -> `search_providers` (0.69). This has to run BEFORE the schema block
 // below, not with the other migrations after it: `CREATE TABLE IF NOT EXISTS
@@ -208,8 +346,13 @@ backupBeforeMigrations();
 try {
   const has = (name) => !!db.prepare(
     "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  // Each schema step commits with its ledger row, so a step can never have run
+  // without the ledger saying so.
   if (has('addons') && !has('search_providers')) {
-    db.exec('ALTER TABLE addons RENAME TO search_providers');
+    db.transaction(() => {
+      db.exec('ALTER TABLE addons RENAME TO search_providers');
+      recordStep('rename addons to search_providers');
+    })();
     console.log('[DB] Renamed addons -> search_providers');
   }
   // `installed_at` was named for a framing this never had; a provider is saved,
@@ -218,11 +361,17 @@ try {
   if (has('search_providers')) {
     const cols = db.prepare('PRAGMA table_info(search_providers)').all().map(c => c.name);
     if (cols.includes('installed_at') && !cols.includes('created_at')) {
-      db.exec('ALTER TABLE search_providers RENAME COLUMN installed_at TO created_at');
+      db.transaction(() => {
+        db.exec('ALTER TABLE search_providers RENAME COLUMN installed_at TO created_at');
+        recordStep('rename search_providers.installed_at to created_at');
+      })();
     }
   }
 } catch (e) {
-  console.warn('[DB] search_providers rename skipped:', e.message);
+  // Going on would let the schema below make an EMPTY search_providers, and the
+  // learner's providers would stay in `addons` for good: stop the start instead.
+  console.error(`[Migration] Could not rename addons to search_providers (${e.code || 'error'}): ${e.message}`);
+  throw e;
 }
 
 try {
@@ -470,16 +619,22 @@ if (ftsAvailable) {
 // Safe column migrations
 const addColumnIfMissing = (table, column, definition) => {
   try {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    // With its ledger row, in one transaction: a column added without its row
+    // would answer "duplicate column" on the retry and never be recorded.
+    db.transaction(() => {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      recordStep(`add column ${table}.${column}`);
+    })();
   } catch (e) {
     // "duplicate column name" is the expected answer on every boot after the
-    // first. Anything else (a missing table, a bad definition, a locked file)
-    // means the column is NOT there, and code reading it will fail later and
-    // far away — so it is said here, where the cause is. Not thrown: one
-    // missing optional column must not stop the app from opening a library.
-    if (!/duplicate column name/i.test(String(e?.message))) {
-      console.error(`[Migration] Could not add ${table}.${column}: ${e.message}`);
-    }
+    // first. Anything else (a missing table, a bad definition, a full disk)
+    // means the column is NOT there, and code reading it would fail later and
+    // far away. So the start stops here, where the cause is: the copy taken
+    // above holds the library as it was, the version stamp at the end is not
+    // written, and the next start tries again.
+    if (/duplicate column name/i.test(String(e?.message))) return;
+    console.error(`[Migration] Could not add ${table}.${column} (${e.code || 'error'}): ${e.message}`);
+    throw new Error(`Could not add the column ${table}.${column} to the library: ${e.message}`, { cause: e });
   }
 };
 
@@ -508,13 +663,14 @@ const copyRowsIntoRebuilt = (fromTable, toTable) => {
     const add = (tail) => db.exec(`ALTER TABLE ${toTable} ADD COLUMN "${c.name}" ${c.type}${tail}`);
     try {
       add(`${notNull}${dflt}`);
-    } catch {
+    } catch (e) {
       // SQLite refuses a non-constant default (CURRENT_TIMESTAMP, a parenthesised
       // expression) on ALTER — but only while the table has ROWS, and this one is
       // still empty, so today nothing reaches here. Fall back to a bare column
-      // rather than let one unusual default abort the whole rebuild: the caller's
-      // try/catch swallows the throw, so the CHECK would silently stay forever.
-      // The values are copied below either way; only the DEFAULT clause is lost.
+      // rather than let one unusual default abort the whole rebuild. The values
+      // are copied below either way; only the DEFAULT clause is lost. Any other
+      // error fails the rebuild, and the rebuild's failure stops the start.
+      if (!/non-constant default/i.test(String(e?.message))) throw e;
       add('');
     }
     have.add(c.name);
@@ -523,6 +679,24 @@ const copyRowsIntoRebuilt = (fromTable, toTable) => {
   const list = shared.map((n) => `"${n}"`).join(', ');
   db.exec(`INSERT INTO ${toTable} (${list}) SELECT ${list} FROM ${fromTable}`);
   return shared;
+};
+
+// A rebuild drops the table and renames its copy into place, in one transaction
+// with foreign keys off (SQLite's own recipe). The views over a table
+// (`live_nodes`, …) name it, and SQLite's default rename re-checks every view:
+// with the old table dropped that fails ("error in view live_nodes: no such
+// table"), on every start, for a library whose views came before its rebuild.
+// The legacy rename leaves the views as written; they name the table, which is
+// back under that name when the transaction ends.
+const rebuildInPlace = (work) => {
+  db.pragma('foreign_keys = OFF');
+  db.pragma('legacy_alter_table = ON');
+  try {
+    db.transaction(work)();
+  } finally {
+    db.pragma('legacy_alter_table = OFF');
+    db.pragma('foreign_keys = ON');
+  }
 };
 
 addColumnIfMissing('nodes', 'is_note', 'INTEGER DEFAULT 0');
@@ -731,8 +905,7 @@ db.exec(`CREATE INDEX IF NOT EXISTS idx_nodes_project_status ON nodes(project_id
 try {
   const nodesSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='nodes'").get();
   if (nodesSql && /CHECK\s*\(\s*status/i.test(nodesSql.sql)) {
-    db.pragma('foreign_keys = OFF');
-    const rebuild = db.transaction(() => {
+    rebuildInPlace(() => {
       db.exec(`
         CREATE TABLE nodes_new (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -762,14 +935,16 @@ try {
         CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
         CREATE INDEX IF NOT EXISTS idx_nodes_project_status ON nodes(project_id, status, is_note);
       `);
+      recordStep('rebuild nodes without the status CHECK');   // in the rebuild's transaction
     });
-    rebuild();
-    db.pragma('foreign_keys = ON');
     console.log('[Migration] Relaxed nodes.status CHECK constraint (enables "skipped" state)');
   }
 } catch (e) {
-  console.error('[Migration] Failed to relax nodes.status constraint (non-fatal):', e.message);
-  try { db.pragma('foreign_keys = ON'); } catch (_) { }
+  // The rebuild is one transaction, so the table is as it was. Going on would
+  // leave the CHECK in place, refusing every "skipped" topic for good, and
+  // nothing would say why: the start stops here and the next one tries again.
+  console.error(`[Migration] Could not rebuild nodes without the status CHECK (${e.code || 'error'}): ${e.message}`);
+  throw e;
 }
 
 // Default configuration for the mastery / gating engine. These make the
@@ -938,8 +1113,7 @@ try {
 try {
   const evidenceSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='mastery_evidence'").get();
   if (evidenceSql && /CHECK\s*\(\s*evidence_type/i.test(evidenceSql.sql)) {
-    db.pragma('foreign_keys = OFF');
-    const rebuild = db.transaction(() => {
+    rebuildInPlace(() => {
       db.exec(`
         CREATE TABLE mastery_evidence_new (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -959,13 +1133,15 @@ try {
         CREATE INDEX IF NOT EXISTS idx_evidence_node ON mastery_evidence(node_id);
         CREATE INDEX IF NOT EXISTS idx_evidence_type ON mastery_evidence(evidence_type);
       `);
+      recordStep('rebuild mastery_evidence without the evidence_type CHECK');   // in the rebuild's transaction
     });
-    rebuild();
-    db.pragma('foreign_keys = ON');
     console.log('[Migration] Relaxed mastery_evidence.evidence_type CHECK (enables "drill" and "paper" evidence)');
   }
 } catch (e) {
-  console.error('[Migration] Failed to relax mastery_evidence.evidence_type constraint (non-fatal):', e.message);
+  // As for nodes above: one transaction, so nothing half-done; stop rather than
+  // keep a CHECK that refuses every drill and paper result.
+  console.error(`[Migration] Could not rebuild mastery_evidence without the evidence_type CHECK (${e.code || 'error'}): ${e.message}`);
+  throw e;
 }
 
 // Compiled interactive-widget cache (```widget visual kind): the tutor emits a
@@ -1144,8 +1320,8 @@ try {
     if (fixed > 0) console.log(`[Migration] Rewrote ${fixed} feed_items.consumed_at stamp(s) to ISO`);
   }
 
-  // Growth control, idempotent: consumed cards older than 30 days, and the
-  // whole teaching cache of closed nodes (checkpoint history lives in
+  // Growth control, idempotent: consumed cards older than 30 days, and what a
+  // closed node will not ask again (checkpoint history lives in
   // mastery_evidence, not here).
   //
   // The cutoff is computed in JS and BOUND rather than written as
@@ -1156,15 +1332,14 @@ try {
   // stream offers it again above the part that follows it ("Show parts 1–2
   // again"), and a part missing from the sequence is one `nextMissing`
   // (feedGen.js) writes again and serves as new — a topic left for a month
-  // came back as "Part 1 of 3" after part 3. The closed-node sweep below still
-  // takes the whole cache when the topic is done.
+  // came back as "Part 1 of 3" after part 3.
   db.prepare(`DELETE FROM feed_items WHERE status = 'consumed' AND consumed_at < ? AND kind <> 'lesson'`)
     .run(new Date(Date.now() - 30 * 86400_000).toISOString());
   // The first-run checklist's "Read a lesson" is a fact about the learner,
-  // and the sweep below is about to delete the rows that were its only
-  // record: read a lesson, finish the topic, restart, and the step unticked
-  // itself. Keep the fact before the cache goes (`applyConsume` keeps it
-  // for every read from now on; this carries reads made before it did).
+  // and the lesson rows were once its only record: the sweep below took them
+  // when the topic was done, and the step unticked itself. Keep the fact
+  // (`applyConsume` keeps it for every read from now on; this carries reads
+  // made before it did).
   // Its own try: a failure here must not skip the sweep and the slot index.
   try {
     db.prepare(`
@@ -1176,7 +1351,17 @@ try {
   } catch (err) {
     console.error('[DB] keeping the first lesson read failed:', err.message);
   }
-  db.prepare(`DELETE FROM feed_items WHERE node_id IN (SELECT id FROM nodes WHERE status IN ('completed', 'skipped'))`).run();
+  // A closed topic asks nothing more, so its unanswered questions and its
+  // paper exercise go. Its LESSON stays, and its outline, whether or not a
+  // part was written from it yet: Study on a finished topic shows its parts,
+  // read or not, the next topic's writer reads the read ones, and a part
+  // missing from its slot is written again from that outline. A course update
+  // keeps the same rows (WRITTEN_FROM_OLD_TEXT in server/savedLessons.js).
+  db.prepare(`
+    DELETE FROM feed_items
+    WHERE node_id IN (SELECT id FROM nodes WHERE status IN ('completed', 'skipped'))
+      AND kind NOT IN ('lesson', 'plan')
+  `).run();
 
   // One slot per (node, kind, seq) — enforced by the database rather than by
   // the generator checking first and inserting after.
@@ -1198,6 +1383,160 @@ try {
   `);
 } catch (e) {
   console.log('feed_items table already exists or error:', e.message);
+}
+
+// A topic's lesson as the learner was taught it: one record per part, read by
+// everything that shows a saved lesson (server/savedLessons.js). `feed_items`
+// is the stream's cache and a sync leaves it behind; this is the learner's
+// record (server/syncTables.js classes it as content).
+//
+// The stream's writer and every route that touches a lesson row still write
+// `feed_items`; the triggers below keep the record in step with them, so no
+// writer can miss it:
+//   - a part written makes its record, and a part written into a slot that
+//     already has one (a new version, a rewrite after a report) makes the old
+//     record the part's one earlier version, kept and never shown; an older
+//     one goes;
+//   - a part read, reported, repaired or re-checked updates its record;
+//   - a part deleted before it was read takes its record with it (a course
+//     update, an outline written again, a re-check that failed). A part read
+//     keeps its record whatever happens to its cache row.
+// A deleted topic keeps its records until it is removed for good (the foreign
+// key takes them then). `read_at` mirrors the stream: when a reported part was
+// closed, too; `reported` keeps the part out of every saved lesson.
+// `created_at` is when the part was written, ISO. `source_hash` is the topic
+// the part was written from (server/topicSource.js); a part moved in from
+// before the stamp gets the topic as it was then (below, after the views),
+// which can only ever say "changed" about an edit made after it was written.
+//
+// At every start, the lesson rows that have no record yet get one: on the
+// first start that is the move of every lesson a library holds, and after it
+// none (idempotent). `NOW_ISO` is declared further down; its text is inlined.
+try {
+  const LESSON_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+  // A meta field of the row `r`, or NULL when the meta is not JSON (a trigger
+  // that failed on it would fail the write to the stream with it).
+  const field = (r, key) => `json_extract(CASE WHEN json_valid(${r}.meta) THEN ${r}.meta END, '$.${key}')`;
+  const slot = (r) => `node_id = ${r}.node_id AND part_index = (${r}.seq + 1) / 2`;
+  // A lesson part's row sits at an odd seq (feedGen.js: part i at i*2-1, its
+  // question at i*2). A lesson row anywhere else is no part: it would share a
+  // part with the row before it and overwrite its record, so the record never
+  // follows it.
+  const onLayout = (r) => `${r}.kind = 'lesson' AND ${r}.seq % 2 = 1`;
+  const recordOf = (r) => ({
+    part_count: field(r, 'partCount'),
+    part_title: field(r, 'partTitle'),
+    content: `${r}.content`,
+    // What the stream keeps only while it writes: the text being replaced and
+    // the request to replace it.
+    meta: `CASE WHEN json_valid(${r}.meta) THEN json_remove(${r}.meta, '$.previous', '$.newVersionAsked') END`,
+    // The model, as every other table names it (`aiProvenance`); a part from
+    // before that kept the name it had.
+    generated_by: `CASE WHEN ${field(r, 'model')} IS NOT NULL THEN json_object('provider', ${field(r, 'provider')}, 'model', ${field(r, 'model')})
+      WHEN json_type(CASE WHEN json_valid(${r}.meta) THEN ${r}.meta END, '$.generated_by') = 'text' THEN ${field(r, 'generated_by')} END`,
+    source_hash: field(r, 'sourceHash'),
+    read_at: `CASE WHEN ${r}.status = 'consumed' THEN ${r}.consumed_at END`,
+    reported: `CASE WHEN ${NOT_REPORTED(`${r}.result`)} THEN 0 ELSE 1 END`,
+  });
+  const columns = (r) => Object.keys(recordOf(r)).join(', ');
+  const values = (r) => Object.values(recordOf(r)).join(',\n      ');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS lessons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT,
+      node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+      part_index INTEGER NOT NULL,
+      part_count INTEGER,
+      part_title TEXT,
+      content TEXT NOT NULL,
+      meta TEXT,
+      generated_by TEXT,
+      source_hash TEXT,
+      read_at TEXT,
+      reported INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      superseded_at TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_lessons_part ON lessons(node_id, part_index) WHERE superseded_at IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_lessons_node ON lessons(node_id);
+
+    -- Made again at every start, so a library opened by an earlier build of
+    -- this table gets the rules below.
+    DROP TRIGGER IF EXISTS feed_items_lesson_ai;
+    DROP TRIGGER IF EXISTS feed_items_lesson_au;
+    DROP TRIGGER IF EXISTS feed_items_lesson_ad;
+
+    CREATE TRIGGER feed_items_lesson_ai AFTER INSERT ON feed_items WHEN ${onLayout('NEW')}
+    BEGIN
+      UPDATE lessons SET superseded_at = ${LESSON_NOW} WHERE ${slot('NEW')} AND superseded_at IS NULL;
+      DELETE FROM lessons WHERE ${slot('NEW')} AND superseded_at IS NOT NULL
+        AND id <> (SELECT MAX(id) FROM lessons WHERE ${slot('NEW')} AND superseded_at IS NOT NULL);
+      INSERT INTO lessons (node_id, part_index, ${columns('NEW')}, created_at)
+      VALUES (NEW.node_id, (NEW.seq + 1) / 2, ${values('NEW')},
+        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.created_at), ${LESSON_NOW}));
+    END;
+
+    CREATE TRIGGER feed_items_lesson_au AFTER UPDATE OF content, meta, status, consumed_at, result ON feed_items
+      WHEN ${onLayout('NEW')}
+    BEGIN
+      UPDATE lessons SET
+        part_count = COALESCE(${recordOf('NEW').part_count}, part_count),
+        part_title = COALESCE(${recordOf('NEW').part_title}, part_title),
+        content = NEW.content,
+        meta = ${recordOf('NEW').meta},
+        generated_by = COALESCE(${recordOf('NEW').generated_by}, generated_by),
+        source_hash = COALESCE(${recordOf('NEW').source_hash}, source_hash),
+        read_at = ${recordOf('NEW').read_at},
+        reported = ${recordOf('NEW').reported}
+      WHERE ${slot('NEW')} AND superseded_at IS NULL;
+    END;
+
+    CREATE TRIGGER feed_items_lesson_ad AFTER DELETE ON feed_items WHEN ${onLayout('OLD')}
+    BEGIN
+      DELETE FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NULL AND read_at IS NULL;
+      -- A slot left with no part shows its earlier version again: until a new
+      -- part exists, the old one is the one shown.
+      UPDATE lessons SET superseded_at = NULL
+      WHERE id = (SELECT MAX(id) FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM lessons WHERE ${slot('OLD')} AND superseded_at IS NULL);
+    END;
+  `);
+  // The parts with no record yet: one row per part, the one the layout puts
+  // there (two rows in one part would fail the whole move on the part index).
+  const toMove = `FROM feed_items f
+    WHERE ${onLayout('f')} AND f.node_id IN (SELECT id FROM nodes)
+      AND NOT EXISTS (SELECT 1 FROM lessons l WHERE l.node_id = f.node_id AND l.part_index = (f.seq + 1) / 2 AND l.superseded_at IS NULL)`;
+  // A part written again before this table kept its one earlier version in
+  // its row's meta (`previous`); it becomes the part's earlier record, never
+  // shown, written first so the part's own record is the newer one.
+  const before = (key) => field('f', `previous.${key}`);
+  const movePrevious = db.prepare(`
+    INSERT INTO lessons (node_id, part_index, part_count, part_title, content, generated_by, read_at, reported, created_at, superseded_at)
+    SELECT f.node_id, (f.seq + 1) / 2, ${field('f', 'partCount')}, ${before('partTitle')}, ${before('content')},
+      CASE WHEN ${before('generatedBy.model')} IS NOT NULL
+        THEN json_object('provider', ${before('generatedBy.provider')}, 'model', ${before('generatedBy.model')}) END,
+      ${before('readAt')},
+      CASE WHEN COALESCE(${before('result.reported')}, 0) = 0 THEN 0 ELSE 1 END,
+      COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', ${before('writtenAt')}), ${LESSON_NOW}),
+      COALESCE(${before('replacedAt')}, ${LESSON_NOW})
+    ${toMove}
+      AND json_type(CASE WHEN json_valid(f.meta) THEN f.meta END, '$.previous.content') = 'text'
+    ORDER BY f.node_id, f.seq
+  `);
+  const moveParts = db.prepare(`
+    INSERT INTO lessons (node_id, part_index, ${columns('f')}, created_at)
+    SELECT f.node_id, (f.seq + 1) / 2, ${values('f')},
+      COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', f.created_at), ${LESSON_NOW})
+    ${toMove}
+    ORDER BY f.node_id, f.seq
+  `);
+  const moved = db.transaction(() => {
+    movePrevious.run();
+    return moveParts.run().changes;
+  })();
+  if (moved > 0) console.log(`[Migration] Kept ${moved} lesson part(s) as the learner's record`);
+} catch (e) {
+  console.error('[Migration] lessons table (non-fatal):', e.message);
 }
 
 // Paper practice (work-it-on-paper exercises graded from a photo).
@@ -1492,24 +1831,38 @@ try {
   removed += db.prepare(`DELETE FROM quiz_attempts WHERE quiz_id NOT IN (SELECT id FROM quizzes)`).run().changes;
   removed += db.prepare(`DELETE FROM documents WHERE node_id IS NOT NULL AND node_id NOT IN (SELECT id FROM nodes)`).run().changes;
   removed += db.prepare(`DELETE FROM document_chunks WHERE document_id NOT IN (SELECT id FROM documents)`).run().changes;
+  // The sweeps below are over tables that may not be there yet: made by a later
+  // block on a first boot, or by sqlite-vec once embeddings are stored (and not
+  // readable at all without the extension). Those are skipped by name; any
+  // other failure is logged with its table and the next sweep still runs.
+  const sweepIfThere = (table, sql, needsVec = false) => {
+    if (needsVec && !vecAvailable) return;
+    if (!db.prepare('SELECT 1 FROM sqlite_master WHERE name = ?').get(table)) return;
+    try {
+      removed += db.prepare(sql).run().changes;
+    } catch (e) {
+      console.error(`[Cleanup] Orphan sweep of ${table} failed (${e.code || 'error'}): ${e.message}`);
+    }
+  };
   // vec_chunks (sqlite-vec) is keyed by chunk id but is NOT a real FK, so the
   // cascade above can't reach it — sweep any vector whose chunk is gone.
-  try { removed += db.prepare(`DELETE FROM vec_chunks WHERE rowid NOT IN (SELECT id FROM document_chunks)`).run().changes; } catch (_) { /* table not created yet / vec unavailable */ }
+  sweepIfThere('vec_chunks', `DELETE FROM vec_chunks WHERE rowid NOT IN (SELECT id FROM document_chunks)`, true);
   // vec_nodes is the same story one level up: keyed by node id, no FK, so a
   // deleted topic leaves its vector behind to be matched against forever.
-  try { removed += db.prepare(`DELETE FROM vec_nodes WHERE rowid NOT IN (SELECT id FROM nodes)`).run().changes; } catch (_) { }
+  sweepIfThere('vec_nodes', `DELETE FROM vec_nodes WHERE rowid NOT IN (SELECT id FROM nodes)`, true);
   removed += db.prepare(`DELETE FROM chat_messages WHERE node_id IS NOT NULL AND node_id NOT IN (SELECT id FROM nodes)`).run().changes;
   // A conversation is deleted with its messages in one transaction; this is the
   // net under that, and the table does not exist before its migration has run.
-  try { removed += db.prepare(`DELETE FROM chat_messages WHERE conversation_id IS NOT NULL AND conversation_id NOT IN (SELECT id FROM chat_conversations)`).run().changes; } catch (_) { }
-  // Study time is created after this sweep on a first boot, hence the try.
-  try { removed += db.prepare(`DELETE FROM study_time WHERE node_id NOT IN (SELECT id FROM nodes)`).run().changes; } catch (_) { }
+  sweepIfThere('chat_conversations', `DELETE FROM chat_messages WHERE conversation_id IS NOT NULL AND conversation_id NOT IN (SELECT id FROM chat_conversations)`);
+  // Study time is created after this sweep on a first boot.
+  sweepIfThere('study_time', `DELETE FROM study_time WHERE node_id NOT IN (SELECT id FROM nodes)`);
 
   // Optional tables (created in later migration blocks).
-  try { removed += db.prepare(`DELETE FROM node_mastery WHERE node_id NOT IN (SELECT id FROM nodes)`).run().changes; } catch (_) { }
-  try { removed += db.prepare(`DELETE FROM mastery_evidence WHERE node_id NOT IN (SELECT id FROM nodes)`).run().changes; } catch (_) { }
-  try { removed += db.prepare(`DELETE FROM feed_items WHERE node_id NOT IN (SELECT id FROM nodes)`).run().changes; } catch (_) { }
-  try { removed += db.prepare(`DELETE FROM paper_attempts WHERE node_id NOT IN (SELECT id FROM nodes)`).run().changes; } catch (_) { }
+  sweepIfThere('node_mastery', `DELETE FROM node_mastery WHERE node_id NOT IN (SELECT id FROM nodes)`);
+  sweepIfThere('mastery_evidence', `DELETE FROM mastery_evidence WHERE node_id NOT IN (SELECT id FROM nodes)`);
+  sweepIfThere('feed_items', `DELETE FROM feed_items WHERE node_id NOT IN (SELECT id FROM nodes)`);
+  sweepIfThere('lessons', `DELETE FROM lessons WHERE node_id NOT IN (SELECT id FROM nodes)`);
+  sweepIfThere('paper_attempts', `DELETE FROM paper_attempts WHERE node_id NOT IN (SELECT id FROM nodes)`);
 
   if (removed > 0) {
     console.log(`[Cleanup] Removed ${removed} orphaned row(s) left over from before foreign-key enforcement`);
@@ -1524,7 +1877,9 @@ try {
        WHERE is_note = 1 AND (scheduled_start IS NOT NULL OR scheduled_end IS NOT NULL)`
     ).run().changes;
     if (fixed > 0) console.log(`[Cleanup] Cleared schedule dates from ${fixed} note(s)`);
-  } catch (_) { }
+  } catch (e) {
+    console.error(`[Cleanup] Clearing schedule dates from notes failed (${e.code || 'error'}): ${e.message}`);
+  }
 } catch (e) {
   console.error('[Cleanup] Orphan cleanup failed (non-fatal):', e.message);
 }
@@ -1576,6 +1931,14 @@ addColumnIfMissing('projects', 'generated_by', 'TEXT DEFAULT NULL');
 // own column rather than overloading one that something already reads.
 addColumnIfMissing('media_files', 'generated_by', 'TEXT DEFAULT NULL');
 
+// **What a model-written check bank was written from** (server/studyMaterial.js
+// `checkLessons`): `lesson` = from the topic's written lessons, so it asks only
+// what they taught, and once it can hold a check it replaces the app's unanswered
+// older banks of the topic (`retireOutlineBanks`). NULL = from the topic's
+// outline alone (a head start, a
+// check taken before the last part, a bank from before this column, an import).
+addColumnIfMissing('quizzes', 'origin', 'TEXT DEFAULT NULL');
+
 // **What the deck's author printed on the QUESTION beside the word.** Anki's
 // card template is the only thing that knows this — a vocabulary deck's is `{{Word}}` then
 // `{{Sentence}}` — and the importer used to flatten every field but the prompt
@@ -1607,6 +1970,22 @@ addColumnIfMissing('flashcards', 'learning_steps', 'INTEGER DEFAULT 0');
 // stored due date stays where it was. A 0 would read as a real, fully decayed
 // trace.
 addColumnIfMissing('flashcards', 'stability_fast', 'REAL DEFAULT NULL');
+
+// **What a card in a language course says aloud, line by line** (server/speechMarks.js):
+// a JSON list of `{at, text, lang?, voices}` the model that wrote the card chose,
+// checked against the card's own lines. NULL = not marked (an Anki import, an
+// older course, a hand-written or learner-edited card): the client's rules
+// (`spokenLine`) decide its speakers. `[]` = marked, nothing to say.
+addColumnIfMissing('flashcards', 'say', 'TEXT DEFAULT NULL');
+
+// **Where a model-written card came from** (server/lessonCards.js): `lesson` =
+// written from the topic's own lesson text, so the lesson's end lists it and a
+// learner can take it out there. NULL = any other path (a hand-made card, an
+// import, a card written from the outline alone). `term` is the word, phrase or
+// term the card teaches, as the lesson wrote it: the key the course-wide dedupe
+// compares, so "What does de fiets mean?" and "Translate: de fiets" are one card.
+addColumnIfMissing('flashcards', 'origin', 'TEXT DEFAULT NULL');
+addColumnIfMissing('flashcards', 'term', 'TEXT DEFAULT NULL');
 
 // **What this node IS**: `topic` (something that can be taught, proven, embedded
 // and drawn on the map) or `pagination` (a slice the importer cut out of a
@@ -1951,6 +2330,20 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_node_sources_document ON node_sources(document_id);
 `);
 
+// A topic that sets other topics of its course side by side
+// (server/comparisonTopics.js): a course for telling things apart ends with
+// one. One row per topic it compares, `position` their course order. Goes
+// with either node.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS topic_comparisons (
+    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    compared_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (node_id, compared_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_topic_comparisons_compared ON topic_comparisons(compared_id);
+`);
+
 // The assistant's conversations (server/chatConversations.js). The per-topic
 // tutor and the one global thread became one assistant with a list of threads;
 // the migration files every existing message into one, so nothing said before
@@ -1972,6 +2365,40 @@ try {
   if (made) console.log(`[db] filed earlier chat messages into ${made} conversation(s)`);
 } catch (e) {
   console.error('[db] could not file chat messages into conversations:', e.message);
+}
+
+// Searching the conversations (server/chatSearch.js). `chat_messages_fts`
+// holds each message's words as the learner reads them, which only JavaScript
+// can work out, so these triggers are plain SQL that keep the index honest: a
+// written or edited message is queued in `chat_search_stale` and indexed by
+// the next search, and an edit or a delete takes the old words out AT ONCE, so
+// a deleted message's text never waits in the index. Plain SQL, not a function
+// the app registers: a connection without it (a tool, an older build opening
+// this library) would fail every chat write. Each start queues any message the
+// index lacks (every one, the first time) and drops rows whose message is gone.
+// The tokenizer folds case and Latin accents ("creme" finds "crème"); it
+// leaves Russian ё alone, so chatSearch.js stores and asks ё as е.
+try {
+  db.exec(`
+    CREATE VIRTUAL TABLE IF NOT EXISTS chat_messages_fts USING fts5(body, tokenize = 'unicode61 remove_diacritics 2');
+    CREATE TABLE IF NOT EXISTS chat_search_stale (message_id INTEGER PRIMARY KEY);
+    CREATE TRIGGER IF NOT EXISTS chat_messages_search_ai AFTER INSERT ON chat_messages BEGIN
+      INSERT OR IGNORE INTO chat_search_stale (message_id) VALUES (new.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS chat_messages_search_au AFTER UPDATE OF content ON chat_messages BEGIN
+      DELETE FROM chat_messages_fts WHERE rowid = old.id;
+      INSERT OR IGNORE INTO chat_search_stale (message_id) VALUES (new.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS chat_messages_search_ad AFTER DELETE ON chat_messages BEGIN
+      DELETE FROM chat_messages_fts WHERE rowid = old.id;
+      DELETE FROM chat_search_stale WHERE message_id = old.id;
+    END;
+    INSERT OR IGNORE INTO chat_search_stale (message_id)
+      SELECT id FROM chat_messages WHERE id NOT IN (SELECT rowid FROM chat_messages_fts);
+    DELETE FROM chat_messages_fts WHERE rowid NOT IN (SELECT id FROM chat_messages);
+  `);
+} catch (e) {
+  console.error('[db] chat search index unavailable:', e.message);
 }
 
 // Time actually spent studying (server/studyTime.js): milliseconds per topic,
@@ -2343,6 +2770,34 @@ addColumnIfMissing('answer_attempts', 'subject', 'TEXT');
 // course's last "Not now" on its offer (ISO), which starts the clock again.
 addColumnIfMissing('exam_papers', 'look_back', 'INTEGER NOT NULL DEFAULT 0');
 addColumnIfMissing('projects', 'look_back_skipped_at', 'TEXT DEFAULT NULL');
+// A file the vault could not read keeps the key its reason was filled from and
+// the values (JSON), so the reason reads in the learner's language on every
+// later visit (routes/documents.js). NULL on older rows: they show the English.
+addColumnIfMissing('documents', 'error_key', 'TEXT DEFAULT NULL');
+addColumnIfMissing('documents', 'error_params', 'TEXT DEFAULT NULL');
+// A review's FSRS-7 fast trace beside its slow one. The fast trace can stand far
+// above any slow stability the card ever had, so an undo that restores it is
+// checked against the trace it held before that review (server/scheduleBounds.js).
+// NULL on rows from before, and on imported history.
+addColumnIfMissing('review_log', 'stability_fast_before', 'REAL DEFAULT NULL');
+addColumnIfMissing('review_log', 'stability_fast_after', 'REAL DEFAULT NULL');
+// An imported review taken over from a card of a deleted deck when the deck was
+// imported again (reviewLog.js): the card it came from. A purge of the card
+// that took it hands it back (the trigger beside the soft-delete ones below),
+// so Undo of that import leaves the deleted deck its history. A plain id, not
+// a foreign key: the card it names may be purged first. NULL on every other row.
+addColumnIfMissing('review_log', 'reclaimed_from', 'INTEGER DEFAULT NULL');
+// The New course form's Size row (courseSize.js SIZE_CHOICES), kept so a
+// continued creation writes its remaining phases at the size the learner
+// asked for. NULL on courses from before the row, and on hand-made ones: Auto.
+addColumnIfMissing('projects', 'size_choice', 'TEXT DEFAULT NULL');
+// The parts of a learner's message they did not type themselves (text pasted
+// or dropped into the composer, a screen's prefilled question, an answer
+// tapped under the assistant's question), as a JSON array of those texts. Read
+// by server/rememberLine.js only: a sentence offered for About you must come
+// from words they typed. `[]`: all of it was typed. NULL: a row from before
+// this column, or not the learner's; nothing in it counts as typed.
+addColumnIfMissing('chat_messages', 'untyped', 'TEXT DEFAULT NULL');
 // A topic's misses and right answers in time order, read per topic by the slip
 // rule (fading.js SLIPPED_TOPIC) on every recall round and by recallOrder's
 // "right since"; surface last, since the "right since" reads name none.
@@ -2352,6 +2807,9 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_question_log_node_correct ON question_lo
 // course, under the name the learner knows, with every topic and answer in it;
 // only the row that marked it goes, so nothing treats it as special again.
 db.prepare("DELETE FROM settings WHERE key = 'inbox_project_id'").run();
+// The daily briefing is gone, and with it the only reader and writer of its
+// cached copy.
+db.prepare("DELETE FROM settings WHERE key = 'today_briefing'").run();
 
 // A per-project setting names its project by uuid (`deck_new_per_day_<uuid>`):
 // an integer id means a different project in another copy of the library.
@@ -2447,6 +2905,68 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_schedule_events_card ON schedule_events(card_id, id);
 `);
 
+// The AI tasks a person started, kept while they are queued or running
+// (server/taskStore.js; the queue itself lives in memory, server/tasks.js). A
+// row still `queued` or `running` when the app starts belongs to a process
+// that ended under it, and becomes `interrupted` until the learner dismisses
+// it. Local bookkeeping: server/syncTables.js lists it under `device`, a class
+// isSyncedTable() refuses, so no sync sends its rows, and no export reads it
+// (only taskStore.js does); a copy of the whole file holds it like any table.
+// `meta` is the task's public meta (what a screen reads to try it again),
+// `origin` its closed-vocabulary origin, both JSON.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_tasks (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    label TEXT,
+    label_key TEXT,
+    label_params TEXT,
+    project_id INTEGER,
+    node_id INTEGER,
+    project_name TEXT,
+    project_color TEXT,
+    origin TEXT,
+    meta TEXT,
+    status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'interrupted')),
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    interrupted_at TEXT
+  );
+`);
+
+// Instruments (server/instruments/): a small module a model wrote that makes
+// practice items or a session brief, with its manifest. A version is immutable
+// and named by its content (`version`, a sha256); a fix is a new row under the
+// same `instrument_uuid`. Course content, synced with a uuid (the loop below
+// gives it its trigger). `instrument_checks` keeps each check report against
+// the version it checked: a cache, never synced, because a device runs the
+// checks itself rather than trusting another's report.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS instruments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT,
+    instrument_uuid TEXT NOT NULL,
+    version TEXT NOT NULL,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    node_id INTEGER REFERENCES nodes(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('item', 'session')),
+    manifest TEXT NOT NULL,
+    code TEXT NOT NULL,
+    built_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (${NOW_ISO}),
+    UNIQUE (project_id, version)
+  );
+  CREATE INDEX IF NOT EXISTS idx_instruments_instrument ON instruments(instrument_uuid);
+  CREATE TABLE IF NOT EXISTS instrument_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    instrument_id INTEGER NOT NULL REFERENCES instruments(id) ON DELETE CASCADE,
+    checked_at TEXT NOT NULL DEFAULT (${NOW_ISO}),
+    passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
+    report TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_instrument_checks_instrument ON instrument_checks(instrument_id, id);
+`);
+
 // A portable uuid on every synced table (server/syncTables.js), after the
 // first four above. Same pattern: a column, an AFTER INSERT trigger that gives
 // a new row a random uuid, a UNIQUE index. Rows that predate the column are
@@ -2519,16 +3039,78 @@ db.transaction(() => {
         OR EXISTS (SELECT 1 FROM projects WHERE id = NEW.project_id AND deleted_at IS NOT NULL))
       BEGIN SELECT RAISE(ABORT, 'The topic or course this belongs to was deleted.'); END;
   `);
+  // A card removed for good gives the imported reviews it took over back to
+  // the card they came from, while that one is still kept (deleted, so it can
+  // be restored). Before the delete, so its cascade no longer reaches them;
+  // the cascade from a purged topic or course fires it too.
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS flashcards_reclaimed_reviews_back BEFORE DELETE ON flashcards
+    BEGIN
+      UPDATE review_log SET card_id = reclaimed_from, reclaimed_from = NULL
+        WHERE card_id = OLD.id AND reclaimed_from IS NOT NULL AND reclaimed_from <> OLD.id
+          AND EXISTS (SELECT 1 FROM flashcards f WHERE f.id = review_log.reclaimed_from);
+    END;
+  `);
 })();
+
+// A lesson part with no stamp of the topic it was written from (one moved in
+// from before the stamp, or written by a tool that leaves it off) is stamped
+// with the topic as it is now: later than it was written, so an edit after
+// this can only be an edit after the part was written (server/topicSource.js).
+// A deleted topic's parts are stamped when it is restored. After the views,
+// which the fingerprint reads.
+try {
+  stampUnstampedLessons(db);
+} catch (e) {
+  console.error('[Migration] stamping lessons with their topic (non-fatal):', e.message);
+}
+
+// A course written in one call (server/shortCourses.js) is finished once its
+// topics are written, and `writeCourse` now writes `creation_finished` 1 with
+// them (server/creationState.js). One written before that still has NULL, and
+// a NULL course is read from its outline: model-written top rows with nothing
+// under them, which is how a stopped run's empty phases look. So older ones
+// with topics are marked finished here, after every column above exists and
+// before anything reads the flag (routes/createProject.js reads it as it
+// loads, for the notice of a run the app was closed in). One whose call failed
+// has no topics: it stays NULL, never written, and keeps its Retry. Topics in
+// Recently deleted count too: a course deleted with its topics may be restored
+// later, and must come back finished. Runs on every start and changes nothing
+// once no older course is left.
+try {
+  const marked = db.prepare(`
+    UPDATE projects SET creation_finished = 1
+    WHERE creation_finished IS NULL AND made_from IS NOT NULL
+      AND EXISTS (SELECT 1 FROM nodes n WHERE n.project_id = projects.id AND n.is_note = 0)
+  `).run().changes;
+  if (marked > 0) console.log(`[Migration] Marked ${marked} course(s) written in one call as finished`);
+} catch (e) {
+  console.error(`[Migration] Marking courses written in one call as finished failed (${e.code || 'error'}): ${e.message}`);
+}
 
 // The schema is now current for this build. Recorded LAST, after every CREATE
 // TABLE, every `addColumnIfMissing` and every table rebuild above — a stamp
 // written earlier would mark the database as migrated by a run that then threw
 // halfway, and the next start would skip both the migration and its snapshot.
+// With the version go the code that migrated and the schema it left
+// (schemaGuard.js): the next start compares them to know whether it will
+// change anything, whatever the version says.
 try {
-  const v = currentAppVersion();
-  if (v) db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('app_version', v);
-} catch { /* a stamp is bookkeeping; never fatal */ }
+  const stamp = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  db.transaction(() => {
+    const v = currentAppVersion();
+    if (v) stamp.run('app_version', v);
+    stamp.run('schema_fingerprint', schemaFingerprint(db));
+    if (MIGRATION_CODE) stamp.run('schema_code', MIGRATION_CODE);
+    else db.prepare("DELETE FROM settings WHERE key = 'schema_code'").run();
+    // The attempt finished: its copy is no longer the one to keep on a retry.
+    db.prepare("DELETE FROM settings WHERE key = 'migration_attempt'").run();
+  })();
+} catch (e) {
+  // Not fatal: the library is migrated. Without the stamp the next start only
+  // takes one more copy than it needed.
+  console.error(`[DB] Could not record the version and schema this start left (${e.code || 'error'}): ${e.message}`);
+}
 bootMark('schema');
 
 /** The file this process opened — for the desktop status panel and the logs. */

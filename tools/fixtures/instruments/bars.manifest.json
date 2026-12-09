@@ -1,0 +1,11 @@
+{
+  "contract": 1,
+  "kind": "item",
+  "skill": "Compare lengths at a glance",
+  "knobs": {
+    "gap": { "type": "choice", "values": [8, 20], "weights": [1, 1] }
+  },
+  "input": { "kind": "multiple_choice" },
+  "proof": { "measure": "correct", "right": 9, "of": 10 },
+  "exposure": { "ms": 1500 }
+}

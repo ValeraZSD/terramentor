@@ -258,7 +258,7 @@ check('a teaches that is not a boolean is ignored, and says so', [oddTeach.proje
 check('the round-trip fields are named, and are not brief fields',
     [ROUND_TRIP_PROJECT_FIELDS, ROUND_TRIP_NODE_FIELDS,
         [...(ROUND_TRIP_PROJECT_FIELDS || []), ...(ROUND_TRIP_NODE_FIELDS || [])].some(f => READ_PROJECT_FIELDS.includes(f) || READ_NODE_FIELDS.includes(f))],
-    [['teaches', 'learning_language', 'search_words'], ['role', 'photos'], false]);
+    [['teaches', 'learning_language', 'search_words'], ['role', 'generated_by', 'photos'], false]);
 
 console.log('\n--- the authoring brief still describes the importer that exists ---');
 const { OUTLINE_BRIEF, MATERIAL_BRIEF, buildOutlineBrief, buildMaterialBrief } = await import(B + 'authoringBrief.js');
@@ -577,6 +577,12 @@ check('a card is the row: the supporting lines keep their column names',
 check('an absent supporting line is null, never the empty string', cardsOk.nodes[0].flashcards[0].extra_front, null);
 check('media travels by NAME, on the side it was written on',
     cardsOk.nodes[0].flashcards[1].media, { front: [{ name: 'nl_9b8ab8622aef7747.mp3', kind: 'audio' }] });
+// `at` is the card line a clip belongs to; the card draws the clip beside it.
+const anchored = (at) => withCards([{ ...LISTEN, media: { front: [{ name: 'a.mp3', kind: 'audio', at }] } }]).nodes[0].flashcards[0].media;
+check('a clip keeps the line it belongs to', anchored('het huis'), { front: [{ name: 'a.mp3', kind: 'audio', at: 'het huis' }] });
+check('...a line longer than a card side is dropped whole, never cut, and the clip kept',
+    anchored('x'.repeat(LIMITS.cardSide + 1)), { front: [{ name: 'a.mp3', kind: 'audio' }] });
+check('...and an `at` that is not text is dropped', [anchored(42), anchored('  ')], [{ front: [{ name: 'a.mp3', kind: 'audio' }] }, { front: [{ name: 'a.mp3', kind: 'audio' }] }]);
 check('a topic with no cards gets an empty array, never undefined', tree(leaf()).nodes[0].flashcards, []);
 check('a node with cards is not a leaf with more children — the cards are not nodes',
     tree(leaf({ flashcards: [CARD] })).count, 1);
@@ -669,6 +675,17 @@ check('a mark that is not a model name is dropped, never the question', [oddMark
 check('...and says so', /generated_by/.test(oddMark.warnings[0] || ''), true);
 check('an absurdly long mark is dropped the same way',
     'generated_by' in withQuestions([{ ...MC, generated_by: 'm'.repeat(LIMITS.modelName + 1) }]).nodes[0].questions[0], false);
+// Settings accept a model id up to some length, and the app stamps what it
+// wrote with that id; an export of it must import with its mark. The longest
+// id is read from the settings row's own check, not from LIMITS.
+const { SETTINGS } = await import(B + 'settingsSchema.js');
+const settingsTakes = (n) => { try { SETTINGS.ai_model.validate('m'.repeat(n)); return true; } catch { return false; } };
+let longestModelId = 1;
+while (longestModelId < 10_000 && settingsTakes(longestModelId + 1)) longestModelId++;
+check('the longest model id Settings accept is kept as a question\'s mark',
+    withQuestions([{ ...MC, generated_by: 'm'.repeat(longestModelId) }]).nodes[0].questions[0].generated_by, 'm'.repeat(longestModelId));
+check('...and as a card\'s',
+    withCards([{ ...CARD, generated_by: 'm'.repeat(longestModelId) }]).nodes[0].flashcards[0].generated_by, 'm'.repeat(longestModelId));
 const cardByModel = withCards([{ ...CARD, generated_by: 'qwen3.6-35b' }, LISTEN]);
 check('a card keeps the model the file says wrote it', cardByModel.nodes[0].flashcards[0].generated_by, 'qwen3.6-35b');
 check('...and a card with no mark keeps its old shape', Object.keys(cardByModel.nodes[0].flashcards[1]), ['front', 'back', 'extra', 'extra_front', 'media']);

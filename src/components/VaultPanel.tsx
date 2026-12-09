@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { api } from '../api';
-import { Document } from '../types';
+import { Document, UploadedDocument } from '../types';
 import {
     Download, FileText, FileSpreadsheet, FileCode, Presentation, File as FileIcon,
     Trash2, ExternalLink, Loader2, AlertCircle, X, Eye, Sigma,
@@ -11,7 +11,10 @@ import { IconButton, IconLink } from './ui/Button';
 import DocumentTextDialog, { TextDocument } from './DocumentTextDialog';
 import i18n, { k } from '../i18n';
 import { num } from '../utils/numberFormat';
+import { serverText } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
+import OwnLine from './ui/OwnLine';
+import { KEEP_ORIGINAL_BYTES, MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
 
 // Anything binary that the server can't read as text is rejected on upload and
 // surfaced as a "failed" doc, so we intentionally don't restrict selection here
@@ -247,19 +250,42 @@ export default function VaultPanel({
             return;
         }
 
+        // Too big to read at all: said here, never sent.
+        const mb = (bytes: number) => Math.round(bytes / 1024 / 1024);
+        files.filter(f => f.size > MAX_FILE_BYTES).forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.name }),
+            tr("Over the {{mb}} MB limit for one file.", { mb: mb(MAX_FILE_BYTES) })));
+        const sendable = files.filter(f => f.size <= MAX_FILE_BYTES);
+        if (!sendable.length) return;
+
         setUploading(true);
         try {
-            const { documents } = await api.uploadDocumentFiles(files, { projectId, nodeId });
-            const ok = documents.filter(d => d.ok).length;
-            const failed = documents.filter(d => !d.ok);
-            if (ok) addToast('success', tr("Added {{count}} files to the vault", { count: ok }));
-            failed.forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), f.error));
+            // In batches, one after another: one request carries at most one
+            // largest file (server/routes/documents.js).
+            // Each batch says what it did as it lands, so a later one failing
+            // does not hide what the earlier ones added.
+            for (const batch of uploadBatches(sendable, f => f.size)) {
+                const { documents } = await api.uploadDocumentFiles(batch, { projectId, nodeId });
+                reportBatch(documents);
+            }
             await refresh();
         } catch (e: any) {
             addToast('error', tr("Upload failed"), e.message);
+            // The batches before the failed one were added.
+            await refresh(true);
         } finally {
             setUploading(false);
         }
+    };
+
+    const reportBatch = (documents: UploadedDocument[]) => {
+        const ok = documents.filter(d => d.ok).length;
+        const failed = documents.filter(d => !d.ok);
+        if (ok) addToast('success', tr("Added {{count}} files to the vault", { count: ok }));
+        documents.filter(d => d.ok && d.text_only).forEach(d => addToast('info', tr("Only the text of \"{{title}}\" is kept", { title: d.title }),
+            tr("The file is over {{mb}} MB, so the file itself is not stored.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) })));
+        documents.filter(d => d.ok && d.truncated).forEach(d => addToast('info', tr("Only part of \"{{title}}\" is used", { title: d.title }),
+            tr("Only the first part of its text is used: it is longer than one file may be.")));
+        failed.forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
     };
 
     const handleDeleteDoc = async (doc: Document) => {
@@ -307,7 +333,7 @@ export default function VaultPanel({
                     {uploading ? tr("Processing…") : tr("Drop files or click to upload")}
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                    {tr("PDF, Office & any text-based file (code, configs…) · used as AI context · max 25 MB each")}
+                    {tr("PDF, Office & any text-based file (code, configs…) · used as AI context · up to {{mb}} MB each", { mb: Math.round(MAX_FILE_BYTES / 1024 / 1024) })}
                 </span>
             </button>
             <input
@@ -325,7 +351,7 @@ export default function VaultPanel({
                         <li key={`${f.name}:${f.size}:${i}`} className="flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40">
                             <FileKindIcon type={displayKind(undefined, f.name)} />
                             <div className="min-w-0 flex-1">
-                                <div className="truncate text-sm text-slate-700 dark:text-slate-200">{f.name}</div>
+                                <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{f.name}</OwnLine></div>
                                 <div className="text-xs text-slate-500 dark:text-slate-400">{tr("{{humanSize}} · will be processed on create", { humanSize: humanSize(f.size) })}</div>
                             </div>
                             <IconButton size="sm" onClick={() => onStagedFilesChange!(staged.filter((_, idx) => idx !== i))} label={tr("Remove")} icon={<X className="w-4 h-4" />} />
@@ -351,10 +377,12 @@ export default function VaultPanel({
                                         ? <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
                                         : <FileKindIcon type={displayKind(doc.file_type, doc.original_filename)} />}
                                     <div className="min-w-0 flex-1">
-                                        <div className="truncate text-sm text-slate-700 dark:text-slate-200">{doc.title}</div>
-                                        <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                        <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{doc.title}</OwnLine></div>
+                                        {/* A failed file's reason wraps: it is the one line the reader
+                                            must read whole, and a translated one runs longer. */}
+                                        <div className={`text-xs text-slate-500 dark:text-slate-400 ${doc.status === 'failed' ? 'break-words' : 'truncate'}`}>
                                             {doc.status === 'failed'
-                                                ? <span className="text-red-500">{tr("Failed: {{error}}", { error: doc.error })}</span>
+                                                ? <span className="text-red-500">{tr("Failed: {{error}}", { error: serverText(doc) })}</span>
                                                 : <>
                                                     {(doc.file_type === 'text'
                                                         ? (extOf(doc.original_filename || '') || 'text')

@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { ErrorBoundary, DefaultErrorFallback } from './ErrorBoundary';
 import { checkFreshness, reloadOntoNewBuild } from '../utils/freshness';
+import { confirmUnreachable } from '../utils/serverReach';
+import { useServerDown } from '../hooks/useServerDown';
+import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
 
 /**
  * A route downloaded when first opened, with an error screen that offers the only
@@ -55,12 +58,24 @@ type Loader = () => Promise<{ default: ComponentType<never> }>;
 interface Chunk { attempt: number; Component: ComponentType<Record<string, unknown>> }
 
 const chunks = new Map<string, Chunk>();
+/** Routes whose module has arrived, by name: these render at once, with no
+ *  suspension and so no blank frame. */
+const loaded = new Map<string, ComponentType<Record<string, unknown>>>();
+const preloading = new Set<string>();
 
-/** The lazy for this route, made once and then held across every remount. */
+/** The loader, recording the module the moment it arrives. */
+function recording(name: string, load: Loader): () => Promise<{ default: ComponentType<never> }> {
+    return () => load().then((m) => { loaded.set(name, m.default as ComponentType<Record<string, unknown>>); return m; });
+}
+
+/** The component for this route, made once and then held across every remount:
+ *  the module itself when it is already here, else a lazy. A held lazy is kept
+ *  even after it resolves, since swapping it for the module would remount the
+ *  screen. */
 function chunkFor(name: string, load: Loader): Chunk {
     const held = chunks.get(name);
     if (held) return held;
-    const made: Chunk = { attempt: 0, Component: lazy(load as never) };
+    const made: Chunk = { attempt: 0, Component: loaded.get(name) ?? lazy(recording(name, load) as never) };
     chunks.set(name, made);
     return made;
 }
@@ -68,15 +83,42 @@ function chunkFor(name: string, load: Loader): Chunk {
 /** Start again from a fresh lazy — for a route that loaded and then crashed. */
 function remountChunk(name: string, load: Loader): void {
     const held = chunks.get(name);
-    chunks.set(name, { attempt: (held?.attempt ?? 0) + 1, Component: lazy(load as never) });
+    chunks.set(name, { attempt: (held?.attempt ?? 0) + 1, Component: loaded.get(name) ?? lazy(recording(name, load) as never) });
+}
+
+/**
+ * Fetch a route's module before it is opened, so the first visit draws the
+ * screen at once instead of a blank page while the module arrives. A failure
+ * is silent here: the visit then fails through the boundary below, which
+ * offers the reload, exactly as it would have without the preload.
+ */
+export function preloadRouteChunk<P>(name: string, load: () => Promise<{ default: ComponentType<P> }>): Promise<void> {
+    if (loaded.has(name) || preloading.has(name)) return Promise.resolve();
+    preloading.add(name);
+    return recording(name, load as Loader)().then(() => undefined, () => undefined)
+        .finally(() => preloading.delete(name));
 }
 
 /**
  * The screen for a route that was not downloaded. Not "something went wrong":
- * a rebuild under an open page is ordinary, so it says what to do.
+ * a rebuild under an open page is ordinary, so it says what to do. Unless the
+ * computer cannot be reached: then nothing was updated, a reload would find
+ * nothing either, and the screen is one more that did not load (`LoadFailed`),
+ * asked for again when the computer answers.
  */
 function ChunkFailureScreen({ onReload }: { onReload: () => void }) {
     const { t } = useTranslation();
+    const down = useServerDown();
+    // Always waiting: this screen IS the failure. Passing `down` would read
+    // false at the very moment the computer comes back, and never reload.
+    // A reload, not a remount: the browser holds the failed import as failed
+    // (above), so only a reload asks for the module again.
+    useReloadOnReturn(true, onReload);
+    if (down) {
+        return (
+            <LoadFailedPage title={t("Couldn't open this screen")} waiting={t("Waiting for this screen")} onRetry={onReload} />
+        );
+    }
     return (
         <div className="h-full flex items-center justify-center p-6">
             <div className="max-w-md w-full bg-white dark:bg-slate-800 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 p-6 text-center">
@@ -129,7 +171,9 @@ export default function RouteChunk<P extends object>({ name, load, props, fallba
             // for the route the reader just moved to.
             key={`${name}:${chunk.attempt}`}
             componentName={name}
-            onError={(error) => { if (isChunkLoadError(error)) void checkFreshness(true); }}
+            // A chunk that did not come may be a computer gone: the probe says
+            // which, before the screen blames an update.
+            onError={(error) => { if (isChunkLoadError(error)) { void confirmUnreachable(); void checkFreshness(true); } }}
             onReset={() => { remountChunk(name, load as Loader); rerender(); }}
             fallback={(error, reset) => (
                 isChunkLoadError(error)

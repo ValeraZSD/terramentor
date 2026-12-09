@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { ArrowRight, Play, RotateCcw } from 'lucide-react';
 import { useStore } from '../../store';
 import { MOD_KEY, usePhysicalKeyboard, usePointerVerb } from '../../utils/platform';
@@ -73,7 +73,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
     const setKeyShortcuts = useStore(s => s.setKeyShortcuts);
     const hasKeyboard = usePhysicalKeyboard();
     const pointerVerb = usePointerVerb();
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const system = useSystemPreferences();
     const canSpeak = speechAvailable();
     const voices = useVoiceLanguages(active && a11y.readAloud);
@@ -127,7 +127,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                 <SettingRow
                     label={tr("Contrast")}
                     hint={contrastHint}
-                    block
+                    fill
                     control={
                         <SegmentedControl<ContrastPref>
                             label={tr("Contrast")}
@@ -144,7 +144,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                 <SettingRow
                     label={tr("Motion")}
                     hint={motionHint}
-                    block
+                    fill
                     control={
                         <SegmentedControl<MotionPref>
                             label={tr("Motion")}
@@ -193,7 +193,7 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
                         key={field}
                         label={label}
                         hint={hint}
-                        block
+                        fill
                         control={
                             <SegmentedControl<SpacingLevel>
                                 label={label}
@@ -287,8 +287,8 @@ export default function AccessibilitySettings({ active }: { active: boolean }) {
             <SettingGroup title={tr("Time and answers")}>
                 <SettingRow
                     label={tr("Time limits")}
-                    hint={drillTimeScale === 'off' ? tr("Timed drills run without a clock.") : tr("More time on every timed drill, or no clock at all.")}
-                    block
+                    hint={drillTimeScale === 'off' ? tr("Timed drills and mock exams run without a clock.") : tr("More time on every timed drill and mock exam, or no clock at all.")}
+                    fill
                     control={
                         <SegmentedControl<DrillTimeScale>
                             label={tr("Time limits")}

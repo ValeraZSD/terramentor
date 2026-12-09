@@ -178,7 +178,7 @@ section('7. read aloud and motion follow the reader, not the page around them');
     // On a card's back the question copy is skipped: the learner heard it a
     // moment ago, so the back reads only the answer (Anki, Quizlet).
     check('a flipped card reads only the answer',
-        /<div data-read-skip=\{flipped \|\| undefined\} className="contents">\s*<p[\s\S]*?<CardText content=\{front\} \/>[\s\S]*?\{contextRows\}\s*<\/div>/.test(read('src/components/CardFace.tsx')));
+        /<div data-read-skip=\{flipped \|\| undefined\} className="contents">\s*<p[\s\S]*?<CardText content=\{front\}[^>]*\/>[\s\S]*?\{contextRows\}\s*<\/div>/.test(read('src/components/CardFace.tsx')));
     // After the voices wait the setting is read again: switched off meanwhile,
     // the button is gone and nothing on screen could stop the voice.
     const afterWait = code(btn).split('await voicesReady()')[1] ?? '';
@@ -189,7 +189,7 @@ section('7. read aloud and motion follow the reader, not the page around them');
     check('"Try it" starts nothing once the tab was left, and runs once at a time',
         /if \(!shown\.current\) return;[\s\S]*speak\('settings-test'/.test(testAfter) && /if \(testing\.current\) return;/.test(settings));
     const scroll = read('src/utils/scrollWithin.ts');
-    check('a scroll asked to be smooth is instant under reduced motion', /motionReduced\(\)/.test(code(scroll)) && /smooth && !motionReduced\(\)/.test(code(read('src/hooks/useStickToBottom.ts'))));
+    check('a scroll asked to be smooth is instant under reduced motion', /motionReduced\(\)/.test(code(scroll)) && /motionReduced\(\) \? 'auto' : 'smooth'/.test(code(read('src/hooks/useReadingScroll.ts'))));
     // No smooth scroll goes around the two helpers: a direct scrollTo /
     // scrollBy / scrollIntoView asking for 'smooth' must ask motionReduced
     // (or the reduced flag it read) in the same expression.
@@ -406,8 +406,8 @@ section('8. larger text and buttons: one switch, two floors');
     // The show button is the floor wide and sits 0.25rem in: 3.25rem left
     // typed text 5.6px under it at an 80% interface size.
     check('a password field keeps room for its show button at every interface size',
-        /data-reveal-field=""/.test(read('src/components/ui/Field.tsx')) && /className="absolute right-1 top-1\/2/.test(read('src/components/ui/Field.tsx'))
-        && /html\[data-larger-ui\] \[data-reveal-field\] \{\s*padding-right: calc\(var\(--target-floor\) \+ 0\.5rem\);/.test(css));
+        /data-reveal-field=""/.test(read('src/components/ui/Field.tsx')) && /className="absolute end-1 top-1\/2/.test(read('src/components/ui/Field.tsx'))
+        && /html\[data-larger-ui\] \[data-reveal-field\] \{\s*padding-inline-end: calc\(var\(--target-floor\) \+ 0\.5rem\);/.test(css));
     check('the course tree is wide enough for a 44px column, a title and a grip, never past 30% of its row',
         /data-course-sidebar=\{isDrawer \? undefined : ''\}/.test(sidebar) && /html\[data-larger-ui\] \[data-course-sidebar\] \{\s*min-width: min\(17\.5rem, 30%\);/.test(css)
         && /html\[data-larger-ui\] \{\s*--row-tree-reserve: calc\([\d.]+rem \+ var\(--target-floor\)\);\s*--row-outline-reserve: calc\([\d.]+rem \+ var\(--target-floor\)\);/.test(css));

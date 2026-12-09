@@ -272,6 +272,18 @@ try {
         check('a hop to another origin carries no credential header of any name', hop && leaked.length === 0, `carried: ${leaked.join(', ')}`);
         check('a hop to another origin keeps accept and user-agent', hop && hop.headers.accept === 'application/json' && hop.headers['user-agent'] === 'gate', JSON.stringify(hop?.headers || {}));
 
+        // A release download is a redirect from github.com to its file host,
+        // another origin. Without its Range the host sends the whole package:
+        // every desktop update downloaded ~125 MB instead of the changed files
+        // (1.4.0 to 1.9.0), and a cut download restarted from byte 0.
+        landed.length = 0;
+        const ranged = await settle(netSafety.safeFetch(`http://127.0.0.1:${HOP}/away`, {
+            method: 'GET', headers: { range: 'bytes=2-5', authorization: 'Bearer k7', 'user-agent': 'gate' },
+        }));
+        if (ranged.ok) await ranged.v.body?.cancel();
+        const rangedHop = landed.find(l => l.where === 'other');
+        check('a hop to another origin keeps range, and still drops authorization', rangedHop && rangedHop.headers.range === 'bytes=2-5' && !('authorization' in rangedHop.headers), JSON.stringify(rangedHop?.headers || ranged.e?.message || {}));
+
         // Headers given as an array of pairs, the third shape fetch accepts.
         landed.length = 0;
         const pairs = await settle(netSafety.safeFetch(`http://127.0.0.1:${HOP}/away`, {
@@ -405,6 +417,12 @@ try {
         const Ollama = ollamaClient.Ollama;
         const ol = Ollama ? await settle(new Ollama({ host: 'http://100.100.100.200:11434' }).list()) : { ok: true };
         check('the Ollama client refuses a metadata address', !ol.ok && (ol.e?.code === 'METADATA_ADDRESS' || /metadata/.test(ol.e?.message || '')), ol.ok ? (Ollama ? 'answered' : '(no ollamaClient.js)') : ol.e?.message);
+        // By name too, and with a stream's signal riding on its requests (the chat
+        // stream's client): the signal must not turn the name lookup off.
+        for (const [label, extra] of [['', {}], [' with a signal', { signal: new AbortController().signal }]]) {
+            const named = Ollama ? await settle(new Ollama({ host: 'http://meta.gate.test:11434', ...extra }).list()) : { ok: true };
+            check(`the Ollama client${label} refuses a name that resolves to a metadata address`, !named.ok && named.e?.code === 'METADATA_ADDRESS', named.ok ? 'answered' : `${named.e?.code || ''} ${named.e?.message}`);
+        }
         check('the address check is not a blanket private-address ban', netSafety.isMetadataAddress?.('127.0.0.1') === false && netSafety.isMetadataAddress?.('192.168.1.10') === false && netSafety.isMetadataAddress?.('169.254.169.254') === true);
 
         // A machine on the LAN typed by name: Windows answers with its fe80::

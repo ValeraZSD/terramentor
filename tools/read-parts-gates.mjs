@@ -190,7 +190,7 @@ console.log('\n--- a read part of an open topic outlives the 30-day sweep ---');
     const exists = (id) => !!db.prepare('SELECT 1 FROM feed_items WHERE id = ?').get(id);
     check('the open topic\'s read lesson part is kept', exists(keptLesson));
     check('…its answered question is still swept (the comparison is live)', !exists(sweptQuestion));
-    check('…and a finished topic\'s whole cache still goes', !exists(closedLesson));
+    check('…and a finished topic\'s read lesson part is kept too, to read again', exists(closedLesson));
 }
 
 try { db.close(); } catch { /* already closed */ }

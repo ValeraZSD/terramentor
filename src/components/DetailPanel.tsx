@@ -13,6 +13,7 @@ import MarkdownNotes from './MarkdownNotes';
 import StudyTools from './StudyTools';
 import { TopicStudyTime } from './studyTime/StudyTime';
 import TopicEvidence from './evidence/TopicEvidence';
+import TopicLesson from './TopicLesson';
 import StatusBadge from './StatusBadge';
 import ExternalSearchButton from './ExternalSearchButton';
 import { FileText, Circle, Clock, CheckCircle, MinusCircle, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck } from 'lucide-react';
@@ -20,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 import { uiLocale } from '../utils/locale';
 import { CREATION_NOTICE_TITLE, ContinueCreationNote } from './creation/ContinueCreationOffer';
+import OwnLine from './ui/OwnLine';
 
 type Tab = 'details' | 'questions';
 
@@ -177,7 +179,7 @@ export default function DetailPanel() {
     if (!node) {
         return (
             <div className="flex items-center justify-center h-full text-slate-500 dark:text-slate-400">
-                {t("Select an item to view details")}
+                {t("Select a phase, section or topic to view details")}
             </div>
         );
     }
@@ -242,9 +244,9 @@ export default function DetailPanel() {
                            that is what keeps the row one line. 8rem
                            is a width the larger-UI floor keeps (index.css).
                            With the setting off the row stays one line. */
-                        className="group flex-1 min-w-0 [html[data-larger-ui]_&]:min-w-[8rem] flex items-center gap-1.5 text-left px-2 py-1 rounded text-sm font-medium text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                        className="group flex-1 min-w-0 [html[data-larger-ui]_&]:min-w-[8rem] flex items-center gap-1.5 text-start px-2 py-1 rounded text-sm font-medium text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 transition"
                     >
-                        <span className="min-w-0 truncate">{node.title}</span>
+                        <span className="min-w-0 truncate"><OwnLine>{node.title}</OwnLine></span>
                         {/* Renaming was discoverable only by clicking text that
                             does not look clickable. Shown outright on touch,
                             which has no hover to reveal it with. */}
@@ -436,6 +438,13 @@ export default function DetailPanel() {
                             has taken, by the study clock. A note is material
                             read as part of its topic, so its time is the topic's. */}
                         {!isNote && selectedNodeId != null && <TopicStudyTime nodeId={selectedNodeId} />}
+
+                        {/* A closed topic's kept lesson, to read again. An open
+                            topic's Study page shows its parts in the stream. */}
+                        {isLeaf && !isNote && selectedNodeId != null && currentProjectId != null
+                            && (node.status === 'completed' || node.status === 'skipped') && (
+                            <TopicLesson nodeId={selectedNodeId} projectId={currentProjectId} refreshKey={node.status} />
+                        )}
 
                         {/* What the app thinks you know about this topic, and
                             the answers that say so. Work leaves only: a section's

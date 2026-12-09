@@ -9,6 +9,8 @@ import { CONTENT_TABLES, emptyDeleted, listDeleted, purge, restore } from '../so
 import { logActivity } from '../activityLog.js';
 import { apiError, keyed } from '../clientError.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
+import { healDocuments } from '../embeddings.js';
+import { resumeRestoredRecovery } from '../pdfRecovery.js';
 import { routeTable } from './routeTable.js';
 
 const app = routeTable('deleted');
@@ -29,11 +31,16 @@ app.post('/api/deleted/:table/:id/restore', (req, res) => {
     const t = target(req);
     if (!t) return res.status(400).json(apiError('Nothing of that kind can be restored.'));
     const out = restore(t.table, t.id);
-    if (out.error === 'parent_deleted') {
+    if (out.refused === 'parent_deleted') {
         return res.status(409).json({ ...keyed('What it was in is deleted too. Restore that first.'), code: 'parent_deleted' });
     }
-    if (out.error) return res.status(404).json(keyed('That is not in Recently deleted.'));
-    if (t.table === 'projects' || t.table === 'nodes') scheduleNodeSync();
+    if (out.refused) return res.status(404).json(keyed('That is not in Recently deleted.'));
+    if (t.table === 'projects' || t.table === 'nodes') {
+        scheduleNodeSync();
+        // Files that came back with it: the indexing and recovery a delete held.
+        healDocuments();
+        resumeRestoredRecovery();
+    }
     logActivity({
         area: 'project', event: 'item.restored',
         projectId: t.table === 'projects' ? t.id : undefined,
@@ -47,7 +54,7 @@ app.delete('/api/deleted/:table/:id', (req, res) => {
     if (!t) return res.status(400).json(apiError('Nothing of that kind can be removed here.'));
     // Only a row the list offers: one taken along comes back with its parent.
     const out = purge(t.table, t.id, { listed: true });
-    if (out.error) return res.status(404).json(keyed('That is not in Recently deleted.'));
+    if (out.refused) return res.status(404).json(keyed('That is not in Recently deleted.'));
     if (t.table === 'projects' || t.table === 'nodes') scheduleNodeSync();
     logActivity({ area: 'project', event: 'item.purged', level: 'warn', detail: `${t.table} · ${out.docs} document(s)` });
     res.json({ removed: true });

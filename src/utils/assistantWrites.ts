@@ -8,6 +8,9 @@
  *   ```project  project/name/icon/colour/description/status/new cards per day ```
  *                                  preview a change to a course, with Apply
  *   ```topic  topic/title ```      preview a topic's new title, with Apply
+ *   ```outline  course + one step a line ``` new topics, moves, a topic's
+ *                                  scope, topics dropped: the server's plan
+ *                                  of it previewed, with Apply and Undo
  *   ```link  topic/url/title ```   preview a page to save on a topic, with Save
  *   ```course  name/goal/language ``` a new course, opened in the New course
  *                                  dialog filled in — nothing is written there
@@ -41,6 +44,7 @@ import { isItemRef, REPORT_NOTE_MAX, REPORT_REASONS, type ReportReason } from '.
 import {
     newPerDay, projectColour, projectDescription, projectIconName, projectName, projectStatus, topicTitle,
 } from '../../server/projectFields.js';
+import { SHORT_TOPICS } from '../../server/courseSize.js';
 
 export interface CheckTarget {
     projectId: number;
@@ -90,9 +94,9 @@ export function splitChecks(content: string, streaming = false): { body: string;
  *  `capture` is read only to be undone: older answers offered a note for an
  *  Inbox, which no longer exists, so its words go back into the answer as a
  *  paragraph and it proposes nothing. */
-const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|link|course|short|save|wrong)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
+const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
 /** An opener with no closer after it: still arriving, or never closed. */
-const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|link|course|short|save|wrong)[ \t]*(?:\n([\s\S]*))?$/i;
+const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*(?:\n([\s\S]*))?$/i;
 /** A fence opener still being typed at the very end of a stream (`` ``ca ``). */
 const PARTIAL_OPENER_RE = /(^|\n)[ \t]*`{1,3}[a-z]*$/i;
 
@@ -444,6 +448,97 @@ function parseTopicEdit(text: string): TopicEditProposal | null {
     return ids && title ? { ...ids, title } : null;
 }
 
+/** Where a step puts things: a node id, the course's top level, or the new section above. */
+export type OutlineParent = number | null | 'new';
+
+/** One line of an ```outline block, as the server judges it (server/outlineEdits.js). */
+export type OutlineOp =
+    | { op: 'section'; parent: OutlineParent; title: string }
+    | { op: 'add'; parent: OutlineParent; title: string; description: string | null }
+    | { op: 'move'; node: number; under?: OutlineParent; before?: number; after?: number }
+    | { op: 'describe'; node: number; description: string }
+    | { op: 'remove'; node: number }
+    | { op: 'skip'; node: number };
+
+/**
+ * A change to a course's outline: new topics, moves, a topic's scope, topics
+ * dropped. The server plans it against the course as it is and the preview
+ * shows that plan, so nothing here is trusted beyond its shape.
+ */
+export interface OutlineProposal {
+    projectId: number;
+    ops: OutlineOp[];
+}
+
+/** Mirrors `OUTLINE_MAX_STEPS` on the server. */
+const OUTLINE_MAX_STEPS = 16;
+const MAX_OUTLINES = 1;
+
+const OUTLINE_LINE_RE = /^[ \t]*(?:[-*][ \t]+)?([A-Za-z][A-Za-z ]{0,20}?)[ \t]*:[ \t]*(.*)$/;
+const OUTLINE_VERBS: Record<string, OutlineOp['op'] | 'course'> = {
+    course: 'course', project: 'course',
+    section: 'section', 'new section': 'section', part: 'section',
+    add: 'add', topic: 'add', 'new topic': 'add',
+    move: 'move',
+    describe: 'describe', description: 'describe', scope: 'describe',
+    remove: 'remove', drop: 'remove', delete: 'remove',
+    skip: 'skip',
+};
+
+/** `12`, `top` (the course itself) or `new` (the section made above). */
+function outlineParent(raw: string): OutlineParent | undefined {
+    const s = raw.trim().toLowerCase();
+    if (s === 'new' || s === 'new section') return 'new';
+    if (s === 'top' || s === 'course' || s === 'root' || s === 'top level') return null;
+    return asId(s.replace(/^#/, '')) ?? undefined;
+}
+
+function parseOutlineLine(verb: OutlineOp['op'], rest: string): OutlineOp | null {
+    const parts = rest.split('|').map(p => p.trim());
+    if (verb === 'section' || verb === 'add') {
+        const parent = outlineParent(parts[0] ?? '');
+        const title = (parts[1] ?? '').replace(/\s+/g, ' ').trim();
+        if (parent === undefined || !title) return null;
+        if (verb === 'section') return { op: 'section', parent, title };
+        return { op: 'add', parent, title, description: parts.slice(2).join(' | ').replace(/\s+/g, ' ').trim() || null };
+    }
+    const node = asId((parts[0] ?? '').replace(/^#/, ''));
+    if (node === null) return null;
+    if (verb === 'move') {
+        const m = (parts[1] ?? '').match(/^(?:(under|inside|into|in|to|before|after)\b\s*)?(.+)$/i);
+        if (!m) return null;
+        const where = (m[1] ?? 'under').toLowerCase();
+        if (where === 'before' || where === 'after') {
+            const other = asId(m[2].trim().replace(/^#/, ''));
+            return other === null ? null : (where === 'before' ? { op: 'move', node, before: other } : { op: 'move', node, after: other });
+        }
+        const under = outlineParent(m[2]);
+        return under === undefined ? null : { op: 'move', node, under };
+    }
+    if (verb === 'describe') {
+        const description = parts.slice(1).join(' | ').replace(/\s+/g, ' ').trim();
+        return description ? { op: 'describe', node, description } : null;
+    }
+    return { op: verb, node } as OutlineOp;
+}
+
+/** One step a line: `add: 12 | Title | what it covers`, `move: 41 | after 40`, `remove: 44`. */
+function parseOutline(text: string): OutlineProposal | null {
+    let projectId: number | null = null;
+    const ops: OutlineOp[] = [];
+    for (const line of text.split('\n')) {
+        const m = line.match(OUTLINE_LINE_RE);
+        const word = m ? m[1].trim().toLowerCase().replace(/\s+/g, ' ') : '';
+        // Own keys only: `constructor:` would read Object.prototype's.
+        const verb = m && Object.prototype.hasOwnProperty.call(OUTLINE_VERBS, word) ? OUTLINE_VERBS[word] : undefined;
+        if (!m || !verb) continue;
+        if (verb === 'course') { projectId ??= asId(m[2]); continue; }
+        const op = parseOutlineLine(verb, m[2]);
+        if (op && ops.length < OUTLINE_MAX_STEPS) ops.push(op);
+    }
+    return projectId !== null && ops.length ? { projectId, ops } : null;
+}
+
 function parseLink(text: string): LinkProposal | null {
     const f = fieldsOf(text, { topic: 'topic', url: 'url', link: 'url', page: 'url', title: 'title', name: 'title' });
     const ids = topicIds(f.topic);
@@ -474,13 +569,15 @@ function parseShort(text: string): ShortCourseProposal | null {
     const f = fieldsOf(text, { name: 'name', title: 'name', from: 'from', source: 'from', icon: 'icon', topics: 'topics' });
     const name = projectName(f.name ?? '') ?? '';
     const from = (f.from ?? '').trim();
-    // 3 to 8 distinct titles, as server/shortCourses.js proposedTopics keeps
-    // them: a card of two would be made as a course of two.
+    // As many distinct titles as a short course holds (SHORT_TOPICS), as
+    // server/shortCourses.js proposedTopics keeps them: a card of two would be
+    // made as a course of two.
+    const [fewest, most] = SHORT_TOPICS;
     const topics = [...new Set((f.topics ?? '').split('\n')
         .map(l => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 200))
         .filter(Boolean))]
-        .slice(0, 8);
-    if (!name || !from || topics.length < 3) return null;
+        .slice(0, most);
+    if (!name || !from || topics.length < fewest) return null;
     return { name, from, icon: projectIconName(f.icon ?? ''), topics };
 }
 
@@ -541,6 +638,42 @@ function parseWrong(text: string): WrongProposal | null {
     return { ref, reason, note, rewrite: /^(yes|true|y|1)$/i.test((f.rewrite ?? '').trim()) };
 }
 
+/** Matches the server's `REMEMBER_MAX` (server/rememberLine.js). */
+const REMEMBER_MAX = 200;
+const MAX_REMEMBERS = 1;
+
+/**
+ * What a message the drawer sends holds that the learner did not type, sent
+ * with it as `untyped` (server/routes/chat.js) so the server never offers those
+ * words back for About you (server/rememberLine.js):
+ *   - `given`: text the app wrote for them (a starter chip, "continue"), whole;
+ *   - `picked`: a tapped answer; the server takes it as untyped whole, so the
+ *     composer's notes (which belong to the draft still in it) stay out;
+ *   - `retry`: a question sent again whose spans are not known counts as not
+ *     typed at all;
+ *   - otherwise what the composer noted as pasted or dropped.
+ */
+export function untypedOfSend({ message, composer = [], given, picked = false, retry = false }: {
+    message: string; composer?: string[]; given?: string[]; picked?: boolean; retry?: boolean;
+}): string[] {
+    if (picked) return [];
+    if (given) return given;
+    if (retry) return [message];
+    return composer;
+}
+
+/**
+ * A sentence for About you: one line, or nothing. Whether it may be offered
+ * (their own typed words, no refused kind) is the server's check, asked
+ * before the preview draws anything.
+ */
+function parseRemember(text: string): string | null {
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    if (lines.length !== 1) return null;
+    const line = lines[0].replace(/^(sentence|line)\s*:\s*/i, '').replace(/\s+/g, ' ');
+    return line && line.length <= REMEMBER_MAX ? line : null;
+}
+
 /**
  * Split card, report and the other prepared blocks out of an assistant message.
  *
@@ -561,10 +694,13 @@ export interface WriteBlocks {
     shorts: ShortCourseProposal[];
     saves: SaveProposal[];
     wrongs: WrongProposal[];
+    outlines: OutlineProposal[];
+    /** A sentence offered for About you, at most one. */
+    remembers: string[];
 }
 
 export function splitWriteBlocks(content: string, streaming = false): WriteBlocks {
-    const none = { cards: [], reports: [], projects: [], topics: [], links: [], courses: [], shorts: [], saves: [], wrongs: [] };
+    const none = { cards: [], reports: [], projects: [], topics: [], links: [], courses: [], shorts: [], saves: [], wrongs: [], outlines: [], remembers: [] };
     if (!content.includes('`')) return { body: content, ...none };
     const cards: CardProposal[] = [];
     const reports: ReportProposal[] = [];
@@ -575,6 +711,8 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     const shorts: ShortCourseProposal[] = [];
     const saves: SaveProposal[] = [];
     const wrongs: WrongProposal[] = [];
+    const outlines: OutlineProposal[] = [];
+    const remembers: string[] = [];
     // What the block leaves in the answer: nothing, except an old note's words.
     const take = (kind: string, inner: string): string => {
         const k = kind.toLowerCase();
@@ -582,7 +720,10 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
             const note = inner.trim();
             return note ? `\n\n${note}\n\n` : '';
         }
-        if (k === 'wrong') {
+        if (k === 'remember') {
+            const r = parseRemember(inner);
+            if (r && remembers.length < MAX_REMEMBERS) remembers.push(r);
+        } else if (k === 'wrong') {
             const w = parseWrong(inner);
             if (w && wrongs.length < MAX_WRONGS) wrongs.push(w);
         } else if (k === 'save') {
@@ -602,6 +743,10 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
         } else if (k === 'topic') {
             const t = parseTopicEdit(inner);
             if (t && topics.length < MAX_TOPIC_EDITS && !topics.some(x => x.nodeId === t.nodeId)) topics.push(t);
+        } else if (k === 'outline') {
+            // One outline a message: two would race each other's plan of the same course.
+            const o = parseOutline(inner);
+            if (o && outlines.length < MAX_OUTLINES) outlines.push(o);
         } else if (k === 'link') {
             const l = parseLink(inner);
             if (l && links.length < MAX_LINKS && !links.some(x => x.nodeId === l.nodeId && x.url === l.url)) links.push(l);
@@ -619,7 +764,7 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     if (streaming) body = body.replace(PARTIAL_OPENER_RE, '$1');
     // Tidied only where something came out: a blank line inside someone's
     // code block is theirs.
-    return { body: body === content ? content : tidy(body), cards, reports, projects, topics, links, courses, shorts, saves, wrongs };
+    return { body: body === content ? content : tidy(body), cards, reports, projects, topics, links, courses, shorts, saves, wrongs, outlines, remembers };
 }
 
 const words = (s: string) => new Set((s.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []));
@@ -655,6 +800,7 @@ export function similarFront(proposed: string, existing: string[]): string | nul
  */
 export function writeBlocksAsText(content: string): string {
     if (!content.includes('`')) return content;
+    let outlinesCopied = 0;
     const asText = (kind: string, inner: string) => {
         if (kind.toLowerCase() === 'card') {
             const card = parseCard(inner);
@@ -678,6 +824,18 @@ export function writeBlocksAsText(content: string): string {
                 .map(f => `${PROJECT_FIELD_WORDS[f]}: ${p.changes[f]}`).join('\n');
         }
         if (kind.toLowerCase() === 'topic') return parseTopicEdit(inner)?.title ?? '';
+        // The new words travel; a move or a removal names ids only, which mean
+        // nothing outside this app, so it is said as what it is.
+        if (kind.toLowerCase() === 'outline') {
+            const o = parseOutline(inner);
+            // One outline a message, as the preview offers: a second is not carried.
+            if (!o || outlinesCopied >= MAX_OUTLINES) return '';
+            outlinesCopied++;
+            return o.ops.map(op => (op.op === 'section' ? `New section: ${op.title}`
+                : op.op === 'add' ? `New topic: ${op.title}${op.description ? ` (${op.description})` : ''}`
+                    : op.op === 'describe' ? `New description: ${op.description}`
+                        : op.op === 'move' ? 'Move a topic' : op.op === 'remove' ? 'Remove a topic' : 'Skip a topic')).join('\n');
+        }
         if (kind.toLowerCase() === 'link') {
             const l = parseLink(inner);
             return l ? (l.title ? `${l.title}: ${l.url}` : l.url) : '';
@@ -693,6 +851,8 @@ export function writeBlocksAsText(content: string): string {
         // The ref names an item in this library only; the note is what a
         // person would have written. A copy is text with no press behind it,
         // so it says what was suggested, never that a report was filed.
+        // The sentence is the learner's own words; a Copy carries it as is.
+        if (kind.toLowerCase() === 'remember') return parseRemember(inner) ?? '';
         if (kind.toLowerCase() === 'wrong') {
             const w = parseWrong(inner);
             if (!w) return '';

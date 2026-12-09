@@ -386,9 +386,9 @@ for (const [name, file, held] of [
         /\bheld\s*\?\s*'drag-ring\b/.test(row), row.slice(0, 160));
     check(`${name}: and nothing else in the file draws one (no second copy of the row)`,
         (text.match(/drag-ring/g) ?? []).length === 1, `${(text.match(/drag-ring/g) ?? []).length} uses`);
-    check(`${name}: one element sets the indent`, (text.match(/paddingLeft/g) ?? []).length === 1);
+    check(`${name}: one element sets the indent`, (text.match(/paddingInlineStart/g) ?? []).length === 1);
     // Held, the indent is where it will land; the badge is drawn only once projected.
-    const indentVar = (row.match(/paddingLeft:\s*`(?:calc\()?(?:min\()?\$\{(\w+)\}?\s*\*/) ?? [])[1] ?? '';
+    const indentVar = (row.match(/paddingInlineStart:\s*`(?:calc\()?(?:min\()?\$\{(\w+)\}?\s*\*/) ?? [])[1] ?? '';
     check(`${name}: held, it stands at the projected depth, else its own`,
         indentVar !== '' && new RegExp(`const ${indentVar} = held \\? projectedDepth \\?\\? (item\\.)?depth : (item\\.)?depth;`).test(text), indentVar);
     check(`${name}: the badge is drawn only while held and projected`, /\{held && projectedDepth !== null && \(/.test(text));
@@ -569,7 +569,13 @@ check('the board\'s page is where the contrast model reads it', !!boardPage);
 const gridPage = src('src/components/ProjectsGrid.tsx');
 const dimmed = gridPage.match(/\bopacity-(\d+) hover:opacity-100\b/);
 // The page's colour, whatever its padding (a phone gets less than `p-8`).
-const page = gridPage.match(/"h-full overflow-auto [^"]*?\bbg-slate-(\d+) dark:bg-slate-(\d+)\b/);
+// A `page-canvas` takes its colour from that class in `index.css`.
+const canvasCss = src('src/index.css');
+const canvasRungs = [/^\.page-canvas\s*\{[^}]*?--c-slate-(\d+)\)/m, /^\.dark \.page-canvas\s*\{[^}]*?--c-slate-(\d+)\)/m]
+    .map((re) => re.exec(canvasCss)?.[1]);
+const page = gridPage.match(/"h-full overflow-auto [^"]*?\bbg-slate-(\d+) dark:bg-slate-(\d+)\b/)
+    ?? (/"h-full overflow-auto [^"]*?\bpage-canvas\b/.test(gridPage) && canvasRungs.every(Boolean)
+        ? ['page-canvas', ...canvasRungs] : null);
 const pageRung = (mode) => page?.[mode === 'dark' ? 2 : 1];
 check('the Projects page is where the contrast model reads it',
     ['light', 'dark'].every((mode) => themeRamp(mode, null)[pageRung(mode)] !== undefined), page?.[0] ?? 'no page class');
