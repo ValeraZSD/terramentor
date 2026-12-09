@@ -226,6 +226,35 @@ const addButtons = (host) => [...host.querySelectorAll('button')].filter(b => b.
     m.done();
 }
 {
+    const coffee = { nodeId: 11, front: 'Een koffie, alstublieft', back: 'A coffee, please' };
+    const tea = { nodeId: 11, front: 'Een thee, alstublieft', back: 'A tea, please' };
+    const q = heldChecks('cards');
+    const turnKey = `t${++turn}`;
+    const m = await growing(h(CardProposals, { cards: [coffee], labels, turnKey }));
+    await m.render(h(CardProposals, { cards: [coffee, tea], labels, turnKey }));
+    await q.fail(1, 'the server is down');
+    check('both requests out, the two-card one fails: both cards say they were not checked',
+        m.host.textContent.split('Not checked: the server is down.').length === 3, m.host.textContent);
+    // Nothing renders the parent again: the late answer alone must reach the preview.
+    await q.answer(0, [{ verdict: 'disputed', reason: 'x', detail: { answer: 'A tea, please' } }]);
+    check('...then the one-card request disputes the first card: it is refused at once, with no other render',
+        addButtons(m.host).length === 1 && /Not offered: this answer looks wrong/.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+{
+    const coffee = { nodeId: 11, front: 'Een koffie, alstublieft', back: 'A coffee, please' };
+    const tea = { nodeId: 11, front: 'Een thee, alstublieft', back: 'A tea, please' };
+    const q = heldChecks('cards');
+    const turnKey = `t${++turn}`;
+    const m = await growing(h(CardProposals, { cards: [coffee], labels, turnKey }));
+    await m.render(h(CardProposals, { cards: [coffee, tea], labels, turnKey }));
+    await q.answer(1, [{ verdict: 'ok' }, { verdict: 'ok' }]);
+    await q.answer(0, [{ verdict: 'disputed', reason: 'x', detail: { answer: 'A tea, please' } }]);
+    check('an older request answering last does not replace the verdict the newer one gave',
+        addButtons(m.host).length === 2 && addButtons(m.host).every(b => !b.disabled) && !/Not offered/.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+{
     const a = { projectId: 3, nodeId: 11, url: 'https://example.org/koffie', title: 'Koffie bestellen' };
     const b = { projectId: 3, nodeId: 11, url: 'https://example.org/missing', title: 'Gone' };
     const q = heldChecks('links');

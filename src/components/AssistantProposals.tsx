@@ -152,16 +152,30 @@ function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; 
  * checking.
  */
 const checkByItem = new Map<string, AssistantCheck>();
+/** Which request gave each item its verdict: an older one answering late never replaces a newer one's. */
+const checkRequestOf = new Map<string, number>();
+let lastCheckRequest = 0;
+/** Every mounted preview, told when a verdict lands, even one from a request it has moved on from. */
+const checkListeners = new Set<() => void>();
 function useChecks(ids: readonly string[], ask: () => Promise<AssistantCheck[]>, enabled: boolean): (AssistantCheck | undefined)[] {
     const key = JSON.stringify(ids);
     const [, settled] = useReducer((n: number) => n + 1, 0);
+    useEffect(() => { checkListeners.add(settled); return () => { checkListeners.delete(settled); }; }, []);
     // A failed request is not kept for the page: a later mount asks again.
     const [failed, setFailed] = useState<{ key: string; check: AssistantCheck } | null>(null);
     useEffect(() => {
         if (!enabled || ids.every(id => checkByItem.has(id))) return;
         let live = true;
+        const request = ++lastCheckRequest;
         ask()
-            .then(list => { ids.forEach((id, i) => { if (list[i]) checkByItem.set(id, list[i]); }); if (live) settled(); })
+            .then(list => {
+                ids.forEach((id, i) => {
+                    if (!list[i] || (checkRequestOf.get(id) ?? 0) > request) return;
+                    checkByItem.set(id, list[i]);
+                    checkRequestOf.set(id, request);
+                });
+                checkListeners.forEach(notify => notify());
+            })
             // The request itself failed: say so for each item it asked about rather than spin for ever.
             .catch(e => { if (live) setFailed({ key, check: { verdict: 'unchecked', reason: e instanceof Error ? e.message : String(e) } }); });
         return () => { live = false; };
