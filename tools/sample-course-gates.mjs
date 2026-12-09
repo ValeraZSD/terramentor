@@ -1,0 +1,246 @@
+#!/usr/bin/env node
+// tools/sample-course-gates.mjs — the sample course studies with no model.
+//
+// Run:  node tools/sample-course-gates.mjs
+//       node tools/sample-course-gates.mjs --server <dir>   (another copy of
+//                                                          server/, e.g. main's,
+//                                                          to watch it fail)
+//
+// WHY. A first run with no model connected reached a home page whose one
+// action was a form that cannot work without one. The Start here card now
+// offers a small bundled course (`src/samples/how-memory-works.json`) when a
+// course cannot be written, and that course must study from the first lesson
+// to a passed check without a model: authored lesson text, questions the app
+// grades itself, and cards.
+//
+// Held here, on a scratch library through the REAL routes with no model
+// connected (the library's own status says so, and nothing is set up that a
+// model call could reach):
+//   1. the file imports with no warning, as one course of four topics, each
+//      with its reading, its cards and at least a full check of questions;
+//   2. every question has a usable key and is graded by the app itself, never
+//      by a model (the right answer marks right, another option marks wrong);
+//   3. Today serves the course: a lesson with the topic's reading in it, its
+//      questions from the file and its cards, and no notice about a model;
+//   4. a lesson read, a question answered, a card rated and the topic's check
+//      drawn and passed all go through with no model, and the topic is done;
+//   5. the first-run checklist counts it as a course added (its first step
+//      says "or import a course"), so the checklist folds to one line above
+//      the lesson, and counts what was studied in it;
+//   6. the client's rule offers the sample exactly when no course can be
+//      written (no model connected, AI off, a model that does not answer, or
+//      no model on the course job's list), and not before the status is known.
+// Expected values are this file's literals and the sample file's own text,
+// never read back through the code under test. No model, no network beyond
+// loopback.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const argv = process.argv.slice(2);
+const at = argv.indexOf('--server');
+const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+const serverDir = at >= 0 ? resolve(argv[at + 1]) : join(repoRoot, 'server');
+const B = pathToFileURL(serverDir + '/').href;
+
+const SAMPLE_FILE = join(repoRoot, 'src/samples/how-memory-works.json');
+const sample = JSON.parse(readFileSync(SAMPLE_FILE, 'utf8'));
+const TOPICS = ['The forgetting curve', 'Retrieval practice', 'Spacing your study', 'Mixing topics and sleeping on it'];
+
+// Only the scratch library: nothing inherited from the caller's shell may point
+// a copy of server/ elsewhere, and the file actually OPENED is what is checked.
+const scratch = mkdtempSync(join(tmpdir(), 'sample-course-gates-'));
+for (const k of ['DATA_DIR', 'SECRETS_PATH', 'AI_API_KEY', 'OPENAI_API_KEY', 'AI_OLLAMA_URL']) delete process.env[k];
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+
+const { default: db } = await import(B + 'database.js');
+const norm = (p) => resolve(p).replace(/\\/g, '/').toLowerCase();
+if (!norm(db.name).startsWith(norm(scratch) + '/')) {
+    console.error(`refusing: ${db.name} is not the scratch library`);
+    process.exit(2);
+}
+const { createApp } = await import(B + 'app.js');
+const { gradeLocally, hasUsableKey } = await import(B + 'answerFormats.js');
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const section = (s) => console.log(`\n${s}`);
+
+// Any request that leaves loopback for a model would be a failure; with no
+// model connected there is no address to send one to, and this counts tries.
+let outbound = 0;
+const realFetch = globalThis.fetch;
+globalThis.fetch = (url, init) => {
+    const u = new URL(typeof url === 'string' ? url : url.url);
+    if (u.hostname !== '127.0.0.1') outbound++;
+    return realFetch(url, init);
+};
+
+const appServer = createServer(createApp());
+const port = await new Promise(ok => appServer.listen(0, '127.0.0.1', () => ok(appServer.address().port)));
+const api = async (path, init = {}) => {
+    const r = await fetch(`http://127.0.0.1:${port}/api${path}`, {
+        ...init, headers: { 'content-type': 'application/json', ...(init.headers || {}) },
+    });
+    let body = null;
+    try { body = await r.json(); } catch { /* not JSON */ }
+    return { status: r.status, body };
+};
+let attempt = 0;
+const attemptId = () => `sample-gate-${++attempt}`;
+
+try {
+    section('the library has no model');
+    {
+        const s = (await api('/ai/status')).body;
+        check('status: nothing connected', s?.connected === false, JSON.stringify(s));
+        check('status: a course cannot be written', s?.coursesReady === false);
+    }
+
+    section('1. the file imports whole');
+    let projectId = null;
+    const topicIds = new Map();
+    {
+        const r = await api('/import', { method: 'POST', body: JSON.stringify(sample) });
+        projectId = r.body?.id ?? null;
+        check('imported', r.status === 200 && Number.isInteger(projectId), JSON.stringify(r.body).slice(0, 300));
+        check('no warnings', Array.isArray(r.body?.warnings) && r.body.warnings.length === 0, JSON.stringify(r.body?.warnings));
+        const nodes = db.prepare('SELECT id, title, parent_id, is_note FROM live_nodes nodes WHERE project_id = ?').all(projectId);
+        const topics = nodes.filter(n => !n.is_note && n.parent_id == null);
+        check('four topics, in order', JSON.stringify(topics.map(t => t.title)) === JSON.stringify(TOPICS), JSON.stringify(topics.map(t => t.title)));
+        for (const t of topics) topicIds.set(t.title, t.id);
+        for (const t of topics) {
+            const notes = nodes.filter(n => n.is_note && n.parent_id === t.id).length;
+            const cards = db.prepare('SELECT COUNT(*) c FROM live_flashcards flashcards WHERE node_id = ?').get(t.id)?.c ?? 0;
+            check(`"${t.title}": a reading and cards`, notes >= 1 && cards >= 3, `notes ${notes}, cards ${cards}`);
+        }
+        const p = db.prepare('SELECT uuid, content_language FROM projects WHERE id = ?').get(projectId);
+        check('the course is marked as English', p?.content_language === 'en');
+        check('the file keeps its uuid', p?.uuid === sample.project.uuid);
+    }
+
+    section('2. every question is graded by the app');
+    {
+        // Each topic's questions as the check draws them, stored and served:
+        // what a learner is graded on.
+        const fileCount = sample.nodes.reduce((sum, node) => sum + node.questions.length, 0);
+        let n = 0, keyed = 0, right = 0, wrong = 0;
+        for (const title of TOPICS) {
+            const drawn = (await api(`/nodes/${topicIds.get(title)}/mastery-check/draw`)).body?.questions ?? [];
+            for (const q of drawn) {
+                n++;
+                if (hasUsableKey(q)) keyed++;
+                // The right answer as a learner gives it: the option, the
+                // word, or for an ordering the file's order of its items.
+                const src = sample.nodes.find(x => x.title === title).questions.find(x => x.question === q.question);
+                const answer = q.type === 'sequence' ? JSON.stringify(src.items) : q.correct_answer;
+                if (gradeLocally(q, answer) === true) right++;
+                const other = q.type === 'true_false' ? (/^true$/i.test(q.correct_answer) ? 'False' : 'True')
+                    : q.type === 'sequence' ? JSON.stringify([...src.items].reverse())
+                    : q.options.find(o => o !== q.correct_answer);
+                if (gradeLocally(q, other) === false) wrong++;
+            }
+        }
+        check('every question in the file reaches the check', n === fileCount && n >= 6 * TOPICS.length, `${n} drawn, ${fileCount} in the file`);
+        check('every key is usable', keyed === n, `${keyed}/${n}`);
+        check('the right answer is marked right, with no model', right === n, `${right}/${n}`);
+        check('another answer is marked wrong, with no model', wrong === n, `${wrong}/${n}`);
+    }
+
+    section('3. Today serves it');
+    let feed = [];
+    {
+        const r = await api('/feed?limit=30');
+        feed = r.body?.items ?? [];
+        const kinds = new Set(feed.map(i => i.kind));
+        check('a lesson, questions and cards', kinds.has('lesson') && kinds.has('question') && kinds.has('flashcard'), [...kinds].join(','));
+        check('no notice (nothing waits on a model)', !kinds.has('notice'), JSON.stringify(feed.filter(i => i.kind === 'notice')).slice(0, 300));
+        const lesson = feed.find(i => i.kind === 'lesson' && i.nodeId === topicIds.get(TOPICS[0]));
+        check('the first lesson carries the topic\'s reading', !!lesson && /Hermann Ebbinghaus/.test(lesson.markdown || ''), (lesson?.markdown || '').slice(0, 120));
+        const fileStems = new Set(sample.nodes.flatMap(n => n.questions.map(q => q.question)));
+        const qs = feed.filter(i => i.kind === 'question');
+        check('its questions are the file\'s own', qs.length > 0 && qs.every(i => fileStems.has(i.question?.question)), qs.map(i => i.question?.question).join(' | ').slice(0, 300));
+    }
+
+    section('4. studied to a passed check, with no model');
+    {
+        const first = topicIds.get(TOPICS[0]);
+        const lesson = feed.find(i => i.kind === 'lesson' && i.nodeId === first);
+        const read = await api('/feed/consume', { method: 'POST', body: JSON.stringify({ key: lesson.key, kind: 'lesson', feedItemId: lesson.feedItemId, nodeId: first, result: { read: true }, attemptId: attemptId() }) });
+        check('a lesson read', read.status === 200, JSON.stringify(read.body).slice(0, 200));
+        const q = feed.find(i => i.kind === 'question' && i.nodeId === first);
+        const answered = await api('/feed/consume', { method: 'POST', body: JSON.stringify({ key: q.key, kind: 'question', feedItemId: q.feedItemId, nodeId: first, result: { correct: true, answer: q.question.correct_answer }, attemptId: attemptId() }) });
+        check('a question answered', answered.status === 200, JSON.stringify(answered.body).slice(0, 200));
+        const card = feed.find(i => i.kind === 'flashcard');
+        const rated = await api(`/ai/flashcards/${card.card.id}`, { method: 'PUT', body: JSON.stringify({ rating: 3 }) });
+        check('a card rated', rated.status === 200, `${rated.status} ${JSON.stringify(rated.body).slice(0, 200)}`);
+
+        const draw = (await api(`/nodes/${first}/mastery-check/draw`)).body;
+        check('the check draws a full set from the file', Array.isArray(draw?.questions) && draw.questions.length >= draw.minQuestions && draw.questions.length >= 6,
+            JSON.stringify({ n: draw?.questions?.length, min: draw?.minQuestions, bank: draw?.bankSize }));
+        // Every answer right, each one as the check sends it (graded above by
+        // the app itself).
+        const asked = (draw?.questions ?? []).map(x => ({ quizId: x.quizId, index: x.index, correct: true }));
+        const total = asked.length;
+        const sent = await api(`/projects/${projectId}/mastery/mastery-check`, { method: 'POST', body: JSON.stringify({ nodeId: first, score: total, total, asked, attemptId: attemptId() }) });
+        check('the check is recorded', sent.status === 200, `${sent.status} ${JSON.stringify(sent.body).slice(0, 200)}`);
+        const status = db.prepare('SELECT status FROM nodes WHERE id = ?').get(first)?.status;
+        check('the check passed', sent.body?.passed === true, JSON.stringify(sent.body).slice(0, 300));
+        check('the topic is done', status === 'completed', status);
+        check('no request left this machine', outbound === 0, String(outbound));
+    }
+
+    section('5. the checklist');
+    {
+        // The sample is an imported course, which the first step names ("or
+        // import a course"); ticked, the checklist folds to one line and the
+        // sample's first lesson is what Today shows.
+        const steps = (await api('/onboarding')).body?.steps ?? {};
+        check('the sample counts as a course added', steps.project === true, JSON.stringify(steps));
+        check('what was done in it counts (a lesson read, an answer, a check)', steps.lesson === true && steps.answer === true && steps.prove === true, JSON.stringify(steps));
+    }
+
+    section('6. the client');
+    {
+        let esbuild;
+        try { esbuild = await import('esbuild'); } catch { esbuild = null; }
+        if (!esbuild) {
+            console.log('SKIPPED: the client rule — esbuild unavailable');
+        } else {
+            const stub = join(scratch, 'i18n-stub.js');
+            writeFileSync(stub, 'export default { t: (k) => k };\n');
+            const outfile = join(scratch, 'aiStatus.mjs');
+            await esbuild.build({
+                entryPoints: [join(repoRoot, 'src/utils/aiStatus.ts')],
+                bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent',
+                plugins: [{ name: 'stub-i18n', setup(build) { build.onResolve({ filter: /(^|\/)i18n$/ }, () => ({ path: stub })); } }],
+            });
+            const S = await import(pathToFileURL(outfile).href);
+            const base = { provider: 'openai', baseUrl: 'https://example.invalid/v1', hasApiKey: true, connected: true, chatReady: true, coursesReady: true, enabled: true, available: true, model: 'some-model' };
+            const offers = (s) => typeof S.offersSampleCourse === 'function' ? S.offersSampleCourse(s) : undefined;
+            check('a working model: no sample', offers(base) === false);
+            check('nothing connected: the sample', offers({ ...base, connected: false, available: false, model: '', coursesReady: false, chatReady: false }) === true);
+            check('AI turned off: the sample', offers({ ...base, enabled: false, coursesReady: false }) === true);
+            check('a chosen model that does not answer: the sample', offers({ ...base, available: false }) === true);
+            check('no model on the course job\'s list: the sample', offers({ ...base, coursesReady: false }) === true);
+            check('status unknown (no answer yet): no sample', offers(null) === false);
+        }
+    }
+} catch (err) {
+    fail++;
+    console.log(`  FAIL  ${err?.stack || err}`);
+} finally {
+    globalThis.fetch = realFetch;
+    await new Promise(ok => appServer.close(ok));
+    db.close();
+    rmSync(scratch, { recursive: true, force: true });
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

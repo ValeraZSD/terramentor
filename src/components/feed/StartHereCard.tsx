@@ -6,15 +6,51 @@
 // It is the only thing on the page, so FeedView centres it and it is drawn
 // large and centred: a small card at the top left the middle empty and read
 // as less important than it is.
+// When no course can be written (no model, AI off, a model that does not
+// answer) it also offers the sample course, which needs none: its lessons,
+// questions and cards come with it, and it opens here on Today.
+import { useEffect, useRef, useState } from 'react';
+import { useRowOrStack } from '../../hooks/useRowOrStack';
 import { Compass, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { api } from '../../api';
+import { useStore } from '../../store';
+import { offersSampleCourse } from '../../utils/aiStatus';
+import { addSampleCourse } from '../../samples/sampleCourse';
 
 /** `writing`: the course being written ('' when it has no name yet), or null. */
 export default function StartHereCard({ writing }: { writing: string | null }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const navigate = useAppNavigate();
+    const loadProjects = useStore(s => s.loadProjects);
+    const loadFeed = useStore(s => s.loadFeed);
+    const addToast = useStore(s => s.addToast);
+    const [sample, setSample] = useState(false);
+    const [adding, setAdding] = useState(false);
+    useEffect(() => {
+        if (writing != null) return;
+        let live = true;
+        api.getAIStatus().then(s => { if (live) setSample(offersSampleCourse(s)); }).catch(() => { });
+        return () => { live = false; };
+    }, [writing]);
+    // The stream first, while the card still says it is busy, then the course
+    // list, which takes the card away: the lesson is there when it goes.
+    const openSample = async () => {
+        setAdding(true);
+        try {
+            await addSampleCourse();
+            await loadFeed();
+            await loadProjects();
+        } catch (e) {
+            addToast('error', t("The sample course could not be added"), e instanceof Error ? e.message : undefined);
+            setAdding(false);
+        }
+    };
+    const english = (i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('en');
+    const rowRef = useRef<HTMLDivElement>(null);
+    const stacked = useRowOrStack(rowRef, sample ? [t("Try a sample course"), t("Create a course")] : [t("Create a course")]);
     return (
         <section aria-label={t("Start here")} className="rounded-2xl border border-accent/30 bg-accent/5 px-5 sm:px-8 py-8 text-center">
             <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/10 text-accent-fg" aria-hidden="true">
@@ -31,11 +67,21 @@ export default function StartHereCard({ writing }: { writing: string | null }) {
                     <p className="mx-auto mt-2 max-w-md text-base text-slate-600 dark:text-slate-300">
                         {t("Say what you want to learn. The AI plans the course and writes your first lesson.")}
                     </p>
-                    <div className="mt-5">
-                        <Button variant="primary" size="lg" onClick={() => navigate('/projects', { state: { create: true, form: true } })}>
+                    {/* One group: the alternative outlined, the primary last;
+                        one row when both fit, else an even stack. */}
+                    <div ref={rowRef} className={stacked ? 'mt-5 flex flex-col gap-2' : 'mt-5 flex flex-wrap justify-center gap-2'}>
+                        {sample && (
+                            <Button variant="neutral" size="lg" block={stacked} busy={adding} onClick={() => void openSample()}>
+                                {t("Try a sample course")}
+                            </Button>
+                        )}
+                        <Button variant="primary" size="lg" block={stacked} disabled={adding} onClick={() => navigate('/projects', { state: { create: true, form: true } })}>
                             {t("Create a course")}
                         </Button>
                     </div>
+                    {sample && !english && (
+                        <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">{t("The sample course is in English.")}</p>
+                    )}
                 </>
             ) : (
                 <>
