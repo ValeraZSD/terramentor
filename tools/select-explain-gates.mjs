@@ -231,6 +231,32 @@ if (S) {
     ok('…and its parts hold each formula apart, for the panel to draw',
         JSON.stringify(r?.parts) === JSON.stringify([{ math: false, text: 'Like ' }, { math: true, text: '2^x = 10' }, { math: false, text: ', take a log (' },
             { math: true, text: '\\log_2' }, { math: false, text: ') of both sides.' }]), JSON.stringify(r?.parts));
+    ok('…and a card made from it is the same text: no dollar in its words', r?.card?.front === r?.text, JSON.stringify(r?.card));
+    // A space that WAS on the page stays: French spacing before "?", and the
+    // space between a paragraph ending in a formula and the next.
+    const katexOf = (tex) => `<span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>x</mi></mrow><annotation encoding="application/x-tex">${tex}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">${tex}</span></span>`;
+    const fr = doc.createElement('p');
+    fr.innerHTML = `Que vaut ${katexOf('x')} ?`;
+    host.querySelector('[data-explainable]').appendChild(fr);
+    r = S.readLessonSelection(select(fr.firstChild, 0, fr.lastChild, fr.lastChild.data.length), host);
+    ok('a space the page has before punctuation after a formula is kept (French "$x$ ?")',
+        r?.text === 'Que vaut $x$ ?' && JSON.stringify(r.parts) === JSON.stringify([{ math: false, text: 'Que vaut ' }, { math: true, text: 'x' }, { math: false, text: ' ?' }]),
+        JSON.stringify(r && { text: r.text, parts: r.parts }));
+    const two = doc.createElement('div');
+    two.innerHTML = `<p>Solve for ${katexOf('x')}</p><p>...then check.</p>`;
+    host.querySelector('[data-explainable]').appendChild(two);
+    const [endsInMath, nextPara] = two.querySelectorAll('p');
+    r = S.readLessonSelection(select(endsInMath.firstChild, 0, nextPara.firstChild, nextPara.firstChild.data.length), host);
+    ok('a paragraph ending in a formula and the next one read apart, not welded together',
+        r?.text === 'Solve for $x$ ...then check.', JSON.stringify(r?.text));
+    // A card's text is markdown with maths: a dollar in the words is escaped
+    // there (with a backslash before it), so the card does not draw it as maths.
+    r = S.readLessonSelection(selectText(cost, 'costs $5 and $10'), host);
+    ok('a card made from words with a dollar sign escapes it, in its front and the sentence under it',
+        r?.card?.front === 'costs \\$5 and \\$10' && r.card.extra === 'It costs \\$5 and \\$10 to print.', JSON.stringify(r?.card));
+    r = S.readLessonSelection(selectText(shell, 'echo \\$a and \\$b'), host);
+    ok('…and a backslash before one too, so the card shows both as they were',
+        r?.card?.front === 'echo \\\\\\$a and \\\\\\$b', JSON.stringify(r?.card));
     host.remove();
 
     // A selection starting inside a formula that opens a paragraph: the range
@@ -1279,9 +1305,13 @@ ok('…and its first answer goes up helped when Explain was pressed on it before
     /useExplainHelp\(regionRef, \(\) => \{ if \(!result && !checking\) helpedQuestions\.add\(questionId\); \}\)/.test(inlineQ)
     && /const helped = helpedQuestions\.has\(questionId\);\s*setChecking\(true\);/.test(inlineQ)
     && /helpedQuestions\.delete\(questionId\);\s*onGraded\(helped \? \{ \.\.\.res, helped: true \} : res\)/.test(inlineQ));
-ok('…the question known by its feed card\'s key where it has one, both places the feed card shows it',
+ok('…the question known by its uuid, else by its feed card\'s key, both places the feed card shows it',
     /const questionId = questionKey\(question, helpKey\);/.test(inlineQ)
+    && /const questionKey = \(q: QuizQuestion, helpKey\?: string\) => q\.uuid \?\? helpKey\s*\?\? JSON\.stringify/.test(inlineQ)
     && (read('src/components/feed/QuestionCard.tsx').match(/helpKey=\{card\.key\}/g) ?? []).length === 2);
+ok('a card made from a selection is sent as card text (`card`), a dollar sign in its words escaped',
+    /const \{ front, extra \} = chosen\.card;\s*const res = await api\.addAssistantCard\(\{ nodeId: topic\.nodeId, front, back: back\.trim\(\), extra, byLearner \}\);/
+        .test(read('src/components/SelectionExplain.tsx')));
 const feedCard = read('src/components/feed/FlashcardFeedCard.tsx');
 ok('a flashcard is a region unanswered until its back is shown',
     /data-explainable=""\s*\{\.\.\.explainRegion\(fc\.node_id, fc\.node_title, 'card', \{ unanswered: !flipped \}\)\}/.test(feedCard));

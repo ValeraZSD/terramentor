@@ -116,6 +116,9 @@ export interface LessonSelection {
     sentence: string;
     /** The lesson part it sits in, read the same way, bounded by PART_MAX around the selection. */
     part: string;
+    /** A card made from it: the selection as its front, its sentence as the line under it (null when
+     *  the same), both written as card text is (`cardText`: a dollar sign in the words escaped). */
+    card: { front: string; extra: string | null };
     /** Longer than SELECTION_MAX: Explain is greyed with the reason. */
     tooLong: boolean;
     /** Short enough to be a card's front. */
@@ -129,25 +132,47 @@ export type SelectionRefusal = 'visual';
  * A formula's TeX is marked in a reading by two private-use characters, not by
  * dollars, so a dollar sign in the words (a price, a shell variable) is never
  * taken for a formula's edge. A reading leaves this file with the marks read
- * out as `$` (`unmark`: what the model and a card get), and the selection in
- * `parts` too (what the panel quotes, its formulas drawn).
+ * out as `$` (`unmark`: what the model gets), as card text (`cardText`), and
+ * the selection in `parts` too (what the panel quotes, its formulas drawn).
  */
 const MATH_OPEN = String.fromCharCode(0xE001);
 const MATH_CLOSE = String.fromCharCode(0xE002);
 const MARKS = new RegExp(`[${MATH_OPEN}${MATH_CLOSE}]`, 'g');
 const unmark = (s: string) => s.replace(MARKS, '$');
 const WORD_JOINER = String.fromCharCode(0x2060);
-const SPACE_BEFORE_PUNCTUATION = new RegExp(`${MATH_CLOSE} (?=[,.;:!?)\\]])`, 'g');
-const SPACE_AFTER_BRACKET = new RegExp(`(?<=[(\\[]) ${MATH_OPEN}`, 'g');
+/**
+ * The space a formula is read with on either side, so its TeX never runs into
+ * a word: one character, as long as a space, so offsets measured on a raw
+ * reading hold, and told apart from a space that was on the page.
+ */
+const PAD = String.fromCharCode(0xE003);
+const BLANK = new RegExp(`[\\s${PAD}]`);
+const PAD_BY_SPACE = new RegExp(`${PAD}(?=\\s|$)|(?<=\\s|^)${PAD}`, 'g');
+const PAD_BEFORE_PUNCTUATION = new RegExp(`(?<=${MATH_CLOSE})${PAD}(?=[,.;:!?)\\]])`, 'g');
+const PAD_AFTER_BRACKET = new RegExp(`(?<=[(\\[])${PAD}(?=${MATH_OPEN})`, 'g');
 
 /**
- * Whitespace collapsed. A formula is read with a space either side, so its TeX
- * never runs into a word; before a comma or a full stop, or after an opening
- * bracket, that space was not on the page, and neither was the word joiner
- * that keeps such punctuation on the formula's line (`bindMathPunctuation`).
+ * Whitespace collapsed. A formula's pad goes where the page already has a
+ * space (French "$x$ ?", a paragraph or cell after it), before a comma or a
+ * full stop, and after an opening bracket; anywhere else it reads as a space.
+ * The word joiner that keeps punctuation on a formula's line
+ * (`bindMathPunctuation`) was not on the page either.
  */
-const squash = (s: string) => s.split(WORD_JOINER).join('').replace(/\s+/g, ' ')
-    .replace(SPACE_BEFORE_PUNCTUATION, MATH_CLOSE).replace(SPACE_AFTER_BRACKET, MATH_OPEN).trim();
+const squash = (s: string) => s.split(WORD_JOINER).join('')
+    .replace(PAD_BY_SPACE, '').replace(PAD_BEFORE_PUNCTUATION, '').replace(PAD_AFTER_BRACKET, '')
+    .split(PAD).join(' ').replace(/\s+/g, ' ').trim();
+
+/** A dollar sign in the words, with the backslashes right before it. */
+const WORD_DOLLAR = /(\\*)\$/g;
+
+/**
+ * A marked reading as a card's text is written: markdown with `$…$` maths,
+ * where a dollar sign in the words is escaped (and a backslash before it), so
+ * on the card a price reads as a price and only a formula as a formula.
+ */
+const cardText = (marked: string) => partsOf(marked)
+    .map(p => (p.math ? `$${p.text}$` : p.text.replace(WORD_DOLLAR, (_, slashes: string) => `${slashes}${slashes}\\$`)))
+    .join('');
 
 /** A marked reading in pieces: its words, and each formula's TeX apart. */
 function partsOf(marked: string): ReadingPart[] {
@@ -199,7 +224,7 @@ function readable(frag: DocumentFragment | Element, from?: Element | null): stri
     box.appendChild(frag.cloneNode(true));
     for (const k of Array.from(box.querySelectorAll('.katex'))) {
         const tex = k.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim();
-        k.replaceWith(box.ownerDocument.createTextNode(tex ? ` ${MATH_OPEN}${tex}${MATH_CLOSE} ` : ' '));
+        k.replaceWith(box.ownerDocument.createTextNode(tex ? `${PAD}${MATH_OPEN}${tex}${MATH_CLOSE}${PAD}` : ' '));
     }
     // A stray half of a formula that was not inside a whole .katex.
     for (const m of Array.from(box.querySelectorAll('.katex-mathml, .katex-html'))) m.remove();
@@ -328,8 +353,8 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
         let from = Math.min(upTo(range.startContainer, range.startOffset), whole.length);
         let to = Math.min(whole.length, Math.max(from, upTo(range.endContainer, range.endOffset)));
         // An end on the edge of a block lands on the space read between two.
-        while (from < to && /\s/.test(whole[from])) from++;
-        while (to > from && /\s/.test(whole[to - 1])) to--;
+        while (from < to && BLANK.test(whole[from])) from++;
+        while (to > from && BLANK.test(whole[to - 1])) to--;
         return sentenceAround(whole, from, to, lang) || marked;
     };
     // The part the selection sits in, so a pronoun or "this rule" in the
@@ -347,13 +372,20 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
     let same: boolean | undefined;
     const unchanged = () => (same ??= startHome.isConnected && squash(readRange(range)) === marked);
     let part: string | undefined;
+    const markedSentence = () => {
+        const sealed = sealedNow();
+        const key = sealed ? 'sealed' : 'open';
+        sentences[key] ??= unchanged() ? readSentence(sealed) : marked;
+        return sentences[key];
+    };
     return {
         text, parts: partsOf(marked), tooLong: text.length > SELECTION_MAX, term: isTerm(text),
         get sentence() {
-            const sealed = sealedNow();
-            const key = sealed ? 'sealed' : 'open';
-            sentences[key] ??= unchanged() ? unmark(readSentence(sealed)) : text;
-            return sentences[key];
+            return unmark(markedSentence());
+        },
+        get card() {
+            const sentence = markedSentence();
+            return { front: cardText(marked), extra: sentence !== marked ? cardText(sentence) : null };
         },
         get part() {
             part ??= unchanged() ? unmark(readPart()) : '';

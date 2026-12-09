@@ -338,11 +338,8 @@ export default function SelectionExplain() {
         const mine = asked.current;
         setCard({ kind: 'busy' });
         try {
-            const res = await api.addAssistantCard({
-                nodeId: topic.nodeId, front: chosen.text, back: back.trim(),
-                extra: chosen.sentence !== chosen.text ? chosen.sentence : null,
-                byLearner,
-            });
+            const { front, extra } = chosen.card;
+            const res = await api.addAssistantCard({ nodeId: topic.nodeId, front, back: back.trim(), extra, byLearner });
             if (mine !== asked.current) return;
             setCard({ kind: 'added', existed: res.existed });
         } catch (e) {

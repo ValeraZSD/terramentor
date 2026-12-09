@@ -295,6 +295,39 @@ console.log('--- a feed question ---');
         !!s1 && s1.body?.feedItemId === 61 && s1.body?.result?.helped === true, JSON.stringify(s1?.body));
     p.close();
 }
+{
+    // A saved bank question's card key is its place in the bank, and a report
+    // takes a question out of the bank: the next question then takes that key.
+    // The press stays with the question (its uuid), not with the place.
+    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    const bank = (i, key) => ({ ...COMMON, key, kind: 'question', feedItemId: null, source: 'saved', question: MCQ(i) });
+    const before = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, bank(7, 'savedq-7-1'))));
+    await p.wait();
+    await p.pressExplainIn(before.host);
+    before.done();
+    const moved = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, bank(8, 'savedq-7-1'))));
+    await p.wait();
+    await p.click(p.buttons(moved.host, '4')[0]);
+    await p.wait(300);
+    const other = p.sent(CONSUME)[0];
+    check('a bank question that moved into the place of one Explain was pressed on goes up as evidence',
+        other?.body?.key === 'savedq-7-1' && other.body.uuid === MCQ(8).uuid && !('helped' in (other.body?.result ?? {})), JSON.stringify(other?.body));
+    const back = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, bank(7, 'savedq-7-0'))));
+    await p.wait();
+    await p.click(p.buttons(back.host, '4')[0]);
+    await p.wait(300);
+    const pressed = p.sent(CONSUME)[1];
+    check('...while the question pressed on, now one place up, still goes up `helped`',
+        pressed?.body?.key === 'savedq-7-0' && pressed.body.result?.helped === true, JSON.stringify(pressed?.body));
+    const later = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, bank(7, 'savedq-9-0'))));
+    await p.wait();
+    await p.click(p.buttons(later.host, '4')[0]);
+    await p.wait(300);
+    const recall = p.sent(CONSUME)[2];
+    check('...and asked again later on another card, with no press, it goes up as evidence',
+        recall?.body?.key === 'savedq-9-0' && !('helped' in (recall.body?.result ?? {})), JSON.stringify(recall?.body));
+    p.close();
+}
 
 // ---------------------------------------------------------------------------
 console.log('--- the mastery check ---');

@@ -33,14 +33,15 @@ const squash = (s: string) => String(s ?? '').replace(/\s+/g, ' ').trim();
  * The questions Explain was pressed on before their first answer, while the
  * app is open: a card left and come back to is a new component, and its
  * answer still comes after the help. Kept by who the question is, not by its
- * object (a feed reload hands the same question down anew): its card's key
- * (`helpKey`), else its uuid, else its stem, options and answer with their
- * code fences left out, since a repaired drawing rewrites only the code inside
- * its fence, and two questions may share a stem around different code.
+ * object (a feed reload hands the same question down anew): its uuid (a bank
+ * question's card key holds its place in the bank, which a report shifts),
+ * else its card's key (`helpKey`), else its stem, options and answer with
+ * their code fences left out, since a repaired drawing rewrites only the code
+ * inside its fence, and two questions may share a stem around different code.
  */
 const helpedQuestions = new Set<string>();
 const unfenced = (s: unknown) => String(s ?? '').replace(/(```|~~~)[\s\S]*?\1/g, '');
-const questionKey = (q: QuizQuestion, helpKey?: string) => helpKey ?? q.uuid
+const questionKey = (q: QuizQuestion, helpKey?: string) => q.uuid ?? helpKey
     ?? JSON.stringify([unfenced(q.question), (q.options ?? []).map(unfenced), unfenced(q.correct_answer)]);
 
 interface Props {
@@ -62,7 +63,7 @@ interface Props {
     /** Set once the question is reported: what that did, said under the
      *  stem, and in place of the input when it was never answered. */
     reportedNote?: ReactNode;
-    /** Who this question is on screen (its feed card's key): an Explain press is kept by it. */
+    /** Who this question is on screen (its feed card's key): an Explain press on a question with no uuid is kept by it. */
     helpKey?: string;
 }
 
