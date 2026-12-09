@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Layers, Loader2, MessageCircleQuestion } from 'lucide-react';
 import { api } from '../api';
 import type { AIStatus } from '../types';
 import Markdown from './Markdown';
+import MathText from './MathText';
 import AiDisclosure from './AiDisclosure';
 import { Button } from './ui/Button';
 import { TextArea } from './ui/Field';
@@ -15,6 +16,7 @@ import { useMediaQuery } from '../hooks/useMediaQuery';
 import { failureText } from '../utils/failureText';
 import { isTextEntry } from '../utils/escapeKey';
 import { isAIUsable } from '../utils/aiStatus';
+import { mathParts } from '../utils/mathText';
 import {
     readLessonSelection, selectionRegion, SELECTION_MAX, EXPLAIN_HELP_EVENT,
     type ExplainKind, type LessonSelection, type SelectionRefusal,
@@ -58,6 +60,20 @@ import {
  * With no model to ask, there is no Explain (it would only fail); a short term
  * can still become a card whose meaning the learner writes.
  */
+
+/** Where the selection goes in the locale's quote marks, split around it. */
+const QUOTE_SLOT = String.fromCharCode(0xE000);
+
+/**
+ * The selection as the panel quotes it: a formula drawn as it was where it was
+ * selected (the reading carries it as its TeX, `$…$`), every other word
+ * printed as it is, never read as markdown.
+ */
+function Quote({ text }: { text: string }) {
+    return <>{mathParts(text).map((p, i) => (p.math
+        ? <MathText key={i} content={`$${p.text}$`} />
+        : <Fragment key={i}>{p.text.replace(/\\\$/g, '$')}</Fragment>))}</>;
+}
 
 /**
  * Whether the conversation job has a model: a "ready" is kept for 15 seconds,
@@ -269,6 +285,7 @@ export default function SelectionExplain() {
     if (!open || !sel || !topic) return null;
     const refused = sel === 'visual';
     const chosen = refused ? null : sel;
+    const [quoteOpen, quoteClose = ''] = t("“{{text}}”", { text: QUOTE_SLOT }).split(QUOTE_SLOT);
     const canExplain = !!ready && !!chosen;
     const canWrite = ready === false && !!chosen?.term;
     // Nothing this surface could do: no bar at all. A refusal is said only
@@ -393,7 +410,7 @@ export default function SelectionExplain() {
     ) : (
         <div className="flex flex-col gap-3 p-3 sm:p-4 max-h-[50dvh] overflow-y-auto">
             <p className="text-sm font-semibold text-slate-900 dark:text-white line-clamp-2 break-words">
-                {t("“{{text}}”", { text: chosen?.text ?? '' })}
+                {quoteOpen}<Quote text={chosen?.text ?? ''} />{quoteClose}
             </p>
             {uncounted && phase !== 'write' && (
                 <p className="text-sm text-slate-600 dark:text-slate-300">

@@ -31,6 +31,13 @@ interface Props {
 }
 
 /**
+ * Per placement (its probe id), the question Explain was pressed on before its
+ * answer, while the app is open: closed and opened again, the window resumes
+ * at that same question, and its answer still comes after the help.
+ */
+const helpedPlacement = new Map<number, number>();
+
+/**
  * "What do you already know?" — asked once, before the feed starts teaching.
  *
  * Three rules this screen exists to keep, all of them about not lying to the
@@ -197,10 +204,11 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
 
     // ---- answering -----------------------------------------------------------
     // The question Explain was pressed on before its answer (`useExplainHelp`):
-    // that answer is marked and shown, and seeds nothing.
+    // that answer is marked and shown, and seeds nothing (`helpedPlacement`).
+    // Pressed while an answer is being checked, it is kept only for that
+    // answer given again: the one in flight went up before the help.
     const questionArea = useRef<HTMLDivElement>(null);
-    const helpedAt = useRef<number | null>(null);
-    useExplainHelp(questionArea, () => { if (question && !verdict) helpedAt.current = question.index; });
+    useExplainHelp(questionArea, () => { if (probe && question && !verdict) helpedPlacement.set(probe.id, question.index); });
 
     async function submit(answer: string) {
         if (!probe || !question || busy) return;
@@ -208,7 +216,7 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
         setError(null);
         setBusy(true);
         try {
-            const res = await api.answerPlacement(probe.id, question.index, answer, helpedAt.current === question.index);
+            const res = await api.answerPlacement(probe.id, question.index, answer, helpedPlacement.get(probe.id) === question.index);
             setProbe(res.probe);
             setUnmarked(!!res.ungraded);
             if (!res.ungraded) setVerdict({ correct: res.correct, explanation: res.explanation, correctAnswer: res.correctAnswer });
@@ -383,7 +391,7 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
                             topic and its question: the topic reads as the
                             question's label, apart from the counter. */}
                         <div ref={questionArea} className="p-5 pt-7 space-y-4" data-explainable=""
-                            {...explainRegion(question.nodeId, question.nodeTitle, 'question', { unanswered: !verdict, uncounted: !verdict })}>
+                            {...explainRegion(question.nodeId, question.nodeTitle, 'question', { unanswered: !verdict, uncounted: !verdict && !busy })}>
                             <div className="flex items-start gap-2">
                                 <div className="min-w-0 flex-1 space-y-2">
                                     {/* Muted, not the accent: in the accent it read as a

@@ -87,6 +87,8 @@ const stubs = {
     'store': `export const useStore = (sel) => sel({ theme: 'light' }); useStore.getState = () => ({}); useStore.subscribe = () => () => {};
         export const themeKeyOf = () => 'light'; export const isDarkTheme = () => false;`,
     'Markdown': `import { createElement } from 'react'; export default function Markdown({ content }) { return createElement('div', { 'data-md': '' }, content); }`,
+    // What MathText was handed, kept in sight: the panel's quote draws only its formulas with it.
+    'MathText': `import { createElement } from 'react'; export default function MathText({ content }) { return createElement('span', { 'data-mathtext': '' }, content); }`,
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => { (globalThis.__calls ??= []).push([name, ...args]); return (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args); } });`,
 };
 const stubPlugin = {
@@ -97,6 +99,7 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.?\/(\.\.\/)*Markdown$/ }, () => ({ path: 'Markdown', namespace: 'stub' }));
+        b.onResolve({ filter: /^\.\.?\/(\.\.\/)*MathText$/ }, () => ({ path: 'MathText', namespace: 'stub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: ROOT }));
     },
 };
@@ -193,6 +196,21 @@ if (S) {
         /EXPLAIN_SELECTION_MAX = (\d+)/.exec(read('server/routes/quizzes.js'))?.[1] === String(S.SELECTION_MAX)
         && /EXPLAIN_SENTENCE_MAX = (\d+)/.exec(read('server/routes/quizzes.js'))?.[1] === String(S.SENTENCE_MAX)
         && /EXPLAIN_PART_MAX = (\d+)/.exec(read('server/routes/quizzes.js'))?.[1] === String(S.PART_MAX));
+    // A script with no space after its full stop: an offset one short read
+    // the sentence before the selection.
+    const cjk = doc.createElement('p');
+    cjk.textContent = '第一句。第二句。';
+    host.querySelector('[data-explainable]').appendChild(cjk);
+    r = S.readLessonSelection(selectText(cjk, '第二'), host);
+    ok('with no space after a full stop, the sentence read is the one the selection sits in, not the one before it',
+        r?.text === '第二' && r.sentence === '第二句。', JSON.stringify(r));
+    // A dollar sign in the words is escaped, so it is never taken for the edge of a formula.
+    const cost = doc.createElement('p');
+    cost.textContent = 'It costs $5 and $10 to print.';
+    host.querySelector('[data-explainable]').appendChild(cost);
+    r = S.readLessonSelection(selectText(cost, 'costs $5 and $10'), host);
+    ok('a dollar sign in the words reads escaped (\\$), in the text and in its sentence',
+        r?.text === 'costs \\$5 and \\$10' && r.sentence === 'It costs \\$5 and \\$10 to print.', JSON.stringify(r));
     host.remove();
 
     // A selection starting inside a formula that opens a paragraph: the range
@@ -734,6 +752,28 @@ if (C) {
     ok('…and the focus goes back to the lesson', doc.activeElement === m.article, doc.activeElement?.outerHTML.slice(0, 80));
     await m.unmount();
 
+    // The panel quotes a formula drawn, not as its TeX between dollars (the
+    // stub shows what MathText was handed), and the words as they showed: a
+    // dollar sign or a star in them is neither maths nor markdown.
+    m = await mountLesson('<p>The area is <span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>π</mi></mrow><annotation encoding="application/x-tex">\\pi r^2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">πr2</span></span> for a circle.</p><p>It costs $5 and $10 to *print* it.</p>');
+    const [areaP, costP] = m.article.querySelectorAll('p');
+    select(areaP.firstChild, 0, areaP.lastChild, areaP.lastChild.data.length);
+    await fire();
+    await act(async () => { button('Explain').click(); });
+    await settle();
+    const quote = () => bar()?.querySelector('p.font-semibold');
+    ok('the panel quotes a formula in the selection drawn (handed to MathText), the words around it as words',
+        JSON.stringify([...(quote()?.querySelectorAll('[data-mathtext]') ?? [])].map(e => e.textContent)) === JSON.stringify(['$\\pi r^2$'])
+        && quote()?.textContent === '“The area is $\\pi r^2$ for a circle.”', quote()?.innerHTML);
+    await act(async () => { button('Close').click(); });
+    selectText(costP, 'costs $5 and $10 to *print*');
+    await fire();
+    await act(async () => { button('Explain').click(); });
+    await settle();
+    ok('…and a dollar sign or a star in the words as they showed, never as maths or markdown',
+        quote()?.querySelectorAll('[data-mathtext]').length === 0 && quote()?.textContent === '“costs $5 and $10 to *print*”', quote()?.innerHTML);
+    await m.unmount();
+
     // A card write that comes back after the panel closed belongs to nothing.
     globalThis.__calls = [];
     let release;
@@ -1212,10 +1252,12 @@ ok('the lesson marks its whole card as its topic\'s region, and mounts no host o
 ok('the lesson\'s text and the earlier parts\' text are marked explainable',
     /<div ref=\{bodyRef\} data-explainable="">/.test(lesson) && /<section key=\{p\.partIndex\} data-explainable=""/.test(lesson));
 const inlineQ = read('src/components/feed/InlineQuestion.tsx');
-ok('a question is a region unanswered until it is answered, and while its second try is open',
-    /\{\.\.\.explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: !result \|\| open, uncounted: !result \}\)\} data-explainable=""/.test(inlineQ));
-ok('…and its first answer goes up helped when Explain was pressed on it before',
-    /useExplainHelp\(regionRef, \(\) => \{ if \(!result\) helped\.current = true; \}\)/.test(inlineQ) && /onGraded\(helped\.current \? \{ \.\.\.res, helped: true \} : res\)/.test(inlineQ));
+ok('a question is a region unanswered until it is answered, and while its second try is open; not uncounted while an answer is being checked',
+    /\{\.\.\.explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: !result \|\| open, uncounted: !result && !checking \}\)\} data-explainable=""/.test(inlineQ));
+ok('…and its first answer goes up helped when Explain was pressed on it before (read as the answer goes)',
+    /useExplainHelp\(regionRef, \(\) => \{ if \(!result\) helpedQuestions\.add\(questionId\); \}\)/.test(inlineQ)
+    && /const helped = helpedQuestions\.has\(questionId\);\s*setChecking\(true\);/.test(inlineQ)
+    && /helpedQuestions\.delete\(questionId\);\s*onGraded\(helped \? \{ \.\.\.res, helped: true \} : res\)/.test(inlineQ));
 const feedCard = read('src/components/feed/FlashcardFeedCard.tsx');
 ok('a flashcard is a region unanswered until its back is shown',
     /data-explainable=""\s*\{\.\.\.explainRegion\(fc\.node_id, fc\.node_title, 'card', \{ unanswered: !flipped \}\)\}/.test(feedCard));
@@ -1234,7 +1276,7 @@ ok('…and its keys (Space, 1-4) stand down while the Explain panel holds the fo
 // not mounted there) and the assistant's proposals (no course text yet).
 const surfaces = [
     ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, uncounted: !awaitingReply, item: currentQ \}\)/],
-    ['placement, until its verdict', 'src/components/PlacementModal.tsx', /explainRegion\(question\.nodeId, question\.nodeTitle, 'question', \{ unanswered: !verdict, uncounted: !verdict \}\)/],
+    ['placement, until its verdict (not uncounted while an answer is being checked)', 'src/components/PlacementModal.tsx', /explainRegion\(question\.nodeId, question\.nodeTitle, 'question', \{ unanswered: !verdict, uncounted: !verdict && !busy \}\)/],
     ['a drill, until its feedback', 'src/components/drills/DrillPlayer.tsx', /explainRegion\(spec\.nodeId, spec\.nodeTitle \?\? '', 'question', \{ unanswered: !feedback, uncounted: !feedback \}\)/],
     ['paper practice, until its result', 'src/components/feed/PracticeCard.tsx', /explainRegion\(card\.nodeId, card\.nodeTitle, 'question', \{ unanswered: phase !== 'result' \}\)/],
     ['a question asked before a part (never answered here)', 'src/components/feed/LessonPrompts.tsx', /explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: true \}\)/],
@@ -1254,7 +1296,9 @@ ok('the four surfaces that leave a helped answer out say so (`uncounted`); paper
 const helpedHere = [
     ['the mastery check leaves a helped answer out of the score and of what it sends', 'src/components/MasteryGateModal.tsx',
         /const left = \(i: number\) => out\.has\(i\) \|\| unmarked\.has\(i\) \|\| helpedOut\.has\(i\);/],
-    ['placement sends `helped` with the answer', 'src/components/PlacementModal.tsx', /helped/],
+    // Kept by placement, not in the window: closed and opened again, it resumes at that question.
+    ['placement sends `helped` with the answer, kept by placement across the window closing', 'src/components/PlacementModal.tsx',
+        /const helpedPlacement = new Map<number, number>\(\);[\s\S]*helpedPlacement\.set\(probe\.id, question\.index\)[\s\S]*api\.answerPlacement\(probe\.id, question\.index, answer, helpedPlacement\.get\(probe\.id\) === question\.index\)/],
     ['a drill with Explain used is not scored', 'src/components/drills/DrillPlayer.tsx', /Explain was used \(not scored\)/],
 ];
 for (const [what, file, re] of helpedHere) ok(what, re.test(read(file)), file);
@@ -1265,6 +1309,8 @@ ok('no surface still asks for the old lock', reportSurfaces.every(f => !/locked:
 const notesSrc = read('src/components/MarkdownNotes.tsx'), detail = read('src/components/DetailPanel.tsx');
 ok('a topic\'s Overview, Material and notes are regions of their topic, as its own text',
     /\{ \.\.\.explainRegion\(nodeId, explainTitle, 'text'\), 'data-explainable': '' \}/.test(notesSrc) && (detail.match(/explainTitle=\{node\?\.title\}/g) ?? []).length === 2);
+ok('…and a press there that lets a selection go does not open the editor',
+    /const previewTap = useTapGuard\(enterEdit, false, true\);/.test(notesSrc));
 const comp = read('src/components/SelectionExplain.tsx');
 ok('under a finger a press lets the page selection go, before the panel shows',
     /const leaveSelection = \(\) => \{\s*if \(touch\) window\.getSelection\(\)\?\.removeAllRanges\(\);/.test(comp));

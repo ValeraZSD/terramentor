@@ -102,7 +102,7 @@ const VISUAL = 'svg, canvas, iframe, img, video, [data-visual]';
 const BLOCK = 'p, li, td, th, blockquote, h1, h2, h3, h4, h5, h6, dd, dt, figcaption, pre';
 
 export interface LessonSelection {
-    /** What was selected, maths as its TeX (`$…$`), whitespace collapsed. */
+    /** What was selected, maths as its TeX (`$…$`), a dollar sign in the words escaped, whitespace collapsed. */
     text: string;
     /** The sentence (or sentences) it sits in, bounded by SENTENCE_MAX. */
     sentence: string;
@@ -152,6 +152,13 @@ function readable(frag: DocumentFragment | Element, from?: Element | null): stri
     const outer = from?.closest(BLOCK) ?? null;
     const box = frag.ownerDocument!.createElement('div');
     box.appendChild(frag.cloneNode(true));
+    // A dollar sign in the words is no formula's edge: escaped (`\$`), so the
+    // reading shows as it did wherever `$…$` is drawn as maths (the panel's
+    // quote, a card's front). A formula's own TeX is added after this.
+    const words = box.ownerDocument.createTreeWalker(box, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let n = words.nextNode(); n; n = words.nextNode()) {
+        if (n.nodeValue?.includes('$') && !n.parentElement?.closest('.katex')) n.nodeValue = n.nodeValue.replace(/\$/g, '\\$');
+    }
     for (const k of Array.from(box.querySelectorAll('.katex'))) {
         const tex = k.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim();
         k.replaceWith(box.ownerDocument.createTextNode(tex ? ` $${tex}$ ` : ' '));
@@ -265,14 +272,20 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
         if (!home || !home.contains(range.startContainer)) return text;
         // How much of the block's reading comes before a point in it, measured
         // on the same reading as the whole: a formula before the selection
-        // counts as its TeX, a block as its leading space, on both sides.
+        // counts as its TeX, a block as its leading space, on both sides. The
+        // whole is read from home's contents too, as `upTo` reads them: read
+        // with home itself, it gained home's own leading space, and every
+        // offset fell one short (in a script with no space after a full stop,
+        // the sentence before the selection).
         const upTo = (node: Node, offset: number) => {
             const r = home.ownerDocument.createRange();
             r.selectNodeContents(home);
             r.setEnd(node, offset);
             return readRange(r).length;
         };
-        const whole = readable(home, home.parentElement);
+        const all = home.ownerDocument.createRange();
+        all.selectNodeContents(home);
+        const whole = readRange(all);
         let from = Math.min(upTo(range.startContainer, range.startOffset), whole.length);
         let to = Math.min(whole.length, Math.max(from, upTo(range.endContainer, range.endOffset)));
         // An end on the edge of a block lands on the space read between two.

@@ -227,7 +227,9 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
     // away. `useTapGuard` is the shared rule: a click only counts as a tap if it
     // was pressed and released in roughly the same place with nothing selected.
     // (The keyboard path is unaffected — Enter/Space still enter edit directly.)
-    const previewTap = useTapGuard(enterEdit);
+    // A press that begins with words selected in the preview lets them go
+    // (and closes Explain's panel), not opens the editor.
+    const previewTap = useTapGuard(enterEdit, false, true);
 
     /**
      * A visual inside this field was fixed with AI — write the corrected spec

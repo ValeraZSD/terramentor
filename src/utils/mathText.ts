@@ -68,6 +68,15 @@ function segment(input: string): Segment[] {
     return segs;
 }
 
+/**
+ * A string's prose and its `$…$` / `$$…$$` maths, in order, split as
+ * remark-math splits them, for a place that draws the maths and prints the
+ * prose as it is (never as markdown). An escaped `\$` stays in the prose.
+ */
+export function mathParts(input: string): { math: boolean; text: string }[] {
+    return segment(input).map(s => ({ math: s.math, text: s.text }));
+}
+
 function joinSegments(segs: Segment[]): string {
     return segs.map(s => (s.math ? `${s.delim}${s.text}${s.delim}` : s.text)).join('');
 }

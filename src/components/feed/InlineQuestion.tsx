@@ -29,6 +29,17 @@ export type { GradedAnswer };
 /** Two answers are the same try when only their spacing differs. */
 const squash = (s: string) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
+/**
+ * The questions Explain was pressed on before their first answer, while the
+ * app is open: a card left and come back to is a new component, and its
+ * answer still comes after the help. Kept by who the question is, not by its
+ * object: a feed reload hands the same question down anew, and a repaired
+ * drawing rewrites only the code inside its fence, so the stem around the
+ * fences names a question that has no uuid.
+ */
+const helpedQuestions = new Set<string>();
+const questionKey = (q: QuizQuestion) => q.uuid ?? String(q.question ?? '').replace(/(```|~~~)[\s\S]*?\1/g, '');
+
 interface Props {
     question: QuizQuestion;
     /** Already-recorded result (card re-rendered after being answered). */
@@ -72,15 +83,11 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     const [second, setSecond] = useState<GradedAnswer | null>(null);
     const result = graded;
     // Explain pressed on the question before its first answer: that answer
-    // goes up `helped` and is recorded as no evidence. A second try is not
-    // recorded, so help during it changes nothing. Cleared for another
-    // question, not for the same one handed down anew: a feed reload or a
-    // repaired drawing gives a card still on screen a new object.
+    // goes up `helped` and is recorded as no evidence (`helpedQuestions`). A
+    // second try is not recorded, so help during it changes nothing.
     const regionRef = useRef<HTMLDivElement>(null);
-    const helped = useRef(false);
-    const questionId = question.uuid ?? question.question;
-    useEffect(() => { helped.current = false; }, [questionId]);
-    useExplainHelp(regionRef, () => { if (!result) helped.current = true; });
+    const questionId = questionKey(question);
+    useExplainHelp(regionRef, () => { if (!result) helpedQuestions.add(questionId); });
     const format = formatOf(question);
     const hint = answerHint(question, useStore(s => s.forgiveSpelling));
 
@@ -121,6 +128,9 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
 
     const grade = async (answer: string) => {
         if (!answer.trim() || result || checking) return;
+        // Read as the answer goes: help asked for while it is being checked
+        // came after it. Kept when no verdict comes, for the answer given again.
+        const helped = helpedQuestions.has(questionId);
         setChecking(true);
         try {
             const res = await check(answer);
@@ -131,7 +141,8 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                 setDraft(res.answer);
                 setRetry('open');
             }
-            onGraded(helped.current ? { ...res, helped: true } : res);
+            helpedQuestions.delete(questionId);
+            onGraded(helped ? { ...res, helped: true } : res);
         } finally {
             setChecking(false);
         }
@@ -197,7 +208,7 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
             {/* Explain on selected text (`SelectionExplain`), before the
                 answer too: then, and while a second try is open, it explains
                 the selected words alone and never answers the question. */}
-            <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open, uncounted: !result })} data-explainable="">
+            <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open, uncounted: !result && !checking })} data-explainable="">
                 <div className="flex items-start gap-2 mb-3">
                     <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />

@@ -192,6 +192,87 @@ console.log('--- a feed question ---');
         sentNow?.body?.result?.helped === true, JSON.stringify(sentNow?.body?.result));
     p.close();
 }
+{
+    // Left and come back to (another page, then the feed again): a new
+    // component for the same question, whose answer still came after the help.
+    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    const card = QCARD(3);
+    const before = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, card)));
+    await p.wait();
+    await p.pressExplainIn(before.host);
+    before.done();
+    const after = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, card)));
+    await p.wait();
+    await p.click(p.buttons(after.host, '4')[0]);
+    await p.wait(300);
+    const s = p.sent(CONSUME)[0];
+    check('a card left and come back to keeps the press: the answer still goes up `helped`', s?.body?.result?.helped === true, JSON.stringify(s?.body?.result));
+    p.close();
+}
+{
+    // A generated question has no uuid, and a repaired drawing rewrites the
+    // code inside its fence in the stem: still the same question.
+    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    const stem = (code) => `Which line prints four?\n\n\`\`\`python\n${code}\n\`\`\``;
+    const { uuid: _, ...bare } = MCQ(4);
+    const card = { ...QCARD(4), question: { ...bare, question: stem('print(2 + 2') } };
+    let repair = null;
+    function Repairing() {
+        const [c, setC] = p.g.React.useState(card);
+        repair = () => setC(was => ({ ...was, question: { ...was.question, question: stem('print(2 + 2)') } }));
+        const done = p.g.useStore(s => !!s.feedDone[c.key]);
+        return p.h(p.g.M.QuestionCard, { card: c, done, onDone() { }, inChapter: true });
+    }
+    const m = p.mount(p.h(Repairing));
+    await p.wait();
+    await p.pressExplainIn(m.host);
+    await p.g.act(async () => { repair(); });
+    await p.wait();
+    await p.click(p.buttons(m.host, '4')[0]);
+    await p.wait(300);
+    const s = p.sent(CONSUME)[0];
+    check('a question with no uuid whose drawing was repaired keeps the press: the answer still goes up `helped`',
+        s?.body?.result?.helped === true, JSON.stringify(s?.body?.result));
+    // Asked again later (a recall, another card): the help was for the answer already given.
+    const again = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, { ...card, key: 'question:99', feedItemId: 99 })));
+    await p.wait();
+    await p.click(p.buttons(again.host, '4')[0]);
+    await p.wait(300);
+    const s2 = p.sent(CONSUME)[1];
+    check('...and the same question asked again later, with no press, goes up as evidence',
+        !!s2 && !('helped' in (s2.body?.result ?? {})), JSON.stringify(s2?.body?.result));
+    p.close();
+}
+{
+    // A typed answer is being checked: it went up before any press now, so
+    // it counts, and the panel is not told it will not.
+    let release = null;
+    const p = page({ routes: {
+        [CONSUME]: () => json({ ok: true, stats: STATS }),
+        '/api/ai/check-answer': () => new Promise(r => { release = () => r(json({ correct: true, explanation: 'Two pairs.' })); }),
+    } });
+    const { options: _o, ...open } = MCQ(5);
+    const m = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, { ...QCARD(5), question: { ...open, type: 'short_answer', correct_answer: 'Two pairs make four.' } })));
+    await p.wait();
+    const box = m.host.querySelector('textarea, input');
+    const proto = box?.tagName === 'TEXTAREA' ? p.w.HTMLTextAreaElement.prototype : p.w.HTMLInputElement.prototype;
+    await p.g.act(async () => {
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(box, 'Two pairs');
+        box.dispatchEvent(new p.w.Event('input', { bubbles: true }));
+    });
+    await p.click(p.buttons(m.host, 'Check answer')[0]);
+    await p.wait();
+    const region = m.host.querySelector('[data-explain-unanswered]');
+    check('fixture: a typed answer is being checked', typeof release === 'function', String(m.host.textContent).slice(0, 200));
+    check('while an answer is being checked the question does not say it will not count', !!region && !region.hasAttribute('data-explain-uncounted'), region?.outerHTML.slice(0, 200));
+    await p.pressExplainIn(m.host);
+    await p.g.act(async () => { release?.(); });
+    await p.wait(300);
+    const s = p.sent(CONSUME)[0];
+    check('...and a press then leaves that answer evidence: it went up before the help',
+        !!s && s.body?.result?.correct === true && !('helped' in (s.body?.result ?? {})), JSON.stringify(s?.body?.result));
+    p.close();
+}
 
 // ---------------------------------------------------------------------------
 console.log('--- the mastery check ---');
