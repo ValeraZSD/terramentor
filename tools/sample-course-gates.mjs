@@ -36,8 +36,7 @@
 // loopback.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http, { createServer } from 'node:http';
-import https from 'node:https';
-import { syncBuiltinESMExports } from 'node:module';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -65,10 +64,27 @@ for (const k of Object.keys(process.env)) {
 process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 
+// Any connection that leaves loopback would be a failure. Counted at the
+// socket, under every client (fetch, undici, http, https, tls), and installed
+// before any server module loads, so a client a module captured at load is
+// counted too. A control below proves the counter sees each kind of client.
+let outbound = 0;
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const realConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) {
+    let a = args[0];
+    if (Array.isArray(a)) a = a[0];
+    const host = typeof a === 'number' ? (typeof args[1] === 'string' ? args[1] : 'localhost')
+        : a && typeof a === 'object' ? (a.path ? null : (a.host ?? 'localhost')) : null;
+    if (host && !LOOPBACK.has(String(host).toLowerCase())) outbound++;
+    return realConnect.apply(this, args);
+};
+
 const { default: db } = await import(B + 'database.js');
 const norm = (p) => resolve(p).replace(/\\/g, '/').toLowerCase();
 if (!norm(db.name).startsWith(norm(scratch) + '/')) {
     console.error(`refusing: ${db.name} is not the scratch library`);
+    rmSync(scratch, { recursive: true, force: true });
     process.exit(2);
 }
 const { createApp } = await import(B + 'app.js');
@@ -81,31 +97,6 @@ const check = (label, cond, extra = '') => {
 };
 const section = (s) => console.log(`\n${s}`);
 
-// Any request that leaves loopback would be a failure. This counts tries made
-// through fetch and through node's http and https clients (what the server's
-// model clients use), whatever answers them.
-let outbound = 0;
-const offLoopback = (host) => !!host && !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(String(host).replace(/:\d+$/, ''));
-const realFetch = globalThis.fetch;
-globalThis.fetch = (url, init) => {
-    const u = new URL(typeof url === 'string' ? url : url instanceof URL ? url.href : url.url);
-    if (offLoopback(u.hostname)) outbound++;
-    return realFetch(url, init);
-};
-const realRequests = [];
-for (const mod of [http, https]) {
-    for (const fn of ['request', 'get']) {
-        const real = mod[fn];
-        realRequests.push([mod, fn, real]);
-        mod[fn] = function (...args) {
-            const a = args[0];
-            const host = typeof a === 'string' ? new URL(a).hostname : a instanceof URL ? a.hostname : (a?.hostname ?? a?.host);
-            if (offLoopback(host)) outbound++;
-            return real.apply(this, args);
-        };
-    }
-}
-syncBuiltinESMExports();
 
 const appServer = createServer(createApp());
 const port = await new Promise(ok => appServer.listen(0, '127.0.0.1', () => ok(appServer.address().port)));
@@ -121,6 +112,26 @@ let attempt = 0;
 const attemptId = () => `sample-gate-${++attempt}`;
 
 try {
+    section('0. the outbound counter sees every client');
+    {
+        // TEST-NET-1 (RFC 5737): reserved for documentation, never answers.
+        const away = 'http://192.0.2.1/';
+        const counted = async (label, go) => {
+            const before = outbound;
+            await go().catch(() => { });
+            check(`${label} is counted`, outbound > before, String(outbound - before));
+        };
+        await counted('global fetch', () => fetch(away, { signal: AbortSignal.timeout(300) }));
+        const undici = await import('undici');
+        await counted('undici fetch', () => undici.fetch(away, { signal: AbortSignal.timeout(300) }));
+        await counted('http.get', () => new Promise((ok, no) => {
+            const r = http.get(away, ok);
+            r.on('error', no);
+            r.setTimeout(300, () => { r.destroy(new Error('timeout')); });
+        }));
+        outbound = 0;
+    }
+
     section('the library has no model');
     {
         const s = (await api('/ai/status')).body;
@@ -223,7 +234,7 @@ try {
         const status = db.prepare('SELECT status FROM nodes WHERE id = ?').get(first)?.status;
         check('the check passed', sent.body?.passed === true, JSON.stringify(sent.body).slice(0, 300));
         check('the topic is done', status === 'completed', status);
-        check('no request left loopback (fetch, http, https)', outbound === 0, String(outbound));
+        check('no connection left loopback while it was studied', outbound === 0, String(outbound));
     }
 
     section('5. the checklist');
@@ -267,9 +278,7 @@ try {
     fail++;
     console.log(`  FAIL  ${err?.stack || err}`);
 } finally {
-    globalThis.fetch = realFetch;
-    for (const [mod, fn, real] of realRequests) mod[fn] = real;
-    syncBuiltinESMExports();
+    net.Socket.prototype.connect = realConnect;
     await new Promise(ok => appServer.close(ok));
     db.close();
     rmSync(scratch, { recursive: true, force: true });
