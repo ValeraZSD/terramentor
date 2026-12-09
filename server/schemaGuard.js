@@ -81,8 +81,8 @@ export const BUILD_COPY = /\.pre-.+-build-[\w]+\.bak$/;
 
 /**
  * The bytes free beside the library and the bytes a copy needs, or null when
- * the free space cannot be read. A copy (`VACUUM INTO`) is at most the main
- * file plus what waits in its write-ahead log.
+ * the free space cannot be read. A copy (the file itself, or `VACUUM INTO`)
+ * is at most the main file plus what waits in its write-ahead log.
  */
 export function roomForCopy(dbFile) {
     let free;
