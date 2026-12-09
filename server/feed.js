@@ -1562,7 +1562,9 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     // The topic's own new cards come BEFORE its checkpoint: the
                     // checkpoint is the chapter's end, and a topic stream must not
                     // open on "End of chapter" with the topic's first cards under it.
-                    for (let i = 0; i < newsHere.length && items.length < limit - 1;) {
+                    // Not on a pull for teaching only: they come as the reader
+                    // scrolls, with the course's other cards.
+                    for (let i = 0; !teachingOnly && i < newsHere.length && items.length < limit - 1;) {
                         if (newsHere[i].card.node_id === queue.f.nodeId) items.push(...newsHere.splice(i, 1));
                         else i++;
                     }
@@ -1587,7 +1589,8 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         if (teachingOnly) continue;
         const markerKey = `reviews-${pid}`;
         if (!scoped && (dueHere.length || newsHere.length) && !excluded(markerKey) && teachesCourse(pid)) {
-            if (items.length > limit - 2) break;
+            // (A page of one is never empty for it: that page would be served forever.)
+            if (items.length && items.length > limit - 2) break;
             const info = projectInfos.find(i => i.project.id === pid)?.project;
             const pooled = (dueHere[0] ?? newsHere[0]).card;
             items.push({
@@ -1630,8 +1633,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // nothing yet to serve, gets what is actually true.
     // A look back offer alone is no stream: the notices below still say why
     // nothing else is there (all but "nothing left", which the offer belies).
+    // A pull for teaching only that found none is no empty stream: the cards
+    // are still there to scroll to, and a notice would land mid-stream.
     const offers = items.filter(i => i.kind === 'lookback');
-    if (!scoped && items.length === offers.length && projectInfos.length > 0) {
+    if (!scoped && !teachingOnly && items.length === offers.length && projectInfos.length > 0) {
         const { topics, cards, open, openTaught, cardsLeft, building } = explainEmpty(projectInfos.map(i => i.project.id));
         // A first page: the learner holds nothing yet. Later, an empty draw just
         // means they hold everything there is, and the stream's own end says so.

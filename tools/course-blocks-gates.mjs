@@ -328,8 +328,8 @@ await block('5. on screen: the header, the name once, the headings', async () =>
         (store.match(/api\.getFeed\(exclude, 15, get\(\)\.feedScope, heldCourses\(get\(\)\.feedCards\), feedPractice(?:, \{ updates: true \})?\)/g) ?? []).length === 2);
     const extend = store.slice(store.indexOf('extendFeed: async'), store.indexOf('pullFeedUpdates: async'));
     check('the next page puts a late checkpoint after its own topic, as the paging above does',
-        /\.\.\.mergeFeedPage\(state, fresh\)/.test(extend)
-        && /function mergeFeedPage\([\s\S]{0,900}placeCheckpoints\(saved\.cards, saved\.rest, slots, replace\)/.test(store));
+        /\.\.\.mergeFeedPage\(state, fresh(?:, writes)?\)/.test(extend)
+        && /function mergeFeedPage\([\s\S]{0,1600}placeCheckpoints\(saved\.cards, saved\.rest, slots, replace\)/.test(store));
     const requeue = store.slice(store.indexOf('requeueFeedCard: (key, card, dueAt) =>'));
     check('a card rated Again goes back at its block’s end (`blockEnd`, tested above), where the store inserts it',
         /const end = blockEnd\(state\.feedCards, at\);/.test(requeue.slice(0, 2500)) && /splice\(end\b|slice\(0, end\)/.test(requeue.slice(0, 3500)));

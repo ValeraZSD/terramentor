@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import type { CourseNext, LessonWrite } from '../../types';
 import { lessonFailureFacts, plainCause, retryMayHelp } from '../../utils/failureCause';
-import { pretty } from '../../utils/locale';
+import { todayStr } from '../../utils/tree';
+import { oneStop, shortDay } from '../plan/verdict';
 import { Button } from '../ui/Button';
 import { useStreamHeading } from './streamCourse';
 
@@ -19,7 +20,7 @@ type FailedNext = LessonWrite & { title: string };
  * - the next lesson part is being written: it lands just ahead of the reader
  *   when it is ready (`deliverAhead`), the cards meanwhile;
  * - it could not be written: why, with Try again (and Set up AI);
- * - nothing is being written: today's lessons are done, the next topic and
+ * - nothing is being written: no more lessons today, the next topic and
  *   the day it is planned for, and Start it now, which opens that topic.
  * A rule across the stream like the recall round's foot, not a card: it is a
  * boundary, nothing to answer.
@@ -45,8 +46,8 @@ export default function LessonsEnd({ next, onRetry, onStart }: {
         mark = <Loader2 className={`${icon} text-accent-fg animate-spin`} aria-hidden="true" />;
         title = t("Writing your next lesson");
         detail = later
-            ? t("Next: {{topic}}, part {{part}}. Your flashcards until it's ready.", { topic: next.title, part: next.part })
-            : t("Next: {{topic}}. Your flashcards until it's ready.", { topic: next.title });
+            ? t("Next: {{topic}}, part {{part}}. Until it's ready, practise with your flashcards.", { topic: next.title, part: next.part })
+            : t("Next: {{topic}}. Until it's ready, practise with your flashcards.", { topic: next.title });
     } else if (next?.state === 'failed') {
         mark = <AlertCircle className={icon} aria-hidden="true" />;
         title = t("Your next lesson couldn't be written");
@@ -59,10 +60,13 @@ export default function LessonsEnd({ next, onRetry, onStart }: {
         actions = <FailureActions next={next} onRetry={onRetry} />;
     } else {
         mark = <CheckCircle2 className={icon} aria-hidden="true" />;
-        title = next?.state === 'later' && next.date ? t("Today's lessons are done") : t("Lessons done for now");
+        // "No more", not "done": a mastery check may still wait above this line.
+        title = next?.state === 'later' && next.date ? t("No more lessons today") : t("No more lessons for now");
         if (next?.state === 'later') {
+            // "17 Dec", the year only when it is not this one; and one stop
+            // where a short month brings its own ("17. Dez.").
             detail = next.date
-                ? t("Next: {{topic}}, planned for {{date}}.", { topic: next.title, date: pretty(next.date) })
+                ? oneStop(t("Next: {{topic}}, planned for {{date}}.", { topic: next.title, date: shortDay(next.date, todayStr()) }))
                 : t("Next: {{topic}}.", { topic: next.title });
             actions = <Button size="sm" onClick={() => onStart(next.nodeId)}>{t("Start it now")}</Button>;
         }

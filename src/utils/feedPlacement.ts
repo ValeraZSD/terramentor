@@ -167,12 +167,17 @@ const anyCourseOf = (c: FeedCard): number | null =>
  * screen (the pulled page, and the cards a landed lesson stops hiding);
  * `front`: the first card below their screen (null: they are at the end of
  * what is loaded, where an appended card already is ahead of them).
- * - New teaching of the course they are reading goes into the teaching run
- *   that starts at `front`, at its end: before the course's `reviews` marker
- *   when they have not reached it, else just below their screen, never after
- *   the cards they still have to scroll through, and never above them, where
- *   a slot they passed would have put it. A card already in that run (before
- *   its checkpoint, say) stays.
+ * - New teaching of the course they are reading that is below their screen
+ *   and before the course's `reviews` marker stays: that is the lessons' own
+ *   order (the next page of a long run of lessons, a part placed before its
+ *   checkpoint).
+ * - The rest of it, above their screen (where a slot they passed put it) or
+ *   past the marker, goes after the course's last teaching card ahead of
+ *   them, else just below their screen: never after the cards they still
+ *   have to scroll through. That run is the course's whole block, flashcards
+ *   and recall cards in it included: the page puts a card between every
+ *   three or four teaching cards, and a run cut at one put part 2 above
+ *   part 1.
  * - Another course's new teaching that landed above them goes to the end of
  *   the stream, never into this course's cards; one further down stays.
  * - Nothing else moves: not a card they have seen, not a flashcard.
@@ -186,37 +191,70 @@ export function deliverAhead(cards: FeedCard[], unseen: ReadonlySet<string>, fro
     let below = f;
     while (below > 0 && unseen.has(cards[below - 1].key)) below--;
     const course = (below > 0 ? anyCourseOf(cards[below - 1]) : null) ?? anyCourseOf(cards[f]);
-    let runEnd = f;
-    while (runEnd < cards.length && chapterTopicOf(cards[runEnd]) != null && courseOf(cards[runEnd]) === course) runEnd++;
+    const teaches = (c: FeedCard) => course != null && chapterTopicOf(c) != null && courseOf(c) === course;
+    // The course's block from `from` on: up to another course's card (a
+    // notice belongs to none and does not end it).
+    const blockEnd = (list: FeedCard[], from: number) => {
+        let i = from;
+        while (i < list.length && (anyCourseOf(list[i]) ?? course) === course) i++;
+        return i;
+    };
+    // New teaching stays from `below` up to the marker, or to the block's
+    // end without one; with the marker above the screen, none stays.
+    const marker = cards.findIndex(c => c.key === `reviews-${course}`);
+    const end = blockEnd(cards, below);
+    const keepEnd = marker < 0 ? end : marker < below ? below : Math.min(marker, end);
     const ahead: FeedCard[] = [];
     const toEnd: FeedCard[] = [];
     cards.forEach((c, i) => {
         if (!unseen.has(c.key) || chapterTopicOf(c) == null) return;
-        if (course != null && courseOf(c) === course) {
-            if (i < below || i >= runEnd) ahead.push(c);
+        if (teaches(c)) {
+            if (i < below || i >= keepEnd) ahead.push(c);
         } else if (i < below) toEnd.push(c);
     });
     if (!ahead.length && !toEnd.length) return cards;
     const moving = new Set([...ahead, ...toEnd]);
     const out = cards.filter(c => !moving.has(c));
-    // Into the run's end: the first card at or after `front` that is not this
-    // course's teaching.
-    let at = out.findIndex(c => c.key === front);
-    if (at < 0) at = out.length;
-    while (at < out.length && chapterTopicOf(out[at]) != null && courseOf(out[at]) === course) at++;
+    // After the course's last teaching card from `front` on, in its block;
+    // with none there, at `front` (where it was, if it moved itself).
+    let fo = 0;
+    for (let i = 0; i < f; i++) if (!moving.has(cards[i])) fo++;
+    let at = fo;
+    for (let i = fo, e = blockEnd(out, fo); i < e; i++) if (teaches(out[i])) at = i + 1;
     out.splice(at, 0, ...ahead);
     out.push(...toEnd);
     return out;
 }
 
 /**
+ * The reader's front (`deliverAhead`) in a merged stream: the card itself,
+ * or, when the merge replaced it (the "Writing the lesson" slot just below
+ * the screen, whose lesson came), the first card after it that is still
+ * there. Without it a pull that landed that lesson moved nothing else.
+ */
+export function frontIn(before: FeedCard[], after: FeedCard[], front: string | null): string | null {
+    if (front == null) return null;
+    const kept = new Set(after.map(c => c.key));
+    if (kept.has(front)) return front;
+    const i = before.findIndex(c => c.key === front);
+    if (i < 0) return null;
+    for (let j = i + 1; j < before.length; j++) if (kept.has(before[j].key)) return before[j].key;
+    return null;
+}
+
+/**
  * The keys a merged page shows the reader for the first time (`deliverAhead`):
  * the pulled cards, and the cards that were hidden behind a topic's "Writing
- * the lesson" (`streamWait`) and are not after it.
+ * the lesson" (`streamWait`) and are not after it. `writesAfter`: the write
+ * states the page brought; a topic it no longer waits on (closed, AI off)
+ * stops hiding its course's next topics even with no lesson landed.
  */
-export function unseenAfterMerge(fresh: FeedCard[], before: FeedCard[], after: FeedCard[], writes: Readonly<Record<number, LessonWrite>>): Set<string> {
+export function unseenAfterMerge(
+    fresh: FeedCard[], before: FeedCard[], after: FeedCard[],
+    writes: Readonly<Record<number, LessonWrite>>, writesAfter: Readonly<Record<number, LessonWrite>> = writes,
+): Set<string> {
     const out = new Set(fresh.map(c => c.key));
-    const stillHidden = streamWait(after, writes).hidden;
+    const stillHidden = streamWait(after, writesAfter).hidden;
     for (const k of streamWait(before, writes).hidden) if (!stillHidden.has(k)) out.add(k);
     return out;
 }

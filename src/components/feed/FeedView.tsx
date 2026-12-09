@@ -364,10 +364,14 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
 
     // A lesson slot waits on the writer, and no task moves when AI is switched
     // off or its model changed: ask again then, or the slot would keep saying
-    // "writing" with nothing writing behind it.
+    // "writing" with nothing writing behind it. So does a course's lessons-end
+    // line saying its next part is being written or could not be (Set up AI
+    // and back, say).
     const aiConfigRev = useStore(s => s.aiConfigRev);
+    const courseNext = useStore(s => s.feedCourseNext);
     const waitingOnWrite = useRef(false);
-    waitingOnWrite.current = lessonWrite != null || Object.keys(lessonWrites).length > 0;
+    waitingOnWrite.current = lessonWrite != null || Object.keys(lessonWrites).length > 0
+        || Object.values(courseNext).some(n => n.state === 'writing' || n.state === 'failed');
     useEffect(() => {
         if (!aiConfigRev || !waitingOnWrite.current) return;
         void pullFeedUpdates();

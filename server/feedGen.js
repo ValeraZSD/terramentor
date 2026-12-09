@@ -450,8 +450,10 @@ export function nextLessonState(nodeId) {
         const planned = Array.isArray(parts) ? parts.map(normalizePart).filter(Boolean).length : 0;
         if (written >= planned) return null;
     }
-    // Which part comes next, so the page can name it ("part 2").
-    const part = written + 1;
+    // Which part comes next, so the page can name it ("part 2"). A plan
+    // written now starts the topic over (`writePlan` drops the parts of a
+    // stale one): part 1.
+    const part = missing.type === 'plan' ? 1 : written + 1;
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
         const { nodeId: _, message, ...facts } = lastFailure;
         return { nodeId, state: 'failed', reason: message, ...facts, part };

@@ -14,7 +14,7 @@ import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dra
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
-import { deliverAhead, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, unseenAfterMerge } from './utils/feedPlacement';
+import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, unseenAfterMerge } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
 import { accentSolidTriplet, accentFgTriplet, isFormerDefaultAccent, parseCssColor } from './utils/color';
 import { accentTextSurface } from './utils/accentVars';
@@ -554,17 +554,31 @@ let feedPractice: FeedPractice | null = null;
  * On the home and course streams new teaching then goes where the reader
  * will meet it (`deliverAhead`): ahead of them in the course they are
  * reading, never above them or under its cards. A topic's own page keeps the
- * order above: it is one topic, read top to bottom.
+ * order above: it is one topic, read top to bottom. `writes`: the stream's
+ * write states as the page leaves them (`pulledLessonWrites`).
  */
-function mergeFeedPage(state: Pick<AppState, 'feedCards' | 'feedLessonWrite' | 'feedLessonWrites' | 'feedReplacedKeys' | 'feedScope'>, fresh: FeedCard[]) {
-    if (!fresh.length) return { feedCards: state.feedCards, feedReplacedKeys: state.feedReplacedKeys };
+function mergeFeedPage(
+    state: Pick<AppState, 'feedCards' | 'feedLessonWrite' | 'feedLessonWrites' | 'feedReplacedKeys' | 'feedScope'>,
+    fresh: FeedCard[],
+    writes: Readonly<Record<number, LessonWrite>>,
+) {
+    const stream = state.feedScope?.kind !== 'node';
+    if (!fresh.length) {
+        // A page with nothing new can still end a topic's wait (its topic
+        // closed, AI off): the topics that waited under it go ahead too.
+        const unhidden = stream ? unseenAfterMerge([], state.feedCards, state.feedCards, state.feedLessonWrites, writes) : new Set<string>();
+        return {
+            feedCards: unhidden.size ? deliverAhead(state.feedCards, unhidden, readFeedFront()) : state.feedCards,
+            feedReplacedKeys: state.feedReplacedKeys,
+        };
+    }
     // A finished topic's kept lesson and the card under it are replaced in
     // place first (`placeSaved`); what they replaced is not sent as held.
     const saved = placeSaved(state.feedCards, fresh);
     const { slots, replace } = pullSlots(saved.cards, state.feedLessonWrite, state.feedLessonWrites, state.feedReplacedKeys);
     const placed = placeCheckpoints(saved.cards, saved.rest, slots, replace);
-    const cards = state.feedScope?.kind === 'node' ? placed
-        : deliverAhead(placed, unseenAfterMerge(fresh, saved.cards, placed, state.feedLessonWrites), readFeedFront());
+    const cards = !stream ? placed
+        : deliverAhead(placed, unseenAfterMerge(fresh, saved.cards, placed, state.feedLessonWrites, writes), frontIn(saved.cards, placed, readFeedFront()));
     return { feedCards: cards, feedReplacedKeys: [...state.feedReplacedKeys, ...replacedKeys(saved.cards, placed)] };
 }
 /**
@@ -2346,20 +2360,23 @@ export const useStore = create<AppState>((set, get) => ({
             // later, and appended it would reopen its course at the bottom.
             const seen = new Set(exclude);
             const fresh = res.items.filter(c => !seen.has(c.key));
-            set(state => ({
-                ...mergeFeedPage(state, fresh),
-                feedHeader: res.header,
-                // Merged, not replaced: a later page carries head starts only
-                // for the topics IT holds, and dropping the earlier ones would
-                // blank the banner on chapters still on screen.
-                feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
-                feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
-                feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
-                feedLessonWrites: pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq),
-                feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
-                feedExhausted: res.exhausted,
-                feedLoading: false,
-            }));
+            set(state => {
+                const writes = pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq);
+                return {
+                    ...mergeFeedPage(state, fresh, writes),
+                    feedHeader: res.header,
+                    // Merged, not replaced: a later page carries head starts only
+                    // for the topics IT holds, and dropping the earlier ones would
+                    // blank the banner on chapters still on screen.
+                    feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
+                    feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
+                    feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
+                    feedLessonWrites: writes,
+                    feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
+                    feedExhausted: res.exhausted,
+                    feedLoading: false,
+                };
+            });
         } catch (e: any) {
             if (seq !== feedSeq) return;
             set({ feedLoading: false });
@@ -2406,13 +2423,14 @@ export const useStore = create<AppState>((set, get) => ({
                 // checkpoint (`placeCheckpoints`). A lesson the page was waiting
                 // on goes where its slot was drawn, and on a stream new teaching
                 // then goes ahead of the reader (`mergeFeedPage`).
+                const writes = pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq);
                 return {
-                    ...mergeFeedPage(state, fresh),
+                    ...mergeFeedPage(state, fresh, writes),
                     feedHeader: res.header,
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                     feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
                     feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
-                    feedLessonWrites: pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq),
+                    feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
                     feedExhausted: res.exhausted,
                     feedLoading: false,
@@ -2488,11 +2506,12 @@ export const useStore = create<AppState>((set, get) => ({
         const seq = feedSeq;
         try {
             await api.retryLessonWrite(next.nodeId);
-            // The marker says "Writing your next lesson" at once; the part is
-            // pulled when it lands, and each page after says the writer's word.
+            // The marker says "Writing your next lesson" at once, the same
+            // part named; the part is pulled when it lands, and each page
+            // after says the writer's word.
             if (seq !== feedSeq) return;
             set(state => ({
-                feedCourseNext: { ...state.feedCourseNext, [projectId]: { nodeId: next.nodeId, title: next.title, state: 'writing' } },
+                feedCourseNext: { ...state.feedCourseNext, [projectId]: { nodeId: next.nodeId, title: next.title, state: 'writing', part: next.part } },
             }));
             void get().pullFeedUpdates({ force: true });
         } catch (e) {

@@ -197,6 +197,56 @@ console.log('\n--- 4. a landed stand-in\'s course comes first ---');
         keysOf(next).indexOf(`fi-${s0p1}`) === 0, keysOf(next).join(' '));
 }
 
+console.log('\n--- 4b. a pull for teaching only stays teaching only ---');
+{
+    // A deck with more due cards than a page: the pull finds no teaching, and
+    // "That's today's cards done" would land above the cards still to come.
+    const flags = mkCourse('Flags', 10, 'deck');
+    cards(mkTopic(flags, 'Flags of Europe', 0), 30);
+    const first = composeFeed({ gate, projectId: flags });
+    const pull = composeFeed({ gate, projectId: flags, excludeKeys: new Set(keysOf(first)), updates: true });
+    check('a pull that finds no new teaching brings no notice either: the cards are still there to scroll to',
+        pull.items.length === 0 && pull.exhausted === false, keysOf(pull).join(' '));
+    db.prepare("UPDATE projects SET status = 'paused' WHERE id = ?").run(flags);
+    // AI switched off after a written part was read: no "AI is off" mid-stream.
+    const echo = mkCourse('Echo', 11);
+    const e0 = mkTopic(echo, 'Reflection', 0);
+    mkTopic(echo, 'Absorption', 1);
+    plan(e0, 2);
+    const e0p1 = part(e0, 1, 2);
+    cards(e0, 20);
+    const echoFirst = composeFeed({ gate, projectId: echo, nextLessonOf: () => null });
+    setting('ai_enabled', 'false');
+    const offPull = composeFeed({ gate, projectId: echo, excludeKeys: new Set(keysOf(echoFirst)), updates: true });
+    setting('ai_enabled', 'true');
+    check('…nor one about AI being off', !offPull.items.some(c => c.kind === 'notice'), keysOf(offPull).join(' '));
+    // New cards (never reviewed) of a topic whose last part lands.
+    const ripples = mkCourse('Ripples', 12);
+    const r0 = mkTopic(ripples, 'Interference', 0);
+    plan(r0, 2);
+    part(r0, 1, 2);
+    for (let i = 0; i < 12; i++) db.prepare('INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, ?, ?, NULL)').run(r0, `new front ${i}`, `new back ${i}`);
+    const ripplesFirst = composeFeed({ gate, projectId: ripples, limit: 4, nextLessonOf: () => null });
+    const r0p2 = part(r0, 2, 2);
+    const landed = composeFeed({ gate, projectId: ripples, excludeKeys: new Set(keysOf(ripplesFirst)), updates: true });
+    check('a topic\'s last part lands: the part comes, its new cards do not',
+        keysOf(landed).includes(`fi-${r0p2}`) && landed.items.every(c => c.kind !== 'flashcard'), keysOf(landed).join(' '));
+    // A page of one whose next item is the marker.
+    const solo = composeFeed({ gate, projectId: echo, limit: 1, excludeKeys: new Set([`fi-${e0p1}`]), nextLessonOf: () => null });
+    check('a page of one is never empty while the stream is not over', solo.items.length > 0 || solo.exhausted === true,
+        JSON.stringify({ items: keysOf(solo), exhausted: solo.exhausted }));
+    // A stale plan is written over from part 1, whatever parts it had.
+    const { nextLessonState } = await import(`${B}feedGen.js`);
+    const redo = mkTopic(echo, 'Standing waves', 2);
+    db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, status, meta) VALUES (?, 'plan', 0, ?, 'ready', ?)")
+        .run(redo, JSON.stringify({ parts: [{ title: 'Part 1' }, { title: 'Part 2' }, { title: 'Part 3' }] }), JSON.stringify({ headStart: { parts: 3 } }));
+    part(redo, 1, 3);
+    part(redo, 2, 3);
+    const redoState = nextLessonState(redo);
+    check('a plan written over names part 1 as the next, not the part after the old ones',
+        redoState?.state === 'writing' && redoState.part === 1, JSON.stringify(redoState));
+}
+
 console.log('\n--- 2b. the real route ---');
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -240,7 +290,7 @@ await esbuild.build({
     entryPoints: [fileURLToPath(new URL('../src/utils/feedPlacement.ts', import.meta.url))],
     bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent',
 });
-const { deliverAhead, placeCheckpoints, pullSlots } = await import(pathToFileURL(out).href);
+const { deliverAhead, frontIn, placeCheckpoints, pullSlots, unseenAfterMerge } = await import(pathToFileURL(out).href);
 const keys = (list) => list.map(c => c.key).join(' ');
 const card = (key, kind, nodeId, projectId = 1, extra = {}) => ({ key, kind, nodeId, projectId, ...extra });
 const standIn = (nodeId, projectId = 1) => card(`read-${nodeId}`, 'lesson', nodeId, projectId, { degraded: true });
@@ -279,11 +329,50 @@ console.log('\n--- 5. new teaching goes ahead of the reader ---');
         keys(otherMoved).endsWith('fc-1-8 fi-31') && !keys(otherMoved).startsWith('fi-31'), keys(otherMoved));
     const appended = ahead([...run(4), ...run(4, 2)], [card('fi-40', 'lesson', 40, 2)], 'fc-1-3');
     check('a lesson of a course further down stays where the page put it', keys(appended).endsWith('fc-2-4 fi-40'), keys(appended));
-    const teachingAhead = ahead([card('fi-1', 'lesson', 10), card('fi-3', 'question', 10), ...run(3)], [card('fi-9', 'lesson', 13)], 'fi-3');
+    const teachingAhead = ahead([card('fi-1', 'lesson', 10), card('fi-3', 'question', 10), marker(), ...run(3)], [card('fi-9', 'lesson', 13)], 'fi-3');
     check('teaching of this course still ahead of the reader: the new lesson follows it, before the cards',
-        keys(teachingAhead) === 'fi-1 fi-3 fi-9 fc-1-1 fc-1-2 fc-1-3', keys(teachingAhead));
+        keys(teachingAhead) === 'fi-1 fi-3 fi-9 reviews-1 fc-1-1 fc-1-2 fc-1-3', keys(teachingAhead));
     const cardsOnly = ahead(screen, [flash('fc-1-99')], 'fc-1-6');
     check('a flashcard is never moved: cards come in the order the server sent them', keys(cardsOnly).endsWith('fc-1-10 fc-1-99'), keys(cardsOnly));
+    // The page puts a card between every three or four teaching cards: the
+    // run the reader is in does not end at one.
+    const interleaved = ahead([
+        card('fi-1', 'lesson', 10), card('fi-2', 'question', 10), card('fi-3', 'lesson', 10), flash('fc-1-1'),
+        card('fi-4', 'question', 10), card('checkpoint-10', 'checkpoint', 10), card('fi-5', 'lesson', 11), marker(), flash('fc-1-2'),
+    ], [card('fi-6', 'lesson', 11), card('checkpoint-11', 'checkpoint', 11)], 'fc-1-1');
+    check('a card inside the lessons does not cut them: part 2 goes after part 1, before the marker',
+        keys(interleaved) === 'fi-1 fi-2 fi-3 fc-1-1 fi-4 checkpoint-10 fi-5 fi-6 checkpoint-11 reviews-1 fc-1-2', keys(interleaved));
+    const nextPage = ahead([card('fi-1', 'lesson', 10), card('fi-2', 'question', 10), flash('fc-1-1'), card('fi-3', 'lesson', 10)],
+        [card('fi-4', 'question', 10), flash('fc-1-2'), card('fi-5', 'lesson', 11), marker(), ...run(2, 1, 3)], 'fi-2');
+    check('the next page of a long run of lessons stays in the order the server sent it',
+        keys(nextPage) === 'fi-1 fi-2 fc-1-1 fi-3 fi-4 fc-1-2 fi-5 reviews-1 fc-1-3 fc-1-4', keys(nextPage));
+    const recall = { key: 'recall-1', kind: 'recall', projectId: 1 };
+    const recall2 = { key: 'recall-2', kind: 'recall', projectId: 1 };
+    const round = ahead([recall, recall2, card('fi-1', 'lesson', 10), marker(), flash('fc-1-1')], [card('fi-2', 'lesson', 10)], 'recall-2');
+    check('a recall round is not cut either: the part follows the lessons under it',
+        keys(round) === 'recall-1 recall-2 fi-1 fi-2 reviews-1 fc-1-1', keys(round));
+    const again = ahead([card('fi-1', 'lesson', 10), marker(), ...run(2), card('fi-2', 'lesson', 10), ...run(4, 1, 3)], [card('fi-3', 'lesson', 10)], 'fc-1-2');
+    check('a part landing after an earlier one landed in the cards goes after it, not above it',
+        keys(again) === 'fi-1 reviews-1 fc-1-1 fc-1-2 fi-2 fi-3 fc-1-3 fc-1-4 fc-1-5 fc-1-6', keys(again));
+    // The slot just below the screen is replaced by its lesson: the front is
+    // the card after it, and the same pull's other lesson still comes ahead.
+    const waiting = [card('fi-1', 'lesson', 10), standIn(11), card('fi-12', 'lesson', 12), marker(), ...run(6)];
+    const waitWrites = { 11: { nodeId: 11, state: 'writing' } };
+    const wslots = pullSlots(waiting, null, waitWrites, []);
+    const wplaced = placeCheckpoints(waiting, [card('fi-20', 'lesson', 11), card('fi-21', 'lesson', 13)], wslots.slots, wslots.replace);
+    const wfront = typeof frontIn === 'function' ? frontIn(waiting, wplaced, 'read-11') : 'read-11';
+    const wunseen = typeof unseenAfterMerge === 'function' ? unseenAfterMerge([card('fi-20', 'lesson', 11), card('fi-21', 'lesson', 13)], waiting, wplaced, waitWrites, {}) : new Set(['fi-20', 'fi-21']);
+    const wmoved = deliverAhead(wplaced, wunseen, wfront);
+    check('a slot replaced by its lesson right below the screen: the pull\'s next lesson still comes ahead of the cards',
+        keys(wmoved) === 'fi-1 fi-20 fi-12 fi-21 reviews-1 fc-1-1 fc-1-2 fc-1-3 fc-1-4 fc-1-5 fc-1-6', keys(wmoved));
+    // A topic the stream waited on is no longer written (closed, AI off): the
+    // topics that waited under its slot are shown for the first time.
+    const passed = [card('fi-1', 'lesson', 10), standIn(11), card('fi-12', 'lesson', 12), marker(), ...run(6)];
+    const unhid = typeof unseenAfterMerge === 'function' ? unseenAfterMerge([], passed, passed, waitWrites, {}) : new Set();
+    check('a wait that ends with no lesson shows the topics under it as new', unhid.has('fi-12'), [...unhid].join(' '));
+    const unhidMoved = deliverAhead(passed, unhid, 'fc-1-4');
+    check('…so they come ahead of the reader, not above them',
+        keys(unhidMoved) === 'fi-1 read-11 reviews-1 fc-1-1 fc-1-2 fc-1-3 fi-12 fc-1-4 fc-1-5 fc-1-6', keys(unhidMoved));
 }
 
 console.log('\n--- the page and the store use them ---');
@@ -296,6 +385,12 @@ console.log('\n--- the page and the store use them ---');
     check('the page pulls when it comes back into view and when a topic closes',
         /visibilitychange/.test(view) && /checkpoint-[\s\S]{0,200}pullFeedUpdates\(\{ force: true \}\)/.test(view));
     check('the marker is drawn with what comes next', /case 'reviews'/.test(view) && /courseNext/.test(view));
+    check('the store places a page with the write states it brings, from the front that survived the merge',
+        /unseenAfterMerge\(fresh, saved\.cards, placed, state\.feedLessonWrites, writes\)/.test(store) && /frontIn\(saved\.cards, placed, readFeedFront\(\)\)/.test(store)
+        && /mergeFeedPage\(state, fresh, writes\)[\s\S]{0,900}feedLessonWrites: writes/.test(store));
+    check('a lessons-end line still writing or failed asks again when AI settings change',
+        /waitingOnWrite\.current = [^;]*courseNext[^;]*'writing'[^;]*'failed'/.test(view));
+    check('Try again on the lessons-end line keeps naming the part', /retryCourseNext[\s\S]{0,900}state: 'writing', part: next\.part/.test(store));
 }
 
 for (const res of held) res.destroy();
