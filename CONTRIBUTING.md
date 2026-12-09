@@ -172,7 +172,8 @@ when the suite ends, and links in it are removed as links, never followed.
 
 The suite asks a little more of Node than the app does: the app runs on the `engines` floor in
 `package.json` (24, which `ts-fsrs` requires), while `jsdom`, which only the tests load,
-declares 24.15 and later. Use a current 24 (`.nvmrc` says 24) and `npm ci` will not warn.
+declares 24.15 and later. Use a current 24 and `npm ci` will not warn; `.nvmrc` names the exact
+version the desktop packages ship.
 
 Six tools work on your own library rather than a fixture, so `npm test` does not run them
 (the list is in the header of `tools/run-gates.mjs`). Run the ones that cover what you

@@ -63,6 +63,7 @@ on:
       - tools/release.mjs
       - tools/lib/releaseChannel.mjs
       - tools/build-desktop.mjs
+      - .nvmrc
       - tools/macos-open-check.sh
       - tools/first-visit-smoke.sh
       - Dockerfile
@@ -387,8 +388,10 @@ jobs:
   # built by tools/build-desktop.mjs on that OS. Built ON the OS rather than
   # cross-built because the three native dependencies (better-sqlite3,
   # @napi-rs/canvas, sqlite-vec) are fetched as prebuilds for the machine that
-  # runs `npm ci`, and the runner's Node — pinned by setup-node — is the runtime
-  # that ships (see the header of the build script). The staged copy starts
+  # runs `npm ci`, and the runner's Node is the runtime that ships (see the
+  # header of the build script). That Node is the exact version in .nvmrc, so
+  # node.exe, ~35 MB of an update, changes only by a commit that moves it
+  # (tools/version-gates.mjs holds this job to that file). The staged copy starts
   # itself in a scratch data directory before it is zipped; a package that does
   # not start never reaches the release. macOS builds on Apple Silicon only:
   # its Node and native modules are arm64, which an Intel Mac cannot run.
@@ -407,7 +410,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version-file: .nvmrc
           cache: npm
       # Before `npm ci`, and into the lockfile too, so the two never disagree.
       # The zip's name, its build.json and the version the app reports all come
