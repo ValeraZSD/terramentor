@@ -344,7 +344,7 @@ export async function planPhotos(project, topics, { signal, answered } = {}) {
     if (!topics.length) return [];
     const prompt = AI_PROMPTS.photo_plan(project.name, project.description || '', topics,
         { lang: getProjectLanguage(project.id) });
-    const raw = await structureCall(prompt, { signal, label: 'photo plan', answered });
+    const raw = await structureCall(prompt, { signal, label: 'photo plan', answered, callId: 'photos.plan' });
     const parsed = parseCreationJson(raw);
     const list = Array.isArray(parsed?.topics) ? parsed.topics : [];
     const seen = new Set();
@@ -375,7 +375,7 @@ export async function choosePhotos(topicTitle, examples, { signal, answered } = 
     const prompt = AI_PROMPTS.photo_choice(topicTitle, examples.map(e => ({
         subject: e.subject, shows: e.shows, candidates: e.candidates.map(c => ({ label: candidateLabel(c) })),
     })));
-    const raw = await structureCall(prompt, { signal, label: 'photo choice', answered });
+    const raw = await structureCall(prompt, { signal, label: 'photo choice', answered, callId: 'photos.choose' });
     const parsed = parseCreationJson(raw);
     const picks = examples.map(() => []);
     for (const p of Array.isArray(parsed?.picks) ? parsed.picks : []) {
@@ -412,7 +412,7 @@ async function lookAtPhoto(buf, mime, row, { signal }) {
         const prompt = `Is this a photograph of ${cleanLine(row.subject, 160)}${row.shows ? `, showing ${cleanLine(row.shows, 240)}` : ''}? `
             + 'Answer "no" for a drawing, map, plan, model, postcard, a different building or thing, or a photo where it is too small or hidden to learn its look from. '
             + 'Output ONLY a JSON object: {"ok": true} or {"ok": false}.';
-        const text = await transcribeImageToText(buf, { prompt, mime, timeout: 60_000, signal, answered });
+        const text = await transcribeImageToText(buf, { prompt, mime, timeout: 60_000, signal, answered, callId: 'photos.look' });
         const m = String(text || '').match(/"ok"\s*:\s*(true|false)/i);
         if (!m) return { ok: null, by: null };
         return { ok: m[1].toLowerCase() === 'true', by: aiProvenance({ job: 'vision', answered }) };
