@@ -1090,6 +1090,9 @@ const installedVersion = (app = appA) => JSON.parse(readFileSync(join(app, 'pack
 
 // 3a. A good update (1.4.1 is staged from section 2).
 await stage({ latest: B.latest });
+// What the update before this one left: set aside by the swap, removed once 1.4.1 answers.
+mkdirSync(join(appA, '.update', 'previous', 'runtime'), { recursive: true });
+writeFileSync(join(appA, '.update', 'previous', 'runtime', 'older.txt'), 'the version before the last');
 let run = runUpdater();
 check('swap: the updater installed 1.4.1 and it answered', run.result.ok === true && installedVersion() === '1.4.1', run.stdout + run.stderr);
 // This plan names no channels (as a hand-written one would): either is taken, and the log says so.
@@ -1099,6 +1102,8 @@ check('swap: the old file list goes with it, the new one takes its place', JSON.
     && JSON.parse(readFileSync(join(appA, 'files.json'), 'utf8')).version === '1.4.1');
 check('swap: the portable library and the pointer were not moved', readFileSync(join(appA, 'data', 'terramentor.db'), 'utf8') === 'the library' && existsSync(join(appA, 'library-location.txt')));
 check('swap: the staging area and the journal are cleaned up', !existsSync(join(appA, '.update', 'next')) && !existsSync(join(appA, '.update', 'swap.json')) && !existsSync(join(appA, '.update', 'ready.json')));
+check('swap: the copy from the update before is gone once the new version answered, and only it',
+    !readdirSync(join(appA, '.update')).some((n) => n.startsWith('previous.old-')) && !existsSync(join(appA, '.update', 'previous', 'runtime', 'older.txt')), readdirSync(join(appA, '.update')).join());
 await killApp();
 
 // 3a-mac. The same swap inside a macOS bundle: the app folder is replaced, the
@@ -1213,11 +1218,29 @@ await killApp();
     const markJf = join(scratch, 'marked.json');
     const seen = [];
     const SWAPPED = 1_700_000_000_000;
-    const journal = await core.swapIn({ appRoot: app, nextDir: next, previousDir: join(scratch, 'marked-prev'), names, journalFile: markJf, now: () => SWAPPED,
+    // The update before this one left its copy in `previous`. Deleting a whole
+    // app there took 0.6-0.7 s of the restart; it is renamed aside instead,
+    // and removed once the new version answers.
+    const olderPrev = join(scratch, 'marked-prev');
+    mkdirSync(join(olderPrev, 'runtime'), { recursive: true });
+    writeFileSync(join(olderPrev, 'runtime', 'older.txt'), 'the version before the last');
+    const journal = await core.swapIn({ appRoot: app, nextDir: next, previousDir: olderPrev, names, journalFile: markJf, now: () => SWAPPED,
         rename: (a, b) => { seen.push(JSON.parse(readFileSync(markJf, 'utf8')).swappedAt); renameSync(a, b); } });
     const after = JSON.parse(readFileSync(markJf, 'utf8'));
     check('the journal names no end while files are moving, and the end once the last one moved',
         seen.length === after.moves.length && seen.every((s) => s === undefined) && after.swappedAt === SWAPPED, JSON.stringify({ seen, swappedAt: after.swappedAt }));
+    const asideDir = `${olderPrev}.old-${SWAPPED}`;
+    check('the swap sets the copy before the last update aside instead of deleting it',
+        existsSync(join(asideDir, 'runtime', 'older.txt')) && existsSync(join(olderPrev, 'package.json')) && !existsSync(join(olderPrev, 'runtime', 'older.txt')));
+    // sweepAside reads the folder `previous` lives in: here a folder of its
+    // own, holding this test's aside and two names it must leave alone.
+    const sweepRoot = join(scratch, 'sweep');
+    mkdirSync(sweepRoot, { recursive: true });
+    renameSync(asideDir, join(sweepRoot, `previous.old-${SWAPPED}`));
+    mkdirSync(join(sweepRoot, 'previous.older'), { recursive: true });
+    mkdirSync(join(sweepRoot, 'previous'), { recursive: true });
+    await core.sweepAside(sweepRoot);
+    check('…and sweepAside removes it, and nothing else', readdirSync(sweepRoot).sort().join() === 'previous,previous.older', readdirSync(sweepRoot).join());
     // A swap done but its journal's last write lost (a disk error, a lock): the
     // files are the new version's and stay so; the journal is judged from them.
     const app3 = join(scratch, 'marked3');

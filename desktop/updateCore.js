@@ -27,6 +27,7 @@
 
 import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 
@@ -390,7 +391,18 @@ export async function renameWithRetry(from, to, { tries = 40, delayMs = 250, ren
 export async function swapIn({ appRoot, nextDir, previousDir, names, journalFile, rename, now = Date.now }) {
     const journal = { moves: [] };
     const save = () => writeFileSync(journalFile, JSON.stringify(journal));
-    rmSync(previousDir, { recursive: true, force: true });
+    // The version before the last update is a whole app of files: deleting it
+    // here took 0.6-0.7 s of the restart, with the app closed. It is renamed
+    // aside instead, and removed once the new version answers (sweepAside).
+    // A file in it the antivirus holds refuses the rename for a moment: two
+    // seconds of tries, then the delete it replaced, with retries of its own.
+    if (existsSync(previousDir)) {
+        try {
+            await renameWithRetry(previousDir, `${previousDir}${ASIDE_MARK}${now()}`, { tries: 8 });
+        } catch {
+            rmSync(previousDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 250 });
+        }
+    }
     mkdirSync(previousDir, { recursive: true });
     save();
     try {
@@ -426,6 +438,17 @@ export async function swapIn({ appRoot, nextDir, previousDir, names, journalFile
     journal.swappedAt = now();
     try { save(); } catch { /* startsMidSwap reads the moves instead */ }
     return journal;
+}
+
+const ASIDE_MARK = '.old-';
+
+/** Remove every earlier `previous` that swapIn set aside in `updateDir`. Never
+ *  throws: what cannot be removed now is removed after the next update. */
+export async function sweepAside(updateDir, { remove = (p) => rm(p, { recursive: true, force: true, maxRetries: 3 }) } = {}) {
+    let names = [];
+    try { names = readdirSync(updateDir); } catch { return; }
+    const aside = names.filter((n) => n.startsWith(`previous${ASIDE_MARK}`) && /^\d+$/.test(n.slice(`previous${ASIDE_MARK}`.length)));
+    await Promise.all(aside.map((n) => remove(join(updateDir, n)).catch(() => {})));
 }
 
 /** Set in the environment of the start the updater makes itself (updater.js `start`). */
