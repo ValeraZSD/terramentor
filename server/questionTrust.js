@@ -140,6 +140,25 @@ export function importedQuestion(question, { now = Date.now() } = {}) {
     return unchecked === true ? markPending(content, { now, reason: 'imported as not checked yet' }) : content;
 }
 
+/**
+ * The question as a verifier's verdict leaves its form flag (`tests_form`,
+ * answerFormats.js `formTested`): kept only when the verifier, asked blind (it
+ * never sees the writer's claim), also said the task tests form; dropped when
+ * it said no or did not say. With no verdict the flag stays, and `formTested`
+ * ignores it while the question is stamped. The question itself is never
+ * dropped for this: the flag is a grading rule, not a defect. Every caller
+ * that stores a model-written question it verified runs it
+ * (tools/form-grading-gates.mjs); an imported course's flag is its author's,
+ * trusted like its key (`importedQuestion`).
+ */
+export function settleFormFlag(question, verdict) {
+    if (!question || typeof question !== 'object' || !('tests_form' in question)) return question;
+    if (!verdict?.available) return question;
+    if (verdict.form === true && question.tests_form === true) return question;
+    const { tests_form: _dropped, ...rest } = question;
+    return rest;
+}
+
 /** The question with the stamp off, and when the confirmation came. */
 export function markConfirmed(question, { now = Date.now() } = {}) {
     const { unverified: _gone, ...rest } = question || {};
@@ -268,7 +287,9 @@ export function bankHoldsUnverified({ quizId = null, nodeId = null } = {}) {
  * `[{ quizId?, index, uuid?, stem?, ghost?, ghostNodeId?, correct }]` (a
  * practice sitting's entries name no quiz — they are all from `quizId`; a
  * mastery check passes `nodeId`, and an entry naming another topic's row is
- * not its proof). Each entry is found in the stored bank by `locateAsked`.
+ * not its proof; a topic that compares others passes them too, as `nodeIds`,
+ * since its check draws from their banks: comparisonTopics.js `checkNodeIds`).
+ * Each entry is found in the stored bank by `locateAsked`.
  * The proven score and total are COUNTED from the entries: an own question
  * that is stamped unverified, gone (vetoed since it was drawn) or cannot be
  * identified leaves both, and one question named twice counts once. The
@@ -285,10 +306,15 @@ export function bankHoldsUnverified({ quizId = null, nodeId = null } = {}) {
  *
  * @returns {{score: number, total: number, removed: number, ghostResults: Array, items?: Array}}
  */
-export function provenSitting({ quizId = null, nodeId = null, asked = null, score, total, ghostResults = null }) {
+export function provenSitting({ quizId = null, nodeId = null, nodeIds = null, asked = null, score, total, ghostResults = null }) {
+    const named = [...(nodeId == null ? [] : [nodeId]), ...(Array.isArray(nodeIds) ? nodeIds : [])].map(Number);
+    const owners = named.length ? new Set(named) : null;
     const ghosts = Array.isArray(ghostResults) ? ghostResults.map(g => ({ ...g })) : ghostResults;
     if (!Array.isArray(asked) || asked.length === 0) {
-        if (!bankHoldsUnverified({ quizId, nodeId })) return { score, total, removed: 0, ghostResults: ghosts };
+        const stamped = quizId != null || owners == null
+            ? bankHoldsUnverified({ quizId, nodeId })
+            : [...owners].some(id => bankHoldsUnverified({ nodeId: id }));
+        if (!stamped) return { score, total, removed: 0, ghostResults: ghosts };
         return { score: 0, total: 0, removed: total, ghostResults: ghosts };
     }
     const cache = new Map();
@@ -311,7 +337,7 @@ export function provenSitting({ quizId = null, nodeId = null, asked = null, scor
     for (const a of asked) {
         const qid = Number(a?.quizId ?? quizId);
         const row = Number.isInteger(qid) ? rowOf(qid) : null;
-        const own = row && (nodeId == null || Number(row.nodeId) === Number(nodeId));
+        const own = row && (owners == null || owners.has(Number(row.nodeId)));
         const at = own ? locateAsked(row.qs, a) : -1;
         const q = at >= 0 ? row.qs[at] : null;
         const correct = a?.correct ? 1 : 0;
@@ -415,7 +441,7 @@ export function applyVerdict(entry, verdict, { now = Date.now() } = {}) {
             if (!Array.isArray(qs)) return 'gone';
             const at = locate(qs, entry);
             if (at < 0 || !isUnverified(qs[at])) return 'gone';
-            if (outcome === 'confirmed') qs[at] = markConfirmed(qs[at], { now });
+            if (outcome === 'confirmed') qs[at] = markConfirmed(settleFormFlag(qs[at], verdict), { now });
             else if (outcome === 'vetoed') qs.splice(at, 1);
             else qs[at] = markUnverified(qs[at], verdict?.reason || qs[at].unverified.reason, { tries: (qs[at].unverified.tries ?? 1) + 1, now });
             const emptied = outcome === 'vetoed' && !qs.some(q => q && !q.isGhost);
@@ -448,7 +474,7 @@ export function applyVerdict(entry, verdict, { now = Date.now() } = {}) {
             if (outcome === 'confirmed') {
                 const { unverified: _gone, ...restMeta } = meta;
                 db.prepare('UPDATE feed_items SET content = ?, meta = ? WHERE id = ?').run(
-                    JSON.stringify(markConfirmed(q, { now })),
+                    JSON.stringify(markConfirmed(settleFormFlag(q, verdict), { now })),
                     JSON.stringify({ ...restMeta, verified: true, verifiedLater: iso(now) }),
                     entry.feedItemId,
                 );

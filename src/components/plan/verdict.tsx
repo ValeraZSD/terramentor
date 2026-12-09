@@ -2,9 +2,9 @@ import type { TFunction } from 'i18next';
 import { AlertTriangle, CalendarX, CheckCircle2, Hourglass, TrendingDown, XCircle } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { k } from '../../i18n';
-import type { PaceVerdict, VerdictBand } from '../../types';
+import type { PaceVerdict, VerdictBand, WeekSoFar, WorkSeries } from '../../types';
 import { parseDate } from '../../utils/tree';
-import { uiLocale } from '../../utils/locale';
+import { dateRangeLabel, uiLocale } from '../../utils/locale';
 
 /**
  * One verdict, the same words everywhere it shows: the plan panel, the pill on
@@ -17,15 +17,31 @@ import { uiLocale } from '../../utils/locale';
  * under pace or tight, red out of reach or passed, grey while it is learning.
  */
 
-const TONE: Record<VerdictBand, string> = {
-    on_pace: 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10',
-    under_pace: 'text-amber-700 dark:text-amber-300 bg-amber-500/10',
-    tight: 'text-amber-700 dark:text-amber-300 bg-amber-500/10',
-    out_of_reach: 'text-red-700 dark:text-red-300 bg-red-500/10',
-    passed: 'text-red-700 dark:text-red-300 bg-red-500/10',
-    learning: 'text-slate-600 dark:text-slate-300 bg-slate-500/10',
-    done: 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10',
-    no_date: 'text-slate-600 dark:text-slate-300 bg-slate-500/10',
+/**
+ * The band's text colour: the pill's words, the headline's icon, the strip's
+ * flag on the date and the tick beside a week that is met (on pace's green).
+ */
+export const TONE_TEXT: Record<VerdictBand, string> = {
+    on_pace: 'text-emerald-700 dark:text-emerald-300',
+    under_pace: 'text-amber-700 dark:text-amber-300',
+    tight: 'text-amber-700 dark:text-amber-300',
+    out_of_reach: 'text-red-700 dark:text-red-300',
+    passed: 'text-red-700 dark:text-red-300',
+    learning: 'text-slate-600 dark:text-slate-300',
+    done: 'text-emerald-700 dark:text-emerald-300',
+    no_date: 'text-slate-600 dark:text-slate-300',
+};
+
+/** The pill's tint behind those words. */
+const TINT: Record<VerdictBand, string> = {
+    on_pace: 'bg-emerald-500/10',
+    under_pace: 'bg-amber-500/10',
+    tight: 'bg-amber-500/10',
+    out_of_reach: 'bg-red-500/10',
+    passed: 'bg-red-500/10',
+    learning: 'bg-slate-500/10',
+    done: 'bg-emerald-500/10',
+    no_date: 'bg-slate-500/10',
 };
 
 const ICON: Record<VerdictBand, LucideIcon> = {
@@ -76,7 +92,7 @@ export function VerdictDot({ verdict }: { verdict: PaceVerdict }) {
         <span
             data-verdict={verdict.band}
             aria-hidden="true"
-            className={`absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-800 ${DOT[verdict.band]}`}
+            className={`absolute -top-0.5 -end-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-800 ${DOT[verdict.band]}`}
         />
     );
 }
@@ -88,12 +104,22 @@ export function VerdictPill({ verdict, t, className = '' }: {
     return (
         <span
             data-verdict={verdict.band}
-            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ${TONE[verdict.band]} ${className}`}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ${TONE_TEXT[verdict.band]} ${TINT[verdict.band]} ${className}`}
         >
             <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             {t(LABEL[verdict.band])}
         </span>
     );
+}
+
+/**
+ * The band's icon in its colour, for beside a sentence that already names the
+ * band in words (the plan's headline): a pill there said "On pace" twice.
+ */
+export function VerdictIcon({ verdict, className = '' }: { verdict: PaceVerdict; className?: string }) {
+    const Icon = ICON[verdict.band];
+    // The pill's text colour only: no tint behind a bare icon.
+    return <Icon className={`shrink-0 ${TONE_TEXT[verdict.band]} ${className}`} aria-hidden="true" />;
 }
 
 /**
@@ -131,6 +157,286 @@ const rate = (num: Num, x: number | null | undefined) => {
     return num(r, { decimals: Number.isInteger(r) ? 0 : 1 });
 };
 
+/**
+ * Whether the panel's sentences give the best month's rate: only where the
+ * date misses the recent pace and the best one is the yardstick (tight, out
+ * of reach, or under pace with the best within reach).
+ */
+export function sentencesGiveBest(band: VerdictBand): boolean {
+    return MISSES.has(band);
+}
+
+const DAY_MS = 86_400_000;
+const dayNum = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / DAY_MS);
+
+/** The bands the plan's strip is drawn for: a date still ahead with work open (the server's STRIP_BANDS, server/paceModel.js). */
+export const STRIP_BANDS: ReadonlySet<VerdictBand> = new Set(['on_pace', 'under_pace', 'tight', 'out_of_reach', 'learning']);
+
+/** Where the learner's date falls against the likely-done range. */
+export type DatePlace = 'before' | 'inside' | 'after';
+
+/**
+ * What the plan's forward strip shows: today, the "likely done" range when
+ * there is one (from four weeks of study, and only while the recent pace can
+ * finish at all), and the learner's date. Positions are days from today; the
+ * strip ends a little past the later of the date and the range's end.
+ */
+export interface StripFacts {
+    dateDay: number;
+    range: { from: string; to: string; fromDay: number; toDay: number } | null;
+    place: DatePlace | null;
+    endDay: number;
+    /** "Likely done Feb 22 – May 2", or null without a range. */
+    rangeLabel: string | null;
+    /** The strip in one sentence, for a screen reader. */
+    sentence: string;
+    /**
+     * Where the strip begins, in days from today: the course's start when it
+     * lies in the past (then negative), else 0 and the strip begins today.
+     */
+    startDay: number;
+    /** "Started Nov 1", or null when the strip begins today. */
+    startLabel: string | null;
+    /**
+     * How far the work done reaches, in days from today: the share done laid
+     * on the span from the start to the date, so a fill that stops short of
+     * Today is behind an even pace and one past it is ahead. Null without a
+     * start in the past or without a count.
+     */
+    doneDay: number | null;
+    /**
+     * A start still ahead, in days from today, with its "Starts Dec 9": the
+     * strip begins today and marks where the course begins. Null otherwise.
+     */
+    startAhead: { day: number; label: string } | null;
+}
+
+/** The course's start (when the strip begins with it) and its work so far. */
+export interface StripHistory { start?: string | null; work?: { done: number; total: number } | null }
+
+export function stripFacts(v: PaceVerdict, t: TFunction, num: Num, today: string, history: StripHistory = {}): StripFacts | null {
+    if (!STRIP_BANDS.has(v.band) || !v.deadline) return null;
+    const dateDay = Math.max(0, dayNum(v.deadline) - dayNum(today));
+    // A start today or later adds nothing behind today: the strip begins today.
+    const started = history.start && dayNum(history.start) < dayNum(today) ? history.start : null;
+    const startDay = started ? dayNum(started) - dayNum(today) : 0;
+    const startLabel = started ? t("Started {{date}}", { date: shortDay(started, today) }) : null;
+    const startAhead = history.start && dayNum(history.start) > dayNum(today)
+        ? { day: dayNum(history.start) - dayNum(today), label: t("Starts {{date}}", { date: shortDay(history.start, today) }) }
+        : null;
+    const work = history.work;
+    const share = work && work.total > 0 ? Math.min(1, Math.max(0, work.done / work.total)) : null;
+    const doneDay = started && share != null ? startDay + share * (dateDay - startDay) : null;
+    const r = v.ranges.recent;
+    const range = r ? { from: r.from, to: r.to, fromDay: dayNum(r.from) - dayNum(today), toDay: dayNum(r.to) - dayNum(today) } : null;
+    const place: DatePlace | null = !range ? null
+        : dateDay < range.fromDay ? 'before' : dateDay > range.toDay ? 'after' : 'inside';
+    // A week at least, so a date due today still has a strip to sit on.
+    const endDay = Math.max(7, dateDay, range?.toDay ?? 0, startAhead?.day ?? 0);
+    let rangeLabel: string | null = null;
+    let sentence: string;
+    if (range) {
+        const year = range.from.slice(0, 4) !== today.slice(0, 4) || range.to.slice(0, 4) !== today.slice(0, 4);
+        const dates = dateRangeLabel(parseDate(range.from), parseDate(range.to), { year });
+        rangeLabel = t("Likely done {{dates}}", { dates });
+        sentence = place === 'before'
+            ? t("Your date comes before the likely-done range, {{dates}}.", { dates })
+            : place === 'after'
+                ? t("Your date comes after the likely-done range, {{dates}}.", { dates })
+                : t("Your date falls inside the likely-done range, {{dates}}.", { dates });
+    } else if (dateDay === 0) {
+        sentence = t("Your date is today.");
+    } else {
+        sentence = t("{{n}} days from today to your date.", { count: dateDay, n: num(dateDay) });
+    }
+    const said = startLabel ?? startAhead?.label;
+    if (said) sentence = `${oneStop(`${said}.`)} ${sentence}`;
+    return { dateDay, range, place, endDay, rangeLabel, sentence: oneStop(sentence), startDay, startLabel, doneDay, startAhead };
+}
+
+/**
+ * The strip's day scale, which the chart under it draws on too, so a day sits
+ * at the same pixel in both: `x` takes days from today to a position in a box
+ * `width` wide (the start at its left edge, in line with the text above it,
+ * and a little room past the strip's end), `dayAt` reads a position back as
+ * days from today.
+ */
+export function stripScale(facts: Pick<StripFacts, 'startDay' | 'endDay'>, width: number) {
+    const from = facts.startDay;
+    const span = (facts.endDay - from) * 1.06;
+    return {
+        x: (day: number) => (Math.max(0, day - from) / span) * width,
+        dayAt: (x: number) => from + (x / Math.max(1, width)) * span,
+    };
+}
+
+/**
+ * The chart's x-axis on the strip's scale, for a box as wide as the strip's:
+ * `xOf(i)` places the series' day i (from its first day, `firstDay`),
+ * `dayOf(x)` reads a position back as that index, `left` and `right` are the
+ * grid's ends (the strip's track runs from its start to the box's right
+ * edge), and `dateX` is the flag's place.
+ */
+export function chartScale(facts: Pick<StripFacts, 'startDay' | 'endDay' | 'dateDay'>, firstDay: string, today: string, width: number) {
+    const scale = stripScale(facts, width);
+    const offset = dayNum(firstDay) - dayNum(today);
+    const left = scale.x(facts.startDay);
+    return {
+        xOf: (i: number) => scale.x(offset + i),
+        dayOf: (x: number) => scale.dayAt(x) - offset,
+        left,
+        right: Math.max(left + 1, width),
+        dateX: scale.x(facts.dateDay),
+    };
+}
+
+/** One day of the chart under the strip: the work done by its end. */
+export interface HistoryPoint { day: string; done: number }
+
+/**
+ * The chart under the strip, a burn-up from the course's start to the date:
+ * `points` one a day from the start to today, the running count of work done
+ * (a change of pace is a change of slope); `span` the days from the start to
+ * the date, the chart's width; `ahead` where the recent pace leads from
+ * today: the day (from the start) and the count its dashed line ends on,
+ * the whole course on the day it would be done, or what it reaches by the
+ * date. The same pace the headline judges by, so the two cannot disagree.
+ */
+export interface PaceChart { points: HistoryPoint[]; span: number; ahead: { day: number; value: number } | null }
+
+/**
+ * The chart's data, or null when there is nothing to draw: no series, no
+ * date ahead, or nothing done yet (a flat line at nothing says what "0 of
+ * 96" already says).
+ */
+export function paceHistory(series: WorkSeries | null | undefined, work: { done: number; total: number } | null | undefined, deadline: string | null, recent: number | null): PaceChart | null {
+    if (!series || !work || !(work.total > 0) || !deadline) return null;
+    const from = dayNum(series.from);
+    const days = dayNum(series.to) - from;
+    const span = dayNum(deadline) - from;
+    if (!(days >= 0) || !(span >= days) || !(span > 0)) return null;
+    const byDay = new Map(series.days.map(d => [d.day, d.count]));
+    const points: HistoryPoint[] = [];
+    let done = series.base;
+    for (let i = 0; i <= days; i++) {
+        const day = new Date((from + i) * DAY_MS).toISOString().slice(0, 10);
+        done += byDay.get(day) ?? 0;
+        points.push({ day, done });
+    }
+    if (done === 0) return null;
+    const left = work.total - done;
+    const perDay = recent != null && recent > 0 ? recent / 7 : 0;
+    let ahead: PaceChart['ahead'] = null;
+    if (left > 0 && perDay > 0) {
+        const finish = days + left / perDay;
+        ahead = finish <= span
+            ? { day: finish, value: work.total }
+            : { day: span, value: done + perDay * (span - days) };
+    }
+    return { points, span, ahead };
+}
+
+/**
+ * The line under the strip that says what the fill is: the work done of the
+ * whole, and the time studied on the course when there is any. Null when
+ * neither is known.
+ */
+export function workLine(v: PaceVerdict, work: { done: number; total: number } | null | undefined, studied: string | null, t: TFunction, num: Num, since: string | null = null, today = ''): string | null {
+    if (!STRIP_BANDS.has(v.band)) return null;
+    // "Cards met: 116 of 1,501", the noun before the numbers: no plural form
+    // to choose in any language.
+    const count = work && work.total > 0
+        ? v.unit === 'cards'
+            ? t("Cards met: {{n}} of {{m}}", { n: num(work.done), m: num(work.total) })
+            : t("Topics done: {{n}} of {{m}}", { n: num(work.done), m: num(work.total) })
+        : null;
+    // A clock that began after the course has only part of its time: the
+    // line names the day it was counted from.
+    const time = !studied ? null
+        : since ? t("Time studied since {{date}}: {{time}}", { date: shortDay(since, today || since), time: studied })
+            : t("Time studied: {{time}}", { time: studied });
+    if (count && time) return `${count} · ${time}`;
+    return count ?? time;
+}
+
+/**
+ * The line under the strip: this course's work so far this week against the
+ * week's target, which the server fixes from Monday (`weeklyTarget`,
+ * server/paceModel.js) so it does not shrink as the week's work is done. Null
+ * where the strip is not drawn, the week is not known, or the target is under
+ * one a week.
+ */
+export function weekLine(v: PaceVerdict, week: WeekSoFar | null | undefined, t: TFunction, num: Num): { text: string; met: boolean } | null {
+    if (!STRIP_BANDS.has(v.band) || !week || week.target == null || week.target < 1) return null;
+    const m = week.target;
+    const n = week.count;
+    const cards = v.unit === 'cards';
+    if (n > m) {
+        return {
+            met: true,
+            text: cards
+                ? t("This week: {{n}} new cards, {{m}} needed", { count: n, n: num(n), m: num(m) })
+                : t("This week: {{n}} topics, {{m}} needed", { count: n, n: num(n), m: num(m) }),
+        };
+    }
+    return {
+        met: n === m,
+        text: cards
+            ? t("This week: {{n}} of the {{m}} new cards your date needs", { count: m, n: num(n), m: num(m) })
+            : t("This week: {{n}} of the {{m}} topics your date needs", { count: m, n: num(n), m: num(m) }),
+    };
+}
+
+export type StripLabel = 'start' | 'today' | 'date' | 'range';
+export type StripLane = 'above' | 'below' | 'under';
+export interface LabelAsk {
+    id: StripLabel;
+    /** Where the label belongs, in pixels from the strip's left edge. */
+    x: number;
+    /** Its measured width. */
+    w: number;
+    /** True: the label starts at x (today's); false: it is centred on x. */
+    start: boolean;
+    /** The lanes it may take, best first. */
+    lanes: StripLane[];
+    /** Left out when no lane is free, rather than drawn over another label. */
+    optional?: boolean;
+}
+
+/** Where a label goes, and its width: its own, or the strip's when it is wider. */
+export interface PlacedLabel { left: number; lane: StripLane; width: number }
+
+/**
+ * Places the strip's labels: each, in the order given, takes the first of its
+ * lanes where it stays `gap` clear of every label already there, kept inside
+ * the strip. Three labels that each accept all three lanes never overlap; a
+ * fourth is `optional` and left out when it would.
+ */
+export function placeLabels(asks: LabelAsk[], width: number, gap: number): Partial<Record<StripLabel, PlacedLabel>> {
+    const out: Partial<Record<StripLabel, PlacedLabel>> = {};
+    const taken: { lane: StripLane; a: number; b: number }[] = [];
+    for (const ask of asks) {
+        // A label wider than the strip is cut to it (PlanStrip ends it in "…").
+        const w = Math.min(ask.w, Math.max(0, width));
+        const want = ask.start ? ask.x : ask.x - w / 2;
+        const left = Math.max(0, Math.min(want, width - w));
+        const free = (lane: StripLane) => taken.every(s => s.lane !== lane || left + w + gap <= s.a || s.b + gap <= left);
+        const found = ask.lanes.find(free);
+        if (!found && ask.optional) continue;
+        const lane = found ?? ask.lanes[ask.lanes.length - 1];
+        taken.push({ lane, a: left, b: left + w });
+        out[ask.id] = { left, lane, width: w };
+    }
+    return out;
+}
+
+/** True when no two placed labels in one lane come closer than `gap`. */
+export function labelsClear(placed: Partial<Record<StripLabel, PlacedLabel>>, gap: number): boolean {
+    const all = Object.values(placed).filter((p): p is PlacedLabel => p != null);
+    return all.every((p, i) => all.every((q, j) => j <= i || p.lane !== q.lane
+        || p.left + p.width + gap <= q.left || q.left + q.width + gap <= p.left));
+}
+
 /** The panel's headline: the date and the verdict in one line. */
 export function verdictHeadline(v: PaceVerdict, t: TFunction, today: string): string {
     const date = v.deadline ? shortDay(v.deadline, today) : '';
@@ -151,7 +457,6 @@ export function verdictHeadline(v: PaceVerdict, t: TFunction, today: string): st
  */
 export function verdictSentences(v: PaceVerdict, t: TFunction, num: Num, today: string): string[] {
     const cards = v.unit === 'cards';
-    const date = v.deadline ? shortDay(v.deadline, today) : '';
     const out: string[] = [];
     if (v.band === 'done') {
         out.push(cards ? t("Every card in it has been met.") : t("Every topic in it is closed."));
@@ -167,7 +472,8 @@ export function verdictSentences(v: PaceVerdict, t: TFunction, num: Num, today: 
             : t("After two weeks of study the app compares this date with your own pace."));
         return out;
     }
-    out.push(t("That is {{n}} a week until {{date}}.", { n: rate(num, v.needed), date }));
+    // What the date needs a week is the line under the strip; the likely
+    // finish is the strip's own range.
     if (v.quietWeeks >= 2) {
         out.push(cards
             ? t("No new card met for {{n}} weeks.", { count: v.quietWeeks, n: num(v.quietWeeks) })
@@ -175,14 +481,10 @@ export function verdictSentences(v: PaceVerdict, t: TFunction, num: Num, today: 
     } else {
         out.push(t("Your recent pace is {{n}} a week.", { n: rate(num, v.recent) }));
     }
-    if (v.band !== 'on_pace') out.push(t("Your best month was {{n}} a week.", { n: rate(num, v.best) }));
+    if (sentencesGiveBest(v.band)) out.push(t("Your best month was {{n}} a week.", { n: rate(num, v.best) }));
     if (v.band === 'out_of_reach' && v.fits != null) {
         // "You finish", so the verb never agrees with the number.
         out.push(t("At that pace you finish {{fits}} of the {{open}} in time.", { fits: num(v.fits), open: num(v.open) }));
-    }
-    const range = v.ranges.recent;
-    if (v.band === 'on_pace' && range) {
-        out.push(t("Likely done between {{from}} and {{to}}.", { from: shortDay(range.from, today), to: shortDay(range.to, today) }));
     }
     return out.map(oneStop);
 }

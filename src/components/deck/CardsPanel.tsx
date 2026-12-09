@@ -12,6 +12,7 @@ import { TextInput } from '../ui/Field';
 import DeckBar from './DeckBar';
 import DeckForecast from './DeckForecast';
 import DeckStages from './DeckStages';
+import WordListWaiting from './WordListWaiting';
 import { RetentionButton, RetentionEditor } from './RetentionTarget';
 import { fmt } from './deckPalette';
 import { useTranslation } from 'react-i18next';
@@ -106,7 +107,7 @@ export default function CardsPanel({
             setDeck(data);
             setLimitDraft(String(data.newPerDay));
         } catch (e: any) {
-            if (seq === loadSeq.current) addToast('error', t("Could not load these cards"), e.message);
+            if (seq === loadSeq.current) addToast('error', t("Couldn't load these cards"), e.message);
         } finally {
             if (seq === loadSeq.current) setLoading(false);
         }
@@ -122,6 +123,19 @@ export default function CardsPanel({
         seenReloadKey.current = reloadKey;
         void load({ silent: true });
     }, [reloadKey, load]);
+    // This deck's card tasks starting or ending (a word-list run, one a model
+    // connection started): read the deck again, so its waiting line and Continue
+    // show once the run stops, and the line hides while one runs.
+    const deckTasks = useStore(s => s.aiTasks
+        .filter(task => task.kind === 'flashcards' && task.projectId === projectId)
+        .map(task => `${task.id}:${task.status === 'queued' || task.status === 'running' ? 'on' : 'off'}`)
+        .join(','));
+    const seenDeckTasks = useRef(deckTasks);
+    useEffect(() => {
+        if (seenDeckTasks.current === deckTasks) return;
+        seenDeckTasks.current = deckTasks;
+        void load({ silent: true });
+    }, [deckTasks, load]);
 
     // Study pressed: start on arrival, the way "Study N cards" does — the whole
     // rationed queue, or one section's own queue when a section was chosen.
@@ -265,7 +279,7 @@ export default function CardsPanel({
                             </div>
                             <Button
                                 variant="neutral"
-                                className="ml-auto"
+                                className="ms-auto"
                                 onClick={() => setSession({ stage: null })}
                                 icon={<Play className="h-4 w-4" aria-hidden="true" />}
                             >
@@ -314,7 +328,7 @@ export default function CardsPanel({
                             </div>
                             <Button
                                 variant="primary"
-                                className="ml-auto"
+                                className="ms-auto"
                                 onClick={() => setSession({ stage: null })}
                                 icon={<Play className="h-4 w-4" aria-hidden="true" />}
                             >
@@ -340,6 +354,9 @@ export default function CardsPanel({
                 this panel is part of (`DashboardSection`). */}
             <DashboardSection icon={Layers} title={t("Your cards")}>
                 <DeckBar totals={deck.totals} matureDays={deck.matureDays} />
+                {deck.wordList && (
+                    <WordListWaiting projectId={projectId} status={deck.wordList} onStarted={() => void load({ silent: true })} />
+                )}
                 {deck.reviewed > 0 && (
                     <p className="mt-4 border-t border-slate-100 pt-3 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
                         {/* Not "retention". True retention is the share of

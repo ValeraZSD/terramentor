@@ -325,7 +325,7 @@ eq('open-topic header on that section',
     (buildPageContext({ nodeId: quiet }).text || '').match(/^Open topic: .* — status (\w+)\.$/m)?.[1], EXPECTED_SECTIONS.quiet);
 
 // Today's overdue lists: the cross-project one behind the home page and the
-// briefing, and the project dashboard's plan.
+// assistant's snapshot, and the project dashboard's plan.
 const caseOf = new Map(Object.entries(CASES).map(([key, id]) => [id, key]));
 const { buildTodayData } = await import('../server/today.js');
 const todayTasks = buildTodayData({ today: ANCHOR }).projects.find(p => p.id === projectId)?.overdueTasks || [];

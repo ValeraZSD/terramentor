@@ -45,6 +45,8 @@ interface Props {
     /** The renderer's stage, holding the live <svg>/<canvas>. */
     stage: HTMLElement | null;
     palette: VisualPalette;
+    /** The topic the visual sits under: the drafted caption is in its course's language. */
+    nodeId?: number;
 }
 
 const WIDTHS = [
@@ -53,7 +55,7 @@ const WIDTHS = [
     { label: k("Large"), px: 800 },
 ];
 
-export default function ExportVisualModal({ open, onClose, kind, code, stage, palette }: Props) {
+export default function ExportVisualModal({ open, onClose, kind, code, stage, palette, nodeId }: Props) {
     const { t: tr } = useTranslation();
     const num = useNumberFormat();
     const target = useMemo(() => (open ? findExportable(stage) : null), [open, stage]);
@@ -143,7 +145,7 @@ export default function ExportVisualModal({ open, onClose, kind, code, stage, pa
         setDrafting(true);
         setNote(null);
         try {
-            const res = await api.captionVisual(kind, code);
+            const res = await api.captionVisual(kind, code, undefined, nodeId);
             if (run !== draftRun.current) return;
             // Read the fields as they are NOW: the reply may land after the
             // learner typed into them.
@@ -203,7 +205,7 @@ export default function ExportVisualModal({ open, onClose, kind, code, stage, pa
                     <h2 id="export-visual-title" className="text-base font-semibold text-slate-900 dark:text-white">
                         {animated ? tr("Save as GIF") : tr("Save as image")}
                     </h2>
-                    <IconButton size="sm" onClick={cancel} label={tr("Close")} tooltip={false} icon={<X className="w-5 h-5" />} className="-mr-1.5" />
+                    <IconButton size="sm" onClick={cancel} label={tr("Close")} tooltip={false} icon={<X className="w-5 h-5" />} className="-me-1.5" />
                 </div>
 
                 <div className={`${DIALOG_BODY} px-5 py-4 space-y-4`}>
@@ -252,7 +254,7 @@ export default function ExportVisualModal({ open, onClose, kind, code, stage, pa
                                         onClick={draft}
                                         disabled={busy}
                                         busy={drafting}
-                                        className="-ml-2.5"
+                                        className="-ms-2.5"
                                         title={tr("Ask the AI to draft a title and caption from the drawing")}
                                         icon={<PenLine size={14} aria-hidden="true" />}
                                     >

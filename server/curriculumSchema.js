@@ -38,6 +38,7 @@ import { sanitizeUrl } from './urlSafety.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
 import { userSearchWords } from './projectFields.js';
 import { KeyedError } from './clientError.js';
+import { normalizeSpeechMarks, MAX_MARK_TEXT } from './speechMarks.js';
 
 export const VALID_NODE_STATUSES = ['not_started', 'in_progress', 'completed', 'skipped'];
 
@@ -123,7 +124,9 @@ export const LIMITS = {
     cardSide: 4000,
     cardExtra: 4000,
     mediaName: 200,
-    modelName: 200,
+    // As long as a model id Settings accept (settingsSchema.js MODEL_ID): the
+    // app stamps its writing with that id, and its export must import marked.
+    modelName: 256,
 };
 
 /**
@@ -144,11 +147,13 @@ export const READ_RESOURCE_FIELDS = ['title', 'url', 'type', 'completed', 'uuid'
  * "Stage 1" back into a topic and started teaching it. `learning_language` is
  * derived when a course is created (server/learningLanguage.js), never typed.
  * `search_words` are the learner's own (server/searchWords.js); a model's are
- * not exported, the importing app's model writes its own. A topic's `photos`
- * are found by the app (server/topicPhotos.js), never written by an author.
+ * not exported, the importing app's model writes its own. A topic's
+ * `generated_by` names the model that wrote it, as a question's and a card's do.
+ * A topic's `photos` are found by the app (server/topicPhotos.js), never written
+ * by an author.
  */
 export const ROUND_TRIP_PROJECT_FIELDS = ['teaches', 'learning_language', 'search_words'];
-export const ROUND_TRIP_NODE_FIELDS = ['role', 'photos'];
+export const ROUND_TRIP_NODE_FIELDS = ['role', 'generated_by', 'photos'];
 
 /** `nodes.role`, as server/nodeRole.js names it (that module opens the database, so it is not imported here). */
 const NODE_ROLES = ['topic', 'pagination'];
@@ -307,6 +312,8 @@ export function normalizeImportProject(project, { isSupportedLanguage }) {
  *   `agentic.js`) and `questionDefects` (`feedQuality.js`). Injected rather
  *   than imported for the same reason `isSupportedLanguage` is — they reach
  *   `database.js`, and this module must stay openable by a gate that has none.
+ *   `learningLanguage`: the language the file's course teaches (its
+ *   normalized project header); without it cards keep no speech marks.
  * @returns {{nodes: object[], warnings: string[], count: number, questionCount: number, cardCount: number}}
  */
 export function normalizeImportTree(nodes, deps = {}) {
@@ -401,9 +408,11 @@ export function normalizeImportTree(nodes, deps = {}) {
                 is_note: isNote,
                 uuid,
                 role,
+                // The model the file says wrote the topic, kept as its claim.
+                generated_by: declaredModel(node.generated_by, at, warnings) || undefined,
                 resources: normalizeResources(node.resources, at, warnings),
                 questions: normalizeImportQuestions(node.questions, at, warnings, deps, questionBudget, isNote),
-                flashcards: normalizeImportFlashcards(node.flashcards, at, warnings, cardBudget, isNote),
+                flashcards: normalizeImportFlashcards(node.flashcards, at, warnings, cardBudget, isNote, deps.learningLanguage),
                 photos: isNote ? [] : normalizeImportPhotos(node.photos, at, warnings),
                 children,
             };
@@ -411,6 +420,11 @@ export function normalizeImportTree(nodes, deps = {}) {
     };
 
     const tree = walk(nodes, 'nodes', 1);
+    // One line for every speech mark the check refused, not one per card: a
+    // vocabulary course holds thousands.
+    if (cardBudget.marksDropped) {
+        warnings.add(`Dropped ${cardBudget.marksDropped} speech mark(s) on the cards (${[...cardBudget.markReasons].join('; ')}); those cards keep their other marks, or none.`);
+    }
     return { nodes: tree, warnings: warnings.list(), count, questionCount: questionBudget.total, cardCount: cardBudget.total };
 }
 
@@ -589,7 +603,14 @@ function normalizeCardMedia(raw, where, warnings) {
                 continue;
             }
             const kind = typeof m.kind === 'string' && CARD_MEDIA_KINDS.includes(m.kind) ? m.kind : null;
-            clean.push({ name, ...(kind ? { kind } : {}), ...(typeof m.alt === 'string' && m.alt ? { alt: m.alt.slice(0, 500) } : {}) });
+            // `at`: the card line a clip belongs to, so it is drawn beside that
+            // line (CardFace). Kept whole or not at all: a cut line matches no
+            // line, and the clip would only fall back to the row under the card.
+            const at = typeof m.at === 'string' && m.at.trim() && m.at.length <= LIMITS.cardSide ? m.at : null;
+            // `say`: the words a recording says (its card's speech mark,
+            // server/speechMarks.js), so its button is named by them. Whole or not at all.
+            const say = typeof m.say === 'string' && m.say.trim() && m.say.length <= MAX_MARK_TEXT ? m.say.trim() : null;
+            clean.push({ name, ...(kind ? { kind } : {}), ...(typeof m.alt === 'string' && m.alt ? { alt: m.alt.slice(0, 500) } : {}), ...(at ? { at } : {}), ...(say ? { say } : {}) });
         }
         if (clean.length) { out[side] = clean; any = true; }
     }
@@ -608,7 +629,7 @@ function normalizeCardMedia(raw, where, warnings) {
  * scheduler starts every card new: schedule state is the learner's, not the
  * course's, and it never travels in a course file.
  */
-function normalizeImportFlashcards(cards, at, warnings, budget, isNote) {
+function normalizeImportFlashcards(cards, at, warnings, budget, isNote, learningLanguage = '') {
     if (cards == null) return [];
     if (!Array.isArray(cards)) throw new ImportError(`Invalid flashcards at ${at}: must be an array`);
     if (!cards.length) return [];
@@ -645,6 +666,21 @@ function normalizeImportFlashcards(cards, at, warnings, budget, isNote) {
         const card = { front, back, extra: extra || null, extra_front: extraFront || null };
         const media = normalizeCardMedia(raw.media, where, warnings);
         if (media) card.media = media;
+        // What the card says aloud (server/speechMarks.js), checked against its
+        // own lines and the language the file says the course teaches.
+        if (raw.say != null) {
+            if (!Array.isArray(raw.say)) {
+                warnings.add(`Ignored the speech marks of a card at ${where}: "say" must be a list.`);
+            } else {
+                const { marks, dropped } = normalizeSpeechMarks(raw.say, card, learningLanguage);
+                if (dropped.length) {
+                    budget.marksDropped = (budget.marksDropped || 0) + dropped.length;
+                    budget.markReasons ??= new Set();
+                    for (const d of dropped) budget.markReasons.add(d.reason);
+                }
+                if (marks) card.say = marks;
+            }
+        }
         // A card's uuid is unique across the whole library (the column is
         // UNIQUE), so a repeat is caught across the file, not per topic.
         const uuid = itemUuid(raw.uuid, where, warnings, budget.uuids ??= new Set());

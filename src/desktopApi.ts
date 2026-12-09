@@ -11,6 +11,8 @@
 // the app uses: the public answer, with the full one merged over it when the
 // app is unlocked.
 
+import { ownBuildId } from './utils/freshness';
+
 export interface DesktopStatus {
     desktop: boolean;
     // --- the public probe -----------------------------------------------
@@ -92,8 +94,13 @@ export const desktopApi = {
         try { return { ...probe, ...await json<DesktopStatus>('/api/desktop/info'), detailed: true }; }
         catch { return { ...probe, detailed: false }; }
     },
-    ping: (clientId: string) =>
-        json<{ ok: boolean }>('/api/desktop/ping', { method: 'POST', body: JSON.stringify({ clientId }) }),
+    /** The heartbeat. It carries the page's own build, which tells the
+     *  lifecycle's window watch this window started the build on disk
+     *  (server/desktop.js). None on the dev server. */
+    ping: (clientId: string) => {
+        const build = ownBuildId() ?? undefined;
+        return json<{ ok: boolean }>('/api/desktop/ping', { method: 'POST', body: JSON.stringify({ clientId, build }) });
+    },
     /** The goodbye. `sendBeacon` because a page being torn down cannot await a
      *  fetch; the body is JSON with the right content type so Express parses it. */
     bye: (clientId: string) => {

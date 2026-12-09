@@ -14,7 +14,8 @@ const HELD = new Set(['paused', 'waiting']);
 const NOT_PHOTO_CARD = 'f.photo_uuid IS NULL';
 import { getGhostQuestions } from './dailyPlan.js';
 import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt, recordOnce } from './mastery.js';
-import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN } from './today.js';
+import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER } from './today.js';
+import { hasPhaseSql } from './creationState.js';
 import { sanitizeQuestionMedia } from './agentic.js';
 import { normalizeQuestionFormat } from './answerFormats.js';
 import { getAISettings } from './ai.js';
@@ -30,6 +31,12 @@ import { getGateConfig } from './settingsStore.js';
 import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
 import { lessonPhotoFields } from './topicPhotos.js';
+import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
+import { courseLeaves } from './courseContext.js';
+import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
+
+/** At most this many unseen cards of recently finished topics are read per course on a page of the feed. */
+const RECENT_CARDS_READ = 200;
 
 /**
  * Learning-feed composition — the home page's algorithm.
@@ -282,27 +289,36 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     const today = studyToday({ now });
     refreshTopicDates({ today });
     const projects = db.prepare(`
-        SELECT p.id, p.name, p.color, p.icon, p.start_date, p.deadline, p.made_from,
+        SELECT p.id, p.name, p.color, p.icon, p.start_date, p.deadline, p.ai_generating,
                EXISTS(
                    SELECT 1 FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
                    WHERE n.project_id = p.id AND ${NOT_PHOTO_CARD}
-               ) AS has_cards
+               ) AS has_cards,
+               ${hasPhaseSql('p.id')} AS has_phase
         FROM live_projects p
         WHERE COALESCE(p.status, 'active') = 'active'
           ${onlyProject ? 'AND p.id = ?' : ''}
         ORDER BY p.position ASC, p.created_at ASC
     `).all(...(onlyProject ? [onlyProject] : []));
 
+    // A course still being written in phases has phases and sections whose
+    // children are not written yet: childless, so OPEN_LEAF takes them for
+    // topics, and in id order an undated course's Study opened on the second
+    // phase's title and a lesson was written for it. WAITING_CONTAINER
+    // (server/today.js) leaves them out by what a topic of such a course is,
+    // not by how deep the run has got: before any topic exists, and after a
+    // run that stopped, an empty phase is still no topic. A topic added by
+    // hand right under a phase is served once the creation is finished.
     const overdueStmt = db.prepare(`
         SELECT n.id, n.title, n.description, n.notes, n.scheduled_end, n.role
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${OPEN_LEAF} AND n.scheduled_end < ?
+        WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER} AND n.scheduled_end < ?
         ORDER BY n.scheduled_end ASC, n.id ASC
     `);
     const todayStmt = db.prepare(`
         SELECT n.id, n.title, n.description, n.notes, n.scheduled_end, n.role
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${OPEN_LEAF}
+        WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER}
           AND n.scheduled_start <= ? AND n.scheduled_end >= ?
         ORDER BY n.position ASC, n.id ASC
     `);
@@ -311,12 +327,13 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     const aheadStmt = db.prepare(`
         SELECT n.id, n.title, n.description, n.notes, n.scheduled_end, n.role
         FROM plan_nodes n
-        WHERE n.project_id = ? AND ${OPEN_LEAF}
+        WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER}
           AND (n.scheduled_start IS NULL OR n.scheduled_start > ?)
         ORDER BY CASE WHEN n.scheduled_start IS NULL THEN 1 ELSE 0 END,
                  n.scheduled_start ASC, n.id ASC
         LIMIT ?
     `);
+    const aheadOf = (info, limit) => aheadStmt.all(info.project.id, today, limit);
 
     const infos = projects.map(p => {
         let pace = null;
@@ -359,12 +376,20 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     // from Anki". The card test stays right the moment a course is given cards
     // or a deck is given a deadline.
     //
-    // A SHORT COURSE (shortCourses.js, `made_from`) is the third: a few topics
-    // from one page or video, made to be studied now and never scheduled, so on
-    // a day of overdue work it would wait behind all of it.
+    // A COURSE WITH NO PHASES is the third: its top rows are its topics (a short
+    // course from one page or video, or a list of topics the learner made), a
+    // few topics to study now, so on a day of overdue work it would wait behind
+    // all of it. Here too what it HAS decides, not where it came from: a short
+    // course that grew a phase is a course in phases. (A course being written in
+    // phases has nothing to serve while its phases are empty, WAITING_CONTAINER,
+    // and a phase once it holds anything.) No bound on its size: the slots it
+    // can take are capped below. One whose topics carry dates that are due
+    // (overdue, or today's) has work it can be late on, and is served by them
+    // with the other courses: a standing slot serves only what is ahead.
     const undated = (p) => !(p.start_date && p.deadline);
-    const isStanding = (info) =>
-        (!!info.project.has_cards || !!info.project.made_from) && undated(info.project);
+    const hasDueTopics = (info) => info.overdue.length > 0 || info.todays.length > 0;
+    const isStanding = (info) => undated(info.project)
+        && (!!info.project.has_cards || (!info.project.has_phase && !hasDueTopics(info)));
 
     // ...and a standing slot has to be RESERVED, not merely last in line. Sorting
     // by urgency put the standing projects at the end (they have nothing overdue
@@ -376,8 +401,8 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     // Only one with a topic to serve: a short course still being written, or
     // one whose writing failed, would hold a slot and fill it with nothing.
     // An undated standing course keeps its slot while a dated one crowds the
-    // week (a deck's cards are another unit; a short course was made to be
-    // read now), but not once the learner paused it. One with a date still to
+    // week (a deck's cards are another unit; a course with no phases is a few
+    // topics to read now), but not once the learner paused it. One with a date still to
     // come (a deadline and no start) is ranked by that date, so when it waits
     // behind a nearer one it waits here too.
     const holdsSlot = (i) => {
@@ -386,7 +411,7 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
         return !(status === 'waiting' && i.project.deadline && i.project.deadline >= today);
     };
     const standingInfos = infos.filter(i => isStanding(i) && holdsSlot(i)
-        && aheadStmt.all(i.project.id, today, 1).length > 0);
+        && aheadOf(i, 1).length > 0);
     const reserved = standingInfos.length
         ? Math.min(standingInfos.length, Math.max(1, Math.floor(maxTotal / 3)))
         : 0;
@@ -404,10 +429,10 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
     };
     const take = (info, cap) => {
         const nodes = isStanding(info)
-            ? aheadStmt.all(info.project.id, today, maxPerProject)
+            ? aheadOf(info, maxPerProject)
             : anyScheduledWork
                 ? [...info.overdue, ...info.todays]
-                : aheadStmt.all(info.project.id, today, maxPerProject);
+                : aheadOf(info, maxPerProject);
         for (const n of nodes.slice(0, maxPerProject)) {
             if (focus.length >= cap) break;
             // The standing loop below calls this once per PASS, so a node the
@@ -514,6 +539,9 @@ export function getFocusForNode(nodeId, { maxTotal } = {}) {
         // make a slice of card order into something a model can teach.
         teachable: n.role !== 'pagination' && projectTeaches(node.pid),
         pace,
+        // Finished or skipped: its page shows the lesson it was taught, and
+        // writes nothing unless asked (`composeFeed`).
+        closed: isClosed(n.status),
     }));
     return { focus, projectInfos: [], catchUpActive: false };
 }
@@ -611,8 +639,14 @@ function explainEmpty(projectIds) {
     const count = (sql, ids = projectIds) => (ids.length
         ? db.prepare(sql.replace('%IDS%', ids.map(() => '?').join(','))).get(...ids).c
         : 0);
-    const topics = count(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${WORK_LEAF}`);
-    const openSql = `SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${OPEN_WORK_LEAF}`;
+    // A course being written in phases has no topics until its first ones are
+    // written: its empty phases are not topics (WAITING_CONTAINER).
+    const topics = count(`SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${WORK_LEAF} AND NOT ${WAITING_CONTAINER}`);
+    const openSql = `SELECT COUNT(*) AS c FROM live_nodes n WHERE n.project_id IN (%IDS%) AND ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER}`;
+    // A course the app is writing right now: its topics are on their way.
+    const building = db.prepare(
+        `SELECT EXISTS (SELECT 1 FROM live_projects p WHERE p.id IN (${marks}) AND p.ai_generating = 1)`,
+    ).pluck().get(...projectIds) === 1;
     const open = count(openSql);
     const openTaught = count(openSql, projectIds.filter((id) => projectTeaches(id)));
     const cards = db.prepare(
@@ -622,36 +656,43 @@ function explainEmpty(projectIds) {
         SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         WHERE n.project_id IN (${marks}) AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
     `).get(...projectIds).c : 0;
-    return { topics, cards, open, openTaught, cardsLeft };
+    return { topics, cards, open, openTaught, cardsLeft, building };
 }
 
-let readPartsStmt = null;
 /**
  * The lesson parts of a topic the learner has already READ, before part
  * `beforePart`, in order: what "Show parts 1–2 again" opens above a part that
  * begins mid-topic. Read-only — nothing here is re-served or re-counted, and
- * a part whose row is gone (the topic was closed, or it was swept before
- * read parts were kept) is simply not listed.
+ * a part swept before read parts were kept is simply not listed.
  */
 export function readLessonParts(nodeId, beforePart, { withText = true } = {}) {
-    readPartsStmt ??= db.prepare(`
-        SELECT seq, content, meta, consumed_at FROM feed_items
-        WHERE node_id = ? AND kind = 'lesson' AND status = 'consumed' AND ${NOT_REPORTED()}
-        ORDER BY seq
-    `);
-    return readPartsStmt.all(nodeId)
-        .map(r => {
-            const meta = safeParse(r.meta) || {};
-            return {
-                partIndex: meta.partIndex ?? Math.ceil(r.seq / 2),
-                partCount: meta.partCount ?? null,
-                partTitle: meta.partTitle || null,
-                readAt: r.consumed_at || null,
-                ...(withText ? { markdown: r.content } : {}),
-            };
-        })
-        .filter(p => p.partIndex < beforePart);
+    return savedLessonParts(nodeId, { read: true, before: beforePart, withText })
+        .map(({ partIndex, partCount, partTitle, readAt, markdown }) => ({
+            partIndex, partCount, partTitle, readAt, ...(withText ? { markdown } : {}),
+        }));
 }
+
+const isClosed = (status) => status === 'completed' || status === 'skipped';
+
+/**
+ * The topic before this one in course order, as the link at the start of
+ * this topic's first part ("Previous topic: <title>"): `{ nodeId, title }`
+ * when that topic has a lesson to open again — parts the learner read, or,
+ * once it is finished, any parts saved — and null otherwise (the first topic
+ * of a course, or one before it with nothing to show but its Overview).
+ * `leavesOf(projectId)` is the course order, asked once per page.
+ */
+function previousTopicOf(nodeId, projectId, leavesOf) {
+    const leaves = leavesOf(projectId);
+    const at = leaves.findIndex(l => l.id === nodeId);
+    const prev = at > 0 ? leaves[at - 1] : null;
+    if (!prev) return null;
+    const parts = savedLessonParts(prev.id, { read: !isClosed(prev.status), withText: false });
+    return parts.length ? { nodeId: prev.id, title: prev.title } : null;
+}
+
+// How many of a finished topic's bank questions one press of Practice asks.
+const PRACTICE_ROUND = 5;
 
 /**
  * Compose the next batch of feed cards.
@@ -661,10 +702,21 @@ export function readLessonParts(nodeId, beforePart, { withText = true } = {}) {
  *   whether the writer is on that topic's first lesson (`writing`) or failed
  *   at it (`failed` + `reason`). Returned as applied: null when it is not this
  *   page's topic.
+ * lessonWriteOf: on the home and course streams, `(nodeId) => LessonWrite |
+ *   null` for a topic whose Overview stands in for its lesson (on screen, its
+ *   `read-N` held, or served on this page); the route's `streamLessonWriter`.
+ *   What it answers is returned as `lessonWrites`, by topic: the page draws
+ *   "Writing the lesson" in that stand-in's place.
  * now: the instant the recall round reads (which topics are fading, how many
  *   days ago); gates pin it, everyone else gets the real one.
+ * practice: on a finished topic's page, `{ nodeId, rounds }` after the learner
+ *   pressed Practice `rounds` times: that many rounds of the topic's own bank,
+ *   less what the page already holds of it.
+ * newVersionOf: `(nodeId) => 'writing' | 'failed' | null` for a finished
+ *   topic's new version (`feedGen.newVersionState`); without it, a version
+ *   asked for counts as being written.
  */
-export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, now = new Date(), courses = [] } = {}) {
+export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, now = new Date(), courses = [], practice = null, newVersionOf = null } = {}) {
     // The learner's day as the instants it spans: every "today" counter below
     // counts what was stamped inside it (server/studyDay.js).
     const day = studyDay();
@@ -689,6 +741,26 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // the page would pass through before the learner has read a line.
     const write = scoped && lessonWrite?.nodeId === nodeId
         && focus.some(f => f.nodeId === nodeId && f.teachable) ? lessonWrite : null;
+    // The same state on the home and course streams, for every topic whose
+    // Overview stands in for its lesson there: the ones already on screen
+    // (their `read-N` held) first, in the page's order, then those served
+    // below. Asked of each topic once, and never of one whose checkpoint the
+    // page holds: that chapter is closed here, so its lesson would be written
+    // but never served, and the Overview the learner already read would turn
+    // back into a wait.
+    const streamWrites = {};
+    const askedWrite = new Set();
+    const streamWriteOf = (id) => {
+        if (scoped || typeof lessonWriteOf !== 'function' || askedWrite.has(id)) return;
+        if (excludeKeys.has(`checkpoint-${id}`)) return;
+        askedWrite.add(id);
+        const w = lessonWriteOf(id);
+        if (w) streamWrites[id] = w;
+    };
+    for (const k of excludeKeys) {
+        const m = /^read-(\d+)$/.exec(k);
+        if (m) streamWriteOf(Number(m[1]));
+    }
 
     const readyStmt = db.prepare(`
         SELECT * FROM feed_items
@@ -716,8 +788,9 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         WHERE node_id = ? AND ${IN_DAY('created_at')} AND metadata LIKE '%"source":"feed"%'
     `);
     const notesStmt = db.prepare(`
-        SELECT title, description, notes FROM live_nodes nodes WHERE parent_id = ? AND is_note = 1 ORDER BY position ASC
+        SELECT title, description, notes, generated_by FROM live_nodes nodes WHERE parent_id = ? AND is_note = 1 ORDER BY position ASC
     `);
+    const nodeStampStmt = db.prepare('SELECT generated_by FROM live_nodes nodes WHERE id = ?');
 
     let anyDegradedServed = false;
     let aiEnabled = false;
@@ -727,6 +800,157 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         aiEnabled = !!ai.enabled;
         aiModelChosen = !!ai.model;
     } catch { aiEnabled = false; }
+
+    // Course order, once per course per page, for the previous-topic link.
+    const leavesBy = new Map();
+    const leavesOf = (pid) => {
+        if (!leavesBy.has(pid)) leavesBy.set(pid, courseLeaves(pid));
+        return leavesBy.get(pid);
+    };
+    const quizIdsStmt = db.prepare('SELECT id FROM live_quizzes quizzes WHERE node_id = ?');
+
+    // The topic's own material as one reading: its Overview, the learner's
+    // notes and its note children. Composed live, never stored.
+    // Read once per topic: the reading and its mark both need them.
+    const notesBy = new Map();
+    const notesOf = (nodeId) => {
+        if (!notesBy.has(nodeId)) notesBy.set(nodeId, notesStmt.all(nodeId));
+        return notesBy.get(nodeId);
+    };
+    const overviewOf = (f) => {
+        const sections = [];
+        if (f.description?.trim()) sections.push(f.description.trim());
+        if (f.notes?.trim()) sections.push(`### Your notes\n\n${f.notes.trim()}`);
+        for (const note of notesOf(f.nodeId)) {
+            const body = [note.description, note.notes]
+                .map(s => s?.trim())
+                .filter(Boolean)
+                .join('\n\n');
+            if (body) sections.push(`### ${note.title}\n\n${body}`);
+        }
+        return sections.join('\n\n');
+    };
+    // Who wrote that reading, for its "Written by AI" mark: `{ model }` when a
+    // model wrote the Overview or a Material note in it (`generated_by` covers
+    // a row's description; the `notes` column is the learner's own), else null.
+    // The first stamp that names its model names it. A blank stamp is none
+    // (NULL = none); a stamp is the JSON `aiProvenance()` writes or a bare id.
+    const stampedModel = (s) => {
+        let v = s.trim();
+        if (v.startsWith('{')) { try { v = JSON.parse(v)?.model; } catch { v = null; } }
+        return typeof v === 'string' && v.trim() ? v.trim() : null;
+    };
+    const overviewWriterOf = (f) => {
+        const stamps = [];
+        if (f.description?.trim()) stamps.push(nodeStampStmt.get(f.nodeId)?.generated_by);
+        for (const note of notesOf(f.nodeId)) if (note.description?.trim()) stamps.push(note.generated_by);
+        const written = stamps.filter(s => typeof s === 'string' && s.trim());
+        if (!written.length) return null;
+        return { model: written.map(stampedModel).find(Boolean) ?? null };
+    };
+    const overviewCard = (f) => {
+        const writtenBy = overviewWriterOf(f);
+        return writtenBy ? { writtenBy } : {};
+    };
+
+    // A FINISHED (or skipped) topic opened again. Its page shows the lesson the
+    // learner was taught, as it was, read-only: the saved parts in order
+    // (server/savedLessons.js), or its Overview when nothing was saved. Every
+    // written part is shown, read or not: a topic closed part-way through
+    // shows the rest of its lesson without a model call, and only a part with
+    // a read date says "Read on" (LessonCard.tsx). Then
+    // one card that offers Practice from the topic's own bank and a new
+    // version of the lesson, then the checkpoint as before. Nothing is asked
+    // of the writer and nothing is counted: a part shown here is not read
+    // again, and only an answer to a Practice question writes anything. A new
+    // version is written only when the learner presses for it (POST
+    // /api/feed/nodes/:id/lesson/write); until each part's new text exists the
+    // old one stays on screen.
+    const revisitQueue = (f) => {
+        const cards = [];
+        const parts = savedLessonParts(f.nodeId);
+        const previousTopic = previousTopicOf(f.nodeId, f.projectId, leavesOf);
+        parts.forEach((p, i) => {
+            // Named by the stream row while it has one, as the cards always were.
+            const key = `saved-${p.feedItemId ?? `l${p.lessonId}`}`;
+            if (excluded(key)) return;
+            cards.push({
+                key, kind: 'lesson', feedItemId: p.feedItemId, ...cardBase(f),
+                partIndex: p.partIndex,
+                partCount: p.partCount ?? parts.length,
+                partTitle: p.partTitle,
+                markdown: p.markdown,
+                degraded: false,
+                source: 'generated',
+                saved: true,
+                readAt: p.readAt,
+                ...(p.checkFault ? { checkFault: p.checkFault } : {}),
+                ...(i === 0 && previousTopic ? { previousTopic } : {}),
+            });
+        });
+        if (!parts.length) {
+            const readingMd = overviewOf(f);
+            const readKey = `read-${f.nodeId}`;
+            if (readingMd && !excluded(readKey)) {
+                cards.push({
+                    key: readKey, kind: 'lesson', feedItemId: null, ...cardBase(f),
+                    partIndex: 1, partCount: 1, partTitle: null,
+                    markdown: readingMd,
+                    degraded: true,
+                    source: 'authored',
+                    ...overviewCard(f),
+                    saved: true,
+                    readAt: null,
+                    ...(previousTopic ? { previousTopic } : {}),
+                });
+            }
+        }
+
+        // What the page already holds of this topic's bank.
+        const heldSaved = new Set();
+        const quizIds = new Set(quizIdsStmt.all(f.nodeId).map(r => r.id));
+        let heldHere = 0;
+        for (const k of excludeKeys) {
+            const s = parseSavedKey(k);
+            if (!s) continue;
+            heldSaved.add(`${s.quizId}:${s.index}`);
+            if (quizIds.has(s.quizId)) heldHere++;
+        }
+        // Only what a draw may hand out (questionLog.js): never a question no
+        // verifier confirmed, and never one written for this page.
+        const bank = drawFromNode(f.nodeId, BANK_DRAW_MAX, { exclude: heldSaved }).questions;
+        const version = typeof newVersionOf === 'function' ? newVersionOf(f.nodeId)
+            : newVersionPending(f.nodeId) ? 'writing' : null;
+        const ownWrite = write?.nodeId === f.nodeId ? write.state : null;
+        const writing = version === 'writing' || ownWrite === 'writing';
+        const failed = !writing && (version === 'failed' || ownWrite === 'failed');
+        // The topic edited since its lesson was written: said beside the press
+        // that writes a new version.
+        const changed = !writing && !failed && parts.length > 0 && lessonChanged(f.nodeId);
+        const revisitKey = `revisit-${f.nodeId}${writing ? '-new' : failed ? '-failed' : changed ? '-changed' : ''}`;
+        if (!excluded(revisitKey)) {
+            cards.push({
+                key: revisitKey, kind: 'revisit', ...cardBase(f),
+                saved: parts.length,
+                practice: bank.length + heldHere,
+                canWrite: aiEnabled && aiModelChosen,
+                writing,
+                ...(failed ? { failed: true } : {}),
+                ...(changed ? { changed: true } : {}),
+            });
+        }
+        const rounds = practice?.nodeId === f.nodeId ? Math.max(0, Math.min(1000, Math.floor(practice.rounds) || 0)) : 0;
+        const asked = Math.max(0, Math.min(bank.length, rounds * PRACTICE_ROUND - heldHere));
+        for (const pick of bank.slice(0, asked)) {
+            cards.push({
+                key: `savedq-${pick.quizId}-${pick.index}`, kind: 'question', feedItemId: null, ...cardBase(f),
+                question: pick.question,
+                source: 'saved',
+                practice: true,
+            });
+        }
+        return { f, cards, taughtOut: true };
+    };
 
     // --- Per-focus-node teaching queues -----------------------------------
     const nodeQueues = focus.map(f => {
@@ -746,6 +970,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         // and a stage is proven by its cards maturing, which the scheduler
         // already tracks and the deck dashboard already draws.
         if (!f.teachable) return { f, cards: [], taughtOut: false, untaught: true };
+        if (scoped && f.closed) return revisitQueue(f);
         const plan = planStmt.get(f.nodeId);
         const ready = readyStmt.all(f.nodeId);
 
@@ -848,6 +1073,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                         const preQuestions = opensTopic && partIndex === 1 && consumedLessons === 0
                             ? preQuestionsFor(f.nodeId, ready, { exclude: heldSaved })
                             : null;
+                        const previousTopic = partIndex === 1 ? previousTopicOf(f.nodeId, f.projectId, leavesOf) : null;
                         cards.push({
                             key, kind: 'lesson', feedItemId: row.id, ...cardBase(f),
                             partIndex,
@@ -861,6 +1087,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                             ...lessonPhotoFields(f.nodeId, row.content, { partIndex, partCount: meta.partCount ?? 1 }),
                             ...(readBefore.length ? { readBefore } : {}),
                             ...(preQuestions ? { preQuestions } : {}),
+                            ...(previousTopic ? { previousTopic } : {}),
                             // The learner may put the part in their own words
                             // and have it marked: only with a model to mark it.
                             ...(aiEnabled && aiModelChosen ? { explainBack: true } : {}),
@@ -897,28 +1124,21 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             // Degraded path (AI off, or content not generated yet): the node's
             // own material (description + the learner's `notes` column + child
             // note-nodes) + saved quiz questions, composed live, never stored.
-            const noteChildren = notesStmt.all(f.nodeId);
-            const sections = [];
-            if (f.description?.trim()) sections.push(f.description.trim());
-            if (f.notes?.trim()) sections.push(`### Your notes\n\n${f.notes.trim()}`);
-            for (const note of noteChildren) {
-                const body = [note.description, note.notes]
-                    .map(s => s?.trim())
-                    .filter(Boolean)
-                    .join('\n\n');
-                if (body) sections.push(`### ${note.title}\n\n${body}`);
-            }
-            let readingMd = sections.join('\n\n');
+            const readingMd = overviewOf(f);
             const readKey = `read-${f.nodeId}`;
             if (readingMd && !excluded(readKey)) {
+                const previousTopic = previousTopicOf(f.nodeId, f.projectId, leavesOf);
                 cards.push({
                     key: readKey, kind: 'lesson', feedItemId: null, ...cardBase(f),
                     partIndex: 1, partCount: 1, partTitle: null,
                     markdown: readingMd,
                     degraded: true,
                     source: 'authored',
+                    ...overviewCard(f),
+                    ...(previousTopic ? { previousTopic } : {}),
                 });
                 anyDegradedServed = true;
+                if (aiEnabled) streamWriteOf(f.nodeId);
             }
             // Saved questions, drawn by the log rather than from the head of
             // the newest row: `slice(0, 2)` served the same two forever.
@@ -939,6 +1159,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             // The lesson is on its way, or failed and is offered again (Try
             // again on the page): either way the topic is not over.
             if (write && write.nodeId === f.nodeId) taughtOut = false;
+            // So on a stream drawing it as "Writing the lesson": a checkpoint
+            // there would close the chapter over a lesson not written yet, and
+            // the stream serves nothing more of a closed chapter.
+            if (streamWrites[f.nodeId]) taughtOut = false;
         }
 
         // Paper practice goes LAST in the node's queue — work it by hand once the
@@ -1048,27 +1272,53 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // collection, the feed's own dial (`feed_new_per_project`) for cards written
     // here.
     const newBudgetFor = new Map();
-    for (const f of focus) {
-        if (newBudgetFor.has(f.projectId)) continue;
-        newBudgetFor.set(f.projectId, getNewPerDay(f.projectId));
+    const newBudget = (pid) => {
+        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, getNewPerDay(pid));
+        return newBudgetFor.get(pid);
+    };
+    const candidates = focusIds.length ? db.prepare(`
+        SELECT f.*, n.title AS node_title, n.project_id,
+               p.name AS project_name, p.color AS project_color
+        FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+        ${ACTIVE_PROJECT_JOIN}
+        WHERE f.next_review IS NULL AND ${NOT_PHOTO_CARD} AND f.node_id IN (${focusIds.map(() => '?').join(',')})
+        ORDER BY n.project_id ASC, f.id ASC
+    `).all(...focusIds) : [];
+    // After the focus topics' own: the unseen cards of a topic finished
+    // RECENTLY (RECENTLY_FINISHED_DAYS), or given its cards recently (a
+    // lesson's cards written after it closed). A finished topic leaves the
+    // focus window, and its cards would otherwise never start. Same course
+    // budget, so they only take what the focus topics leave of the day. Not
+    // on a topic's own page, which serves that topic's cards alone. At most
+    // RECENT_CARDS_READ per course are read, since this runs on every page of
+    // the feed: a course whose daily limit is higher starts the rest on a
+    // later page or day.
+    if (!scoped) {
+        const since = new Date(now.getTime() - RECENTLY_FINISHED_DAYS * 86400000).toISOString();
+        candidates.push(...db.prepare(`
+            SELECT * FROM (
+                SELECT f.*, n.title AS node_title, n.project_id,
+                       p.name AS project_name, p.color AS project_color,
+                       n.completed_at AS recent_completed_at,
+                       ROW_NUMBER() OVER (PARTITION BY n.project_id ORDER BY n.completed_at DESC, f.id ASC) AS recent_rank
+                FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+                ${ACTIVE_PROJECT_JOIN}
+                WHERE f.next_review IS NULL AND ${NOT_PHOTO_CARD} AND n.status = 'completed'
+                  AND (julianday(n.completed_at) >= julianday(?) OR julianday(f.created_at) >= julianday(?))
+                  ${projectScope ? 'AND n.project_id = ?' : ''}
+                  ${focusIds.length ? `AND f.node_id NOT IN (${focusIds.map(() => '?').join(',')})` : ''}
+            ) WHERE recent_rank <= ?
+            ORDER BY project_id ASC, recent_completed_at DESC, id ASC
+        `).all(since, since, ...(projectScope ? [projectScope] : []), ...focusIds, RECENT_CARDS_READ)
+            .map(row => { delete row.recent_rank; delete row.recent_completed_at; return row; }));
     }
     const newRows = [];
-    if (focusIds.length) {
-        const candidates = db.prepare(`
-            SELECT f.*, n.title AS node_title, n.project_id,
-                   p.name AS project_name, p.color AS project_color
-            FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-            ${ACTIVE_PROJECT_JOIN}
-            WHERE f.next_review IS NULL AND ${NOT_PHOTO_CARD} AND f.node_id IN (${focusIds.map(() => '?').join(',')})
-            ORDER BY n.project_id ASC, f.id ASC
-        `).all(...focusIds);
-        const used = new Map();
-        for (const row of candidates) {
-            const count = used.get(row.project_id) ?? (introducedByProject.get(row.project_id) || 0);
-            if (count >= (newBudgetFor.get(row.project_id) ?? fs.newCardsPerProjectPerDay)) continue;
-            used.set(row.project_id, count + 1);
-            newRows.push(row);
-        }
+    const used = new Map();
+    for (const row of candidates) {
+        const count = used.get(row.project_id) ?? (introducedByProject.get(row.project_id) || 0);
+        if (count >= newBudget(row.project_id)) continue;
+        used.set(row.project_id, count + 1);
+        newRows.push(row);
     }
 
     const due = dueRows
@@ -1285,9 +1535,9 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // are being prepared" promised something that could not arrive. The home
     // feed draws its own setup card saying what is missing; a topic's or a
     // course's feed draws none, so it gets the one line that says it.
-    if (write) {
+    if (write || Object.keys(streamWrites).length) {
         // The topic's page says the lesson is being written, or why it was
-        // not; "being prepared" said it twice.
+        // not; "being prepared" said it twice. So does a stream's lesson slot.
     } else if (anyDegradedServed && !excluded('notice-ai') && aiEnabled && !aiModelChosen) {
         if (scoped || projectScope) items.unshift({ key: 'notice-ai', kind: 'notice', message: 'Choose a model in Settings → AI & Models.' });
     } else if (anyDegradedServed && !excluded('notice-ai') && (openingPage || !homeStream)) {
@@ -1311,12 +1561,16 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // nothing else is there (all but "nothing left", which the offer belies).
     const offers = items.filter(i => i.kind === 'lookback');
     if (!scoped && items.length === offers.length && projectInfos.length > 0) {
-        const { topics, cards, open, openTaught, cardsLeft } = explainEmpty(projectInfos.map(i => i.project.id));
+        const { topics, cards, open, openTaught, cardsLeft, building } = explainEmpty(projectInfos.map(i => i.project.id));
         // A first page: the learner holds nothing yet. Later, an empty draw just
         // means they hold everything there is, and the stream's own end says so.
         const firstPage = excludeKeys.size === 0;
         if (topics === 0 && cards === 0) {
-            if (!excluded('notice-empty')) {
+            // A course the app is writing has no topics only until its first
+            // ones land: "add some from its Outline tab" told a learner who had
+            // just asked for a course to write it themselves. Today draws its
+            // "Start here" card and a course's stream its own empty state.
+            if (!building && !excluded('notice-empty')) {
                 items.push({
                     key: 'notice-empty', kind: 'notice',
                     message: projectScope
@@ -1336,7 +1590,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 });
             } else if (!aiModelChosen) {
                 items.push({ key: 'notice-ai', kind: 'notice', message: 'Choose a model in Settings → AI & Models.' });
-            } else if (firstPage) {
+            } else if (firstPage && !building) {
+                // While a course is written, Today's "Start here" card already
+                // says its first lesson is on the way; this beside it said it
+                // twice and drew "That's everything for now" under both.
                 items.push({
                     key: 'notice-ai', kind: 'notice',
                     message: "Personalized lessons are being prepared in the background — meanwhile the feed serves each topic's overview and saved questions.",
@@ -1399,7 +1656,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
 
     // `capacity`: the library's week this stream was ranked by, for the
     // header built in the same request (null on one course or one topic).
-    return { items, exhausted, transfers, placements, lessonWrite: write, capacity: capacity ?? null };
+    return { items, exhausted, transfers, placements, lessonWrite: write, lessonWrites: streamWrites, capacity: capacity ?? null };
 }
 
 /** Slim header for the feed shell: today's activity, catch-up state, deadline chip. */
@@ -1480,7 +1737,7 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
         SELECT n.project_id AS pid, p.name AS name, COUNT(*) AS c
         FROM plan_nodes n
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${OPEN_WORK_LEAF} AND n.scheduled_end < ?
+        WHERE ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER} AND n.scheduled_end < ?
         GROUP BY n.project_id
     `).all(today).filter(r => !HELD.has(weekOf().courses.get(r.pid)?.status));
     const catchUp = {

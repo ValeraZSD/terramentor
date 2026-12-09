@@ -113,6 +113,11 @@ assert(
 // --- 3 & 4. every locale's plural shape -------------------------------------------------
 process.stdout.write('\n--- plural forms per locale ---\n');
 
+/** Languages whose noun stays singular after any number ("1 dosya", "3 dosya"), so
+ *  `_one` and `_other` match everywhere by grammar. Intl still reports two categories
+ *  for them, so every key carries both; only the flat check skips them. */
+const NOUN_STAYS_SINGULAR = new Set(['tr']);
+
 /** Bases whose singular and plural are genuinely the same words in that language.
  *  The list is per language, read against that language's own grammar, never global. */
 const SAME_BY_DESIGN = {
@@ -128,6 +133,13 @@ const SAME_BY_DESIGN = {
     pl: ['{{count}} of them.', '{{name}} —', '{{count}} quick questions', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
     pt: ['{{count}} of them.', '{{name}} —', '{{count}} quick questions', 'Show them now anyway'],
     ru: ['{{count}} of them.', '{{name}} —', 'Show them now anyway', 'and keep their'],
+    // Arabic avoids number agreement with a label ("العناصر المضافة: 3"), a "×" or a
+    // count that sits beside another number, so these read the same for every count.
+    ar: ['{{count}} items ', '{{count}} needs your choice', '{{date}}: {{done}} things done',
+        '{{days}} days in a row', '{{fmt}} more come back', '{{n}} of the topic', '{{name}} —',
+        '{{rows}} of {{max}} events', '{{times}} times', '{{value}} / {{value2}} cards met',
+        '{{width}} × {{height}} pixels', 'A sitting of {{n}}', 'Busiest day', 'have never been forgotten',
+        'Show them now anyway'],
     // Ukrainian neuters in -ання (завдання, читання, посилання, питання) are the same
     // word after 1 and after 3, so a flat pair there is the language, not a lapse.
     uk: ['{{count}} of them.', '{{name}} —', '{{count}} AI tasks', '{{count}} links resolved',
@@ -142,7 +154,8 @@ const SAME_BY_DESIGN = {
 };
 
 // The `{{x}} noun` keys that carry plural forms. Flat by the same
-// rules: German "Zeichen", "Links" and "-fache" do not inflect; "симв.", "с"
+// rules: German "Zeichen", "Links", "Mal" and "-fache" do not inflect; French
+// "cours" is the same word in the plural; "симв.", "с"
 // and "s" are abbreviations; Italian loanwords (file, pixel, frame) and Dutch
 // "links"/"keer" are invariable; Ukrainian -ання neuters as above; and a
 // sentence whose noun sits beside a DIFFERENT number than the one counted
@@ -153,14 +166,20 @@ const SAME_SINCE_PLURAL_SWEEP = {
     de: ['({{length}} chars)', '{{charCount}} characters generated', '{{chars}} chars', '{{length}} chars',
         '{{resourceCount}} links', '{{thinkingChars}} characters', '{{times}} times', '{{totalResources}} links',
         '{{width}} × {{height}} pixels', 'Building widget…', 'Designing the widget…', 'Drawing…', 'Generating…',
-        'Planning the scene…', 'Reasoning…', 'The model reasoned for',
+        'Planning the scene…', 'Reasoning…', 'The model reasoned for', 'It moved on {{count}} times',
         // The server's refusals (2026-11-21): "Zeichen" again.
         'At most {{count}} characters', 'New password must be at least', 'Password must be at least'],
-    fr: ['({{length}} chars)', '{{chars}} chars', '{{rows}} of {{max}} events', '{{times}} times'],
+    fr: ['({{length}} chars)', '{{chars}} chars', '{{rows}} of {{max}} events', '{{times}} times',
+        'Writing search words for {{count}} courses',
+        // "mois" is the same word in the plural.
+        '{{count}} months'],
     it: ['{{width}} × {{height}} pixels', 'Add {{length}} files', 'One loop,',
         'A message may carry at most', 'Attach at most', 'Reading {{count}} files'],
-    nl: ['{{resourceCount}} links', '{{times}} times', '{{totalResources}} links'],
-    pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards'],
+    nl: ['{{resourceCount}} links', '{{times}} times', '{{totalResources}} links', 'It moved on {{count}} times',
+        // "uur" and "jaar" after a number stay singular: "3 uur", "2 jaar".
+        '{{count}} hours or less', '{{count}} years'],
+    // Polish "z {{count}} części": "części" is the genitive singular and plural alike.
+    pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards', '{{read}} of {{count}} parts read'],
     ru: ['({{length}} chars)', '{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
         'A sitting of {{n}}', 'Building widget…', 'Busiest day', 'Designing the widget…', 'Drawing…', 'Generating…',
         'Planning the scene…', 'You reviewed all {{length}} flashcards'],
@@ -182,7 +201,7 @@ for (const loc of [...locales, 'en']) {
     for (const b of bases) for (const c of cats) if (d[`${b}_${c}`] === undefined) missing.push(`${b}_${c}`);
     assert(missing.length === 0, `${loc}: every plural key carries all of [${cats.join(', ')}]`, missing);
 
-    if (cats.length > 1) {
+    if (cats.length > 1 && !NOUN_STAYS_SINGULAR.has(loc)) {
         const exempt = SAME_BY_DESIGN[loc] || [];
         const flat = bases.filter((b) => {
             if (exempt.some((p) => b.startsWith(p))) return false;

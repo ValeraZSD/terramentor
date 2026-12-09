@@ -15,7 +15,9 @@ import { useStore } from '../../store';
  *   * once, the question whether to check for updates at all. Checking is off
  *     until someone says yes (SECURITY.md: an idle default install makes no
  *     connection), and the question waits until the library has a project, so
- *     it never stands on top of the first-run screens.
+ *     it never stands on top of the first-run screens. A browser under
+ *     automation (`navigator.webdriver`: screenshots, recorded walks, review
+ *     harnesses) is not a person who can answer it, so it is not asked there.
  */
 export default function UpdateNotice() {
     const { t } = useTranslation();
@@ -44,7 +46,7 @@ export default function UpdateNotice() {
         );
     }
 
-    if (!status.asked && !status.enabled && hasProjects && status.controls !== false) {
+    if (!status.asked && !status.enabled && hasProjects && status.controls !== false && !navigator.webdriver) {
         return (
             <Strip>
                 <RefreshCw className="w-5 h-5 text-accent-fg shrink-0" aria-hidden="true" />
@@ -52,7 +54,7 @@ export default function UpdateNotice() {
                     <p className="font-medium">{t("Check for new versions automatically?")}</p>
                     <p className="text-slate-600 dark:text-slate-300">{t("Every few hours Terramentor can look up whether a newer version is out, and tell you. Nothing about you or your library is sent, and nothing is installed without you. You can change this in Settings.")}</p>
                 </div>
-                <div className="flex gap-2 shrink-0 ml-auto">
+                <div className="flex gap-2 shrink-0 ms-auto">
                     <Button size="sm" variant="neutral" onClick={() => setAuto(false)}>{t("Not now")}</Button>
                     <Button size="sm" variant="primary" onClick={() => setAuto(true)}>{t("Check automatically")}</Button>
                 </div>

@@ -9,6 +9,7 @@ import { IN_DAY, dayBounds, studyToday } from './studyDay.js';
 import { RECALL_TOPIC, SLIPPED_TOPIC, recallCutoffs, slipParams } from './fading.js';
 import { refreshTopicDates } from './topicDates.js';
 import { k } from './clientError.js';
+import { writtenInPhasesSql } from './creationState.js';
 
 /**
  * Cross-project "Today" aggregation.
@@ -55,6 +56,23 @@ export const LEAF_NODE = `
 // tools/leaf-invariant.mjs are about shape, and a stage IS a leaf. Everything
 // that counts, plans, schedules or serves WORK uses this instead.
 export const WORK_LEAF = `${LEAF_NODE} AND ${TOPIC_NODE}`;
+
+// A phase or a section of a course the app is still writing in phases: it is
+// childless only because its children are not written yet. The creation writes
+// every phase, then a phase's sections, then their topics, so for minutes (and
+// for good after a run that stopped, until "Continue creating" ends it) a
+// course's phases and sections are leaves. Served as topics, "Next up" named
+// "Phase 2" and the lesson writer wrote lessons about a phase title. A topic of
+// such a course sits under a section under a phase, so a node with no
+// grandparent is a container here. Which courses: those whose run in phases
+// has not finished (server/creationState.js). A course written in one call is
+// one level and never in phases, whatever it was made from. Mirrors
+// `buildingPhases` in server/routes/studyDashboard.js. Expects the nodes table
+// aliased as `n`.
+export const WAITING_CONTAINER = `(
+    (n.parent_id IS NULL OR (SELECT wp.parent_id FROM live_nodes wp WHERE wp.id = n.parent_id) IS NULL)
+    AND EXISTS (SELECT 1 FROM live_projects wpr WHERE wpr.id = n.project_id AND ${writtenInPhasesSql('wpr')})
+)`;
 
 // The same rule over an in-memory tree, for the callers that have already built
 // one and cannot run SQL against it. Mirrors `structuralChildren`/`isLeafNode`
@@ -205,7 +223,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
         SELECT n.id, n.project_id, n.title, n.scheduled_start, n.scheduled_end, ${LEAF_STATUS} AS status
         FROM plan_nodes n
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${OPEN_WORK_LEAF}
+        WHERE ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER}
           AND n.scheduled_end < ?
         ORDER BY n.scheduled_end ASC
     `).all(today);
@@ -214,7 +232,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
         SELECT n.id, n.project_id, n.title, n.scheduled_start, n.scheduled_end, ${LEAF_STATUS} AS status
         FROM plan_nodes n
         ${ACTIVE_PROJECT_JOIN}
-        WHERE ${OPEN_WORK_LEAF}
+        WHERE ${OPEN_WORK_LEAF} AND NOT ${WAITING_CONTAINER}
           AND n.scheduled_start <= ?
           AND n.scheduled_end >= ?
         ORDER BY n.position ASC
@@ -292,7 +310,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
     const projects = activeProjects.map(p => {
         const overdue = overdueByProject.get(p.id) || [];
         const todays = todayByProject.get(p.id) || [];
-        // Pace only exists for scheduled projects; guard like buildInsightContext.
+        // Pace only exists for scheduled projects.
         let pace = null;
         if (p.start_date && p.deadline) {
             try { pace = calculatePace(p.id); } catch { pace = null; }
@@ -344,7 +362,7 @@ export function buildTodayData({ decayDays = 14, today = studyToday(), now = new
     };
 }
 
-// Caps for the AI briefing context: a 9–14B local model follows a short,
+// Caps for the cross-project snapshot: a 9–14B local model follows a short,
 // concrete brief far better than a long one, so counts stand in for lists
 // beyond the first few items.
 const BRIEFING_MAX_PROJECTS = 6;
@@ -359,8 +377,8 @@ const USER_PROFILE_MAX_CHARS = 3000; // mirrors ai.js / Settings → About You
 const DEADLINE_PRESSURE_DAYS = 14;
 
 /**
- * Condensed cross-project snapshot for the AI daily briefing and the global
- * planning chat. Reuses buildTodayData, then compresses hard: the most urgent
+ * Condensed cross-project snapshot for the assistant (and the agent API's
+ * due read). Reuses buildTodayData, then compresses hard: the most urgent
  * projects first, top-3 task titles per list, counts for everything else
  * (and, for a turn that can read one, the other active projects by name).
  *
@@ -422,8 +440,8 @@ export function buildTodayBriefingContext({ decayDays = 14, projectTool = '' } =
             decayingCount: p.counts.decaying,
         }));
 
-    // Only for a turn that can READ one of them: the daily briefing has no
-    // tools and is told never to mention a projectId.
+    // Only for a turn that can READ one of them: without the tool, a list of
+    // ids is nothing the model can act on.
     const listed = new Set(projects.map(p => p.projectId));
     const others = projectTool ? data.projects.filter(p => !listed.has(p.id)) : [];
     const cut = (s) => (s.length > BRIEFING_NAME_CHARS ? `${s.slice(0, BRIEFING_NAME_CHARS - 1)}…` : s);

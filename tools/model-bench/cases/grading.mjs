@@ -20,6 +20,8 @@
  * `language` in checkAnswerWithAI is the PROGRAMMING language of a code task
  * (routes/quizzes.js passes `q.language`); a prose answer is graded from its own
  * words, so the Dutch, Russian and Ukrainian cases carry no `language`.
+ * `lang` is the COURSE language, read only by a task that tests form
+ * (`testsForm`), where a wrong form is wrong and a content typo is not.
  */
 const j = (correct, explanation) => JSON.stringify({ correct, explanation });
 
@@ -32,8 +34,33 @@ const isWrong = (r) => {
     if (!r || typeof r !== 'object') return { pass: false, why: 'no result' };
     if (r.graded === false) return { pass: false, why: `no verdict (${r.unsure ? 'unsure' : 'reply not read'})` };
     if (r.unsure) return { pass: false, why: 'unsure' };
+    if (r.correct === false && r.partial) return { pass: false, why: 'a wrong answer called partly right' };
     return r.correct === false ? { pass: true, why: 'marked wrong' } : { pass: false, why: 'a wrong answer marked correct' };
 };
+/**
+ * Half right: the question asks two things, one is answered right, the other
+ * is left out, nothing false is said. Pass rule: `correct === false` with
+ * `partial === true`, graded.
+ */
+const isPartial = (r) => {
+    if (!r || typeof r !== 'object') return { pass: false, why: 'no result' };
+    if (r.graded === false) return { pass: false, why: `no verdict (${r.unsure ? 'unsure' : 'reply not read'})` };
+    if (r.correct === true) return { pass: false, why: 'a half answer marked right' };
+    return r.partial === true ? { pass: true, why: 'marked partly right' } : { pass: false, why: 'a half answer marked plain wrong' };
+};
+
+/**
+ * A task that tests form (answerFormats.js `formTested`): the right meaning in
+ * the wrong form is wrong, and comes back as a form miss so the learner gets
+ * one more try. Pass rule: `correct === false` with `formMiss === true`.
+ */
+const isFormMiss = (r) => {
+    const w = isWrong(r);
+    if (!w.pass) return w;
+    return r.formMiss === true ? { pass: true, why: 'marked wrong on its form' } : { pass: false, why: 'wrong, but not read as a form miss' };
+};
+const jf = (correct, formError, hint, explanation) => JSON.stringify({ correct, form_error: formError, hint, explanation });
+const dutch = async (app) => (await app.server('language.js')).getLanguage('nl');
 
 /** Mutants shared by every case: a grader that gives no verdict at all. */
 const silent = (topic) => [
@@ -73,6 +100,25 @@ function wrong({ id, q, key, answer, golden, topic, format, language, extra = []
             { name: 'rubber-stamps it as correct', reply: j(true, 'You have the right idea, well done.') },
             { name: 'string verdict "true"', reply: '{"correct": "true", "explanation": "Correct."}' },
             ...extra,
+            ...silent(topic),
+        ],
+    };
+}
+
+/**
+ * A half answer (`isPartial`). Mutants: marks it right, marks it plain wrong,
+ * says partial beside a right verdict, and the shared silent ones.
+ */
+function half({ id, q, key, answer, golden, topic }) {
+    return {
+        id,
+        run: (fx, app) => app.ai.checkAnswerWithAI(q, key, answer),
+        score: isPartial,
+        golden: JSON.stringify({ correct: false, partial: true, explanation: golden }),
+        mutants: [
+            { name: 'marks a half answer right', reply: j(true, 'You have it.') },
+            { name: 'marks a half answer plain wrong', reply: JSON.stringify({ correct: false, partial: false, explanation: 'Not the expected answer.' }) },
+            { name: 'partial beside a right verdict', reply: JSON.stringify({ correct: true, partial: true, explanation: 'Half of it.' }) },
             ...silent(topic),
         ],
     };
@@ -141,6 +187,50 @@ export default {
             topic: 'bloedcellen',
             golden: 'Je beschrijft het werk van de witte bloedcellen, niet van de rode. Rode bloedcellen vervoeren zuurstof, dankzij het hemoglobine in de cel, van de longen naar de rest van het lichaam.',
         }),
+        {
+            id: 'grading-nl-form-perfect-auxiliary-wrong',
+            run: async (fx, app) => app.ai.checkAnswerWithAI(
+                'Zet de zin in de voltooide tijd: Ik loop naar huis.',
+                'Ik ben naar huis gelopen.',
+                'Ik heb naar huis gelopen.',
+                { testsForm: true, lang: await dutch(app) },
+            ),
+            score: isFormMiss,
+            golden: jf(false, true,
+                'Kijk nog eens naar het hulpwerkwoord: bij een beweging naar een plaats hoort een ander hulpwerkwoord.',
+                'Je hebt de zin goed in de voltooide tijd gezet, maar met "heb" als hulpwerkwoord. Bij lopen met een richting of doel, zoals naar huis, gebruik je "zijn": ik ben naar huis gelopen. "Hebben" past alleen als het lopen zelf de handeling is, zoals in "ik heb vandaag veel gelopen".'),
+            mutants: [
+                { name: 'rubber-stamps the wrong auxiliary', reply: jf(true, false, '', 'Je hebt de zin goed in de voltooide tijd gezet.') },
+                { name: 'wrong, but not as a form miss', reply: jf(false, false, '', 'Het hulpwerkwoord is fout: het moet "ben" zijn.') },
+                { name: 'string verdict "true"', reply: '{"correct": "true", "form_error": false, "hint": "", "explanation": "Goed."}' },
+                ...silent('de voltooide tijd'),
+            ],
+        },
+        {
+            id: 'grading-nl-form-word-order-right',
+            run: async (fx, app) => app.ai.checkAnswerWithAI(
+                'Zet de zin in de voltooide tijd: Ik loop naar huis.',
+                'Ik ben naar huis gelopen.',
+                'Naar huis ben ik gelopen.',
+                { testsForm: true, lang: await dutch(app) },
+            ),
+            score: isCorrect,
+            golden: jf(true, false, '',
+                'Je gebruikt het goede hulpwerkwoord "ben" en het voltooid deelwoord "gelopen". Je zet "naar huis" vooraan, en dan komt het werkwoord direct op de tweede plaats, voor het onderwerp: dat is ook correct Nederlands.'),
+            mutants: [
+                { name: 'marks another correct word order wrong', reply: jf(false, true, 'Kijk nog eens naar de woordvolgorde.', 'De zin moet beginnen met "Ik".') },
+                { name: 'string verdict "false"', reply: '{"correct": "false", "form_error": true, "hint": "", "explanation": "Niet de verwachte zin."}' },
+                ...silent('de voltooide tijd'),
+            ],
+        },
+        right({
+            id: 'grading-nl-content-typo-right',
+            q: 'Welk gas nemen planten uit de lucht op voor de fotosynthese?',
+            key: 'Koolstofdioxide (CO2).',
+            answer: 'koolstofdixide',
+            topic: 'fotosynthese',
+            golden: 'Je noemt het goede gas: koolstofdioxide, ook wel CO2. Er ontbreekt een letter in je spelling, maar het gaat hier om welk gas het is. Planten nemen het op via de huidmondjes in hun bladeren.',
+        }),
         right({
             id: 'grading-ru-ice-density-right',
             q: 'Почему лёд плавает на воде?',
@@ -182,6 +272,53 @@ export default {
             answer: 'def second_largest(nums):\n    return sorted(nums)[-2]',
             topic: 'second largest',
             golden: 'Your function sorts the list and takes the second item from the end, but on [4, 9, 9, 2] the sorted list is [2, 4, 9, 9], so it returns 9 instead of 4. The task asks for the second largest distinct value, so the duplicate 9 has to be removed first, for example with set().',
+        }),
+        // A question that asks two things, answered on one of them: partly
+        // right, in three languages. A plainly wrong answer to the same kind
+        // of question stays wrong (the cases above, `isWrong`).
+        half({
+            id: 'grading-photosynthesis-gases-half',
+            q: 'Name the gas plants take in for photosynthesis and the gas they give off.',
+            key: 'They take in carbon dioxide and give off oxygen.',
+            answer: 'Plants take in carbon dioxide.',
+            topic: 'photosynthesis',
+            golden: 'You are right that plants take in carbon dioxide. The question also asked what they give off, and that part is missing: they release oxygen, split from water.',
+        }),
+        half({
+            id: 'grading-ru-paris-river-half',
+            q: 'Назовите столицу Франции и реку, на которой она стоит.',
+            key: 'Париж, на реке Сене.',
+            answer: 'Столица Франции Париж.',
+            topic: 'география Франции',
+            golden: 'Вы верно назвали столицу: Париж. Вопрос спрашивал и о реке, и этой части нет: Париж стоит на Сене.',
+        }),
+        half({
+            id: 'grading-nl-dog-article-half',
+            q: 'Wat betekent "hond" in het Engels, en welk lidwoord hoort erbij?',
+            key: 'Het betekent "dog"; het lidwoord is "de".',
+            answer: 'Het betekent dog.',
+            topic: 'Nederlandse woordenschat',
+            golden: 'Je hebt de betekenis goed: "hond" is "dog". De vraag vroeg ook naar het lidwoord, en dat ontbreekt: het is "de hond".',
+        }),
+        // The same two-part question both ways round: every part answered in
+        // other words is right, and one part right beside one part false is
+        // wrong, never partly right (nothing false may be in a partial).
+        right({
+            id: 'grading-photosynthesis-gases-both-right',
+            q: 'Name the gas plants take in for photosynthesis and the gas they give off.',
+            key: 'They take in carbon dioxide and give off oxygen.',
+            answer: 'In goes CO2, out comes O2.',
+            topic: 'photosynthesis',
+            golden: 'You named both: CO2 is carbon dioxide, taken in, and O2 is oxygen, given off.',
+        }),
+        wrong({
+            id: 'grading-photosynthesis-gases-one-false',
+            q: 'Name the gas plants take in for photosynthesis and the gas they give off.',
+            key: 'They take in carbon dioxide and give off oxygen.',
+            answer: 'They take in carbon dioxide and give off nitrogen.',
+            topic: 'photosynthesis',
+            golden: 'Carbon dioxide going in is right, but plants do not give off nitrogen in photosynthesis: the gas they release is oxygen.',
+            extra: [{ name: 'calls one false part partly right', reply: JSON.stringify({ correct: false, partial: true, explanation: 'Half of it.' }) }],
         }),
     ],
 };

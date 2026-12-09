@@ -11,6 +11,7 @@ import CardText from './CardText';
 import { useStore } from '../store';
 import type { AnkiPreview, AnkiImportResult } from '../types';
 import { useTranslation } from 'react-i18next';
+import { failureText } from '../utils/failureText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useTapGuard } from '../hooks/useTapGuard';
@@ -146,7 +147,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
     async function handleFile(file: File) {
         if (!file) return;
         if (!/\.(apkg|colpkg)$/i.test(file.name)) {
-            setError('That is not an Anki deck. Look for a file ending in .apkg.');
+            setError(t("That is not an Anki deck. Look for a file ending in .apkg."));
             return;
         }
         const mine = ++upload.current;
@@ -163,7 +164,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
             setPhase('preview');
         } catch (err: any) {
             if (upload.current !== mine) return;
-            setError(err.message || 'That deck could not be read.');
+            setError(failureText(err, t("That deck could not be read.")));
             setPhase('drop');
         }
     }
@@ -184,7 +185,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
             setResult(res);
             setPhase('done');
         } catch (err: any) {
-            setError(err.message || 'The import could not be completed.');
+            setError(failureText(err, t("The import could not be completed.")));
             setBusy(false);
             return;
         }
@@ -208,7 +209,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
             addToast('success', t("Import undone — every card it added has been removed."));
             close();
         } catch (err: any) {
-            setError(err.message || 'The import could not be undone.');
+            setError(failureText(err, t("The import could not be undone.")));
         } finally {
             setBusy(false);
         }
@@ -329,7 +330,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                     <div className="flex items-center gap-1">
                                         <IconButton onClick={() => setSample(i => (i - 1 + samples.length) % samples.length)} label={t("Previous example")} icon={<ChevronLeft size={16} />} />
                                         <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400 select-none">
-                                            {shown + 1} / {samples.length}
+                                            <span dir="ltr">{shown + 1} / {samples.length}</span>
                                         </span>
                                         <IconButton onClick={() => setSample(i => (i + 1) % samples.length)} label={t("Next example")} icon={<ChevronRight size={16} />} />
                                     </div>
@@ -466,7 +467,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                             <><ImageIcon size={12} aria-hidden="true" />{num((stats.mediaImages ?? 0))}</>
                                         )}
                                         {(stats.mediaSounds ?? 0) > 0 && (
-                                            <><Volume2 size={12} aria-hidden="true" className="ml-1.5" />{num((stats.mediaSounds ?? 0))}</>
+                                            <><Volume2 size={12} aria-hidden="true" className="ms-1.5" />{num((stats.mediaSounds ?? 0))}</>
                                         )}
                                     </span>
                                     {' '}

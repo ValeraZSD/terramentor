@@ -25,7 +25,7 @@ export default function ReleaseNotesList({ notes, repoUrl, limit }: { notes: Not
             + notes.releases.reduce((n, r) => n + hidden(r) + (r.title ? r.items.length : 0), 0);
         return (
             <>
-                <ul className="list-disc pl-4 space-y-1">
+                <ul className="list-disc ps-4 space-y-1">
                     {/* The clamp sits on a span: on the li it would replace
                         list-item display and drop the bullet. */}
                     {shown.map((item, i) => <li key={i} className="break-words"><span className="line-clamp-2">{item}</span></li>)}
@@ -36,8 +36,8 @@ export default function ReleaseNotesList({ notes, repoUrl, limit }: { notes: Not
     }
     return (
         <div className="space-y-4">
-            {notes.releases.map((release) => (
-                <Release key={release.version} release={release} repoUrl={repoUrl} />
+            {byHeading(notes.releases).map((group) => (
+                <Day key={group.releases[0].release.version} group={group} repoUrl={repoUrl} />
             ))}
             {notes.omitted > 0 && (
                 <NotesLink href={`${repoUrl}/releases`}>{t("{{count}} earlier release on GitHub", { count: notes.omitted })}</NotesLink>
@@ -46,26 +46,47 @@ export default function ReleaseNotesList({ notes, repoUrl, limit }: { notes: Not
     );
 }
 
-function Release({ release, repoUrl }: { release: ReleaseNote; repoUrl: string }) {
+interface Labelled { release: ReleaseNote; under: string }
+interface Group { heading: string; byDay: boolean; releases: Labelled[] }
+
+/** A nightly's number is a date stamp; the date it was published reads better
+ *  as the heading, with the number under it for a bug report. Nightlies
+ *  published on the same day share that heading once, each listing its own
+ *  changes under its own number, never the same date twice in a row. */
+function byHeading(releases: ReleaseNote[]): Group[] {
+    const groups: Group[] = [];
+    for (const release of releases) {
+        const date = release.publishedAt ? formatDay(release.publishedAt) : null;
+        const version = unbroken(release.version);
+        // Only a day merges: two stable releases may share a headline.
+        const byDay = !release.title && release.version.includes('-') && !!date;
+        const heading = release.title || (byDay && date ? date : version);
+        const under = [version, date].filter((s) => s && s !== heading).join(' · ');
+        const last = groups[groups.length - 1];
+        if (byDay && last?.byDay && last.heading === heading) last.releases.push({ release, under });
+        else groups.push({ heading, byDay, releases: [{ release, under }] });
+    }
+    return groups;
+}
+
+function Day({ group, repoUrl }: { group: Group; repoUrl: string }) {
     const { t } = useTranslation();
-    const date = release.publishedAt ? formatDay(release.publishedAt) : null;
-    // A nightly's number is a date stamp; the date it was published reads
-    // better as the heading, with the number beside it for a bug report.
-    const version = unbroken(release.version);
-    const heading = release.title || (release.version.includes('-') && date ? date : version);
-    const under = [version, date].filter((s) => s && s !== heading).join(' · ');
     return (
         <section>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{heading}</h3>
-            {under && <p className="text-xs text-slate-500 dark:text-slate-400">{under}</p>}
-            {release.items.length > 0 && (
-                <ul className="mt-2 list-disc pl-5 space-y-1.5 text-sm text-slate-700 dark:text-slate-200">
-                    {release.items.map((item, i) => <li key={i} className="break-words">{item}</li>)}
-                </ul>
-            )}
-            {hidden(release) > 0 && (
-                <NotesLink href={releasePage(repoUrl, release.version)}>{t("{{count}} more change on GitHub", { count: hidden(release) })}</NotesLink>
-            )}
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{group.heading}</h3>
+            {group.releases.map(({ release, under }, i) => (
+                <div key={release.version} className={i > 0 ? 'mt-3' : undefined}>
+                    {under && <p className="text-xs text-slate-500 dark:text-slate-400">{under}</p>}
+                    {release.items.length > 0 && (
+                        <ul className="mt-2 list-disc ps-5 space-y-1.5 text-sm text-slate-700 dark:text-slate-200">
+                            {release.items.map((item, j) => <li key={j} className="break-words">{item}</li>)}
+                        </ul>
+                    )}
+                    {hidden(release) > 0 && (
+                        <NotesLink href={releasePage(repoUrl, release.version)}>{t("{{count}} more change on GitHub", { count: hidden(release) })}</NotesLink>
+                    )}
+                </div>
+            ))}
         </section>
     );
 }
@@ -79,7 +100,7 @@ const hidden = (release: ReleaseNote) => release.more + release.libraries;
  *  its text lines up with the lines above it. */
 export function NotesLink({ href, children, inList = true }: { href: string; children: string; inList?: boolean }) {
     return (
-        <ButtonLink href={href} target="_blank" rel="noopener noreferrer" variant="quiet" size="sm" className={inList ? 'mt-1 -ml-2.5' : ''} trailing={<ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />}>
+        <ButtonLink href={href} target="_blank" rel="noopener noreferrer" variant="quiet" size="sm" className={inList ? 'mt-1 -ms-2.5' : ''} trailing={<ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />}>
             {children}
         </ButtonLink>
     );

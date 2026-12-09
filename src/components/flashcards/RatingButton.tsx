@@ -9,6 +9,8 @@ interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'
     rating: ReviewRating;
     /** The second line: when the card comes back if this is pressed. */
     when: string;
+    /** `when` in words (`spokenInterval`), read in its place: "1.8mo" is read letter by letter. */
+    spoken?: string;
     /** The key that presses it, shown only where a keyboard exists. */
     keycap?: string;
     /** Selected, waiting for a second press to confirm (`useConfirmPress`).
@@ -29,7 +31,7 @@ interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'
  * the next; an icon on two of them; 44, 48 and 56px tall. The tile is one
  * shape now: icon, word, when it comes back, and the keycap where there are keys.
  */
-export function RatingButton({ rating, when, keycap, armed, label, className, type = 'button', ...rest }: Props) {
+export function RatingButton({ rating, when, spoken, keycap, armed, label, className, type = 'button', ...rest }: Props) {
     const { t } = useTranslation();
     const pointerVerb = usePointerVerb();
     const style = RATING_STYLES[rating];
@@ -42,7 +44,8 @@ export function RatingButton({ rating, when, keycap, armed, label, className, ty
             // announces; the changed second line alone is never read out.
             aria-pressed={armed}
             className={cx(
-                'flex flex-col items-center justify-center gap-0.5 min-h-11 px-1 py-2 rounded-lg border',
+                // `relative` holds the sr-only interval inside the tile.
+                'relative flex flex-col items-center justify-center gap-0.5 min-h-11 px-1 py-2 rounded-lg border',
                 'transition-colors [touch-action:manipulation] disabled:opacity-50 disabled:cursor-default',
                 style.bg, style.border, style.color, FOCUS_RING,
                 // Selected and waiting for the second press (Confirm before
@@ -56,7 +59,14 @@ export function RatingButton({ rating, when, keycap, armed, label, className, ty
             {keycap && <span className="text-xs text-slate-500 dark:text-slate-400 font-mono" aria-hidden="true">{keycap}</span>}
             <Icon className="w-4 h-4" aria-hidden="true" />
             <span className="text-sm font-semibold">{label ?? t(style.label)}</span>
-            <span className="text-xs">{armed ? t("{{pointerVerb}} again", { pointerVerb }) : when}</span>
+            {armed ? (
+                <span className="text-xs">{t("{{pointerVerb}} again", { pointerVerb })}</span>
+            ) : (
+                <>
+                    <span className="text-xs" aria-hidden={spoken ? true : undefined}>{when}</span>
+                    {spoken && <span className="sr-only">{' '}{spoken}</span>}
+                </>
+            )}
         </button>
     );
 }

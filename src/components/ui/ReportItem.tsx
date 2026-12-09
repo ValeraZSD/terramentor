@@ -89,6 +89,7 @@ export function ReportScope({ children }: { children: ReactNode }) {
 export default function ReportItem({ itemRef, surface, shown, onReported, onUndone, onEdit, onOpenChange, hideKey, inStream, listed, className }: ReportItemProps) {
     const { t } = useTranslation();
     const report = useItemReports(s => (itemRef ? s.byRef[itemRef] ?? null : null));
+    const writer = useItemReports(s => (itemRef ? s.written[itemRef] ?? null : null));
     const [open, setOpenState] = useState(false);
     const setOpen = (next: boolean) => { setOpenState(next); onOpenChange?.(next); };
     // Filed from this dialog: the button that opened it (the flag, or the line's
@@ -96,7 +97,9 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
     // Undo takes it. A report that arrives any other way takes nothing.
     const [filedHere, setFiledHere] = useState(false);
     useScreenItem(itemRef, shown, { inStream, listed, hideKey, surface });
-    useEffect(() => { if (itemRef) void useItemReports.getState().load([itemRef]); }, [itemRef]);
+    // Asked again when the store forgets who wrote it (a course update rewrote the item).
+    const writerKnown = useItemReports(s => !itemRef || itemRef in s.written);
+    useEffect(() => { if (itemRef) void useItemReports.getState().load([itemRef]); }, [itemRef, writerKnown]);
     // The line under the verdict opens THIS dialog, through the same setter
     // as the flag, so `onOpenChange` hears it (a timed drill holds its clock).
     const register = useContext(ScopeRegister);
@@ -112,6 +115,7 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
 
     return (
         <span className={cx('inline-flex shrink-0 items-center', className)}>
+            {writer && <WrittenByAi model={writer.model} />}
             {report
                 ? <ReportedNote report={report} onUndone={r => { setFiledHere(false); onUndone?.(r); }} onEdit={onEdit} takeFocus={filedHere} />
                 : (
@@ -132,6 +136,23 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
                     onReported={r => { setFiledHere(true); setOpen(false); onReported?.(r); }}
                 />
             )}
+        </span>
+    );
+}
+
+/**
+ * A model wrote this item. EU AI Act Art. 50 asks that a reader be told which
+ * text is a model's; the flag sits on every item that teaches or tests, so the
+ * mark rides beside it. Plain caption text, not a control: the model's name is
+ * on hover, and a screen reader hears the one keyed sentence with it.
+ */
+export function WrittenByAi({ model }: { model: string | null }) {
+    const { t } = useTranslation();
+    const named = model ? t('Written by AI ({{model}})', { model }) : t('Written by AI');
+    return (
+        <span className="relative me-1 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400" title={model ? named : undefined} data-ai-written="">
+            <span aria-hidden="true">{t('Written by AI')}</span>
+            <span className="sr-only">{named}</span>
         </span>
     );
 }
@@ -168,9 +189,9 @@ export function ReportedNote({ report, onUndone, onEdit, takeFocus, className }:
                 "Reported" were read as decoration by people who had just
                 pressed it. */}
             {report.editable && onEdit && (
-                <Button size="sm" variant="neutral" className="ml-1" onClick={onEdit}>{t('Edit card')}</Button>
+                <Button size="sm" variant="neutral" className="ms-1" onClick={onEdit}>{t('Edit card')}</Button>
             )}
-            <Button ref={undoButton} size="sm" variant="neutral" className="ml-1" aria-label={t('Undo report')} busy={busy} onClick={undo}>{t('Undo')}</Button>
+            <Button ref={undoButton} size="sm" variant="neutral" className="ms-1" aria-label={t('Undo report')} busy={busy} onClick={undo}>{t('Undo')}</Button>
         </span>
     );
 }
@@ -342,7 +363,7 @@ export function ItemQuote({ item, kind, hideKey = false }: { item: Record<string
     const shown = lines.filter(Boolean).map(l => l.replace(/```[\s\S]*?```/g, '…').replace(/\s+/g, ' ').trim());
     if (!shown.length) return null;
     return (
-        <blockquote className="rounded-lg border-l-4 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-900/40 dark:text-slate-200">
+        <blockquote className="rounded-lg border-s-4 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-900/40 dark:text-slate-200">
             {shown.map((l, i) => <p key={i} className="line-clamp-3 break-words">{l}</p>)}
         </blockquote>
     );

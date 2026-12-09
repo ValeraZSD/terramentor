@@ -13,8 +13,10 @@ import { Button, IconButton } from './ui/Button';
 import { TextInput } from './ui/Field';
 import { DIALOG_BODY, DIALOG_SHELL } from './ui/Dialog';
 import Checkbox from './Checkbox';
-import WeeklyChart from './plan/WeeklyChart';
-import { VerdictPill, oneStop, perWeek, shortDay, verdictHeadline, verdictSentences } from './plan/verdict';
+import PlanStrip from './plan/PlanStrip';
+import { useDuration } from './studyTime/StudyTime';
+import { flushStudyTime } from '../hooks/useStudyClock';
+import { VerdictIcon, oneStop, shortDay, verdictHeadline, verdictSentences } from './plan/verdict';
 
 /**
  * The plan of one course: will the date work, what can be done if not, and the
@@ -35,6 +37,7 @@ import { VerdictPill, oneStop, perWeek, shortDay, verdictHeadline, verdictSenten
 export default function ScheduleModal() {
     const { t } = useTranslation();
     const num = useNumberFormat();
+    const duration = useDuration();
     const open = useStore(s => s.showScheduleModal);
     const projectId = useStore(s => s.scheduleModalProjectId);
     const setOpen = useStore(s => s.setShowScheduleModal);
@@ -103,7 +106,7 @@ export default function ScheduleModal() {
         if (!projectId) return;
         const n = ++paceRequest.current;
         setPaceFailed(false);
-        api.getProjectPace(projectId).then(
+        api.getProjectPace(projectId, { series: true }).then(
             d => { if (paceRequest.current === n) setPace(d); },
             () => { if (paceRequest.current === n) { setPace(null); setPaceFailed(true); } },
         );
@@ -114,6 +117,22 @@ export default function ScheduleModal() {
         setPaceFailed(false);
         if (open) loadPace();
         // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, projectId]);
+
+    // The time studied on the course, for the line under the strip. The
+    // panel goes on without it: a failed read only leaves the time out.
+    // A course older than the app's clock has only the time since the clock
+    // began, and the line says so ("Time studied since Oct 3").
+    const [studied, setStudied] = useState<{ ms: number; since: string | null } | null>(null);
+    useEffect(() => {
+        setStudied(null);
+        if (!open || !projectId) return;
+        let cancelled = false;
+        flushStudyTime()
+            .then(() => api.getProjectStudyTime(projectId))
+            .then(d => { if (!cancelled) setStudied({ ms: d.totalMs, since: d.predates ? d.countedSince : null }); })
+            .catch(() => { /* no time line */ });
+        return () => { cancelled = true; };
     }, [open, projectId]);
 
     if (!open || !project) return null;
@@ -195,8 +214,8 @@ export default function ScheduleModal() {
                 if (v.unit === 'cards') return null;
                 return {
                     key: offer.kind,
-                    title: t("Study the {{n}} topics that fit", { count: offer.count, n: num(offer.count) }),
-                    // The sentence above already says how many fit and by when.
+                    // The sentence above says how many fit and by when.
+                    title: t("Study only the topics that fit"),
                     body: t("Choose in the outline what to study and skip the rest."),
                     action: t("Choose topics"),
                     run: () => { setWorkspaceView('tree'); setOpen(false); },
@@ -215,15 +234,15 @@ export default function ScheduleModal() {
                 // window that starts later is laid out from its start, not
                 // from today.
                 const from = project.start_date || today;
-                const to = date;
                 return {
                     key: offer.kind,
-                    // The same rounding as "That is N a week" above: the
-                    // offer's own whole-number ceiling read 9 beside an 8.
-                    title: t("Plan {{n}} a week", { n: num(perWeek(v.needed)) }),
+                    // The weekly amount, the topics left and the date are
+                    // each on the panel once already: the strip's line, the
+                    // sentences and the headline.
+                    title: t("Plan your weeks"),
                     body: from > today
-                        ? t("Lays the {{open}} open topics out from {{from}} to {{date}}, on your study days.", { open: num(v.open), from: shortDay(from, today), date: to })
-                        : t("Lays the {{open}} open topics out from today to {{date}}, on your study days.", { open: num(v.open), date: to }),
+                        ? t("Lays the open topics out on your study days, from {{from}} up to your date.", { from: shortDay(from, today) })
+                        : t("Lays the open topics out on your study days, up to your date."),
                     action: dirty ? t("Save and plan") : t("Plan it"),
                     run: dirty ? save : planWeekly,
                     disabled: dirty && !canSave,
@@ -249,8 +268,10 @@ export default function ScheduleModal() {
                 return {
                     key: offer.kind,
                     title: t("Move the date"),
+                    // The recent range is drawn on the strip above.
                     body: recent
-                        ? t("At your recent pace everything is done between {{from}} and {{to}}.", span(recent))
+                        // Near the end: under pace, the date can already sit inside it.
+                        ? t("Pick a date near the end of the likely-done range, or after it.")
                         : best
                             ? t("At your best pace everything is done between {{from}} and {{to}}.", span(best))
                             : t("Pick a date your pace can reach."),
@@ -289,7 +310,7 @@ export default function ScheduleModal() {
                             phone, a fifth of the screen above a scrolling body. */}
                         <h2 id={titleId} title={project.name} className="text-lg font-semibold text-slate-900 dark:text-white line-clamp-2">{project.name}</h2>
                     </div>
-                    <IconButton ref={closeRef} size="sm" onClick={() => setOpen(false)} label={t("Close")} tooltip={false} icon={<X className="w-5 h-5" />} className="-mr-1.5" />
+                    <IconButton ref={closeRef} size="sm" onClick={() => setOpen(false)} label={t("Close")} tooltip={false} icon={<X className="w-5 h-5" />} className="-me-1.5" />
                 </div>
 
                 <div className={`${DIALOG_BODY} px-6 py-5 space-y-6`}>
@@ -302,9 +323,12 @@ export default function ScheduleModal() {
                     )}
                     {verdict && (
                         <section aria-labelledby={`${titleId}-verdict`} className="space-y-2">
-                            <VerdictPill verdict={verdict} t={t} />
-                            <h3 id={`${titleId}-verdict`} className="text-xl font-semibold text-slate-900 dark:text-white">
-                                {verdictHeadline(verdict, t, today)}
+                            {/* The headline names the band in words, so no pill
+                                above it: "On pace" over "On pace for May 1" said
+                                it twice. Its icon keeps the band's colour. */}
+                            <h3 id={`${titleId}-verdict`} className="flex items-start gap-2 text-xl font-semibold text-slate-900 dark:text-white">
+                                <VerdictIcon verdict={verdict} className="h-[1em] w-[1em] mt-[0.2em]" />
+                                <span className="min-w-0">{verdictHeadline(verdict, t, today)}</span>
                             </h3>
                             <p className="text-sm text-slate-600 dark:text-slate-300 max-w-prose">
                                 {verdictSentences(verdict, t, num, today).join(' ')}
@@ -317,8 +341,10 @@ export default function ScheduleModal() {
                         </p>
                     )}
 
-                    {verdict && pace?.learnerPace && pace.learnerPace.weeksOfData > 0 && (
-                        <WeeklyChart pace={pace.learnerPace} needed={verdict.needed} band={verdict.band} unit={verdict.unit} />
+                    {verdict && (
+                        <PlanStrip verdict={verdict} week={pace?.weekSoFar} work={pace?.workSoFar} series={pace?.workOverTime}
+                            start={project.start_date} studied={studied && studied.ms > 0 ? duration(studied.ms) : null}
+                            studiedSince={studied?.since ?? null} today={today} />
                     )}
 
                     {offers.length > 0 && (
@@ -421,7 +447,7 @@ export default function ScheduleModal() {
                 <div className="shrink-0 px-6 py-4 bg-slate-50 dark:bg-slate-700/30 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
                     <div>
                         {hasDate && !savedFixed && (
-                            <Button variant="quiet" onClick={remove} disabled={busy !== null} busy={busy === 'remove'}>
+                            <Button variant="danger" onClick={remove} disabled={busy !== null} busy={busy === 'remove'}>
                                 {t("Remove schedule")}
                             </Button>
                         )}

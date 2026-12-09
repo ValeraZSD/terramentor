@@ -241,7 +241,7 @@ console.log('--- the tab: sets by their size, no sitting ---');
     check('pressing it runs every card of the topic, due or not, and not a reported one (1 of 3)', /Front 1/.test(run) && /(?<!\d)1 of 3(?!\d)/.test(run), run.slice(0, 200));
 
     // Card 1 is overdue, card 2 due in twenty days, card 3 never seen.
-    const plate = () => m.el.querySelector('[role="button"][aria-pressed]');
+    const plate = () => m.el.querySelector('[data-card-plate]');
     const rate = async (label) => {
         await click(plate());
         const shown = m.el.textContent || '';
@@ -270,13 +270,13 @@ console.log('--- the tab: sets by their size, no sitting ---');
     const m = globalThis.__mount({ nodeId: 7, topicTitle: 'One card' });
     await flush(); await flush();
     await click(button(m.el, 'Practise all'));
-    await click(m.el.querySelector('[role="button"][aria-pressed]'));
+    await click(m.el.querySelector('[data-card-plate]'));
     await click(buttons(m.el).find(b => (b.textContent || '').includes('Again')));
     check('a card not due yet that you missed is recorded (Again writes)', JSON.stringify(written) === '[2]', JSON.stringify(written));
     // The miss put it on its relearning step, minutes away: it comes straight
     // back, and knowing it now is that step, written like any other.
     const back = m.el.textContent || '';
-    await click(m.el.querySelector('[role="button"][aria-pressed]'));
+    await click(m.el.querySelector('[data-card-plate]'));
     const shown = m.el.textContent || '';
     await click(buttons(m.el).find(b => (b.textContent || '').includes('Good')));
     check('...it comes back on its relearning step, and Good then writes too (no "keeps its date")',
@@ -292,7 +292,7 @@ console.log('--- the tab: sets by their size, no sitting ---');
     const m = globalThis.__mount({ nodeId: 8, topicTitle: 'Relearning' });
     await flush(); await flush();
     await click(button(m.el, 'Practise all'));
-    await click(m.el.querySelector('[role="button"][aria-pressed]'));
+    await click(m.el.querySelector('[data-card-plate]'));
     await click(buttons(m.el).find(b => (b.textContent || '').includes('Good')));
     check('a relearning card due in minutes is rated as a step: Good writes', JSON.stringify(written) === '[4]', JSON.stringify(written));
     m.unmount();
@@ -305,7 +305,7 @@ console.log('--- the tab: sets by their size, no sitting ---');
     const m = globalThis.__mount({ nodeId: 10, topicTitle: 'Falls due' });
     await flush(); await flush();
     await click(button(m.el, 'Practise all'));
-    await click(m.el.querySelector('[role="button"][aria-pressed]'));
+    await click(m.el.querySelector('[data-card-plate]'));
     const knew = buttons(m.el).find(b => (b.textContent || '').includes('Knew it'));
     clock = NOW + 2 * 60_000;
     await click(knew);
@@ -326,15 +326,15 @@ console.log('--- the two lists are read on their own ---');
     const m = globalThis.__mount({ nodeId: 11, topicTitle: 'Lists' });
     await flush(); await flush();
     console.error = logError;
-    const failed = m.el.querySelector('[data-section="questions"] [role="alert"]');
+    const failed = m.el.querySelector('[data-section="questions"] [data-load-failed]');
     check('questions that cannot be read say so with Try again, and the cards still show',
-        /Could not load these questions/.test(failed?.textContent ?? '') && !!button(failed, 'Try again')
+        /Couldn't load these questions/.test(failed?.textContent ?? '') && !!button(failed, 'Try again')
         && /Front 2/.test(m.el.querySelector('[data-section="cards"]')?.textContent ?? '')
         && !/No questions yet/.test(m.el.textContent), m.el.textContent.slice(0, 240));
     questionsFail = false;
     if (failed) await click(button(failed, 'Try again'));
     const rows = [...m.el.querySelectorAll('[data-section="questions"] li')].map(li => li.textContent);
-    check('...Try again reads them', rows.length === 1 && /4 questions/.test(rows[0]) && !m.el.querySelector('[role="alert"]'), JSON.stringify(rows));
+    check('...Try again reads them', rows.length === 1 && /4 questions/.test(rows[0]) && !m.el.querySelector('[data-section="questions"] [data-load-failed]'), JSON.stringify(rows));
     m.unmount();
 }
 {
@@ -390,12 +390,12 @@ console.log('--- the two lists are read on their own ---');
         await flush(); await flush();
     }
     holdCards = false;
-    const failed = m.el.querySelector('[data-section="cards"] [role="alert"]');
+    const failed = m.el.querySelector('[data-section="cards"] [data-load-failed]');
     check('a list whose every read was voided by a delete offers Try again',
-        JSON.stringify(deleted) === '[["card",2],["card",3],["card",4]]' && /Could not load these cards/.test(failed?.textContent ?? '') && !!button(failed, 'Try again'),
+        JSON.stringify(deleted) === '[["card",2],["card",3],["card",4]]' && /Couldn't load these cards/.test(failed?.textContent ?? '') && !!button(failed, 'Try again'),
         JSON.stringify({ deleted, alert: failed?.textContent ?? null }));
     if (failed) await click(button(failed, 'Try again'));
-    check('...and Try again reads it', !m.el.querySelector('[data-section="cards"] [role="alert"]')
+    check('...and Try again reads it', !m.el.querySelector('[data-section="cards"] [data-load-failed]')
         && /Front 5/.test(m.el.querySelector('[data-section="cards"]')?.textContent ?? ''), m.el.querySelector('[data-section="cards"]')?.textContent?.slice(0, 200));
     m.unmount();
 }
@@ -430,7 +430,7 @@ console.log('--- two sets that read the same ---');
     const m = globalThis.__mount({ nodeId: 9, topicTitle: 'Undo' });
     await flush(); await flush();
     await click(button(m.el, 'Practise all'));
-    await click(m.el.querySelector('[role="button"][aria-pressed]'));
+    await click(m.el.querySelector('[data-card-plate]'));
     const tiles = [...m.el.querySelectorAll('[data-rating]')].map(b => b.textContent.replace(/\s+/g, ' ').trim());
     check('a card not due yet offers two tiles, Again and Knew it (Hard, Good and Easy would all keep its date)',
         tiles.length === 2 && /^Again/.test(tiles[0]) && /^Knew it/.test(tiles[1]), JSON.stringify(tiles));

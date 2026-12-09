@@ -47,10 +47,15 @@ const TABLE_LIST = [
     ['resources', { class: 'content', uuid: true }],
     ['flashcards', { class: 'content', uuid: true }],
     ['quizzes', { class: 'content', uuid: true, derive: D([['node_id', 'nodes']], 'created_at') }],
+    // A topic's lesson as the learner was taught it, part by part, and each
+    // part's one earlier version (server/savedLessons.js). The stream's copy of
+    // the same parts is `feed_items`, a cache.
+    ['lessons', { class: 'content', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['part_index']) }],
     ['documents', { class: 'content', uuid: true, derive: D([['node_id', 'nodes'], ['project_id', 'projects']], 'created_at', ['file_hash']) }],
     ['chat_conversations', { class: 'content', uuid: true, derive: D([['node_id', 'nodes']], 'created_at') }],
     ['media_files', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at', ['hash']) }],
     ['node_sources', { class: 'content', uuid: true, derive: D([['node_id', 'nodes'], ['document_id', 'documents']], null, ['page_from', 'page_to', 'char_from', 'char_to']) }],
+    ['topic_comparisons', { class: 'content', uuid: true, derive: D([['node_id', 'nodes'], ['compared_id', 'nodes']], null) }],
     // A probe's questions and answers are rewritten while it runs (placement.js).
     ['placement_probes', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at') }],
     // A past paper the learner added, and its points table (server/mockExams.js).
@@ -58,6 +63,9 @@ const TABLE_LIST = [
     ['exam_paper_parts', { class: 'content', uuid: true, derive: D([['paper_id', 'exam_papers']], null, ['question', 'part']) }],
     // A topic's photos and their credit (server/topicPhotos.js).
     ['node_photos', { class: 'content', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['position']) }],
+    // A model-written instrument version (server/instruments/store.js); its
+    // version is the hash of its content, so it names the row with the course.
+    ['instruments', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at', ['version']) }],
 
     // ---- history ---------------------------------------------------------------------
     ['review_log', { class: 'history', uuid: true, derive: D([['card_id', 'flashcards']], 'reviewed_at', ['rating', 'source', 'external_id']) }],
@@ -104,9 +112,14 @@ const TABLE_LIST = [
     ['widget_builds', { class: 'cache' }],
     ['region_names', { class: 'cache' }],
     ['assistant_checks', { class: 'cache' }],
+    // An instrument's check reports: every device runs the checks itself.
+    ['instrument_checks', { class: 'cache' }],
     ['document_chunks', { class: 'index' }],
     ['node_embeddings', { class: 'index' }],
     ['documents_fts', { class: 'index' }],
+    // The conversations' search index and the messages it has yet to read.
+    ['chat_messages_fts', { class: 'index' }],
+    ['chat_search_stale', { class: 'index' }],
     ['vec_chunks', { class: 'index' }],
     ['vec_nodes', { class: 'index' }],
 
@@ -119,6 +132,12 @@ const TABLE_LIST = [
     ['visual_build_failures', { class: 'device' }],
     ['region_name_failures', { class: 'device' }],
     ['ai_job_fallbacks', { class: 'device' }],
+    // The AI tasks this process was running, so the next one can say they stopped (taskStore.js).
+    // Listed because every table is (tools/sync-identity-gates.mjs fails on one it does not
+    // know); `device` is a class isSyncedTable() refuses, so its rows never leave this library.
+    ['ai_tasks', { class: 'device' }],
+    // Which schema steps ran on THIS file (database.js): another copy has its own.
+    ['schema_ledger', { class: 'device' }],
     // Which file each installed course came from, and the undo of its last
     // update. Keyed by this library's project id; a sync would have to
     // re-key them by the project's uuid before they could travel.

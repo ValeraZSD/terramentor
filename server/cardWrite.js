@@ -11,6 +11,8 @@ import { recordCardEvidence } from './cardEvidence.js';
 import { cardEdited, parkedByReport } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
 import { apiError, keyed } from './clientError.js';
+import { marksStillTrue } from './speechMarks.js';
+import { checkScheduleWrite } from './scheduleBounds.js';
 
 /**
  * Apply `body` (the fields PUT /api/ai/flashcards/:id takes) to card `id`.
@@ -23,15 +25,6 @@ export function writeCard(id, body = {}) {
     // this state, after this many days" and only the pre-update row knows it.
     const before = db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(id);
     if (!before) return { status: 404, json: keyed('Flashcard not found') };
-    // The memory state is read back by the scheduler, which refuses anything but
-    // a finite number: text stored here would break the card's next review. The
-    // counts (lapses, review_count, learning_steps) are coerced below instead.
-    for (const [name, v] of [['stability', stability], ['stability_fast', stability_fast], ['fsrs_difficulty', fsrs_difficulty],
-        ['last_interval', last_interval], ['ease_factor', ease_factor]]) {
-        if (v !== undefined && v !== null && !(typeof v === 'number' && Number.isFinite(v) && v >= 0)) {
-            return { status: 400, json: apiError(`${name} must be a non-negative number or null.`) };
-        }
-    }
     // The two traces are one memory state: a fast trace written beside a slow
     // one from another review would describe neither. The scheduler and the
     // undo snapshot always send both.
@@ -79,6 +72,15 @@ export function writeCard(id, body = {}) {
     if (writesReview && parkedByReport(before)) {
         return { status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } };
     }
+    // The schedule is the client's arithmetic. One no scheduler could have set
+    // (a due date years past what the card's memory allows, a negative
+    // stability, a stamp from a clock running ahead) is refused before anything
+    // is written (server/scheduleBounds.js). The memory fields must be finite
+    // numbers too: the scheduler throws on anything else while the rating
+    // buttons are drawn. After the retry and conflict answers above, so a
+    // rating sent twice still gets its first outcome.
+    const refused = checkScheduleWrite(before, body);
+    if (refused) return refused;
     const updates = [];
     const values = [];
     if (front !== undefined) { updates.push('front = ?'); values.push(front); }
@@ -111,6 +113,19 @@ export function writeCard(id, body = {}) {
     if (learning_steps !== undefined) {
         updates.push('learning_steps = ?');
         values.push(Math.max(0, Math.round(Number(learning_steps) || 0)));
+    }
+    // The model's speech marks describe the text it wrote. An edit keeps each
+    // mark still true of the new text (its line is still on the card, its words
+    // still in it) and drops the rest; a card left with none goes back to the
+    // rules, which read the text as it is now (server/speechMarks.js).
+    if (before.say != null && ['front', 'back', 'extra', 'extra_front'].some(k => body[k] !== undefined && (body[k] ?? '') !== (before[k] ?? ''))) {
+        // A field sent as null was cleared: its lines are gone, not kept.
+        const next = Object.fromEntries(['front', 'back', 'extra', 'extra_front']
+            .map(k => [k, body[k] !== undefined ? body[k] : before[k]]));
+        const learning = db.prepare(`SELECT p.learning_language AS code FROM live_nodes n
+            JOIN live_projects p ON p.id = n.project_id WHERE n.id = ?`).get(before.node_id)?.code;
+        updates.push('say = ?');
+        values.push(marksStillTrue(before.say, next, learning));
     }
     if (updates.length > 0) {
         // Only an actual SRS review (which stamps last_reviewed) counts as a
@@ -153,7 +168,7 @@ export function writeCard(id, body = {}) {
             const at = last_reviewed ? new Date(last_reviewed) : new Date();
             logReview({
                 before, rating: reviewRating,
-                after: { stability, fsrs_difficulty },
+                after: { stability, stability_fast, fsrs_difficulty },
                 now: Number.isNaN(at.getTime()) ? new Date() : at,
             });
         } else if (undo_review === true) {

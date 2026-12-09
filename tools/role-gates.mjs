@@ -221,8 +221,10 @@ check('a scheduled course node is teachable',
 // An unscheduled project with NO cards is not a standing project — it has
 // nothing to contribute on a busy day and taking a reserved slot for it would
 // push real work out of the feed.
+// A course in phases: one with no phases is a few topics to read now, and
+// holds a standing slot (feed.js `isStanding`).
 const emptyId = mkProject('Unscheduled and empty', 'curriculum', 2);
-mkNode(emptyId, null, 'Nothing here', 0, ROLE_TOPIC);
+mkNode(emptyId, mkNode(emptyId, null, 'Phase 1', 0, ROLE_TOPIC), 'Nothing here', 0, ROLE_TOPIC);
 const after = feed.getFocusNodes({ maxPerProject: 3, maxTotal: 6, now: NOW }).focus;
 check('an unscheduled project with no cards takes no reserved slot',
     !after.some(f => f.projectId === emptyId));

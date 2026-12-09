@@ -159,8 +159,8 @@ try {
         db.prepare(`UPDATE nodes SET status = 'completed' WHERE id = ?`).run(n);
         check('before the restart (the row is still there): ticked', await lessonStep());
         secondBoot();
-        check("the restart swept the finished topic's rows (the condition being tested)",
-            db.prepare(`SELECT COUNT(*) c FROM feed_items WHERE node_id = ?`).get(n).c === 0);
+        check("the restart ran the closed-topic sweep, which keeps a finished topic's lesson parts",
+            db.prepare(`SELECT COUNT(*) c FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).get(n).c === 3);
         check('after the restart: still ticked', await lessonStep());
         check('the kept date is the FIRST read', stamp() === '2026-10-10T09:00:00.000Z', stamp());
     }

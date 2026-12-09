@@ -25,12 +25,16 @@ import { getGateConfig } from './settingsStore.js';
 import { studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
 
-/** Open topics listed by title; the rest are counted. Enough for a course
- *  section or two, short enough that a small model reads all of it. */
+/** Open topics listed with their dates and mastery: enough for a course
+ *  section or two, short enough that a small model reads all of it. The next
+ *  ones up to OPEN_TOPICS_NAMED by id and title only; the rest are counted. */
 const OPEN_TOPICS_LISTED = 25;
+const OPEN_TOPICS_NAMED = 200;
 const RECENT_TESTS = 5;
 const CLOSED_TOPICS_LISTED = 10;
 const SECTIONS_LISTED = 5;
+/** A course's own sections: a long course has a few dozen. */
+const OUTLINE_SECTIONS_LISTED = 40;
 
 /** Candidates named when a query fits several projects equally. */
 const AMBIGUOUS_LISTED = 8;
@@ -129,7 +133,7 @@ export function projectStateText(projectId, { markers = true } = {}) {
     // A topic's section, named on its line: asked for "the whole Sound
     // section", the model read a flat list and said the project had none.
     const byNode = new Map(tree.map(n => [n.id, n]));
-    const sectionOf = (t) => { const parent = byNode.get(byNode.get(t.id)?.parent_id); return parent ? ` (in ${parent.title})` : ''; };
+    const sectionOf = (t) => { const parent = byNode.get(byNode.get(t.id)?.parent_id); return parent ? ` (in ${parent.title}, id ${parent.id})` : ''; };
     const kids = new Map();
     for (const n of tree) kids.set(n.parent_id, [...(kids.get(n.parent_id) || []), n.id]);
     const order = new Map();
@@ -208,7 +212,13 @@ export function projectStateText(projectId, { markers = true } = {}) {
             const mastery = t.mastery != null ? `mastery ${pct(t.mastery)}` : 'no evidence yet';
             lines.push(`- ${t.id} · ${t.title}${sectionOf(t)} · ${t.status} · ${t.scheduled_end || 'unscheduled'}${overdue} · ${mastery}${c?.due ? ` · ${c.due} cards due` : ''}`);
         }
-        if (open.length > OPEN_TOPICS_LISTED) lines.push(`(${open.length - OPEN_TOPICS_LISTED} more open topics not listed)`);
+        // The rest by id and title only, so a change to the outline can name any
+        // of them, and a long course still costs a few words a topic.
+        const rest = open.slice(OPEN_TOPICS_LISTED, OPEN_TOPICS_NAMED);
+        // The section's id too: two sections may each hold a "Practice".
+        const inId = (t) => { const p = byNode.get(t.id)?.parent_id; return p != null && byNode.has(p) ? ` (in ${p})` : ''; };
+        if (rest.length) lines.push(`More open topics (nodeId · title (in sectionId)): ${rest.map(t => `${t.id} · ${t.title}${inId(t)}`).join('; ')}`);
+        if (open.length > OPEN_TOPICS_NAMED) lines.push(`(${open.length - OPEN_TOPICS_NAMED} more open topics not listed)`);
     } else if (topics.length) {
         lines.push('', 'Every topic is closed.');
     }
@@ -227,6 +237,19 @@ export function projectStateText(projectId, { markers = true } = {}) {
         }
         if (closed.length > recent.length) lines.push(`(${closed.length - recent.length} more closed topics not listed)`);
     }
+    // The course's own sections, by id: an outline change ("add three topics to
+    // Travel") names the section it goes into, and the topic lines above name
+    // a section only by its title.
+    const parts = tree.filter(n => kids.has(n.id) && (kids.get(n.id) || []).length && !sections.some(s => s.id === n.id))
+        .sort((a, b) => (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9));
+    if (markers && parts.length) {
+        lines.push('', 'Sections of the course in order (nodeId · title · inside):');
+        for (const s of parts.slice(0, OUTLINE_SECTIONS_LISTED)) {
+            const up = byNode.get(s.parent_id);
+            lines.push(`- ${s.id} · ${s.title}${up ? ` · in ${up.title}, id ${up.id}` : ' · top level'}`);
+        }
+        if (parts.length > OUTLINE_SECTIONS_LISTED) lines.push(`(${parts.length - OUTLINE_SECTIONS_LISTED} more sections not listed)`);
+    }
     if (sections.length) {
         lines.push('', `Card sections — not topics: they take cards and nothing else; a new card goes on the LAST one (nodeId · title · cards):`);
         for (const s of sections.slice(-SECTIONS_LISTED)) lines.push(`- ${s.id} · ${s.title} · ${s.cards} cards`);
@@ -238,7 +261,7 @@ export function projectStateText(projectId, { markers = true } = {}) {
         lines.push('', 'Most recent tests:');
         for (const t of tests) lines.push(`- ${dateOf(t.created_at)} ${name[t.type] || t.type} on "${t.title}" (nodeId ${t.nodeId}): ${Math.round(t.score)}/${t.total}`);
     }
-    if (markers) lines.push('', 'Every id above is real. Use one only inside a marker ([[open:…]], [[check:…]], a card\'s topic line), never in a sentence the learner reads.');
+    if (markers) lines.push('', 'Every id above is real. Use one only inside a marker ([[open:…]], [[check:…]], a card\'s topic line, an outline step), never in a sentence the learner reads.');
     return lines.join('\n');
 }
 

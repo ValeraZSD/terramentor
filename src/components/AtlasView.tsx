@@ -20,7 +20,7 @@ import { TextInput } from './ui/Field';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { Globe2, Loader2, Map as MapIcon, RefreshCw, Search, Settings as SettingsIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useElementHeight, useElementWidth } from '../hooks/useElementWidth';
 import { CHROME_SURFACE } from './atlas/chromeSurface';
@@ -30,6 +30,8 @@ import {
 } from './atlas/sheetGesture';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { motionReduced } from '../utils/accessibility';
+import { failureText } from '../utils/failureText';
+import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
 
 /**
  * The atlas: the whole library as one space instead of one tree per course.
@@ -81,6 +83,13 @@ let lastAtlas: AtlasData | null = null;
  * landscape is a sheet, and the same phone at 100% is a column.
  */
 const SHEET_BELOW_REM = 44;
+
+/**
+ * What the phone's sheet keeps clear for the floating task dock: its published
+ * height (`--task-dock-h`, 0px when it is not shown) and the 0.75rem it stands
+ * off the bottom edge, which `min` counts only while the dock is there.
+ */
+const DOCK_RESERVE = 'calc(var(--task-dock-h, 0px) + min(var(--task-dock-h, 0px), 0.75rem))';
 
 /**
  * Which ladder the index's swatches and bars are painted in. Both surfaces are
@@ -171,7 +180,7 @@ export default function AtlasView() {
     const num = useNumberFormat();
     const theme = useStore(s => s.theme);
     const accentColor = useStore(s => s.accentColor);
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const openProjectNode = useStore(s => s.openProjectNode);
     const addToast = useStore(s => s.addToast);
     const colorMode = useStore(s => s.atlasColorMode);
@@ -190,8 +199,24 @@ export default function AtlasView() {
 
     const [data, setData] = useState<AtlasData | null>(lastAtlas);
     const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    /** The failed first load, for `LoadFailed` to read its reason from. */
+    const [error, setError] = useState<unknown>(null);
     const [selectedId, setSelectedId] = useState<number | null>(null);
+    // A rebuild numbers the regions afresh, so the same id can name another
+    // region: carry the selection over by signature, and drop it once its
+    // region is gone (else Escape spends a press on a layer nobody can see).
+    const regionsSeen = useRef(data?.regions ?? null);
+    useLayoutEffect(() => {
+        const was = regionsSeen.current;
+        const now = data?.regions ?? null;
+        regionsSeen.current = now;
+        if (!was || !now || was === now) return;
+        setSelectedId(id => {
+            if (id == null) return id;
+            const signature = was.find(r => r.id === id)?.signature;
+            return now.find(r => r.signature === signature)?.id ?? null;
+        });
+    }, [data?.regions]);
     const [query, setQuery] = useState('');
     /** Which list the index shows: the map's regions, or the courses on it. */
     const [tab, setTab] = useState<'regions' | 'courses'>('regions');
@@ -267,13 +292,18 @@ export default function AtlasView() {
         } catch (e: any) {
             // A revalidation that fails behind an already-drawn map is not an
             // error the reader can act on — the map on screen is still true.
-            if (!lastAtlas) setError(e?.message || 'Could not load the atlas.');
+            if (!lastAtlas) setError(e ?? new Error(''));
+            // …but a refresh the reader pressed for ("Check again") must say
+            // it did not happen, or the press reads as nothing changed.
+            else if (refresh) addToast('error', tr("Could not load this view"), failureText(e, ''));
         } finally {
             setLoading(false);
         }
     };
 
     useEffect(() => { void load(); }, []);
+    // A first load the computer never answered comes back by itself with it.
+    useReloadOnReturn(!!error, () => load());
 
     const q = query.trim().toLowerCase();
 
@@ -556,22 +586,28 @@ export default function AtlasView() {
     const patchRegion = (signature: string, patch: Partial<AtlasRegion>) =>
         setData(d => d && ({ ...d, regions: d.regions.map(r => r.signature === signature ? { ...r, ...patch } : r) }));
 
-    const renameRegion = async (region: AtlasRegion, label: string) => {
+    // Both say whether the name was written, so the editor stays open with the
+    // reader's draft when it was not.
+    const renameRegion = async (region: AtlasRegion, label: string): Promise<boolean> => {
         try {
             await api.renameAtlasRegion(region.signature, label, region.size);
             patchRegion(region.signature, { label, labelSource: 'user' });
+            return true;
         } catch (e: any) {
             addToast('error', tr("Could not rename this region"), e?.message || '');
+            return false;
         }
     };
 
-    const resetRegionName = async (region: AtlasRegion) => {
+    const resetRegionName = async (region: AtlasRegion): Promise<boolean> => {
         try {
             await api.resetAtlasRegionName(region.signature);
             patchRegion(region.signature, { label: region.medoidLabel, labelSource: 'medoid' });
             addToast('info', tr("Back to the automatic name"), tr("A name will be written for it on the next naming pass."));
+            return true;
         } catch (e: any) {
             addToast('error', tr("Could not reset this name"), e?.message || '');
+            return false;
         }
     };
 
@@ -579,7 +615,7 @@ export default function AtlasView() {
     if (!data && loading) {
         return (
             <div className="flex items-center justify-center h-full text-slate-500 dark:text-slate-400">
-                <Loader2 className="w-5 h-5 animate-spin mr-2" aria-hidden="true" />
+                <Loader2 className="w-5 h-5 animate-spin me-2" aria-hidden="true" />
                 {tr("Drawing your atlas…")}
             </div>
         );
@@ -587,12 +623,7 @@ export default function AtlasView() {
 
     if (error) {
         return (
-            <div className="max-w-md mx-auto mt-16 text-center px-4">
-                <p className="text-slate-700 dark:text-slate-200 mb-3">{error}</p>
-                <Button variant="primary" onClick={() => load()}>
-                    {tr("Try again")}
-                </Button>
-            </div>
+            <LoadFailedPage title={tr("Couldn't load the atlas")} waiting={tr("Waiting for the atlas")} error={error} onRetry={() => load()} />
         );
     }
 
@@ -602,6 +633,22 @@ export default function AtlasView() {
     // apologising or pretending the feature is broken. In plain words first:
     // "embedding model" is the name Settings uses, so it is given as that name,
     // not as the explanation.
+    // No course yet: the model is not what is missing, the topics are.
+    if (data && !data.available && data.empty) {
+        return (
+            <div className="max-w-lg mx-auto mt-16 px-4 text-center">
+                <MapIcon className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-4" aria-hidden="true" />
+                <h1 className="text-xl font-semibold text-slate-900 dark:text-white mb-2">{tr("Nothing to map yet")}</h1>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
+                    {tr("Once you have a course, its topics appear here, grouped by meaning.")}
+                </p>
+                <Button variant="primary" onClick={() => navigate('/projects', { state: { create: true } })}>
+                    {tr("New course")}
+                </Button>
+            </div>
+        );
+    }
+
     if (data && !data.available) {
         return (
             <div className="max-w-lg mx-auto mt-16 px-4 text-center">
@@ -627,7 +674,7 @@ export default function AtlasView() {
                     >
                         {tr("Set it up in Settings")}
                     </Button>
-                    <Button onClick={() => load(true)} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
+                    <Button onClick={() => load(true)} busy={loading} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
                         {tr("Check again")}
                     </Button>
                 </div>
@@ -768,7 +815,7 @@ export default function AtlasView() {
             </>) : (<>
                 <span aria-hidden="true" className="flex shrink-0">
                     {swatches.slice(0, 3).map(s => (
-                        <span key={s.id} className="w-2.5 h-2.5 -mr-0.5 rounded-full ring-1 ring-white dark:ring-slate-800" style={{ background: s.color }} />
+                        <span key={s.id} className="w-2.5 h-2.5 -me-0.5 rounded-full ring-1 ring-white dark:ring-slate-800" style={{ background: s.color }} />
                     ))}
                 </span>
                 <span className="min-w-0">{tr("A colour per course; stronger is more proven.")}</span>
@@ -813,14 +860,6 @@ export default function AtlasView() {
 
     const list = (narrow: boolean) => (
         <>
-            {/* One quiet line, because the one thing a map of meaning cannot
-                show by itself is which of its features mean anything. At the
-                TOP of the list and scrolling with it: pinned under the list it
-                took a row from every screen, and at the end of the list nobody
-                reached it (three readers of round 3 took it for deleted). */}
-            <p className="px-1.5 pb-2 text-xs text-slate-500 dark:text-slate-400">
-                {tr("Closer means more alike; the directions mean nothing.")}
-            </p>
             {tab === 'regions' ? (
                 <section aria-label={tr("Regions")}>
                     {/* A search is asking for regions, and the hint would push
@@ -852,6 +891,9 @@ export default function AtlasView() {
                     />
                 </section>
             )}
+            {/* Side by side the list runs under the floating task dock, so its
+                last row can still scroll clear of it. */}
+            {!narrow && <div aria-hidden="true" style={{ height: 'var(--task-dock-h, 0px)' }} />}
         </>
     );
 
@@ -972,7 +1014,7 @@ export default function AtlasView() {
                     // most of the screen (SHEET_OPEN). It gives way before the
                     // map does. Under a finger, the height is on its style.
                     ? `shrink min-h-0 flex flex-col rounded-t-2xl border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 ${dragging ? '' : sheetOpen ? 'h-[62%]' : 'max-h-[45%]'}`
-                    : 'w-[22rem] shrink-0 flex flex-col min-h-0 border-r border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'}
+                    : 'w-[22rem] shrink-0 flex flex-col min-h-0 border-e border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'}
             >
                 {narrow && sheetHandle}
                 <IndexBody
@@ -1013,7 +1055,7 @@ export default function AtlasView() {
             // Full screen on a phone it pads clear of the status bar and the
             // home indicator, on the map's own colour.
             className={fullscreen ? 'fixed inset-0 z-30 safe-pt-0 safe-px-0 bg-slate-50 dark:bg-slate-900' : `relative flex-1 min-w-0 ${narrow ? 'min-h-[9rem]' : 'min-h-0'}`}
-            style={fullscreen ? { paddingBottom: 'calc(var(--task-dock-h, 0px) + var(--safe-bottom))' } : undefined}
+            style={fullscreen ? { paddingBottom: 'var(--safe-bottom)' } : undefined}
         >
             {/* One renderer for both surfaces: the Map is the same planet
                 unrolled (`flat`). Keyed on the surface, so a switch opens the
@@ -1038,6 +1080,7 @@ export default function AtlasView() {
                 regionNames={viewer.regionNames}
                 fullscreen={fullscreen}
                 onToggleFullscreen={() => setFullscreen(f => !f)}
+                clearDock={fullscreen || !narrow}
                 controls={!sheetCovers(narrow)}
                 player={player(narrow)}
             >
@@ -1055,19 +1098,23 @@ export default function AtlasView() {
             {/* The top bar already names the page; the heading is for the
                 outline a screen reader walks, not for the eye. */}
             <h1 className="sr-only">{tr("Atlas")}</h1>
-            {/* The dock floats over the bottom of the page and publishes its
-                real height (0px when it is not on screen): reserving it keeps
-                the map's control cluster and the sheet out from under it. */}
-            <Measured
-                belowRem={SHEET_BELOW_REM}
-                className="h-full"
-                style={{ paddingBottom: 'var(--task-dock-h, 0px)' }}
-            >
+            <Measured belowRem={SHEET_BELOW_REM} className="h-full">
                 {narrow => {
                     // For the Escape handler, which runs outside any render.
                     narrowRef.current = narrow;
                     return (
-                        <div className={`h-full flex ${narrow ? 'flex-col' : 'flex-row'}`}>
+                        // The task dock floats over the bottom of the page and
+                        // publishes its real height (0px when it is not on
+                        // screen). On a phone the sheet's tabs sit right where
+                        // it floats, so the page ends above it. Side by side the
+                        // map runs to the bottom edge: only what floats on the
+                        // map, and the end of the list, keep clear of the dock.
+                        // The dock stands 0.75rem off the edge, so that gap is
+                        // reserved too, and only while it is shown (`min`).
+                        <div
+                            className={`h-full flex ${narrow ? 'flex-col' : 'flex-row'}`}
+                            style={narrow ? { paddingBottom: DOCK_RESERVE } : undefined}
+                        >
                             {/* Keyed, so crossing the width MOVES the map and index
                                 rather than remounting them: a rotation must keep the
                                 camera, the pinned card and the search box's focus. */}

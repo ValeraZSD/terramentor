@@ -586,16 +586,13 @@ const nonPhotoOwed = db.prepare(`SELECT COUNT(*) AS c FROM flashcards f JOIN nod
 ok('an agent\'s card review holds the course\'s own cards and no photo card', target.count === nonPhotoOwed && nonPhotoOwed >= 1,
     JSON.stringify({ count: target.count, nonPhotoOwed }));
 // A topic whose only cards are made from its photos still has none for what it
-// teaches: the bulk writer and the material step both still offer to write them.
+// teaches: the bulk writer still offers to write them. (The feed writes a
+// topic's cards from its lesson whatever cards it holds, server/lessonCards.js.)
 const photoOnly = asia.topics.find(tp => photoCards(asia).some(c => c.node_id === tp.id)
     && !db.prepare(`SELECT 1 FROM flashcards WHERE node_id = ? AND ${hasColumn ? 'photo_uuid IS NULL' : '1'} AND deleted_at IS NULL /* with deleted */`).get(tp.id));
 const { bulkCandidates } = await import(`${B}bulkGen.js`);
 const cand = photoOnly ? bulkCandidates(asia.id).find(c => c.nodeId === photoOnly.id) : null;
 ok('a topic with only photo cards is still one without cards for the bulk writer', !!photoOnly && cand?.flashcards === 0, JSON.stringify({ topic: photoOnly?.title, cand: cand?.flashcards }));
-const { pendingMaterial } = await import(`${B}feedGen.js`);
-if (photoOnly) db.prepare("INSERT INTO feed_items (node_id, kind, content, meta) VALUES (?, 'plan', '{}', ?)").run(photoOnly.id, JSON.stringify({ skippedCheck: true }));
-const material = photoOnly ? pendingMaterial(photoOnly.id) : null;
-ok('...and the feed still prepares its cards', material?.kind === 'flashcards', JSON.stringify(material && { type: material.type, kind: material.kind }));
 // The day's new cards are counted after the photo cards are left out: with an
 // allowance of exactly the course's own new cards, every one of them fits,
 // one of the LAST topic too, behind earlier topics' photo cards.

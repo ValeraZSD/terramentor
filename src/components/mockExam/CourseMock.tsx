@@ -19,15 +19,18 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useStudyClock } from '../../hooks/useStudyClock';
+import { useServerDown } from '../../hooks/useServerDown';
+import { holdReload } from '../../utils/freshness';
 import { uiLocale } from '../../utils/locale';
 import { k } from '../../i18n';
 import { Row } from './MockExamView';
 import { Panel } from './Panel';
-import { useDuration } from './mockFormat';
+import { REVEAL_AT, mockClockSeconds, useDuration, useHiddenClock } from './mockFormat';
+import { PractiseWeakest } from './PractiseWeakest';
 import { openingPlace, saveState } from './courseMockState';
 import { usePhysicalKeyboard } from '../../utils/platform';
 import { isTextEntry } from '../../utils/escapeKey';
-import { EXAM_BAR_TINY, ExamFrame, GridButton, QuestionGrid, QuestionStrip } from './ExamFrame';
+import { ClockToggle, ComeBackToggle, EXAM_BAR_TINY, ExamFrame, GridButton, QuestionGrid, QuestionStrip } from './ExamFrame';
 import type { CourseMockDetail, CourseReadiness, RealExam, ReviewGroup } from './mockExamTypes';
 
 /**
@@ -51,6 +54,8 @@ export function CourseStartPanel({ projectId, course, onStarted, onChanged }: {
 }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
+    const timeScale = useStore(s => s.drillTimeScale);
+    const duration = useDuration();
     const { exam } = course;
     const examSize = exam?.onScreen && exam.questions ? exam.questions : null;
     const sizes = useMemo(() => {
@@ -84,7 +89,7 @@ export function CourseStartPanel({ projectId, course, onStarted, onChanged }: {
     const drawn = Math.min(size, course.ready);
     const start = () => {
         setBusy(true);
-        api.drawMock(projectId, size, clock ? minutes : null)
+        api.drawMock(projectId, size, clock && timeScale !== 'off' ? minutes : null)
             .then(r => onStarted(r.sitting.id))
             .catch(e => addToast('error', e.message))
             .finally(() => setBusy(false));
@@ -109,10 +114,20 @@ export function CourseStartPanel({ projectId, course, onStarted, onChanged }: {
                         options={sizes.map(n => ({ value: n, label: sizeLabel(n) }))} />
                 </Row>
                 <Row label={t("Exam clock")}>
-                    <div className="flex items-center gap-3">
-                        {clock && <><Stepper value={minutes} min={1} max={600} step={5} onChange={setMinutes} label={t("Minutes")} className="w-36" /><span className="text-sm text-slate-600 dark:text-slate-300">{t("min")}</span></>}
-                        <Switch checked={clock} onChange={on => { setClock(on); }} label={t("Exam clock")} />
-                    </div>
+                    {/* The minutes are the exam's own; Time limits (Settings) stretches them or takes the clock away. */}
+                    {timeScale === 'off' ? <span className="text-sm text-slate-700 dark:text-slate-200">{t("No clock: Time limits is Off in Settings")}</span> : (
+                        <div className="flex flex-col items-end gap-1">
+                            <div className="flex items-center gap-3">
+                                {clock && <><Stepper value={minutes} min={1} max={600} step={5} onChange={setMinutes} label={t("Minutes")} className="w-36" /><span className="text-sm text-slate-600 dark:text-slate-300">{t("min")}</span></>}
+                                <Switch checked={clock} onChange={on => { setClock(on); }} label={t("Exam clock")} />
+                            </div>
+                            {clock && timeScale !== '1' && (
+                                <span className="text-sm tabular-nums text-slate-600 dark:text-slate-300">
+                                    {t("{{time}}, with your extra time", { time: duration(mockClockSeconds(minutes * 60, timeScale)) })}
+                                </span>
+                            )}
+                        </div>
+                    )}
                 </Row>
                 <Row label={t("The real exam")}>
                     <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
@@ -225,6 +240,27 @@ function writePlace(key: string, value: string) {
     try { window.sessionStorage.setItem(key, value); } catch { /* private mode: open on the first unanswered */ }
 }
 
+/** Where a mock's unsaved answers are kept between opens. */
+const unsentKey = (sittingId: number) => `terramentor.mockUnsent.${sittingId}`;
+
+/** The answers of this mock not yet saved when it was last open, by part id. */
+function readUnsent(sittingId: number): [number, PendingSave][] {
+    try {
+        const raw = window.localStorage.getItem(unsentKey(sittingId));
+        const stored: unknown = raw ? JSON.parse(raw) : null;
+        if (!stored || typeof stored !== 'object') return [];
+        return Object.entries(stored as Record<string, PendingSave>)
+            .filter(([id, p]) => Number.isInteger(Number(id)) && p && typeof p.attemptId === 'string')
+            .map(([id, p]) => [Number(id), p]);
+    } catch { return []; }
+}
+function writeUnsent(sittingId: number, pending: Map<number, PendingSave>) {
+    try {
+        if (pending.size) window.localStorage.setItem(unsentKey(sittingId), JSON.stringify(Object.fromEntries(pending)));
+        else window.localStorage.removeItem(unsentKey(sittingId));
+    } catch { /* storage refused: kept in this screen only, as before */ }
+}
+
 /** Refusals no retry can change: a bad request, a mock gone or finished, an answer too long. */
 const PERMANENT = new Set([400, 404, 409, 413, 422]);
 
@@ -237,12 +273,17 @@ const PENDING_PAUSE = new Map<number, number>();
  * same id (the server writes one id once). Leaving sends what is queued.
  */
 function useAnswerSaver(sittingId: number, onSaved: (progress: { answered: number; left: number; later: number }) => void, onRefused: (message: string) => void) {
-    const pending = useRef(new Map<number, PendingSave>());
+    // Kept in storage too, by sitting: answers typed while the computer could
+    // not be reached outlive a reload or a closed tab, and go on the next open.
+    const [restored] = useState(() => new Map(readUnsent(sittingId)));
+    const pending = useRef(restored);
+    /** The queue as it stands, written to storage (removed when empty). */
+    const mirror = useCallback(() => writeUnsent(sittingId, pending.current), [sittingId]);
     // The save on its way per question: a flush waits for it rather than
     // reading "not sent" while it is simply still travelling.
     const inflight = useRef(new Map<number, Promise<boolean>>());
     const timers = useRef(new Map<number, number>());
-    const [unsaved, setUnsaved] = useState(0);
+    const [unsaved, setUnsaved] = useState(restored.size);
     // Sends that failed in a row and will be tried again: the save line says
     // "not saved" once there are a few (no connection), not "saving…" forever.
     const [failedInARow, setFailedInARow] = useState(0);
@@ -281,21 +322,23 @@ function useAnswerSaver(sittingId: number, onSaved: (progress: { answered: numbe
             .finally(() => {
                 inflight.current.delete(partId);
                 setUnsaved(pending.current.size);
+                mirror();
                 // A change made while this one was on its way goes next.
                 const next = pending.current.get(partId);
                 if (next && next !== p) void send(partId);
             });
         inflight.current.set(partId, trip);
         return trip;
-    }, [sittingId]);
+    }, [sittingId, mirror]);
 
     const queue = useCallback((partId: number, patch: { answer?: string; later?: boolean }, delay = 0) => {
         const prev = pending.current.get(partId);
         pending.current.set(partId, { ...prev, ...patch, attemptId: newAttemptId() });
         setUnsaved(pending.current.size);
+        mirror();
         window.clearTimeout(timers.current.get(partId));
         timers.current.set(partId, window.setTimeout(() => { timers.current.delete(partId); void send(partId); }, delay));
-    }, [send]);
+    }, [send, mirror]);
 
     /** Send everything queued now; true when all of it is written. */
     const flush = useCallback(async () => {
@@ -313,6 +356,21 @@ function useAnswerSaver(sittingId: number, onSaved: (progress: { answered: numbe
         const id = window.setInterval(() => { for (const k of pending.current.keys()) void send(k); }, 5000);
         return () => window.clearInterval(id);
     }, [unsaved, send]);
+
+    // Answers kept from an earlier open of this mock go now; the computer
+    // coming back sends what waits at once, not at the next tick.
+    useEffect(() => {
+        for (const k of restored.keys()) void send(k);
+    }, [restored, send]);
+    const down = useServerDown();
+    useEffect(() => {
+        if (!down) for (const k of pending.current.keys()) void send(k);
+    }, [down, send]);
+
+    // Unsaved answers live in this screen and in storage: an update's reload
+    // waits for them to go (`utils/freshness.ts`).
+    const holding = unsaved > 0;
+    useEffect(() => (holding ? holdReload('mock-answers') : undefined), [holding]);
 
     // Leaving the page or the screen sends what is still queued.
     useEffect(() => {
@@ -341,14 +399,20 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
     const { sitting, course } = detail;
     const questions = course.questions;
     const timed = sitting.timeAllowed > 0;
+    // A look back is not a mock: its last button and its question say so.
+    const lookBack = !!detail.paper.lookBack;
+    const finishLabel = lookBack ? t("Finish") : t("Finish the mock");
 
     // Coming back opens the question the learner was on in this tab; on
     // another device, or a first open, the first one not answered yet.
     const placeKey = `mock-place:${sitting.id}`;
     const [index, setIndex] = useState(() => openingPlace(readPlace(placeKey), questions.map(q => q.answer != null)));
     useEffect(() => { writePlace(placeKey, String(index)); }, [placeKey, index]);
-    const [answers, setAnswers] = useState<Record<number, string>>(() => Object.fromEntries(questions.map(q => [q.partId, q.answer ?? ''])));
-    const [later, setLater] = useState<Record<number, boolean>>(() => Object.fromEntries(questions.map(q => [q.partId, q.later])));
+    // An answer not yet saved when the mock was last open (the computer could
+    // not be reached) is the newest one: it is shown, and goes with the queue.
+    const [unsent] = useState(() => new Map(readUnsent(sitting.id)));
+    const [answers, setAnswers] = useState<Record<number, string>>(() => Object.fromEntries(questions.map(q => [q.partId, unsent.get(q.partId)?.answer ?? q.answer ?? ''])));
+    const [later, setLater] = useState<Record<number, boolean>>(() => Object.fromEntries(questions.map(q => [q.partId, unsent.get(q.partId)?.later ?? q.later])));
     const [progress, setProgress] = useState({ answered: course.answered, left: course.left, later: course.later });
     const [listOpen, setListOpen] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -454,7 +518,7 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
         const open = questions.filter(x => !(answers[x.partId] ?? '').trim()).length;
         if (open > 0) {
             const ok = await showConfirm({
-                title: t("Finish the mock?"),
+                title: lookBack ? t("Finish the look back?") : t("Finish the mock?"),
                 message: t("{{count}} questions are not answered. They count as zero in the score.", { count: open }),
                 confirmLabel: t("Finish"),
                 cancelLabel: t("Keep going"),
@@ -490,9 +554,16 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
     // The last five minutes are told by weight, not alarm: real exam apps
     // bring the clock forward then, so the learner plans the end.
     const left = sitting.timeAllowed - elapsed;
+    // "Hide the clock", as on a past paper: the eye sits beside the time.
+    const { hidden: clockHidden, canHide, setHidden } = useHiddenClock(sitting.id, timed ? left : 0);
+    const toggle = timed && !timeUp && canHide
+        ? <ClockToggle short hidden={clockHidden} onToggle={() => setHidden(!clockHidden)} className="-my-1.5 ms-0.5 align-middle" />
+        : null;
     const clock = timeUp
         ? t("Time is up")
-        : <span className={left <= 300 ? 'font-semibold text-amber-800 dark:text-amber-300' : ''}>{t("{{time}} left", { time: duration(left + 59) })}</span>;
+        : clockHidden
+            ? <>{t("Clock hidden")}{toggle}</>
+            : <><span className={left <= REVEAL_AT ? 'font-semibold text-amber-800 dark:text-amber-300' : ''}>{t("{{time}} left", { time: duration(left + 59) })}</span>{toggle}</>;
     const status = [
         t("{{answered}} of {{total}} answered", { answered: progress.answered, total: questions.length }),
         timed ? clock : null,
@@ -542,7 +613,7 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
         </Button>
     );
     const next = last
-        ? <Button block={!wide} variant="primary" busy={busy} onClick={() => void finish()}>{t("Finish the mock")}</Button>
+        ? <Button block={!wide} variant="primary" busy={busy} onClick={() => void finish()}>{finishLabel}</Button>
         : <Button block={!wide} variant="primary" trailing={<ChevronRight className="w-4 h-4" aria-hidden="true" />} onClick={() => go(index + 1)}>{t("Next")}</Button>;
     const strip = <QuestionStrip items={items} current={index} onGo={go} />;
     const expand = <GridButton onClick={() => setListOpen(true)} />;
@@ -571,16 +642,15 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
                 )}
                 <Panel>
                     {/* The report flag keeps the card's top-right corner; on a
-                        narrow card "Come back to this" wraps under the number. */}
+                        narrow card "Come back to this" wraps under the number.
+                        Where it wraps depends on the width only, never on the
+                        mark, so pressing it moves nothing. */}
                     <div className="flex items-start gap-2">
-                        <div className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                        <div className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                             <p className="whitespace-nowrap text-sm font-medium text-slate-600 dark:text-slate-300 tabular-nums">
                                 {t("Question {{n}} of {{total}}", { n: index + 1, total: questions.length })}
                             </p>
-                            <Button variant="quiet" size="sm" aria-pressed={!!later[q.partId]} onClick={toggleLater} className="-ml-2.5 whitespace-nowrap"
-                                icon={<span aria-hidden="true" className={`w-2.5 h-2.5 rounded-full border-2 border-amber-500 ${later[q.partId] ? 'bg-amber-500' : ''}`} />}>
-                                {later[q.partId] ? t("Marked to come back to") : t("Come back to this")}
-                            </Button>
+                            <ComeBackToggle marked={!!later[q.partId]} onToggle={toggleLater} />
                         </div>
                         <ReportItem key={q.partId} itemRef={q.ref} surface="mock" hideKey
                             shown={answers[q.partId] ? { answer: answers[q.partId] } : undefined} />
@@ -602,7 +672,7 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
                     <div className="px-4 pb-4">
                         <QuestionGrid items={items} current={index} onGo={go} />
                         <div className="mt-5">
-                            <Button block busy={busy} onClick={() => { setListOpen(false); void finish(); }}>{t("Finish the mock")}</Button>
+                            <Button block busy={busy} onClick={() => { setListOpen(false); void finish(); }}>{finishLabel}</Button>
                         </div>
                     </div>
                 </BottomSheet>
@@ -628,6 +698,16 @@ export function CourseResultScreen({ detail, onDone }: { detail: CourseMockDetai
     const { sitting, result } = detail;
     const date = useMemo(() => new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short' }).format(new Date(sitting.startedAt)), [sitting.startedAt]);
     if (!result) return null;
+    // The topic to practise: most answers missed; a tie goes to the larger share
+    // missed, then to the topic listed first. None when every answer was right.
+    const weakest = result.topics.reduce<(typeof result.topics)[number] | null>((best, tp) => {
+        const missed = tp.total - tp.right;
+        if (missed <= 0) return best;
+        if (!best) return tp;
+        const bestMissed = best.total - best.right;
+        if (missed !== bestMissed) return missed > bestMissed ? tp : best;
+        return missed / tp.total > bestMissed / best.total ? tp : best;
+    }, null);
     const groups = (['wrong', 'wrong_later', 'none', 'right'] as const)
         .map(g => ({ g, items: result.review.filter(r => r.group === g) }))
         .filter(x => x.items.length);
@@ -705,7 +785,7 @@ export function CourseResultScreen({ detail, onDone }: { detail: CourseMockDetai
                             <li key={tp.id} className="py-3">
                                 <div className="flex items-baseline gap-x-4">
                                     <span className="flex-1 min-w-0 text-sm text-slate-900 dark:text-white">{tp.title}</span>
-                                    <span className="shrink-0 text-right text-sm tabular-nums text-slate-700 dark:text-slate-200">
+                                    <span className="shrink-0 text-end text-sm tabular-nums text-slate-700 dark:text-slate-200">
                                         {t("{{right}} of {{total}}", { right: fmt(tp.right), total: fmt(tp.total) })}
                                     </span>
                                 </div>
@@ -713,11 +793,10 @@ export function CourseResultScreen({ detail, onDone }: { detail: CourseMockDetai
                             </li>
                         ))}
                     </ul>
-                    {/* Answers are recorded as practice per topic; a mock never completes or reopens a
-                        topic (the mastery check decides that), so the line says what the learner gains. */}
-                    <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
-                        {t("Each answer now shows in its topic as practice.")}
-                    </p>
+                    {weakest && (
+                        <PractiseWeakest projectId={detail.paper.projectId} nodeId={weakest.id}
+                            line={t("Most missed: {{topic}}, {{right}} of {{total}} right.", { topic: weakest.title, right: fmt(weakest.right), total: fmt(weakest.total) })} />
+                    )}
                 </Panel>
             )}
 
@@ -743,7 +822,7 @@ export function CourseResultScreen({ detail, onDone }: { detail: CourseMockDetai
             </Panel>
 
             <div className="flex justify-end">
-                <Button variant="primary" onClick={onDone}>{t("Done")}</Button>
+                <Button variant={weakest ? 'neutral' : 'primary'} onClick={onDone}>{t("Done")}</Button>
             </div>
         </div>
     );

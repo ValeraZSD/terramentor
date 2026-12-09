@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, ChevronLeft, ChevronRight, LayoutGrid } from 'lucide-react';
+import { ArrowLeft, Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Eye, EyeOff, LayoutGrid } from 'lucide-react';
 import { useStore } from '../../store';
 import { Button, IconButton } from '../ui/Button';
 import { FOCUS_RING } from '../ui/vocabulary';
 import { useElementWidth } from '../../hooks/useElementWidth';
-import { useRootFontSize } from '../../hooks/useRootFontSize';
+import { readRootFontSize, useRootFontSize } from '../../hooks/useRootFontSize';
 import { motionReduced } from '../../utils/accessibility';
+import { inlineArrow, isRtl, scrolledFromStart } from '../../utils/direction';
+import OwnLine from '../ui/OwnLine';
 
 /**
  * The screen a mock exam is answered on. While it is mounted the app's own
@@ -63,7 +65,7 @@ export function ExamFrame({ title, status, actions, onLeave, leaveLabel, leaving
                         ? <IconButton size="md" label={outLabel} icon={<ArrowLeft className="w-5 h-5" />} onClick={onLeave} disabled={leaving} />
                         : <Button variant="quiet" size="sm" busy={leaving} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} onClick={onLeave}>{outLabel}</Button>}
                     <div className="flex-1 min-w-0 px-1 text-center">
-                        {roomy && <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">{title}</h2>}
+                        {roomy && <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white"><OwnLine>{title}</OwnLine></h2>}
                         {(roomy || tiny) && statusLine}
                     </div>
                     {/* As wide as the way out when the title sits between them, so it sits at the true centre. */}
@@ -114,9 +116,32 @@ export function cellName(t: (k: string, o?: Record<string, unknown>) => string, 
     ].filter(Boolean).join(', ');
 }
 
+/**
+ * "Come back to this" on the question card: an outlined button, so it reads as
+ * one at rest (a quiet one beside an amber dot read as the grid's legend). The
+ * label is the same in both states, so pressing it moves nothing; marked, the
+ * whole button turns amber and its bookmark fills with a tick, as on the
+ * test-delivery apps' "mark for review", and the question's cell gets the
+ * amber dot. The `!` holds the amber over the `neutral` fill's own border,
+ * text and hover colours, which a later stylesheet rule would otherwise win.
+ */
+const MARKED = '!border-amber-500 !bg-amber-100 !text-amber-900 dark:!border-amber-400 dark:!bg-amber-500/25 dark:!text-amber-100';
+
+export function ComeBackToggle({ marked, onToggle }: { marked: boolean; onToggle: () => void }) {
+    const { t } = useTranslation();
+    const Icon = marked ? BookmarkCheck : Bookmark;
+    return (
+        <Button size="sm" aria-pressed={marked} onClick={onToggle}
+            wrap className={marked ? MARKED : undefined}
+            icon={<Icon aria-hidden="true" className={`w-4 h-4 ${marked ? 'fill-amber-400 text-amber-900 dark:text-amber-950' : ''}`} />}>
+            {t("Come back to this")}
+        </Button>
+    );
+}
+
 /** The amber dot of "Come back to this", on the cell's corner so it reads on any fill. */
 function MarkDot() {
-    return <span aria-hidden="true" className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white dark:ring-slate-800" />;
+    return <span aria-hidden="true" className="absolute -top-1 -end-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white dark:ring-slate-800" />;
 }
 
 /**
@@ -142,8 +167,8 @@ export function QuestionStrip({ items, current, onGo }: {
         const el = scroller.current;
         if (!el) return;
         const measure = () => setEdges({
-            start: el.scrollLeft > 2,
-            end: el.scrollLeft + el.clientWidth < el.scrollWidth - 2,
+            start: scrolledFromStart(el) > 2,
+            end: scrolledFromStart(el) + el.clientWidth < el.scrollWidth - 2,
         });
         measure();
         el.addEventListener('scroll', measure, { passive: true });
@@ -153,22 +178,30 @@ export function QuestionStrip({ items, current, onGo }: {
         return () => { el.removeEventListener('scroll', measure); ro.disconnect(); };
     }, [items.length]);
 
-    // The current question is kept in view, centred when the row overflows.
+    // The current question is kept in view: the row moves only when its cell
+    // is out of sight, and then centres it. Re-centring on every Next slid the
+    // whole row under the learner's thumb at each step.
     useLayoutEffect(() => {
         const el = scroller.current;
         const cell = cells.current[current];
         if (!el || !cell) return;
-        const left = cell.offsetLeft - (el.clientWidth - cell.offsetWidth) / 2;
-        el.scrollTo({ left: Math.max(0, left) });
+        // From the two boxes, not offsetLeft: in right to left the row's
+        // scrollLeft runs from 0 into the negatives, and the browser clamps.
+        const box = el.getBoundingClientRect(), at = cell.getBoundingClientRect();
+        // In sight = clear of the faded edges (`.rail-scroll`, 1.75rem each).
+        const fade = 1.75 * readRootFontSize();
+        if (at.left >= box.left + fade && at.right <= box.right - fade) return;
+        el.scrollBy({ left: (at.left + at.width / 2) - (box.left + box.width / 2) });
     }, [current, items.length]);
 
     const page = (dir: -1 | 1) => {
         const el = scroller.current;
-        if (el) el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: motionReduced() ? 'auto' : 'smooth' });
+        if (el) el.scrollBy({ left: dir * (isRtl(el) ? -1 : 1) * el.clientWidth * 0.8, behavior: motionReduced() ? 'auto' : 'smooth' });
     };
 
     const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
-        const to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1
+        const key = inlineArrow(e.key, e.currentTarget);
+        const to = key === 'ArrowRight' ? i + 1 : key === 'ArrowLeft' ? i - 1
             : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : null;
         if (to == null || to < 0 || to >= items.length) return;
         e.preventDefault();
@@ -241,6 +274,23 @@ export function QuestionGrid({ items, current, onGo }: {
                 <li className="flex items-center gap-1.5"><span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-amber-500" />{t("Come back to this")}</li>
             </ul>
         </div>
+    );
+}
+
+/**
+ * "Hide the clock" / "Show the clock", the same on the past paper's desk clock
+ * and in a course mock's exam bar. In the bar it says only "Hide" or "Show"
+ * beside the time, so the bar keeps one line on a phone; the full name is its
+ * accessible label. An eye alone was read as decoration.
+ */
+export function ClockToggle({ hidden, onToggle, short = false, className }: { hidden: boolean; onToggle: () => void; short?: boolean; className?: string }) {
+    const { t } = useTranslation();
+    const label = hidden ? t("Show the clock") : t("Hide the clock");
+    const icon = hidden ? <Eye className="w-4 h-4" aria-hidden="true" /> : <EyeOff className="w-4 h-4" aria-hidden="true" />;
+    return (
+        <Button variant="quiet" size="sm" icon={icon} onClick={onToggle} className={className} aria-label={short ? label : undefined}>
+            {short ? (hidden ? t("Show") : t("Hide")) : label}
+        </Button>
     );
 }
 

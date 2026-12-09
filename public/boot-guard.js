@@ -1,0 +1,296 @@
+// The boot guard: the first script index.html runs, before the app's own.
+//
+// Every other way the app recovers (a new build, a stale service worker, a
+// failed chunk) is code inside the app, so it needs the app to have started.
+// A page whose app never starts showed a blank window with nothing on it and
+// nothing in any log: a service worker still holding the previous build's
+// shell, a script that never loaded, a cache that hung (a desktop window left
+// like that by an update stayed blank until its browser profile was wiped by
+// hand). This watches for that from outside the app:
+//
+//   - no screen within DEADLINE_MS once every file has loaded (CAP_MS while
+//     files are still coming), or a script or stylesheet of ours that failed
+//     to load before the first screen: the page did not start;
+//   - then it asks the server which build it has. Reachable: it reports the
+//     failure (POST /api/boot-report, one line in the server log), and the
+//     first time in this tab it drops the origin's service workers and caches
+//     and reloads, so the next load comes from the server alone. After that,
+//     with the server unreachable (offline, or a proxy's 5xx: the cached copy
+//     is all there is, so nothing is dropped), or in a tab that cannot
+//     remember it tried (its storage refused: it would reload forever), it
+//     shows a line and a Reload button.
+//   - a page that does come up after a repair reports that it recovered; one
+//     that comes up while the repair runs is left running.
+//
+// The build id is stamped first in <head> (server/buildId.js), so it is
+// already there when this runs; a page without one is the dev server's, and
+// nothing is watched. Plain ES5 and a file, not
+// inline: the page's CSP allows only scripts from the origin. Its two strings
+// are the app's own translations, copied, because i18n has not loaded yet;
+// tools/window-start-gates.mjs keeps them equal to src/locales/*.json.
+(function () {
+    'use strict';
+    var KEY = 'terramentor:boot-repair';
+    var DEADLINE_MS = 15000;
+    var CAP_MS = 45000;
+    var PROBE_MS = 4000;
+    var STEP_MS = 3000;
+    var TEXT = {
+        "ar": ["تحتاج هذه الشاشة إلى إعادة تحميل", "إعادة التحميل"],
+        "de": ["Dieser Bildschirm braucht ein Neuladen", "Neu laden"],
+        "en": ["This screen needs a reload", "Reload"],
+        "es": ["Esta pantalla necesita recargarse", "Recargar"],
+        "fr": ["Cet écran doit être rechargé", "Recharger"],
+        "it": ["Questa schermata richiede un ricaricamento", "Ricarica"],
+        "ja": ["この画面には再読み込みが必要です", "再読み込み"],
+        "nl": ["Dit scherm moet opnieuw geladen worden", "Herladen"],
+        "pl": ["Ten ekran wymaga odświeżenia", "Odśwież"],
+        "pt": ["Este ecrã precisa de ser recarregado", "Recarregar"],
+        "ru": ["Этот экран нужно перезагрузить", "Перезагрузить"],
+        "tr": ["Bu ekranın yeniden yüklenmesi gerekiyor", "Yeniden yükle"],
+        "uk": ["Цей екран потребує перезавантаження", "Перезавантажити"],
+        "zh": ["此屏幕需要重新加载", "重新加载"]
+    };
+
+    var meta = document.querySelector('meta[name="build-id"]');
+    var build = meta ? meta.getAttribute('content') : null;
+    // The dev server's page carries no build id: not ours to watch.
+    if (!build) return;
+
+    var started = Date.now();
+    // Whether this load follows a repair: a flag set during this load is
+    // this load's own repair under way, not one that worked.
+    var repairedBefore = tried();
+    var failed = false;
+    var stopped = false;
+    var detail = '';
+    var panel = null;
+
+    function mounted() {
+        var root = document.getElementById('root');
+        return !!(root && root.firstElementChild);
+    }
+    function tried() {
+        try { return sessionStorage.getItem(KEY) === '1'; } catch (e) { return false; }
+    }
+    /** True when the tab now holds `on`: a write refused or dropped is false. */
+    function remember(on) {
+        try { if (on) sessionStorage.setItem(KEY, '1'); else sessionStorage.removeItem(KEY); } catch (e) { return false; }
+        return tried() === on;
+    }
+    function note(text) {
+        if (!detail && text) detail = String(text).slice(0, 300);
+    }
+    /** The path of a URL on this origin, or null for anything else. */
+    function ownPath(url) {
+        var origin = location.origin + '/';
+        return typeof url === 'string' && url.indexOf(origin) === 0 ? url.slice(origin.length - 1).split(/[?#]/)[0] : null;
+    }
+    function workerPath() {
+        try {
+            var c = navigator.serviceWorker && navigator.serviceWorker.controller;
+            return c ? ownPath(c.scriptURL) : null;
+        } catch (e) { return null; }
+    }
+    /** fn's promise, or null once ms have passed or it failed: nothing here may hang. */
+    function step(fn, ms) {
+        return new Promise(function (resolve) {
+            var done = false;
+            var timer = setTimeout(function () { finish(null); }, ms);
+            function finish(value) {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                resolve(value);
+            }
+            try { Promise.resolve(fn()).then(finish, function () { finish(null); }); } catch (e) { finish(null); }
+        });
+    }
+    /** The server's build id ('' if it does not say), or null when it cannot be
+     *  reached. A refusal means it is there: a locked app (a password, the
+     *  desktop's owner proof) will not name its build to a page with no
+     *  session. A 5xx is a proxy in front (tailscale serve, nginx) answering
+     *  for a server that is not: dropping the caches then would reload onto
+     *  the proxy's error page and lose the offline copy. */
+    function probe() {
+        return step(function () {
+            return fetch('/api/build', { cache: 'no-store', credentials: 'same-origin' })
+                .then(function (res) {
+                    if (res.status >= 500) return null;
+                    if (!res.ok) return '';
+                    return res.json().then(function (body) { return String((body && body.buildId) || ''); }, function () { return ''; });
+                });
+        }, PROBE_MS);
+    }
+    function report(body) {
+        try {
+            var json = JSON.stringify(body);
+            if (navigator.sendBeacon && navigator.sendBeacon('/api/boot-report', new Blob([json], { type: 'application/json' }))) return;
+            fetch('/api/boot-report', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: json })
+                .catch(function () { /* the server is gone too */ });
+        } catch (e) { /* nothing to report with */ }
+    }
+    function repair() {
+        var sw = navigator.serviceWorker;
+        return step(function () {
+            return sw && sw.getRegistrations
+                ? sw.getRegistrations().then(function (list) { return Promise.all(list.map(function (r) { return r.unregister(); })); })
+                : null;
+        }, STEP_MS).then(function () {
+            return step(function () {
+                return typeof caches !== 'undefined'
+                    ? caches.keys().then(function (keys) { return Promise.all(keys.map(function (k) { return caches.delete(k); })); })
+                    : null;
+            }, STEP_MS);
+        });
+    }
+    function showPanel() {
+        if (panel) return;
+        var lang = (document.documentElement.getAttribute('lang') || 'en').toLowerCase().split('-')[0];
+        var words = TEXT[lang] || TEXT.en;
+        panel = document.createElement('div');
+        panel.setAttribute('data-boot-guard', '');
+        panel.setAttribute('role', 'alert');
+        // Style properties, not a style attribute: the CSP refuses inline styles.
+        // The app's page colour and its primary button, read from the
+        // stylesheet's variables when the stylesheet loaded; the system's
+        // own colours when it did not (then the variables are not there).
+        var root = document.documentElement;
+        var styled = false;
+        try { styled = !!getComputedStyle(root).getPropertyValue('--accent-rgb').trim(); } catch (e) { /* no styles */ }
+        var dark = styled && root.classList.contains('dark');
+        var accent = 'rgb(var(--accent-rgb, 3 105 161))';
+        var s = panel.style;
+        s.position = 'fixed';
+        s.top = s.right = s.bottom = s.left = '0';
+        s.zIndex = '2147483647';
+        s.display = 'flex';
+        s.flexDirection = 'column';
+        s.alignItems = 'center';
+        s.justifyContent = 'center';
+        s.padding = '1.5rem';
+        s.background = styled ? (dark ? 'rgb(var(--c-slate-900))' : 'rgb(var(--c-slate-100))') : 'Canvas';
+        s.color = styled ? (dark ? 'rgb(var(--c-slate-100))' : 'rgb(var(--c-slate-800))') : 'CanvasText';
+        s.font = '1.125rem/1.5 system-ui, sans-serif';
+        s.textAlign = 'center';
+        var line = document.createElement('p');
+        line.textContent = words[0];
+        line.style.margin = '0 0 1.25rem';
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = words[1];
+        var b = button.style;
+        b.font = '500 1rem/1.25 system-ui, sans-serif';
+        b.minHeight = '2.75rem';
+        b.padding = '0.5rem 1.25rem';
+        b.cursor = 'pointer';
+        b.background = accent;
+        b.color = '#fff';
+        b.border = '0';
+        b.borderRadius = '0.5rem';
+        b.boxShadow = '0 1px 2px rgb(0 0 0 / 0.05)';
+        b.outlineOffset = '2px';
+        // The app's focus ring, for a keyboard only (the page focuses the
+        // button so Enter presses it; a mouse needs no ring).
+        button.addEventListener('focus', function () {
+            var keyboard = true;
+            try { keyboard = button.matches(':focus-visible'); } catch (e) { /* an older browser: show it */ }
+            b.outline = keyboard ? '2px solid ' + accent : 'none';
+        });
+        button.addEventListener('blur', function () { b.outline = 'none'; });
+        button.addEventListener('pointerenter', function () { if (!button.disabled) b.background = 'rgb(var(--accent-rgb, 3 105 161) / 0.9)'; });
+        button.addEventListener('pointerleave', function () { if (!button.disabled) b.background = accent; });
+        button.addEventListener('click', function () {
+            // The repair can take seconds: a press that changed nothing on
+            // screen would read as a dead button. Switched off the way the
+            // app switches a control off (src/components/ui/vocabulary.ts
+            // DISABLED_FILL): a flat slate fill and slate text, its light
+            // values built in for a page whose stylesheet did not load.
+            button.disabled = true;
+            b.background = dark ? 'rgb(var(--c-slate-700, 64 64 64))' : 'rgb(var(--c-slate-200, 231 231 231))';
+            b.color = dark ? 'rgb(var(--c-slate-400, 162 162 162))' : 'rgb(var(--c-slate-600, 84 84 84))';
+            b.boxShadow = 'none';
+            b.cursor = 'default';
+            // The server is asked again: the panel can stay up a long time,
+            // and one that is gone now (offline) leaves the cached copy as
+            // all there is, so nothing is dropped.
+            probe().then(function (serverBuild) {
+                return serverBuild !== null ? repair() : null;
+            }).then(function () {
+                // The app came up while it repaired: leave it running.
+                if (stopped || mounted()) return;
+                location.reload();
+            });
+        });
+        panel.appendChild(line);
+        panel.appendChild(button);
+        // A script that never loads holds the parser in <head>: there may be no body.
+        (document.body || document.documentElement).appendChild(panel);
+        try { button.focus(); } catch (e) { /* focus is a nicety */ }
+    }
+    function stop() {
+        stopped = true;
+        clearInterval(timer);
+    }
+    function up() {
+        if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+        panel = null;
+        // Forgotten at once, also when this load's own repair is still
+        // running: a reload before it ends must not read as one after it.
+        if (repairedBefore || failed) remember(false);
+        if (repairedBefore) report({ reason: 'recovered', waitedMs: Date.now() - started, page: build, worker: workerPath(), repaired: true });
+        stop();
+    }
+    function fail(reason) {
+        if (failed || stopped) return;
+        failed = true;
+        var waited = Date.now() - started;
+        probe().then(function (serverBuild) {
+            if (mounted()) return;
+            var again = tried();
+            var online = serverBuild !== null;
+            if (online) report({ reason: reason, waitedMs: waited, page: build, server: serverBuild, worker: workerPath(), repaired: again, detail: detail });
+            // Reload by itself only once it is sure the next load will know
+            // it already tried.
+            if (online && !again && remember(true)) {
+                repair().then(function () {
+                    // The app came up while the repair ran (it can take
+                    // seconds): leave it running, and forget the attempt.
+                    if (stopped || mounted()) { remember(false); return; }
+                    location.reload();
+                });
+            } else {
+                showPanel();
+            }
+        });
+    }
+    function check() {
+        if (stopped) return;
+        if (mounted()) { up(); return; }
+        if (failed) return;
+        var waited = Date.now() - started;
+        if (waited >= CAP_MS || (waited >= DEADLINE_MS && document.readyState === 'complete')) fail('timeout');
+    }
+
+    // A script or stylesheet of ours that fails before the first screen is a
+    // page that will not start; anything else is kept as the report's detail.
+    addEventListener('error', function (event) {
+        var el = event && event.target;
+        if (el && el.tagName) {
+            var url = el.tagName === 'SCRIPT' ? el.src
+                : el.tagName === 'LINK' && /\b(stylesheet|modulepreload)\b/i.test(el.rel || '') ? el.href : null;
+            var path = ownPath(url);
+            if (path && !mounted()) {
+                note('could not load ' + path);
+                fail('load-error');
+            }
+            return;
+        }
+        if (event && event.message) note(event.message);
+    }, true);
+    addEventListener('unhandledrejection', function (event) {
+        var r = event && event.reason;
+        note(r && r.message ? r.message : r);
+    });
+    var timer = setInterval(check, 500);
+})();

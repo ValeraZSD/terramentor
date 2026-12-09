@@ -33,11 +33,13 @@
 // finds nothing.
 
 import db from './database.js';
-import { chunkSpans, fetchPageContent } from './ai.js';
+import { chunkSpans, fetchPageContent, TAUGHT_TEXT_TOKENS } from './ai.js';
 import { getSetting } from './settingsStore.js';
-import { resolveCitations, promptTitle, SOURCES_TAIL, hasRuledSources } from './citations.js';
+import { resolveCitations, promptTitle, hasRuledSources } from './citations.js';
 import { semanticSearch } from './embeddings.js';
 import { pageAt, pageSpans } from './sourceMap.js';
+import { lessonReading, teachingText } from './savedLessons.js';
+import { lessonText } from './promptContext.js';
 
 /** Passages offered to one lesson part. */
 export const LESSON_SOURCE_PASSAGES = 4;
@@ -243,16 +245,18 @@ function keywordPassagesIn(query, ids, limit) {
  * document text or nothing matches. A topic built from the learner's files is
  * taught from its own pages first (`node_sources`).
  */
-export async function retrieveLessonPassages(nodeId, { topicTitle = '', partTitle = '', partFocus = '' } = {}) {
+export async function retrieveLessonPassages(nodeId, { topicTitle = '', partTitle = '', partFocus = '', links = true } = {}) {
     const query = [topicTitle, partTitle, partFocus].map(s => String(s || '').trim()).filter(Boolean).join(' — ');
     if (!query) return [];
     const docs = await documentPassages(nodeId, query);
     // The documents first and the pages only into what they left: a course's
-    // own material outranks a page somebody linked to it.
+    // own material outranks a page somebody linked to it. `links: false`
+    // reads the documents alone (a check run before anyone pressed anything
+    // opens no page).
     const used = docs.reduce((n, p) => n + p.content.length, 0);
     const slots = LESSON_SOURCE_PASSAGES - docs.length;
     const room = LESSON_SOURCE_CHARS - used;
-    if (slots <= 0 || room < LINK_MIN_ROOM || !lessonReadsLinks()) return docs;
+    if (!links || slots <= 0 || room < LINK_MIN_ROOM || !lessonReadsLinks()) return docs;
     return [...docs, ...await pagePassages(nodeId, query, slots, room)];
 }
 
@@ -570,6 +574,18 @@ function hostOf(url) {
 }
 
 /**
+ * The same passages as a CHECKER reads them (promptContext.js `sourceFor`):
+ * numbered under their titles, without the writer's rules for using and
+ * citing them. '' for none.
+ */
+export function passagesForReading(passages = []) {
+    if (!passages.length) return '';
+    const head = (p) => (p.url ? `${promptTitle(p.title)} (web page, ${promptTitle(hostOf(p.url))})` : promptTitle(p.title));
+    return `Passages from this course's own files${passages.some(p => p.url) ? ' and the pages linked on this topic' : ''}:\n\n`
+        + passages.map((p, i) => `[${i + 1}] ${head(p)}:\n${p.content}`).join('\n\n');
+}
+
+/**
  * Everything the lesson writer needs for one part: the prompt block and the
  * source list. Never throws — a retrieval failure is a lesson written as
  * before, not a lesson that fails.
@@ -581,7 +597,9 @@ export async function lessonSourcesFor(nodeId, opts = {}) {
         return { text, sources, passages };
     } catch (err) {
         console.warn('[LessonSources] retrieval failed, writing without sources:', err.message);
-        return { text: '', sources: [], passages: [] };
+        // `failed`: a reader that must tell a search that failed from one that
+        // found nothing (the assistant's card check) can.
+        return { text: '', sources: [], passages: [], failed: true };
     }
 }
 
@@ -598,15 +616,22 @@ export function resolveLessonCitations(markdown, sources = []) {
     return resolveCitations(markdown, sources);
 }
 
+// A stored lesson without its sources line (savedLessons.js), kept importable
+// from here, where the sources line is written.
+export { teachingText };
+
 /**
- * A stored lesson without its sources line: what the QUESTION writer and the
- * next part's writer are shown. A question about which document said what
- * tests the filing, not the subject (feedQuality.js `citationFaults`), and a
- * later part shown a finished source list would write one of its own.
+ * A topic's written lesson as a model reads it when it writes or checks
+ * something FROM that lesson (the mastery check and its answer check,
+ * studyMaterial.js `checkLessons`): every part in order under its plan title,
+ * read by the one lesson reader (savedLessons.js `lessonReading`: a reported
+ * part left out, visuals as `[visual]`, drills as their pairs, no sources
+ * line). `maxChars` characters, and TAUGHT_TEXT_TOKENS estimated tokens, are
+ * shared out evenly over the parts (promptContext.js `lessonText`), so a long
+ * first part cannot crowd out the last, and a lesson in a script of a token a
+ * character is held to the same share of the window as one in Latin script.
+ * Empty when no part is written.
  */
-export function teachingText(markdown) {
-    // A placed photo (server/topicPhotos.js) is a marker no model can see
-    // through, and a question about a photo the writer never saw would be
-    // invented: the line goes, the prose about it stays.
-    return String(markdown ?? '').replace(SOURCES_TAIL, '').replace(/^\[\[photo:[0-9a-f-]{36}\]\][ \t]*$/gm, '');
+export function taughtLesson(nodeId, maxChars) {
+    return lessonText(lessonReading(nodeId), { chars: maxChars, tokens: TAUGHT_TEXT_TOKENS });
 }

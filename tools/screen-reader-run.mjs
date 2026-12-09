@@ -270,30 +270,30 @@ const TASKS = {
             await page.waitFor(review, 'Practise all');
             await page.press(review, 'Practise all');
             // The topic's cards in the order they were written: the maths card first,
-            // on a plate that flips when pressed.
-            await page.waitFor(`document.querySelector('[role="button"][aria-pressed] .katex')`, 'the maths card in review');
+            // on a plate that is content, turned by the Reveal answer button under it.
+            await page.waitFor(`document.querySelector('[data-card-plate] .katex')`, 'the maths card in review');
             await sleep(800);
         },
         run: async (page) => {
-            const plate = `document.querySelector('[role="button"][aria-pressed]')`;
-            const at = await step('focus the card', async () => { await tabTo(page, plate, 'the card', 120); await nvda.perform(NVDAKeyCodeCommands.reportCurrentFocus); });
-            const read = await step('browse mode, the next 6 items from the card', async () => {
-                for (let i = 0; i < 6; i++) await nvda.next();
+            const at = await step('focus Reveal answer', async () => { await tabTo(page, REVEAL, 'Reveal answer', 120); await nvda.perform(NVDAKeyCodeCommands.reportCurrentFocus); });
+            // The card sits just above the button: browse mode reads it walking back.
+            const read = await step('browse mode, the 8 items before the button', async () => {
+                for (let i = 0; i < 8; i++) await nvda.previous();
             });
             const all = `${at} | ${read}`;
             expect('the powers are read as maths (e.g. "10 to the" or "superscript")', /to the|superscript|power|negative 2|minus 2/i.test(all));
             expect('the fraction is read as a fraction', /over|fraction|1 1000|one thousandth/i.test(all));
-            await tabTo(page, plate, 'the card');
-            // The plate flips in place, so it is marked before Space and only that element is read after:
-            // another pressed element cannot stand in for it, and a replaced plate reads as gone.
-            await page.evaluate(`${plate}?.setAttribute('data-sr-flip', '')`);
-            const face = () => page.evaluate(`(() => { const p = document.querySelector('[data-sr-flip]'); return p?.isConnected ? p.getAttribute('aria-pressed') : null; })()`);
+            await tabTo(page, REVEAL, 'Reveal answer');
+            // The plate turns in place, so it is marked before Space and only that element is read after:
+            // a replaced plate reads as gone.
+            await page.evaluate(`document.querySelector('[data-card-plate]')?.setAttribute('data-sr-flip', '')`);
+            const face = () => page.evaluate(`(() => { const p = document.querySelector('[data-sr-flip]'); return p?.isConnected ? p.innerText.replace(/\\s+/g, ' ').trim() : null; })()`);
             const front = await face();
-            if (front !== 'false') throw new Error(`the card did not start on its front (aria-pressed ${front})`);
-            const flip = await step('Space on the card', () => nvda.press('Space'));
+            if (!front) throw new Error('the card is not on screen');
+            const flip = await step('Space on Reveal answer', () => nvda.press('Space'));
             // The same card must turn over; a card that is gone is not a flip.
             const back = await changed(face, front);
-            if (back !== 'true') throw new Error(`Space did not flip the card (aria-pressed ${back ?? 'gone'})`);
+            if (!back || back === front) throw new Error(`Reveal answer did not turn the card (${back === null ? 'gone' : 'unchanged'})`);
             // Only the back has "because" and 1/100 (1 over 100, not the front's 1 over 1000).
             expect('the answer is read out, maths included', /\bbecause\b|1 over 100(?!0)|one hundredth/i.test(flip));
         },

@@ -25,9 +25,11 @@ import { ANSWER_FORMATS, hasUsableKey } from './answerFormats.js';
 import { drawFromNode } from './questionLog.js';
 import { headStartFor } from './headStart.js';
 import { AI_PROMPTS, aiProvenance, generateResponse } from './ai.js';
+import { getNodeLanguage } from './language.js';
 import { readReplyObject } from './jsonRepair.js';
 import { feedRowIsProof } from './questionTrust.js';
 import { apiError } from './clientError.js';
+import { specFencesForReading } from './specFences.js';
 
 export const PRE_QUESTIONS_MAX = 1;
 // A tap, never typing: choice and true/false only.
@@ -38,7 +40,6 @@ export const EXPLANATION_MAX = 2000;
 // prose, and a long animation would push the explanation out of a small model.
 // A code listing stays: on a programming course it IS what the part teaches.
 const PART_TEXT_MAX = 6000;
-const SPEC_FENCES = /^```(mermaid|vega-lite|vega|plot|animation|p5|widget|drill|smiles|svg)\b[\s\S]*?(^```|$(?![\s\S]))/gm;
 
 /** One tap, graded here with no model: a pre-question must work with none set up. */
 const gradedLocally = (q) => !!q && TAP_FORMATS.has(q.type) && ANSWER_FORMATS[q.type]?.grading === 'local' && hasUsableKey(q);
@@ -61,6 +62,11 @@ const lessonRowStmt = memo(`
     FROM feed_items fi JOIN live_nodes n ON n.id = fi.node_id
     WHERE fi.id = ? AND fi.kind = 'lesson'
 `);
+const explainedStmt = memo('SELECT 1 FROM explain_backs WHERE node_id = ? LIMIT 1');
+
+/** Whether the learner explained a part of this topic back in their own words. */
+export const hasExplainBack = (nodeId) => !!explainedStmt().get(nodeId);
+
 const insertExplainStmt = memo(`
     INSERT INTO explain_backs (node_id, part_index, explanation, verdict, reason, generated_by, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ${NOW_ISO})
@@ -146,13 +152,13 @@ export function recordPreQuestions(nodeId, { outcome, items }) {
 }
 
 /**
- * The part's text for the marker: visuals out, code kept, capped. A long part
+ * The part's text for the marker: visuals out, drills as their pairs, code
+ * kept, capped (specFences.js). A long part
  * loses its MIDDLE, not its end: the conclusion is what an explanation most
  * often states.
  */
 export function partProse(markdown) {
-    const text = String(markdown || '')
-        .replace(SPEC_FENCES, '[figure]')
+    const text = specFencesForReading(String(markdown || ''), { label: '[figure]', unclosed: true })
         .replace(/\n{3,}/g, '\n\n')
         .trim();
     if (text.length <= PART_TEXT_MAX) return text;
@@ -181,10 +187,11 @@ export async function markExplanation(feedItemId, explanation) {
     if (!row) return { missing: true };
     let meta = {};
     try { meta = JSON.parse(row.meta || '{}') || {}; } catch { /* no meta */ }
-    const { system, user } = AI_PROMPTS.explain_back(row.title, meta.partTitle || '', partProse(row.content), explanation);
+    // The reason is read by the learner: in the language of the topic's course.
+    const { system, user } = AI_PROMPTS.explain_back(row.title, meta.partTitle || '', partProse(row.content), explanation, { lang: getNodeLanguage(row.node_id) });
     // Low temperature, as every verdict call: "Check again" on the same text
     // must not flip between good and weak.
-    const reply = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1 });
+    const reply = await generateResponse(user, system, [], { job: 'checks', temperature: 0.1, callId: 'feed.explain_back' });
     // No reason with no verdict: the screen says so in the learner's language.
     const parsed = parseExplainVerdict(reply) ?? { verdict: 'unsure', reason: '' };
     insertExplainStmt().run(row.node_id, Number.isInteger(meta.partIndex) ? meta.partIndex : 1, explanation, parsed.verdict, parsed.reason, aiProvenance({ job: 'checks' }));

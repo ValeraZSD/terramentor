@@ -21,7 +21,7 @@
 //   node tools/palette-order-gates.mjs --json
 
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -188,6 +188,146 @@ ok('all three rows are the one ColorField',
         `comments: ${projectList && commented(projectList)}\n        PROJECT_NAMES: ${project.join(' · ')}`);
     ok('the icon row is handed the shared names (its list lives in the icon panel)',
         /names=\{PALETTE_NAMES\}/.test(ICON), 'without them the tiles are read out by hex');
+}
+
+// ---------------------------------------------------------------------------
+// THE DEFAULT IS A CHIP. A setting nobody has changed is drawn as its default,
+// and a palette whose own default is not among its chips ticks nothing: the
+// learner cannot see what they have, and the only way back after trying a chip
+// is typing a hex. The accent's default stayed `#0E7490` when its first slot
+// became Sky, so it fell out of the grid; the page (Paper) and the icon (Ink)
+// never did. Every copy of the accent default is read here, because a CSS or
+// server fallback that disagrees paints one colour before boot and another after.
+{
+    const hexOf = (src, re) => (re.exec(src)?.[1] || '').toLowerCase();
+    const tripletHex = (s) => s ? '#' + s.trim().split(/\s+/).map((n) => Number(n).toString(16).padStart(2, '0')).join('') : '';
+    const accents = palette(FIELD, 'ACCENT_COLORS')?.map((x) => x.hex.toLowerCase()) || [];
+    const tints = palette(FIELD, 'THEME_TINTS')?.map((x) => x.hex.toLowerCase()) || [];
+    const tiles = palette(ICON, 'ICON_BACKGROUNDS')?.map((x) => x.hex.toLowerCase()) || [];
+    const store = read('src/store.ts');
+    const copies = {
+        'src/store.ts DEFAULT_ACCENT_COLOR': hexOf(store, /const DEFAULT_ACCENT_COLOR = '(#[0-9a-fA-F]{6})'/),
+        'server/assistantSettings.js DEFAULT_ACCENT': hexOf(read('server/assistantSettings.js'), /const DEFAULT_ACCENT = '(#[0-9a-fA-F]{6})'/),
+        'src/utils/color.ts DEFAULT_ACCENT_RGB': tripletHex(/export const DEFAULT_ACCENT_RGB = '([\d ]+)'/.exec(read('src/utils/color.ts'))?.[1]),
+        'src/index.css :root --accent-rgb': tripletHex(/:root\s*\{[^}]*?--accent-rgb:\s*([\d ]+);/.exec(read('src/index.css'))?.[1]),
+        'tools/contrast-audit.mjs accent (light)': hexOf(read('tools/contrast-audit.mjs'), /^\s*accent: \{ light: '(#[0-9a-fA-F]{6})'/m),
+    };
+    // The fallbacks a module paints with when the CSS variable cannot be read:
+    // every one of them, wherever it sits in the file.
+    const atlas = read('src/components/atlas/atlasColors.ts');
+    const atlasFallbacks = [...atlas.matchAll(/hexToRgb\(accentHex\) \|\| \[([\d, ]+)\]/g)].map((m) => tripletHex(m[1].replace(/,/g, ' ')));
+    atlasFallbacks.forEach((v, i) => { copies[`src/components/atlas/atlasColors.ts fallback ${i + 1}`] = v; });
+    const visuals = read('src/components/visuals/palette.ts');
+    [...visuals.matchAll(/cssVar\('--accent(?:-fg)?-rgb', '([\d ]+)'\)/g)]
+        .forEach((m, i) => { copies[`src/components/visuals/palette.ts cssVar fallback ${i + 1}`] = tripletHex(m[1]); });
+    const theDefault = copies['src/store.ts DEFAULT_ACCENT_COLOR'];
+    ok('every copy of the default accent is one colour',
+        atlasFallbacks.length === 2 && Object.keys(copies).length === 9
+            && Object.values(copies).every((v) => v && v === theDefault),
+        Object.entries(copies).map(([k, v]) => `${k}: ${v || 'not found'}`).join('\n        '));
+    const fgDark = {
+        'src/utils/color.ts DEFAULT_ACCENT_FG_DARK_RGB': tripletHex(/export const DEFAULT_ACCENT_FG_DARK_RGB = '([\d ]+)'/.exec(read('src/utils/color.ts'))?.[1]),
+        'src/index.css .dark --accent-fg-rgb': tripletHex(/\.dark\s*\{[^}]*?--accent-fg-rgb:\s*([\d ]+);/.exec(read('src/index.css'))?.[1]),
+        'tools/contrast-audit.mjs accent-fg (dark)': hexOf(read('tools/contrast-audit.mjs'), /'accent-fg': \{ light: '#[0-9a-fA-F]{6}', dark: '(#[0-9a-fA-F]{6})'/),
+    };
+    ok('every copy of the default accent\'s dark text colour is one colour',
+        Object.values(fgDark).every((v) => v && v === Object.values(fgDark)[0]),
+        Object.entries(fgDark).map(([k, v]) => `${k}: ${v || 'not found'}`).join('\n        '));
+    ok('the default accent is the FIRST accent chip, so it shows as chosen where the palette starts',
+        accents[0] === theDefault, `${theDefault} is not ${accents[0] || 'the first chip'}`);
+    const tint = hexOf(store, /export const DEFAULT_THEME_TINT = '(#[0-9a-fA-F]{6})'/);
+    ok('the default page tint is one of the tint chips', !!tint && tints.includes(tint), `${tint || 'not found'}`);
+    const tile = hexOf(read('server/iconArt.js'), /export const DEFAULT_BACKGROUND = '(#[0-9a-fA-F]{6})'/);
+    ok('the default icon tile is one of the tile chips', !!tile && tiles.includes(tile), `${tile || 'not found'}`);
+}
+
+// A FORMER DEFAULT STILL READS AS THE DEFAULT. A library can hold the old
+// default without the learner ever picking it (undoing an assistant's accent
+// change writes back the in-memory default), so both readers map it to
+// today's, and the client and server lists agree.
+{
+    const { isFormerDefaultAccent, FORMER_DEFAULT_ACCENTS } = await import(pathToFileURL(path.join(ROOT, 'src/utils/color.ts')).href);
+    const { readSettable } = await import(pathToFileURL(path.join(ROOT, 'server/assistantSettings.js')).href);
+    const theDefault = /const DEFAULT_ACCENT_COLOR = '(#[0-9a-fA-F]{6})'/.exec(read('src/store.ts'))?.[1].toLowerCase();
+    const serverList = /const FORMER_DEFAULT_ACCENTS = \[([^\]]*)\]/.exec(read('server/assistantSettings.js'))?.[1]
+        .match(/#[0-9a-fA-F]{6}/g)?.map((s) => s.toLowerCase()) || [];
+    ok('the client and the server know the same former default accents, and #0e7490 is one',
+        Array.isArray(FORMER_DEFAULT_ACCENTS) && FORMER_DEFAULT_ACCENTS.includes('#0e7490')
+            && serverList.join() === [...FORMER_DEFAULT_ACCENTS].join(),
+        `client ${FORMER_DEFAULT_ACCENTS} · server ${serverList}`);
+    ok('a stored former default reads as one (any case), a chosen colour does not',
+        isFormerDefaultAccent?.('#0E7490') === true && isFormerDefaultAccent('rgb(14 116 144)') === true
+            && isFormerDefaultAccent(theDefault) === false && isFormerDefaultAccent('#123456') === false);
+    ok('the store loads a stored former default as today\'s default',
+        /settings\.accent_color && !isFormerDefaultAccent\(settings\.accent_color\)\s*\?\s*settings\.accent_color : DEFAULT_ACCENT_COLOR/.test(read('src/store.ts')),
+        'src/store.ts must pass accent_color through isFormerDefaultAccent');
+    const row = (v) => readSettable((k) => (k === 'accent_color' ? v : null)).accent_color;
+    ok('the server reports a stored former default as today\'s default, and a chosen colour as itself',
+        row('#0E7490') === theDefault && row(null) === theDefault && row('#123456') === '#123456',
+        `#0E7490 -> ${row('#0E7490')}, none -> ${row(null)}, #123456 -> ${row('#123456')}`);
+}
+
+// AND THE THREE TARGETS LINE UP. Page and Accent each have one line under the
+// switch and the palette under it; the icon had none, so its palette jumped a
+// line up on every switch, and its one sentence (what a change reaches) trailed
+// as a three-line paragraph under the corners instead. Every target now has its
+// line in the same place, and nothing of the icon's is written after its controls.
+{
+    const chooserFile = read('src/components/settings/ColourFields.tsx');
+    const chooser = (chooserFile.match(/export function ColourChooser\(\)[\s\S]*?\r?\n\}\r?\n/) || [''])[0]
+        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const lineExpr = /const line = ([\s\S]*?);\r?\n/.exec(chooser)?.[1] || '';
+    ok('every target of the Colours switch has its line under the switch',
+        !/\bnull\b|\bundefined\b|''/.test(lineExpr) && (lineExpr.match(/\btr\(/g) || []).length === 3,
+        `const line = ${lineExpr || 'not found'}`);
+    // One line on a phone too: the 311px column at 390 holds about 44 characters
+    // of text-sm; the icon's 112-character line ran to three and dropped its
+    // palette 40px (measured 3 Dec 2026).
+    const lines = [...lineExpr.matchAll(/\btr\("([^"]*)"\)/g)].map((m) => m[1]);
+    ok('each target\'s line fits one line on a phone (40 characters or fewer)',
+        lines.length === 3 && lines.every((l) => l.length <= 40),
+        lines.map((l) => `${l.length}: ${l}`).join('\n        '));
+    ok('the line is drawn for every target, not only when there is one',
+        !/\{line && /.test(chooser),
+        'a line drawn only when present lets one target skip it again');
+    const shape = (ICON.match(/export function AppIconShape\(\)[\s\S]*?\r?\n\}\r?\n/) || [''])[0]
+        .replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/\/\/.*$/gm, '');
+    ok('the icon writes no paragraph after its controls',
+        !!shape && !/<p\b/.test(shape),
+        'its sentence belongs in the line under the switch, where Page and Accent put theirs');
+}
+
+// ---------------------------------------------------------------------------
+// AND THE TICK CAN BE SEEN ON EVERY CHIP. The chosen chip carries a tick; it
+// was always white, so on the page's own default, the white chip, it measured
+// 1:1 and the ring alone said which colour was chosen. The tick's ink is picked
+// per chip (`tickInkOn`, color.ts), and every chip of every palette, as it is
+// painted in light and in dark, must carry a tick at 3:1 (WCAG 1.4.11).
+{
+    const { relLum, hexToRgb, tickInkOn, TICK_INK } = await import(pathToFileURL(path.join(ROOT, 'src/utils/color.ts')).href);
+    const { tintSwatch } = await import(pathToFileURL(path.join(ROOT, 'src/utils/themeRamp.ts')).href);
+    const ratio = (a, b) => {
+        const [x, y] = [relLum(hexToRgb(a)), relLum(hexToRgb(b))].sort((p, q) => q - p);
+        return (x + 0.05) / (y + 0.05);
+    };
+    ok('ColorField draws its tick in the ink tickInkOn picks for the chip',
+        typeof tickInkOn === 'function' && TICK_INK.dark === '#000000' && TICK_INK.light === '#ffffff'
+            && /<Check[\s\S]{0,500}?tickInkOn\(swatch\(color\)\) === 'dark'\s*\?\s*'text-black [^']*'\s*:\s*'text-white /.test(FIELD),
+        'a tick in one fixed ink vanishes on a chip of the same lightness');
+    const project = palette(FIELD, 'PROJECT_COLORS') || [];
+    const chips = [];
+    for (const mode of ['light', 'dark']) {
+        for (const { hex, name } of LISTS[0][1] || []) chips.push([`page ${name} (${mode})`, tintSwatch(mode, hex)]);
+    }
+    for (const [label, list] of [['accent', LISTS[1][1]], ['icon', LISTS[2][1]], ['project', project]]) {
+        for (const { hex, name } of list || []) chips.push([`${label} ${name}`, hex]);
+    }
+    const faint = typeof tickInkOn === 'function'
+        ? chips.map(([label, bg]) => [label, bg, ratio(TICK_INK[tickInkOn(bg)], bg)]).filter(([, , r]) => !(r >= 3))
+        : chips;
+    ok(`the tick reaches 3:1 on all ${chips.length} chips, light and dark`,
+        chips.length >= 64 && !faint.length,
+        faint.slice(0, 6).map(([l, bg, r]) => `${l} ${bg}${r ? ` ${r.toFixed(2)}:1` : ''}`).join(', ') + (faint.length > 6 ? ` and ${faint.length - 6} more` : ''));
 }
 
 // ---------------------------------------------------------------------------
