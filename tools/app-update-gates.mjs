@@ -78,7 +78,7 @@ const hostServer = createServer((req, res) => {
     if (!left) { res.statusCode = 403; return res.end(); }
     fileHost.tokens.set(m[1], left - 1);
     fileHost.maxInFlight = Math.max(fileHost.maxInFlight, ++fileHost.inFlight);
-    res.on('close', () => { fileHost.inFlight--; });
+    res.on('close', () => { if (--fileHost.inFlight === 0) fileHost.whenIdle?.(); });
     // `faultFrom`: the Nth Range read at the host gets bytes of the right
     // length but wrong, and every read after it is held open until the client
     // lets go. The manifest and its signature come whole and are not counted.
@@ -613,9 +613,18 @@ try {
     check('a damaged read stops the reads still in flight: the update fails at once, naming the damage',
         faultErr?.kind === 'hash' && /is damaged in the package|does not match the release/.test(faultErr.message) && faultMs < 10_000 && fileHost.rangeReads > 4,
         `${faultErr?.kind}: ${faultErr?.message}; ${faultMs} ms; ${fileHost.rangeReads} range reads`);
-    // The host sees each held read closed by the client, a moment after the throw.
-    const letGo = Date.now();
-    while (fileHost.inFlight > 0 && Date.now() - letGo < 500) await new Promise((r) => setTimeout(r, 10));
+    // The host sees each held read closed by the client, a moment after the
+    // throw: awaited as that event, with a cap far below the reads' own
+    // two-minute limit, which is what an unaborted read would take.
+    if (fileHost.inFlight > 0) {
+        let cap;
+        await Promise.race([
+            new Promise((r) => { fileHost.whenIdle = r; }),
+            new Promise((r) => { cap = setTimeout(r, 10_000); }),
+        ]);
+        clearTimeout(cap);
+        fileHost.whenIdle = null;
+    }
     check('…and none of those reads is left open at the file host', fileHost.inFlight === 0, `${fileHost.inFlight} still open`);
     behaviour.redirect = false;
 }
