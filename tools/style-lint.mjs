@@ -49,6 +49,9 @@ const isAllowed = (rel) => ALLOW.some((a) => rel === a);
 const COLOR_FAMILIES = ['slate', 'gray', 'zinc', 'neutral', 'stone', 'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose'];
 const FAM_RE = new RegExp(`^(${COLOR_FAMILIES.join('|')})-(50|100|200|300|400|500|600|700|800|900|950)$`);
 // Utility prefixes that carry a colour (for arbitrary-value / conflict checks).
+// The `bg-` utilities that set no colour: size, position, repeat, attachment,
+// clip, origin, blend, gradient direction, image.
+const BG_NOT_COLOUR = /^bg-(?:auto|cover|contain|center|top|bottom|left|right|left-top|left-bottom|right-top|right-bottom|repeat(?:-x|-y|-round|-space)?|no-repeat|fixed|local|scroll|none|clip-.+|origin-.+|blend-.+|gradient-.+|\[(?:url\(|length:|position:|size:|image:).*)$/;
 const COLOR_PREFIXES = ['bg', 'text', 'border', 'ring', 'fill', 'stroke', 'from', 'via', 'to', 'divide', 'outline', 'decoration', 'shadow', 'accent', 'caret', 'ring-offset'];
 
 // Scale-drift check: arbitrary length values on spacing/radius utilities that
@@ -173,8 +176,10 @@ for (const file of files) {
     if (!allowed) {
       // arbitrary colour utility e.g. bg-[#1e293b], text-[#fff]
       for (const t of tokens) {
-        const arb = t.match(/^(?:[a-z-]+:)*!?([a-z-]+)-\[#([0-9a-fA-F]{3,8})\]$/);
-        if (arb && COLOR_PREFIXES.includes(arb[1].split(':').pop())) {
+        // The utility is what follows the last variant, whatever the variants
+        // hold: `data-[state=open]:!bg-[#fff]` tokenizes as `open]:!bg-[#fff]`.
+        const arb = t.slice(t.lastIndexOf(':') + 1).replace(/^!/, '').match(/^([a-z-]+)-\[#([0-9a-fA-F]{3,8})\]$/);
+        if (arb && COLOR_PREFIXES.includes(arb[1])) {
           push({ check: 'hardcoded', level: 'error', file: rel, line, token: t, msg: `arbitrary hex "${t}" — use a Tailwind token or the accent variable` });
         }
       }
@@ -197,7 +202,9 @@ for (const file of files) {
     // white indicator dots & toggle knobs legitimately stay white in both modes.
     const LIGHT_BG = new Set(['bg-white', 'bg-slate-50', 'bg-slate-100', 'bg-slate-200', 'bg-gray-50', 'bg-gray-100', 'bg-gray-200']);
     const restingLightBg = tokens.find((t) => LIGHT_BG.has(t)); // resting = no prefix
-    const hasDarkBg = tokens.some((t) => /^dark:!?bg-/.test(t)); // tokens keep the important `!`
+    // A dark background COLOUR (tokens keep the important `!`); `dark:bg-cover`
+    // sets the size, and leaves the light colour on.
+    const hasDarkBg = tokens.some((t) => /^dark:!?bg-/.test(t) && !BG_NOT_COLOUR.test(t.replace(/^dark:!?/, '')));
     const isSurface = tokens.some((t) => /^(p[xytblr]?-|border(-|$)|text-(slate|gray|zinc|red|amber|green|blue|accent))/.test(t));
     if (restingLightBg && !hasDarkBg && isSurface) {
       push({ check: 'dark', level: 'warn', file: rel, line, token: restingLightBg, msg: `${restingLightBg} surface has no dark: background — check dark mode` });
