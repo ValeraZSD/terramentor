@@ -1407,8 +1407,10 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 so a diagram's contents reach a screen reader as text. A stage
                 holding controls is a group instead. Focusable, because a wide
                 one scrolls sideways on a phone. Wrapped so a still drawing's
-                Play button can cover exactly the stage. */}
+                Play button can cover exactly the stage. Space or Enter on it
+                pauses a running sketch, as a click in it does. */}
             <div className="relative">
+                {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- the stage is the picture; its keys pause a sketch as a click does, and Play is the control */}
                 <div
                     ref={containerRef}
                     role={INTERACTIVE_KINDS.has(kind) ? 'group' : 'img'}

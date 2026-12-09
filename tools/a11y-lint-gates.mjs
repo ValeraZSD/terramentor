@@ -72,6 +72,12 @@ const SUPPRESSED = {
         'jsx-a11y/click-events-have-key-events': 'the plate turns on a click for the pointer; Reveal answer is the control',
         'jsx-a11y/no-static-element-interactions': 'the plate is content, not a control; Reveal answer is the control',
     },
+    // A drawing's stage is the picture (an img, or a group around a sketch's
+    // controls), focusable so a wide one scrolls; Space or Enter on it pauses a
+    // running sketch, the keyboard's twin of a click in it. Play resumes it.
+    'src/components/visuals/VisualBlock.tsx': {
+        'jsx-a11y/no-static-element-interactions': 'the stage is the picture; its keys pause a sketch as a click does, and Play is the control',
+    },
 };
 const require = createRequire(import.meta.url);
 const OXLINT = join(dirname(require.resolve('oxlint/package.json')), 'bin', 'oxlint');
