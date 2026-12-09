@@ -351,6 +351,26 @@ console.log('\n--- 5. new teaching goes ahead of the reader ---');
     const round = ahead([recall, recall2, card('fi-1', 'lesson', 10), marker(), flash('fc-1-1')], [card('fi-2', 'lesson', 10)], 'recall-2');
     check('a recall round is not cut either: the part follows the lessons under it',
         keys(round) === 'recall-1 recall-2 fi-1 fi-2 reviews-1 fc-1-1', keys(round));
+    // The round that opens a course's block, with no lesson under it yet
+    // (the course's lessons were read; its next part is being written).
+    const rr = (n) => ({ key: `recall-${n}`, kind: 'recall', projectId: 1, review: true });
+    const bare = ahead([rr(1), rr(2), rr(3), marker(), ...run(2)], [card('fi-2', 'lesson', 10)], 'recall-2');
+    check('a round with no lesson under it is not cut: the part goes after the round',
+        keys(bare) === 'recall-1 recall-2 recall-3 fi-2 reviews-1 fc-1-1 fc-1-2', keys(bare));
+    const offer = { key: 'lookback-1', kind: 'lookback', projectId: 1 };
+    const headed = ahead([offer, rr(1), rr(2), marker(), ...run(2)], [card('fi-2', 'lesson', 10)], 'lookback-1');
+    check('…nor the look-back offer that heads it',
+        keys(headed) === 'lookback-1 recall-1 recall-2 fi-2 reviews-1 fc-1-1 fc-1-2', keys(headed));
+    // One pull lands the next course's lesson in its slot right below the
+    // screen and a part of the course just read: each stays in its own block.
+    const across = [card('fi-1', 'lesson', 10), marker(), flash('fc-1-1'), standIn(20, 2), marker(2), flash('fc-2-1', 2)];
+    const acrossWrites = { 20: { nodeId: 20, state: 'writing' } };
+    const aslots = pullSlots(across, null, acrossWrites, []);
+    const afresh = [card('fi-20', 'lesson', 20, 2), card('fi-2', 'lesson', 10)];
+    const aplaced = placeCheckpoints(across, afresh, aslots.slots, aslots.replace);
+    const amoved = deliverAhead(aplaced, unseenAfterMerge(afresh, across, aplaced, acrossWrites, {}), frontIn(across, aplaced, 'read-20'));
+    check('a part of the course just read never lands inside the next course\'s block',
+        keys(amoved) === 'fi-1 reviews-1 fc-1-1 fi-2 fi-20 reviews-2 fc-2-1', keys(amoved));
     const again = ahead([card('fi-1', 'lesson', 10), marker(), ...run(2), card('fi-2', 'lesson', 10), ...run(4, 1, 3)], [card('fi-3', 'lesson', 10)], 'fc-1-2');
     check('a part landing after an earlier one landed in the cards goes after it, not above it',
         keys(again) === 'fi-1 reviews-1 fc-1-1 fc-1-2 fi-2 fi-3 fc-1-3 fc-1-4 fc-1-5 fc-1-6', keys(again));

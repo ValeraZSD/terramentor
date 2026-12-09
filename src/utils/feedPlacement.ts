@@ -173,8 +173,8 @@ const anyCourseOf = (c: FeedCard): number | null =>
  *   checkpoint).
  * - The rest of it, above their screen (where a slot they passed put it) or
  *   past the marker, goes after the course's last teaching card ahead of
- *   them, else just below their screen: never after the cards they still
- *   have to scroll through. That run is the course's whole block, flashcards
+ *   them, else just below their screen (after the review round that opens
+ *   the block): never after the cards they still have to scroll through. That run is the course's whole block, flashcards
  *   and recall cards in it included: the page puts a card between every
  *   three or four teaching cards, and a run cut at one put part 2 above
  *   part 1.
@@ -215,12 +215,17 @@ export function deliverAhead(cards: FeedCard[], unseen: ReadonlySet<string>, fro
     if (!ahead.length && !toEnd.length) return cards;
     const moving = new Set([...ahead, ...toEnd]);
     const out = cards.filter(c => !moving.has(c));
-    // After the course's last teaching card from `front` on, in its block;
-    // with none there, at `front` (where it was, if it moved itself).
+    // After the course's last teaching card from below the screen on, in its
+    // block; with none there, just below the screen, past the look-back offer
+    // and review round that open the block (a lesson inside the round splits
+    // it in two). Counted from `below`, not `front`: another course's card
+    // that landed in between starts that course's block.
     let fo = 0;
-    for (let i = 0; i < f; i++) if (!moving.has(cards[i])) fo++;
+    for (let i = 0; i < below; i++) if (!moving.has(cards[i])) fo++;
     let at = fo;
-    for (let i = fo, e = blockEnd(out, fo); i < e; i++) if (teaches(out[i])) at = i + 1;
+    const opens = (c: FeedCard) => (c.kind === 'lookback' || (c.kind === 'recall' && c.review === true)) && courseOf(c) === course;
+    while (at < out.length && opens(out[at])) at++;
+    for (let i = at, e = blockEnd(out, fo); i < e; i++) if (teaches(out[i])) at = i + 1;
     out.splice(at, 0, ...ahead);
     out.push(...toEnd);
     return out;
