@@ -263,6 +263,10 @@ eq('…and finds a brief under each of them', found, clientFences);
 // text and the drawing is cached under the hash the card asks for.
 const markdownSrc = readFileSync(new URL('../src/components/Markdown.tsx', import.meta.url), 'utf8');
 check('source: the card still parses with remark-gfm, remark-math and remark-breaks (the plugins this check renders with)', markdownSrc.includes('remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}'));
+// The card first unwraps a visual fence the model wrapped in another fence;
+// this check runs the same repair before it renders.
+check('source: the card still unwraps a wrapped visual fence before it parses (this check does the same)', markdownSrc.includes('const unwrapped = unwrapWrappedVisualFences(readable);'));
+const { unwrapWrappedVisualFences } = await import(new URL('../src/components/visuals/registry.ts', import.meta.url).href);
 const { createElement } = await import('react');
 const { renderToStaticMarkup } = await import('react-dom/server');
 const { default: ReactMarkdown } = await import('react-markdown');
@@ -275,7 +279,7 @@ const cardBriefs = (md) => {
         if (lang && clientKind.has(lang)) seen.push(`${clientKind.get(lang)}:${String(children).trim()}`);
         return null;
     };
-    renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins, components: { code } }, md));
+    renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins, components: { code } }, unwrapWrappedVisualFences(md)));
     return seen;
 };
 const indentIn = (text, pad) => text.split('\n').map(l => pad + l).join('\n');
@@ -288,11 +292,25 @@ const SHAPES = {
     'after a longer fence that shows one as an example (not drawn)': `\`\`\`\`text\n\`\`\`animation\n${ANIM}\n\`\`\`\n\`\`\`\`\n\n\`\`\`p5\n${SIM}\n\`\`\`\n`,
     'closed by a longer run of its own mark': `\`\`\`animation\n${ANIM}\n\`\`\`\`\`\n`,
     'left open at the end of the lesson': `Intro.\n\n\`\`\`p5\n${SIM}\n`,
+    'wrapped in a text fence (the card unwraps it)': `\`\`\`text\n\`\`\`animation\n${ANIM}\n\`\`\`\n\`\`\`\n`,
+    'inside a list item, four columns in after a blank line': `- Then watch:\n\n    \`\`\`p5\n${indentIn(SIM, '    ')}\n    \`\`\`\n`,
+    'on a list item\'s own line': `1. \`\`\`p5\n${indentIn(SIM, '   ')}\n   \`\`\`\n`,
+    'after a fence its list item left open (the item ends it)': `1. Example:\n\n   ~~~text\n   example\n\n\`\`\`p5\n${SIM}\n\`\`\`\n`,
 };
 for (const [shape, md] of Object.entries(SHAPES)) {
     const card = cardBriefs(md);
     const server = briefsIn(md).map(b => `${b.kind}:${b.brief}`);
     check(`a brief ${shape} is found as the card finds it, with the same text`, card.length === 1 && JSON.stringify(server) === JSON.stringify(card), `card ${JSON.stringify(card)}\n        server ${JSON.stringify(server)}`);
+}
+// A fence the card shows as code is no brief: drawing it is a model call for
+// a picture nobody sees.
+const NOT_FENCES = {
+    'four columns in at the top level (indented code)': `Intro.\n\n    ~~~animation\n${indentIn(ANIM, '    ')}\n    ~~~\n`,
+};
+for (const [shape, md] of Object.entries(NOT_FENCES)) {
+    const card = cardBriefs(md);
+    const server = briefsIn(md);
+    check(`a fence ${shape} is not drawn, as the card does not draw it`, card.length === 0 && server.length === 0, `card ${JSON.stringify(card)}\n        server ${JSON.stringify(server)}`);
 }
 
 section('2. drawAhead');

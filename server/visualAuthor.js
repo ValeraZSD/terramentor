@@ -8,6 +8,7 @@ import {
     VISUAL_BRIEF_KINDS,
 } from './ai.js';
 import { builtBy } from './visualBuilds.js';
+import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
 
 /**
  * The specialist pass, generalised from the widget compiler.
@@ -92,26 +93,49 @@ const BRIEF_FENCES = new Map([
  * Every scene brief in a lesson's Markdown, in reading order: `{ kind, brief }`.
  *
  * Read as the card's Markdown reads it, or the drawing is cached under a hash
- * the card never asks for: a fence may be indented (inside a list item) and
- * its text then loses that indentation, a space may sit before the name, and
- * the fences are CommonMark's: three or more backticks or tildes open one,
- * only a bare run of the same mark at least as long closes it (a later ```p5
- * line does not close a ```python, nor ``` a ````text), nothing inside a fence
- * opens another, and a fence left open runs to the end.
+ * the card never asks for, or drawn for a picture the card never shows. So the
+ * card's own repair runs first (a visual fence the model wrapped in a ```text
+ * fence is unwrapped), and the fences are CommonMark's: three or more backticks
+ * or tildes open one, only a bare run of the same mark at least as long closes
+ * it (a later ```p5 line does not close a ```python, nor ``` a ````text),
+ * nothing inside a fence opens another, and a fence left open runs to the end
+ * of its list item, or of the lesson. A fence in a list item sits at the item's
+ * text and its own text loses that indentation; four columns further in is
+ * indented code, not a fence. A space may sit before the name.
  */
 export function briefsIn(markdown) {
     const out = [];
-    const lines = String(markdown || '').split('\n').map(line => line.replace(/\r$/, ''));
+    const lines = unwrapWrappedVisualFences(String(markdown || '')).split('\n').map(line => line.replace(/\r$/, ''));
+    const indentOf = line => /^[ \t]*/.exec(line)[0].length;
+    // The column the current list item's text starts at, 0 at the top level.
+    // A line set further left ends the item. (CommonMark keeps an item open
+    // across a lazy paragraph line; read as ending it, that moves only a fence
+    // four or more columns in after one, which no lesson writes.)
+    let item = 0;
     for (let i = 0; i < lines.length; i++) {
-        const open = /^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)(.*)$/.exec(lines[i]);
-        if (!open) continue;
+        let line = lines[i];
+        if (!line.trim()) continue;
+        if (indentOf(line) < item) item = 0;
+        const marker = /^([ \t]*)([-*+]|\d{1,9}[.)])( {1,4}|\t)(?=\S)/.exec(line);
+        if (marker && marker[1].length - item < 4) {
+            item = marker[0].length;
+            line = ' '.repeat(item) + line.slice(item);
+        }
+        const open = /^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)(.*)$/.exec(line);
+        if (!open || open[1].length - item > 3) continue;
         const [, pad, run, name, rest] = open;
         // A backtick in a backtick fence's info string makes the line inline code.
         if (run[0] === '`' && rest.includes('`')) continue;
-        const closes = new RegExp(`^[ \\t]*${run[0] === '`' ? '`' : '~'}{${run.length},}[ \\t]*$`);
+        const closes = new RegExp(`^[ \\t]{0,${item + 3}}${run[0] === '`' ? '`' : '~'}{${run.length},}[ \\t]*$`);
         const body = [];
         let j = i + 1;
-        for (; j < lines.length && !closes.test(lines[j]); j++) body.push(lines[j]);
+        for (; j < lines.length; j++) {
+            // The item ends at a line set left of its text, and its fence with it;
+            // that line is read again outside.
+            if (item && lines[j].trim() && indentOf(lines[j]) < item) { j--; break; }
+            if (closes.test(lines[j])) break;
+            body.push(lines[j]);
+        }
         i = j;
         const kind = BRIEF_FENCES.get(name.toLowerCase());
         if (!kind) continue;

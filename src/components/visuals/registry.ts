@@ -208,6 +208,67 @@ export function getVisualKind(language: string | undefined | null): string | nul
     return ALIASES[language.toLowerCase()] ?? null;
 }
 
+/** Fence info strings that mean "this block is just a wrapper", not real code. */
+const WRAPPER_INFO = /^(markdown|md|text|txt)?$/i;
+const BARE_FENCE = /^\s*```\s*$/;
+
+/**
+ * Unwrap a visual fence the model nested inside another fence.
+ *
+ * Small local models regularly "helpfully" wrap their answer in a code block,
+ * producing:
+ *
+ *     ```                ← bare wrapper fence, no language
+ *     ```mermaid
+ *     mindmap …
+ *     ```                ← closes the WRAPPER (the inner fence never closed)
+ *
+ * remark then sees one language-less block whose literal text is "```mermaid…",
+ * so the diagram never reaches VisualBlock — it renders as dead source. Same
+ * class of failure as a bad Mermaid label, so it gets the same treatment: fix it
+ * mechanically before parsing rather than hoping the model stops doing it.
+ *
+ * Deliberately narrow — we only unwrap when the inner fence is a VISUAL language
+ * (the case that actually breaks something), so a lesson legitimately showing
+ * fenced markdown inside a fence is left alone. The card's Markdown runs it
+ * before splitPendingVisual, so a half-streamed wrapped visual still gets the
+ * "Generating…" placeholder; the server runs it before reading a lesson's
+ * briefs (server/visualAuthor.js), so it draws ahead what the card will show.
+ */
+export function unwrapWrappedVisualFences(content: string): string {
+    if (!content.includes('```')) return content;
+    const lines = content.split('\n');
+    const drop = new Set<number>();
+
+    for (let i = 0; i < lines.length; i++) {
+        const outer = lines[i].match(/^\s*```(.*)$/);
+        if (!outer || drop.has(i)) continue;
+        const inner = (lines[i + 1] ?? '').match(/^\s*```([\w-]+)\s*$/);
+        if (!WRAPPER_INFO.test(outer[1].trim()) || !inner || !getVisualKind(inner[1].toLowerCase())) continue;
+
+        // The wrapper's opening line always goes — including mid-stream, before
+        // any closer exists: that leaves an odd fence count, which is exactly
+        // what splitPendingVisual reads as "visual still streaming" (placeholder
+        // instead of a flash of raw spec).
+        drop.add(i);
+
+        // Find the first closing fence after the inner one. It closes the visual
+        // (whether the model meant it as the inner or the outer closer). If the
+        // very next non-blank line is ANOTHER bare fence, that's the wrapper's
+        // now-orphaned closer — it would open a spurious block, so drop it too.
+        let k = i + 2;
+        while (k < lines.length && !BARE_FENCE.test(lines[k])) k++;
+        if (k >= lines.length) continue; // nothing closed yet (still streaming)
+        let n = k + 1;
+        while (n < lines.length && !lines[n].trim()) n++;
+        if (n < lines.length && BARE_FENCE.test(lines[n])) drop.add(n);
+        i = k;
+    }
+
+    if (!drop.size) return content;
+    return lines.filter((_, i) => !drop.has(i)).join('\n');
+}
+
 /** Numeric constants a model may write bare into a spec (`"stop": 2*PI`). */
 const SPEC_CONSTANTS: Record<string, number> = {
     'Math.PI': Math.PI, PI: Math.PI, pi: Math.PI, 'π': Math.PI, TAU: 2 * Math.PI,
