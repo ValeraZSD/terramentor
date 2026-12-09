@@ -2109,6 +2109,8 @@ export interface DrillSpec {
     target?: { count?: number; secondsPerItem?: number | null };
     /** Node this drill practises — set by the launcher so a full round records mastery. */
     nodeId?: number;
+    /** That node's title, where the launcher knows it (Explain names the topic a card goes to). */
+    nodeTitle?: string;
     /** Where the spec came from (AI fence vs synthesised from the node's flashcards). */
     source?: 'ai' | 'flashcards';
     /** Which drill on the topic this is (`drillKeyOf`), so its last full round can be shown again after a reload. */

@@ -9,6 +9,7 @@ import Modal from '../Modal';
 import { Button } from '../ui/Button';
 import ProgressBar, { type ProgressTone } from '../ui/ProgressBar';
 import ReportItem from '../ui/ReportItem';
+import { explainRegion } from '../../utils/lessonSelection';
 import SittingReviewView from '../feed/SittingReviewView';
 import EstimateChart, { chartPoints } from './EstimateChart';
 
@@ -298,7 +299,7 @@ function EvidenceRowItem({ row, deck, onOpen }: { row: EvidenceRow; deck: boolea
  * number; each carries the flag, since a question nobody gets right may be
  * the one that is wrong.
  */
-function ShakyList({ items, total }: { items: ShakyQuestion[]; total: number }) {
+function ShakyList({ items, total, nodeId, title }: { items: ShakyQuestion[]; total: number; nodeId: number; title: string }) {
     const { t } = useTranslation();
     return (
         <section className="mt-5">
@@ -313,7 +314,10 @@ function ShakyList({ items, total }: { items: ShakyQuestion[]; total: number }) 
                 {items.map((s, i) => (
                     <li key={s.ref ?? `${i}:${s.question}`} className="flex items-start gap-3 py-3">
                         <div className="min-w-0 flex-1">
-                            <p className="break-words text-sm text-slate-800 dark:text-slate-100">{s.question}</p>
+                            {/* Explain on its words (`SelectionExplain`): a
+                                question already answered, here to be learned. */}
+                            <p className="break-words text-sm text-slate-800 dark:text-slate-100" data-explainable=""
+                                {...explainRegion(nodeId, title, 'question')}>{s.question}</p>
                             <p className="mt-0.5 text-xs tabular-nums text-slate-500 dark:text-slate-400">
                                 {t("Missed {{count}} times in a row", { count: s.misses })}
                             </p>
@@ -378,7 +382,7 @@ function EvidenceDialog({ trail, onClose, onChanged }: { trail: EvidenceTrail; o
                             />
                         </div>
                     )}
-                    {shaky.length > 0 && <ShakyList items={shaky} total={trail.shakyCount ?? shaky.length} />}
+                    {shaky.length > 0 && <ShakyList items={shaky} total={trail.shakyCount ?? shaky.length} nodeId={trail.nodeId} title={trail.title} />}
                     {/* Misses logged while a question waited for a verifier
                         wrote no evidence, so a topic can have shaky questions
                         and no rows: then the list stands alone, with no
