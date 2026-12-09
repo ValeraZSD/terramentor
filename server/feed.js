@@ -1867,6 +1867,13 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid }) {
         // questionTrust.js): like the grader's "unsure", its answer writes no
         // evidence. Read from the stored row or bank, never from the client.
         if (!feedAnswerIsProof({ key, feedItemId, uuid: bankUuid })) { logSaved(); return { ok: true, unproven: true }; }
+        // Explain was pressed on the question before this answer
+        // (src/hooks/useExplainHelp.ts): the answer is marked and shown as
+        // usual and writes no evidence, as one nobody marked. Asked, not
+        // judged, in the log too: the recall order must not read it as a
+        // proof or a miss. A client's word is enough here: it can only take
+        // evidence away, never add any.
+        if (result?.helped === true) { logSaved(null); return { ok: true, helped: true }; }
         updateMasteryFromAttempt(row?.node_id ?? nodeId, correct ? 1 : 0, 1, 'quiz', metadata);
     }
     logSaved();

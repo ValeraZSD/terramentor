@@ -16,6 +16,7 @@ import { Button } from '../ui/Button';
 import ReportItem, { ReportLink, ReportScope } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
 import UncheckedKeyNote from '../UncheckedKeyNote';
+import { explainRegion } from '../../utils/lessonSelection';
 import { serverText } from '../../utils/serverText';
 
 interface Props {
@@ -282,7 +283,12 @@ export default function PracticeCard({ card, done, onDone }: Props) {
         // One item: the flag in the header and the line under a marked
         // result open the same dialog.
         <ReportScope>
-            <div className="rounded-xl border border-accent/30 bg-accent/5 p-4">
+            {/* Explain on the brief's words (`SelectionExplain`); before the
+                result the model is told not to solve it. Worked on paper and
+                marked on its rubric, the exercise is not one answer a look-up
+                can give away, so nothing is taken out of its marks. */}
+            <div className="rounded-xl border border-accent/30 bg-accent/5 p-4" data-explainable=""
+                {...explainRegion(card.nodeId, card.nodeTitle, 'question', { unanswered: phase !== 'result' })}>
                 <div className="flex items-start justify-between gap-3 mb-3">
                     <p className="flex items-center gap-1.5 text-2xs font-semibold text-accent-fg">
                         <PenLine className="w-3.5 h-3.5" aria-hidden="true" />

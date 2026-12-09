@@ -422,7 +422,7 @@ export function failProbe(probeId, message) {
  * Not incremental: a later wrong answer can withdraw what an earlier correct one
  * vouched for. Cheap — arithmetic over a few thousand leaves.
  */
-export function recordProbeAnswer(probeId, { questionIndex, correct }) {
+export function recordProbeAnswer(probeId, { questionIndex, correct, helped = false }) {
     const probe = hydrateProbe(probeRow.get(probeId));
     if (!probe) throw new KeyedError('Probe not found');
     if (probe.state === 'done') throw new KeyedError('This probe is already finished');
@@ -431,7 +431,9 @@ export function recordProbeAnswer(probeId, { questionIndex, correct }) {
     if (!question) throw new Error(`No probe question at index ${questionIndex}`);
 
     const answers = probe.answers.filter(a => a.questionIndex !== questionIndex);
-    answers.push({ questionIndex, correct: !!correct, at: new Date().toISOString() });
+    // `helped`: given after Explain on the question. Answered, shown and
+    // counted in the summary, and neither evidence nor a seed.
+    answers.push({ questionIndex, correct: !!correct, at: new Date().toISOString(), ...(helped ? { helped: true } : {}) });
     db.prepare('UPDATE placement_probes SET answers = ? WHERE id = ?')
         .run(JSON.stringify(answers), probeId);
 
@@ -439,7 +441,7 @@ export function recordProbeAnswer(probeId, { questionIndex, correct }) {
     // VALID_EVIDENCE_TYPES): one question per topic is not an assessment.
     // Not for a question no verifier confirmed (a probe stored before such
     // questions stopped being asked): that answer is nobody's evidence.
-    if (probeQuestionIsProof(question)) {
+    if (probeQuestionIsProof(question) && !helped) {
         try {
             recordPlacementEvidence(question.node_id, !!correct, question.type, probeId, questionIndex);
         } catch (err) {
@@ -486,8 +488,8 @@ export function applyProbeSeeds(projectId, probe) {
     const results = probe.answers.map(a => {
         const q = probe.questions[a.questionIndex];
         // An unconfirmed question neither seeds nor blocks: it is not evidence
-        // in either direction.
-        if (!q || !probeQuestionIsProof(q)) return null;
+        // in either direction. Nor an answer given after Explain on it.
+        if (!q || !probeQuestionIsProof(q) || a.helped) return null;
         return {
             node_id: q.node_id,
             seq: bySeq.get(q.node_id),
@@ -822,7 +824,7 @@ export async function generateProbeQuestions(probe, { emit, signal } = {}) {
  * Graded on the server from the stored row: the verdict decides how much of the
  * course is taught, so the browser may not assert it.
  */
-export async function answerProbeQuestion(probeId, questionIndex, userAnswer) {
+export async function answerProbeQuestion(probeId, questionIndex, userAnswer, { helped = false } = {}) {
     const probe = getProbeById(probeId);
     if (!probe) throw new KeyedError('Probe not found');
     const q = probe.questions[questionIndex];
@@ -845,6 +847,6 @@ export async function answerProbeQuestion(probeId, questionIndex, userAnswer) {
         if (graded.explanation) explanation = graded.explanation;
     }
 
-    const seeding = recordProbeAnswer(probeId, { questionIndex, correct });
+    const seeding = recordProbeAnswer(probeId, { questionIndex, correct, helped });
     return { correct, explanation, correctAnswer: q.correct_answer, seeding };
 }
