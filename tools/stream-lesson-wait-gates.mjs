@@ -259,10 +259,10 @@ console.log('\n--- the page and the store use them ---');
     check('no "Writing more lessons" or "That\'s everything" under a slot',
         /feedExhausted && feedCards\.length > 0 && wait\.slots\.size === 0/.test(view));
     const store = readFileSync(fileURLToPath(new URL('../src/store.ts', import.meta.url)), 'utf8');
-    check('both pages merge through the same slots',
-        // (the merge reads the write states the page brings: `writes`)
-        (store.match(/\.\.\.mergeFeedPage\(state, fresh(?:, writes)?\)/g) || []).length === 2
-        && (store.match(/(?:feedLessonWrites: |const writes = )pulledLessonWrites\(res\.lessonWrites, state\.feedLessonWrites, retrySeq !== lessonRetrySeq\)/g) || []).length === 2);
+    check('both pages merge through the same slots, with the write states they bring, and keep those',
+        (store.match(/\.\.\.mergeFeedPage\(state, fresh, writes\)/g) || []).length === 2
+        && (store.match(/const writes = pulledLessonWrites\(res\.lessonWrites, state\.feedLessonWrites, retrySeq !== lessonRetrySeq\)/g) || []).length === 2
+        && (store.match(/\.\.\.mergeFeedPage\(state, fresh, writes\),[\s\S]{0,900}?feedLessonWrites: writes,/g) || []).length === 2);
 }
 
 for (const res of held) res.destroy();

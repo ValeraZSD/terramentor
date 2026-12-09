@@ -23,7 +23,7 @@ import AiSetupCard from './AiSetupCard';
 import StartHereCard from './StartHereCard';
 import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
-import { feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
+import { READER_AT_END, feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
 import { ArrowLeft, FolderOpen, History, Loader2, ListTree } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
@@ -210,7 +210,8 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     }, [markFeedCardDone, advanceFrom, pullFeedUpdates]);
 
     // Where new teaching goes when a page is merged (`deliverAhead`): the
-    // first card below the reader's screen, measured at that moment.
+    // first card below the reader's screen, measured at that moment; none
+    // below it means they are at the end of what is loaded.
     useEffect(() => {
         setFeedReaderFront(() => {
             const bottom = Math.min(window.innerHeight, scrollerRef.current?.getBoundingClientRect().bottom ?? Infinity);
@@ -220,7 +221,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 const r = el.getBoundingClientRect();
                 if (r.top >= bottom && r.top < top) { top = r.top; front = key; }
             }
-            return front;
+            return front ?? (cardRefs.current.size ? READER_AT_END : null);
         });
         return () => setFeedReaderFront(null);
     }, []);

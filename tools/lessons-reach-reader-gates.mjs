@@ -88,7 +88,9 @@ const { getGateConfig } = await import(`${B}settingsStore.js`);
 const { createApp } = await import(`${B}app.js`);
 const gate = getGateConfig();
 
-const day = (n) => new Date(Date.now() + n * 86400000).toISOString().split('T')[0];
+// One instant for the fixtures and every composed page: no assertion reads the clock.
+const NOW = new Date();
+const day = (n) => new Date(NOW.getTime() + n * 86400000).toISOString().split('T')[0];
 const mkCourse = (name, position, kind = null) => Number(db.prepare('INSERT INTO projects (name, position, start_date, deadline, kind) VALUES (?, ?, ?, ?, ?)')
     .run(name, position, day(-10), day(300), kind).lastInsertRowid);
 const mkTopic = (course, title, position) => Number(db.prepare(`
@@ -115,7 +117,7 @@ const writingOf = (ids) => (id) => (ids.includes(id) ? { nodeId: id, state: 'wri
 console.log('\n--- 1. where the lessons end, one marker says what comes next ---');
 let page1;
 {
-    page1 = composeFeed({ gate, projectId: waves, nextLessonOf: writingOf([w[0]]) });
+    page1 = composeFeed({ gate, now: NOW,projectId: waves, nextLessonOf: writingOf([w[0]]) });
     const ks = keysOf(page1);
     const at = ks.indexOf(`reviews-${waves}`);
     check('the course page opens on its written part', ks[0] === `fi-${w0p1}`, ks.join(' '));
@@ -127,20 +129,20 @@ let page1;
     check('the page says the next lesson is being written, and for which topic',
         page1.courseNext?.[waves]?.state === 'writing' && page1.courseNext[waves].nodeId === w[0] && page1.courseNext[waves].title === 'Amplitude',
         JSON.stringify(page1.courseNext));
-    const page2 = composeFeed({ gate, projectId: waves, excludeKeys: new Set(ks), nextLessonOf: writingOf([w[0]]) });
+    const page2 = composeFeed({ gate, now: NOW,projectId: waves, excludeKeys: new Set(ks), nextLessonOf: writingOf([w[0]]) });
     check('a later page sends no second marker', !keysOf(page2).some(k => k.startsWith('reviews-')), keysOf(page2).join(' '));
     check('…and still says what comes next for the marker on screen', page2.courseNext?.[waves]?.state === 'writing', JSON.stringify(page2.courseNext));
-    const idle = composeFeed({ gate, projectId: waves, nextLessonOf: () => null });
+    const idle = composeFeed({ gate, now: NOW,projectId: waves, nextLessonOf: () => null });
     const next = idle.courseNext?.[waves];
     check('nothing being written: the next topic, with the day it is planned for',
         next?.state === 'later' && next.nodeId === w[1] && next.title === 'Wavelength' && typeof next.date === 'string' && next.date >= day(0),
         JSON.stringify(idle.courseNext));
-    const failed = composeFeed({ gate, projectId: waves, nextLessonOf: (id) => (id === w[0] ? { nodeId: id, state: 'failed', reason: 'model not found' } : null) });
+    const failed = composeFeed({ gate, now: NOW,projectId: waves, nextLessonOf: (id) => (id === w[0] ? { nodeId: id, state: 'failed', reason: 'model not found' } : null) });
     check('a write that failed says so, with its reason', failed.courseNext?.[waves]?.state === 'failed' && failed.courseNext[waves].reason === 'model not found',
         JSON.stringify(failed.courseNext));
     const deck = mkCourse('Deck', 9, 'deck');
     cards(mkTopic(deck, 'Deck cards', 0), 5);
-    const deckPage = composeFeed({ gate, projectId: deck, nextLessonOf: () => null });
+    const deckPage = composeFeed({ gate, now: NOW,projectId: deck, nextLessonOf: () => null });
     check('a course that teaches nothing gets no marker: its block is all cards anyway',
         !keysOf(deckPage).some(k => k.startsWith('reviews-')) && !(deck in (deckPage.courseNext ?? {})), keysOf(deckPage).join(' '));
     db.prepare("UPDATE projects SET status = 'paused' WHERE id = ?").run(deck);
@@ -149,23 +151,23 @@ let page1;
 console.log('\n--- 2. a background pull brings new teaching only ---');
 {
     const heldKeys = new Set(keysOf(page1));
-    const quiet = composeFeed({ gate, projectId: waves, excludeKeys: heldKeys, updates: true, nextLessonOf: writingOf([w[0]]) });
+    const quiet = composeFeed({ gate, now: NOW,projectId: waves, excludeKeys: heldKeys, updates: true, nextLessonOf: writingOf([w[0]]) });
     check('nothing new written: the pull brings no cards', quiet.items.length === 0, keysOf(quiet).join(' '));
     check('…and the stream is not over: the cards still come as the reader scrolls', quiet.exhausted === false);
     const w0p2 = part(w[0], 2, 2);
-    const landed = composeFeed({ gate, projectId: waves, excludeKeys: heldKeys, updates: true, nextLessonOf: () => null });
+    const landed = composeFeed({ gate, now: NOW,projectId: waves, excludeKeys: heldKeys, updates: true, nextLessonOf: () => null });
     check('a part written meanwhile comes, and nothing but teaching with it',
         keysOf(landed).includes(`fi-${w0p2}`) && landed.items.every(c => c.kind !== 'flashcard'), keysOf(landed).join(' '));
-    const extend = composeFeed({ gate, projectId: waves, excludeKeys: heldKeys });
+    const extend = composeFeed({ gate, now: NOW,projectId: waves, excludeKeys: heldKeys });
     check('a page asked for by scrolling still carries the cards', extend.items.some(c => c.kind === 'flashcard'), keysOf(extend).join(' '));
-    const opening = composeFeed({ gate, projectId: waves, updates: true });
+    const opening = composeFeed({ gate, now: NOW,projectId: waves, updates: true });
     check('a pull on an empty stream is an ordinary first page', opening.items.some(c => c.kind === 'flashcard'), keysOf(opening).join(' '));
     // Today, with a second course the page has not opened yet.
     const optics = mkCourse('Optics', 1);
     const o = mkTopic(optics, 'Lenses', 0);
     plan(o, 1);
     const o1 = part(o, 1, 1);
-    const home = composeFeed({ gate, courses: [waves], excludeKeys: heldKeys, updates: true });
+    const home = composeFeed({ gate, now: NOW,courses: [waves], excludeKeys: heldKeys, updates: true });
     check('Today: a course not opened on the page is not opened by a pull', !home.items.some(c => c.projectId === optics || c.card?.project_id === optics),
         keysOf(home).join(' '));
     check('…its lesson is left for the page that opens its block', home.exhausted === false && !keysOf(home).includes(`fi-${o1}`));
@@ -177,11 +179,11 @@ let sound, s0;
     sound = mkCourse('Sound', 2);
     s0 = mkTopic(sound, 'Pitch', 0);
     plan(s0, 2);
-    const course = composeFeed({ gate, projectId: sound, lessonWriteOf: writingOf([s0]) });
+    const course = composeFeed({ gate, now: NOW,projectId: sound, lessonWriteOf: writingOf([s0]) });
     check('the course page serves its Overview in the lesson\'s place', keysOf(course).includes(`read-${s0}`), keysOf(course).join(' '));
     check('…and says its lesson is being written', course.lessonWrites?.[s0]?.state === 'writing', JSON.stringify(course.lessonWrites));
     // Its block first (the page is in it), or Waves' forty cards fill the page.
-    const today = composeFeed({ gate, courses: [sound], lessonWriteOf: writingOf([s0]) });
+    const today = composeFeed({ gate, now: NOW,courses: [sound], lessonWriteOf: writingOf([s0]) });
     check('Today the same', keysOf(today).includes(`read-${s0}`) && today.lessonWrites?.[s0]?.state === 'writing',
         JSON.stringify({ items: keysOf(today), writes: today.lessonWrites }));
 }
@@ -192,7 +194,7 @@ console.log('\n--- 4. a landed stand-in\'s course comes first ---');
     // lesson lands. The next page must bring it, not fifteen of Waves' cards.
     const s0p1 = part(s0, 1, 2);
     const heldKeys = new Set([`read-${s0}`, ...keysOf(page1)]);
-    const next = composeFeed({ gate, courses: [sound, waves], excludeKeys: heldKeys, lessonWriteOf: () => null });
+    const next = composeFeed({ gate, now: NOW,courses: [sound, waves], excludeKeys: heldKeys, lessonWriteOf: () => null });
     check('the lesson comes on the next page, ahead of the other course\'s cards',
         keysOf(next).indexOf(`fi-${s0p1}`) === 0, keysOf(next).join(' '));
 }
@@ -203,8 +205,8 @@ console.log('\n--- 4b. a pull for teaching only stays teaching only ---');
     // "That's today's cards done" would land above the cards still to come.
     const flags = mkCourse('Flags', 10, 'deck');
     cards(mkTopic(flags, 'Flags of Europe', 0), 30);
-    const first = composeFeed({ gate, projectId: flags });
-    const pull = composeFeed({ gate, projectId: flags, excludeKeys: new Set(keysOf(first)), updates: true });
+    const first = composeFeed({ gate, now: NOW,projectId: flags });
+    const pull = composeFeed({ gate, now: NOW,projectId: flags, excludeKeys: new Set(keysOf(first)), updates: true });
     check('a pull that finds no new teaching brings no notice either: the cards are still there to scroll to',
         pull.items.length === 0 && pull.exhausted === false, keysOf(pull).join(' '));
     db.prepare("UPDATE projects SET status = 'paused' WHERE id = ?").run(flags);
@@ -215,9 +217,9 @@ console.log('\n--- 4b. a pull for teaching only stays teaching only ---');
     plan(e0, 2);
     const e0p1 = part(e0, 1, 2);
     cards(e0, 20);
-    const echoFirst = composeFeed({ gate, projectId: echo, nextLessonOf: () => null });
+    const echoFirst = composeFeed({ gate, now: NOW,projectId: echo, nextLessonOf: () => null });
     setting('ai_enabled', 'false');
-    const offPull = composeFeed({ gate, projectId: echo, excludeKeys: new Set(keysOf(echoFirst)), updates: true });
+    const offPull = composeFeed({ gate, now: NOW,projectId: echo, excludeKeys: new Set(keysOf(echoFirst)), updates: true });
     setting('ai_enabled', 'true');
     check('…nor one about AI being off', !offPull.items.some(c => c.kind === 'notice'), keysOf(offPull).join(' '));
     // New cards (never reviewed) of a topic whose last part lands.
@@ -226,13 +228,13 @@ console.log('\n--- 4b. a pull for teaching only stays teaching only ---');
     plan(r0, 2);
     part(r0, 1, 2);
     for (let i = 0; i < 12; i++) db.prepare('INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, ?, ?, NULL)').run(r0, `new front ${i}`, `new back ${i}`);
-    const ripplesFirst = composeFeed({ gate, projectId: ripples, limit: 4, nextLessonOf: () => null });
+    const ripplesFirst = composeFeed({ gate, now: NOW,projectId: ripples, limit: 4, nextLessonOf: () => null });
     const r0p2 = part(r0, 2, 2);
-    const landed = composeFeed({ gate, projectId: ripples, excludeKeys: new Set(keysOf(ripplesFirst)), updates: true });
+    const landed = composeFeed({ gate, now: NOW,projectId: ripples, excludeKeys: new Set(keysOf(ripplesFirst)), updates: true });
     check('a topic\'s last part lands: the part comes, its new cards do not',
         keysOf(landed).includes(`fi-${r0p2}`) && landed.items.every(c => c.kind !== 'flashcard'), keysOf(landed).join(' '));
     // A page of one whose next item is the marker.
-    const solo = composeFeed({ gate, projectId: echo, limit: 1, excludeKeys: new Set([`fi-${e0p1}`]), nextLessonOf: () => null });
+    const solo = composeFeed({ gate, now: NOW,projectId: echo, limit: 1, excludeKeys: new Set([`fi-${e0p1}`]), nextLessonOf: () => null });
     check('a page of one is never empty while the stream is not over', solo.items.length > 0 || solo.exhausted === true,
         JSON.stringify({ items: keysOf(solo), exhausted: solo.exhausted }));
     // A stale plan is written over from part 1, whatever parts it had.
@@ -290,7 +292,7 @@ await esbuild.build({
     entryPoints: [fileURLToPath(new URL('../src/utils/feedPlacement.ts', import.meta.url))],
     bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent',
 });
-const { deliverAhead, frontIn, placeCheckpoints, pullSlots, unseenAfterMerge } = await import(pathToFileURL(out).href);
+const { READER_AT_END, deliverAhead, frontIn, placeCheckpoints, pullSlots, unseenAfterMerge } = await import(pathToFileURL(out).href);
 const keys = (list) => list.map(c => c.key).join(' ');
 const card = (key, kind, nodeId, projectId = 1, extra = {}) => ({ key, kind, nodeId, projectId, ...extra });
 const standIn = (nodeId, projectId = 1) => card(`read-${nodeId}`, 'lesson', nodeId, projectId, { degraded: true });
@@ -393,6 +395,31 @@ console.log('\n--- 5. new teaching goes ahead of the reader ---');
     const unhidMoved = deliverAhead(passed, unhid, 'fc-1-4');
     check('…so they come ahead of the reader, not above them',
         keys(unhidMoved) === 'fi-1 read-11 reviews-1 fc-1-1 fc-1-2 fc-1-3 fi-12 fc-1-4 fc-1-5 fc-1-6', keys(unhidMoved));
+    // One pull lands a passed slot's lesson and shows the topic it hid, with a
+    // card between them: they keep the course's order.
+    const split = [card('fi-1', 'lesson', 10), card('fi-2', 'question', 10), standIn(11), flash('fc-1-1'), card('fi-12', 'lesson', 12), marker(), flash('fc-1-2')];
+    const splitWrites = { 11: { nodeId: 11, state: 'writing' } };
+    const sslots = pullSlots(split, null, splitWrites, []);
+    const sfresh = [card('fi-20', 'lesson', 11)];
+    const splaced = placeCheckpoints(split, sfresh, sslots.slots, sslots.replace);
+    const smoved = deliverAhead(splaced, unseenAfterMerge(sfresh, split, splaced, splitWrites, {}), frontIn(split, splaced, 'reviews-1'));
+    check('a passed slot\'s lesson and the topic it hid come in the course\'s order',
+        keys(smoved) === 'fi-1 fi-2 fc-1-1 fi-20 fi-12 reviews-1 fc-1-2', keys(smoved));
+    // The reader at the end of what is loaded: no card below the screen, but a
+    // feed page is open (null: none is, and nothing moves).
+    const atEnd = typeof READER_AT_END === 'string' ? READER_AT_END : 'no-end-signal';
+    const endSlot = [card('fi-1', 'lesson', 10), standIn(11), card('fi-12', 'lesson', 12), marker(), ...run(3)];
+    const eslots = pullSlots(endSlot, null, splitWrites, []);
+    const eplaced = placeCheckpoints(endSlot, sfresh, eslots.slots, eslots.replace);
+    const emoved = deliverAhead(eplaced, unseenAfterMerge(sfresh, endSlot, eplaced, splitWrites, {}), frontIn(endSlot, eplaced, atEnd));
+    check('a reader at the end of what is loaded: a passed slot\'s lesson and the topic it hid come after the last card',
+        keys(emoved) === 'fi-1 reviews-1 fc-1-1 fc-1-2 fc-1-3 fi-20 fi-12', keys(emoved));
+    const endUnhid = deliverAhead(passed, unhid, atEnd);
+    check('…also when the wait ends with no lesson',
+        keys(endUnhid) === 'fi-1 read-11 reviews-1 fc-1-1 fc-1-2 fc-1-3 fc-1-4 fc-1-5 fc-1-6 fi-12', keys(endUnhid));
+    check('…and a part appended below them stays where it is',
+        keys(ahead(screen, fresh, atEnd)) === 'fi-1 reviews-1 fc-1-1 fc-1-2 fc-1-3 fc-1-4 fc-1-5 fc-1-6 fc-1-7 fc-1-8 fc-1-9 fc-1-10 fi-2 checkpoint-10',
+        keys(ahead(screen, fresh, atEnd)));
 }
 
 console.log('\n--- the page and the store use them ---');
@@ -401,6 +428,7 @@ console.log('\n--- the page and the store use them ---');
     const store = readFileSync(fileURLToPath(new URL('../src/store.ts', import.meta.url)), 'utf8');
     const api = readFileSync(fileURLToPath(new URL('../src/api.ts', import.meta.url)), 'utf8');
     check('the page tells the store which card is first below the screen', /setFeedReaderFront\(/.test(view) && /deliverAhead\(/.test(store));
+    check('…and that the reader is at the end of what is loaded when none is', /return front \?\? \(cardRefs\.current\.size \? READER_AT_END : null\);/.test(view));
     check('a background pull asks for teaching only', /pullFeedUpdates[\s\S]{0,2500}?updates: true/.test(store) && /params\.set\('updates', '1'\)/.test(api));
     check('the page pulls when it comes back into view and when a topic closes',
         /visibilitychange/.test(view) && /checkpoint-[\s\S]{0,200}pullFeedUpdates\(\{ force: true \}\)/.test(view));
