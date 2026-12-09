@@ -25,6 +25,7 @@
 // (api/store/i18n stubbed; the SVG clock is a stand-in jsdom lacks). p5 runs
 // in a sandboxed frame jsdom cannot run, so its half is asserted at source.
 import { createRequire } from 'node:module';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
@@ -448,12 +449,43 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('…and runs on the host\'s Play, the one new message it accepts', /e\.data\.type === 'play'/.test(p5) && /if \(window\.loop\) resume\(\);/.test(p5));
     check('…its own reduced-motion stop is kept only for a sketch nobody veils and nobody set moving', /const stopForMotion = !still && !moving && motionReduced\(\);/.test(p5) && /if \(\$\{stopForMotion \? 'true' : 'false'\} && window\.noLoop\) \{\s*hold\(\);/.test(p5));
     check('…and its tap to play resumes the same way', /p\.addEventListener\('click', function \(\) \{ p\.remove\(\); resume\(\); \}\)/.test(p5));
-    // p5 keeps its clocks running through noLoop(): unshifted, the first frame
-    // after Play has a deltaTime and a millis() that count the whole hold.
-    const resumeFn = p5.match(/function resume\(\) \{[\s\S]*?\n    \}/)?.[0] ?? '';
-    check('…which moves p5\'s three clocks on by the time it was held', /heldAt = performance\.now\(\);\s*window\.noLoop\(\);/.test(p5) && /var gap = performance\.now\(\) - heldAt;/.test(resumeFn) && ['_lastRealFrameTime', '_lastTargetFrameTime', '_millisStart'].every(f => new RegExp(`p\\.${f} \\+= gap`).test(resumeFn)) && /window\.loop\(\);/.test(resumeFn), resumeFn.slice(0, 200) || 'no resume()');
-    const p5Lib = read('node_modules/p5/lib/p5.min.js');
-    check('…clocks the p5 the app ships still keeps under those names', ['_lastRealFrameTime', '_lastTargetFrameTime', '_millisStart'].every(f => p5Lib.includes(`.${f}=`)));
+    // Time runs on through noLoop(): without the held clock the first frame
+    // after Play has a deltaTime, a millis() and a Date.now() that count the
+    // whole hold, and a sketch that moves by them leaps.
+    check('…its hold and resume are the held clock\'s, inlined in the bootstrap', /\r?\n\$\{HELD_CLOCK_JS\}\r?\n/.test(p5));
+    const clockJs = p5.match(/export const HELD_CLOCK_JS = `([^`$\\]*)`;/)?.[1];
+    check('…which is plain text (no interpolation or escape), run here as the sketch runs it', !!clockJs);
+    if (clockJs) {
+        // A fake page: its real clocks are whatever `real` says, and a frame
+        // runs when the test says, stamped with the real time.
+        const page = { real: 5000, looping: true, frames: [] };
+        const win = {
+            requestAnimationFrame: (cb) => { page.frames.push(cb); return page.frames.length; },
+            noLoop: () => { page.looping = false; },
+            loop: () => { page.looping = true; },
+        };
+        const sandbox = { window: win, performance: { now: () => page.real }, Date: { now: () => 1.7e12 + Math.floor(page.real) }, Math };
+        const clock = vm.runInNewContext(`(function () {${clockJs}\n    return { hold: hold, resume: resume }; })()`, sandbox);
+        const now = () => sandbox.performance.now();
+        const wall = () => sandbox.Date.now();
+        const frameStamp = () => { let t = null; win.requestAnimationFrame((ts) => { t = ts; }); page.frames.pop()(page.real); return t; };
+        page.real = 5016.4;
+        const at = { perf: now(), wall: wall(), frame: frameStamp() };
+        check('…unheld, every clock reads the real time', at.perf === 5016.4 && at.wall === 1.7e12 + 5016 && at.frame === 5016.4, JSON.stringify(at));
+        clock.hold();
+        page.real += 1500.3;
+        check('…held, the sketch stops and its clocks stand still', !page.looping && Math.abs(now() - at.perf) < 1e-6 && wall() === at.wall, `looping ${page.looping}, perf ${now()}, wall ${wall()}`);
+        clock.resume();
+        page.real += 17;
+        const after = { perf: now() - at.perf, wall: wall() - at.wall, frame: frameStamp() - at.frame };
+        check('…after Play it runs, and performance.now(), Date.now() and the frame time p5\'s deltaTime reads move on by the 17 ms since, not the 1.5 s held', page.looping && Math.abs(after.perf - 17) < 1e-6 && after.wall === 17 && Math.abs(after.frame - 17) < 1e-6, JSON.stringify(after));
+        check('…and Date.now() stays a whole number of milliseconds', Number.isInteger(wall()), String(wall()));
+        clock.hold();
+        page.real += 900;
+        clock.resume();
+        page.real += 10;
+        check('…a second hold leaves out both waits', Math.abs(now() - at.perf - 27) < 1e-6 && wall() - at.wall === 27, `perf +${now() - at.perf}, wall +${wall() - at.wall}`);
+    }
     check('…and under the veil the sketch is out of reach (Tab and a screen reader) until Play', /if \(held\) frame\.inert = true;/.test(p5) && /const play = \(\) => \{[^}]*frame\.inert = false;/.test(p5));
     check('the renderer hands the shell its Play', /ctx\.onStill\?\.\(/.test(p5));
     check('the shell veils both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));

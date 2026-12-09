@@ -50,6 +50,35 @@ const P5_INLINE = p5Source.replace(/<\/script/gi, '<\\/script');
 const PROBE_TIMEOUT_MS = 6000;
 const MAX_HEIGHT = 560;
 
+/**
+ * The sketch's clock while the host holds it still, inlined into the sketch's
+ * bootstrap, which calls hold() and resume(). Time runs on through noLoop():
+ * p5's frame clock (deltaTime) reads the requestAnimationFrame timestamp,
+ * millis() reads performance.now(), and a sketch may read performance.now()
+ * or Date.now() itself. Each of them leaves out the time held, so a sketch
+ * that moves by any of them goes on from the frame shown under the veil
+ * instead of leaping by the wait. A calendar read (new Date(), hour()) keeps
+ * the real time of day. tools/still-first-gates.mjs runs this text as is.
+ */
+export const HELD_CLOCK_JS = `
+    var heldAt = 0, heldFor = 0;
+    var realNow = performance.now.bind(performance);
+    var realDateNow = Date.now.bind(Date);
+    var realFrame = window.requestAnimationFrame && window.requestAnimationFrame.bind(window);
+    function waited() { return heldFor + (heldAt ? realNow() - heldAt : 0); }
+    performance.now = function () { return realNow() - waited(); };
+    Date.now = function () { return realDateNow() - Math.round(waited()); };
+    if (realFrame) window.requestAnimationFrame = function (cb) { return realFrame(function (t) { cb(t - waited()); }); };
+    function hold() {
+        if (!heldAt) heldAt = realNow();
+        window.noLoop();
+    }
+    function resume() {
+        if (heldAt) heldFor += realNow() - heldAt;
+        heldAt = 0;
+        window.loop();
+    }`;
+
 // Helper library injected ahead of every sketch (documented for the model in
 // VISUALS_GUIDE, server/ai.js). Arrowhead trig and label layout are exactly
 // what a small local model hallucinates (rotated-90° heads, labels positioned
@@ -178,26 +207,8 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
     // The host's Play may land before the first frame does: then it never stops.
     var playAsked = false;
     var reported = false;
-    // Held, p5's clocks run on: millis() and the next frame's deltaTime would
-    // count the whole wait, and a sketch that moves by them would leap on its
-    // first frame after Play. Resuming moves them on by the wait (p5 1.x keeps
-    // them on its instance; a field it lacks is left alone).
-    var heldAt = 0;
-    function hold() {
-        heldAt = performance.now();
-        window.noLoop();
-    }
-    function resume() {
-        var p = window.p5 && window.p5.instance;
-        if (heldAt && p) {
-            var gap = performance.now() - heldAt;
-            if (typeof p._lastRealFrameTime === 'number') p._lastRealFrameTime += gap;
-            if (typeof p._lastTargetFrameTime === 'number') p._lastTargetFrameTime += gap;
-            if (typeof p._millisStart === 'number' && p._millisStart >= 0) p._millisStart += gap;
-        }
-        heldAt = 0;
-        window.loop();
-    }
+    // Held, the sketch's time stands still (HELD_CLOCK_JS).
+${HELD_CLOCK_JS}
     function send(type, extra) {
         try { parent.postMessage(Object.assign({ __p5: TOKEN, type: type }, extra || {}), '*'); } catch (e) {}
     }
