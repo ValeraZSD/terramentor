@@ -157,6 +157,70 @@ export function placeCheckpoints(
 const courseOf = (c: FeedCard): number | null =>
     c.kind !== 'flashcard' && 'projectId' in c && typeof c.projectId === 'number' ? c.projectId : null;
 
+/** The course of any card, a flashcard's included; a notice belongs to none. */
+const anyCourseOf = (c: FeedCard): number | null =>
+    c.kind === 'flashcard' ? c.card.project_id ?? null : courseOf(c);
+
+/**
+ * New teaching on a home or course stream, after `placeCheckpoints`, moved to
+ * where the reader will meet it. `unseen`: the keys the reader has not had on
+ * screen (the pulled page, and the cards a landed lesson stops hiding);
+ * `front`: the first card below their screen (null: they are at the end of
+ * what is loaded, where an appended card already is ahead of them).
+ * - New teaching of the course they are reading goes into the teaching run
+ *   that starts at `front`, at its end: before the course's `reviews` marker
+ *   when they have not reached it, else just below their screen, never after
+ *   the cards they still have to scroll through, and never above them, where
+ *   a slot they passed would have put it. A card already in that run (before
+ *   its checkpoint, say) stays.
+ * - Another course's new teaching that landed above them goes to the end of
+ *   the stream, never into this course's cards; one further down stays.
+ * - Nothing else moves: not a card they have seen, not a flashcard.
+ */
+export function deliverAhead(cards: FeedCard[], unseen: ReadonlySet<string>, front: string | null): FeedCard[] {
+    if (front == null || !unseen.size) return cards;
+    const f = cards.findIndex(c => c.key === front);
+    if (f < 0) return cards;
+    // The first slot below the screen: unseen cards placed between the last
+    // card the reader had on screen and `front` are below it already.
+    let below = f;
+    while (below > 0 && unseen.has(cards[below - 1].key)) below--;
+    const course = (below > 0 ? anyCourseOf(cards[below - 1]) : null) ?? anyCourseOf(cards[f]);
+    let runEnd = f;
+    while (runEnd < cards.length && chapterTopicOf(cards[runEnd]) != null && courseOf(cards[runEnd]) === course) runEnd++;
+    const ahead: FeedCard[] = [];
+    const toEnd: FeedCard[] = [];
+    cards.forEach((c, i) => {
+        if (!unseen.has(c.key) || chapterTopicOf(c) == null) return;
+        if (course != null && courseOf(c) === course) {
+            if (i < below || i >= runEnd) ahead.push(c);
+        } else if (i < below) toEnd.push(c);
+    });
+    if (!ahead.length && !toEnd.length) return cards;
+    const moving = new Set([...ahead, ...toEnd]);
+    const out = cards.filter(c => !moving.has(c));
+    // Into the run's end: the first card at or after `front` that is not this
+    // course's teaching.
+    let at = out.findIndex(c => c.key === front);
+    if (at < 0) at = out.length;
+    while (at < out.length && chapterTopicOf(out[at]) != null && courseOf(out[at]) === course) at++;
+    out.splice(at, 0, ...ahead);
+    out.push(...toEnd);
+    return out;
+}
+
+/**
+ * The keys a merged page shows the reader for the first time (`deliverAhead`):
+ * the pulled cards, and the cards that were hidden behind a topic's "Writing
+ * the lesson" (`streamWait`) and are not after it.
+ */
+export function unseenAfterMerge(fresh: FeedCard[], before: FeedCard[], after: FeedCard[], writes: Readonly<Record<number, LessonWrite>>): Set<string> {
+    const out = new Set(fresh.map(c => c.key));
+    const stillHidden = streamWait(after, writes).hidden;
+    for (const k of streamWait(before, writes).hidden) if (!stillHidden.has(k)) out.add(k);
+    return out;
+}
+
 /**
  * What the home and course streams draw while a topic's first lesson is being
  * written (`lessonWrites`, by topic, from the server's `streamLessonWriter`):
@@ -211,14 +275,15 @@ export function pullSlots(cards: FeedCard[], write: LessonWrite | null, writes: 
 /**
  * The stream's write states a pulled page brings, as `pulledLessonWrite` does
  * for one topic: a page asked for before Try again (`retriedSince`) keeps the
- * topic's current state over its stale `failed`.
+ * topic's current state over its stale `failed`. The same for what comes next
+ * at each course's marker (`courseNext`, by course).
  */
-export function pulledLessonWrites(
-    pulled: Readonly<Record<number, LessonWrite>> | null | undefined,
-    current: Readonly<Record<number, LessonWrite>>,
+export function pulledLessonWrites<W extends { state: string }>(
+    pulled: Readonly<Record<number, W>> | null | undefined,
+    current: Readonly<Record<number, W>>,
     retriedSince: boolean,
-): Record<number, LessonWrite> {
-    const out: Record<number, LessonWrite> = {};
+): Record<number, W> {
+    const out: Record<number, W> = {};
     for (const [id, w] of Object.entries(pulled ?? {})) {
         const keep = retriedSince && w.state === 'failed' ? current[Number(id)] : w;
         if (keep) out[Number(id)] = keep;

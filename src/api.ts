@@ -2389,9 +2389,13 @@ export const api = {
         request<{ ok: boolean }>(`/atlas/regions/${signature}/name`, { method: 'DELETE' }),
 
     // LEARNING FEED (home page)
-    getFeed: (exclude?: string[], limit = 15, scope?: FeedScope, courses?: number[], practice?: FeedPractice | null) => {
+    getFeed: (exclude?: string[], limit = 15, scope?: FeedScope, courses?: number[], practice?: FeedPractice | null, opts?: { updates?: boolean }) => {
         const params = new URLSearchParams({ limit: String(limit) });
         if (exclude && exclude.length) params.set('exclude', exclude.join(','));
+        // A background pull, not a page asked for by scrolling: new teaching
+        // of the courses on screen only, never more flashcards (`composeFeed`'s
+        // `updates`).
+        if (opts?.updates) params.set('updates', '1');
         // Today's course blocks already on screen, in order: the block the
         // reader is in continues before the next course opens.
         if (!scope && courses && courses.length) params.set('courses', courses.join(','));

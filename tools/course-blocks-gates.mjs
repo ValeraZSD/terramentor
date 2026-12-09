@@ -324,7 +324,8 @@ await block('5. on screen: the header, the name once, the headings', async () =>
     check('Today draws its groups as course blocks', /courseBlocks\(/.test(view) && /<CourseBlock\b/.test(view));
     const store = readFileSync(join(ROOT, 'src', 'store.ts'), 'utf8');
     check('both ways the stream pages name the blocks they hold',
-        (store.match(/api\.getFeed\(exclude, 15, get\(\)\.feedScope, heldCourses\(get\(\)\.feedCards\), feedPractice\)/g) ?? []).length === 2);
+        // (the background pull also asks for teaching only: `{ updates: true }`)
+        (store.match(/api\.getFeed\(exclude, 15, get\(\)\.feedScope, heldCourses\(get\(\)\.feedCards\), feedPractice(?:, \{ updates: true \})?\)/g) ?? []).length === 2);
     const extend = store.slice(store.indexOf('extendFeed: async'), store.indexOf('pullFeedUpdates: async'));
     check('the next page puts a late checkpoint after its own topic, as the paging above does',
         /\.\.\.mergeFeedPage\(state, fresh\)/.test(extend)

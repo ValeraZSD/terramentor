@@ -424,6 +424,55 @@ export function streamLessonWriter(asks = STREAM_LESSON_ASKS) {
 }
 
 /**
+ * Is the writer on this topic's NEXT lesson part (its outline, or any part not
+ * written yet), with AI on? What a course's marker says where its written
+ * lessons run out on the home and course streams (`composeFeed`'s
+ * `courseNext`): `{ nodeId, state: 'writing', part }`, `{ nodeId, state:
+ * 'failed', reason, ..., part }` while the burst that failed on this topic
+ * backs off (`part`: the number of the part to come), and null
+ * when nothing more of its lesson is to be written (every part is, or the
+ * topic is closed, not taught, or AI is off). A part asked to be written again
+ * over a reported one is not a next part: the learner has read past it.
+ */
+export function nextLessonState(nodeId) {
+    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiEnabled()) return null;
+    const row = db.prepare('SELECT is_note, status FROM live_nodes nodes WHERE id = ?').get(nodeId);
+    if (!row || row.is_note || row.status === 'completed' || row.status === 'skipped' || !nodeIsTeachable(nodeId)) return null;
+    // The writer's next step may be the question on the part before (it writes
+    // part i's question ahead of part i + 1): what counts is a part not yet
+    // written, with the writer still having a step to take on the topic.
+    const missing = nextMissing(nodeId);
+    if (!missing) return null;
+    const written = db.prepare(`SELECT COUNT(*) AS c FROM feed_items WHERE node_id = ? AND kind = 'lesson'`).get(nodeId).c;
+    if (missing.type !== 'plan') {
+        const plan = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'plan' LIMIT 1`).get(nodeId);
+        const parts = safeParse(plan?.content)?.parts;
+        const planned = Array.isArray(parts) ? parts.map(normalizePart).filter(Boolean).length : 0;
+        if (written >= planned) return null;
+    }
+    // Which part comes next, so the page can name it ("part 2").
+    const part = written + 1;
+    if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
+        const { nodeId: _, message, ...facts } = lastFailure;
+        return { nodeId, state: 'failed', reason: message, ...facts, part };
+    }
+    return { nodeId, state: 'writing', part };
+}
+
+/**
+ * `composeFeed`'s `nextLessonOf` for one page of the home or course stream: the
+ * topic a course's lessons stopped at is asked for (the learner has read up to
+ * it and is waiting), and answers `nextLessonState`.
+ */
+export function nextLessonWriter() {
+    return (nodeId) => {
+        const state = nextLessonState(nodeId);
+        if (state?.state === 'writing') requestNode(nodeId);
+        return state;
+    };
+}
+
+/**
  * The learner pressed Try again on a topic whose lesson could not be written:
  * the backoff that failure started ends now (a press is never declined), and
  * the topic is asked for again. The failure count stays, so a write that fails
