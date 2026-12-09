@@ -22,35 +22,7 @@ import { addSampleCourse } from '../../samples/sampleCourse';
 
 /** `writing`: the course being written ('' when it has no name yet), or null. */
 export default function StartHereCard({ writing }: { writing: string | null }) {
-    const { t, i18n } = useTranslation();
-    const navigate = useAppNavigate();
-    const loadProjects = useStore(s => s.loadProjects);
-    const loadFeed = useStore(s => s.loadFeed);
-    const addToast = useStore(s => s.addToast);
-    const [sample, setSample] = useState(false);
-    const [adding, setAdding] = useState(false);
-    useEffect(() => {
-        if (writing != null) return;
-        let live = true;
-        api.getAIStatus().then(s => { if (live) setSample(offersSampleCourse(s)); }).catch(() => { });
-        return () => { live = false; };
-    }, [writing]);
-    // The stream first, while the card still says it is busy, then the course
-    // list, which takes the card away: the lesson is there when it goes.
-    const openSample = async () => {
-        setAdding(true);
-        try {
-            await addSampleCourse();
-            await loadFeed();
-            await loadProjects();
-        } catch (e) {
-            addToast('error', t("The sample course could not be added"), e instanceof Error ? e.message : undefined);
-            setAdding(false);
-        }
-    };
-    const english = (i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('en');
-    const rowRef = useRef<HTMLDivElement>(null);
-    const stacked = useRowOrStack(rowRef, sample ? [t("Try a sample course"), t("Create a course")] : [t("Create a course")]);
+    const { t } = useTranslation();
     return (
         <section aria-label={t("Start here")} className="rounded-2xl border border-accent/30 bg-accent/5 px-5 sm:px-8 py-8 text-center">
             <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent/10 text-accent-fg" aria-hidden="true">
@@ -61,29 +33,7 @@ export default function StartHereCard({ writing }: { writing: string | null }) {
                     : <Loader2 className="h-6 w-6 animate-spin" />}
             </span>
             <p className="mt-3 text-sm font-semibold text-accent-fg">{t("Start here")}</p>
-            {writing == null ? (
-                <>
-                    <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-white">{t("Create your first course")}</p>
-                    <p className="mx-auto mt-2 max-w-md text-base text-slate-600 dark:text-slate-300">
-                        {t("Say what you want to learn. The AI plans the course and writes your first lesson.")}
-                    </p>
-                    {/* One group: the alternative outlined, the primary last;
-                        one row when both fit, else an even stack. */}
-                    <div ref={rowRef} className={stacked ? 'mt-5 flex flex-col gap-2' : 'mt-5 flex flex-wrap justify-center gap-2'}>
-                        {sample && (
-                            <Button variant="neutral" size="lg" block={stacked} busy={adding} onClick={() => void openSample()}>
-                                {t("Try a sample course")}
-                            </Button>
-                        )}
-                        <Button variant="primary" size="lg" block={stacked} disabled={adding} onClick={() => navigate('/projects', { state: { create: true, form: true } })}>
-                            {t("Create a course")}
-                        </Button>
-                    </div>
-                    {sample && !english && (
-                        <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">{t("The sample course is in English.")}</p>
-                    )}
-                </>
-            ) : (
+            {writing == null ? <FirstCourse /> : (
                 <>
                     <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-white break-words">{writing || t("Your new course")}</p>
                     <p role="status" className="mx-auto mt-2 max-w-md text-base text-slate-600 dark:text-slate-300">
@@ -92,5 +42,73 @@ export default function StartHereCard({ writing }: { writing: string | null }) {
                 </>
             )}
         </section>
+    );
+}
+
+/**
+ * The heading, its line and the button row. Its own component so the row's
+ * measurement starts when the row itself mounts: a card that first showed a
+ * course being written had no row to measure, and never measured it later.
+ */
+function FirstCourse() {
+    const { t, i18n } = useTranslation();
+    const navigate = useAppNavigate();
+    const loadProjects = useStore(s => s.loadProjects);
+    const loadFeed = useStore(s => s.loadFeed);
+    const addToast = useStore(s => s.addToast);
+    const [sample, setSample] = useState(false);
+    const [adding, setAdding] = useState(false);
+    const live = useRef(true);
+    useEffect(() => {
+        live.current = true;
+        api.getAIStatus().then(s => { if (live.current) setSample(offersSampleCourse(s)); }).catch(() => { });
+        return () => { live.current = false; };
+    }, []);
+    // The stream first: once it holds the lesson, FeedView takes this card
+    // away and the lesson stands in its place. Then the course list. A card
+    // still here afterwards (no lesson came back) is free to press again.
+    const openSample = async () => {
+        setAdding(true);
+        try {
+            await addSampleCourse();
+            await loadFeed();
+            await loadProjects();
+        } catch (e) {
+            addToast('error', t("The sample course could not be added"), e instanceof Error ? e.message : undefined);
+        } finally {
+            if (live.current) setAdding(false);
+        }
+    };
+    const english = (i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('en');
+    const rowRef = useRef<HTMLDivElement>(null);
+    const stacked = useRowOrStack(rowRef, sample ? [t("Create a course"), t("Try a sample course")] : [t("Create a course")]);
+    return (
+        <>
+            <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-white">{t("Create your first course")}</p>
+            {/* With no model the AI cannot plan anything yet, so the line
+                speaks for the sample instead, and says its language before the
+                press, not under the buttons. */}
+            <p className="mx-auto mt-2 max-w-md text-base text-slate-600 dark:text-slate-300">
+                {!sample
+                    ? t("Say what you want to learn. The AI plans the course and writes your first lesson.")
+                    : english
+                        ? t("The sample course is ready to study now: lessons, questions and flashcards.")
+                        : t("The sample course, in English, is ready to study now: lessons, questions and flashcards.")}
+            </p>
+            {/* One group: the alternative outlined, the primary last; one row
+                when both fit, else an even stack. The sample is the primary
+                when offered: it is the one that works now (Create a course
+                still opens, says no model is connected, and imports a file). */}
+            <div ref={rowRef} className={stacked ? 'mt-5 flex flex-col gap-2' : 'mt-5 flex flex-wrap justify-center gap-2'}>
+                <Button variant={sample ? 'neutral' : 'primary'} size="lg" block={stacked} disabled={adding} onClick={() => navigate('/projects', { state: { create: true, form: true } })}>
+                    {t("Create a course")}
+                </Button>
+                {sample && (
+                    <Button variant="primary" size="lg" block={stacked} busy={adding} onClick={() => void openSample()}>
+                        {t("Try a sample course")}
+                    </Button>
+                )}
+            </div>
+        </>
     );
 }
