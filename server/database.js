@@ -166,40 +166,51 @@ function pruneBackups() {
  *  keeps from finishing, a write lock it holds, or a WAL that is not empty
  *  after it, takes `VACUUM INTO` instead, and so does a library whose unused
  *  pages may still hold moved credentials (COMPACT_PENDING): a file copy
- *  carries those pages, VACUUM INTO writes only live rows. Returns which way
- *  it went. */
+ *  carries those pages, VACUUM INTO writes only live rows. A copy that fails
+ *  takes VACUUM INTO as well. Returns which way it went. */
 function snapshotInto(partial) {
   const compactPending = !!db.prepare('SELECT 1 FROM settings WHERE key = ?').get(COMPACT_PENDING);
   const [cp] = compactPending ? [] : db.pragma('wal_checkpoint(TRUNCATE)');
-  let copied = false;
-  if (cp?.busy === 0) {
-    try { db.exec('BEGIN IMMEDIATE'); } catch { /* another writer: VACUUM INTO needs only a read */ }
-    if (db.inTransaction) {
-      try {
-        const wal = statSync(`${DB_FILE}-wal`, { throwIfNoEntry: false });
-        if (!wal || wal.size === 0) {
-          copyFileSync(DB_FILE, partial);
-          copied = true;
+  try {
+    let copied = false;
+    if (cp?.busy === 0) {
+      try { db.exec('BEGIN IMMEDIATE'); } catch { /* another writer: VACUUM INTO needs only a read */ }
+      if (db.inTransaction) {
+        try {
+          const wal = statSync(`${DB_FILE}-wal`, { throwIfNoEntry: false });
+          if (!wal || wal.size === 0) {
+            copyFileSync(DB_FILE, partial);
+            copied = true;
+          }
+        } finally {
+          db.exec('ROLLBACK');
         }
-      } finally {
-        db.exec('ROLLBACK');
       }
     }
-  }
-  if (!copied) {
-    db.prepare('VACUUM INTO ?').run(partial);
-    return 'vacuum';
-  }
-  // The copy carries the library's WAL mark in its header; VACUUM INTO's
-  // copy never did. Set back to a plain file, so it opens (and is scrubbed,
-  // below) the way those always were, with no -wal beside it.
-  try {
-    const copy = new Database(partial);
-    try { copy.pragma('journal_mode = DELETE'); } finally { copy.close(); }
-  } finally {
+    if (copied) {
+      // The copy carries the library's WAL mark in its header; VACUUM INTO's
+      // copy never did. Set back to a plain file, so it opens (and is
+      // scrubbed, below) the way those always were, with no -wal beside it.
+      try {
+        const copy = new Database(partial);
+        try { copy.pragma('journal_mode = DELETE'); } finally { copy.close(); }
+      } finally {
+        dropJournals(partial);
+      }
+      return 'copy';
+    }
+  } catch {
+    // A copy that failed (a scanner holding the new file, a read error) does
+    // not refuse the start: VACUUM INTO writes the snapshot its own way, and
+    // says so itself if it cannot either.
+    if (db.inTransaction) {
+      try { db.exec('ROLLBACK'); } catch { /* VACUUM INTO below refuses inside one */ }
+    }
+    rmSync(partial, { force: true });
     dropJournals(partial);
   }
-  return 'copy';
+  db.prepare('VACUUM INTO ?').run(partial);
+  return 'vacuum';
 }
 
 /** The -wal, -shm and -journal SQLite may leave beside a copy, a crash

@@ -47,11 +47,20 @@ writeFileSync(launcher, [
     `process.env.DB_PATH = ${JSON.stringify(dbPath)};`,
     `process.env.DATA_DIR = ${JSON.stringify(scratch)};`,
     `process.env.VAULT_ROOT = ${JSON.stringify(join(scratch, 'vault'))};`,
+    // GATE_FAIL_COPY: the snapshot's file copy fails, as when a scanner holds
+    // the new file; fs is patched before the module binds its imports.
+    `if (process.env.GATE_FAIL_COPY) {`,
+    `    const { createRequire, syncBuiltinESMExports } = await import('node:module');`,
+    `    const fs = createRequire(import.meta.url)('node:fs');`,
+    `    const copy = fs.copyFileSync;`,
+    `    fs.copyFileSync = (from, to, ...rest) => { if (String(to).endsWith('.partial')) throw Object.assign(new Error('held by another program'), { code: 'EBUSY' }); return copy(from, to, ...rest); };`,
+    `    syncBuiltinESMExports();`,
+    `}`,
     // GATE_DB_MODULE names another copy of the module (the pre-fix one, for the control run).
     `const { default: db } = await import(${JSON.stringify(pathToFileURL(join(root, 'server', process.env.GATE_DB_MODULE || 'database.js')).href)});`,
     'db.close();',
 ].join('\n'));
-const boot = () => spawnSync(process.execPath, [launcher], { cwd: root, encoding: 'utf8' });
+const boot = (env = {}) => spawnSync(process.execPath, [launcher], { cwd: root, encoding: 'utf8', env: { ...process.env, ...env } });
 const markerIn = (file) => {
     const db = new Database(file, { readonly: true });
     try { return db.prepare('SELECT v FROM gate_marker').get()?.v; } finally { db.close(); }
@@ -107,6 +116,24 @@ for (const [label, holdRead] of [['the checkpoint finishes', false], ['a reader 
     check(`${label}: the snapshot is a plain file, nothing beside it`, mark === '1,1' && !existsSync(`${snap}-wal`) && !existsSync(`${snap}-shm`), `header ${mark}`);
     const leftover = readdirSync(scratch).filter((f) => f.includes('.partial'));
     check(`${label}: no half-made copy or journal of one is left`, leftover.length === 0, leftover.join());
+}
+
+// A file copy that fails (a scanner holding the new file) is not a refused
+// start: the snapshot is taken by VACUUM INTO instead, as before the copy.
+{
+    const ver = '0.0.4-gate';
+    const snap = `${dbPath}.pre-${ver}.bak`;
+    const db = new Database(dbPath);
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(ver);
+    db.prepare("DELETE FROM settings WHERE key = 'migration_attempt'").run();
+    db.prepare('UPDATE gate_marker SET v = ?').run(`before ${ver}`);
+    db.close();
+    const run = boot({ GATE_FAIL_COPY: '1' });
+    check('a file copy that fails: the start still succeeds', run.status === 0, (run.stderr || '').slice(0, 300));
+    check('…the snapshot is taken by VACUUM INTO and holds the library', /\(vacuum\)/.test(run.stdout || '') && existsSync(snap) && markerIn(snap) === `before ${ver}`,
+        (run.stdout || '').split('\n').find((l) => l.includes('Snapshot')) || 'no snapshot line');
+    const leftover = readdirSync(scratch).filter((f) => f.includes('.partial'));
+    check('…and no half-made copy is left', leftover.length === 0, leftover.join());
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle briefly */ }
