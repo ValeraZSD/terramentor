@@ -68,7 +68,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         kind: card.kind,
         feedItemId: card.kind === 'question' ? card.feedItemId : null,
         nodeId: card.nodeId,
-        result: { correct: result.correct, answer: result.answer, gradedBy: result.gradedBy },
+        result: { correct: result.correct, answer: result.answer, gradedBy: result.gradedBy, ...(result.helped ? { helped: true } : {}) },
         attemptId,
         // A bank question is named by its uuid, not only by its key's
         // position: a sibling reported from this page moves the positions.
@@ -132,7 +132,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                     </p>
                 )}
                 <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
-                    surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote}
+                    surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote} helpKey={card.key}
                     onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)} />
                 {continueButton}
             </div>
@@ -160,7 +160,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             onOpenNode={() => openProjectNode(card.projectId, card.nodeId)}
         >
             <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
-                surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote}
+                surface={isRecall ? 'feed-recall' : 'feed-question'} report={report} reportedNote={reportedNote} helpKey={card.key}
                 onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)} />
             {continueButton}
         </FeedCardShell>

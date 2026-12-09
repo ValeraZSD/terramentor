@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useEffect } from 'react';
-import type { ReactNode, RefObject, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent } from 'react';
+import type { CSSProperties, ReactNode, RefObject, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { usePortalAccent } from '../../hooks/usePortalAccent';
@@ -117,6 +117,55 @@ export function placePopover(
     };
 }
 
+/** Room for the phone's own Copy / Select all menu and its gap, by a selection. */
+export const TOUCH_MENU_ROOM = 64;
+/** Room for the drag handles that hang under a selection's last line. */
+export const TOUCH_HANDLE_ROOM = 32;
+/** The foot of the page Chrome on Android may cover with its "Touch to Search" bar. */
+export const TOUCH_BOTTOM_KEEP = 88;
+
+/**
+ * Where a page's own offer goes beside a selection made with a finger.
+ *
+ * Three things the page cannot reach sit around such a selection: the phone's
+ * Copy / Select all menu (above the selection when it fits there, else below
+ * it, on Android and iOS alike), the drag handles under its last line, and on
+ * Android, when the learner has Touch to Search on, Chrome's search bar laid
+ * over the foot of the page. A bar pinned to the bottom of the screen sat
+ * under that search bar, so on such a phone nothing of the app showed at all.
+ *
+ * So the offer goes under the selection, past its handles (and past the
+ * system menu when that went below too); when that would land in the foot
+ * `bottomKeep` keeps clear, above the selection, past the system menu; when
+ * neither fits (a selection taller than the screen, or one that starts in the
+ * foot itself) just above the foot, over the selected text. Centred on the
+ * line it stands by, inside the bounds.
+ * Pure, so the gate runs the cases a phone would.
+ */
+export function placeTouchOffer(
+    first: Box,
+    last: Box,
+    size: { width: number; height: number },
+    bounds: Box,
+    { bottomKeep = TOUCH_BOTTOM_KEEP, margin = MARGIN }: { bottomKeep?: number; margin?: number } = {},
+): { left: number; top: number; side: 'below' | 'above' | 'over' } {
+    const minY = bounds.top + margin;
+    const maxY = bounds.bottom - Math.max(margin, bottomKeep);
+    // The system menu takes the room above the selection when there is enough.
+    const menuAbove = first.top - bounds.top >= TOUCH_MENU_ROOM;
+    const below = last.bottom + TOUCH_HANDLE_ROOM + (menuAbove ? 0 : TOUCH_MENU_ROOM);
+    const above = first.top - (menuAbove ? TOUCH_MENU_ROOM : margin) - size.height;
+    let top: number, line: Box, side: 'below' | 'above' | 'over';
+    if (below + size.height <= maxY) { top = below; line = last; side = 'below'; }
+    // A selection whose first line is itself in the foot: above it is still the foot.
+    else if (above >= minY && above + size.height <= maxY) { top = above; line = first; side = 'above'; }
+    else { top = Math.max(minY, maxY - size.height); line = last; side = 'over'; }
+    const width = Math.min(size.width, Math.max(0, bounds.right - bounds.left - 2 * margin));
+    const centre = (line.left + line.right) / 2;
+    const left = Math.max(bounds.left + margin, Math.min(centre - width / 2, bounds.right - margin - width));
+    return { left, top, side };
+}
+
 /**
  * The part of the screen a floating menu may use, in the coordinates of a
  * `position: fixed` box: the VISUAL viewport (what is on the glass after
@@ -138,6 +187,18 @@ export function popoverBounds(): Box {
         right: x + w - inset('right'),
         bottom: y + h - inset('bottom'),
     };
+}
+
+/** What a touch offer keeps clear at the foot of the screen: Chrome's search
+ *  bar, or the task dock when that stands taller. The dock publishes its height
+ *  (`--task-dock-h`, set on the root while it shows) and floats 0.75rem off
+ *  the bottom edge (`safe-bottom-3`); the safe area is already out of the bounds. */
+export function touchBottomKeep(): number {
+    const root = document.documentElement;
+    const dock = parseFloat(root.style.getPropertyValue('--task-dock-h')) || 0;
+    if (dock <= 0) return TOUCH_BOTTOM_KEEP;
+    const rem = parseFloat(getComputedStyle(root).fontSize) || 16;
+    return Math.max(TOUCH_BOTTOM_KEEP, dock + 0.75 * rem + MARGIN);
 }
 
 /** Calls `fn` when the visual viewport moves or resizes (a keyboard opens, a
@@ -563,14 +624,16 @@ export const FLOAT_LAYER = 'z-[110]';
 
 /**
  * A surface that floats from a piece of SELECTED TEXT rather than a button
- * (Explain on a lesson's selection). With a pointer it sits under the
+ * (Explain on a selection of course text). With a pointer it sits under the
  * selection's last line, placed by `placePopover` inside `popoverBounds()` and
  * following the page's scroll, the visual viewport and its own growth (an
- * answer that typesets late). Under a finger it is a bar along the bottom of
- * the screen instead: the phone draws its own Copy / Look Up menu at the
- * selection, a page cannot add a button to that menu, and anything placed
- * there would sit under it. Focus, keys and closing stay with the caller: the
- * offer must not take focus from the selection it was made for.
+ * answer that typesets late). Under a finger the OFFER (`role` toolbar) is
+ * placed by `placeTouchOffer`, clear of the phone's own menu, the selection's
+ * handles and Chrome's search bar at the foot of the page, and follows the
+ * selection as the page scrolls; the opened panel (`role` dialog) is a bar
+ * along the bottom of the screen, above the dock and the soft keyboard. Focus,
+ * keys and closing stay with the caller: the offer must not take focus from
+ * the selection it was made for.
  */
 export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, label, role, className, onPointerDown, onMouseDown, children }: {
     open: boolean;
@@ -589,27 +652,57 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
     children: ReactNode;
 }) {
     const [place, setPlace] = useState<{ left: number; top: number; maxHeight?: number; away: boolean } | null>(null);
-    const { anchor: accentAnchor, accent } = usePortalAccent(open);
+    const { anchor: accentAnchor, accent: mountAccent } = usePortalAccent(open);
+    // The accent of the selected text itself: mounted once in the layout, the
+    // surface would otherwise wear the app's accent beside a feed card dressed
+    // in its course's colour. Read every render (the selection moves between
+    // cards); a string, so an unchanged colour sets no state.
+    const [textAccent, setTextAccent] = useState('');
+    useLayoutEffect(() => {
+        if (!open) return;
+        const at = rangeRef.current?.startContainer;
+        const el = at ? (at.nodeType === 1 ? at as Element : at.parentElement) : null;
+        const cs = el?.isConnected ? getComputedStyle(el) : null;
+        setTextAccent(cs ? `${cs.getPropertyValue('--accent-rgb').trim()}|${cs.getPropertyValue('--accent-fg-rgb').trim()}` : '');
+    });
+    const [textRgb = '', textFg = ''] = textAccent.split('|');
+    const accent = textRgb || textFg ? ({ '--accent-rgb': textRgb, '--accent-fg-rgb': textFg } as CSSProperties) : mountAccent;
+    // Under a finger an opened panel is a sheet along the bottom; the offer
+    // stands by the selection, as it does under a pointer.
+    const sheet = touch && role === 'dialog';
     const measure = useCallback(() => {
         const box = surfaceRef.current, range = rangeRef.current;
-        if (touch || !box || !range) return;
+        if (sheet || !box || !range) return;
+        // The selected text left the page (its card was dealt away, the topic
+        // changed): the range has collapsed onto where it was cut out, whose
+        // rectangle reads as the screen's corner. An offer goes with it; an
+        // opened panel stays where it stood.
+        if (range.collapsed) {
+            setPlace(was => (was && !was.away ? { ...was, away: true } : was));
+            return;
+        }
         const rects = range.getClientRects();
         const r = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
+        const first = rects.length ? rects[0] : r;
         const bounds = popoverBounds();
+        const edges = (b: DOMRect) => ({ left: b.left, top: b.top, right: b.right, bottom: b.bottom });
         // The full height, not the capped one: a cap measured as the size
         // would never let the panel grow back.
-        const p = placePopover(
-            { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
-            { width: box.offsetWidth, height: box.scrollHeight },
-            bounds,
-            { gap: 8, rtl: isRtl(box) },
-        );
+        const size = { width: box.offsetWidth, height: box.scrollHeight };
+        const p: { left: number; top: number; maxHeight?: number } = touch
+            ? placeTouchOffer(edges(first), edges(r), size, bounds, { bottomKeep: touchBottomKeep() })
+            : placePopover(edges(r), size, bounds, { gap: 8, rtl: isRtl(box) });
         // Scrolled out of sight, the selection takes its offer with it rather
-        // than leaving it pinned to the screen's edge over other text.
-        const away = r.bottom < bounds.top || r.top > bounds.bottom;
+        // than leaving it pinned to the screen's edge over other text: off the
+        // screen, or past the edge of a box that scrolls it (a topic's notes
+        // scroll inside their own frame).
+        const at = range.startContainer;
+        const home = at.nodeType === 1 ? at as HTMLElement : at.parentElement;
+        const away = r.bottom < bounds.top || first.top > bounds.bottom
+            || (!!home && scrolledAway(home, { top: first.top, bottom: r.bottom } as DOMRect));
         setPlace(was => (was && was.left === p.left && was.top === p.top && was.maxHeight === p.maxHeight && was.away === away
             ? was : { left: p.left, top: p.top, maxHeight: p.maxHeight, away }));
-    }, [rangeRef, surfaceRef, touch]);
+    }, [rangeRef, surfaceRef, touch, sheet]);
     // Under a finger: how far the soft keyboard covers the bottom of the
     // layout viewport (where the layout does not shrink for it), so the bar
     // and its card field sit above the keyboard, not behind it. Under 80 px it
@@ -630,7 +723,7 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
     // Every render: what it holds changes its size (offer, answer, card line).
     useLayoutEffect(() => { if (open) measure(); });
     useEffect(() => {
-        if (!open || touch) return;
+        if (!open || sheet) return;
         window.addEventListener('scroll', measure, true);
         window.addEventListener('resize', measure);
         const unfollow = followVisualViewport(measure);
@@ -642,10 +735,10 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
             unfollow();
             grows?.disconnect();
         };
-    }, [open, touch, measure, surfaceRef]);
+    }, [open, sheet, measure, surfaceRef]);
     if (!open) return <span ref={accentAnchor} className="hidden" aria-hidden="true" />;
-    const style = touch
-        ? { ...accent, bottom: lift > 0 ? `calc(0.75rem + ${lift}px)` : 'calc(0.75rem + var(--task-dock-h, 0px) + var(--safe-bottom))' }
+    const style = sheet
+        ?{ ...accent, bottom: lift > 0 ? `calc(0.75rem + ${lift}px)` : 'calc(0.75rem + var(--task-dock-h, 0px) + var(--safe-bottom))' }
         : {
             ...accent,
             left: place?.left ?? -9999,
@@ -663,7 +756,7 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
             tabIndex={-1}
             data-selection-explain=""
             className={cx(
-                touch ? 'fixed inset-x-3 mx-auto max-w-md' : 'fixed max-w-[min(24rem,calc(100vw-1rem))]',
+                sheet ? 'fixed inset-x-3 mx-auto max-w-md' : 'fixed max-w-[min(24rem,calc(100vw-1rem))]',
                 FLOAT_LAYER,
                 framed ? MENU_SURFACE : 'rounded-lg',
                 'outline-none',

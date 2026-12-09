@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2, Loader2,
@@ -144,22 +144,45 @@ function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; 
     );
 }
 
-/** One request per message for its cards or its links, kept for the page's life. */
-const checksByTurn = new Map<string, AssistantCheck[]>();
-function useChecks(key: string, ask: () => Promise<AssistantCheck[]>, enabled: boolean): (AssistantCheck | undefined)[] | null {
-    const [checks, setChecks] = useState<AssistantCheck[] | null>(() => checksByTurn.get(key) ?? null);
+/**
+ * Each item's own check, kept for the page's life. `ids` name exactly what is
+ * asked, one per item and in the order `ask` answers them: an item is given
+ * only the verdict asked about it, so a card a growing message adds waits for
+ * its own check instead of borrowing an earlier card's. Undefined = still
+ * checking.
+ */
+const checkByItem = new Map<string, AssistantCheck>();
+/** Which request gave each item its verdict: an older one answering late never replaces a newer one's. */
+const checkRequestOf = new Map<string, number>();
+let lastCheckRequest = 0;
+/** Every mounted preview, told when a verdict lands, even one from a request it has moved on from. */
+const checkListeners = new Set<() => void>();
+function useChecks(ids: readonly string[], ask: () => Promise<AssistantCheck[]>, enabled: boolean): (AssistantCheck | undefined)[] {
+    const key = JSON.stringify(ids);
+    const [, settled] = useReducer((n: number) => n + 1, 0);
+    useEffect(() => { checkListeners.add(settled); return () => { checkListeners.delete(settled); }; }, []);
+    // A failed request is not kept for the page: a later mount asks again.
+    const [failed, setFailed] = useState<{ key: string; check: AssistantCheck } | null>(null);
     useEffect(() => {
-        if (!enabled || checksByTurn.has(key)) return;
+        if (!enabled || ids.every(id => checkByItem.has(id))) return;
         let live = true;
+        const request = ++lastCheckRequest;
         ask()
-            .then(list => { checksByTurn.set(key, list); if (live) setChecks(list); })
-            // The request itself failed: say so per item rather than spin for ever.
-            .catch(e => { if (live) setChecks([{ verdict: 'unchecked', reason: e instanceof Error ? e.message : String(e) }]); });
+            .then(list => {
+                ids.forEach((id, i) => {
+                    if (!list[i] || (checkRequestOf.get(id) ?? 0) > request) return;
+                    checkByItem.set(id, list[i]);
+                    checkRequestOf.set(id, request);
+                });
+                checkListeners.forEach(notify => notify());
+            })
+            // The request itself failed: say so for each item it asked about rather than spin for ever.
+            .catch(e => { if (live) setFailed({ key, check: { verdict: 'unchecked', reason: e instanceof Error ? e.message : String(e) } }); });
         return () => { live = false; };
-        // `ask` is rebuilt every render; the key says what it asks about.
+        // `ask` is rebuilt every render; the ids say what it asks about.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key, enabled]);
-    return checks;
+    return ids.map(id => checkByItem.get(id) ?? (failed?.key === key ? failed.check : undefined));
 }
 
 type CardOutcome = NonNullable<ReturnType<typeof outcomes.get>>;
@@ -313,7 +336,7 @@ export function CompareCardAdd({ card, labels, turnKey }: { card: CompareCardPro
     // One request per direction: in one, the checker would read each
     // direction's answer as the other's question, and neither pass is cold.
     // Keyed by exactly what is asked: a reverse that changes is asked again.
-    const checks = useChecks(`${key}:check:${JSON.stringify(asked)}`, () => Promise.all(asked.map(c => api.checkAssistantProposals({ cards: [c] }).then(r => r.cards[0]))), label != null);
+    const checks = useChecks(asked.map(c => `${key}:check:${JSON.stringify(c)}`), () => Promise.all(asked.map(c => api.checkAssistantProposals({ cards: [c] }).then(r => r.cards[0]))), label != null);
     const check = compareCheck(checks, card.reverse !== null, {
         reverse: why => (why ? t("asked the other way round, {{reason}}", { reason: why }) : t("asked the other way round, a second AI disagreed")),
         unchecked: why => (why ? t("the translation could not be checked ({{reason}})", { reason: why }) : t("the translation could not be checked")),
@@ -339,9 +362,9 @@ export function CardProposals({ cards, labels, turnKey }: { cards: CardProposal[
     const shown = cards.map((card, i) => ({ card, i, label: labels[card.nodeId] }))
         .filter(x => x.label?.kind === 'topic' || x.label?.kind === 'stage');
     // All of a message's cards in one request: the server asks one cold pass
-    // per topic rather than one per card.
-    const checkKey = `${turnKey}:cards:${shown.map(x => `${x.card.nodeId}|${x.card.front}|${x.card.back}`).join('\u0000')}`;
-    const checks = useChecks(checkKey,
+    // per topic rather than one per card. Each card is named by what is asked
+    // about it, so the verdict it shows is its own.
+    const checks = useChecks(shown.map(x => `${turnKey}:card:${JSON.stringify([x.card.nodeId, x.card.front, x.card.back])}`),
         () => api.checkAssistantProposals({ cards: shown.map(x => ({ nodeId: x.card.nodeId, front: x.card.front, back: x.card.back })) }).then(r => r.cards),
         shown.length > 0);
     if (!shown.length) return null;
@@ -349,7 +372,7 @@ export function CardProposals({ cards, labels, turnKey }: { cards: CardProposal[
         <div className="space-y-2">
             {shown.map((x, k) => (
                 <CardPreview key={x.i} card={x.card} label={x.label!} turnKey={turnKey} index={x.i}
-                    check={checks ? (checks[k] ?? checks[0]) : undefined} />
+                    check={checks[k]} />
             ))}
         </div>
     );
@@ -1611,7 +1634,7 @@ function RememberPreview({ sentence, turnKey, index, conversationId, onEdit }: {
 export function LinkProposals({ links, labels, turnKey }: { links: LinkProposal[]; labels: Record<number, TopicLabel>; turnKey: string }) {
     const shown = links.map((l, i) => ({ l, i, label: labels[l.nodeId] }))
         .filter(x => x.label && x.label.projectId === x.l.projectId);
-    const checks = useChecks(`${turnKey}:links:${shown.map(x => x.l.url).join(' ')}`,
+    const checks = useChecks(shown.map(x => `${turnKey}:link:${x.l.url}`),
         () => api.checkAssistantProposals({ links: shown.map(x => x.l.url) }).then(r => r.links),
         shown.length > 0);
     if (!shown.length) return null;
@@ -1619,7 +1642,7 @@ export function LinkProposals({ links, labels, turnKey }: { links: LinkProposal[
         <div className="space-y-2">
             {shown.map((x, k) => (
                 <LinkPreview key={x.i} link={x.l} label={x.label!} turnKey={turnKey} index={x.i}
-                    check={checks ? (checks[k] ?? checks[0]) : undefined} />
+                    check={checks[k]} />
             ))}
         </div>
     );

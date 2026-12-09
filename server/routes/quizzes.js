@@ -354,11 +354,12 @@ app.post('/api/ai/explain-question', async (req, res) => {
     }
 });
 
-// What a piece of a lesson means, on the learner's press after selecting it
-// (src/components/feed/SelectionExplain.tsx). Blocking and stored nowhere, for
+// What a piece of a course's text means, on the learner's press after selecting
+// it (src/components/SelectionExplain.tsx). Blocking and stored nowhere, for
 // the same reasons as explain-question: one short answer, never a chat turn.
-// The client sends the selection, the sentence around it and the lesson part
-// it sits in, each bounded here as they are there (src/utils/lessonSelection.ts).
+// The client sends the selection, the sentence around it and the text it sits
+// in (a lesson part, an answered question, a topic's text, a card: `kind`),
+// each bounded here as they are there (src/utils/lessonSelection.ts).
 // The course, its languages, the learner's profile and the topic's place come
 // from the library (nodeContext), so the answer fits this learner and this
 // lesson rather than the sentence alone. A one-to-three-sentence answer reads
@@ -368,6 +369,10 @@ app.post('/api/ai/explain-question', async (req, res) => {
 export const EXPLAIN_SELECTION_MAX = 300;
 export const EXPLAIN_SENTENCE_MAX = 600;
 export const EXPLAIN_PART_MAX = 4000;
+// What the text around the selection is (the client's `EXPLAIN_KINDS`): the
+// prompt names it, so a question's answer and feedback are read as that and
+// not as a lesson. Anything else is a lesson part, as before kinds existed.
+export const EXPLAIN_KINDS = ['lesson', 'question', 'text', 'card'];
 app.post('/api/ai/explain-selection', async (req, res) => {
     const squash = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
     const text = squash(req.body?.text);
@@ -385,14 +390,19 @@ app.post('/api/ai/explain-selection', async (req, res) => {
     // in the part word for word. Searched in the squashed part, cut only at a
     // megabyte (far past any lesson part; squashing a 25 MB body would hold the
     // server for a second), so a selection far down a long part is found.
-    const whole = squash(typeof req.body?.part === 'string' ? req.body.part.slice(0, EXPLAIN_PART_MAX * 256) : '');
+    // A question not answered yet (a card not turned): the selected words and
+    // their sentence only, never its options or the rest of it, whatever the
+    // client sent, and the prompt says not to answer it.
+    const unanswered = req.body?.unanswered === true;
+    const whole = unanswered ? '' : squash(typeof req.body?.part === 'string' ? req.body.part.slice(0, EXPLAIN_PART_MAX * 256) : '');
     const found = whole.indexOf(sentence);
     const at = Math.max(0, found >= 0 ? found : whole.indexOf(text));
     const from = Math.min(Math.max(0, at - Math.floor(EXPLAIN_PART_MAX / 2)), Math.max(0, whole.length - EXPLAIN_PART_MAX));
     const part = whole.slice(from, from + EXPLAIN_PART_MAX);
+    const kind = EXPLAIN_KINDS.includes(req.body?.kind) ? req.body.kind : 'lesson';
     try {
         const { text: context, manifest } = nodeContext(nodeId, { call: 'explain.selection', completedTopics: true });
-        const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part });
+        const { system, user } = AI_PROMPTS.explain_selection(node.title, text, sentence, getNodeLanguage(nodeId), { context, part, kind, unanswered });
         const explanation = await generateResponse(user, system, [], { operation: 'explain', job: 'conversation', callId: 'explain.selection', manifest });
         if (!explanation || !explanation.trim()) {
             return res.status(502).json(keyed('The model returned an empty explanation. Try again.'));

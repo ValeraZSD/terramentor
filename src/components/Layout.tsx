@@ -40,6 +40,7 @@ import { ContentLang } from '../utils/contentLang';
 import OwnLine from './ui/OwnLine';
 import { ConnectionLine } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
+import SelectionExplain from './SelectionExplain';
 
 const ASSISTANT_WIDTH_KEY = 'assistant.width';
 
@@ -717,6 +718,12 @@ export default function Layout({ children }: { children: ReactNode }) {
                 reload — at the root, because a run is reached from the dock on
                 any page and outlives the grid that started it. */}
             <CreationRunHost />
+
+            {/* Explain on selected course text, for every region that marks
+                itself (`explainRegion`): one host, so each new place a course
+                is read needs its attributes and nothing more. Not in an exam:
+                there it would be an answer key. */}
+            {!examFocus && <SelectionExplain />}
         </div>
 
         {/* Outside the app column, so a docked assistant takes real layout space

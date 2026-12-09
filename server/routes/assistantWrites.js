@@ -21,8 +21,8 @@ const app = routeTable('assistantWrites');
 app.post('/api/assistant/cards', async (req, res) => {
     const { nodeId, front, back, extra } = req.body || {};
     // A back the learner typed is theirs to get wrong: no model checks it and
-    // no model's name goes on it (a card made from a lesson selection with no
-    // model in the app, src/components/feed/SelectionExplain.tsx).
+    // no model's name goes on it (a card made from selected text with no
+    // model in the app, src/components/SelectionExplain.tsx).
     const byLearner = req.body?.byLearner === true;
     try {
         if (front && back && !byLearner) {
