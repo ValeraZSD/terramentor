@@ -982,7 +982,8 @@ export function pendingVisual(nodeId, { near = false } = {}) {
 // compiled once.
 const unreadLessonStmts = new Map();
 function unreadLessons(nodeId, near) {
-    let stmt = unreadLessonStmts.get(near);
+    const key = near ? 'near' : 'all';
+    let stmt = unreadLessonStmts.get(key);
     if (!stmt) {
         stmt = db.prepare(`
             SELECT id, content, meta FROM feed_items
@@ -990,7 +991,7 @@ function unreadLessons(nodeId, near) {
             ORDER BY seq
             ${near ? `LIMIT ${NEAR_VISUAL_LESSONS}` : ''}
         `);
-        unreadLessonStmts.set(near, stmt);
+        unreadLessonStmts.set(key, stmt);
     }
     return stmt.all(nodeId);
 }

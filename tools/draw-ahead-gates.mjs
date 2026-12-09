@@ -189,9 +189,12 @@ check('…and it hands over the brief itself, word for word', pendingVisual(node
     const realPrepare = db.prepare;
     let compiled = 0;
     db.prepare = function (sql) { if (/FROM feed_items/.test(sql) && /kind = 'lesson'/.test(sql) && /ORDER BY seq/.test(sql)) compiled++; return realPrepare.call(this, sql); };
-    try { for (let i = 0; i < 3; i++) { pendingVisual(node); pendingVisual(node, { near: true }); } }
+    // Counted from a cold start of the near shape, so a counter that stopped
+    // matching the statement (0) fails rather than passes.
+    const got = [];
+    try { for (let i = 0; i < 3; i++) { got.push(pendingVisual(node), pendingVisual(node, { near: true })); } }
     finally { db.prepare = realPrepare; }
-    check('…reading the lessons through statements compiled once, not on every call', compiled <= 2, `${compiled} compiles over 6 calls`);
+    check('…reading the lessons through statements compiled once, not on every call', compiled >= 1 && compiled <= 2 && got.every((g) => g?.brief === ANIM), `${compiled} compiles over 6 calls, ${got.filter((g) => g?.brief === ANIM).length}/6 found the brief`);
 }
 
 setSetting('feed_draw_ahead', 'false');
