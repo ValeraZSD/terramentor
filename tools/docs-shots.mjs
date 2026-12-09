@@ -407,6 +407,9 @@ export const STATES = {
             let s = el.parentElement;
             while (s && !(s.scrollHeight > s.clientHeight + 4 && /(auto|scroll)/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
             if (s) s.scrollTop += el.getBoundingClientRect().top - s.getBoundingClientRect().top - 8;
+            // A lesson's drawing waits, still, under its Play: the picture
+            // shows it playing, as the reader has it one press later.
+            for (const b of document.querySelectorAll('button[aria-label="Play the animation"], button[aria-label="Play the simulation"]')) b.click();
             await new Promise((r) => setTimeout(r, 2500));
             // An animation is shown at one fixed moment, the same in every run.
             for (const svg of document.querySelectorAll('svg')) if (svg.pauseAnimations && svg.querySelector('animate, animateMotion, animateTransform')) { svg.pauseAnimations(); svg.setCurrentTime(2.3); }
