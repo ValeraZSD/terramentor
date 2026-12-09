@@ -285,11 +285,13 @@ export function answerPhoto(projectId, { photo, picked, attemptId }) {
     const kindOf = (key) => (typeof key === 'string' && key ? kinds.get(keyOf(key))
         ?? (everyKind ??= sightKinds(sightTopics(projectId, { keepReported: true }), spellings)).get(keyOf(key)) : null);
     const pickedKind = kindOf(picked);
-    if (!pickedKind) throw statusError(400, 'Pick one of the topics offered');
     // The photo's own picture may sit under an earlier topic too; it is that
     // picture's kind that is asked (sightKinds counts a picture once).
     const shownKind = ownKind ?? [...kinds.values()].find(k => k.photos.some(x => x.p.hash === row.hash));
     const { duplicate, outcome } = recordOnce('sight', attemptId, () => {
+        // Checked inside, so a retry of an answer already written replays it
+        // even if the kind it picked has gone since.
+        if (!pickedKind) throw statusError(400, 'Pick one of the topics offered');
         const correct = pickedKind.key === shownKind?.key;
         // Proof once per photo: a course keeps a few photos per kind and
         // rounds come back to them, so an answer to a photo met before is
@@ -307,7 +309,7 @@ export function answerPhoto(projectId, { photo, picked, attemptId }) {
     // A retry answers with what was recorded, not with what it sent now.
     const correct = !!outcome?.correct;
     const pickedThen = kindOf(outcome?.picked) ?? pickedKind;
-    const other = correct || kinds.get(pickedThen.key) !== pickedThen ? null : comparisonPhoto(pickedThen, row, shownKind);
+    const other = correct || !pickedThen || kinds.get(pickedThen.key) !== pickedThen ? null : comparisonPhoto(pickedThen, row, shownKind);
     const label = shownKind?.label ?? kindLabel(row, own);
     return {
         correct,
