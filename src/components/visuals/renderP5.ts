@@ -429,12 +429,13 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
     let played = false;
     const play = () => {
         played = true;
-        frame.removeAttribute('tabindex');
+        frame.inert = false;
         frame.contentWindow?.postMessage({ __p5: token, type: 'play' }, '*');
     };
-    // Under the veil a sketch's own controls (a slider, a button) are not
-    // reached by Tab before the Play that covers them.
-    if (held) frame.tabIndex = -1;
+    // Under the veil a sketch's own controls (a slider, a button) are out of
+    // reach until the Play that covers them: not by Tab, and not by a screen
+    // reader's own reading either (a tabindex alone keeps only Tab out).
+    if (held) frame.inert = true;
 
     const onMessage = (e: MessageEvent<SandboxMessage>) => {
         if (!e.data || e.data.__p5 !== token || e.source !== frame.contentWindow) return;

@@ -114,7 +114,7 @@ const stubs = {
             },
             compileWidget: async () => ({ html: '', cached: false }),
             reportVisualBuildFailure: async () => ({ recorded: true }),
-            repairVisual: async () => ({ code: '' }),
+            repairVisual: async () => ({ code: globalThis.__repairAnswer ?? '' }),
             reportRepairUnusable: async () => ({}),
             reportVisual: async () => ({ id: null }),
             cancelTask: async () => ({}),
@@ -220,8 +220,9 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     check('…from its start (a fresh copy of the scene)', !!scene() && scene() !== before);
     check('…the strip is back', strip()?.style.visibility !== 'hidden', strip()?.getAttribute('style') ?? 'no strip');
     check('…and focus is on its pause button, not lost with the veil', window.document.activeElement === pauseButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
+    const played = scene();
     await resize(560);
-    check('after Play, a new width redraws it playing, not covered again', !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    check('after Play, a new width redraws it playing, not covered again', !veil() && scene()?.__paused === false && scene() !== played, `veil ${!!veil()}, paused ${scene()?.__paused}, redrawn ${scene() !== played}`);
     m.render({ ...lessonProps, code: SPEC2 });
     // Twice: the source is debounced, and act flushes the debounced value only
     // when the first settle ends, so the render runs in the second.
@@ -260,6 +261,35 @@ console.log('\n--- what is not veiled ---');
     m.unmount();
 }
 
+console.log('\n--- a repaired drawing, written back as its source ---');
+{
+    // The block's own fix comes back from its host as the new source (the
+    // lesson now holds the fixed scene), a debounce later. That is the same
+    // drawing, not a new one: a Play pressed on it before the source caught
+    // up holds through the next redraw.
+    const BROKEN = '<svg viewBox="0 0 10 10"><circle r="1"/></svg>';
+    globalThis.__repairAnswer = SPEC;
+    let m = null;
+    let props = { ...lessonProps, autoRepair: true, code: BROKEN };
+    let echo = null;
+    props.onRepaired = (_from, to) => { echo = () => { props = { ...props, code: to }; m.render(props); }; };
+    m = globalThis.__mount(host, props);
+    await settle(700);
+    await settle(400);
+    check('a scene the model fixed is drawn, held under Play (nobody asked for it)', !!scene() && !!veil() && !!echo, `scene ${!!scene()}, veil ${!!veil()}, echo ${!!echo}, ${text().slice(0, 120)}`);
+    await click(veil());
+    await settle(200);
+    await act(async () => { echo?.(); });
+    await settle(450);
+    await settle(700);
+    check('…its fix, written back as the source after Play, does not cover it again', !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    const beforeResize = scene();
+    await resize(500);
+    check('…nor does a redraw at a new width after that', !veil() && scene()?.__paused === false && scene() !== beforeResize, `veil ${!!veil()}, paused ${scene()?.__paused}, redrawn ${scene() !== beforeResize}`);
+    m.unmount();
+    globalThis.__repairAnswer = '';
+}
+
 console.log('\n--- motion reduced: still, a press or not ---');
 {
     window.document.documentElement.setAttribute('data-motion', 'reduce');
@@ -275,8 +305,9 @@ console.log('\n--- motion reduced: still, a press or not ---');
     check('…and Play is the explicit start it waits for', !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
     // A redraw after Play (a new width, a theme change) must not read "motion
     // reduced" as "arrives still" again: the reader already asked it to move.
-    await resize(520);
-    check('…and after Play, a new width redraws it still playing, not covered again', !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    const playedReduced = scene();
+    await resize(globalThis.__widths.block - 80);
+    check('…and after Play, a new width redraws it still playing, not covered again', !veil() && scene()?.__paused === false && scene() !== playedReduced, `veil ${!!veil()}, paused ${scene()?.__paused}, redrawn ${scene() !== playedReduced}`);
     m.unmount();
     window.document.documentElement.removeAttribute('data-motion');
 }
@@ -289,7 +320,7 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('…stops after its first frame, unless Play came first', /if \(STILL && !playAsked && window\.noLoop\) window\.noLoop\(\);/.test(p5));
     check('…and runs on the host\'s Play, the one new message it accepts', /e\.data\.type === 'play'/.test(p5) && /window\.loop\(\)/.test(p5));
     check('…its own reduced-motion stop is kept only for a sketch nobody veils and nobody set moving', /const stopForMotion = !still && !moving && motionReduced\(\);/.test(p5) && /if \(\$\{stopForMotion \? 'true' : 'false'\} && window\.noLoop\)/.test(p5));
-    check('…and under the veil the sketch is out of the Tab order until Play', /if \(held\) frame\.tabIndex = -1;/.test(p5) && /const play = \(\) => \{[^}]*frame\.removeAttribute\('tabindex'\)/.test(p5));
+    check('…and under the veil the sketch is out of reach (Tab and a screen reader) until Play', /if \(held\) frame\.inert = true;/.test(p5) && /const play = \(\) => \{[^}]*frame\.inert = false;/.test(p5));
     check('the renderer hands the shell its Play', /ctx\.onStill\?\.\(/.test(p5));
     check('the shell veils both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
 }

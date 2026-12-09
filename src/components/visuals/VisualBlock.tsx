@@ -603,7 +603,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 setRepairedCode(trimmed);
                 // Persist the fix against the block's original source so a
                 // reopened chat renders the corrected spec, not the broken one.
-                if (trimmed !== code.trim()) onRepaired?.(code, trimmed);
+                // Coming back as the source, it is still this drawing: it keeps
+                // whatever the reader had asked of it (Draw it, Play).
+                if (trimmed !== code.trim()) {
+                    ownRevisionRef.current = trimmed;
+                    onRepaired?.(code, trimmed);
+                }
             })
             .catch((e: unknown) => {
                 // A user-initiated cancel lands here too; leave the error card up
