@@ -34,7 +34,11 @@ export default function PlayOverlay({ label, onPlay, arriving = false }: {
             aria-label={label}
             title={label}
             onClick={(e) => onPlay(e.currentTarget.matches(':hover'))}
-            className={cx(VEIL, 'group cursor-pointer outline-none', arriving && 'vb-arrive')}
+            // No outline of its own, forced colours included (Tailwind's
+            // outline-none is a transparent one, which they paint): the card
+            // clips it to a stray line along the toolbar, and the disc's ring
+            // already shows the focus.
+            className={cx(VEIL, 'group cursor-pointer outline-none forced-colors:outline-0', arriving && 'vb-arrive')}
         >
             <Disc />
         </button>
@@ -74,10 +78,12 @@ export function PlayVeilLeaving({ lifted, onDone }: {
 
 const VEIL = cx(
     'vb-veil absolute inset-0 flex items-center justify-center',
-    // 40%: the picture reads as waiting and stays legible; at 55% a
-    // dark theme's drawing all but vanished. Higher contrast thins
-    // it further (index.css `.vb-veil`).
-    'bg-white/40 dark:bg-slate-900/40',
+    // 40% in light: the picture reads as waiting and stays legible. 25% in
+    // dark, where a drawing has less contrast to lose: the accent wave is
+    // 3.35:1 on the dark stage (5.36:1 on white), 40% left it at 2.0:1 and
+    // 25% keeps it at 2.4:1, near the light theme's 2.5:1. Higher contrast halves
+    // both (index.css `.vb-veil`).
+    'bg-white/40 dark:bg-slate-900/25',
 );
 
 /**

@@ -381,6 +381,8 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     const overlay = read('src/components/ui/PlayOverlay.tsx');
     check('the fading veil\'s disc keeps the size the press left it, grown under a resting pointer (no shrink as it fades)', /onPlay\(e\.currentTarget\.matches\(':hover'\)\)/.test(overlay) && /lifted && 'can-hover:motion-on:scale-105'/.test(overlay) && /hovered \? 'lifted' : 'rest'/.test(block));
     check('the veil\'s fade is short and stops for reduced motion',/\.vb-veil-leave \{\s*animation: vb-veil-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-veil-leave \{\s*animation: none;/.test(css));
+    check('the veil button draws no outline of its own in forced colours (the disc shows the focus)', /'group cursor-pointer outline-none forced-colors:outline-0'/.test(overlay));
+    check('the dark veil is lighter than the light one (the drawing has less contrast to lose), halved again for higher contrast', /'bg-white\/40 dark:bg-slate-900\/25'/.test(overlay) && /html\[data-contrast="more"\]\.dark \.vb-veil \{\s*background-color: rgb\(var\(--c-slate-900\) \/ 0\.12\);/.test(css));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the OS will */ }

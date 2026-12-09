@@ -1412,7 +1412,7 @@ html[data-contrast="more"] .vb-veil {
   background-color: rgb(var(--c-white) / 0.2);
 }
 html[data-contrast="more"].dark .vb-veil {
-  background-color: rgb(var(--c-slate-900) / 0.2);
+  background-color: rgb(var(--c-slate-900) / 0.12);
 }
 /* Delay and duration arrive inline from arrival.ts (they win over the
    shorthand's own zero/defaults — inline longhands out-rank a stylesheet). */
