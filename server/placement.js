@@ -61,11 +61,13 @@
 import db from './database.js';
 import { applySeededPrior, forgetSeed, GUESS_BY_QUESTION_TYPE } from './mastery.js';
 import { layTopicDates } from './scheduling.js';
-import { AI_PROMPTS, aiProvenanceFields, buildNodeContext, questionSource, generateResponse, checkAnswerWithAI } from './ai.js';
+import { AI_PROMPTS, aiProvenanceFields, questionSource, generateResponse, checkAnswerWithAI, graderUnreached } from './ai.js';
+import { nodeContext } from './promptContext.js';
 import { parseQuestionReply, normalizeChoice, sanitizeExplanation } from './agentic.js';
 import { questionDefects, verifyQuestion } from './feedQuality.js';
-import { getProjectLanguage } from './language.js';
-import { isUnverified } from './questionTrust.js';
+import { getProjectLanguage, getNodeLanguage } from './language.js';
+import { isUnverified, settleFormFlag } from './questionTrust.js';
+import { formTested, readFormFlag } from './answerFormats.js';
 import { KeyedError } from './clientError.js';
 
 // Long enough to say something, short enough to still read as a warm-up. An
@@ -659,8 +661,11 @@ function questionTypeFor(index) {
 
 function normalizeProbeQuestion(raw, type, nodeId = null) {
     if (!raw || typeof raw !== 'object') return null;
-    const q = { ...raw, type };
+    const { tests_form: _claim, ...rest } = raw;
+    const q = { ...rest, type };
     if (typeof q.question !== 'string' || !q.question.trim()) return null;
+    // An open probe about a form may say so; the verifier settles it after.
+    if (type !== 'multiple_choice' && readFormFlag(raw)) q.tests_form = true;
 
     if (type === 'multiple_choice') {
         const opts = Array.isArray(q.options)
@@ -703,7 +708,7 @@ function normalizeProbeQuestion(raw, type, nodeId = null) {
  */
 export async function authorProbeQuestion(target, { signal, lang = null, index = 0 } = {}) {
     const type = questionTypeFor(index);
-    const context = buildNodeContext(target.node_id);
+    const { text: context, manifest } = nodeContext(target.node_id, { call: 'placement.write', lessons: true });
     const source = questionSource(target.node_id);
     let priorFault = null;
 
@@ -718,7 +723,7 @@ export async function authorProbeQuestion(target, { signal, lang = null, index =
             // blows the 120s default on most targets) and the `high` effort a
             // question with an answer key is written at.
             const resp = await generateResponse(user, system, [], {
-                temperature: 0.4, signal, operation: 'questions',
+                temperature: 0.4, signal, operation: 'questions', callId: 'placement.write', manifest,
             });
             // Read now, before the verifier answers: the model that wrote it.
             writer = aiProvenanceFields({ job: 'questions' }).model ?? null;
@@ -754,7 +759,8 @@ export async function authorProbeQuestion(target, { signal, lang = null, index =
         }
 
         return {
-            ...q,
+            // A form flag the model added stands only if the verifier agreed.
+            ...settleFormFlag(q, verdict),
             node_id: target.node_id,
             seq: target.seq,
             node_title: target.title,
@@ -827,7 +833,14 @@ export async function answerProbeQuestion(probeId, questionIndex, userAnswer) {
     if (q.type === 'multiple_choice') {
         correct = normalizeChoice(userAnswer) === normalizeChoice(q.correct_answer);
     } else {
-        const graded = await checkAnswerWithAI(q.question, q.correct_answer, String(userAnswer ?? ''));
+        const testsForm = formTested(q);
+        const graded = await checkAnswerWithAI(q.question, q.correct_answer, String(userAnswer ?? ''), {
+            testsForm, lang: getNodeLanguage(q.node_id),
+        });
+        // No verdict from the checker: nothing is recorded and nothing seeds,
+        // the question stays unanswered and the learner may send it again.
+        // The key stays hidden, so that answer is still their own.
+        if (graderUnreached(graded) && !graded.correct) return { ungraded: true, correct: false, explanation: '', correctAnswer: '' };
         correct = !!graded.correct;
         if (graded.explanation) explanation = graded.explanation;
     }

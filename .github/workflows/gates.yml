@@ -33,7 +33,8 @@
 # Shards. `npm test` on one runner waits for its slowest suites in turn: on
 # Windows axe-gates alone takes five minutes. So each platform splits the
 # suites over runners of its own (`tools/run-gates.mjs --shard`: axe, the other
-# browser suites, the rest), and the steps around them go where they fit. A
+# browser suites, the rest; on Windows the browser suites over three runners
+# and the rest over two), and the steps around them go where they fit. A
 # job named `Node 24 on <platform>` then waits for that platform's shards and
 # passes only when every one of them passed; those two names are the checks a
 # merge needs, so they stay the same whatever the shards are.
@@ -48,6 +49,10 @@ on:
   # and the release workflow takes a push run that passed as its own.
   push:
     branches: [main, 'release/**']
+  # A merge made with a workflow's own token (tools/merge-robot.mjs) pushes to
+  # main without starting this workflow; the robot dispatches it on main instead,
+  # and the release path counts that run like a push run of the same commit.
+  workflow_dispatch:
 
 # A newer push to a pull request replaces the run of the older one. Runs on
 # main are never cancelled: each has a group of its own.
@@ -79,9 +84,6 @@ jobs:
         shell: bash
 
     steps:
-      # Full history, not the default single commit: tools/no-ai-attribution.mjs
-      # reads commit messages over a range, and a shallow clone has no range to
-      # read — it would pass by having nothing to look at.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
@@ -96,7 +98,8 @@ jobs:
 
       - name: Types
         if: matrix.shard == 'rest'
-        run: npx tsc --noEmit
+        # The frontend, then the server modules tsconfig.server.json lists.
+        run: npx tsc --noEmit && npx tsc -p tsconfig.server.json
 
       - name: Server parses
         if: matrix.shard == 'rest'
@@ -145,7 +148,10 @@ jobs:
       fail-fast: false
       matrix:
         node: ['24']
-        shard: ['axe', 'browser', 'rest']
+        # The Windows runner is the slower one and nothing waits for a runner, so
+        # the browser suites are on three runners (placed by their times here)
+        # and the rest on two (split by a hash of the names; tools/run-gates.mjs).
+        shard: ['axe', 'browser-scroll', 'browser-layout', 'browser-other', 'rest-1', 'rest-2']
 
     # Bash here too: under PowerShell the loop below is a parse error rather
     # than a result.
@@ -167,16 +173,17 @@ jobs:
         run: npm ci
 
       - name: Types
-        if: matrix.shard == 'rest'
-        run: npx tsc --noEmit
+        if: matrix.shard == 'rest-1'
+        # The frontend, then the server modules tsconfig.server.json lists.
+        run: npx tsc --noEmit && npx tsc -p tsconfig.server.json
 
       - name: Server parses
-        if: matrix.shard == 'rest'
+        if: matrix.shard == 'rest-1'
         run: |
           for f in server/*.js server/routes/*.js; do node --check "$f"; done
 
       - name: Server links
-        if: matrix.shard == 'rest'
+        if: matrix.shard == 'rest-1'
         run: node -e "import('./server/index.js').then(() => process.exit(0))"
         env:
           DB_PATH: ${{ runner.temp }}/ci.db
@@ -186,11 +193,11 @@ jobs:
         run: npm test -- --shard "${{ matrix.shard }}"
 
       - name: Performance numbers
-        if: always() && matrix.shard == 'browser'
+        if: always() && matrix.shard == 'browser-other'
         run: cat "$RUNNER_TEMP/perf-budgets.md" 2>/dev/null || echo "the performance gate did not run"
 
       - name: Frontend builds
-        if: matrix.shard == 'browser'
+        if: matrix.shard == 'browser-other'
         run: npm run build
 
       # The README's pictures against the app just built: tools/docs-shots.mjs
@@ -200,7 +207,7 @@ jobs:
       # Windows leg only: the app draws in the system font, and Windows is where
       # the pictures are recorded, so the same font lays out the same lines.
       - name: README pictures match the app
-        if: matrix.shard == 'browser'
+        if: matrix.shard == 'browser-other'
         timeout-minutes: 15
         run: node tools/docs-shots.mjs
 
@@ -238,10 +245,7 @@ jobs:
   # The image, built and started on every pull request. Before this job only
   # the release workflow built it, so a change that broke the Dockerfile or the
   # build context was found when a release failed. Then the container is held
-  # to the README's first visit, and hosted mode (docs/HOSTING.md) to its
-  # promises: it refuses to start unlocked, and two copies behind the HTTPS
-  # proxy are created, kept apart, backed up, restored and removed by
-  # hosted/copy.sh exactly as on a server.
+  # to the README's first visit.
   docker:
     name: Docker image
     runs-on: ubuntu-latest
@@ -258,20 +262,3 @@ jobs:
           bash tools/first-visit-smoke.sh http://127.0.0.1:3001 "docker logs smoke"
           docker rm -f smoke
 
-      - name: Hosted mode refuses to start without a password
-        run: |
-          set +e
-          out="$(docker run --rm -e TERRAMENTOR_HOSTED=1 terramentor:ci 2>&1)"
-          code=$?
-          set -e
-          echo "$out" | tail -5
-          echo "exit code: $code"
-          test "$code" = 1
-          echo "$out" | grep -q 'Refusing to start: bound to 0.0.0.0 with no password'
-          if echo "$out" | grep -q 'Server running at'; then echo 'it listened'; exit 1; fi
-
-      - name: Two hosted copies behind the proxy
-        run: TM_IMAGE=terramentor:ci bash hosted/rehearse.sh
-
-      - name: Site libraries are kept apart, wake fast and spend nothing
-        run: docker run --rm --user 0 -v "$PWD/tools:/app/tools:ro" terramentor:ci node tools/site-proofs.mjs

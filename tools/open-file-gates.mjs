@@ -43,7 +43,7 @@ process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.TERRAMENTOR_DESKTOP = '1';
 
 const { openRequest, openFileUrl, registerOpenFile, OPEN_FILE_PARAM } = await import('../desktop/lib.js');
-const { openFileProof, provesOpenFile, instanceProof, loadInstanceKey, newNonce } = await import('../server/instanceKey.js');
+const { openFileProof, provesOpenFile, instanceProof, loadInstanceKey, newNonce, ownerCookie } = await import('../server/instanceKey.js');
 const { openRefusal, createOpenedFiles, OPENABLE, MAX_OPENED_BYTES, TOKEN_TTL_MS, MAX_WAITING } = await import('../server/openedFiles.js');
 
 let pass = 0, fail = 0;
@@ -254,8 +254,13 @@ let openedViaDoor = null;
     const key = loadInstanceKey(scratch);
     ok('the server made the library\'s key in the scratch folder', Buffer.isBuffer(key) && key.length >= 32);
 
-    const call = (path, { method = 'GET', body, headers = {} } = {}) => new Promise((resolveCall, reject) => {
-        const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+    // The app's window carries the owner cookie its launch page earned
+    // (server/auth.js handleLaunch); the launcher's request to open a file
+    // carries nothing but its own proof.
+    const windowCookie = { Cookie: `sp_own_${port}=${ownerCookie(key)}` };
+    const call = (path, { method = 'GET', body, headers = {}, owner = path !== '/api/desktop/open-file' } = {}) => new Promise((resolveCall, reject) => {
+        const sent = { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}`, ...(owner ? windowCookie : {}), ...headers };
+        const req = request({ host: '127.0.0.1', port, path, method, headers: sent }, (res) => {
             const chunks = [];
             res.on('data', (c) => chunks.push(c));
             res.on('end', () => {
@@ -276,6 +281,8 @@ let openedViaDoor = null;
 
     const reg = await registerOpenFile({ url, port, key, path: course });
     ok('the launcher registers a course file', typeof reg.token === 'string', JSON.stringify(reg));
+    const noCookie = await call(`/api/desktop/opened-file/${reg.token}`, { owner: false });
+    check('a page on this computer without the window\'s cookie is refused the file', noCookie.status, 401);
     const fetched = await call(`/api/desktop/opened-file/${reg.token}`);
     check('the window gets the file\'s bytes', fetched.status === 200 && fetched.raw.equals(bytes), true);
     check('…named, in any script', decodeURIComponent(fetched.headers['x-file-name'] || ''), 'Курс été.studyvault');
@@ -314,10 +321,10 @@ let openedViaDoor = null;
     const { addDevice, DEVICE_COOKIE } = await import('../server/devices.js');
     const device = addDevice({ name: 'Phone', via: 'qr' });
     const asDevice = { 'X-Forwarded-For': '192.168.1.50', Cookie: `${DEVICE_COOKIE}=${device.token}` };
-    check('control: the device is in', (await call('/api/desktop/info', { headers: asDevice })).status, 200);
-    const fromDevice = await call(`/api/desktop/opened-file/${held.token}`, { headers: asDevice });
+    check('control: the device is in', (await call('/api/desktop/info', { headers: asDevice, owner: false })).status, 200);
+    const fromDevice = await call(`/api/desktop/opened-file/${held.token}`, { headers: asDevice, owner: false });
     check('a device is refused the file', [fromDevice.status, fromDevice.json?.messageKey], [403, 'Only on the computer itself, or with the password']);
-    check('…from elsewhere, without a device, too', (await call(`/api/desktop/opened-file/${held.token}`, { headers: { 'X-Forwarded-For': '192.168.1.51' } })).status, 401);
+    check('…from elsewhere, without a device, too', (await call(`/api/desktop/opened-file/${held.token}`, { headers: { 'X-Forwarded-For': '192.168.1.51' }, owner: false })).status, 401);
     const stillThere = await call(`/api/desktop/opened-file/${held.token}`);
     ok('…and neither spent the token the window holds', stillThere.status === 200 && stillThere.raw.equals(bytes), String(stillThere.status));
 

@@ -109,7 +109,7 @@ export function agentFind(query) {
 
 /**
  * What is due today across every active project: overdue and planned topics,
- * cards due, deadlines and pace — the snapshot the app's own daily briefing
+ * cards due, deadlines and pace — the snapshot the app's own assistant
  * reads, without the learner's profile. Structured, and the same as text.
  */
 export function agentDue() {
@@ -123,7 +123,7 @@ export function agentDue() {
     return { text, due };
 }
 
-/** One topic's own text: Overview, Material, the topics under it. Never the private notes. */
+/** One topic's own text: Overview, Material, the lesson written for it, the topics under it. Never the private notes. */
 export function agentTopic(topic, from) {
     // Resolved here first, so a title and an offset never meet inside one
     // string (parseReadArg reads "Notes from 2023" as a title, rightly).
@@ -133,6 +133,7 @@ export function agentTopic(topic, from) {
     const read = readTopic(`${node.id}${offset}`, {
         budget: readBudget(),
         notes: false,
+        lessons: true,
         next: (id, to) => `call topic_material with topic "${id}" and from ${to}`,
     });
     return { text: read.context, found: read.count > 0 };

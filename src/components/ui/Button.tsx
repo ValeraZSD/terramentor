@@ -32,7 +32,9 @@ const WRAP_SIZE: Record<ControlSize, string> = { sm: 'min-h-8 py-1', md: 'min-h-
 
 const shape = ({ variant = 'neutral', size = 'md', block, wrap, icon, trailing }: Common) => wrap
     ? cx(
-        icon || trailing ? CONTROL_BASE.replace('justify-center', 'justify-start text-start') : `${CONTROL_BASE} text-center`,
+        // A full-width one centres its lines, icon and all, as a full-width
+        // button without wrap does; a hugging one with an icon reads from the start.
+        (icon || trailing) && !block ? CONTROL_BASE.replace('justify-center', 'justify-start text-start') : `${CONTROL_BASE} text-center`,
         CONTROL_SIZE[size].replace(/(^|\s)h-\S+/, ''), WRAP_SIZE[size],
         CONTROL_VARIANT[variant], block && 'w-full',
     )

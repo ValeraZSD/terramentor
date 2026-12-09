@@ -243,6 +243,7 @@ export async function describeMedia(hash, { force = false, model, signal, projec
     let text;
     try {
         text = await transcribeImageToText(bytes, {
+            callId: 'vision.describe',
             prompt: describePrompt(language),
             mime: row.mime,
             model,
@@ -278,12 +279,15 @@ export async function describeMedia(hash, { force = false, model, signal, projec
     // tutor are both quoting downstream.
     // The model took up to 90 s; a person may have written a description in
     // that time. Their text wins, so the write only lands where none stands.
+    // A deleted course's row is left as it was: it is not described, and a
+    // write there must not read as this picture's description landing.
     const wrote = db.prepare(`UPDATE media_files SET description = ?, described_by = ?, generated_by = ?
-        WHERE hash = ? AND (description IS NULL OR description = '' OR described_by = 'vision')`)
+        WHERE hash = ? AND (description IS NULL OR description = '' OR described_by = 'vision')
+          AND project_id IN (SELECT id FROM live_projects)`)
         .run(clean, 'vision', aiProvenance({ job: 'vision' }), hash);
     if (wrote.changes === 0) {
         // The text that won, not the one read before the model was asked.
-        const now = db.prepare('SELECT description FROM media_files WHERE hash = ? LIMIT 1').get(hash);
+        const now = inUseMediaRow(hash, row.project_id);
         return { ok: true, description: now?.description ?? null, reason: 'already described' };
     }
     return { ok: true, description: clean };
@@ -394,7 +398,7 @@ export async function startDescribeSweep(projectId = null) {
         running = null;
     }).catch(err => {
         console.warn('[Media] describe sweep failed:', err.message);
-        try { handle.fail(err.message); } catch { }
+        try { handle.fail(err.message, err); } catch { }
         running = null;
     });
 

@@ -269,7 +269,7 @@ async function decideVision() {
     // learner gave that job one, else the recovery model on the connection in use.
     const head = firstChoice('vision', { model: getRecoveryVisionModel() || null });
     const model = head.model;
-    if (!model || mode === 'never') return { use: 'no', model };
+    if (!model || head.unavailable || mode === 'never') return { use: 'no', model };
     // 'always' = the user takes responsibility (they know their endpoint/model
     // serves images) — force it, don't second-guess the probe.
     if (mode === 'always') return { use: 'yes', model };
@@ -459,7 +459,7 @@ async function runRecovery(documentId, { force }) {
                     // The wait can be minutes: check again before the page goes out.
                     if (!isLiveDoc(documentId)) { deleted = true; break; }
                     try {
-                        recovered = await transcribeImageToText(png, { model: visionModel });
+                        recovered = await transcribeImageToText(png, { model: visionModel, callId: 'vision.pdf' });
                         if (recovered) method = 'vision';
                     } catch (err) {
                         // Per-page failure (e.g. a transient model error) — fall through
@@ -569,7 +569,7 @@ async function runRecovery(documentId, { force }) {
             return;
         }
         db.prepare('UPDATE documents SET recovery_status = ? WHERE id = ?').run('failed', documentId);
-        try { handle.fail(err.message); } catch { /* ignore */ }
+        try { handle.fail(err.message, err); } catch { /* ignore */ }
         console.warn(`[recover] "${doc.title}" failed: ${err.message}`);
     }
 }

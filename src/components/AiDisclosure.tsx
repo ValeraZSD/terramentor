@@ -1,5 +1,6 @@
 import { Globe } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { ReactNode } from 'react';
 
 /**
  * The one line every chat surface prints under its input: the learner is talking
@@ -21,14 +22,22 @@ import { useTranslation } from 'react-i18next';
  * (the model decides per question; Settings grants the permission) — joined onto
  * the same row so a 390px phone does not lose a row of conversation.
  */
-export default function AiDisclosure({ web = false, className = '' }: {
+export default function AiDisclosure({ web = false, lead = null, className = '' }: {
     /** Answering with the web is on in Settings, so this turn may look things up. */
     web?: boolean;
+    /** One more state the surface owns, first on the row (the assistant's "Uses About you · Edit"). */
+    lead?: ReactNode;
     className?: string;
 }) {
     const { t } = useTranslation();
     return (
         <p className={`flex flex-wrap items-center justify-center gap-x-1.5 text-2xs leading-snug text-center text-slate-500 dark:text-slate-400 select-none ${className}`}>
+            {lead && (
+                <>
+                    {lead}
+                    <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                </>
+            )}
             {web && (
                 <>
                     <span

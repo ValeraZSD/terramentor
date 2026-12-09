@@ -60,10 +60,14 @@ check('the page root the rule measures focus against is the page itself',
     /<div ref=\{rootRef\}/.test(atlasView));
 for (const f of ['src/components/atlas/GlobeMap.tsx']) {
     const src = read(f);
-    const acts = /const acts: Record<string, \(\) => void> = \{([\s\S]*?)\n {8}\};/.exec(src)?.[1] ?? '';
+    const acts = /const acts: Record<\w+, \(\) => void> = \{([\s\S]*?)\n {8}\};/.exec(src)?.[1] ?? '';
     const name = f.split('/').pop();
     check(`${name}: the canvas registers no Escape of its own (one key, one owner)`,
         acts.length > 0 && !/\bEscape\s*:/.test(acts), acts ? 'its key table still has an Escape' : 'no key table found');
+    // The keys themselves are named in `globeInput.ts`, which the table above
+    // answers by action.
+    const keys = read('src/components/atlas/globeInput.ts');
+    check(`${name}: the map's key names hold no Escape either`, !/\bEscape\s*:/.test(keys));
     check(`${name}: it answers the page's "is a card open? close it"`,
         /dismissCard: \(\) => \{\s*if \(!hoverRef\.current && !pinnedRef\.current\) return false;/.test(src));
 }
@@ -381,6 +385,11 @@ section('a letter shortcut is the same letter on any keyboard layout');
     // Settings → Keyboard shortcuts, and must work on the same keyboards.
     check('Ctrl/⌘+K reads the letter on any layout',
         /shortcutLetter\(e\) === 'k'/.test(read('src/components/SearchBar.tsx')));
+    // The review's undo key: "я" on a Russian layout. Pressed in jsdom by
+    // review-integrity-gates; this pins that the hook asks the shared rule.
+    const cardKeys = read('src/hooks/useFlashcardKeys.ts');
+    check('z / Ctrl+Z (review undo) reads the letter on any layout',
+        /shortcutLetter\(e\) === 'z'/.test(cardKeys) && !/e\.key === 'z'/.test(cardKeys));
 }
 
 section('one press, one layer: the selection, then the trace, then full screen');

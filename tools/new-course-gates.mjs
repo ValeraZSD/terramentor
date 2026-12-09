@@ -41,8 +41,9 @@
 //      not be read offers its fix (or says it will be left out) and the
 //      transcript box sends the paste, a link removed while it is read lets its
 //      late answer go, and many links are read four at a time up to the cap;
-//   6. the REAL Projects page has no link field, and no Short courses heading
-//      when there are none; a card made from several sources says "+N more".
+//   6. the REAL Projects page has no link field and no Short courses heading,
+//      with or without a course made from a link; a card made from several
+//      sources says "+N more".
 
 import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -166,6 +167,12 @@ const { createApp } = await import(`${S}app.js`);
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
+// The courses made from a source, as the Projects page gets them (GET /api/projects),
+// and what a card names of one: its first source and how many more.
+const madeCourses = async () => (await (await fetch(`${base}/api/projects`)).json()).filter(p => p.made_from);
+const fromOf = (row) => { try { return JSON.parse(row?.made_from || 'null') ?? {}; } catch { return {}; } };
+const nameOf = (row) => { const f = fromOf(row); return f.kind === 'topic' ? null : (f.host || f.file || f.title || null); };
+const moreOf = (row) => { const n = fromOf(row).sources; return Number.isInteger(n) && n > 1 ? n - 1 : 0; };
 
 const stage = async (name, text) => {
     const form = new FormData();
@@ -232,8 +239,8 @@ ok('it remembers what it was made from', !!proj && JSON.parse(proj.made_from || 
 ok('it is one level of topics, not phases', nodes.length >= 3 && nodes.length <= 8 && nodes.every(n => n.parent_id == null), nodes.length);
 ok('it is not left "being written"', proj?.ai_generating === 0);
 ok('the goal is kept as its description', proj?.description === GOAL, proj?.description);
-const listed = (await (await fetch(`${base}/api/short-courses`)).json()).courses ?? [];
-ok('it is listed among short courses', listed.some(c => c.id === madeId || c.projectId === madeId), listed.map(c => c.id ?? c.projectId));
+const listed = await madeCourses();
+ok('the Projects list has it, made from its source, with no phases', listed.some(c => c.id === madeId && !c.phase_count), listed.map(c => c.id));
 
 // ---- 3. several sources, a pasted transcript ----------------------------------------
 section('3. several sources make one short course; a pasted transcript is a link');
@@ -275,8 +282,8 @@ const two = await create({ name: 'Index funds', description: '', documentIds: [p
 ok('a link and a file together are one short course', two.done?.shape === 'short', two.frames.map(f => f.phase));
 const twoShape = two.calls.find(c => c.kind === 'shape');
 ok('the shape call is told the pasted source is a video, not a text file', !!twoShape && /video/i.test(twoShape.user), twoShape?.user);
-const twoRow = (await (await fetch(`${base}/api/short-courses`)).json()).courses?.find(c => (c.id ?? c.projectId) === two.done?.projectId);
-ok('its card knows it was made from one more source', twoRow?.more === 1, twoRow);
+const twoRow = (await madeCourses()).find(c => c.id === two.done?.projectId);
+ok('its card knows it was made from one more source', moreOf(twoRow) === 1, twoRow?.made_from);
 {
     // A transcript pasted with no link names no site: its title names it, so
     // the card still says what the course was made from and "+1 more".
@@ -287,8 +294,8 @@ ok('its card knows it was made from one more source', twoRow?.more === 1, twoRow
     const withIt = await stage('Fund costs, again.txt', SMALL.replace(BODY_MARK, ''));
     shapeReply = 'short';
     const made = await create({ name: 'Fund costs', description: '', documentIds: [bare?.stagedId, withIt?.id] });
-    const card = (await (await fetch(`${base}/api/short-courses`)).json()).courses?.find(c => (c.id ?? c.projectId) === made.done?.projectId);
-    ok('a first source with no site or file is named by its title, and the card says "+1 more"', made.done?.shape === 'short' && card?.from === 'A talk on fund costs' && card.more === 1, [bare?.ok, made.done?.shape, card?.from, card?.more]);
+    const card = (await madeCourses()).find(c => c.id === made.done?.projectId);
+    ok('a first source with no site or file is named by its title, and the card says "+1 more"', made.done?.shape === 'short' && nameOf(card) === 'A talk on fund costs' && moreOf(card) === 1, [bare?.ok, made.done?.shape, card?.made_from]);
 }
 // Two creations holding the same staged files (a second tab, a double press):
 // the other one claims them while this one waits on the model. This one then
@@ -340,9 +347,9 @@ shapeReply = 'short';
 {
     // A short answer with no topics in it: nothing half-made, built in phases.
     shortReply = 'garbage';
-    const shortsBefore = (await (await fetch(`${base}/api/short-courses`)).json()).courses?.length ?? -1;
+    const shortsBefore = (await madeCourses()).length;
     const bad = await create({ name: 'Index funds, one more time', description: '' });
-    const shortsAfter = (await (await fetch(`${base}/api/short-courses`)).json()).courses?.length ?? -2;
+    const shortsAfter = (await madeCourses()).length;
     shortReply = 'good';
     const sizes = bad.frames.filter(f => f.phase === 'sized').map(f => `${f.shape}/${f.by}`);
     ok('an unusable short-course answer builds in phases', sizes.join(',') === 'short/model,phased/fallback' && bad.calls.some(c => c.kind === 'other'), [sizes, bad.calls.map(c => c.kind)]);
@@ -352,7 +359,7 @@ shapeReply = 'short';
     const few = await create({ name: 'Index funds, in two topics', description: '' });
     shortReply = 'good';
     const fewSizes = few.frames.filter(f => f.phase === 'sized').map(f => `${f.shape}/${f.by}`).join(',');
-    const fewShorts = (await (await fetch(`${base}/api/short-courses`)).json()).courses?.length ?? -3;
+    const fewShorts = (await madeCourses()).length;
     ok('a short answer with fewer than three topics builds in phases and writes no short course', fewSizes === 'short/model,phased/fallback' && fewShorts === shortsBefore, [fewSizes, shortsBefore, fewShorts]);
     // A name the window filled in from the file is not the learner's: the
     // short course names itself (the stub answers "Index funds in a few days").
@@ -405,9 +412,9 @@ const bundle = (await esbuild.build({
             import { createElement as h, act } from 'react';
             import { createRoot } from 'react-dom/client';
             import { MemoryRouter } from 'react-router-dom';
-            const mountModal = (el, draft) => {
+            const mountModal = (el, draft, onClose = () => {}) => {
                 const r = createRoot(el);
-                act(() => r.render(h(MemoryRouter, null, h(NewProjectModal, { isOpen: true, draft, onClose: () => {} }))));
+                act(() => r.render(h(MemoryRouter, null, h(NewProjectModal, { isOpen: true, draft, onClose }))));
                 return r;
             };
             const mountProjects = (el) => {
@@ -452,9 +459,13 @@ let shortRows = [];
 const reads = [];      // { body, answer(r) }
 const discarded = [];  // staged ids let go
 const sent = [];       // creation bodies
+let aiStatus = null;   // set by a case: /api/ai/status answers it, else never
+const openRouterStarts = []; // OpenRouter sign-ins begun (the page would leave for it)
 w.fetch = (url, init = {}) => {
     const u = String(url);
     const method = (init.method || 'GET').toUpperCase();
+    if (/\/api\/ai\/openrouter\/start(\?|$)/.test(u)) { openRouterStarts.push(u); return new Promise(() => { }); }
+    if (/\/api\/ai\/status(\?|$)/.test(u) && aiStatus) return Promise.resolve(json(aiStatus));
     if (/\/api\/projects(\?|$)/.test(u)) return Promise.resolve(json(library));
     if (/\/api\/short-courses(\?|$)/.test(u) && method === 'GET') return Promise.resolve(json({ courses: shortRows }));
     if (/\/api\/settings(\?|$)/.test(u)) return Promise.resolve(json({}));
@@ -489,6 +500,12 @@ ok('a course in phases because the material was long says so; the model\'s call 
     typeof sizeSays === 'function' && /long/.test(sizeSays('phased', 'bounds')) && !/long/.test(sizeSays('phased', 'model'))
     && !/long/.test(sizeSays('phased', 'fallback')) && sizeSays('short', 'model') === 'A short course: a few topics on one level',
     typeof sizeSays === 'function' ? [sizeSays('phased', 'bounds'), sizeSays('phased', 'model')] : 'no shapeLine');
+// Short picked, material too long for one level: the run plans the smallest
+// phased size (courseSize.js sizeFromChoice('short') = 'short'), not a full one.
+ok('Short picked with long material: the line names neither a full nor a long course',
+    typeof sizeSays === 'function' && /short course/.test(sizeSays('phased', 'bounds', 'short'))
+    && !/full|long course/i.test(sizeSays('phased', 'bounds', 'short')),
+    typeof sizeSays === 'function' ? sizeSays('phased', 'bounds', 'short') : 'no shapeLine');
 useStore.setState({ projects: library, _navigate: () => { } });
 const settle = async () => { await act(async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); }); };
 const el = w.document.getElementById('root');
@@ -520,6 +537,72 @@ const linkField = () => [...all().querySelectorAll('input')].find(i => /Paste a 
 section('5. the New course window');
 let r = null;
 try {
+    // No model connected: the form's notice holds every way on as ONE group,
+    // the chatbot route beside the two connect buttons, not a lone button
+    // under the notice. The notice is found by its title, the buttons by
+    // their words.
+    aiStatus = { enabled: true, connected: false, chatReady: false, coursesReady: false, available: false, provider: 'ollama', model: '' };
+    await act(async () => { r = mountModal(el, null); });
+    await settle();
+    const start = buttons().find(b => b.textContent.includes('Create a course'));
+    if (start) await click(start);
+    const noticeTitle = () => [...all().querySelectorAll('p')].find(p => p.textContent === 'Writing a course needs an AI model');
+    const notice = noticeTitle()?.parentElement?.parentElement;
+    const named = (re) => buttons().filter(b => re.test(b.textContent.trim()));
+    const connectBtn = named(/^Connect OpenRouter$/).find(b => notice?.contains(b));
+    const otherBtn = named(/^Other ways$/).find(b => notice?.contains(b));
+    const chatBtn = named(/chatbot/i).find(b => notice?.contains(b));
+    ok('with no model, the notice\'s three ways on stand in one group: Connect OpenRouter, Other ways, the chatbot',
+        !!notice && !!connectBtn && !!otherBtn && !!chatBtn && connectBtn.parentElement === otherBtn.parentElement && chatBtn.parentElement === connectBtn.parentElement,
+        notice ? named(/chatbot|Connect OpenRouter|Other ways/i).map(b => `${b.textContent.trim()}${notice.contains(b) ? '' : ' (outside)'}`) : 'no notice');
+    ok('…and no second chatbot button stands outside it', !!notice && named(/chatbot/i).every(b => notice.contains(b)),
+        named(/chatbot/i).map(b => b.textContent.trim()));
+    if (chatBtn) await click(chatBtn);
+    const onBrief = all().textContent.includes('Make a course with an external chatbot');
+    await press('Back');
+    ok('…the chatbot one opens the chatbot path, and its ← comes back to the form', onBrief && !!nameField() && !!noticeTitle(), all().textContent.slice(0, 200));
+    act(() => r.unmount());
+
+    // The two connect buttons leave the form for another page, so with
+    // something typed they ask first, as ✕ and Escape do.
+    let closes = 0, asked = 0, answer = false;
+    const realConfirm = useStore.getState().showConfirm;
+    useStore.setState({ showConfirm: async () => { asked++; return answer; } });
+    await act(async () => { r = mountModal(el, null, () => { closes++; }); });
+    await settle();
+    const begin = buttons().find(b => b.textContent.includes('Create a course'));
+    if (begin) await click(begin);
+    const inNotice = (re) => { const n = noticeTitle()?.parentElement?.parentElement; return named(re).find(b => n?.contains(b)); };
+    await fill(nameField(), 'Dutch greetings');
+    const other = inNotice(/^Other ways$/);
+    if (other) await click(other);
+    const kept = { asked, closes, name: nameField()?.value };
+    const openRouter = inNotice(/^Connect OpenRouter$/);
+    if (openRouter) await click(openRouter);
+    const keptAgain = { asked, closes, starts: openRouterStarts.length, name: nameField()?.value };
+    ok('with something typed, "Other ways" asks before it leaves, and "Keep editing" keeps the form open with the text',
+        !!other && kept.asked === 1 && kept.closes === 0 && kept.name === 'Dutch greetings', kept);
+    ok('…and so does "Connect OpenRouter": kept, no sign-in begins',
+        !!openRouter && keptAgain.asked === 2 && keptAgain.closes === 0 && keptAgain.starts === 0 && keptAgain.name === 'Dutch greetings', keptAgain);
+    answer = true;
+    const otherAgain = inNotice(/^Other ways$/);
+    if (otherAgain) await click(otherAgain);
+    const connectAgain = inNotice(/^Connect OpenRouter$/);
+    if (connectAgain) await click(connectAgain);
+    ok('…while "Discard" lets it go, to Settings or to the OpenRouter sign-in', asked === 4 && closes === 1 && openRouterStarts.length === 1, { asked, closes, starts: openRouterStarts.length });
+    act(() => r.unmount());
+    // An empty form has nothing to lose: it leaves without asking.
+    await act(async () => { r = mountModal(el, null, () => { closes++; }); });
+    await settle();
+    const beginEmpty = buttons().find(b => b.textContent.includes('Create a course'));
+    if (beginEmpty) await click(beginEmpty);
+    const otherEmpty = inNotice(/^Other ways$/);
+    if (otherEmpty) await click(otherEmpty);
+    ok('…and an empty form leaves without asking', !!otherEmpty && asked === 4 && closes === 2, { asked, closes });
+    act(() => r.unmount());
+    useStore.setState({ showConfirm: realConfirm });
+    aiStatus = null;
+
     await act(async () => { r = mountModal(el, null); });
     await settle();
     ok('a plain open asks first: create a course, or import one', (buttons().some(b => b.textContent.includes('Create a course')) && buttons().some(b => b.textContent.includes('Import a course'))), all().textContent.slice(0, 300));
@@ -573,7 +656,7 @@ try {
     ok('links in brackets are read without them; a link\'s own brackets stay', bracketed.defaultPrevented && reads.map(x => x.body.url).join(' ') === 'https://example.org/bracketed https://en.wikipedia.org/wiki/Mercury_(planet)', reads.map(x => x.body.url));
     for (const x of reads.splice(0)) await act(async () => { x.answer({ ok: false, reason: 'not_found', fix: null, url: x.body.url, host: 'example.org' }); });
     await settle();
-    ok('a link that cannot be read says it will be left out', /It will be left out\./.test(all().textContent), all().textContent.slice(0, 600));
+    ok('links that cannot be read are listed as not added', /Can't be added: 2 of 2/.test(all().textContent) && all().querySelectorAll('li[data-refused]').length === 2, all().textContent.slice(0, 600));
     for (const b of buttons().filter(b => /^Remove .*(example\.org|wikipedia)/.test(b.getAttribute('aria-label') || ''))) await click(b);
     const quoted = await paste(linkField(), '«https://example.org/guillemets» “https://example.org/curly”');
     ok('links in « » or curly quotes are read without them', quoted.defaultPrevented && reads.map(x => x.body.url).join(' ') === 'https://example.org/guillemets https://example.org/curly', reads.map(x => x.body.url));
@@ -603,7 +686,8 @@ try {
     await act(async () => { deadRead?.answer({ ok: false, reason: 'token_wall', fix: 'transcript', title: 'A video with no captions', url: DEAD, host: 'youtube.com' }); });
     await settle();
     ok('a link that could not be read offers to paste its transcript', !!buttonNamed('Paste the transcript'), all().textContent.slice(0, 600));
-    ok('a link with a fix says it is left out unless it is fixed', /Left out unless it is fixed\./.test(all().textContent), all().textContent.slice(0, 600));
+    ok('a link with a fix is listed apart, above the material that will be added', /Can't be added: 1 of 3/.test(all().textContent) && /Will be added: 2/.test(all().textContent)
+        && all().textContent.indexOf('A video with no captions') < all().textContent.indexOf('Index funds in 12 minutes'), all().textContent.slice(0, 600));
     if (buttonNamed('Paste the transcript')) await press('Paste the transcript');
     const box = all().querySelector('textarea[aria-label="The video\'s transcript"]');
     ok('the transcript box opens in the row', !!box);
@@ -714,12 +798,13 @@ try {
     ok('Projects has no link field', ![...el.querySelectorAll('input')].some(i => /link|youtube|http/i.test(`${i.placeholder} ${i.getAttribute('aria-label') || ''}`)), [...el.querySelectorAll('input')].map(i => i.placeholder));
     ok('no Short courses heading when there are none', !/Short courses/.test(el.textContent), el.textContent.slice(0, 300));
     act(() => r.unmount());
-    library = [...library, { id: 2, name: 'Index funds', color: '#3B82F6', icon: 'book', status: 'active', position: 2, topic_count: 4, completed_topic_count: 0, progress: 0, card_count: 0, last_done_at: null, updated_at: '2026-11-20T10:00:00.000Z' }];
+    library = [...library, { id: 2, name: 'Index funds', color: '#3B82F6', icon: 'book', status: 'active', position: 2, topic_count: 4, completed_topic_count: 0, phase_count: 0, progress: 0, card_count: 0, last_done_at: null, updated_at: '2026-11-20T10:00:00.000Z', made_from: JSON.stringify({ kind: 'video', host: 'youtube.com', url: LINK, sources: 3 }) }];
     useStore.setState({ projects: library });
+    // As the server before the one grid answered the strip, so a page that still drew it is caught.
     shortRows = [{ id: 2, name: 'Index funds', color: '#3B82F6', kind: 'video', from: 'youtube.com', more: 2, url: LINK, minutes: 12, topics: 4, done: 0, icon: 'book', state: 'ready', taskId: null }];
     await act(async () => { r = mountProjects(el); });
     await settle();
-    ok('with short courses, the heading counts them', /Short courses · 1/.test(el.textContent), el.textContent.slice(0, 400));
+    ok('a course made from a link has no heading of its own either', !/Short courses/.test(el.textContent), el.textContent.slice(0, 400));
     ok('a card made from several sources says how many more', /\+2 more/.test(el.textContent), el.textContent.slice(0, 600));
     act(() => r.unmount());
 } catch (e) {

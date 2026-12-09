@@ -1,5 +1,5 @@
 import { forwardRef, AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from 'react';
-import { FOCUS_RING, cx } from './vocabulary';
+import { DISABLED_FILL, FOCUS_RING, cx } from './vocabulary';
 
 /**
  * A pressable PILL in a strip of pills: the feed header's counts and its
@@ -39,7 +39,7 @@ const shape = (tone: ChipTone, shrink: boolean, className?: string) => cx(
     'inline-flex min-h-6 items-center gap-1 px-2.5 py-0.5 rounded-full border text-xs font-medium',
     shrink ? 'min-w-0 shrink' : 'shrink-0',
     'whitespace-nowrap transition [touch-action:manipulation]',
-    TONE[tone], FOCUS_RING, className,
+    TONE[tone], DISABLED_FILL, 'disabled:cursor-default', FOCUS_RING, className,
 );
 
 export const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(

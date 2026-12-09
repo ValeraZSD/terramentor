@@ -35,6 +35,15 @@
  * a failure, everything it printed. The run ends with the ten slowest suites,
  * the failures by name, and the total.
  *
+ * Temp folders. The run makes one folder in the system temp folder, and in it
+ * one folder per suite, which the suite gets as TMP, TEMP and TMPDIR: whatever
+ * it makes with `tmpdir()`, and whatever a browser it starts writes to the temp
+ * folder, lands there. The suite's folder is removed when the suite ends, as it
+ * ends (pass, fail, crash, time limit), and the run's folder when the run ends
+ * or is stopped (a runner killed outright cannot remove it). Removal never
+ * enters a link (tools/lib/scratchTree.mjs): some suites link the repo's own
+ * folders into their scratch.
+ *
  * Stopping. A suite past its time limit is killed with everything it started (a
  * process group on Linux and macOS, `taskkill /T` on Windows), and so is
  * anything a suite leaves running after it ends: the suites that bundle with
@@ -56,19 +65,29 @@
  *   node tools/run-gates.mjs --timeout-ms N   the time limit of a suite that is not a browser suite (default 180000)
  *   node tools/run-gates.mjs --shard axe,browser   only the suites of the named shards (below)
  *   node tools/run-gates.mjs --list           print what would run, one per line, and run nothing
+ *   node tools/run-gates.mjs security dns-pinning   only the named suites (tools/security-gates.mjs and
+ *                                             tools/dns-pinning-gates.mjs; a harness by its folder name)
  *
  * Shards. CI splits the suites over several runners so no one of them waits for
  * the slowest suites in turn. Every suite is in exactly one shard:
- *   axe      tools/axe-gates.mjs, the slowest suite, on a runner of its own;
- *   browser  the other browser suites;
- *   rest     everything else, the jsdom harnesses included.
+ *   axe             tools/axe-gates.mjs, on a runner of its own;
+ *   browser-scroll  page-scroll-gates, the slowest browser suite after axe;
+ *   browser-layout  panel-fit-gates and larger-ui-gates;
+ *   browser-other   the other browser suites (BROWSER_SHARD_OF names each one);
+ *   rest-1, rest-2  everything else, the jsdom harnesses included, split by a
+ *                   hash of the file (a harness: folder) name, so a new suite
+ *                   lands in one of them without moving the others. The
+ *                   halves are even in count, not tuned by time.
+ * `browser` names the three browser shards and `rest` the two halves, for a
+ * runner that takes them all: `--shard axe,browser` is every browser suite.
  * tools/ci-shard-gates.mjs holds the shards and .github/workflows/gates.yml to that.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { availableParallelism, constants as osConstants, setPriority } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { availableParallelism, constants as osConstants, setPriority, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { removeInside, removeRoot } from './lib/scratchTree.mjs';
 
 const toolsDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(toolsDir, '..');
@@ -77,8 +96,23 @@ const WINDOWS = process.platform === 'win32';
 /** jsdom harnesses: mount real components and drive real events. Slow (esbuild). */
 const HARNESSES = ['harness', 'anki-harness', 'vault-harness', 'dock-harness'];
 
-/** Suites that build dist/ and open screens in a browser: minutes, not seconds. */
-const BROWSER_SUITES = ['axe-gates.mjs', 'larger-ui-gates.mjs', 'page-scroll-gates.mjs', 'perf-budget-gates.mjs', 'plan-views-gates.mjs'];
+/**
+ * Suites that build dist/ and open screens in a browser: minutes, not seconds.
+ * Each names the CI shard it runs on (see Shards above), placed by hand so the
+ * three browser shards take about as long as each other on CI's Windows runner.
+ * Each suite's time is on its PASS line in a Gates job log; re-place them from
+ * those when one shard's job runs well past the others.
+ */
+const BROWSER_SHARD_OF = {
+    'axe-gates.mjs': 'axe',
+    'page-scroll-gates.mjs': 'browser-scroll',
+    'panel-fit-gates.mjs': 'browser-layout',
+    'larger-ui-gates.mjs': 'browser-layout',
+    'perf-budget-gates.mjs': 'browser-other',
+    'assistant-scroll-gates.mjs': 'browser-other',
+    'plan-views-gates.mjs': 'browser-other',
+};
+const BROWSER_SUITES = Object.keys(BROWSER_SHARD_OF).sort();
 
 /**
  * Suites nothing else may run beside, one by one before the pool:
@@ -106,14 +140,28 @@ const WATCHDOG = pathToFileURL(join(toolsDir, 'lib', 'suiteWatchdog.mjs')).href;
 const TASKKILL = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
 
 /** The shards CI runs on separate runners; a suite's shard follows from its name alone. */
-const SHARDS = ['axe', 'browser', 'rest'];
-const shardOf = (name, harness) => {
-    if (harness) return 'rest';
-    if (name === 'axe-gates.mjs') return 'axe';
-    return BROWSER_SUITES.includes(name) ? 'browser' : 'rest';
+const SHARDS = ['axe', 'browser-scroll', 'browser-layout', 'browser-other', 'rest-1', 'rest-2'];
+/** Names for several shards at once, for a runner that takes them all. */
+const SHARD_GROUPS = { browser: ['browser-scroll', 'browser-layout', 'browser-other'], rest: ['rest-1', 'rest-2'] };
+
+/** FNV-1a, 32 bits: a split that does not move the other suites when one is added. */
+function fnv1a(text) {
+    let h = 0x811c9dc5;
+    for (const byte of Buffer.from(text, 'utf8')) h = Math.imul(h ^ byte, 0x01000193) >>> 0;
+    return h;
+}
+/**
+ * A harness is keyed by its folder, a suite by its file name. Bit 16, not bit 0:
+ * the prime is odd, so bit 0 is only the parity of the bytes' low bits, and a
+ * one-letter rename would move a suite to the other half.
+ */
+const shardOf = (name, harness, key) => {
+    if (!harness && Object.hasOwn(BROWSER_SHARD_OF, name)) return BROWSER_SHARD_OF[name];
+    return (fnv1a(key) >>> 16) & 1 ? 'rest-2' : 'rest-1';
 };
 
-const USAGE = 'usage: node tools/run-gates.mjs [--quick] [--jobs N] [--suites-dir DIR] [--timeout-ms N] [--shard axe,browser,rest] [--list]';
+const USAGE = 'usage: node tools/run-gates.mjs [--quick] [--jobs N] [--suites-dir DIR] [--timeout-ms N] [--shard SHARD,...] [--list] [SUITE ...]\n'
+    + `shards: ${SHARDS.join(', ')}; ${Object.entries(SHARD_GROUPS).map(([g, m]) => `${g} = ${m.join(' + ')}`).join('; ')}`;
 
 function usageError(message) {
     process.stderr.write(`run-gates: ${message}\n${USAGE}\n`);
@@ -127,7 +175,7 @@ function positiveInt(value, name) {
 }
 
 function parseArgs(argv) {
-    const opts = { quick: false, jobs: null, suitesDir: null, timeoutMs: null, shards: null, list: false };
+    const opts = { quick: false, jobs: null, suitesDir: null, timeoutMs: null, shards: null, list: false, names: [] };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
@@ -143,14 +191,16 @@ function parseArgs(argv) {
         else if (name === '--timeout-ms') opts.timeoutMs = positiveInt(value(), name);
         else if (name === '--shard') {
             const raw = value();
-            const picked = raw.split(',').map((s) => s.trim()).filter(Boolean);
-            if (!picked.length || picked.some((s) => !SHARDS.includes(s))) {
-                usageError(`--shard takes one or more of ${SHARDS.join(', ')}, comma-separated, not "${raw}"`);
+            const named = raw.split(',').map((s) => s.trim()).filter(Boolean);
+            if (!named.length || named.some((s) => !SHARDS.includes(s) && !SHARD_GROUPS[s])) {
+                usageError(`--shard takes one or more of ${[...SHARDS, ...Object.keys(SHARD_GROUPS)].join(', ')}, comma-separated, not "${raw}"`);
             }
+            const picked = named.flatMap((s) => SHARD_GROUPS[s] ?? [s]);
             opts.shards = new Set([...(opts.shards ?? []), ...picked]);
         }
         else if (name === '--list') opts.list = true;
         else if (name === '--help' || name === '-h') { process.stdout.write(`${USAGE}\n`); process.exit(0); }
+        else if (!arg.startsWith('-')) opts.names.push(arg);
         else usageError(`unknown argument "${arg}"`);
     }
     return opts;
@@ -195,11 +245,31 @@ const targets = [...suites, ...harnesses].map((script) => {
     const browser = !harness && BROWSER_SUITES.includes(name);
     return {
         script, label: labelOf(script), harness, browser,
-        shard: shardOf(name, harness),
+        shard: shardOf(name, harness, harness ? basename(dirname(script)) : name),
         alone: !harness && ALONE_SUITES.includes(name),
         timeoutMs: browser ? BROWSER_TIMEOUT_MS : (opts.timeoutMs ?? TIMEOUT_MS),
     };
 }).filter((t) => !opts.shards || opts.shards.has(t.shard));
+
+// Suites named on the command line: "security", "security-gates" and
+// "tools/security-gates.mjs" all name tools/security-gates.mjs; a harness is
+// named by its folder. A name that matches nothing is refused, so a typo cannot
+// pass by running nothing.
+if (opts.names.length) {
+    const keyOf = (t) => (t.harness ? basename(dirname(t.script)) : basename(t.script).replace(/-gates\.mjs$/, ''));
+    // "tools/harness/run.mjs", as --list prints it, names the harness folder.
+    const keyOfName = (n) => {
+        const parts = n.replace(/\\/g, '/').split('/');
+        const file = parts.at(-1) === 'run.mjs' && parts.length > 1 ? parts.at(-2) : parts.at(-1);
+        return file.replace(/\.mjs$/, '').replace(/-gates$/, '');
+    };
+    const keys = new Set(opts.names.map(keyOfName));
+    const unknown = opts.names.filter((n) => !targets.some((t) => keyOf(t) === keyOfName(n)));
+    if (unknown.length) {
+        usageError(`no suite named ${unknown.map((n) => `"${n}"`).join(', ')}${opts.shards || quick ? ' in what this run selects' : ''}`);
+    }
+    targets.splice(0, targets.length, ...targets.filter((t) => keys.has(keyOf(t))));
+}
 
 // A shard that selects nothing would pass by running nothing: a renamed suite
 // must not leave its runner green. --quick empties the browser shards on purpose.
@@ -222,8 +292,43 @@ if (opts.list) {
 // suite's environment. RUN_GATES_TAG stays, and passes to everything the suite
 // starts: on Linux it is how a process that left the suite's group is found.
 const RUN_ID = `${process.pid}.${Date.now().toString(36)}`;
-const baseEnv = { ...process.env, PYTHONIOENCODING: 'utf-8', RUN_GATES_PID: String(process.pid) };
+// The temp folder variables are set per suite. Windows names are case-blind, so
+// a "Temp" left beside the suite's "TEMP" would be a second, conflicting value.
+const TEMP_VARS = ['TMP', 'TEMP', 'TMPDIR'];
+const baseEnv = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !TEMP_VARS.includes(k.toUpperCase()))),
+    PYTHONIOENCODING: 'utf-8', RUN_GATES_PID: String(process.pid),
+};
 let suiteNumber = 0;
+
+/** This run's temp folder, by its real path: removal compares real paths against it. */
+let runTemp = null;
+const PAUSE = new Int32Array(new SharedArrayBuffer(4));
+
+/** Remove one suite's temp folder. What is still in use stays for removeRunTemp. */
+function removeSuiteTemp(dir) {
+    try { removeInside(runTemp, dir); } catch { /* removeRunTemp reports it */ }
+}
+
+/**
+ * Remove the run's temp folder, trying again every 300 ms while something still
+ * holds a file in it: up to 3 s at the run's end, 1 s when it was stopped, and
+ * once on the way out of a run that ended any other way (a second Ctrl+C, a
+ * crash in the runner). A runner killed outright removes nothing.
+ */
+let runTempDone = false;
+function removeRunTemp(attempts = 10) {
+    if (!runTemp || runTempDone) return '';
+    runTempDone = true;
+    let left = [];
+    for (let attempt = 0; attempt < attempts; attempt++) {
+        if (attempt) Atomics.wait(PAUSE, 0, 0, 300);
+        try { left = removeRoot(runTemp); } catch (err) { return `\nThe suites' temp folder ${runTemp} was not removed: ${err.message}\n`; }
+        if (!left.length) return '';
+    }
+    return `\nThe suites' temp folder ${runTemp} was not removed: ${left.length} path(s) still in use, such as ${left[0]}\n`;
+}
+process.once('exit', () => { removeRunTemp(1); });
 
 /** Every suite started, for the sweeps: { pid, tag, start, end }. */
 const started = [];
@@ -253,11 +358,13 @@ function runSuite(t) {
         const bytes = { out: 0, err: 0 };
         const t0 = Date.now();
         const tag = `${RUN_ID}/${++suiteNumber}`;
+        const temp = join(runTemp, String(suiteNumber));
         let child;
         try {
+            mkdirSync(temp);
             child = spawn(process.execPath, [`--import=${WATCHDOG}`, t.script], {
                 cwd: repoRoot,
-                env: { ...baseEnv, RUN_GATES_TAG: tag },
+                env: { ...baseEnv, RUN_GATES_TAG: tag, TMP: temp, TEMP: temp, TMPDIR: temp },
                 stdio: ['ignore', 'pipe', 'pipe'],
                 // Its own process group on Linux and macOS, so a timeout or Ctrl+C
                 // takes everything it started. On Windows `detached` would open a
@@ -267,6 +374,7 @@ function runSuite(t) {
         } catch (e) {
             r.error = e;
             r.ms = Date.now() - t0;
+            removeSuiteTemp(temp);
             done(r);
             return;
         }
@@ -282,6 +390,7 @@ function runSuite(t) {
         let exited = false;
         let finished = false;
         let grace = null;
+        let reaped = false;
         const finish = () => {
             if (finished) return;
             finished = true;
@@ -292,6 +401,13 @@ function runSuite(t) {
             r.ms = proc.end - t0;
             r.stdout = Buffer.concat(out).toString('utf8');
             r.stderr = Buffer.concat(err).toString('utf8');
+            // Its temp folder goes now, not at the run's end. Something it left running
+            // that holds no pipe may still be there (the run's last sweep is what
+            // stops it): on Linux it is found by its tag first, cheaply. Elsewhere
+            // finding it means listing every process on the machine, too slow to do
+            // per suite; there the removal leaves what is still held for the run's end.
+            if (process.platform === 'linux' && !reaped) r.leftovers = reap([proc]);
+            removeSuiteTemp(temp);
             done(r);
         };
 
@@ -330,6 +446,7 @@ function runSuite(t) {
             // let go. Something the suite started may hold them past its end.
             grace = setTimeout(() => {
                 r.leftovers = reap([proc]);
+                reaped = true;
                 grace = setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); finish(); }, 500);
             }, GRACE_MS);
         });
@@ -546,7 +663,7 @@ function stop(signal) {
     const notRun = targets.length - results.length - live.length;
     let text = `\nStopped by ${signal}: ${live.length} running suite(s) killed with everything they started` +
         `${leftovers.length ? ` (${leftovers.length} process(es))` : ''}, ${notRun} not started.\n`;
-    text += slowest() + failures() + finalLine(` (stopped by ${signal})`);
+    text += removeRunTemp(4) + slowest() + failures() + finalLine(` (stopped by ${signal})`);
     exitWith(code, text);
 }
 
@@ -621,6 +738,13 @@ function runPool(browserQueue, poolQueue) {
 // earlier; side by side, on a fresh checkout, one of them may start first.
 try { mkdirSync(join(repoRoot, 'node_modules', '.cache'), { recursive: true }); } catch { /* the suite reports it */ }
 
+try {
+    runTemp = realpathSync.native(mkdtempSync(join(tmpdir(), 'run-gates-')));
+} catch (err) {
+    process.stderr.write(`run-gates: cannot make a temp folder in ${tmpdir()}: ${err.message}\n`);
+    process.exit(1);
+}
+
 write(`Running ${targets.length} suites${opts.shards ? ` (shard ${[...opts.shards].join(',')})` : ''}, ${jobs === 1 ? 'one at a time' : `${jobs} at a time, browser suites one at a time`}` +
     `${IDLE ? ', at idle priority' : ''}\n`);
 
@@ -652,6 +776,7 @@ if (!stopping) {
     if (leftovers.length) {
         tail += `\nStopped ${leftovers.length} process(es) the suites left running: ${[...new Set(leftovers.map((p) => p.name))].join(', ')}\n`;
     }
+    tail += removeRunTemp();
     saveTimes();
     exitWith(failedLabels.length === 0 ? 0 : 1, tail + slowest() + failures() + finalLine());
 }

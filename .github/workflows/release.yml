@@ -65,6 +65,7 @@ on:
       - tools/build-desktop.mjs
       - tools/build-installer.mjs
       - tools/installer-check.mjs
+      - .nvmrc
       - tools/macos-open-check.sh
       - tools/first-visit-smoke.sh
       - Dockerfile
@@ -163,9 +164,6 @@ jobs:
       checks: read      # Gates' checks on this commit
       actions: read     # the run each one came from: Gates, started by a push
     steps:
-      # Full history, not the default single commit: tools/no-ai-attribution.mjs
-      # reads commit messages over a range, and a shallow clone has no range to
-      # read — it would pass by having nothing to look at.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.ref }}
@@ -183,7 +181,7 @@ jobs:
         run: node tools/release.mjs gates-passed --sha "$REF"
       - run: npm ci
         if: steps.gates.outputs.passed != 'true'
-      - run: npx tsc --noEmit
+      - run: npx tsc --noEmit && npx tsc -p tsconfig.server.json
         if: steps.gates.outputs.passed != 'true'
       - name: Server parses
         if: steps.gates.outputs.passed != 'true'
@@ -392,8 +390,10 @@ jobs:
   # built by tools/build-desktop.mjs on that OS. Built ON the OS rather than
   # cross-built because the three native dependencies (better-sqlite3,
   # @napi-rs/canvas, sqlite-vec) are fetched as prebuilds for the machine that
-  # runs `npm ci`, and the runner's Node — pinned by setup-node — is the runtime
-  # that ships (see the header of the build script). The staged copy starts
+  # runs `npm ci`, and the runner's Node is the runtime that ships (see the
+  # header of the build script). That Node is the exact version in .nvmrc, so
+  # node.exe, ~35 MB of an update, changes only by a commit that moves it
+  # (tools/version-gates.mjs holds this job to that file). The staged copy starts
   # itself in a scratch data directory before it is zipped; a package that does
   # not start never reaches the release. macOS builds on Apple Silicon only:
   # its Node and native modules are arm64, which an Intel Mac cannot run.
@@ -412,7 +412,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version-file: .nvmrc
           cache: npm
       # Before `npm ci`, and into the lockfile too, so the two never disagree.
       # The zip's name, its build.json and the version the app reports all come
@@ -562,7 +562,7 @@ jobs:
       # leaves a published release without its zips or its manifest.
       - id: draft
         if: needs.plan.outputs.publish == 'true'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           draft: true
           tag_name: ${{ needs.plan.outputs.tag }}

@@ -17,14 +17,19 @@ interface Props {
     className?: string;
     /** Runs before the connect buttons open Settings (`ConnectAIActions`). */
     onLeave?: () => void;
+    /** The title when nothing is connected, for a surface whose own action
+     *  needs the model (the assistant names itself rather than the shared
+     *  "to start learning"). Other states keep their shared titles. */
+    connectHeadline?: string;
 }
 
 // One provider-aware "AI not available" notice, shared by every surface that gates
 // on AI status. The copy comes from describeAIUnavailable(status), so it always
 // matches the *selected* provider (never hardcodes Ollama).
-export default function AIUnavailableNotice({ status, onRetry, variant = 'inline', className = '', onLeave }: Props) {
+export default function AIUnavailableNotice({ status, onRetry, variant = 'inline', className = '', onLeave, connectHeadline }: Props) {
     const { t } = useTranslation();
-    const info = describeAIUnavailable(status);
+    const shared = describeAIUnavailable(status);
+    const info = shared.connect && connectHeadline ? { ...shared, headline: connectHeadline } : shared;
     const connect = info.connect && (
         <div className="mt-2"><ConnectAIActions returnTo={window.location.pathname} onLeave={onLeave} /></div>
     );
@@ -63,7 +68,7 @@ export default function AIUnavailableNotice({ status, onRetry, variant = 'inline
         <div className={`flex items-start gap-3 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl ${className}`}>
             <Icon className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-px" aria-hidden="true" />
             <div className="flex-1">
-                <p className="text-sm font-medium text-amber-900 dark:text-amber-200">{info.headline}</p>
+                <p className="text-pretty text-sm font-medium text-amber-900 dark:text-amber-200">{info.headline}</p>
                 {!info.connect && (
                     <p className="text-sm text-amber-800 dark:text-amber-300 mt-0.5">
                         {info.detail}

@@ -2,7 +2,7 @@
 import db from '../database.js';
 import { isSecretSettingKey, ownerPresent } from '../auth.js';
 import { SettingValueError, settingSpec } from '../settingsSchema.js';
-import { hostedSettingRefusal } from '../hosted.js';
+import { extension } from '../extension.js';
 import {
     activityStats, clearActivityLog, invalidateActivityLogSetting, logActivity, readActivity,
 } from '../activityLog.js';
@@ -12,6 +12,7 @@ import { ICON_SETTING_KEYS } from '../iconArt.js';
 import { refreshDesktopIcon } from '../desktopIcon.js';
 import { currentAppIcon } from '../appIconSettings.js';
 import { scheduleSearchWords } from '../searchWords.js';
+import { scheduleWordListResume } from '../wordListDeck.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
@@ -23,7 +24,9 @@ const AI_MODEL_KEYS = ['ai_enabled', 'ai_provider', 'ai_model', 'ai_openai_model
 // Settings (wrapped)
 app.get('/api/settings', (req, res) => {
     try {
-        const settings = db.prepare('SELECT * FROM settings').all();
+        // A word list's work left (up to 5,000 words) is the server's own
+        // queue; no screen reads it, so it is not read or sent on every load.
+        const settings = db.prepare("SELECT * FROM settings WHERE key NOT GLOB 'word_list_pending_*'").all();
         const result = {};
         // Never expose secrets through the generic settings dump — it is
         // readable by anything that can reach the app's origin, so it carries
@@ -62,10 +65,9 @@ app.put('/api/settings/:key', (req, res) => {
     if (spec.sensitivity === 'network' && !ownerPresent(req)) {
         return res.status(403).json(keyed('Only on the computer itself, or with the password'));
     }
-    // On a hosted copy the server's network is not the learner's: those rows
-    // are the operator's, set in the environment (server/hosted.js).
-    const hostedWhy = hostedSettingRefusal(spec, req.params.key);
-    if (hostedWhy) return res.status(403).json({ ...keyed(hostedWhy), hosted: true });
+    // An extension may keep rows of its own out of this writer (server/extension.js `settingRefusal`).
+    const refusal = extension().settingRefusal?.(spec, req.params.key);
+    if (refusal) return res.status(403).json(keyed(String(refusal)));
     let value;
     try {
         value = spec.validate(req.body?.value);
@@ -86,7 +88,8 @@ app.put('/api/settings/:key', (req, res) => {
     if (req.params.key === 'activity_log_enabled') invalidateActivityLogSetting();
     // A model connected or changed: courses still without search words (or
     // that the last model gave up on) are asked now, not at the next start.
-    if (AI_MODEL_KEYS.includes(req.params.key)) scheduleSearchWords();
+    // Word lists that waited for a model get their meanings and sentences.
+    if (AI_MODEL_KEYS.includes(req.params.key)) { scheduleSearchWords(); scheduleWordListResume(); }
     // The three icon rows also own a FILE: on a packaged Windows install the
     // tray and every shortcut draw `<install>/Terramentor.ico`, so changing the
     // icon here has to rewrite it or the app looks like one thing in its tab and

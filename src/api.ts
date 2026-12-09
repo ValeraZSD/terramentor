@@ -5,10 +5,16 @@ import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenI
 import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
-import type { ShortCourseCreate, ShortCourseRow, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { LessonWrite, LookBackOffer, ProjectUpdate, RetentionForecast } from './types';
+import { readSse } from './utils/sse';
+import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
+import { clientExtension } from './clientExtension';
+import { noteCancelledRefusal } from './cancelledRefusal';
+import { trackRead } from './utils/screenSwap';
+import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
+import type { EmptiedRow, LessonSummary, LessonWrite, LookBackOffer, ProjectUpdate, QuizQuestion, RetentionForecast } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, LearningInsights, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import type { OutlineOp } from './utils/assistantWrites';
 
 const BASE = '/api';
 
@@ -21,32 +27,22 @@ export function setAuthRequiredHandler(fn: (() => void) | null) {
     onAuthRequired = fn;
 }
 
-/** A library on a shared site is signed into at the site's own page, not the lock screen. */
-export function goToSiteSignIn() {
-    window.location.assign('/site/sign-in');
+// With a password set, a change to an AI key or to where the app sends its
+// requests is refused until the password is typed again (server/reauth.js,
+// `reauthRequired`). The dialog that asks registers here
+// (components/PasswordAgainDialog.tsx); a right answer sends the write again,
+// once. Without a handler, or after "Cancel", the refusal is the error.
+/** How the question ended: the right password, the person's Cancel, or the dialog went away (unmount). */
+export type ReauthAnswer = 'confirmed' | 'cancelled' | 'gone';
+let onReauthRequired: (() => Promise<ReauthAnswer>) | null = null;
+export function setReauthHandler(fn: (() => Promise<ReauthAnswer>) | null) {
+    onReauthRequired = fn;
 }
 
-/** One signed-in device of a site account (server/site/accounts.js `listSessions`). */
-export interface SiteSession { id: number; device: string; created_at: string; last_seen_at: string; current: boolean }
-
-/** The site's own routes (server/site/frontDesk.js), outside /api: the account's signed-in devices. */
-async function siteRequest<T>(path: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
-    const res = await fetch(path, { method, headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-    const body = await res.json().catch(() => ({}));
-    if (res.status === 401 && body?.site) goToSiteSignIn();
-    if (!res.ok) throw new Error(serverText(body) || `Error ${res.status}`);
-    return body as T;
-}
-
-export const siteApi = {
-    sessions: () => siteRequest<{ email: string; sessions: SiteSession[] }>('/site/sessions.json'),
-    signOutSession: (id: number) => siteRequest<{ ok: boolean }>(`/site/sessions/${id}/sign-out`, 'POST'),
-    signOutOthers: () => siteRequest<{ ended: number }>('/site/sign-out-others', 'POST'),
-};
-
-function authRequired(body: { site?: boolean } | null | undefined) {
-    if (body?.site) goToSiteSignIn();
-    else onAuthRequired?.();
+function authRequired(body: Record<string, unknown> | null | undefined) {
+    // A client extension may take a signed-out answer elsewhere (src/clientExtension.ts).
+    if (clientExtension.onSignedOut?.(body ?? {}) === true) return;
+    onAuthRequired?.();
 }
 
 // SSE streams go through the same relative `/api` as everything else. In dev
@@ -74,14 +70,37 @@ function clientTimeZone(): string | undefined {
  * caller passes are kept as passed; a FormData body still gets no
  * Content-Type, so the browser writes its boundary.
  */
-function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+function apiFetch(url: string, init: RequestInit = {}, background = false): Promise<Response> {
     const headers = new Headers(init.headers);
     const zone = clientTimeZone();
     if (zone && !headers.has('X-Time-Zone')) headers.set('X-Time-Zone', zone);
-    return fetch(url, { ...init, headers });
+    // Every answer and every silence is reported to `utils/serverReach.ts`,
+    // which decides when to say the computer cannot be reached. A request the
+    // caller (or our own timeout) aborted is not a silence here: `sendRequest`
+    // reports its timeouts itself, and a caller's abort says nothing.
+    return fetch(url, { ...init, headers }).then(
+        (res) => {
+            if (answeredByServer(res)) noteAnswered();
+            else noteNoAnswer(undefined, background);
+            return res;
+        },
+        (err) => {
+            if (!init.signal?.aborted) {
+                noteNoAnswer(undefined, background);
+                markUnreached(err, background);
+            }
+            throw err;
+        },
+    );
 }
 
-async function request<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+/** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
+ *  screen is shown once the reads it started have come back). */
+function request<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+    return trackRead(sendRequest<T>(url, options), options?.method, `${BASE}${url}`);
+}
+
+async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }, reauthAsked = false): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -92,11 +111,26 @@ async function request<T>(url: string, options?: RequestInit & { timeout?: numbe
     }
 
     try {
-        const res = await apiFetch(`${BASE}${url}`, {
-            headers: { 'Content-Type': 'application/json' },
-            ...options,
-            signal: controller.signal,
-        });
+        let res: Response;
+        try {
+            res = await apiFetch(`${BASE}${url}`, {
+                headers: { 'Content-Type': 'application/json' },
+                ...options,
+                signal: controller.signal,
+            });
+        } catch (err) {
+            // Our own timeout, not the caller's abort: the server may only be
+            // slow (a model call), so the probe decides; the error says it
+            // timed out for a caller that wants to ask (`utils/grading.ts`).
+            if (controller.signal.aborted && !userSignal?.aborted && err && typeof err === 'object') {
+                (err as { timedOut?: boolean }).timedOut = true;
+                noteNoAnswer(err);
+            }
+            throw err;
+        }
+        // A proxy in front of the server answering for it (`answeredByServer`):
+        // the same as no answer to every caller.
+        if (!answeredByServer(res)) throw unreachedError(`API error: ${res.status}`);
 
         if (!res.ok) {
             let errorMessage = `API error: ${res.status}`;
@@ -110,6 +144,13 @@ async function request<T>(url: string, options?: RequestInit & { timeout?: numbe
             }
 
             if (res.status === 401 && errorData.authRequired) authRequired(errorData);
+            if (res.status === 403 && errorData.reauthRequired && !reauthAsked && onReauthRequired) {
+                clearTimeout(timeoutId);
+                const answer = await onReauthRequired();
+                // A caller that gave up while the dialog was open does not get its write sent.
+                if (answer === 'confirmed' && !options?.signal?.aborted) return sendRequest<T>(url, options, true);
+                if (answer === 'cancelled') noteCancelledRefusal(errorMessage);
+            }
 
             const err = new Error(errorMessage) as any;
             err.status = res.status;
@@ -118,7 +159,21 @@ async function request<T>(url: string, options?: RequestInit & { timeout?: numbe
             throw err;
         }
 
-        const body = await res.json();
+        let body: T;
+        try {
+            body = await res.json();
+        } catch (err) {
+            // The headers came, the body did not: our own timeout ran out
+            // while it streamed (the probe decides, as above), or the
+            // connection dropped mid-body. A body that came whole but is not
+            // JSON is the server's answer and stays an ordinary error.
+            if (!(err instanceof SyntaxError) && !userSignal?.aborted && err && typeof err === 'object') {
+                if (controller.signal.aborted) (err as { timedOut?: boolean }).timedOut = true;
+                else markUnreached(err);
+                noteNoAnswer(err);
+            }
+            throw err;
+        }
         noteEvidenceWrite(url, options?.method);
         return body;
     } finally {
@@ -202,7 +257,7 @@ export type ConnectionKind = 'openrouter' | 'anthropic' | 'openai' | 'gemini' | 
 
 /** Why a connection test failed — a code the screen words in the learner's language. */
 export type ConnectionFailure = 'key' | 'credit' | 'rate' | 'model' | 'unreachable' | 'timeout' | 'empty'
-    | 'needs_model' | 'plan_limit' | 'plan_not_eligible' | 'other';
+    | 'needs_model' | 'plan_limit' | 'plan_not_eligible' | 'spend_limit' | 'other';
 
 export interface ConnectionTest {
     ok: boolean;
@@ -263,7 +318,7 @@ export interface AIJobsResponse {
     fallbacks: Record<string, AIFallbackNote>;
 }
 
-/** `kind`: http (see `status`) | credit | unreachable | empty | error. `place` counts from 1;
+/** `kind`: http (see `status`) | credit | limit | unreachable | empty | error. `place` counts from 1;
  *  `model` is the one that failed, as named then ('' when it had no name). */
 export interface AIFallbackNote { at: string; place: number; model: string; kind: string; status: number | null; times: number }
 
@@ -365,8 +420,14 @@ export interface AnswerCheckResult {
     graded?: boolean;
     /** The checker could not tell either way; `graded` is false alongside it. */
     unsure?: boolean;
+    /** Half right (a required part right, another missing, nothing false); `correct` is false beside it. */
+    partial?: boolean;
     correct: boolean;
     explanation: string;
+    /** Wrong on form alone, on a task sent with `testsForm`; never on a content task. */
+    formMiss?: boolean;
+    /** With `formMiss`: where to look, without the answer ('' when the model's hint gave it away). */
+    hint?: string;
 }
 
 export type AIPlanNodeStatus = 'pending' | 'creating' | 'created' | 'cancelled' | 'error';
@@ -403,8 +464,12 @@ export interface LiveTreeNode {
     depth: number;
 }
 
-/** What decided a new course's size (server/courseShape.js). */
-export type ShapeBy = 'bounds' | 'model' | 'fallback';
+/** What decided a new course's size (server/courseShape.js); 'learner' = the
+ *  New course form's Size row. */
+export type ShapeBy = 'bounds' | 'model' | 'fallback' | 'learner';
+
+/** The New course form's Size row (server/courseSize.js SIZE_CHOICES). */
+export type SizeChoice = 'auto' | 'short' | 'medium' | 'full';
 
 export interface AIProjectProgress {
     phase: string;
@@ -458,6 +523,10 @@ export interface AIProjectProgress {
     done?: boolean;
     cancelled?: boolean;
     error?: string;
+    /** The key `error` was filled from, and its values (`messageKey` is the
+     *  progress line's): shown with storedError() (src/utils/serverText.ts). */
+    errorKey?: string | null;
+    errorParams?: Record<string, unknown> | null;
     /** On the `error` frame: the part of the task's failure record the screen
      *  reads (screenFailure in server/routes/createProject.js). */
     failure?: FailureFacts | null;
@@ -495,6 +564,8 @@ export interface AIProjectProgress {
     shape?: 'short' | 'phased';
     /** On `sized`: what judged it; 'bounds' = the material's length alone. */
     by?: ShapeBy;
+    /** On `sized`: the size the learner picked in the form ('auto' = none). */
+    size?: SizeChoice;
     /** On `topics_written`: a short course's topics, written in one call. */
     topics?: Array<{ title: string; description: string }>;
     /** On `topics_written`: the short course's answer was unusable, and the
@@ -584,9 +655,10 @@ interface ChatStreamHandlers {
  * gone — and on a phone that happens without any error ever being raised: the
  * OS drops the connection when the app goes to the background and, on return,
  * `reader.read()` simply never resolves. Meanwhile the task finished on the
- * server. Every stream reader below races each read against this deadline;
- * a timer is suspended along with the page, so on foreground it fires at once
- * and the caller reconnects or re-reads the persisted state. The same rule
+ * server. Every task-backed stream below hands this deadline to `readSse`,
+ * which then ends the stream as closed; a timer is suspended along with the
+ * page, so on foreground it fires at once and the caller reconnects or
+ * re-reads the persisted state. The same rule
  * every large chat client applies: the socket is a view of the server's
  * state, never the state itself.
  */
@@ -644,21 +716,6 @@ function filenameFrom(res: Response, fallback: string): string {
     return plain ? plain[1].trim() : fallback;
 }
 
-async function readOrStale<T>(reader: { read(): Promise<T>; cancel(): Promise<void> | void }): Promise<T> {
-    let timer: number | undefined;
-    const stale = new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => {
-            try { reader.cancel(); } catch { /* already closed */ }
-            reject(Object.assign(new Error('the connection went quiet — reconnecting.'), { stale: true }));
-        }, SSE_STALE_MS);
-    });
-    try {
-        return await Promise.race([reader.read(), stale]);
-    } finally {
-        window.clearTimeout(timer);
-    }
-}
-
 /**
  * One assistant turn over SSE: `taskId` first, then `chunk` / `thinking` /
  * `thinkingChunk` deltas, then a terminal `done` or `cancelled`. It carries
@@ -676,6 +733,8 @@ async function* streamChatSse(
         body: JSON.stringify(payload),
         signal,
     });
+    // A proxy answering for a server that is gone: no answer, as in `sendRequest`.
+    if (!answeredByServer(response)) throw unreachedError(`Chat request failed (HTTP ${response.status})`);
 
     // A non-2xx never carries an SSE stream (e.g. 409 while a previous turn
     // is still generating) — surface the server's JSON error instead of
@@ -684,6 +743,7 @@ async function* streamChatSse(
         let msg = `Chat request failed (HTTP ${response.status})`;
         let data: any = null;
         try { data = await response.json(); msg = serverText(data) ?? msg; } catch { /* non-JSON */ }
+        if (response.status === 401 && data?.authRequired) authRequired(data);
         // `data` rides along: a 409 for attached files names which (`missing`).
         throw Object.assign(new Error(msg), { data, status: response.status });
     }
@@ -691,78 +751,52 @@ async function* streamChatSse(
     const body = response.body;
     if (!body) throw new Error('No response body');
 
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    try {
-        while (true) {
-            let chunk: ReadableStreamReadResult<Uint8Array>;
-            try {
-                chunk = await readOrStale(reader);
-            } catch (e) {
-                // User stopped the stream — end the generator cleanly so the
-                // caller keeps whatever was produced so far.
-                if (signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) return;
-                throw e;
-            }
-            const { done, value } = chunk;
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
-
-            for (const line of lines) {
-                if (!line.startsWith('data: ')) continue;
-                try {
-                    const json = JSON.parse(line.slice(6));
-                    // First frame of a task subscription — lets the caller
-                    // remember the task id for Stop (server-side cancel) and
-                    // later reattach.
-                    if (typeof json.taskId === 'string') onTask?.(json.taskId);
-                    if (typeof json.conversationId === 'number') onConversation?.(json.conversationId);
-                    if (json.chunk) yield json.chunk;
-                    // Running reasoning-character count while the model thinks
-                    // (before any content arrives) — drives the live
-                    // "Thinking (N chars)…" indicator.
-                    if (typeof json.thinking === 'number') onThinking?.(json.thinking);
-                    // Raw reasoning text delta — accumulated by the caller into
-                    // a collapsible "Reasoning" panel (not just its length).
-                    if (typeof json.thinkingChunk === 'string') onThinkingChunk?.(json.thinkingChunk);
-                    // Pre-model status ("Searching the web…").
-                    if (typeof json.note === 'string') onNote?.(json.note);
-                    // What the turn is looking up: announced before each lookup
-                    // runs, and again when it lands. Not from the terminal
-                    // frame, whose list is the STORED one (below) — measured in
-                    // the stored text, not in the streamed text still on screen.
-                    if (Array.isArray(json.actions) && !json.done && !json.cancelled) onActions?.(json.actions as AiAction[]);
-                    if (json.error) throw new Error(serverText(json) ?? String(json.error));
-                    if (json.done || json.cancelled) {
-                        // On cancel the server already persisted the partial
-                        // turn (with reasoning) — same finalize path as done.
-                        // `content` is the STORED answer: the streamed text with
-                        // its `[[src:N]]` grounding markers resolved into the
-                        // documents they named (server/citations.js). The caller
-                        // swaps it in, so what stays on screen is what a reload
-                        // would show — and `actions` with it, whose positions
-                        // are measured in that same stored text.
-                        onDone?.({
-                            assistantMessageId: json.assistantMessageId ?? null,
-                            cancelled: !!json.cancelled,
-                            content: typeof json.content === 'string' ? json.content : null,
-                            actions: Array.isArray(json.actions) ? json.actions as AiAction[] : null,
-                        });
-                        return;
-                    }
-                } catch (e) {
-                    if (e instanceof SyntaxError) continue;
-                    throw e;
-                }
-            }
+    // User stopped the stream: end the generator cleanly so the caller keeps
+    // whatever was produced so far.
+    for await (const json of readSse(body, { signal, endOnAbort: true, staleMs: SSE_STALE_MS })) {
+        // First frame of a task subscription — lets the caller
+        // remember the task id for Stop (server-side cancel) and
+        // later reattach.
+        if (typeof json.taskId === 'string') onTask?.(json.taskId);
+        if (typeof json.conversationId === 'number') onConversation?.(json.conversationId);
+        if (json.chunk) yield json.chunk;
+        // Running reasoning-character count while the model thinks
+        // (before any content arrives) — drives the live
+        // "Thinking (N chars)…" indicator.
+        if (typeof json.thinking === 'number') onThinking?.(json.thinking);
+        // Raw reasoning text delta — accumulated by the caller into
+        // a collapsible "Reasoning" panel (not just its length).
+        if (typeof json.thinkingChunk === 'string') onThinkingChunk?.(json.thinkingChunk);
+        // Pre-model status ("Searching the web…").
+        if (typeof json.note === 'string') onNote?.(json.note);
+        // What the turn is looking up: announced before each lookup
+        // runs, and again when it lands. Not from the terminal
+        // frame, whose list is the STORED one (below) — measured in
+        // the stored text, not in the streamed text still on screen.
+        if (Array.isArray(json.actions) && !json.done && !json.cancelled) onActions?.(json.actions as AiAction[]);
+        // An error frame is the turn's last frame: the server ended
+        // it. `turnEnded` tells the caller this is not a socket that
+        // died under a running turn, which it would follow again.
+        // `noModel`: the refusal is "no AI model is connected"
+        // (the failure record's own flag, server/tasks.js).
+        if (json.error) throw Object.assign(new Error(serverText(json) ?? String(json.error)), { turnEnded: true, noModel: json.failure?.noModel === true });
+        if (json.done || json.cancelled) {
+            // On cancel the server already persisted the partial
+            // turn (with reasoning) — same finalize path as done.
+            // `content` is the STORED answer: the streamed text with
+            // its `[[src:N]]` grounding markers resolved into the
+            // documents they named (server/citations.js). The caller
+            // swaps it in, so what stays on screen is what a reload
+            // would show — and `actions` with it, whose positions
+            // are measured in that same stored text.
+            onDone?.({
+                assistantMessageId: json.assistantMessageId ?? null,
+                cancelled: !!json.cancelled,
+                content: typeof json.content === 'string' ? json.content : null,
+                actions: Array.isArray(json.actions) ? json.actions as AiAction[] : null,
+            });
+            return;
         }
-    } finally {
-        try { reader.cancel(); } catch { }
     }
 }
 
@@ -774,7 +808,6 @@ async function* streamChatSse(
  */
 async function* streamCreationSse(path: string, payload: unknown, signal?: AbortSignal): AsyncGenerator<AIProjectProgress> {
     let response: Response;
-    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
     try {
         try {
@@ -811,65 +844,24 @@ async function* streamCreationSse(path: string, payload: unknown, signal?: Abort
         const body = response.body;
         if (!body) throw new Error('No response body received from server');
 
-        reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        let abortReason: string | null = null;
-        const onAbort = () => {
-            abortReason = 'Aborted by user';
-            try { reader?.cancel(); } catch { }
-        };
-        signal?.addEventListener('abort', onAbort, { once: true });
-
+        // A cancel we asked for ends the run quietly; any other failed read
+        // comes out as the interrupted-connection frame.
         try {
-            while (true) {
-                let done: boolean;
-                let value: Uint8Array | undefined;
-
-                try {
-                    const result = await reader.read();
-                    done = result.done;
-                    value = result.value;
-                } catch (readError: any) {
-                    if (abortReason || signal?.aborted) {
-                        return;
-                    }
-                    const errorMsg = readError.name === 'AbortError'
-                        ? 'Stream was cancelled'
-                        : `Failed to read server response: ${readError.message}`;
-                    yield {
-                        phase: 'error',
-                        message: errorMsg,
-                        task: 'Connection to the server was interrupted',
-                        error: readError.message || 'Stream read error'
-                    };
-                    return;
-                }
-
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-
-                for (const line of lines) {
-                    if (line.startsWith('data: ')) {
-                        const data = line.slice(6);
-                        try {
-                            const json = JSON.parse(data) as AIProjectProgress;
-                            yield json;
-                            if (json.done || json.error) return;
-                        } catch (e) {
-                            if (e instanceof SyntaxError) continue;
-                            throw e;
-                        }
-                    }
-                }
+            for await (const json of readSse(body, { signal, endOnAbort: true })) {
+                yield json as AIProjectProgress;
+                if (json.done || json.error) return;
             }
-        } finally {
-            signal?.removeEventListener('abort', onAbort);
-            try { reader.cancel(); } catch { }
+        } catch (readError: any) {
+            const errorMsg = readError.name === 'AbortError'
+                ? 'Stream was cancelled'
+                : `Failed to read server response: ${readError.message}`;
+            yield {
+                phase: 'error',
+                message: errorMsg,
+                task: 'Connection to the server was interrupted',
+                error: readError.message || 'Stream read error'
+            };
+            return;
         }
     } catch (error: any) {
         if (error.message === 'Request cancelled.' || error.name === 'AbortError') {
@@ -944,6 +936,8 @@ export const api = {
             currentElementIndex: number | null;
             currentSubElementIndex: number | null;
             error: string | null;
+            errorKey?: string | null;
+            errorParams?: Record<string, unknown> | null;
             failure?: FailureFacts | null;
             runId: string;
             taskId: string | null;
@@ -955,6 +949,7 @@ export const api = {
             /** Once judged: short (one level of topics) or in phases. */
             shape?: 'short' | 'phased' | null;
             shapeBy?: ShapeBy | null;
+            sizeChoice?: SizeChoice | null;
             /** How many topics a short course's write made. */
             topicsWritten?: number | null;
         }>;
@@ -973,13 +968,24 @@ export const api = {
 
     // Nodes
     getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`),
-    createNode: (nodeData: Partial<Node>) => request<Node>('/nodes', { method: 'POST', body: JSON.stringify(nodeData) }),
+    // `first_topic` makes a phase together with its first topic, in one write.
+    createNode: (nodeData: Partial<Node> & { first_topic?: string }) =>
+        request<Node & { first_topic?: Node }>('/nodes', { method: 'POST', body: JSON.stringify(nodeData) }),
     updateNode: (id: number, updates: Partial<Node> & { override?: boolean }) => request<Node>(`/nodes/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),
-    deleteNode: (id: number) => request<{ success: boolean }>(`/nodes/${id}`, { method: 'DELETE' }),
+    // `removed`: the phase or section that went with it, having held nothing else.
+    deleteNode: (id: number) => request<{ success: boolean; removed?: EmptiedRow | null }>(`/nodes/${id}`, { method: 'DELETE' }),
+    deleteEffect: (id: number) => request<{ removes: EmptiedRow | null }>(`/nodes/${id}/delete-effect`),
     moveNode: (id: number, parent_id: number | null, position: number) =>
         request<Node[]>(`/nodes/${id}/move`, { method: 'PUT', body: JSON.stringify({ parent_id, position }) }),
     reorderNodes: (nodeIds: number[], parentId: number | null) =>
-        request<{ success: boolean }>('/nodes/reorder', { method: 'PUT', body: JSON.stringify({ nodeIds, parentId }) }),
+        request<{ success: boolean; removed?: EmptiedRow[] }>('/nodes/reorder', { method: 'PUT', body: JSON.stringify({ nodeIds, parentId }) }),
+    // A topic into a new phase or section (it keeps its id), with a topic to
+    // add (`add`) or a row to move in (`move`) after it.
+    wrapNode: (id: number, body: { title: string; add?: string; move?: number }) =>
+        request<{ container: Node; nodes: Node[]; removed: EmptiedRow[] }>(`/nodes/${id}/wrap`, { method: 'POST', body: JSON.stringify(body) }),
+    // Takes back a move that removed an emptied phase or section (`restore`).
+    undoMove: (id: number, body: { parent_id: number; position: number; restore: number; from: number | null }) =>
+        request<Node[]>(`/nodes/${id}/undo-move`, { method: 'POST', body: JSON.stringify(body) }),
 
     // Resources
     getResources: (nodeId: number) => request<Resource[]>(`/nodes/${nodeId}/resources`),
@@ -1054,8 +1060,10 @@ export const api = {
     // as an account that is not the computer's ('other-account').
     // `exposed`: no password, and the server is set up to be reachable from
     // other machines (HOST beyond loopback, a listed public name); the app
-    // shows a banner until a password is set.
-    getAuthStatus: () => request<{ enabled: boolean; authenticated: boolean; setupRequired?: boolean; tailscale?: AuthTailscaleHint; exposed?: boolean; site?: boolean }>('/auth/status', { timeout: 4000 }),
+    // shows a banner until a password is set. `elsewhere`: no password, and
+    // this is a device let in without one; setting the first one here takes
+    // the setup code, like the lock screen.
+    getAuthStatus: () => request<{ enabled: boolean; authenticated: boolean; setupRequired?: boolean; launchRequired?: boolean; tailscale?: AuthTailscaleHint; exposed?: boolean; elsewhere?: boolean; [field: string]: unknown }>('/auth/status', { timeout: 4000 }),
     // Spend the one-time code from a QR shown in Settings (server/devices.js).
     claimPairing: (code: string) => request<{ ok: boolean }>('/auth/pair', { method: 'POST', body: JSON.stringify({ code }) }),
     getDevices: () => request<{ devices: ConnectedDevice[]; tailscale: { login: string | null; on: boolean; served: boolean } }>('/devices'),
@@ -1074,6 +1082,9 @@ export const api = {
     changePassword: (currentPassword: string, newPassword: string) =>
         request<{ ok: boolean }>('/auth/change', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) }),
     disableAuth: (password: string) => request<{ ok: boolean }>('/auth/disable', { method: 'POST', body: JSON.stringify({ password }) }),
+    /** The password again, before a change server/reauth.js keeps behind it (PasswordAgainDialog). */
+    confirmPassword: (password: string) =>
+        request<{ ok: boolean }>('/auth/confirm', { method: 'POST', body: JSON.stringify({ password }) }),
     // Ends every other password session and every connected device, password
     // unchanged; this browser gets a fresh session.
     signOutEverywhere: (password: string) => request<{ ok: boolean }>('/auth/sign-out-everywhere', { method: 'POST', body: JSON.stringify({ password }) }),
@@ -1201,8 +1212,9 @@ export const api = {
             }),
         }),
 
-    getProjectPace: (projectId: number) =>
-        request<PaceData>(`/projects/${projectId}/pace`),
+    /** `series`: also the work day by day since the start (the plan dialog's chart). */
+    getProjectPace: (projectId: number, { series = false }: { series?: boolean } = {}) =>
+        request<PaceData>(`/projects/${projectId}/pace${series ? '?series=1' : ''}`),
 
     removeSchedule: (projectId: number) =>
         request<{ success: boolean }>(`/projects/${projectId}/schedule`, { method: 'DELETE' }),
@@ -1273,74 +1285,6 @@ export const api = {
             method: 'PUT',
             body: JSON.stringify({ teaches }),
         }),
-
-    getInsights: (projectId: number) =>
-        request<LearningInsights>('/ai/insights', {
-            method: 'POST',
-            body: JSON.stringify({ projectId })
-        }),
-
-    // Streaming variant of getInsights: reports the model's reasoning character
-    // count (`onThinking`) and running output length (`onProgress`) over SSE
-    // (mirrors streamGenerateQuiz), so the dashboard can show a live
-    // "Thinking… / Generating…" count instead of a static spinner.
-    streamGetInsights: async (
-        projectId: number,
-        onProgress?: (chars: number) => void,
-        onThinking?: (chars: number) => void,
-        signal?: AbortSignal,
-    ): Promise<LearningInsights> => {
-        const response = await apiFetch(`${SSE_BASE}/ai/insights/stream`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ projectId }),
-            signal,
-        });
-
-        const body = response.body;
-        if (!body) throw new Error('No response body');
-
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-
-                for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    const data = line.slice(6);
-                    try {
-                        const json = JSON.parse(data);
-                        if (typeof json.progress === 'number') onProgress?.(json.progress);
-                        if (typeof json.thinking === 'number') onThinking?.(json.thinking);
-                        if (json.cancelled) {
-                            throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
-                        }
-                        if (json.error) {
-                            throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
-                        }
-                        if (json.done) return { stats: json.stats, insights: json.insights };
-                    } catch (e) {
-                        if (e instanceof SyntaxError) continue;
-                        throw e;
-                    }
-                }
-            }
-        } finally {
-            try { reader.cancel(); } catch { }
-        }
-        throw new Error('Insights stream ended without a result');
-    },
-
-    getCachedInsights: (projectId: number) =>
-        request<{ insights: any; generatedAt: string | null }>(`/projects/${projectId}/insights`),
 
     // AI
     // `fresh`: a person pressed a check button; otherwise the server may answer
@@ -1445,31 +1389,9 @@ export const api = {
         const body = response.body;
         if (!body) throw new Error('No response body');
 
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-                for (const line of lines) {
-                    try {
-                        const json = JSON.parse(line) as PullProgress;
-                        yield json;
-                        if (json.done || json.error) return;
-                    } catch (e) {
-                        if (e instanceof SyntaxError) continue;
-                        throw e;
-                    }
-                }
-            }
-        } finally {
-            try { reader.cancel(); } catch { }
+        for await (const json of readSse(body)) {
+            yield json as PullProgress;
+            if (json.done || json.error) return;
         }
     },
 
@@ -1485,7 +1407,7 @@ export const api = {
      */
     streamAssistant: async function* (
         message: string,
-        { conversationId, context, attachments = [] }: {
+        { conversationId, context, attachments = [], picked = false, untyped }: {
             conversationId: number | null;
             context: {
                 view?: string; projectId?: number | null; nodeId?: number | null; feedItemId?: number | null;
@@ -1494,12 +1416,18 @@ export const api = {
             };
             /** Ids of files already uploaded from the composer (`uploadAttachment`). */
             attachments?: number[];
+            /** The message is an answer pressed under the assistant's question, not typed. */
+            picked?: boolean;
+            /** Text in the message the learner did not type (pasted, dropped,
+             *  filled in by a screen): never offered back as theirs. `[]` says
+             *  all of it was typed; left out, none of it counts as typed. */
+            untyped?: string[];
         },
         handlers: ChatStreamHandlers,
     ) {
         yield* streamChatSse(
             `${SSE_BASE}/ai/assistant/stream`,
-            { message, conversationId, context, attachments, timeZone: clientTimeZone() },
+            { message, conversationId, context, attachments, timeZone: clientTimeZone(), ...(picked ? { picked: true } : {}), ...(untyped ? { untyped } : {}) },
             handlers,
         );
     },
@@ -1544,6 +1472,9 @@ export const api = {
 
     /** The assistant's conversations, newest first. */
     getConversations: () => request<ChatConversation[]>('/ai/conversations'),
+    /** The conversations whose title or messages hold every word of `q`, best first. */
+    searchConversations: (q: string, signal?: AbortSignal) =>
+        request<ChatConversationHit[]>(`/ai/conversations?${new URLSearchParams({ q })}`, { signal }),
     getConversationMessages: (id: number) => request<ChatMessage[]>(`/ai/conversations/${id}/messages`),
     deleteConversation: (id: number) => request<{ success: boolean }>(`/ai/conversations/${id}`, { method: 'DELETE' }),
 
@@ -1613,21 +1544,10 @@ export const api = {
         const body = response.body;
         if (!body) throw new Error('No response body');
 
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        // Handle one SSE `data:` line: updates progress, or returns the parsed
-        // result / throws on an error event. Returns undefined for progress-only
-        // lines so the caller keeps reading. Shared by the streaming loop and the
-        // final-buffer flush below (so a terminal `done`/`error` event that lands
-        // in the very last read — without a trailing newline — is never dropped
-        // and mistaken for "stream ended without a result").
-        const handleLine = (line: string): { id: number; questions: Quiz['questions'] } | undefined => {
-            if (!line.startsWith('data: ')) return undefined;
-            const data = line.slice(6);
-            let json: any;
-            try { json = JSON.parse(data); } catch { return undefined; } // partial/keepalive line
+        // A terminal `done`/`error` frame in the very last read, with no line end
+        // after it, still arrives (readSse gives out a last unended frame), so it
+        // is never mistaken for "stream ended without a result".
+        for await (const json of readSse(body, { signal })) {
             if (typeof json.taskId === 'string') opts?.onTask?.(json.taskId);
             if (typeof json.progress === 'number') onProgress?.(json.progress);
             if (typeof json.thinking === 'number') onThinking?.(json.thinking);
@@ -1642,28 +1562,6 @@ export const api = {
                 throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
             }
             if (json.done) return { id: json.id, questions: json.questions };
-            return undefined;
-        };
-
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-
-                for (const line of lines) {
-                    const result = handleLine(line);
-                    if (result) return result;
-                }
-            }
-            // Stream closed: flush a trailing event still sitting in the buffer.
-            const result = handleLine(buffer);
-            if (result) return result;
-        } finally {
-            try { reader.cancel(); } catch { }
         }
         // Clean EOF with no terminal `done`/`error` frame: the connection to the AI
         // server was cut before generation finished (e.g. the model server dropped
@@ -1691,10 +1589,30 @@ export const api = {
      * code is judged on behaviour, prose on meaning — and `language` names the
      * code's language for the grader.
      */
-    checkAnswer: (question: string, correctAnswer: string, userAnswer: string, opts: { format?: string; language?: string } = {}) =>
+    checkAnswer: (
+        question: string, correctAnswer: string, userAnswer: string,
+        opts: { format?: string; language?: string; testsForm?: boolean; nodeId?: number; tests?: QuizQuestion['tests'] } = {},
+    ) =>
         request<AnswerCheckResult>('/ai/check-answer', {
             method: 'POST',
-            body: JSON.stringify({ question, correctAnswer, userAnswer, format: opts.format, language: opts.language })
+            body: JSON.stringify({
+                question, correctAnswer, userAnswer, format: opts.format, language: opts.language,
+                // A code task's own inputs, for the checker to trace its code on.
+                ...(opts.tests?.length ? { tests: opts.tests } : {}),
+                // A task that tests form is judged in the topic's course language,
+                // and every explanation is written in it.
+                ...(opts.testsForm ? { testsForm: true } : {}),
+                ...(opts.nodeId != null ? { nodeId: opts.nodeId } : {}),
+            }),
+        }),
+
+    /** What a selected piece of a lesson means: 1-3 sentences, stored nowhere.
+     *  Only ever called from a press on Explain, never from the selection.
+     *  `part` is the lesson part around it, so the answer fits the lesson. */
+    explainSelection: (nodeId: number, text: string, sentence: string, part: string) =>
+        request<{ explanation: string }>('/ai/explain-selection', {
+            method: 'POST',
+            body: JSON.stringify({ nodeId, text, sentence, part }),
         }),
 
     /**
@@ -1716,7 +1634,7 @@ export const api = {
 
     /** A card the assistant proposed, added on the learner's press. `existed`:
      *  that topic already had a card with this front, and nothing was added. */
-    addAssistantCard: (card: { nodeId: number; front: string; back: string; extra?: string | null }) =>
+    addAssistantCard: (card: { nodeId: number; front: string; back: string; extra?: string | null; byLearner?: boolean }) =>
         request<{ id: number; existed: boolean }>('/assistant/cards', {
             method: 'POST',
             body: JSON.stringify(card),
@@ -1727,6 +1645,31 @@ export const api = {
     /** Undo an added card: removed only while it has never been reviewed. */
     undoAssistantCard: (id: number) =>
         request<{ removed?: boolean; kept?: boolean; reviews?: number; gone?: boolean }>(`/assistant/cards/${id}`, { method: 'DELETE' }),
+
+    /** Whether a ```remember sentence may be offered: it must come from words
+     *  the learner typed in this conversation, and be none of the kinds About
+     *  you never holds (server/rememberLine.js). Nothing is shown otherwise. */
+    checkRememberLine: (body: { conversationId: number; sentence: string }) =>
+        request<{ verdict: 'ok' | 'refused'; why?: string; existed?: boolean }>('/assistant/remember/check', {
+            method: 'POST',
+            body: JSON.stringify(body),
+            timeout: 120000,
+        }),
+
+    /** Add the sentence as a line of About you; checked again first. */
+    addRememberLine: (body: { conversationId: number; sentence: string }) =>
+        request<{ added?: boolean; existed?: boolean; line: string; edit?: number }>('/assistant/remember', {
+            method: 'POST',
+            body: JSON.stringify(body),
+            timeout: 120000,
+        }),
+
+    /** Take the line one Add wrote (`edit`, its id) back out of About you. */
+    undoRememberLine: (edit: number) =>
+        request<{ removed?: boolean; gone?: boolean }>('/assistant/remember/undo', {
+            method: 'POST',
+            body: JSON.stringify({ edit }),
+        }),
 
     /** The checks behind the assistant's previews: one verdict per card and per
      *  link, paid for once (server/assistantChecks.js). */
@@ -1785,6 +1728,14 @@ export const api = {
         request<{ restored?: string[]; kept?: string[]; alreadyUndone?: boolean; gone?: boolean; current?: Record<string, string | number> }>(
             `/assistant/edits/${id}/undo`, { method: 'POST' }),
 
+    /** What an ```outline block would do to a course, judged step by step; nothing is written. */
+    previewAssistantOutline: (body: { projectId: number; ops: OutlineOp[] }) =>
+        request<OutlinePlan>('/assistant/outline/preview', { method: 'POST', body: JSON.stringify(body) }),
+
+    /** Apply a previewed outline change; a course changed since is a 409 with the new plan in `data.preview`. */
+    applyAssistantOutline: (body: { projectId: number; ops: OutlineOp[]; stamp: string; source?: string | null }) =>
+        request<{ id: number; steps: OutlineStep[]; created: number[] }>('/assistant/outline', { method: 'POST', body: JSON.stringify(body) }),
+
     /** The change applied from one block of a stored message, for a preview drawn again. */
     getAssistantEdit: (source: string) =>
         request<{ edit: AssistantEditRecord | null }>(`/assistant/edits?source=${encodeURIComponent(source)}`),
@@ -1836,10 +1787,12 @@ export const api = {
     // but never the completion gate's raw-assessment clause (practice ≠ proof).
     // `items` names each answer (`drillItemKey`), so a reported item can be
     // taken out of this round again.
-    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[]) =>
+    // `attemptId`: one per round, the same on a resend (a round kept on the
+    // device while the computer was gone), so the round is written once.
+    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string) =>
         request<{ mastery_score: number }>(`/nodes/${nodeId}/mastery/drill`, {
             method: 'POST',
-            body: JSON.stringify({ score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}) }),
+            body: JSON.stringify({ score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}) }),
         }),
 
     // The last full round of each drill on a topic, keyed by `drillKeyOf`.
@@ -1852,11 +1805,12 @@ export const api = {
     // show live repair progress; `onProgress` receives the running character
     // count of the model's output. Resolves with the final corrected spec.
     /** A drafted title + caption for a visual being saved as a file. */
-    captionVisual: async (kind: string, spec: string, context?: string): Promise<{ title: string; caption: string }> => {
+    /** `nodeId` is the topic the visual sits under: the caption is in its course's language. */
+    captionVisual: async (kind: string, spec: string, context?: string, nodeId?: number): Promise<{ title: string; caption: string }> => {
         const response = await apiFetch(`${SSE_BASE}/ai/visual/caption`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ kind, spec, context }),
+            body: JSON.stringify({ kind, spec, context, ...(nodeId != null ? { nodeId } : {}) }),
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(serverText(data) || `caption request failed (${response.status})`);
@@ -1918,49 +1872,23 @@ export const api = {
         const body = response.body;
         if (!body) throw new Error('No response body');
 
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let fixed = '';
-
-        try {
-            while (true) {
-                // Task-backed (keepalives every 15s), so a quiet socket is dead.
-                const { done, value } = await readOrStale(reader);
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-
-                for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    const data = line.slice(6);
-                    try {
-                        const json = JSON.parse(data);
-                        if (typeof json.taskId === 'string') onTask?.(json.taskId);
-                        // A replayed frame carries the task's running length as
-                        // `progress` (tasks.js keeps that, not `chars`); a live
-                        // frame carries both. Either moves the bar.
-                        if (typeof json.chars === 'number' || typeof json.thinking === 'number' || typeof json.progress === 'number') {
-                            onProgress?.({
-                                phase: json.phase, chars: json.chars ?? json.progress ?? 0,
-                                thinking: json.thinking || 0, est: json.est || 0,
-                            });
-                        }
-                        if (json.cancelled) throw Object.assign(new Error('the rebuild was cancelled.'), { cancelled: true });
-                        if (json.error) throw new Error(serverText(json) ?? String(json.error));
-                        if (json.done) { fixed = json.code || ''; return { code: fixed, redrawn: !!json.redrawn }; }
-                    } catch (e) {
-                        if (e instanceof SyntaxError) continue;
-                        throw e;
-                    }
-                }
+        // Task-backed (keepalives every 15s), so a quiet socket is dead.
+        for await (const json of readSse(body, { signal, staleMs: SSE_STALE_MS })) {
+            if (typeof json.taskId === 'string') onTask?.(json.taskId);
+            // A replayed frame carries the task's running length as
+            // `progress` (tasks.js keeps that, not `chars`); a live
+            // frame carries both. Either moves the bar.
+            if (typeof json.chars === 'number' || typeof json.thinking === 'number' || typeof json.progress === 'number') {
+                onProgress?.({
+                    phase: json.phase, chars: json.chars ?? json.progress ?? 0,
+                    thinking: json.thinking || 0, est: json.est || 0,
+                });
             }
-        } finally {
-            try { reader.cancel(); } catch { }
+            if (json.cancelled) throw Object.assign(new Error('the rebuild was cancelled.'), { cancelled: true });
+            if (json.error) throw new Error(serverText(json) ?? String(json.error));
+            if (json.done) return { code: json.code || '', redrawn: !!json.redrawn };
         }
-        return { code: fixed, redrawn: false };
+        return { code: '', redrawn: false };
     },
 
     // Compile a ```widget functional spec into one self-contained sandbox HTML
@@ -2004,52 +1932,27 @@ export const api = {
         const body = response.body;
         if (!body) throw new Error('No response body');
 
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-
-                for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    const data = line.slice(6);
-                    try {
-                        const json = JSON.parse(data);
-                        if (typeof json.status === 'string') {
-                            onEvent?.({ status: json.status, queuePosition: json.queuePosition ?? null });
-                        }
-                        if (typeof json.thinking === 'number') onEvent?.({ thinking: json.thinking });
-                        if (typeof json.progress === 'number') onEvent?.({ progress: json.progress });
-                        if (json.cancelled) {
-                            throw Object.assign(new Error('the widget build was cancelled.'), { cancelled: true });
-                        }
-                        if (json.error) throw new Error(serverText(json) ?? String(json.error));
-                        if (json.miss) {
-                            return {
-                                html: '', cached: false,
-                                ...(typeof json.declined === 'string' ? { declined: json.declined } : {}),
-                                ...(typeof json.lastError === 'string' ? { lastError: json.lastError } : {}),
-                            };
-                        }
-                        if (json.done) {
-                            if (!json.html) throw new Error('the build produced no HTML.');
-                            return { html: json.html as string, cached: !!json.cached };
-                        }
-                    } catch (e) {
-                        if (e instanceof SyntaxError) continue;
-                        throw e;
-                    }
-                }
+        for await (const json of readSse(body, { signal })) {
+            if (typeof json.status === 'string') {
+                onEvent?.({ status: json.status, queuePosition: json.queuePosition ?? null });
             }
-        } finally {
-            try { reader.cancel(); } catch { }
+            if (typeof json.thinking === 'number') onEvent?.({ thinking: json.thinking });
+            if (typeof json.progress === 'number') onEvent?.({ progress: json.progress });
+            if (json.cancelled) {
+                throw Object.assign(new Error('the widget build was cancelled.'), { cancelled: true });
+            }
+            if (json.error) throw new Error(serverText(json) ?? String(json.error));
+            if (json.miss) {
+                return {
+                    html: '', cached: false,
+                    ...(typeof json.declined === 'string' ? { declined: json.declined } : {}),
+                    ...(typeof json.lastError === 'string' ? { lastError: json.lastError } : {}),
+                };
+            }
+            if (json.done) {
+                if (!json.html) throw new Error('the build produced no HTML.');
+                return { html: json.html as string, cached: !!json.cached };
+            }
         }
         throw new Error('the widget build stream ended without a result.');
     },
@@ -2087,53 +1990,29 @@ export const api = {
         const body = response.body;
         if (!body) throw new Error('No response body');
 
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        try {
-            while (true) {
-                // Task-backed, so the server keeps it alive with comments; a
-                // silent socket here is the phone having been put down.
-                const { done, value } = await readOrStale(reader);
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-
-                for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    try {
-                        const json = JSON.parse(line.slice(6));
-                        if (typeof json.status === 'string') {
-                            onEvent?.({ status: json.status, queuePosition: json.queuePosition ?? null });
-                        }
-                        if (typeof json.thinking === 'number') onEvent?.({ thinking: json.thinking });
-                        if (typeof json.progress === 'number') onEvent?.({ progress: json.progress });
-                        if (json.cancelled) {
-                            throw Object.assign(new Error('the drawing was cancelled.'), { cancelled: true });
-                        }
-                        if (json.error) throw new Error(serverText(json) ?? String(json.error));
-                        if (json.miss) {
-                            return {
-                                spec: '', cached: false,
-                                ...(typeof json.declined === 'string' ? { declined: json.declined } : {}),
-                                ...(typeof json.lastError === 'string' ? { lastError: json.lastError } : {}),
-                            };
-                        }
-                        if (json.done) {
-                            if (!json.spec) throw new Error('the specialist produced nothing.');
-                            return { spec: json.spec as string, cached: !!json.cached };
-                        }
-                    } catch (e) {
-                        if (e instanceof SyntaxError) continue;
-                        throw e;
-                    }
-                }
+        // Task-backed, so the server keeps it alive with comments; a
+        // silent socket here is the phone having been put down.
+        for await (const json of readSse(body, { signal, staleMs: SSE_STALE_MS })) {
+            if (typeof json.status === 'string') {
+                onEvent?.({ status: json.status, queuePosition: json.queuePosition ?? null });
             }
-        } finally {
-            try { reader.cancel(); } catch { }
+            if (typeof json.thinking === 'number') onEvent?.({ thinking: json.thinking });
+            if (typeof json.progress === 'number') onEvent?.({ progress: json.progress });
+            if (json.cancelled) {
+                throw Object.assign(new Error('the drawing was cancelled.'), { cancelled: true });
+            }
+            if (json.error) throw new Error(serverText(json) ?? String(json.error));
+            if (json.miss) {
+                return {
+                    spec: '', cached: false,
+                    ...(typeof json.declined === 'string' ? { declined: json.declined } : {}),
+                    ...(typeof json.lastError === 'string' ? { lastError: json.lastError } : {}),
+                };
+            }
+            if (json.done) {
+                if (!json.spec) throw new Error('the specialist produced nothing.');
+                return { spec: json.spec as string, cached: !!json.cached };
+            }
         }
         throw new Error('the visual authoring stream ended without a result.');
     },
@@ -2193,41 +2072,16 @@ export const api = {
         const body = response.body;
         if (!body) throw new Error('No response body');
 
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-
-                for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    const data = line.slice(6);
-                    try {
-                        const json = JSON.parse(data);
-                        if (typeof json.progress === 'number') onProgress?.(json.progress);
-                        if (typeof json.thinking === 'number') onThinking?.(json.thinking);
-                        if (json.cancelled) {
-                            throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
-                        }
-                        if (json.error) {
-                            throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
-                        }
-                        if (json.done) return { count: json.count, ids: json.ids };
-                    } catch (e) {
-                        if (e instanceof SyntaxError) continue;
-                        throw e;
-                    }
-                }
+        for await (const json of readSse(body, { signal })) {
+            if (typeof json.progress === 'number') onProgress?.(json.progress);
+            if (typeof json.thinking === 'number') onThinking?.(json.thinking);
+            if (json.cancelled) {
+                throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
-        } finally {
-            try { reader.cancel(); } catch { }
+            if (json.error) {
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+            }
+            if (json.done) return { count: json.count, ids: json.ids };
         }
         throw new Error('Flashcard stream ended without a result');
     },
@@ -2331,8 +2185,6 @@ export const api = {
         request<{ projectId: number; taskId: string | null; existed?: boolean }>('/short-courses', {
             method: 'POST', body: JSON.stringify(body), timeout: 120_000,
         }),
-
-    listShortCourses: () => request<{ courses: ShortCourseRow[] }>('/short-courses'),
 
     retryShortCourse: (projectId: number) =>
         request<{ projectId: number; taskId: string | null }>(`/short-courses/${projectId}/retry`, { method: 'POST' }),
@@ -2449,9 +2301,11 @@ export const api = {
         signal?: AbortSignal,
         contentLanguage = '',
         /** Staged files the course is built from (stageDocumentFiles). */
-        documentIds: string[] = []
+        documentIds: string[] = [],
+        /** The form's Size row; 'auto' leaves it to the model. */
+        size: SizeChoice = 'auto'
     ): AsyncGenerator<AIProjectProgress> =>
-        streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds }, signal),
+        streamCreationSse('/ai/create-project', { name, description, color, icon, content_language: contentLanguage, documentIds, size }, signal),
 
     /** Carry on a creation that stopped: the server writes only what is missing
      *  from the project (a phase's sections, a section's topics, a topic's link
@@ -2548,7 +2402,7 @@ export const api = {
         request<{ ok: boolean }>(`/atlas/regions/${signature}/name`, { method: 'DELETE' }),
 
     // LEARNING FEED (home page)
-    getFeed: (exclude?: string[], limit = 15, scope?: FeedScope, courses?: number[]) => {
+    getFeed: (exclude?: string[], limit = 15, scope?: FeedScope, courses?: number[], practice?: FeedPractice | null) => {
         const params = new URLSearchParams({ limit: String(limit) });
         if (exclude && exclude.length) params.set('exclude', exclude.join(','));
         // Today's course blocks already on screen, in order: the block the
@@ -2558,13 +2412,33 @@ export const api = {
         // or one topic/section. See `composeFeed` in server/feed.js.
         if (scope?.kind === 'node') params.set('nodeId', String(scope.id));
         else if (scope?.kind === 'project') params.set('projectId', String(scope.id));
+        // Practice presses on a finished topic's page: how many rounds of its
+        // own questions it holds so far (on a section's page, a topic under it).
+        if (scope?.kind === 'node' && practice && practice.rounds > 0) {
+            params.set('practice', String(practice.nodeId));
+            params.set('rounds', String(practice.rounds));
+        }
         return request<FeedResponse>(`/feed?${params.toString()}`);
     },
+
+    // A finished or skipped topic's lesson written again (or, with none kept,
+    // for the first time), from its page's "Write a new version".
+    writeClosedLesson: (nodeId: number) =>
+        request<{ newVersion: boolean; lessonWrite: LessonWrite | null }>(`/feed/nodes/${nodeId}/lesson/write`, { method: 'POST' }),
+
+    // A topic's saved lesson in brief, for its row in the topic's details.
+    getLessonSummary: (nodeId: number) =>
+        request<LessonSummary>(`/feed/nodes/${nodeId}/lesson`),
 
     // The parts of a topic already read, before part `before` — opened on
     // demand above a part that starts mid-topic (LessonCard).
     getReadLessonParts: (nodeId: number, before: number) =>
         request<{ parts: FeedReadPart[] }>(`/feed/nodes/${nodeId}/read-parts?before=${before}`),
+
+    // The topic a course's Study opens on, and whether its lesson is written
+    // (the creation screen's Start studying).
+    getFirstLesson: (projectId: number) =>
+        request<{ nodeId: number | null; written: boolean }>(`/feed/projects/${projectId}/first-lesson`),
 
     // Try again on a topic whose first lesson could not be written.
     retryLessonWrite: (nodeId: number) =>
@@ -2577,6 +2451,11 @@ export const api = {
     // The learner's own account of a lesson part, marked against the part.
     explainBack: (feedItemId: number, text: string) =>
         request<{ verdict: 'good' | 'weak' | 'unsure'; reason: string }>(`/feed/lessons/${feedItemId}/explain`, { method: 'POST', body: JSON.stringify({ text }) }),
+
+    // The cards the topic's lesson made, for the list at its end; `words` when
+    // the course teaches a language (glossed words, not terms).
+    getLessonCards: (nodeId: number) =>
+        request<{ cards: { id: number; term: string | null; front: string; back: string }[]; words: boolean }>(`/ai/flashcards/${nodeId}/from-lesson`),
 
     // A checkpoint card's numbers as they are now (CheckpointCard re-asks as
     // the learner answers the topic above it).
@@ -2701,6 +2580,19 @@ export const api = {
         timeout: 120000,
     }),
 
+    /** A deck from a pasted word list; a model's meanings and sentences follow as a task. */
+    createWordListDeck: (body: {
+        name: string; text: string; wordLanguage?: string | null; translateTo?: string; examples: boolean;
+    }) => request<import('./types').WordListDeckResult>('/decks/word-list', {
+        method: 'POST',
+        body: JSON.stringify(body),
+        timeout: 120000,
+    }),
+
+    /** Ask again for every meaning and sentence a word-list deck still waits for. */
+    continueWordList: (projectId: number) =>
+        request<{ taskId: string | null }>(`/projects/${projectId}/deck/word-list/continue`, { method: 'POST' }),
+
     // Card media. Descriptions serve the tutor and a screen reader from one
     // string; the sweep is a background chain, so progress is polled.
     getMediaDescriptionStatus: (projectId?: number) =>
@@ -2773,28 +2665,11 @@ export const api = {
 
         const body = response.body;
         if (!body) throw new Error('No response body');
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        try {
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-                for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    let json: any;
-                    try { json = JSON.parse(line.slice(6)); } catch { continue; }
-                    if (typeof json.written === 'number') onProgress?.(json.written, json.total ?? 0);
-                    if (json.cancelled) throw Object.assign(new Error('Placement was cancelled.'), { cancelled: true });
-                    if (json.error) throw new Error(serverText(json) ?? String(json.error));
-                    if (json.done) return json as PlacementProbe;
-                }
-            }
-        } finally {
-            try { reader.cancel(); } catch { }
+        for await (const json of readSse(body, { signal })) {
+            if (typeof json.written === 'number') onProgress?.(json.written, json.total ?? 0);
+            if (json.cancelled) throw Object.assign(new Error('Placement was cancelled.'), { cancelled: true });
+            if (json.error) throw new Error(serverText(json) ?? String(json.error));
+            if (json.done) return json as PlacementProbe;
         }
         throw new Error('The placement stream ended without finishing.');
     },
@@ -2840,32 +2715,18 @@ export const api = {
         signal?: AbortSignal,
         onChat?: (change: { conversationId: number }) => void,
     ): Promise<void> => {
-        const response = await apiFetch(`${SSE_BASE}/tasks/stream`, { signal });
+        // Background: it reconnects every few seconds through an outage, and no
+        // screen toasts its failures (`seemsNoAnswer`'s window is for theirs).
+        const response = await apiFetch(`${SSE_BASE}/tasks/stream`, { signal }, true);
         const body = response.body;
         if (!body) throw new Error('No response body');
 
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        try {
-            while (true) {
-                const { done, value } = await readOrStale(reader);
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-                for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    try {
-                        const json = JSON.parse(line.slice(6));
-                        if (Array.isArray(json.tasks)) onList(json.tasks);
-                        const change = json.chatChanged;
-                        if (change && typeof change.conversationId === 'number' && change.from !== WINDOW_ID) onChat?.({ conversationId: change.conversationId });
-                    } catch { /* keepalive/partial */ }
-                }
-            }
-        } finally {
-            try { reader.cancel(); } catch { }
+        for await (const json of readSse(body, { signal, staleMs: SSE_STALE_MS })) {
+            try {
+                if (Array.isArray(json.tasks)) onList(json.tasks);
+                const change = json.chatChanged;
+                if (change && typeof change.conversationId === 'number' && change.from !== WINDOW_ID) onChat?.({ conversationId: change.conversationId });
+            } catch { /* a listener's fault does not end the feed */ }
         }
     },
 
@@ -2881,34 +2742,10 @@ export const api = {
         const body = response.body;
         if (!body) throw new Error('No response body');
 
-        const reader = body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        try {
-            while (true) {
-                let chunk: ReadableStreamReadResult<Uint8Array>;
-                try {
-                    chunk = await readOrStale(reader);
-                } catch (e) {
-                    // Detached (navigation/unmount) — the task itself keeps running.
-                    if (signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) return;
-                    throw e;
-                }
-                const { done, value } = chunk;
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-                for (const line of lines) {
-                    if (!line.startsWith('data: ')) continue;
-                    let json: any;
-                    try { json = JSON.parse(line.slice(6)); } catch { continue; }
-                    yield json;
-                    if (json.done || json.error || json.cancelled) return;
-                }
-            }
-        } finally {
-            try { reader.cancel(); } catch { }
+        // Detached (navigation/unmount) ends quietly — the task itself keeps running.
+        for await (const json of readSse(body, { signal, endOnAbort: true, staleMs: SSE_STALE_MS })) {
+            yield json;
+            if (json.done || json.error || json.cancelled) return;
         }
     },
 };

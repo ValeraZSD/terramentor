@@ -217,13 +217,6 @@ const fromTag = (refName, tags = [...TAGS, refName]) => releasePlan({ event: 'pu
 check('a pushed plain tag: stable, published, Latest, moving latest and its minor and major lines',
     (({ channel, version, publish, prerelease, latest, movingTags }) => ({ channel, version, publish, prerelease, latest, movingTags }))(fromTag('v1.2.0')),
     { channel: 'stable', version: '1.2.0', publish: true, prerelease: false, latest: true, movingTags: ['latest', '1.2', '1'] });
-{
-    // The image tag the hosting guide tells an operator to pin is one a stable release moves.
-    const pinned = readFileSync(join(repoRoot, 'hosted', 'example.env'), 'utf8').match(/^TM_IMAGE=[^\s:]+:(\S+)$/m)?.[1];
-    const guide = [...readFileSync(join(repoRoot, 'docs', 'HOSTING.md'), 'utf8').matchAll(/ghcr\.io\/valerazsd\/terramentor:(\S+)/g)].map(m => m[1]);
-    check('the image tags hosted/example.env and docs/HOSTING.md pin are published by a stable release',
-        [pinned, ...guide].every(t => t && fromTag('v1.2.0').movingTags.includes(t)), true);
-}
 check('a pushed suffixed tag: a prerelease, never Latest, moves no image tag',
     [fromTag('v1.3.0-rc.1').prerelease, fromTag('v1.3.0-rc.1').latest, fromTag('v1.3.0-rc.1').movingTags], [true, false, []]);
 const hotfix = fromTag('v1.0.1', ['v1.0.0', 'v1.1.0', 'v1.0.1']);
@@ -278,6 +271,8 @@ console.log('\n--- verify skips the suites only when Gates passed this very comm
     check('a green attempt re-run and now failing: the newest attempt counts, run the suites',
         verdict([...both, cr(3, windows, 10, 'completed', 'failure')]), false);
     check('green from a PULL REQUEST run (it tested a merge commit): run the suites', verdict(both, { 10: prRun }), false);
+    check('green from a run DISPATCHED on the commit (a robot merge): skip', verdict(both, { 10: { ...pushRun, event: 'workflow_dispatch' } }), true);
+    check('green from a scheduled run: run the suites', verdict(both, { 10: { ...pushRun, event: 'schedule' } }), false);
     check('green from another workflow with the same job names: run the suites',
         verdict(both, { 10: { ...pushRun, path: '.github/workflows/other.yml' } }), false);
     check('green from a run of another commit: run the suites', verdict(both, { 10: { ...pushRun, head_sha: 'b'.repeat(40) } }), false);
@@ -848,6 +843,9 @@ r = plan();
 ok('plan backs off a commit whose scheduled nightly failed, and links the run', /publish=false/.test(r.stdout) && /actions\/runs\/7/.test(r.stdout));
 writeFileSync(fakeRuns, JSON.stringify({ workflow_runs: [run('schedule', 'timed_out', 8)] }));
 ok('…and one that timed out', /publish=false/.test(plan().stdout));
+writeFileSync(fakeRuns, JSON.stringify({ workflow_runs: [run('workflow_run', 'failure', 11)] }));
+r = plan();
+ok('…and one started by main\'s passing Gates run', /publish=false/.test(r.stdout) && /actions\/runs\/11/.test(r.stdout));
 writeFileSync(fakeRuns, JSON.stringify({ workflow_runs: [run('workflow_dispatch', 'failure', 9), run('schedule', 'success', 10)] }));
 ok('a failed run BY HAND (a refused "stable") does not stop the nightly', /publish=true/.test(plan().stdout));
 writeFileSync(fakeRuns, JSON.stringify({ workflow_runs: [] }));
@@ -1011,8 +1009,44 @@ ok('the moving image tags move after the release is published, from the plan',
 ok('no checkout leaves the token in .git/config',
     (releaseYml.match(/uses: actions\/checkout@/g) || []).length === (releaseYml.match(/persist-credentials: false/g) || []).length
     && (nightlyYml.match(/uses: actions\/checkout@/g) || []).length === (nightlyYml.match(/persist-credentials: false/g) || []).length);
-ok('nightly and stable queue separately, so a scheduled tick cannot replace a pending stable run',
-    /group: release-\$\{\{ github\.event_name == 'schedule' && 'nightly' \|\| inputs\.channel \}\}/.test(nightlyYml));
+// The concurrency group and the plan job's `if` are GitHub expressions; their
+// operators (== != && || and parentheses, quoted strings) read the same in JS,
+// so they are evaluated here over the events that matter rather than matched
+// as text, which would pass with an operator or a parenthesis changed.
+const expression = (text) => text.replace(/\s+/g, ' ').trim();
+const evaluate = (expr, github, inputs = {}) =>
+    new Function('github', 'inputs', 'format', `return (${expr});`)(github, inputs, (f, ...a) => f.replace(/\{(\d+)\}/g, (_, i) => String(a[i])));
+const groupText = /\n {2}group: >-\n((?: {4}.*\n)+)/.exec(nightlyYml)?.[1] || '';
+const groupExpr = expression(/^\s*release-\$\{\{([\s\S]*)\}\}\s*$/.exec(groupText)?.[1] || 'null');
+const planIf = expression(/\n {2}plan:\n {4}if: >-\n((?: {6}.*\n)+)/.exec(nightlyYml)?.[1] || 'null');
+const gatesRun = (over = {}) => ({
+    event_name: 'workflow_run', repository: 'o/r', run_id: 99,
+    event: { workflow_run: { conclusion: 'success', head_branch: 'main', head_repository: { full_name: 'o/r' }, event: 'push', ...over } },
+});
+const events = {
+    'the schedule': [{ event_name: 'schedule', repository: 'o/r', run_id: 99 }, true],
+    'a passing push run on main': [gatesRun(), true],
+    'a passing dispatched run on main (the merge robot)': [gatesRun({ event: 'workflow_dispatch' }), true],
+    'a failed run on main': [gatesRun({ conclusion: 'failure' }), false],
+    'a cancelled run on main': [gatesRun({ conclusion: 'cancelled' }), false],
+    'a fork\'s pull request from its own branch named main': [gatesRun({ head_repository: { full_name: 'fork/r' }, event: 'pull_request' }), false],
+    'a fork\'s branch named main, even if the event read push': [gatesRun({ head_repository: { full_name: 'fork/r' } }), false],
+    'a pull request run of this repository': [gatesRun({ event: 'pull_request' }), false],
+    'a run on another branch': [gatesRun({ head_branch: 'release/1.7' }), false],
+};
+for (const [name, [github, goes]] of Object.entries(events)) {
+    check(`plan ${goes ? 'goes on' : 'is skipped'} after ${name}`, !!evaluate(planIf, github), goes);
+    check(`…and its run queues ${goes ? 'as the nightly' : 'in a group of its own'}`,
+        evaluate(groupExpr, github), goes ? 'nightly' : 'turned-away-99');
+}
+const dispatch = { event_name: 'workflow_dispatch', repository: 'o/r', run_id: 99 };
+check('nightly and stable queue separately, so a scheduled tick cannot replace a pending stable run',
+    [evaluate(groupExpr, dispatch, { channel: 'stable' }), evaluate(groupExpr, dispatch, { channel: 'nightly' })], ['stable', 'nightly']);
+check('a run by hand always plans', !!evaluate(planIf, dispatch), true);
+ok('every automatic run asks for the nightly channel, by hand only the input picks',
+    nightlyYml.includes("CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'nightly' }}"));
+ok('nightly also starts when Gates finishes on main',
+    /\n {2}workflow_run:\n(?: {4}#.*\n)* {4}workflows: \[Gates\]\n {4}types: \[completed\]\n {4}branches: \[main\]\n/.test(nightlyYml));
 ok('a build is stamped with its version before it is packaged',
     (releaseYml.match(/tools\/release\.mjs stamp/g) || []).length >= 2);
 

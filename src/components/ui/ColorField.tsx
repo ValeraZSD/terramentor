@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, ReactNode } from 'react';
 import { Check, Pipette } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n';
-import { parseCssColor } from '../../utils/color';
+import { parseCssColor, tickInkOn } from '../../utils/color';
 import { FOCUS_RING, FIELD_BASE, FIELD_SIZE, cx } from './vocabulary';
 import { useRovingGrid } from './useRovingGrid';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
@@ -397,6 +397,9 @@ export default function ColorField({
     // confirms the value anyway.
     useEffect(() => {
         if (value === emittedRef.current) return;
+        // The value moved on from what this field sent, so the next time it
+        // reads that colour the change came from elsewhere and is shown.
+        emittedRef.current = null;
         setTyped(value);
     }, [value]);
 
@@ -609,7 +612,14 @@ export default function ColorField({
                         >
                             {selected && (
                                 <Check
-                                    className="absolute inset-0 m-auto h-4 w-4 text-white [filter:drop-shadow(0_1px_1px_rgb(0_0_0/0.55))]"
+                                    className={cx(
+                                        'absolute inset-0 m-auto h-4 w-4',
+                                        // White on a deep chip, black on a pale one
+                                        // (`TICK_INK`): a white tick on the white page chip was 1:1.
+                                        tickInkOn(swatch(color)) === 'dark'
+                                            ? 'text-black [filter:drop-shadow(0_1px_1px_rgb(255_255_255/0.55))]'
+                                            : 'text-white [filter:drop-shadow(0_1px_1px_rgb(0_0_0/0.55))]',
+                                    )}
                                     strokeWidth={3}
                                     aria-hidden="true"
                                 />

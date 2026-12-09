@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import ReadAloudButton from '../ui/ReadAloudButton';
 import ReadingLine from '../ui/ReadingLine';
+import SelectionExplain from './SelectionExplain';
 import { ExplainBack, PreQuestions } from './LessonPrompts';
 import { useStreamHeading } from './streamCourse';
 import { useStore } from '../../store';
@@ -9,13 +10,15 @@ import Markdown from '../Markdown';
 import { FlashcardDrillLauncher } from '../drills/DrillLauncher';
 import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
-import ReportItem, { ReportScope, reportedLine } from '../ui/ReportItem';
+import ReportItem, { ReportScope, reportedLine, WrittenByAi } from '../ui/ReportItem';
 import { feedRowRef } from '../../utils/itemReports';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { useReportOn, useSetAside } from '../../utils/itemReportStore';
+import { useKeptFeedAnswer } from '../../utils/keptAnswers';
+import { KeptNote } from '../ConnectionLine';
 import { FeedLessonCard, FeedReadPart } from '../../types';
 import { uiLocale } from '../../utils/locale';
-import { ArrowDown, CheckCircle2, Info, Loader2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, CheckCircle2, Info, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 interface Props {
@@ -122,7 +125,7 @@ function EarlierParts({ card }: { card: FeedLessonCard }) {
             {parts?.map(p => {
                 const { heading, body } = splitLessonHeading(p.markdown ?? '', p.partTitle);
                 return (
-                    <section key={p.partIndex} className="py-3 first:pt-1 border-t border-slate-200 dark:border-slate-700 first:border-t-0">
+                    <section key={p.partIndex} data-explainable="" className="py-3 first:pt-1 border-t border-slate-200 dark:border-slate-700 first:border-t-0">
                         <p className="text-2xs font-semibold text-accent-fg">
                             {t("Part {{n}} of {{total}}", { n: p.partIndex, total: p.partCount ?? card.partCount })}
                         </p>
@@ -145,7 +148,12 @@ function EarlierParts({ card }: { card: FeedLessonCard }) {
     );
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+// Letters, their marks and digits of ANY script: an ASCII-only class reduced
+// every Cyrillic or Greek title to '', so two different titles compared equal.
+// Marks stay because Devanagari, Thai and Arabic words can differ only in them.
+const norm = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+/** Two titles that say the same words; one with no words at all restates nothing. */
+const sameTitle = (a: string, b: string) => a === b || (norm(a) !== '' && norm(a) === norm(b));
 
 /**
  * Split the lesson's own leading heading off its body.
@@ -166,7 +174,7 @@ export function splitLessonHeading(markdown: string, partTitle: string | null): 
     const leading = match?.[1]?.trim();
     if (!leading) return { heading: partTitle, body: markdown };
     if (!partTitle) return { heading: leading, body: markdown.slice(match![0].length) };
-    if (norm(leading) === norm(partTitle)) return { heading: partTitle, body: markdown.slice(match![0].length) };
+    if (sameTitle(leading, partTitle)) return { heading: partTitle, body: markdown.slice(match![0].length) };
     return { heading: partTitle, body: markdown };
 }
 
@@ -193,7 +201,11 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     // this same button is the retry, with the same attempt id. The stream moves
     // on only once the save landed, as a question card's does: advancing first
     // scrolled the reader past a lesson that then reopened out of sight.
-    const [attemptId] = useState(newAttemptId);
+    // Read while the computer was gone, the save is kept on this device and
+    // sent by itself later (`utils/keptAnswers.ts`): the part is read, and
+    // says it is not saved yet.
+    const kept = useKeptFeedAnswer(card.key);
+    const [attemptId] = useState(() => kept?.id ?? newAttemptId());
     const [weakExplain, setWeakExplain] = useState(false);
     const handleContinue = async () => {
         if (read) return;
@@ -220,7 +232,9 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     const { aside, setAside } = useSetAside(reportRef, card.key, !!reported, release);
     const read = done && !aside;
     const bodyRef = useRef<HTMLDivElement>(null);
-    const flag = reportRef && (
+    // The Overview has no row to report, but a model may have written it:
+    // the mark rides where the flag would be (EU AI Act Art. 50).
+    const flag = !reportRef ? (card.writtenBy && <WrittenByAi model={card.writtenBy.model} />) : (
         <span className="inline-flex items-center gap-1">
             <ReadAloudButton target={bodyRef} className="-mt-1" />
             <ReportItem
@@ -239,7 +253,12 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
     // Held on the card in the store, not in local state: settled once, a
     // remount (away and back) must not ask the round again.
     const settlePreQuestions = useStore(s => s.settlePreQuestions);
-    const asking = !done && (card.preQuestions?.length ?? 0) > 0;
+    // A kept part of a finished topic is read again, never asked about first.
+    const asking = !done && !card.saved && (card.preQuestions?.length ?? 0) > 0;
+    const studyNode = useStore(s => s.studyNode);
+    const readOn = card.saved && card.readAt
+        ? new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(card.readAt))
+        : null;
     const articleRef = useRef<HTMLElement>(null);
     // To the top of this part inside whatever scrolls it (the page on a phone).
     const toTop = () => {
@@ -265,12 +284,28 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
         // part's own flag.
         <ReportScope>
         <article ref={articleRef} tabIndex={-1} className="outline-none">
+            {/* Where this topic picks up from, on its first part: the lesson
+                before it opens on its own page. */}
+            {card.previousTopic && (
+                <Button
+                    size="sm"
+                    wrap
+                    icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}
+                    onClick={() => studyNode(card.projectId, card.previousTopic!.nodeId)}
+                    className="mb-3 max-w-full"
+                >
+                    {t("Previous topic: {{title}}", { title: card.previousTopic.title })}
+                </Button>
+            )}
             {offerEarlier && <EarlierParts card={card} />}
             {(label || heading) && (
                 <div className="mb-3 flex items-start gap-2">
                     <div className="min-w-0 flex-1">
+                        {/* Body-adjacent size, not small print: at text-2xs a
+                            learner read "Part 1 of 2" past and took the end of
+                            part 1 for the end of the lesson. */}
                         {label && (
-                            <p className="text-2xs font-semibold text-accent-fg">{label}</p>
+                            <p className="text-sm font-semibold text-accent-fg">{label}</p>
                         )}
                         {heading && (
                             <Heading className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-white leading-snug">
@@ -303,7 +338,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             )}
 
             <ReadingLine>
-            <div ref={bodyRef}>
+            <div ref={bodyRef} data-explainable="">
             <Markdown
                 content={body}
                 nodeId={card.nodeId}
@@ -328,16 +363,31 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 <FlashcardDrillLauncher nodeId={card.nodeId} nodeTitle={card.nodeTitle} />
             )}
 
-            {card.explainBack && card.feedItemId != null && !reported && (
+            {card.explainBack && !card.saved && card.feedItemId != null && !reported && (
                 <ExplainBack feedItemId={card.feedItemId} onReread={reread} onVerdict={v => setWeakExplain(v === 'weak')} />
             )}
 
             {reported ? (
                 <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
+            ) : card.saved ? (
+                // Read again, nothing to press: the topic is finished.
+                readOn && (
+                    <p className="mt-4 flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-400">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        {t("Read on {{date}}", { date: readOn })}
+                    </p>
+                )
+            ) : read && kept ? (
+                <KeptNote className="mt-4" />
             ) : read ? (
                 <p className="mt-4 flex items-center gap-1.5 text-sm font-medium text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    {t("Read")}
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    {/* A part that is not the last says a part is still to
+                        come: the same bare "Read" under part 1 of 2 read as
+                        the whole lesson done. */}
+                    {card.partIndex < card.partCount
+                        ? t("Part {{n}} of {{total}} read. Part {{next}} is next.", { n: card.partIndex, total: card.partCount, next: card.partIndex + 1 })
+                        : t("Read")}
                 </p>
             ) : (
                 <div className="mt-5 flex justify-end">
@@ -358,6 +408,9 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 </div>
             )}
             </>)}
+            {/* Select a piece of the text, press Explain (or, with no model,
+                make a card of a term). Nothing happens on the selection alone. */}
+            <SelectionExplain nodeId={card.nodeId} nodeTitle={card.nodeTitle} rootRef={articleRef} />
         </article>
         </ReportScope>
     );

@@ -1,5 +1,5 @@
 import { ReactNode, CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
 import { ArrowLeft, ChevronDown, Loader2, MessageSquare, Settings } from 'lucide-react';
 import SearchBar from './SearchBar';
@@ -10,14 +10,17 @@ import { FOCUS_RING } from './ui/vocabulary';
 import { centresSearch, fitHeader, type HeaderFit } from '../utils/headerFit';
 import ToastContainer from './Toast';
 import ConfirmDialog from './ConfirmDialog';
+import WrapTopicDialog from './WrapTopicDialog';
 import TaskDock from './TaskDock';
 import UpdateControl from './update/UpdateControl';
 import UpdateNotice from './update/UpdateNotice';
 import AppPlacementNotice from './update/AppPlacementNotice';
 import ExposedBanner from './ExposedBanner';
+import HomeScreenTip from './HomeScreenTip';
 import MasteryGateModal from './MasteryGateModal';
 import PlacementModal from './PlacementModal';
 import AnkiImportModal from './AnkiImportModal';
+import WordListModal from './WordListModal';
 import CourseUpdateModal from './CourseUpdateModal';
 import CompletionSummary from './completion/CompletionSummary';
 import AssistantDrawer, { DEFAULT_WIDTH, DOCK_QUERY, MIN_WIDTH } from './AssistantDrawer';
@@ -35,6 +38,8 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useTranslation } from 'react-i18next';
 import { ContentLang } from '../utils/contentLang';
 import OwnLine from './ui/OwnLine';
+import { ConnectionLine } from './ConnectionLine';
+import { useServerDown } from '../hooks/useServerDown';
 
 const ASSISTANT_WIDTH_KEY = 'assistant.width';
 
@@ -96,6 +101,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     // step aside: the exam draws its own bar (mockExam/ExamFrame). The header
     // is hidden, not unmounted, so its measured fit survives the round trip.
     const examFocus = useStore(s => s.examFocus);
+    // In exam focus the no-connection line, while it shows, is what keeps
+    // clear of a phone's notch; the exam's own bar under it then needs no
+    // inset of its own (it would leave an empty band the notch's height).
+    const serverDown = useServerDown();
+    const lineAtTop = examFocus && serverDown;
     const openAssistant = useStore(s => s.openAssistant);
     const closeAssistant = useStore(s => s.closeAssistant);
     const [assistantWidth, setAssistantWidth] = useState(storedAssistantWidth);
@@ -108,6 +118,21 @@ export default function Layout({ children }: { children: ReactNode }) {
     // stays an overlay.
     // An exam hides the assistant, so nothing makes room for it then.
     const assistantDocked = useMediaQuery(DOCK_QUERY) && assistantOpen && !examFocus;
+    // A width dragged in a wide window is kept, but drawn no wider than the
+    // drag itself allows in THIS window (60%): a 1024px window must not lose
+    // 800px of itself to a width set at 1920.
+    // Only the drawn width is state, so a window being resized re-renders the
+    // frame only while the cap actually bites, not on every resize event.
+    const drawnFor = (stored: number) => typeof window === 'undefined'
+        ? stored
+        : Math.max(MIN_WIDTH, Math.min(stored, Math.round(window.innerWidth * 0.6)));
+    const [drawnAssistantWidth, setDrawnAssistantWidth] = useState(() => drawnFor(assistantWidth));
+    useEffect(() => {
+        const update = () => setDrawnAssistantWidth(drawnFor(assistantWidth));
+        update();
+        window.addEventListener('resize', update);
+        return () => window.removeEventListener('resize', update);
+    }, [assistantWidth]);
 
     const resizeAssistant = (px: number) => {
         setAssistantWidth(px);
@@ -118,9 +143,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     // to know a column was carved out of the right of the screen, so the width is
     // published as a CSS variable and those two offset themselves by it.
     useEffect(() => {
-        const px = assistantDocked ? `${assistantWidth}px` : '0px';
+        const px = assistantDocked ? `${drawnAssistantWidth}px` : '0px';
         document.documentElement.style.setProperty('--assistant-w', px);
-    }, [assistantDocked, assistantWidth]);
+    }, [assistantDocked, drawnAssistantWidth]);
 
     // Only name a key on a device that has keys.
     const hasKeyboard = usePhysicalKeyboard();
@@ -226,7 +251,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     const headerWidth = useElementWidth(headerRef);
     const rootPx = useRootFontSize();
 
-    const navigate = useNavigate();
+    const navigate = useAppNavigate();
     const currentProject = projects.find(p => p.id === currentProjectId);
     const { isProjectGenerating, openGenerationModal } = useAICreationContext();
     const isGenerating = currentProjectId ? isProjectGenerating(currentProjectId) : false;
@@ -607,12 +632,18 @@ export default function Layout({ children }: { children: ReactNode }) {
                 question. The update itself lives in the header's button.
                 Above it, for as long as it is true, that the app can be
                 reached from other devices and has no password. Below it, once,
-                that macOS is running a temporary copy of the app. */}
+                that macOS is running a temporary copy of the app, and, in an
+                iPhone's browser tab, how to put it on the Home Screen. First of
+                all, while it lasts, that the computer cannot be reached: an
+                exam in focus mode included, since nothing saves then either. */}
+            <ConnectionLine atTop={examFocus} />
             <ExposedBanner />
             {!examFocus && <UpdateNotice />}
             {!examFocus && <AppPlacementNotice />}
+            {!examFocus && <HomeScreenTip />}
 
-            <main ref={mainRef} id="main-content" tabIndex={-1} className="flex-1 min-h-0 overflow-hidden safe-px-0 safe-pb-0 outline-none">
+            <main ref={mainRef} id="main-content" tabIndex={-1} className="flex-1 min-h-0 overflow-hidden safe-px-0 safe-pb-0 outline-none"
+                style={lineAtTop ? { '--safe-top': '0px' } as CSSProperties : undefined}>
                 {/* Today and Projects have a tab strip where a title
                     would be; Atlas and Settings draw their own h1. */}
                 {isGlobalView && view !== 'atlas' && place && <h1 className="sr-only">{place}</h1>}
@@ -622,6 +653,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
             <ToastContainer />
             <ConfirmDialog />
+            <WrapTopicDialog />
 
             {/* The Mastery Gate ("mastery check") lives at the app root, not in the
                 workspace: the learning feed's checkpoint opens it in place, and
@@ -668,6 +700,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             {/* Reachable from Settings and from the projects grid, so it is
                 mounted at the root rather than inside either. */}
             <AnkiImportModal open={ankiImportOpen} onClose={closeAnkiImport} />
+            <WordListModal />
             <CourseUpdateModal />
 
             {/* The finished-project screen, at the root for the same reason the
@@ -692,7 +725,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             open={assistantOpen && !examFocus}
             onClose={closeAssistant}
             docked={assistantDocked}
-            width={assistantWidth}
+            width={drawnAssistantWidth}
             onResize={resizeAssistant}
         />
         </div>

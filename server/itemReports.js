@@ -27,6 +27,7 @@ import { cardAnswerIsCorrect } from './cardEvidence.js';
 import { askedAs } from './sittingReview.js';
 import { BY_APP, logScheduleEvent, restore, softDelete } from './softDelete.js';
 import { KeyedError } from './clientError.js';
+import { comparingTopics } from './comparisonTopics.js';
 
 export const REPORT_REASONS = ['wrong', 'unclear', 'off_topic', 'other'];
 export const REPORT_NOTE_MAX = 1000;
@@ -138,7 +139,7 @@ function questionHome(holders) {
 function questionView(q) {
     if (!q || typeof q !== 'object') return null;
     const out = { question: q.question, type: q.type || 'multiple_choice' };
-    for (const k of ['options', 'correct_answer', 'explanation', 'tolerance', 'unit', 'items', 'language']) {
+    for (const k of ['options', 'correct_answer', 'explanation', 'tolerance', 'unit', 'items', 'language', 'tests_form']) {
         if (q[k] !== undefined) out[k] = q[k];
     }
     return out;
@@ -496,6 +497,11 @@ function reportBankQuestion(undo, target) {
     // A mock exam from the course names its questions the same way (server/mockExams.js).
     const rows = stmt(`SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type IN ('quiz', 'mastery_check', 'mock') ORDER BY id`).all(target.nodeId);
     voidItems(undo, rows, e => uuids.has(e?.u));
+    // A topic that compares this one asks its questions in its own check
+    // (comparisonTopics.js), and that check names them by uuid like any other.
+    for (const comparing of comparingTopics(target.nodeId)) {
+        voidItems(undo, stmt(`SELECT * FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'mastery_check' ORDER BY id`).all(comparing), e => uuids.has(e?.u));
+    }
     for (const row of rows) {
         if (undo.evidence.some(x => x.before.id === row.id)) continue;
         const meta = safeParse(row.metadata, null);
@@ -734,7 +740,10 @@ const reportTx = db.transaction(({ ref, reason, note, surface }) => {
 
     const undo = { evidence: [], mastery: [], banks: [], moved: {} };
     const touched = new Set([target.nodeId].filter(n => n != null));
-    // Rows on other topics are never touched, but a card's or question's own
+    // A bank question may also have been answered in the check of a topic
+    // that compares its own (comparisonTopics.js).
+    if (target.parsed.type === 'q' && target.nodeId != null) for (const id of comparingTopics(target.nodeId)) touched.add(id);
+    // Rows on other topics are never touched otherwise, but a card's or question's own
     // topic is where every row lives — snapshot it before anything moves.
     const nodesBefore = new Map([...touched].map(n => [n, masteryNow(n)]));
 
@@ -827,10 +836,14 @@ const sameEvidence = (a, b) => !!a && !!b && EVIDENCE_COLUMNS(b).every(c => (a[c
 /**
  * The other reports that took something out of one evidence row, oldest
  * first, and whether each still holds its share out. An edited card's report
- * does: the ratings of the version it was about stay out.
+ * does: the ratings of the version it was about stay out. A comparison
+ * topic's check row is also touched by reports on the topics it compares
+ * (comparisonTopics.js), so their reports are read too.
  */
-function othersOnRow(rowId, report) {
-    return stmt('SELECT id, undo, undone_at FROM item_reports WHERE node_id IS ? AND id <> ? ORDER BY id').all(report.node_id, report.id)
+function othersOnRow(rowId, rowNodeId, report) {
+    return stmt(`SELECT id, undo, undone_at FROM item_reports
+        WHERE id <> ? AND (node_id IS ? OR node_id IS ? OR node_id IN (SELECT compared_id FROM topic_comparisons WHERE node_id = ?))
+        ORDER BY id`).all(report.id, report.node_id, rowNodeId, rowNodeId)
         .map(r => ({ id: r.id, standing: !r.undone_at, entries: (safeParse(r.undo, {})?.evidence || []).filter(x => x?.before?.id === rowId) }))
         .filter(r => r.entries.length);
 }
@@ -847,7 +860,7 @@ function restoreEvidence({ before, sitting, share, after }, report) {
         ? stmt(`UPDATE mastery_evidence SET ${cols.filter(c => c !== 'id').map(c => `${c} = @${c}`).join(', ')} WHERE id = @id`).run(img)
         : stmt(`INSERT INTO mastery_evidence (${cols.join(', ')}) VALUES (${cols.map(c => `@${c}`).join(', ')})`).run(img));
     const now = evidenceRow(before.id);
-    const others = share ? othersOnRow(before.id, report) : [];
+    const others = share ? othersOnRow(before.id, before.node_id, report) : [];
     const standing = others.filter(o => o.standing);
     // The row before the FIRST report touched it (evidence rows are written
     // once; only reports change them).
@@ -918,7 +931,7 @@ const undoTx = db.transaction((id) => {
     // The card was withdrawn softly and comes back as the same row. A report
     // filed by an older build removed the row: it comes back from the snapshot.
     const withdrawn = undo.card ? restore('flashcards', undo.card.id, { app: true }) : null;
-    if (withdrawn?.error === 'not_deleted' && !stmt('SELECT 1 FROM flashcards WHERE id = ? /* with deleted */').get(undo.card.id)
+    if (withdrawn?.refused === 'not_deleted' && !stmt('SELECT 1 FROM flashcards WHERE id = ? /* with deleted */').get(undo.card.id)
         && stmt('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(undo.card.node_id)) {
         const cols = Object.keys(undo.card);
         stmt(`INSERT INTO flashcards (${cols.join(', ')}) VALUES (${cols.map(c => `@${c}`).join(', ')})`).run(undo.card);
@@ -998,6 +1011,23 @@ export function setRewrite(id, rewrite) {
     return getReport(id);
 }
 
+/**
+ * The feed's generator wrote (`done`) or gave up on (`failed`) a slot a
+ * report asked to have written again: those reports stop asking, so a later
+ * write of the same slot is not handed an old report's fault
+ * (`learnerFaultForSlot`).
+ */
+export function settleSlotRewrites(nodeId, kind, seq, state) {
+    const rows = stmt(`
+        SELECT id, undo, rewrite FROM item_reports
+        WHERE node_id = ? AND kind = ? AND undone_at IS NULL AND rewrite IS NOT NULL
+    `).all(nodeId, kind);
+    for (const r of rows) {
+        if (safeParse(r.rewrite, {})?.state !== 'requested') continue;
+        if ((safeParse(r.undo, {}) || {}).feedRow?.seq === seq) setRewrite(r.id, { state, at: new Date().toISOString() });
+    }
+}
+
 /** The raw record a rewrite needs: the item as reported and the row's snapshot. */
 export function rewriteSource(id) {
     const row = reportById(id);
@@ -1018,7 +1048,7 @@ const REASON_WORDS = {
  */
 export function learnerFaultText(report) {
     if (!report) return null;
-    const what = report.kind === 'lesson' ? 'lesson' : report.kind === 'card' ? 'flashcard' : 'question';
+    const what = report.kind === 'lesson' ? 'lesson' : report.kind === 'card' ? 'flashcard' : report.kind === 'paper' ? 'paper exercise' : 'question';
     const note = report.note ? `"${String(report.note).replace(/\s+/g, ' ').slice(0, REPORT_NOTE_MAX)}"` : '';
     // From the assistant the note is its summary of what the learner said,
     // which they confirmed by pressing Report: not their own words.
@@ -1031,8 +1061,8 @@ export function learnerFaultText(report) {
 }
 
 /**
- * The learner's fault for a feed slot being rewritten (a reported lesson whose
- * row was taken out for a rewrite), or null. Read by feedGen when it writes
+ * The learner's fault for a feed slot being rewritten (a reported lesson or
+ * paper exercise with a rewrite asked), or null. Read by feedGen when it writes
  * that slot again, so the new lesson starts from what the learner said.
  */
 export function learnerFaultForSlot(nodeId, kind, seq) {
@@ -1044,6 +1074,27 @@ export function learnerFaultForSlot(nodeId, kind, seq) {
     for (const r of rows) {
         const undo = safeParse(r.undo, {}) || {};
         if (undo.feedRow?.seq === seq && safeParse(r.rewrite, {})?.state === 'requested') return learnerFaultText(publicReport(r));
+    }
+    return null;
+}
+
+/**
+ * The standing report whose rewrite is asked for this lesson row, by id, or
+ * null. The row stays in its slot, hidden as reported, until the writer has
+ * the new part: then the new one takes the slot (feedGen.js, through
+ * `replaceLessonPart` in server/savedLessons.js), and a rewrite that fails
+ * leaves the old text where it was.
+ */
+export function rewriteAskedFor(row) {
+    if (!row?.id || !safeParse(row.result, null)?.reported) return null;
+    const rows = stmt(`
+        SELECT id, undo, rewrite FROM item_reports
+        WHERE node_id = ? AND kind = 'lesson' AND ${STANDING} AND rewrite IS NOT NULL
+        ORDER BY id DESC LIMIT 20
+    `).all(row.node_id);
+    for (const r of rows) {
+        if (safeParse(r.rewrite, {})?.state !== 'requested') continue;
+        if ((safeParse(r.undo, {}) || {}).feedRow?.id === row.id) return r.id;
     }
     return null;
 }

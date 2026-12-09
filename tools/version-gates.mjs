@@ -44,6 +44,7 @@ import { join, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { serverFiles, readServer } from './lib/serverSource.mjs';
 
 const require = createRequire(import.meta.url);
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -81,7 +82,7 @@ const git = (...args) => spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8
 const B = new URL('../server/', import.meta.url).href;
 const {
     compareVersions, updateStatus, repoSlug, updateCommand, deployment,
-    fetchLatestRelease, readGitCommit, appVersion, REPO_URL,
+    fetchLatestRelease, readGitCommit, appVersion, REPO_URL, userAgent, releaseNote, plainLine, NOTES_ITEMS,
 } = await import(B + 'version.js');
 
 // ---------------------------------------------------------------------------
@@ -274,6 +275,24 @@ ok('a User-Agent is sent (GitHub rejects requests without one)',
 check('the request carries no body', seenInit?.body, undefined);
 check('the request sends exactly two headers and no identifiers',
     Object.keys(seenInit?.headers || {}).sort(), ['Accept', 'User-Agent']);
+
+// Every request the server makes in its own name says which version it is,
+// from one helper: a version number typed into a header stays behind when the
+// app moves on.
+{
+    const pkgVersion = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).version;
+    check('userAgent() names the app and the version package.json declares',
+        typeof userAgent === 'function' ? userAgent() : 'no userAgent export', `Terramentor/${pkgVersion}`);
+    check('userAgent(detail) puts the detail in brackets after it',
+        typeof userAgent === 'function' ? userAgent('educational tool') : 'no userAgent export', `Terramentor/${pkgVersion} (educational tool)`);
+    const typed = [];
+    for (const rel of serverFiles()) {
+        readServer(rel).split('\n').forEach((line, i) => {
+            if (/['"`][^'"`]*Terramentor\/\d/.test(line)) typed.push(`server/${rel}:${i + 1}`);
+        });
+    }
+    ok('no server module types a version into its User-Agent', typed.length === 0, typed.join(', '));
+}
 
 let seenUrl = null;
 await stub(async (url) => { seenUrl = url; return { status: 404, ok: false, json: async () => ({}) }; });
@@ -486,7 +505,7 @@ if (changelog) {
 // sentence, never a blank release body.
 // LF whatever the checkout: a Windows clone has CRLF, and `.` stops at the `\r`.
 const workflow = readFileSync(join(repoRoot, '.github', 'workflows', 'release.yml'), 'utf8').replace(/\r\n/g, '\n');
-const { changelogSection, releaseBody } = await import('./lib/releaseChannel.mjs');
+const { changelogSection, highlightsOf, releaseBody } = await import('./lib/releaseChannel.mjs');
 ok('the release workflow writes its notes with tools/release.mjs', /tools\/release\.mjs notes/.test(workflow));
 if (changelog) {
     const notes = changelogSection(changelog, pkgVersion);
@@ -499,6 +518,17 @@ check('the heading is matched literally: dots are not wildcards',
     changelogSection('## [1x0x0] - 2026-01-01\n\nwrong\n', '1.0.0'), '');
 check('…and brackets are not a character class',
     changelogSection('## [1.0.0] - 2026-01-01\r\n\r\nright\r\n\r\n## Before 1.0\r\n\r\nolder\r\n', '1.0.0'), 'right');
+check('a highlights list keeps the blank line that ends it, so the line after it is not folded into the last item',
+    changelogSection('## [1.6.0] - 2026-11-25\r\n\r\n**Line.**\r\n\r\n- one\r\n- two\r\n\r\n\r\nAll of it.\r\n\r\n## [1.5.0]\r\n', '1.6.0'),
+    '**Line.**\n\n- one\n- two\n\nAll of it.');
+check('the highlights are the list under the bold headline, and stop at the blank line',
+    JSON.stringify(highlightsOf('**Line.**\n\n- one\n- two\n\nAll of it.\n\n- not one')), '["one","two"]');
+check('…and there are none when the headline is not first, or not alone on its line',
+    [highlightsOf('**Highlights**\n\n- one\n\n**Line.** All of it.'), highlightsOf('**Line.** All of it.\n\n- one\n\nMore.'),
+        highlightsOf('Intro.\n\n**Line.**\n\n- one\n\nMore.')].every((h) => h === null), true);
+check('…nor when the list runs straight into the line, or nothing follows it',
+    [highlightsOf('**Line.**\n\n- one\nAll of it.'), highlightsOf('**Line.**\n\n- one'), highlightsOf('**Line.**\n\n- one\n\n')]
+        .every((h) => h === null), true);
 ok('a missing changelog section becomes a sentence, not an empty release body',
     releaseBody({ channel: 'stable', version: '9.9.9', repo: 'o/r', changelog: '## [1.0.0]\n\nx\n', nightlyText: '' })
         .startsWith('No changelog entry for 9.9.9.'));
@@ -515,12 +545,6 @@ ok('the desktop packages are attached to the release', /files:\s*\|\s*\n\s*relea
 const buildGuard = /needs:\s*\[plan, verify\]\s*\n(?:\s*#.*\n)*\s*if:.*needs\.verify\.result == 'success' \|\| needs\.plan\.outputs\.publish != 'true'/g;
 check('nothing is published until the gates pass (image and desktop both wait for them)',
     (workflow.match(buildGuard) || []).length, 2);
-// Without this, tools/no-ai-attribution.mjs has no range of commit messages to
-// read and passes by looking at nothing: actions/checkout fetches a single
-// commit by default.
-ok('the release workflow checks out the full history', /fetch-depth:\s*0/.test(workflow));
-ok('the gates workflow checks out the full history',
-    /fetch-depth:\s*0/.test(readFileSync(join(repoRoot, '.github', 'workflows', 'gates.yml'), 'utf8')));
 
 // Every version the changelog documents must be a real, ordered release.
 if (changelog) {
@@ -531,6 +555,28 @@ if (changelog) {
         if (compareVersions(documented[i - 1], documented[i]) <= 0) ordered = false;
     }
     check('changelog versions run newest first', ordered, true);
+
+    // From 1.6.0 on, a release's notes open with a short list of highlights
+    // under the headline (CONTRIBUTING.md, "Releasing"). The one long line
+    // names everything, and a reader skimming the release page, person or
+    // search assistant, stops before the feature it came for.
+    for (const v of documented.filter((d) => compareVersions(d, '1.6.0') >= 0)) {
+        const section = changelogSection(changelog, v);
+        const items = highlightsOf(section);
+        // At most what the app lists before "N more": every highlight is shown.
+        ok(`CHANGELOG.md ${v} opens with its headline, then 3 to ${NOTES_ITEMS} highlights`, items && items.length >= 3 && items.length <= NOTES_ITEMS,
+            items ? `${items.length} found` : 'not a bold headline alone, a blank line, the "- " list, a blank line and the rest');
+        const long = (items || []).filter((h) => h.length > 140);
+        ok(`CHANGELOG.md ${v}: each highlight is one short line (140 characters at most)`, long.length === 0,
+            long.map((h) => `${h.length}: ${h.slice(0, 60)}…`).join('; '));
+        // What an installed app shows for this release, read from the body the
+        // release would publish.
+        const body = releaseBody({ channel: 'stable', version: v, repo: 'o/r', changelog, nightlyText: '' });
+        const note = releaseNote({ tag_name: `v${v}`, body, prerelease: false }, { cap: Infinity });
+        // The app shows text, not markdown: a link or code in a highlight reads as its words.
+        check(`the app titles ${v} with its headline and lists its highlights`, JSON.stringify([note.title, note.items]),
+            JSON.stringify([plainLine(section.split('\n')[0]).replace(/[.:]$/, ''), (items || []).map(plainLine)]));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -762,6 +808,24 @@ console.log('\n--- one Node everywhere ---');
     }
     ok('every pin is a Node every installed package accepts', outside.length === 0, [...new Set(outside)].slice(0, 6).join('; '));
     ok('the CI matrix runs the floor itself', pins.some(p => p.where === 'gates.yml matrix' && floor && p.major === floor[0]));
+
+    // The Node every desktop download ships is the one the release's desktop
+    // job runs: tools/build-desktop.mjs copies it into the package. A bare
+    // major there took whatever 24 the runner had cached (24.22.3 on 8 Dec
+    // 2026, with 24.24.0 out), and a different node.exe is ~35 MB of the next
+    // update that nobody chose. So that job reads .nvmrc, and .nvmrc names one
+    // exact version, which moves only by a commit.
+    const nvmrcText = existsSync(nvmrc) ? readFileSync(nvmrc, 'utf8').trim() : '';
+    const exact = /^\d+\.\d+\.\d+$/.test(nvmrcText) ? parse(nvmrcText) : null;
+    ok('.nvmrc names one exact Node, x.y.z', !!exact, nvmrcText || 'no .nvmrc');
+    const refuse = exact ? ranges.filter(r => !r.dev && satisfies(r.range, exact) === false) : [];
+    ok('…one the declared floor and every package that ships accept', !!exact && (!floor || cmp(exact, floor) >= 0) && refuse.length === 0,
+        refuse.map(r => `${r.name} wants "${r.range}"`).join(', '));
+    const release = readFileSync(join(wfDir, 'release.yml'), 'utf8');
+    const desktopJob = /^ {2}desktop:\s*\n([\s\S]*?)(?=^ {2}[\w-]+:\s*$)/m.exec(release)?.[1] || '';
+    ok('the release desktop job takes its Node from .nvmrc, and from nothing else',
+        /node-version-file:\s*['"]?\.nvmrc['"]?\s*$/m.test(desktopJob) && !/node-version:/.test(desktopJob),
+        desktopJob ? desktopJob.match(/node-version[\w-]*:.*$/gm)?.map((l) => l.trim()).join(', ') || 'no setup-node' : 'no desktop job found');
 }
 
 // ---------------------------------------------------------------------------

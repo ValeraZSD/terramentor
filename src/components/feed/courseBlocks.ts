@@ -1,10 +1,10 @@
 import type {
     FeedCard, FeedCheckpointCard, FeedFlashcardCard, FeedLessonCard, FeedLookBackCard,
-    FeedNoticeCard, FeedPracticeCard, FeedQuestionCard, FeedRecallCard,
+    FeedNoticeCard, FeedPracticeCard, FeedQuestionCard, FeedRecallCard, FeedRevisitCard,
 } from '../../types';
 
 /** Cards that belong to a topic's own narrative, so they group into a chapter. */
-export type ChapterCard = FeedLessonCard | FeedQuestionCard | FeedCheckpointCard | FeedPracticeCard;
+export type ChapterCard = FeedLessonCard | FeedQuestionCard | FeedCheckpointCard | FeedPracticeCard | FeedRevisitCard;
 export type StandaloneCard = FeedFlashcardCard | FeedRecallCard | FeedNoticeCard | FeedLookBackCard;
 
 export type FeedGroup =
@@ -14,7 +14,7 @@ export type FeedGroup =
 
 export const isChapterCard = (card: FeedCard): card is ChapterCard =>
     card.kind === 'lesson' || card.kind === 'question'
-    || card.kind === 'checkpoint' || card.kind === 'practice';
+    || card.kind === 'checkpoint' || card.kind === 'practice' || card.kind === 'revisit';
 
 /** The course a card belongs to; a notice belongs to none. */
 export function cardCourse(card: FeedCard): number | null {

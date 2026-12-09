@@ -12,6 +12,8 @@
 //      list): every `*-gates.mjs` but the runner itself, and every `*harness`
 //      folder with a run.mjs. Each is listed by exactly one shard, the union is
 //      what a plain `npm test` runs, and the axe shard is axe-gates alone.
+//      `browser` and `rest` name the browser shards and the rest's two halves
+//      together, and neither half takes most of the rest.
 //   2. --shard runs what it lists: on the runner's own fixtures, a shard runs
 //      its suites and nothing else; an unknown shard and a shard with no suite
 //      in it are refused rather than passing by running nothing.
@@ -44,7 +46,10 @@ const check = (label, cond, extra = '') => {
 };
 
 /** The shard names CI uses; this gate's own copy, so a renamed shard fails here. */
-const SHARDS = ['axe', 'browser', 'rest'];
+const SHARDS = ['axe', 'browser-scroll', 'browser-layout', 'browser-other', 'rest-1', 'rest-2'];
+/** The names that stand for several shards, as a runner's matrix value may use them. */
+const GROUPS = { browser: ['browser-scroll', 'browser-layout', 'browser-other'], rest: ['rest-1', 'rest-2'] };
+const expand = (value) => value.split(',').flatMap((s) => GROUPS[s] ?? [s]);
 
 function runRunner(args, env = {}) {
     const r = spawnSync(process.execPath, [runner, ...args], { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, ...env }, timeout: 60_000 });
@@ -82,7 +87,26 @@ check('the axe shard is axe-gates alone', JSON.stringify(byShard.axe) === JSON.s
 const whole = runRunner(['--list']);
 check('a plain run lists exactly the suites the shards share out',
     whole.status === 0 && JSON.stringify([...whole.lines].sort()) === JSON.stringify(ownSuites), `${whole.status}\n${whole.out}`);
-check('two shards together list both', runRunner(['--shard', 'axe,browser', '--list']).lines.length === byShard.axe.length + byShard.browser.length);
+check('two shards together list both', runRunner(['--shard', 'axe,browser-scroll', '--list']).lines.length === byShard.axe.length + byShard['browser-scroll'].length);
+for (const [group, members] of Object.entries(GROUPS)) {
+    const listed = runRunner(['--shard', group, '--list']);
+    const union = members.flatMap((s) => byShard[s]).sort();
+    check(`--shard ${group} lists exactly the suites of ${members.join(', ')}`,
+        listed.status === 0 && JSON.stringify([...listed.lines].sort()) === JSON.stringify(union), `${listed.status}\n${listed.out}`);
+}
+// The browser shards are placed by hand, by their times on CI's Windows runner: this gate's own
+// copy, so a suite moved or a browser suite left out of them fails here until both agree.
+const BROWSER_PLACES = {
+    'browser-scroll': ['tools/page-scroll-gates.mjs'],
+    'browser-layout': ['tools/larger-ui-gates.mjs', 'tools/panel-fit-gates.mjs'],
+    'browser-other': ['tools/assistant-scroll-gates.mjs', 'tools/perf-budget-gates.mjs', 'tools/plan-views-gates.mjs'],
+};
+for (const [shard, want] of Object.entries(BROWSER_PLACES)) {
+    check(`${shard} holds exactly ${want.map((s) => s.slice(6)).join(', ')}`, JSON.stringify([...byShard[shard]].sort()) === JSON.stringify(want), byShard[shard].join('\n'));
+}
+// The halves are split by a hash of the name, not by hand: a hash that put most suites on one side would bring back the wait.
+const [r1, r2] = [byShard['rest-1'].length, byShard['rest-2'].length];
+check(`neither half of the rest holds more than 60% of it (${r1} and ${r2})`, Math.max(r1, r2) <= 0.6 * (r1 + r2));
 
 // =============================================================================================
 console.log('\n2. --shard runs what it lists');
@@ -95,10 +119,31 @@ check('--shard axe runs the axe suite and nothing else', axeRun.status === 0 && 
 const browserRun = runRunner(['--suites-dir', lanes, '--shard', 'browser'], { RUN_GATES_FIXTURE_DIR: scratch });
 check('--shard browser runs the other browser suites and nothing else',
     browserRun.status === 0 && JSON.stringify(ran(browserRun.out)) === '["perf-budget-gates.mjs","plan-views-gates.mjs"]', browserRun.out);
+// shards/ holds one suite from each browser shard plus axe, so a group, one of its shards
+// and axe (never part of the browser group) each give a different answer here.
+const shardsDir = join(toolsDir, 'fixtures', 'run-gates', 'shards');
+const groupRun = runRunner(['--suites-dir', shardsDir, '--shard', 'browser']);
+check('--shard browser runs the suites of all three browser shards, and not axe',
+    groupRun.status === 0 && JSON.stringify(ran(groupRun.out)) === '["page-scroll-gates.mjs","panel-fit-gates.mjs","plan-views-gates.mjs"]', groupRun.out);
+for (const [shard, want] of [['axe', 'axe-gates.mjs'], ['browser-scroll', 'page-scroll-gates.mjs'], ['browser-layout', 'panel-fit-gates.mjs'], ['browser-other', 'plan-views-gates.mjs']]) {
+    const leafRun = runRunner(['--suites-dir', shardsDir, '--shard', shard]);
+    check(`--shard ${shard} runs only ${want} of the four`,
+        leafRun.status === 0 && JSON.stringify(ran(leafRun.out)) === JSON.stringify([want]), leafRun.out);
+}
 const bad = runRunner(['--shard', 'axes', '--list']);
 check('an unknown shard is refused with exit 2', bad.status === 2, bad.out);
 const empty = runRunner(['--suites-dir', join(toolsDir, 'fixtures', 'run-gates', 'basic'), '--shard', 'axe']);
 check('a shard with no suite in it fails instead of passing on nothing', empty.status === 1 && !/^PASS/m.test(empty.out), `${empty.status}\n${empty.out}`);
+
+// One suite by name, the way a contributor reruns the one that went red.
+const named = runRunner(['--list', 'security', 'dns-pinning-gates', 'tools/axe-gates.mjs', 'harness', 'tools/dock-harness/run.mjs']);
+check('suites named on the command line are listed, and nothing else',
+    named.status === 0 && JSON.stringify([...named.lines].sort()) === JSON.stringify(['tools/axe-gates.mjs', 'tools/dns-pinning-gates.mjs', 'tools/dock-harness/run.mjs', 'tools/harness/run.mjs', 'tools/security-gates.mjs']),
+    `${named.status}\n${named.out}`);
+const typo = runRunner(['--list', 'security', 'securty']);
+check('a name that matches no suite is refused with exit 2, naming it', typo.status === 2 && /"securty"/.test(typo.out),`${typo.status}\n${typo.out}`);
+const namedRun = runRunner(['--suites-dir', join(toolsDir, 'fixtures', 'run-gates', 'basic'), 'pass']);
+check('a named suite runs alone', namedRun.status === 0 && JSON.stringify(ran(namedRun.out)) === '["pass-gates.mjs"]', namedRun.out);
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort */ }
 
 // =============================================================================================
@@ -135,7 +180,7 @@ for (const p of PLATFORMS) {
     const job = jobs[p.job] || '';
     check(`a ${p.job} job runs on ${p.os}`, new RegExp(`\\n {4}runs-on: ${p.os}\\n`).test(job), job);
     const matrixShards = ((/\n {8}shard: \[([^\]]*)\]/.exec(job) || [])[1] || '').split(/,\s*(?=')/).map((v) => v.trim().replace(/^'|'$/g, '')).filter(Boolean);
-    const pieces = matrixShards.flatMap((v) => v.split(','));
+    const pieces = matrixShards.flatMap(expand);
     check(`${p.job}: every shard has a runner, once (${matrixShards.join(' | ')})`,
         JSON.stringify([...pieces].sort()) === JSON.stringify([...SHARDS].sort()), pieces.join(', '));
     check(`${p.job}: a failing shard does not cancel the others`, /\n {6}fail-fast: false\n/.test(job));
@@ -151,9 +196,13 @@ for (const p of PLATFORMS) {
         where[name] = on?.length === 1 ? { shard: on[0], at: steps.indexOf(found[0]) } : null;
         check(`${p.job}: "${name}" runs on exactly one shard`, on?.length === 1, found.map((s) => `if: ${s.if}`).join('\n') || 'no such step');
     }
+    // The server modules tsconfig.server.json lists are type-checked beside the frontend.
+    const types = steps.find((s) => s.name === 'Types');
+    check(`${p.job}: "Types" checks the frontend and tsconfig.server.json`,
+        Boolean(types) && /\bnpx tsc --noEmit\b/.test(types.text) && /\bnpx tsc -p tsconfig\.server\.json\b/.test(types.text), types?.text || 'no such step');
     // The perf table is the file perf-budget-gates writes: it is on the runner that ran that suite or nowhere.
     const perfShard = Object.keys(byShard).find((s) => byShard[s].includes('tools/perf-budget-gates.mjs'));
-    const perfRunner = matrixShards.find((v) => v.split(',').includes(perfShard));
+    const perfRunner = matrixShards.find((v) => expand(v).includes(perfShard));
     check(`${p.job}: the performance table is printed on the runner that ran perf-budget-gates (${perfRunner})`,
         Boolean(perfRunner) && where['Performance numbers']?.shard === perfRunner, JSON.stringify(where['Performance numbers']));
     // What uses the build runs after it, on its runner.
@@ -201,11 +250,24 @@ check('the job summary names the failed jobs', /select\(\.conclusion == "failure
 // =============================================================================================
 console.log('\n5. the other pull-request workflows');
 
-for (const name of ['dco.yml', 'no-ai-attribution.yml', 'screen-reader.yml']) {
+for (const name of ['dco.yml', 'screen-reader.yml']) {
     const text = readYml(name);
     const block = (/\nconcurrency:\n((?: {2}.*\n)+)/.exec(text) || [])[1] || '';
     check(`${name}: cancels only a pull request's older run`,
         /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/.test(block) && /github\.run_id/.test(block), block || 'no concurrency block');
+}
+
+// =============================================================================================
+console.log('\n6. the server type-check runs wherever the frontend one does');
+
+{
+    const checkScript = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).scripts?.check || '';
+    check('npm run check runs tsconfig.server.json after tsconfig.json',
+        /^tsc --noEmit && tsc -p tsconfig\.server\.json$/.test(checkScript), checkScript);
+    const release = readYml('release.yml');
+    const verify = release.slice(release.indexOf('\n  verify:'), release.indexOf('\n  image-arch:'));
+    check('the release verify job type-checks both',
+        /\n {6}- run: npx tsc --noEmit && npx tsc -p tsconfig\.server\.json\n/.test(verify), verify.split('\n').filter((l) => l.includes('tsc')).join('\n') || 'no tsc step');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

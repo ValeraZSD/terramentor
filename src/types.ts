@@ -45,6 +45,9 @@ export interface DeckData {
     currentStageId: number | null;
     /** The recall target its cards are scheduled for (`getRetention`), not observed recall. */
     desiredRetention: number;
+    /** A deck made from a word list, while words still wait for a meaning
+     *  (`words`, not cards yet) or cards for a sentence (`sentences`). */
+    wordList?: { words: number; sentences: number; running: boolean; held: boolean; modelReady: boolean };
 }
 
 /** GET /api/projects/:id/deck/retention-forecast: answers a day each target would ask for. */
@@ -94,10 +97,14 @@ export interface Project {
     search_words?: string | null;
     /** The model that wrote `search_words`, or 'user'. */
     search_words_by?: string | null;
-    /** A SHORT COURSE's source, as JSON (server/shortCourses.js): where it was
-     *  made from, never its text. NULL for every other course. The strip on
-     *  Projects lists the ones still one level deep. */
+    /** Where a course made from a link, a file or a title came from, as JSON
+     *  (server/shortCourses.js), never its text; NULL for every other course.
+     *  Its card names the source (`projects/madeFrom.ts`). */
     made_from?: string | null;
+    /** A course made from `made_from` while its topics are written in one
+     *  call: `building`, then null; `failed` when none were written, so its
+     *  card offers Try again (`creationState`, server/projectSummary.js). */
+    creation_state?: 'building' | 'failed' | null;
     /** 0 while a course written in phases has not been finished (a run that
      *  stopped can be continued), 1 once it has; NULL for a course no run wrote. */
     creation_finished?: number | null;
@@ -111,6 +118,9 @@ export interface Project {
     /** …and how many of those are closed. `completed_count` counts every leaf,
      *  stages included, and is what tools/leaf-invariant.mjs pins. */
     completed_topic_count?: number;
+    /** Rows at the top of the course that hold topics; 0 for a course whose
+     *  topics all sit at its top (server/projectSummary.js). */
+    phase_count?: number;
     /** When a topic was last closed (ISO), null before the first: the Finished
      *  list's date and order. */
     last_done_at?: string | null;
@@ -161,6 +171,9 @@ export interface Node {
      *  server does (`topicDone` / `server/progress.js`). */
     cards?: number;
     seen?: number;
+    /** Of `cards`, those a lesson wrote (server/lessonCards.js): they add no
+     *  weight to the topic (`topicWeight`). */
+    lesson_cards?: number;
     /** The learner's own answers on this node in the mastery record — a seeded
      *  prior (placement, transfer) has none. With `seen`, what keeps a topic
      *  being worked on from reading "Not started" (`leafStatus`). */
@@ -342,6 +355,29 @@ export interface Toast {
     timestamp: number;
     /** How many identical (same type + message) toasts have collapsed into this one. Starts at 1. */
     count: number;
+    /** One button on the toast (an Undo); pressing it runs `run` and closes the toast. */
+    action?: { label: string; run: () => void | Promise<void> };
+}
+
+/** A phase or section the server removed, or would remove, with a move or a delete that left it with nothing in it. */
+export interface EmptiedRow {
+    id: number;
+    title: string;
+    parent_id: number | null;
+}
+
+/**
+ * A studied topic a row was about to go under (the server's 409 `topic_has_work`):
+ * the wrap dialog offers to put the topic in a new phase or section first, then
+ * the row in after it. `add` is the title of a topic being added, `move` the id
+ * of a row being dropped, `moveTitle` its title. Asked from the topic's own menu
+ * ("Put it in a phase"), it carries neither: the topic goes in alone.
+ */
+export interface WrapAsk {
+    topic: EmptiedRow;
+    add?: string;
+    move?: number;
+    moveTitle?: string;
 }
 
 export interface SearchResult {
@@ -468,7 +504,21 @@ export interface PaceData {
     verdict?: PaceVerdict | null;
     /** The weeks that verdict was judged from. */
     learnerPace?: LearnerPace | null;
+    /** This course's work closed since Monday (`since`), in the verdict's unit. */
+    weekSoFar?: WeekSoFar | null;
+    /** The whole course so far in the verdict's unit (server/pace.js `workSoFar`). */
+    workSoFar?: WorkSoFar | null;
+    /** The same day by day since the start (server/pace.js `workOverTime`). */
+    workOverTime?: WorkSeries | null;
 }
+/** What is done of a course and how much there is, in the verdict's unit. */
+export interface WorkSoFar { done: number; total: number }
+/** A course's work by day since its start: `base` done before it or with no
+ *  day, then each day with work on the learner's calendar. */
+export interface WorkSeries { from: string; to: string; base: number; days: { day: string; count: number }[] }
+/** This week's work on one course, and the week's target fixed from Monday
+ *  (null under one a week): server/pace.js `weekSoFar`. */
+export interface WeekSoFar { since: string; count: number; target: number | null }
 
 /** A check run on something the assistant prepared (server/assistantChecks.js).
  *  `unchecked` is no verdict — the checker could not be asked, or the web is off. */
@@ -491,17 +541,66 @@ export interface AssistantEditResult {
     current: Record<string, string | number>;
 }
 
-export interface AssistantEditRecord {
+interface AssistantEditRecordBase {
     id: number;
-    kind: AssistantEditKind | 'link' | 'attachment';
     targetId: number;
-    before: Record<string, string | number | null>;
-    after: Record<string, string | number>;
     undone: boolean;
     /** A saved file whose Undo kept it (renamed or moved since), and where it is now. */
     kept?: string[];
     current?: { projectId: number; nodeId: number | null };
 }
+
+/** A change of fields: what each field was and what it became. */
+interface FieldEditRecord extends AssistantEditRecordBase {
+    kind: AssistantEditKind | 'link' | 'attachment';
+    before: Record<string, string | number | null>;
+    after: Record<string, string | number>;
+}
+
+/** An outline change: its record holds the steps it applied instead of fields. */
+interface OutlineEditRecord extends AssistantEditRecordBase {
+    kind: 'outline';
+    before: Record<string, unknown>;
+    after: { steps?: OutlineStep[] };
+}
+
+export type AssistantEditRecord = FieldEditRecord | OutlineEditRecord;
+
+/** A place in a course's outline as a step names it; `new` = a section the same block makes. */
+export interface OutlinePlace { id: number | null; title: string; new?: boolean }
+
+/** What a topic holds of the learner's, as a preview names it. */
+export interface OutlineFacts {
+    status: string; cards: number; cardsSeen: number; answers: number; chats: number; notes: boolean; hasState: boolean;
+}
+
+/** One step of an outline change as the server judged it (server/outlineEdits.js). */
+export interface OutlineStep {
+    op: 'section' | 'add' | 'move' | 'describe' | 'remove' | 'skip';
+    ok: boolean;
+    /** A refusal: an i18n key, filled in with `params`. */
+    reason?: string;
+    params?: Record<string, string | number>;
+    node?: number;
+    title: string | null;
+    description?: string | null;
+    parent?: OutlinePlace | null;
+    from?: OutlinePlace | null;
+    anchor?: { where: 'before' | 'after'; id: number; title: string };
+    /** A topic that becomes a section by taking topics in. */
+    becomesSection?: OutlinePlace;
+    /** describe: the old description, and how many unread lesson items it clears. */
+    was?: string;
+    clears?: number;
+    facts?: OutlineFacts;
+    /** remove: how many topics go; skip: each topic closed, with what it holds. */
+    topics?: number | { id: number; title: string; facts: OutlineFacts }[];
+    section?: boolean;
+    /** A skip offered because removing would have lost the learner's work. */
+    asked?: 'remove';
+}
+
+export interface OutlinePlan { projectId: number; course: string; steps: OutlineStep[]; stamp: string }
 
 /**
  * One lookup a turn ran before it answered (server/aiTools.js).
@@ -514,7 +613,8 @@ export interface AssistantEditRecord {
  */
 export interface AiAction {
     /** Registry name: `search_web`, `find_in_library`, `project_state`,
-     *  `list_documents`, `read_document`, `read_topic`. Unknown ones still render. */
+     *  `list_documents`, `read_document`, `read_topic`, `find_in_chats`,
+     *  `open_attachment`. Unknown ones still render. */
     tool: string;
     /** What was looked for — the model's own words, never the learner's verbatim. */
     arg: string;
@@ -600,6 +700,19 @@ export interface ChatConversation {
     messageCount: number;
 }
 
+/** A conversation found by a search (server/chatSearch.js). */
+export interface ChatConversationHit extends ChatConversation {
+    /** The message that matched best, or null when only the title did. */
+    match: {
+        messageId: number;
+        role: 'user' | 'assistant' | 'system';
+        /** A few of its words around the match, as the learner reads them. */
+        snippet: string;
+        /** `[start, end)` of each matched word in `snippet`. */
+        ranges: [number, number][];
+    } | null;
+}
+
 // BACKGROUND AI TASKS (server/tasks.js registry)
 
 // Every kind the server can put on the dock. `KIND_LABEL` in TaskDock.tsx is
@@ -608,7 +721,7 @@ export interface ChatConversation {
 // still draws a chip, it just draws it as the generic "AI task".
 export type AITaskKind =
     | 'today_chat' | 'quiz' | 'mastery_check'
-    | 'flashcards' | 'insights' | 'briefing' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
+    | 'flashcards' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
     | 'bulk' | 'recover' | 'placement' | 'atlas'
     | 'media_describe' | 'srs_optimize' | 'search_words' | 'short_course';
 
@@ -622,7 +735,7 @@ export type AITaskStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 export interface AITaskOrigin {
     surface: 'assistant' | 'feed' | 'topic' | 'project' | 'projects' | 'settings' | 'atlas' | 'app';
     detail?: string;
-    job?: 'feed' | 'index_document' | 'index_topics' | 'name_regions' | 'describe_media' | 'recover_pdf' | 'briefing' | 'search_words';
+    job?: 'feed' | 'index_document' | 'index_topics' | 'name_regions' | 'describe_media' | 'recover_pdf' | 'search_words';
     projectId?: number;
     nodeId?: number;
     messageId?: number;
@@ -655,6 +768,9 @@ export interface AITaskProgress {
  */
 export interface AITaskFailure {
     message: string;
+    /** The key `message` was filled from, and its values: shown with failureMessage() (src/utils/serverText.ts). */
+    messageKey?: string | null;
+    params?: Record<string, unknown> | null;
     name: string;
     at: string;
     kind: string;
@@ -683,10 +799,19 @@ export interface AITaskFailure {
     looped?: boolean | null;
     /** The endpoint answered with no answer in it. */
     emptyReply?: boolean | null;
+    /** The stream went quiet for `idleMs` and was ended (server/ai.js STREAM_IDLE). */
+    stalled?: boolean | null;
+    idleMs?: number | null;
+    /** The app stopped while the task ran or waited (server/taskStore.js). */
+    interrupted?: boolean | null;
     /** What the model spent before it stopped, when the endpoint reported it. */
     reasoningTokens?: number | null;
     /** Who ended the reply: 'stop', 'length', 'content_filter', … */
     finishReason?: string | null;
+    /** A refusal that says it is final (server/tasks.js finalSentence); its keyed sentence is messageKey/params above. */
+    final?: boolean | null;
+    /** The final refusal is "no AI model is connected" (server/ai.js noModelError). */
+    noModel?: boolean | null;
     responseBody: string | null;
     rawResponse: string | null;
     causes: string[];
@@ -715,12 +840,19 @@ export interface AITaskSummary {
     /** 1-based position while queued, null once running/finished. */
     queuePosition: number | null;
     error: string | null;
+    /** The key `error` was filled from, and its values: shown with storedError() (src/utils/serverText.ts). */
+    errorKey?: string | null;
+    errorParams?: Record<string, unknown> | null;
     /** The full record behind `error` — present only when status is 'error'. */
     failure?: AITaskFailure | null;
     /** Where it was started from; null from a server that predates the field. */
     origin?: AITaskOrigin | null;
-    /** An assistant turn's question, and the conversation it was asked in. */
-    meta: { message?: string; conversationId?: number } | null;
+    /**
+     * An assistant turn's question, and the conversation it was asked in. A stored
+     * record too long to keep the question has its first characters, length and
+     * hash instead (server/taskStore.js keptMeta).
+     */
+    meta: { message?: string; messageHead?: string; messageLength?: number; messageHash?: string; conversationId?: number; picked?: boolean } | null;
     /** A visual build's key (`widget:<hash>` / `visual:<hash>`); null for any other task. */
     buildKey?: string | null;
 }
@@ -766,7 +898,7 @@ export interface BulkJobStatus {
     /** Milliseconds left, from this run's own measurements. Null until it has any. */
     etaMs: number | null;
     status: 'running' | 'done' | 'failed' | 'cancelled';
-    failures: Array<{ nodeId: number; title: string; kind: BulkKind; error: string }>;
+    failures: Array<{ nodeId: number; title: string; kind: BulkKind; error: string; messageKey?: string; params?: Record<string, unknown> }>;
     startedAt: string;
     finishedAt: string | null;
 }
@@ -834,6 +966,13 @@ export interface QuizQuestion {
     /** `assemble`: one piece may fill several gaps (coefficients), so placing it does not take it out of the bank. */
     reuse?: boolean;
     /**
+     * `short_answer`, `fill_in`: the task tests FORM (a verb form, an ending,
+     * an article, agreement, word order, spelling), so a right meaning in the
+     * wrong form is wrong. Its writer sets it and the verifier must agree;
+     * read through `formTested`, which ignores it on an unchecked question.
+     */
+    tests_form?: boolean;
+    /**
      * Pictures (or clips) the question is ASKED ABOUT — a road situation, a
      * radiograph, a specimen. Structured for the same three reasons card media
      * is (see CardMedia.tsx): there is no markdown for a sound, question text
@@ -876,6 +1015,10 @@ export interface FeedLessonCard extends FeedCardCommon {
     /** true = composed from the node's own notes (AI off / not generated yet). */
     degraded: boolean;
     source: 'generated' | 'authored';
+    /** On a degraded reading card only: a model wrote its Overview or a
+     *  Material note in it (`server/feed.js` overviewWriterOf), so it carries
+     *  the "Written by AI" mark. Absent = the learner's own text. */
+    writtenBy?: { model: string | null };
     /** Every rewrite still failed a truth check: the audit of a part's
      *  arithmetic (`math`) or of its facts (`fact`), or the prose disagreeing
      *  with its own (correct) diagram. Absent = no standing fault. */
@@ -891,6 +1034,43 @@ export interface FeedLessonCard extends FeedCardCommon {
     preQuestions?: { feedItemId: number | null; question: QuizQuestion }[];
     /** A model is set up to mark the learner's own account of this part. */
     explainBack?: boolean;
+    /** A part of a finished or skipped topic, kept to read again
+     *  (`server/savedLessons.js`): read-only, nothing to press. With
+     *  `degraded` it is the topic's Overview, when no part was kept. */
+    saved?: boolean;
+    /** When a saved part was first read; null when it never was. */
+    readAt?: string | null;
+    /** On a topic's first part: the topic before it in the course, when it
+     *  has a lesson to read again. */
+    previousTopic?: { nodeId: number; title: string };
+}
+
+/** Under a finished or skipped topic's kept lesson: practise from its
+ *  questions, or have its lesson written again. */
+export interface FeedRevisitCard extends FeedCardCommon {
+    kind: 'revisit';
+    /** How many lesson parts are kept (0: the Overview stands in). */
+    saved: number;
+    /** How many of the topic's own questions there are to practise. */
+    practice: number;
+    /** A model is set up, so a lesson can be written. */
+    canWrite: boolean;
+    /** A new version (or the first lesson) is being written now. */
+    writing: boolean;
+    /** The last try at writing it failed; the press is offered again. */
+    failed?: boolean;
+    /** The topic's Overview or Material was edited after its lesson was written. */
+    changed?: boolean;
+}
+
+/** A topic's saved lesson in brief (`lessonSummary`, server/savedLessons.js). */
+export interface LessonSummary {
+    /** Parts kept, a reported one not counted. */
+    parts: number;
+    /** Of those, parts read. */
+    read: number;
+    /** The topic was edited after its lesson was written. */
+    changed: boolean;
 }
 
 /** A lesson part already read (`readLessonParts`, server/feed.js); the text
@@ -908,6 +1088,8 @@ export interface FeedQuestionCard extends FeedCardCommon {
     feedItemId: number | null;
     question: QuizQuestion;
     source: 'generated' | 'saved';
+    /** Drawn by Practice on a finished or skipped topic. */
+    practice?: boolean;
 }
 
 export interface FeedFlashcardCard {
@@ -1087,7 +1269,11 @@ export interface PlacementAnswerResult {
     correct: boolean;
     explanation: string;
     correctAnswer: string;
-    seeding: { seeded: number; considered: number; answers: number };
+    /** No verdict (the AI model could not be reached): nothing was recorded,
+     *  the question is still unanswered, and the key is not sent. */
+    ungraded?: boolean;
+    /** Absent with `ungraded`: nothing was seeded. */
+    seeding?: { seeded: number; considered: number; answers: number };
     probe: PlacementProbe;
 }
 
@@ -1209,6 +1395,24 @@ export interface AnkiImportResult {
     media?: number;
 }
 
+/** What `POST /api/decks/word-list` made (server/wordListDeck.js). */
+export interface WordListDeckResult {
+    projectId: number;
+    name: string;
+    /** Cards made now: the rows that had a meaning. */
+    cards: number;
+    stages: number;
+    /** Lines left out (no word, too long, a repeat, the header). */
+    skipped: number;
+    /** Words with no meaning yet: cards once a model has written and checked one. */
+    waitingTranslation: number;
+    /** Cards waiting for an example sentence. */
+    waitingExample: number;
+    /** A task writing them started now. */
+    modelWork: boolean;
+    taskId: string | null;
+}
+
 export interface FeedNoticeCard {
     key: string;
     kind: 'notice';
@@ -1242,6 +1446,7 @@ export type FeedCard =
     | FeedRecallCard
     | FeedCheckpointCard
     | FeedPracticeCard
+    | FeedRevisitCard
     | FeedNoticeCard
     | FeedLookBackCard;
 
@@ -1533,6 +1738,8 @@ export interface AtlasData {
     /** false when the topic space can't be read — `reason` says why. */
     available: boolean;
     reason: string | null;
+    /** The library has no topics at all: nothing to map, whatever the model. */
+    empty?: boolean;
     stats: {
         topics: number;
         mapped: number;
@@ -1640,6 +1847,8 @@ export type FeedScope = { kind: 'project' | 'node'; id: number } | null;
 /** Scopes are compared by KEY, never by identity — a fresh object is a
  *  different object, and a slow load for an old scope must not land on a new one. */
 export const scopeKey = (s: FeedScope): string => (s ? `${s.kind}:${s.id}` : '');
+/** Practice pressed `rounds` times on a finished topic's own page. */
+export type FeedPractice = { nodeId: number; rounds: number };
 
 export interface FeedResponse {
     date: string;
@@ -1656,6 +1865,8 @@ export interface FeedResponse {
     placements?: Record<number, PlacementHeadStart>;
     /** On a topic's own page: its first lesson is being written, or failed to be. */
     lessonWrite?: LessonWrite | null;
+    /** On the home and course streams: the same, by topic, for each topic whose Overview stands in for its lesson. */
+    lessonWrites?: Record<number, LessonWrite>;
 }
 
 /** The background writer on a topic's first lesson (`lessonWriteState`, server/feedGen.js). */
@@ -1672,6 +1883,10 @@ export interface LessonWrite {
     emptyReply?: boolean | null;
     reasoningTokens?: number | null;
     thinkingChars?: number | null;
+    final?: boolean | null;
+    noModel?: boolean | null;
+    messageKey?: string | null;
+    params?: Record<string, unknown> | null;
 }
 
 /** Payload recorded when a lesson/question/recall card is consumed. */
@@ -1711,6 +1926,8 @@ export interface SittingReviewItem {
     question: QuizQuestion;
     answer: string;
     correct: boolean;
+    /** Half right; only beside `correct` false, and counted as not right. */
+    partial?: boolean;
     /** The grader's own explanation, when it gave one beyond the question's. */
     explanation?: string;
 }
@@ -1839,6 +2056,11 @@ export interface Flashcard {
      *  `parseCardMedia` in `CardMedia.tsx` — every endpoint `SELECT *`s this
      *  column, so parsing at the render site keeps the query sites untouched. */
     media?: string | null;
+    /** What the card says aloud in a language course, line by line, as the
+     *  model that wrote it marked it: the JSON the column holds
+     *  (server/speechMarks.js). NULL = not marked, and the rules
+     *  (`spokenLine`) decide its speakers. */
+    say?: string | null;
     created_at: string;
 }
 
@@ -1924,7 +2146,10 @@ export interface Document {
     file_hash?: string | null;
     file_size?: number | null;
     status?: 'ready' | 'failed' | string;
+    /** Why a failed file could not be read, with the key and values it was filled from (serverText()). */
     error?: string | null;
+    messageKey?: string;
+    params?: Record<string, unknown>;
     page_count?: number | null;
     // Semantic-search indexing state: null/'pending' = queued/in-flight,
     // 'indexed' = vectors written, 'unavailable' = no embedding model reachable,
@@ -1982,7 +2207,7 @@ export interface EmbeddingStatus {
         total: number;
         vectors: number;
     };
-    probe: { ok: boolean; dim?: number | null; model?: string; reason?: string } | null;
+    probe: { ok: boolean; dim?: number | null; model?: string | null; reason?: string; error?: string; messageKey?: string; noModel?: boolean } | null;
 }
 
 // Per-file result returned by POST /api/documents/upload.
@@ -1991,12 +2216,19 @@ export interface UploadedDocument {
     id: number;
     title: string;
     file_type?: string;
-    file_hash?: string;
+    /** Null for a text-only file (`text_only`). */
+    file_hash?: string | null;
     file_size?: number;
     page_count?: number | null;
     status: 'ready' | 'failed' | string;
     chunks?: number;
+    /** Over the 100 MB keep limit: read for its text, its original not stored. */
+    text_only?: boolean;
+    /** Its text ran past the characters that are read; the rest is not used. */
+    truncated?: boolean;
     error?: string;
+    messageKey?: string;
+    params?: Record<string, unknown>;
 }
 
 /**
@@ -2016,6 +2248,10 @@ export type StagedDocument =
         char_count: number;
         /** A scan with no text layer: it goes into the project but cannot shape the outline. */
         noText: boolean;
+        /** Over the 100 MB keep limit: read for its text, its original not stored. */
+        textOnly: boolean;
+        /** Its text ran past the characters that are read; the rest is not used. */
+        truncated: boolean;
         suggestedTitle: string;
         /** `metadata`: the file's own title (offered as the name); `filename`: made from its name. */
         titleFrom: 'metadata' | 'filename';
@@ -2048,29 +2284,15 @@ export interface AIStatus {
     apiKeyWithheld?: boolean;
     /** False when this library has never connected a model (`aiConnected`, server/aiConnections.js). */
     connected?: boolean;
+    /** False when the assistant could not answer: AI off, or no model on the list its turn reads. */
+    chatReady?: boolean;
+    /** The same for writing a course (the `courses` job). */
+    coursesReady?: boolean;
     model: string;
     enabled: boolean;
     available: boolean;
     models?: { name: string }[];
     error?: string;
-}
-
-export interface InsightAction {
-  type: 'open_node' | 'generate_flashcards' | 'generate_quiz' | 'recalibrate';
-  nodeId?: number;
-  label: string;
-  variant: 'primary' | 'secondary' | 'outline';
-}
-
-export interface LearningInsights {
-    stats: {
-        completed: number;
-        inProgress: number;
-        total: number;
-        quizAttempts: number;
-        flashcards: number;
-    };
-    insights: string | { message: string; actions: InsightAction[] };
 }
 
 export interface ConfirmDialogState {
@@ -2472,6 +2694,9 @@ export interface UpdateStatus {
     ahead: boolean;
     checkedAt: string | null;
     error: string | null;
+    /** The key `error` was filled from, and its values: shown with storedError() (src/utils/serverText.ts). */
+    errorKey?: string | null;
+    errorParams?: Record<string, unknown> | null;
     repoUrl: string;
     deployment: 'docker' | 'git' | 'source' | 'desktop';
     updateCommand: string | null;

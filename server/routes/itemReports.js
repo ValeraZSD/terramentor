@@ -28,8 +28,8 @@ const fail = (res, err) => {
 };
 
 // A new version is written by the model: a question or card now, in a task;
-// a lesson or a paper exercise by the feed's generator, once its slot is
-// free. With AI off or no model chosen nothing can write it, so it is neither
+// a lesson part or a paper exercise by the feed's generator, in its own
+// slot. With AI off or no model chosen nothing can write it, so it is neither
 // offered nor started: the task would only fail, and a freed slot would leave
 // a hole in the topic until a model is connected.
 const modelCanWrite = () => {
@@ -126,9 +126,10 @@ app.delete('/api/item-reports/:id', (req, res) => {
 /**
  * Write a new version, through the generators every other item comes from —
  * and so through the same gates. A question becomes one new question in the
- * topic's bank; a model-written card one new card; a lesson or a paper
- * exercise is taken out of its slot, and the feed's generator writes that
- * slot again (a lesson starting from what the learner said).
+ * topic's bank; a model-written card one new card; a paper exercise is taken
+ * out of its slot and a lesson part is written again into its own, the old
+ * text staying until the new one exists, both by the feed's generator (a
+ * lesson starting from what the learner said).
  */
 app.post('/api/item-reports/:id/rewrite', (req, res) => {
     const id = positiveInt(req.params.id);
@@ -152,10 +153,25 @@ app.post('/api/item-reports/:id/rewrite', (req, res) => {
     try {
         if (report.kind === 'lesson' || report.kind === 'paper') {
             if (report.rewrite?.state !== 'requested') {
+                // A lesson part stays in its slot, hidden as reported, until its
+                // new text is written: the writer swaps the two in one step
+                // (server/savedLessons.js), so a rewrite that fails leaves it.
                 const old = undo.feedRow;
-                if (old) db.prepare('DELETE FROM feed_items WHERE id = ? AND node_id = ? AND kind = ? AND seq = ?').run(old.id, old.node_id, old.kind, old.seq);
+                if (old && report.kind === 'paper') db.prepare('DELETE FROM feed_items WHERE id = ? AND node_id = ? AND kind = ? AND seq = ?').run(old.id, old.node_id, old.kind, old.seq);
                 setRewrite(id, { state: 'requested', at: new Date().toISOString() });
                 logActivity({ area: 'feed', event: 'item.rewrite', detail: report.kind, projectId: info.projectId, nodeId: info.id });
+            }
+            // The question paired with a lesson part was written from its old
+            // text. One not answered yet goes with it, and the feed's generator
+            // writes it again from the new part. Only while the slot is still
+            // the reported part's (or empty for it): a newer part there, from a
+            // rewrite already written or a replaced outline, owns its question.
+            const reported = report.kind === 'lesson' ? undo.feedRow : null;
+            if (reported) {
+                const holder = db.prepare("SELECT id FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = ?").get(reported.node_id, reported.seq);
+                if (!holder || holder.id === reported.id) {
+                    db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind = 'question' AND seq = ? AND status = 'ready'").run(reported.node_id, reported.seq + 1);
+                }
             }
             requestNode(info.id);
             return res.json({ report: getReport(id) });

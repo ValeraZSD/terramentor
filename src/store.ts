@@ -1,18 +1,22 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
-import { api, goToSiteSignIn } from './api';
+import { Project, ProjectUpdate, Node, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { api, newAttemptId } from './api';
+import { isCancelledRefusal } from './cancelledRefusal';
+import { clientExtension } from './clientExtension';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
+import { createdToast } from './utils/outlineWords';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
-import { heldKeys, lessonPending, placeCheckpoints, pulledLessonWrite, pullGate, replacedKeys } from './utils/feedPlacement';
+import { failureText } from './utils/failureText';
+import { heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
-import { accentSolidTriplet, accentFgTriplet, parseCssColor } from './utils/color';
+import { accentSolidTriplet, accentFgTriplet, isFormerDefaultAccent, parseCssColor } from './utils/color';
 import { accentTextSurface } from './utils/accentVars';
 import { themeVars, themeColorFor, themeRamp } from './utils/themeRamp';
 import { type A11yPrefs, A11Y_KEYS, applyA11yToDom, cachedA11yPrefs, readA11yPrefs, resolveContrast, storedA11yValue, systemPrefersDark, watchSystemPreferences } from './utils/accessibility';
@@ -21,8 +25,14 @@ import i18n from './i18n';
 import { openCreationRunForTask } from './components/creation/creationRuns';
 import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
+import { confirmUnreachable, gotNoAnswer, isUnreached, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
+import { feedCardUuid, forgetAnswer, keepAnswer, keptAnswers, keptFeedAnswer, MAX_TRIES, type KeptAnswer } from './utils/keptAnswers';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
+import {
+    type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, DEFAULT_PAGE_PATTERN, clampPatternSize, clampPatternSpacing,
+    clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem,
+} from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
@@ -30,6 +40,44 @@ import { loadedRunner } from './runner/load';
 import {
     AtlasSettings, ATLAS_SETTINGS_KEY, DEFAULT_ATLAS_SETTINGS, normalizeAtlasSettings,
 } from './components/atlas/atlasSettings';
+
+/** Refusals no resend can change (a bad request, a card or topic gone): a
+ *  kept answer the server answers with one of these is let go. */
+const REFUSED_FOR_GOOD = new Set([400, 404, 409, 413, 422]);
+/** The send of kept answers under way, so two triggers share one run. */
+let sendingKept: Promise<void> | null = null;
+/** Asked to send while a run was under way: it makes one more pass. */
+let sendAgain = false;
+/** Kept answers let go (refused, or failed too often): a feed load's snapshot
+ *  taken before one was let go must not mark its card done again. */
+const letGoIds = new Set<string>();
+
+/**
+ * A feed card's answer was saved (when given, or later from the kept list):
+ * its topic's numbers are read again, and when it was the topic's LAST
+ * teaching card in the stream and no checkpoint stands after it (a topic whose
+ * parts were not all written when the page was composed), the checkpoint is
+ * asked for now. A stream whose first page was all there was never asks again,
+ * so the chapter ended on "That's all of this topic" with no way to close it,
+ * and the topic stayed open. `nodeId` stands in when the card left the stream.
+ */
+function feedAnswerSaved(key: string, nodeId?: number) {
+    const { feedCards, feedDone, noteAnswerSaved, pullFeedUpdates, feedLoading } = useStore.getState();
+    const card = feedCards.find(c => c.key === key);
+    const topic = card && 'nodeId' in card ? card.nodeId : nodeId;
+    if (topic != null) noteAnswerSaved(topic);
+    if (card && (card.kind === 'lesson' || card.kind === 'question')) {
+        const teaching = (c: FeedCard) => (c.kind === 'lesson' || c.kind === 'question') && c.nodeId === card.nodeId;
+        const open = feedCards.some(c => teaching(c) && !feedDone[c.key]);
+        const closed = feedCards.some(c => c.kind === 'checkpoint' && c.nodeId === card.nodeId);
+        if (!open && !closed) {
+            const pull = () => useStore.getState().pullFeedUpdates({ force: true });
+            // A page already in flight was composed before this answer.
+            if (feedLoading) setTimeout(() => void pull(), 1500);
+            else void pullFeedUpdates({ force: true });
+        }
+    }
+}
 
 type View = 'today' | 'projects' | 'workspace' | 'settings' | 'atlas';
 /**
@@ -109,8 +157,9 @@ export interface RouteState {
     nodeId?: number | null;
 }
 
-/** Default global accent (cyan-700) — matches the fallback in index.css. */
-const DEFAULT_ACCENT_COLOR = '#0E7490';
+/** Default global accent: Sky (sky-700), `ACCENT_COLORS[0]`, so Settings ticks it. Matches the
+ *  fallback in index.css, `DEFAULT_ACCENT_RGB` and the server's copy (`palette-order-gates.mjs`). */
+const DEFAULT_ACCENT_COLOR = '#0369a1';
 
 /**
  * Mirror of the resolved theme, read by the boot script in index.html BEFORE
@@ -145,6 +194,25 @@ interface ThemeCache {
      *  does not show the default mark for the first few hundred milliseconds of
      *  every load and then swap. */
     iconHref?: string;
+    /** The page pattern (Settings → General → Appearance → Background) as the
+     *  CSS `url()` the boot script puts on `--page-pattern`, for the painted
+     *  mode and, when the theme follows the system, the other one. Null is no
+     *  pattern. The choice itself rides beside it for the store's first state. */
+    pagePattern?: string | null;
+    otherPagePattern?: string | null;
+    /** The veil a narrow canvas lays over it, per mode the same way. */
+    pageVeilNarrow?: number;
+    otherPageVeilNarrow?: number;
+    /** The reading column's veil (`laneVeil`), per mode: more than the default only under a chosen colour. */
+    pageVeilLane?: number;
+    otherPageVeilLane?: number;
+    /** The tile's drawn side in rem (Size and Spacing), on `--page-pattern-size`. */
+    pagePatternTileRem?: number;
+    pagePatternId?: string;
+    pagePatternStrength?: number;
+    pagePatternSize?: number | string;
+    pagePatternSpacing?: number | string;
+    pagePatternColour?: PatternColour;
 }
 
 const readThemeCache = (): ThemeCache => {
@@ -182,6 +250,79 @@ let contrastMore = false;
  *  read, so the app is the untinted app rather than a guess. */
 const initialThemeTint = (): string =>
     parseCssColor(readThemeCache().themeTint) || DEFAULT_THEME_TINT;
+
+/** The page pattern this device painted last, until the settings load says. */
+let pagePatternPref: { id: PagePatternId; strength: number; size: PatternSize; spacing: PatternSpacing; colour: PatternColour } = (() => {
+    const cache = readThemeCache();
+    return {
+        id: isPagePatternId(cache.pagePatternId) ? cache.pagePatternId : DEFAULT_PAGE_PATTERN,
+        strength: clampPatternStrength(cache.pagePatternStrength),
+        size: clampPatternSize(cache.pagePatternSize),
+        spacing: clampPatternSpacing(cache.pagePatternSpacing),
+        colour: clampPatternColour(cache.pagePatternColour),
+    };
+})();
+
+/**
+ * The page pattern onto the document: `--page-pattern` for the canvases that
+ * draw it (`.page-canvas` in index.css) and `data-page-pattern` to switch them
+ * on. Painted in the page's own colour, so it is redrawn with the theme: every
+ * caller of `applyThemeToDom` lands here.
+ */
+const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) => {
+    const root = document.documentElement;
+    const { id, strength, size, spacing, colour } = pagePatternPref;
+    // A gradient is one canvas-sized picture with the tile drawn in pixels,
+    // so it is redrawn when the interface size changes the root font.
+    // The size `applyUiScale` wrote, read back without a style recalculation.
+    const rootPx = Number.parseFloat(root.style.fontSize) || BASE_ROOT_PX;
+    // Higher contrast draws no pattern, and caches none, so the boot script
+    // (which runs before the contrast is known) never paints one either.
+    const imageFor = (mode: Theme) => (contrastMore ? null : pagePatternImage(id, mode, tint, strength, spacing, size, colour, rootPx));
+    const image = imageFor(theme);
+    // A canvas with no room beside its column (a phone) shows the drawing
+    // behind the text under this veil (`.page-canvas` in index.css).
+    const veil = narrowVeil(theme, tint, strength, colour);
+    const lane = laneVeil(theme, tint, strength, colour);
+    const tileRem = patternTileRem(spacing, size);
+    const whole = colour.mode === 'gradient';
+    if (image) {
+        root.style.setProperty('--page-pattern', image);
+        root.style.setProperty('--page-veil-narrow', String(veil));
+        root.style.setProperty('--page-veil-lane', String(lane));
+        root.style.setProperty('--page-pattern-size', `${tileRem}rem`);
+        if (whole) {
+            root.style.setProperty('--page-pattern-box', '100% 100%');
+            root.style.setProperty('--page-pattern-repeat', 'no-repeat');
+            root.style.setProperty('--page-pattern-at', '0 0');
+        } else {
+            root.style.removeProperty('--page-pattern-box');
+            root.style.removeProperty('--page-pattern-repeat');
+            root.style.removeProperty('--page-pattern-at');
+        }
+        root.setAttribute('data-page-pattern', id);
+    } else {
+        for (const name of ['--page-pattern', '--page-veil-narrow', '--page-veil-lane', '--page-pattern-size', '--page-pattern-box', '--page-pattern-repeat', '--page-pattern-at']) {
+            root.style.removeProperty(name);
+        }
+        root.removeAttribute('data-page-pattern');
+    }
+    const other: Theme = theme === 'dark' ? 'light' : 'dark';
+    patchThemeCache({
+        pagePattern: image,
+        otherPagePattern: choice === 'system' ? imageFor(other) : undefined,
+        pageVeilNarrow: veil,
+        otherPageVeilNarrow: choice === 'system' ? narrowVeil(other, tint, strength, colour) : undefined,
+        pageVeilLane: lane,
+        otherPageVeilLane: choice === 'system' ? laneVeil(other, tint, strength, colour) : undefined,
+        pagePatternTileRem: tileRem,
+        pagePatternId: id,
+        pagePatternStrength: strength,
+        pagePatternSize: size,
+        pagePatternSpacing: spacing,
+        pagePatternColour: colour,
+    });
+};
 
 /** Push the global accent onto the document root so non-project screens
  *  (projects grid, settings) pick it up. The workspace overrides these per
@@ -231,6 +372,7 @@ const applyThemeToDom = (theme: Theme, tint: string, choice: ThemeChoice = theme
     });
     applyThemeColorMeta(surface);
     rememberPaintedSurfaces(theme, tint, surface);
+    applyPagePatternToDom(theme, tint, choice);
 };
 
 /**
@@ -400,6 +542,25 @@ const dashboardStillLoading = (projectId: number) => [...dashboardPending.values
 let feedSeq = 0;
 // Moves on each Try again on a failed lesson (`pulledLessonWrite`).
 let lessonRetrySeq = 0;
+/** Practice presses on the open finished topic's page; every load starts at none. */
+let feedPractice: FeedPractice | null = null;
+/**
+ * A next or pulled page merged into the stream (`placeCheckpoints`). Cards on
+ * screen never move, except that a lesson the page was waiting on goes where
+ * its slot was drawn and replaces the Overview that stood in for it ("Writing
+ * the lesson" was drawn there, so nobody read it): on a topic's own page its
+ * one topic, on a stream each topic drawn so (`pullSlots`). The replaced
+ * stand-in is still sent as held (`heldKeys`).
+ */
+function mergeFeedPage(state: Pick<AppState, 'feedCards' | 'feedLessonWrite' | 'feedLessonWrites' | 'feedReplacedKeys'>, fresh: FeedCard[]) {
+    if (!fresh.length) return { feedCards: state.feedCards, feedReplacedKeys: state.feedReplacedKeys };
+    // A finished topic's kept lesson and the card under it are replaced in
+    // place first (`placeSaved`); what they replaced is not sent as held.
+    const saved = placeSaved(state.feedCards, fresh);
+    const { slots, replace } = pullSlots(saved.cards, state.feedLessonWrite, state.feedLessonWrites, state.feedReplacedKeys);
+    const placed = placeCheckpoints(saved.cards, saved.rest, slots, replace);
+    return { feedCards: placed, feedReplacedKeys: [...state.feedReplacedKeys, ...replacedKeys(saved.cards, placed)] };
+}
 /** The project list request on its way, if any. The Dashboard badge's fallback
  *  (a course opened before the list arrived) waits for it instead of asking
  *  again, so a cold open sends one list request. loadProjects never reuses it:
@@ -459,6 +620,8 @@ async function saveSetting<T>(
 let taskFeedStarted = false;
 /** Download presses whose answer has not come back (see refreshUpdates). */
 let downloadPressesInFlight = 0;
+/** Every Download press started: a read sent before one carries the state from before it (loadVersion). */
+let downloadPressesStarted = 0;
 /** Changes to the update toggle or channel not answered yet, and a count of
  *  every one started: a background re-read sent before a change, or answered
  *  while one is on the wire, carries the state from before it (refreshUpdates). */
@@ -549,6 +712,12 @@ interface AppState {
     accentColor: string;
     /** Which cut of the mark, on what colour, how round. See `utils/appIcon.ts`. */
     appIcon: AppIcon;
+    /** The drawing behind a screen's content, and how strongly it is drawn. See `utils/pagePattern.ts`. */
+    pagePattern: PagePatternId;
+    patternStrength: number;
+    patternSize: PatternSize;
+    patternSpacing: PatternSpacing;
+    patternColour: PatternColour;
     /** Whole-interface zoom, as a percentage. See `applyUiScale`. */
     uiScale: number;
     /** Interface language preference: 'auto' (follow the browser) or a locale code. */
@@ -598,13 +767,22 @@ interface AppState {
      *  lock screen says how to connect it (a QR code from the computer, Tailscale,
      *  or the log's setup code). */
     authSetupRequired: boolean;
+    /** A browser on the server's own computer that the desktop app did not open, while no
+     *  password exists: the lock screen says to open the app from its icon (server/auth.js `launchRequired`). */
+    authLaunchRequired: boolean;
     /** What the lock screen may say about Tailscale (`/api/auth/status`). */
     authTailscale: AuthTailscaleHint | null;
     /** No password, and the server is set up to be reachable from other machines (`/api/auth/status` `exposed`). */
     authExposed: boolean;
-    /** This library is run by a shared site's front desk, which signs people in and out (`/api/auth/status` `site`). */
-    authSite: boolean;
+    /** No password, and this is a device let in without one, not the computer (`/api/auth/status` `elsewhere`). */
+    authElsewhere: boolean;
+    /** The rest of `/api/auth/status`: fields an extension adds (server/extension.js `authenticate`). */
+    authExtra: Record<string, unknown>;
     projects: Project[];
+    /** True once a project list has arrived: an empty `projects` before it is "not known yet", not "no courses". */
+    projectsLoaded: boolean;
+    /** Why the last course-list load failed, until one lands; null otherwise. */
+    projectsLoadError: unknown;
     /** Search-provider manifests (server/searchProviders.js). Declarative data only. */
     searchProviders: SearchProvider[];
     /**
@@ -659,6 +837,8 @@ interface AppState {
      *  is never narrowed by it. */
     numberFormat: string;
     toasts: Toast[];
+    /** A studied topic a row was about to go under: the wrap dialog is open on it. */
+    wrapAsk: WrapAsk | null;
     searchQuery: string;
     searchResults: SearchResults | null;
     /** The query `searchResults` answer — the box may already hold another. */
@@ -682,6 +862,9 @@ interface AppState {
     feedCards: FeedCard[];
     feedHeader: FeedHeaderData | null;
     feedLoading: boolean;
+    /** Why the last feed load failed, while the page has no cards to show
+     *  (`LoadFailed` says it there instead of a toast); null otherwise. */
+    feedLoadError: unknown;
     feedExhausted: boolean;
     /**
      * "You proved this elsewhere" head starts for the topics on screen, by node
@@ -695,6 +878,9 @@ interface AppState {
     /** On a topic's own page, its first lesson while it is written (or failed
      *  to be): the newest page's word on it, never merged. */
     feedLessonWrite: LessonWrite | null;
+    /** On the home and course streams, the same by topic, for each topic whose
+     *  Overview stands in for its lesson (`streamWait`): the newest page's word. */
+    feedLessonWrites: Record<number, LessonWrite>;
     /** Keys of held cards a landed lesson replaced (the Overview standing in
      *  for it), still sent as held on every later page (`heldKeys`). */
     feedReplacedKeys: string[];
@@ -739,6 +925,12 @@ interface AppState {
     pullFeedUpdates: (opts?: { force?: boolean }) => Promise<void>;
     /** Try again on the topic whose first lesson could not be written. */
     retryLessonWrite: () => Promise<void>;
+    /** The same on the home or course stream, for one of its topics (`feedLessonWrites`). */
+    retryStreamLessonWrite: (nodeId: number) => Promise<void>;
+    /** Practice on a finished or skipped topic's page: five more of its own questions. */
+    practiseTopic: (nodeId: number) => void;
+    /** "Write a new version" (or "Write the lesson") on a finished or skipped topic's page. */
+    writeTopicLesson: (nodeId: number) => Promise<void>;
     /**
      * A visual block inside a feed card was repaired: splice the fixed spec into
      * that card — lesson, question or practice alike — and persist it, so the
@@ -750,7 +942,10 @@ interface AppState {
     /**
      * Mark a card done locally + report to the server (lesson/question/recall).
      * Resolves false when the save failed — the card is then NOT done, and the
-     * caller retries with the same `attemptId`.
+     * caller retries with the same `attemptId`. A save the computer never
+     * answered (it is gone) resolves true: the answer is kept on this device
+     * (`utils/keptAnswers.ts`) with `shown`, what the card shows for it, and
+     * `sendKeptAnswers` sends it once the computer answers again.
      */
     consumeFeedCard: (key: string, payload: {
         kind: 'lesson' | 'question' | 'recall';
@@ -759,7 +954,9 @@ interface AppState {
         result?: { correct?: boolean; answer?: string; gradedBy?: 'local' | 'ai' | 'fallback' | 'run'; read?: boolean };
         attemptId?: string;
         uuid?: string;
-    }) => Promise<boolean>;
+    }, shown?: unknown) => Promise<boolean>;
+    /** Send the answers kept on this device while the computer was gone, oldest first. */
+    sendKeptAnswers: () => Promise<void>;
     /** Local-only done marker for cards that persist themselves (flashcard/checkpoint/notice). */
     markFeedCardDone: (key: string) => void;
     /** Takes a done mark back: a card its own report set aside, once that report no longer holds. */
@@ -769,6 +966,8 @@ interface AppState {
      * (re)learning ladder. Appended, never inserted — see the implementation.
      */
     requeueFeedCard: (key: string, card: GlobalDueFlashcard, dueAt: number) => void;
+    /** Takes back the copies a rating of `key` put further down the stream (`requeueFeedCard`): its Undo. */
+    dropRequeuedFeedCards: (key: string) => void;
     updateFeedStats: (stats: FeedStats) => void;
     /** Deep-link into another project's tree at a specific node. */
     openProjectNode: (projectId: number, nodeId: number) => void;
@@ -817,6 +1016,14 @@ interface AppState {
     openAnkiImport: (file?: File) => void;
     closeAnkiImport: () => void;
     consumeAnkiImportFile: () => File | null;
+
+    /** The word-list dialog; a .csv/.tsv/.txt dropped on the import zone
+     *  arrives here, read once like the Anki file above. */
+    wordListOpen: boolean;
+    wordListFile: File | null;
+    openWordList: (file?: File) => void;
+    closeWordList: () => void;
+    consumeWordListFile: () => File | null;
 
     /** A course file whose course is already in the library, and what it
      *  would change there: the update preview is open while this is set. */
@@ -890,6 +1097,11 @@ interface AppState {
     /** Change one or more of the three icon choices; the rest are kept. */
     setAppIcon: (patch: Partial<AppIcon>) => Promise<void>;
     setUiScale: (scale: number) => Promise<void>;
+    setPagePattern: (id: PagePatternId) => Promise<void>;
+    setPatternStrength: (strength: number) => Promise<void>;
+    setPatternSize: (size: PatternSize) => Promise<void>;
+    setPatternSpacing: (spacing: PatternSpacing) => Promise<void>;
+    setPatternColour: (colour: PatternColour) => Promise<void>;
     setUiLanguage: (code: string) => Promise<void>;
     setSidebarWidth: (width: number) => Promise<void>;
     setDetailPanelWidth: (width: number) => Promise<void>;
@@ -946,8 +1158,17 @@ interface AppState {
     updateProject: (id: number, updates: ProjectUpdate) => Promise<boolean>;
     deleteProject: (id: number) => Promise<void>;
     reorderProjects: (projectIds: number[]) => Promise<void>;
-    /** The created node, or null when the write failed (a toast says so). */
-    createNode: (nodeData: Partial<Node>) => Promise<Node | null>;
+    /**
+     * The created node, or null when the write failed (a toast says so) or the
+     * parent is a studied topic (the wrap dialog opens on it instead).
+     * `first_topic` makes a phase with its first topic in one write.
+     */
+    createNode: (nodeData: Partial<Node> & { first_topic?: string }) => Promise<Node | null>;
+    /** Open the wrap dialog on a topic, asked from its menu ("Put it in a phase", "Put it in a section"). */
+    askWrap: (topic: Pick<Node, 'id' | 'title' | 'parent_id'>) => void;
+    /** Put the wrap dialog's topic in a new phase or section named `title`; false when it failed (a toast says so). */
+    wrapTopic: (title: string) => Promise<boolean>;
+    closeWrapAsk: () => void;
     updateNode: (id: number, updates: Partial<Node> & { override?: boolean }) => Promise<boolean>;
     skipNode: (id: number) => Promise<boolean>;
     deleteNode: (id: number) => Promise<void>;
@@ -960,7 +1181,8 @@ interface AppState {
     updateResource: (id: number, updates: Partial<Resource>) => Promise<void>;
     deleteResource: (id: number) => Promise<void>;
     reorderResources: (resourceIds: number[]) => Promise<void>;
-    addToast: (type: Toast['type'], message: string, details?: string) => void;
+    /** `action`: one button on the toast (an Undo); such a toast stays 8 s and never merges with another. */
+    addToast: (type: Toast['type'], message: string, details?: string, action?: Toast['action']) => void;
     removeToast: (id: string) => void;
     pauseToast: (id: string) => void;
     resumeToast: (id: string) => void;
@@ -976,7 +1198,7 @@ interface AppState {
     loadPaceData: (projectId: number) => Promise<void>;
     showConfirm: (options: ShowConfirmOptions) => Promise<boolean>;
     hideConfirm: (result: boolean) => void;
-    loadDashboard: (projectId: number) => Promise<{ success: boolean; error?: string }>;
+    loadDashboard: (projectId: number) => Promise<{ success: boolean; error?: string; cause?: unknown }>;
     loadDueFlashcardCount: (projectId: number) => Promise<void>;
 
     /** Live snapshot of background AI generations (server task registry),
@@ -1011,6 +1233,8 @@ const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** `since` is null while the toast is held (pointer over it, or focus inside it). */
 const toastClock = new Map<string, { left: number; since: number | null }>();
 const toastDuration = (type: Toast['type']) => (type === 'error' ? TOAST_ERROR_DURATION : TOAST_DURATION);
+/** True while a held no-answer toast is shown after its probe found the computer there. */
+let toastProbed = false;
 function armToast(id: string, ms: number, expire: () => void, held = false) {
     const prev = toastTimers.get(id);
     if (prev) clearTimeout(prev);
@@ -1041,6 +1265,59 @@ function writeNodes() {
     return nodeWriter;
 }
 
+/** The studied topic a 409 names when a row may not go under it, or null. */
+function topicRefusal(e: unknown): EmptiedRow | null {
+    const err = e as { status?: number; data?: { code?: string; topic?: EmptiedRow } };
+    return err?.status === 409 && err.data?.code === 'topic_has_work' && err.data.topic ? err.data.topic : null;
+}
+
+/**
+ * The phase or section a move took away with it: the highest row above where
+ * the moved row was (`parentId`) that the server's answer no longer lists.
+ */
+function emptiedBy(before: Node[], after: Node[], parentId: number | null): EmptiedRow | null {
+    const live = new Set(after.map(n => n.id));
+    const byId = new Map(before.map(n => [n.id, n]));
+    let top: Node | undefined;
+    for (let cur = parentId == null ? undefined : byId.get(parentId); cur && !live.has(cur.id); cur = cur.parent_id == null ? undefined : byId.get(cur.parent_id)) {
+        top = cur;
+    }
+    return top ? { id: top.id, title: top.title, parent_id: top.parent_id ?? null } : null;
+}
+
+/** Nodes, then the plan figures and the dashboard the course's shape feeds. */
+async function refreshCourse() {
+    const { refreshNodes, loadPaceData, loadDashboard, currentProjectId, projects } = useStore.getState();
+    await refreshNodes();
+    if (!currentProjectId) return;
+    const project = projects.find(p => p.id === currentProjectId);
+    if (project?.start_date && project?.deadline) loadPaceData(currentProjectId);
+    loadDashboard(currentProjectId);
+}
+
+/**
+ * Moving a phase's last topic out removed the phase. Say so, with Undo: the
+ * phase comes back with its id, place and name, and the topic goes back in it.
+ * `from` is where the move put the topic (null at the top level).
+ */
+function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
+    // It came out of the removed row, so it had a parent.
+    const parentId = moving.parent_id;
+    if (parentId == null) return;
+    const { addToast } = useStore.getState();
+    addToast('info', i18n.t('"{{title}}" had no topics left, so it was removed.', { title: removed.title }), undefined, {
+        label: i18n.t('Undo'),
+        run: async () => {
+            try {
+                await api.undoMove(moving.id, { parent_id: parentId, position: moving.position, restore: removed.id, from });
+            } catch (e) {
+                useStore.getState().addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
+            }
+            await refreshCourse();
+        },
+    });
+}
+
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
     theme: initialTheme(),
@@ -1049,6 +1326,11 @@ export const useStore = create<AppState>((set, get) => ({
     themeTint: initialThemeTint(),
     accentColor: DEFAULT_ACCENT_COLOR,
     appIcon: DEFAULT_APP_ICON,
+    pagePattern: pagePatternPref.id,
+    patternStrength: pagePatternPref.strength,
+    patternSize: pagePatternPref.size,
+    patternSpacing: pagePatternPref.spacing,
+    patternColour: pagePatternPref.colour,
     uiScale: initialUiScale(),
     aiProvider: null,
     aiModel: null,
@@ -1059,10 +1341,14 @@ export const useStore = create<AppState>((set, get) => ({
     authenticated: true,
     authChecked: false,
     authSetupRequired: false,
+    authLaunchRequired: false,
     authTailscale: null,
     authExposed: false,
-    authSite: false,
+    authElsewhere: false,
+    authExtra: {},
     projects: [],
+    projectsLoaded: false,
+    projectsLoadError: null,
     searchProviders: [],
     appVersion: null,
     updateStatus: null,
@@ -1086,6 +1372,7 @@ export const useStore = create<AppState>((set, get) => ({
     numberFormat: NUMBER_AUTO,
     uiLanguage: 'auto',
     toasts: [],
+    wrapAsk: null,
     searchQuery: '',
     searchResults: null,
     searchResultsQuery: null,
@@ -1115,8 +1402,10 @@ export const useStore = create<AppState>((set, get) => ({
     feedTransfers: {},
     feedPlacements: {},
     feedLessonWrite: null,
+    feedLessonWrites: {},
     feedReplacedKeys: [],
     feedLoading: false,
+    feedLoadError: null,
     feedExhausted: false,
     feedDone: {},
     feedSavedByNode: {},
@@ -1141,6 +1430,15 @@ export const useStore = create<AppState>((set, get) => ({
     consumeAnkiImportFile: () => {
         const pending = get().ankiImportFile;
         if (pending) set({ ankiImportFile: null });
+        return pending;
+    },
+    wordListOpen: false,
+    wordListFile: null,
+    openWordList: (file) => set({ wordListOpen: true, wordListFile: file ?? null }),
+    closeWordList: () => set({ wordListOpen: false, wordListFile: null }),
+    consumeWordListFile: () => {
+        const pending = get().wordListFile;
+        if (pending) set({ wordListFile: null });
         return pending;
     },
     courseUpdate: null,
@@ -1309,9 +1607,11 @@ export const useStore = create<AppState>((set, get) => ({
 
     loadAuth: async () => {
         try {
-            const { enabled, authenticated, setupRequired, tailscale, exposed, site } = await api.getAuthStatus();
-            if (site && !authenticated) { goToSiteSignIn(); return; }
-            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authSite: !!site });
+            const status = await api.getAuthStatus();
+            const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            // A client extension may take a signed-out page elsewhere (src/clientExtension.ts).
+            if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
+            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
             // A QR code's `#pair=` on a page that opens anyway (its Tailscale
             // account let it in) is never spent by the lock screen; it leaves the
             // address bar and the history all the same.
@@ -1341,13 +1641,18 @@ export const useStore = create<AppState>((set, get) => ({
      */
     recheckAuth: async () => {
         try {
-            const { enabled, authenticated, setupRequired, tailscale, exposed, site } = await api.getAuthStatus();
+            const status = await api.getAuthStatus();
+            const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            // As in loadAuth: a client extension may take a signed-out page elsewhere.
+            if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
             const before = get();
             const wasLocked = before.authEnabled && !before.authenticated;
             if (before.authEnabled === enabled && before.authenticated === authenticated
-                && before.authSetupRequired === !!setupRequired && before.authTailscale === (tailscale ?? null)
-                && before.authExposed === !!exposed && before.authSite === !!site) return;
-            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authSite: !!site });
+                && before.authSetupRequired === !!setupRequired && before.authLaunchRequired === !!launchRequired
+                && before.authTailscale === (tailscale ?? null)
+                && before.authExposed === !!exposed && before.authElsewhere === !!elsewhere
+                && JSON.stringify(before.authExtra) === JSON.stringify(extra)) return;
+            set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
             if (wasLocked && (!enabled || authenticated)) {
                 await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
                 get().loadVersion();
@@ -1416,9 +1721,73 @@ export const useStore = create<AppState>((set, get) => ({
     setUiScale: async (scale) => {
         const pct = clampUiScale(scale);
         const before = get().uiScale;
-        const paint = (value: number) => { set({ uiScale: value }); applyUiScale(value); };
+        const paint = (value: number) => {
+            set({ uiScale: value });
+            applyUiScale(value);
+            if (pagePatternPref.colour.mode === 'gradient') applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+        };
         paint(pct);
         await saveSetting(get, 'ui_scale', String(pct), before, pct, paint);
+    },
+
+    setPagePattern: async (id) => {
+        const value = isPagePatternId(id) ? id : DEFAULT_PAGE_PATTERN;
+        const before = get().pagePattern;
+        const paint = (next: PagePatternId) => {
+            set({ pagePattern: next });
+            pagePatternPref = { ...pagePatternPref, id: next };
+            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+        };
+        paint(value);
+        await saveSetting(get, 'page_pattern', value, before, value, paint);
+    },
+
+    setPatternStrength: async (strength) => {
+        const value = clampPatternStrength(strength);
+        const before = get().patternStrength;
+        const paint = (next: number) => {
+            set({ patternStrength: next });
+            pagePatternPref = { ...pagePatternPref, strength: next };
+            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+        };
+        paint(value);
+        await saveSetting(get, 'page_pattern_strength', String(value), before, value, paint);
+    },
+
+    setPatternSize: async (size) => {
+        const value = clampPatternSize(size);
+        const before = get().patternSize;
+        const paint = (next: PatternSize) => {
+            set({ patternSize: next });
+            pagePatternPref = { ...pagePatternPref, size: next };
+            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+        };
+        paint(value);
+        await saveSetting(get, 'page_pattern_size', String(value), before, value, paint);
+    },
+
+    setPatternSpacing: async (spacing) => {
+        const value = clampPatternSpacing(spacing);
+        const before = get().patternSpacing;
+        const paint = (next: PatternSpacing) => {
+            set({ patternSpacing: next });
+            pagePatternPref = { ...pagePatternPref, spacing: next };
+            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+        };
+        paint(value);
+        await saveSetting(get, 'page_pattern_spacing', String(value), before, value, paint);
+    },
+
+    setPatternColour: async (colour) => {
+        const value = clampPatternColour(colour);
+        const before = get().patternColour;
+        const paint = (next: PatternColour) => {
+            set({ patternColour: next });
+            pagePatternPref = { ...pagePatternPref, colour: next };
+            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+        };
+        paint(value);
+        await saveSetting(get, 'page_pattern_colour', JSON.stringify(value), before, value, paint);
     },
 
     setSidebarWidth: async (width) => {
@@ -1432,8 +1801,10 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     setDetailPanelWidth: async (width) => {
-        const vwCap = typeof window !== 'undefined' ? Math.round(window.innerWidth * 0.5) : 600;
-        const clamped = Math.max(300, Math.min(600, Math.max(300, vwCap), width));
+        // The learner's choice, nothing else: the room it is drawn in (the
+        // window less a docked assistant and the sidebar) is decided where it
+        // is drawn, utils/workspaceFit, and the drag already stops at it.
+        const clamped = Math.max(300, Math.min(600, Math.round(width)));
         const before = get().detailPanelWidth;
         set({ detailPanelWidth: clamped });
         await saveSetting(get, 'detailPanelWidth', String(clamped), before, clamped, value => set({ detailPanelWidth: value }));
@@ -1551,7 +1922,9 @@ export const useStore = create<AppState>((set, get) => ({
                 || legacy?.tint || DEFAULT_THEME_TINT;
             const sidebarWidth = settings.sidebarWidth ? parseInt(settings.sidebarWidth) : 256;
             const detailPanelWidth = settings.detailPanelWidth ? parseInt(settings.detailPanelWidth) : 420;
-            const accentColor = settings.accent_color || DEFAULT_ACCENT_COLOR;
+            // A stored former default reads as today's (`FORMER_DEFAULT_ACCENTS`).
+            const accentColor = settings.accent_color && !isFormerDefaultAccent(settings.accent_color)
+                ? settings.accent_color : DEFAULT_ACCENT_COLOR;
             const appIcon = normalizeIcon({
                 style: settings[ICON_KEYS.style],
                 background: settings[ICON_KEYS.background],
@@ -1573,6 +1946,13 @@ export const useStore = create<AppState>((set, get) => ({
             const atlasSettings = normalizeAtlasSettings(settings[ATLAS_SETTINGS_KEY]);
             const drillTimeScale = normalizeDrillTimeScale(settings.drill_time_scale);
             const uiScale = clampUiScale(settings.ui_scale ?? DEFAULT_UI_SCALE);
+            // Unknown (a pattern a later build added) is no pattern, never a guess.
+            const pagePattern = isPagePatternId(settings.page_pattern) ? settings.page_pattern : DEFAULT_PAGE_PATTERN;
+            const patternStrength = clampPatternStrength(settings.page_pattern_strength);
+            const patternSize = clampPatternSize(settings.page_pattern_size);
+            const patternSpacing = clampPatternSpacing(settings.page_pattern_spacing);
+            const patternColour = clampPatternColour(settings.page_pattern_colour);
+            pagePatternPref = { id: pagePattern, strength: patternStrength, size: patternSize, spacing: patternSpacing, colour: patternColour };
             const uiLanguage = settings.ui_language || 'auto';
             // An unknown or absent value follows the interface language.
             const numberFormat = isNumberStyle(settings.number_format) ? settings.number_format : NUMBER_AUTO;
@@ -1601,7 +1981,7 @@ export const useStore = create<AppState>((set, get) => ({
             writeWelcomeCache(welcome === 'done');
             const keyShortcuts = settings.key_shortcuts !== 'false';
             setSingleKeyShortcuts(keyShortcuts);
-            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, uiScale, keyShortcuts, atlasColorMode, atlasSurface, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
+            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, uiScale, keyShortcuts, atlasColorMode, atlasSurface, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
             if (!codeRunner) void loadedRunner()?.then((m) => m.closeSpareRunner()).catch(() => { /* it did not load */ });
@@ -1612,10 +1992,12 @@ export const useStore = create<AppState>((set, get) => ({
             // the next manifest fetch will answer with, so a load that changes
             // nothing writes nothing.
             seedPaintedSurfaces(settings.theme_surfaces);
+            // The interface size first: a gradient pattern is drawn in pixels
+            // from the root font size, so it has to see the loaded one.
+            applyUiScale(uiScale);
             repaintA11y(get);
             if (!stopSystemWatch) stopSystemWatch = watchSystemPreferences(() => repaintA11y(get));
             applyIcon(appIcon);
-            applyUiScale(uiScale);
             // The server's choice wins over this device's cache — a language picked
             // on the desktop reaches the phone on its next load.
             void applyUiLanguage(resolveLanguagePreference(uiLanguage));
@@ -1636,12 +2018,20 @@ export const useStore = create<AppState>((set, get) => ({
         // Two calls, both local: identity never changes, and the update verdict
         // is whatever the last check stored. Neither reaches the network, so
         // this is safe to fire on every app start regardless of the setting.
-        try {
-            const [appVersion, updateStatus] = await Promise.all([api.getVersion(), api.getUpdates()]);
-            set({ appVersion, updateStatus });
-        } catch {
-            // Identity is a nicety, not a dependency. A server too old to serve
-            // /api/version simply shows nothing in About.
+        // Settled one by one: a failed update verdict must not drop the identity.
+        // A server too old to serve /api/version simply shows nothing in About.
+        // A toggle pressed while these were on the wire wins, as in refreshUpdates.
+        // A toggle already on the wire when the load starts wins too: the read may
+        // have been answered before that toggle reached the server.
+        // A Download press works the same way, before or during the load.
+        const writePending = updateWritesInFlight > 0 || downloadPressesInFlight > 0;
+        const startedBefore = updateWritesStarted;
+        const downloadsBefore = downloadPressesStarted;
+        const [version, updates] = await Promise.allSettled([api.getVersion(), api.getUpdates()]);
+        if (version.status === 'fulfilled') set({ appVersion: version.value });
+        if (updates.status === 'fulfilled' && !writePending && downloadPressesInFlight === 0 && updateWritesInFlight === 0
+            && updateWritesStarted === startedBefore && downloadPressesStarted === downloadsBefore) {
+            set({ updateStatus: updates.value });
         }
     },
 
@@ -1703,7 +2093,7 @@ export const useStore = create<AppState>((set, get) => ({
         // in flight finds a download running instead of sending another.
         const prev = get().updateStatus;
         if (prev?.install) set({ updateStatus: { ...prev, install: { ...prev.install, phase: 'downloading', received: 0, total: 0, error: null } } });
-        downloadPressesInFlight++;
+        downloadPressesInFlight++; downloadPressesStarted++;
         let failed = false;
         try {
             set({ updateStatus: await api.downloadUpdate() });
@@ -1787,7 +2177,7 @@ export const useStore = create<AppState>((set, get) => ({
                 if (projectsRequest) await projectsRequest.catch(() => undefined);
                 return;
             }
-            set({ projects, loading: false });
+            set({ projects, projectsLoaded: true, projectsLoadError: null, loading: false });
             const currentId = get().currentProjectId;
             if (currentId) {
                 const current = projects.find(p => p.id === currentId);
@@ -1802,7 +2192,14 @@ export const useStore = create<AppState>((set, get) => ({
             // on resume. Nothing is wrong and nothing is actionable — the next tick
             // refetches — so background callers stay quiet. Only a load the learner
             // actually triggered (app start, manual refresh) reports.
-            if (!silent) get().addToast('error', i18n.t('Failed to load projects'), e.message);
+            // A newer load (one started while this one's probe was out) owns
+            // the list and says its own failure.
+            if (projectsRequest === request) set({ projectsLoadError: e ?? new Error('') });
+            if (silent || await lostWithServer(e) || projectsRequest !== request) return;
+            // Before any list has come, the Projects page says it in its body
+            // (`LoadFailed`), so a toast there would say it twice.
+            if (!get().projectsLoaded && get().view === 'projects') return;
+            get().addToast('error', i18n.t('Failed to load projects'), e.message);
         } finally {
             if (projectsRequest === request) projectsRequest = null;
         }
@@ -1832,7 +2229,7 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     openProjectNode: (projectId, nodeId) => {
-        // Cross-project deep link (Today hub / briefing action).
+        // Cross-project deep link (the atlas, a bridge, the assistant).
         // applyRoute → loadProjectData → revealNode handles the cold load.
         const nav = get()._navigate;
         if (nav) nav(`/project/${projectId}/tree/${nodeId}`);
@@ -1856,13 +2253,20 @@ export const useStore = create<AppState>((set, get) => ({
         // for the topic the learner had left.
         const sameScope = scopeKey(get().feedScope) === scopeKey(scope);
         set(sameScope
-            ? { feedLoading: true, feedScope: scope }
-            : { feedLoading: true, feedScope: scope, feedLessonWrite: null, feedReplacedKeys: [] });
+            ? { feedLoading: true, feedLoadError: null, feedScope: scope }
+            : { feedLoading: true, feedLoadError: null, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedReplacedKeys: [] });
+        feedPractice = null;
+        // Read before the load: a kept answer sent while it runs (the start's
+        // send, a reconnect) may have left the list by the time the stream
+        // the server composed before it lands.
+        const keptAtStart = keptAnswers();
         try {
             const res = await api.getFeed(undefined, 15, scope);
             // A slower load — for another scope, or an older load of this one —
             // must not land on the stream that replaced it.
             if (seq !== feedSeq) return;
+            // One let go while the load ran was never saved: its card is open.
+            const keptBefore = keptAtStart.filter(a => !letGoIds.has(a.id));
             set({
                 feedCards: res.items,
                 feedHeader: res.header,
@@ -1871,20 +2275,30 @@ export const useStore = create<AppState>((set, get) => ({
                 feedLessonWrite: sameScope
                     ? pulledLessonWrite(res.lessonWrite, get().feedLessonWrite, retrySeq !== lessonRetrySeq)
                     : res.lessonWrite ?? null,
+                feedLessonWrites: pulledLessonWrites(res.lessonWrites, sameScope ? get().feedLessonWrites : {}, sameScope && retrySeq !== lessonRetrySeq),
                 feedReplacedKeys: [],
                 feedExhausted: res.exhausted,
-                feedDone: {},
+                // A card answered while the computer was gone is done on this
+                // device: the server does not know it yet, so it served it again.
+                feedDone: Object.fromEntries(res.items
+                    .filter(c => keptFeedAnswer(c.key, feedCardUuid(c)) || keptFeedAnswer(c.key, feedCardUuid(c), keptBefore))
+                    .map(c => [c.key, true])),
                 feedFocusItemId: null,
                 feedLoading: false,
             });
+            if (keptAnswers().length) void get().sendKeptAnswers();
         } catch (e: any) {
             if (seq !== feedSeq) return;
-            set({ feedLoading: false });
+            set({ feedLoading: false, feedLoadError: e?.data?.authRequired ? null : e ?? new Error('') });
             // A locked app answers the boot's feed request with 401: the lock
             // screen is already the message, and the feed loads once it opens.
             // Toasting it would show "Failed to load your feed" on the first
             // screen after a phone is connected by its code, which unlocks in a second.
-            if (e?.data?.authRequired) return;
+            // The probe can take seconds: a newer load started meanwhile owns the stream.
+            if (e?.data?.authRequired || await lostWithServer(e) || seq !== feedSeq) return;
+            // With no cards the page says it, with its reason and Try again
+            // (`LoadFailed`); a toast as well said it twice.
+            if (get().feedCards.length === 0) return;
             get().addToast('error', i18n.t('Failed to load your feed'), e.message);
         }
     },
@@ -1896,7 +2310,7 @@ export const useStore = create<AppState>((set, get) => ({
         const retrySeq = lessonRetrySeq;
         try {
             const exclude = heldKeys(get().feedCards, get().feedReplacedKeys);
-            const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards));
+            const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice);
             // A page for the stream the learner has left is not a page of this
             // one; the load that replaced it owns the spinner now.
             if (seq !== feedSeq) return;
@@ -1909,7 +2323,7 @@ export const useStore = create<AppState>((set, get) => ({
             const seen = new Set(exclude);
             const fresh = res.items.filter(c => !seen.has(c.key));
             set(state => ({
-                feedCards: fresh.length ? placeCheckpoints(state.feedCards, fresh) : state.feedCards,
+                ...mergeFeedPage(state, fresh),
                 feedHeader: res.header,
                 // Merged, not replaced: a later page carries head starts only
                 // for the topics IT holds, and dropping the earlier ones would
@@ -1917,12 +2331,14 @@ export const useStore = create<AppState>((set, get) => ({
                 feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                 feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
                 feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
+                feedLessonWrites: pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq),
                 feedExhausted: res.exhausted,
                 feedLoading: false,
             }));
         } catch (e: any) {
             if (seq !== feedSeq) return;
             set({ feedLoading: false });
+            if (await lostWithServer(e) || seq !== feedSeq) return;
             get().addToast('error', i18n.t('Failed to load more cards'), e.message);
         }
     },
@@ -1946,7 +2362,7 @@ export const useStore = create<AppState>((set, get) => ({
         const retrySeq = lessonRetrySeq;
         try {
             const exclude = heldKeys(get().feedCards, get().feedReplacedKeys);
-            const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards));
+            const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice);
             if (seq !== feedSeq) return;
             const seen = new Set(exclude);
             const fresh = res.items.filter(c => !seen.has(c.key));
@@ -1958,23 +2374,18 @@ export const useStore = create<AppState>((set, get) => ({
                 // topics the learner had moved on to), and on a topic's own page
                 // a lesson written after its checkpoint arrived goes in before
                 // that checkpoint (`placeCheckpoints`). A lesson the page was
-                // waiting on goes where its slot was drawn, and replaces the
-                // Overview that stood in for it while the page showed only
-                // "Writing the lesson" (nobody read that stand-in). Its key is
-                // still sent as held (`heldKeys`).
-                const placed = fresh.length
-                    ? placeCheckpoints(state.feedCards, fresh, state.feedLessonWrite?.nodeId ?? null,
-                        lessonPending(state.feedCards, state.feedLessonWrite))
-                    : state.feedCards;
+                // waiting on goes where its slot was drawn (`mergeFeedPage`).
                 return {
-                    feedCards: placed,
-                    feedReplacedKeys: [...state.feedReplacedKeys, ...replacedKeys(state.feedCards, placed)],
+                    ...mergeFeedPage(state, fresh),
                     feedHeader: res.header,
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                     feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
                     feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
+                    feedLessonWrites: pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq),
                     feedExhausted: res.exhausted,
                     feedLoading: false,
+                    // The page came after all: a failure said earlier is over.
+                    feedLoadError: null,
                 };
             });
         } catch {
@@ -1993,6 +2404,45 @@ export const useStore = create<AppState>((set, get) => ({
             // moved to another topic meanwhile.
             if (get().feedLessonWrite?.nodeId !== write.nodeId) return;
             set({ feedLessonWrite: res.lessonWrite });
+            if (!res.lessonWrite) void get().pullFeedUpdates({ force: true });
+        } catch (e) {
+            get().addToast('error', i18n.t("Couldn't start the lesson again."), messageOf(e));
+        }
+    },
+
+    practiseTopic: (nodeId) => {
+        feedPractice = { nodeId, rounds: (feedPractice?.nodeId === nodeId ? feedPractice.rounds : 0) + 1 };
+        void get().pullFeedUpdates({ force: true });
+    },
+
+    writeTopicLesson: async (nodeId) => {
+        const seq = feedSeq;
+        try {
+            const res = await api.writeClosedLesson(nodeId);
+            if (seq !== feedSeq) return;
+            // A topic with no lesson kept shows "Writing the lesson" at once,
+            // as its first lesson does; a new version is drawn on the card
+            // under the old one, which the next page brings.
+            if (res.lessonWrite) set({ feedLessonWrite: res.lessonWrite });
+            void get().pullFeedUpdates({ force: true });
+        } catch (e) {
+            get().addToast('error', i18n.t("Couldn't start writing the lesson."), messageOf(e));
+        }
+    },
+
+    retryStreamLessonWrite: async (nodeId) => {
+        if (get().feedLessonWrites[nodeId]?.state !== 'failed') return;
+        lessonRetrySeq++;
+        const seq = feedSeq;
+        try {
+            const res = await api.retryLessonWrite(nodeId);
+            // As on a topic's page: "Writing the lesson" at once, the lesson
+            // pulled when it lands; ignored once the page left this stream.
+            if (seq !== feedSeq) return;
+            set(state => {
+                const { [nodeId]: _, ...rest } = state.feedLessonWrites;
+                return { feedLessonWrites: res.lessonWrite ? { ...rest, [nodeId]: res.lessonWrite } : rest };
+            });
             if (!res.lessonWrite) void get().pullFeedUpdates({ force: true });
         } catch (e) {
             get().addToast('error', i18n.t("Couldn't start the lesson again."), messageOf(e));
@@ -2022,39 +2472,30 @@ export const useStore = create<AppState>((set, get) => ({
             : c)),
     })),
 
-    consumeFeedCard: async (key, payload) => {
+    consumeFeedCard: async (key, payload, shown) => {
         // Optimistic: collapse the card immediately; the server call settles stats.
         set(state => ({ feedDone: { ...state.feedDone, [key]: true } }));
+        const attemptId = payload.attemptId ?? newAttemptId();
         try {
-            const res = await api.consumeFeedCard({ key, ...payload });
+            const res = await api.consumeFeedCard({ key, ...payload, attemptId });
             if (res?.stats) get().updateFeedStats(res.stats);
-            const { feedCards, feedDone } = get();
-            const card = feedCards.find(c => c.key === key);
-            if (card && 'nodeId' in card) {
-                get().noteAnswerSaved(card.nodeId);
-            }
-            // The topic's LAST teaching card in the stream was just answered
-            // and no checkpoint stands after it (a topic whose parts were not
-            // all written when the page was composed): ask for it now. A
-            // stream whose first page was all there was never asks again, so
-            // the chapter ended on "That's all of this topic" with no way to
-            // close it, and the topic stayed open.
-            if (card && (card.kind === 'lesson' || card.kind === 'question')) {
-                const teaching = (c: FeedCard) => (c.kind === 'lesson' || c.kind === 'question') && c.nodeId === card.nodeId;
-                const open = feedCards.some(c => teaching(c) && !feedDone[c.key]);
-                const closed = feedCards.some(c => c.kind === 'checkpoint' && c.nodeId === card.nodeId);
-                if (!open && !closed) {
-                    const pull = () => get().pullFeedUpdates({ force: true });
-                    // A page already in flight was composed before this answer.
-                    if (get().feedLoading) setTimeout(() => void pull(), 1500);
-                    else void pull();
-                }
-            }
+            feedAnswerSaved(key);
             return true;
         } catch (e: unknown) {
+            // No answer from the computer, and the probe agrees it is gone: the
+            // answer is kept on this device and the card stays done, saying it
+            // is not saved yet; `sendKeptAnswers` sends it, with this attempt
+            // id, once the computer answers. The line under the header says
+            // why, once, rather than a toast for every card answered meanwhile.
+            // A device that cannot store it falls through to the toast.
+            if (await lostWithServer(e)
+                && keepAnswer({ kind: 'feed', id: attemptId, key, payload: { key, ...payload, attemptId }, ...(shown !== undefined ? { shown } : {}) })) {
+                return true;
+            }
             // A save that did not land is not done: the card opens again so the
             // same press sends it again (same attemptId, so a save that did land
-            // and only lost its answer is not counted twice).
+            // and only lost its answer is not counted twice). A request lost
+            // while the server is there keeps its toast.
             set(state => {
                 const feedDone = { ...state.feedDone };
                 delete feedDone[key];
@@ -2063,6 +2504,72 @@ export const useStore = create<AppState>((set, get) => ({
             get().addToast('error', i18n.t('Failed to save your progress'), messageOf(e));
             return false;
         }
+    },
+
+    sendKeptAnswers: () => {
+        // Asked again while a pass runs (the computer came back once more, a
+        // feed load landed): another pass follows this one, so an answer kept
+        // after this pass read the list is not left for the next start.
+        if (sendingKept) { sendAgain = true; return sendingKept; }
+        const letGo = (kept: KeptAnswer, e: unknown) => {
+            letGoIds.add(kept.id);
+            forgetAnswer(kept.id);
+            if (kept.kind === 'feed') {
+                set(state => {
+                    const feedDone = { ...state.feedDone };
+                    delete feedDone[kept.key];
+                    return { feedDone };
+                });
+            }
+            get().addToast('error', i18n.t('Failed to save your progress'), messageOf(e));
+        };
+        const pass = async () => {
+            for (const kept of keptAnswers()) {
+                if (serverDown()) return;
+                let res: Awaited<ReturnType<typeof api.consumeFeedCard>> | undefined;
+                try {
+                    if (kept.kind === 'feed') res = await api.consumeFeedCard(kept.payload);
+                    else await api.recordDrillResult(kept.nodeId, kept.score, kept.total, kept.drillKey, kept.items, kept.id);
+                } catch (e: unknown) {
+                    // Gone again, or no reply: kept, and this pass stops; the
+                    // next one starts when the computer answers.
+                    if (isUnreached(e) || (e as { timedOut?: unknown } | null)?.timedOut === true) return;
+                    const status = (e as { status?: number } | null)?.status ?? 0;
+                    // Locked (the app asks for its password first, a device's
+                    // sign-in lapsed) or asked to slow down: nothing is wrong
+                    // with the answer, so it costs no try; the pass stops, and
+                    // the feed load after the unlock starts the next one.
+                    if (status === 401 || status === 403 || status === 429) return;
+                    // Refused for good (the card or topic is gone): let go, and
+                    // said, since the card promised it would be saved.
+                    if (REFUSED_FOR_GOOD.has(status)) { letGo(kept, e); continue; }
+                    // Failed on the server (busy, or a topic deleted meanwhile):
+                    // tried again later, never holding up the answers behind it,
+                    // and let go after MAX_TRIES so it cannot fail forever.
+                    const tries = (kept.tries ?? 0) + 1;
+                    if (tries >= MAX_TRIES) letGo(kept, e);
+                    else keepAnswer({ ...kept, tries });
+                    continue;
+                }
+                // Saved: outside the catch, so a slip in what follows can
+                // never keep (and later toast) an answer the server has.
+                forgetAnswer(kept.id);
+                if (kept.kind === 'feed') {
+                    if (res?.stats) get().updateFeedStats(res.stats);
+                    feedAnswerSaved(kept.key, kept.payload.nodeId);
+                } else {
+                    get().noteAnswerSaved(kept.nodeId);
+                }
+            }
+        };
+        const run = async () => {
+            do {
+                sendAgain = false;
+                await pass();
+            } while (sendAgain && !serverDown());
+        };
+        sendingKept = run().finally(() => { sendingKept = null; });
+        return sendingKept;
     },
 
     setFeedFocusItem: (feedItemId) => {
@@ -2136,6 +2643,16 @@ export const useStore = create<AppState>((set, get) => ({
         });
     },
 
+    dropRequeuedFeedCards: (key) => {
+        // Only copies of THIS rating: a copy's own requeue key starts with it
+        // too, and is dropped with it. A copy already rated cannot be here:
+        // that rating changed the card, so the server refused the undo first.
+        const prefix = `${key}-again`;
+        set(state => state.feedCards.some(c => c.key.startsWith(prefix))
+            ? { feedCards: state.feedCards.filter(c => !c.key.startsWith(prefix)) }
+            : {});
+    },
+
     updateFeedStats: (stats) => {
         set(state => state.feedHeader
             ? { feedHeader: { ...state.feedHeader, stats } }
@@ -2203,6 +2720,8 @@ export const useStore = create<AppState>((set, get) => ({
         } catch (e: any) {
             if (superseded()) return;
             set({ loading: false });
+            // The line under the header already says the computer is gone.
+            if (await lostWithServer(e) || superseded()) return;
             get().addToast('error', i18n.t('Failed to open project'), e.message);
         }
     },
@@ -2388,17 +2907,47 @@ export const useStore = create<AppState>((set, get) => ({
     createNode: async (nodeData) => {
         const projectId = get().currentProjectId;
         if (!projectId) return null;
+        const toast = createdToast(nodeData);
         try {
             const created = await api.createNode({ ...nodeData, project_id: projectId });
             await get().refreshNodes();
-            // The tree's top level is what the page calls a category.
-            get().addToast('success', nodeData.parent_id == null ? i18n.t('Category created') : i18n.t('Item created'));
+            get().addToast('success', i18n.t(toast));
             return created;
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to create item'), e.message);
+            // Under a studied topic: offer to put the topic in a phase first.
+            const topic = topicRefusal(e);
+            if (topic && typeof nodeData.title === 'string') {
+                set({ wrapAsk: { topic, add: nodeData.title.trim() } });
+                return null;
+            }
+            get().addToast('error', i18n.t('Failed to create "{{title}}"', { title: nodeData.title ?? '' }), e.message);
             return null;
         }
     },
+
+    askWrap: (topic) => set({ wrapAsk: { topic: { id: topic.id, title: topic.title, parent_id: topic.parent_id } } }),
+
+    wrapTopic: async (title) => {
+        const ask = get().wrapAsk;
+        if (!ask) return false;
+        const before = get().nodes;
+        let wrapped: Awaited<ReturnType<typeof api.wrapNode>>;
+        try {
+            wrapped = await api.wrapNode(ask.topic.id, { title: title.trim(), add: ask.add, move: ask.move });
+        } catch (e) {
+            get().addToast('error', i18n.t('Failed to save changes'), failureText(e, '') || undefined);
+            return false;
+        }
+        // Written: a refetch that fails now must not say the wrap failed.
+        set({ wrapAsk: null });
+        await refreshCourse().catch(() => undefined);
+        get().addToast('success', ask.topic.parent_id == null ? i18n.t('Phase created') : i18n.t('Section created'));
+        const moved = ask.move == null ? undefined : before.find(n => n.id === ask.move);
+        if (moved && wrapped.removed?.[0]) offerUndoMove(moved, wrapped.removed[0], wrapped.container.id);
+        return true;
+    },
+
+    closeWrapAsk: () => set({ wrapAsk: null }),
 
     updateNode: async (id, updates) => {
         try {
@@ -2419,7 +2968,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (updates.status && projectId) get().checkProjectCompletion(projectId);
             return true;
         } catch (e: any) {
-            const msg = e.message || 'Failed to save changes';
+            const msg = e.message || '';
             if (e.data?.mastery_gate || msg.includes('mastery_gate')) {
                 // Completion was intercepted by the mastery gate. Open the mastery
                 // check modal; in advisory mode it also offers "mark done anyway".
@@ -2427,7 +2976,9 @@ export const useStore = create<AppState>((set, get) => ({
                 if (node) get().openMasteryGate(id, node.title, e.data?.advisory ?? true);
                 return false;
             } else {
-                get().addToast('error', i18n.t('Failed to save changes'), msg);
+                // The title already says it failed; the line under it is the
+                // server's reason, or nothing.
+                get().addToast('error', i18n.t('Failed to save changes'), failureText(e, '') || undefined);
                 return false;
             }
         }
@@ -2456,22 +3007,32 @@ export const useStore = create<AppState>((set, get) => ({
 
     deleteNode: async (id) => {
         const selectedId = get().selectedNodeId;
+        const title = get().nodes.find(n => n.id === id)?.title ?? '';
         try {
-            await api.deleteNode(id);
+            const { removed } = await api.deleteNode(id);
             // Drop the deleted node from the URL/selection if it was open.
             if (selectedId === id) get().selectNode(null);
-            await get().refreshNodes();
-            const projectId = get().currentProjectId;
-            if (projectId) {
-                const project = get().projects.find(p => p.id === projectId);
-                if (project?.start_date && project?.deadline) {
-                    get().loadPaceData(projectId);
-                }
-                get().loadDashboard(projectId);
+            await refreshCourse();
+            if (!removed) {
+                get().addToast('success', i18n.t('"{{title}}" deleted', { title }));
+                return;
             }
-            get().addToast('success', i18n.t('Item deleted'));
+            // The phase or section it was the last topic of went with it, as
+            // one entry in Recently deleted: Undo brings both back from there.
+            const undo = async () => {
+                try {
+                    await api.restoreDeleted('nodes', removed.id);
+                } catch (e) {
+                    get().addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
+                }
+                await refreshCourse();
+            };
+            get().addToast('success', i18n.t('"{{title}}" and "{{container}}" deleted', { title, container: removed.title }), undefined, {
+                label: i18n.t('Undo'),
+                run: undo,
+            });
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to delete item'), e.message);
+            get().addToast('error', i18n.t('Failed to delete "{{title}}"', { title }), e.message);
         }
     },
 
@@ -2480,25 +3041,43 @@ export const useStore = create<AppState>((set, get) => ({
         if (!projectId) return;
         // The flash this drop asked for, read before the write is queued.
         const flash = dropFlashStart(`node:${id}`);
+        const before = get().nodes;
+        const moving = before.find(n => n.id === id);
+        let refusedBy: EmptiedRow | null = null;
+        let emptied: EmptiedRow | null = null;
         // The row lands where it was dropped NOW; the refetch afterwards only
         // brings the server's figures. Waiting for it first put the row back
         // in its old place for a round trip and then jumped it.
         await writeNodes()(
-            nodesAfterMove(get().nodes, id, parentId, position),
-            () => api.moveNode(id, parentId, position),
-            i18n.t('Failed to move item'),
+            nodesAfterMove(before, id, parentId, position),
+            async () => {
+                try {
+                    const rows = await api.moveNode(id, parentId, position);
+                    if (moving && moving.parent_id !== parentId) emptied = emptiedBy(before, rows, moving.parent_id);
+                } catch (e) {
+                    // Onto a studied topic: no failure to report. The refetch
+                    // puts the row back, and the wrap dialog asks instead.
+                    refusedBy = topicRefusal(e);
+                    if (!refusedBy) throw e;
+                    endDropFlashIf(`node:${id}`, flash);
+                }
+            },
+            i18n.t('Failed to move "{{title}}"', { title: moving?.title ?? '' }),
             // Refused, so it goes back: its flash would point where it never went.
             () => endDropFlashIf(`node:${id}`, flash),
         );
+        if (refusedBy) set({ wrapAsk: { topic: refusedBy, move: id, moveTitle: moving?.title } });
+        else if (emptied && moving) offerUndoMove(moving, emptied, parentId);
     },
 
     reorderNodes: async (nodeIds, parentId, movedId) => {
         // Only the item that was dragged flashes; the others keep theirs.
         const flash = movedId == null ? undefined : dropFlashStart(`node:${movedId}`);
+        const moved = movedId == null ? undefined : get().nodes.find(n => n.id === movedId);
         await writeNodes()(
             nodesAfterReorder(get().nodes, nodeIds, parentId),
             () => api.reorderNodes(nodeIds, parentId),
-            i18n.t('Failed to reorder items'),
+            moved ? i18n.t('Failed to move "{{title}}"', { title: moved.title }) : i18n.t('Failed to save changes'),
             () => endDropFlashIf(`node:${movedId}`, flash),
         );
     },
@@ -2578,7 +3157,35 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
 
-    addToast: (type, message, details) => {
+    addToast: (type, message, details, action) => {
+        // A write the person cancelled at the password question is no failure to report.
+        if (type === 'error' && (isCancelledRefusal(details) || isCancelledRefusal(message))) return;
+        // A failure because the computer gave no answer is the line under the
+        // header's to say, once, on every screen; a toast per request said
+        // "Could not read the activity log / Failed to fetch" over it. Such a
+        // toast waits for the probe: the computer gone drops it, an answer
+        // shows it. Only an error from a request that got no answer is held
+        // (`seemsNoAnswer`); any other is shown at once.
+        if (type === 'error' && !action && !toastProbed && seemsNoAnswer(details, message)) {
+            if (serverDown()) return;
+            void confirmUnreachable().then(gone => {
+                if (gone) return;
+                // The computer answered: a blip, shown, but never with the
+                // browser's "Failed to fetch" in its details.
+                const shown = details?.trim() && !seemsNoAnswer(details) ? details : undefined;
+                toastProbed = true;
+                try { get().addToast(type, message, shown); } finally { toastProbed = false; }
+            });
+            return;
+        }
+        // A toast with an action (Undo) is its own: never folded into another,
+        // and up as long as an error, so there is time to reach the button.
+        if (action) {
+            const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+            set(state => ({ toasts: [...state.toasts, { id, type, message, details, action, timestamp: Date.now(), count: 1 }] }));
+            armToast(id, TOAST_ERROR_DURATION, () => { get().removeToast(id); });
+            return;
+        }
         // Collapse into an existing floating toast with the identical type + message:
         // bump its counter, keep the first one's details, and restart its countdown so it
         // lingers while duplicates keep arriving (the component re-blips on the count change).
@@ -2797,7 +3404,7 @@ export const useStore = create<AppState>((set, get) => ({
             console.error('Failed to load dashboard:', e);
             dashboardPending.delete(seq);
             if (get().currentProjectId === projectId) set({ dashboardLoading: dashboardStillLoading(projectId) });
-            return { success: false, error: e.message };
+            return { success: false, error: e?.message, cause: e ?? new Error('') };
         }
     },
 
@@ -2950,3 +3557,24 @@ export const useStore = create<AppState>((set, get) => ({
         return false;
     },
 }));
+
+// Answers kept on this device while the computer was gone go when it answers
+// again, and at start (a page reloaded, or the app opened the next day).
+onServerReachChange(() => { if (!serverDown()) void useStore.getState().sendKeptAnswers(); });
+if (typeof window !== 'undefined' && keptAnswers().length) setTimeout(() => void useStore.getState().sendKeptAnswers(), 0);
+
+// The course list a load lost while the computer was gone is asked for again
+// the moment it answers, whatever screen is open: otherwise the empty list from
+// the failed load (the app's first load, often) read "No projects yet" on the
+// Projects page until a reload.
+let reachLost = false;
+onServerReachChange(() => {
+    if (serverDown()) { reachLost = true; return; }
+    if (!reachLost) return;
+    reachLost = false;
+    // The answer that said it is back may be a course-list load's own: a new
+    // load now would supersede it and drop its list. Ask again only if it fails.
+    const inFlight = projectsRequest;
+    if (inFlight) void inFlight.catch(() => useStore.getState().loadProjects({ silent: true }));
+    else void useStore.getState().loadProjects({ silent: true });
+});

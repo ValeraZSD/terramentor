@@ -18,9 +18,10 @@ import { parseCreationJson } from './agentic.js';
 import { learnerError } from './clientError.js';
 import { structureCall } from './creationCalls.js';
 import { BATCH_MAX, BATCH_MIN } from './creationEta.js';
-import { COURSE_SIZES, DEFAULT_COURSE_SIZE, keepNew, readCourseSize, titleKey } from './courseSize.js';
+import { COURSE_SIZES, DEFAULT_COURSE_SIZE, keepNew, readCourseSize, sizeFromChoice, titleKey } from './courseSize.js';
 import { findResourcesForSubElement, planSectionQueries } from './resourceSearch.js';
 import { buildSourceMap } from './sourceMap.js';
+import { askFirstLessons, FIRST_LESSON_TOPICS, requestNode } from './feedGen.js';
 import {
     coverTopLevel, creationSources, hasSources, phaseBlock, planBlock, sectionRefs, subtree, topicsBlock,
     withoutSourceRefs,
@@ -250,13 +251,13 @@ const STRUCTURE_ATTEMPTS = 3;
 // with the model that answered (ai.js), for the stamp on the nodes this call
 // writes: with backups on the courses job, one run can be answered by more
 // than one model.
-async function generateStructure(promptPair, validate, { signal, minItems = 1, label, answered } = {}) {
+async function generateStructure(promptPair, validate, { signal, minItems = 1, label, answered, callId } = {}) {
     let best = [];
     let lastAnswer = '';
     for (let attempt = 0; attempt < STRUCTURE_ATTEMPTS; attempt++) {
         if (signal?.aborted) throw new Error('Cancelled');
         const resp = await structureCall(promptPair, {
-            signal, temperature: 0.2 + attempt * 0.15, label, answered,
+            signal, temperature: 0.2 + attempt * 0.15, label, answered, callId,
         });
         lastAnswer = resp;
         const data = validate(parseCreationJson(resp));
@@ -412,9 +413,9 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     ctx.startCall('phases');
     const answered = {};
     let categories = await generateStructure(
-        AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src) }),
+        AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src), sizeChoice: ctx.sizeChoice }),
         validateCategories,
-        { signal: ctx.signal, minItems: 1, label: 'Phases', answered }
+        { signal: ctx.signal, minItems: 1, label: 'Phases', answered, callId: 'create.phases' }
     );
     if (categories.length === 0) {
         throw outlineError(
@@ -428,8 +429,9 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     ctx.provenance = aiProvenance({ job: 'courses', answered });
     // The size the plan judged holds for the whole run; a plan over its own
     // range keeps its first phases (with files, coverTopLevel below places the
-    // parts the dropped ones claimed beside their neighbours).
-    ctx.size = readCourseSize(categories.size);
+    // parts the dropped ones claimed beside their neighbours). A size the
+    // learner picked in the form holds over the plan's (courseSize.js).
+    ctx.size = sizeFromChoice(ctx.sizeChoice, readCourseSize(categories.size));
     const skipped = categories.skip;
     // Titles lose their part numbers first, so "X §3" and "X §4" are one title.
     cleanSourceRefs(categories, src);
@@ -472,7 +474,7 @@ export async function writeSections(ctx, catIdx, category) {
             size: ctx.size, plan: ctx.plan, earlier: earlierSections(ctx, catIdx), goal: ctx.description,
         }),
         validateElements,
-        { signal: ctx.signal, minItems: 1, label: 'Sections', answered }
+        { signal: ctx.signal, minItems: 1, label: 'Sections', answered, callId: 'create.sections' }
     );
     ctx.endCall('sections');
     if (answer.length === 0) ctx.gaps.push({ what: `sections for "${category.title}"`, lastAnswer: answer.lastAnswer });
@@ -540,7 +542,7 @@ export async function batchTopics(ctx, catIdx, category, elements) {
         // per topic is several times the wait, and one slow answer is no
         // reason to pay it.
         const answered = {};
-        const raw = await structureCall(batchPrompt, { signal, label: 'Batched sub-elements', answered });
+        const raw = await structureCall(batchPrompt, { signal, label: 'Batched sub-elements', answered, callId: 'create.topics_batch' });
         ctx.endCall('topics_batch');
         batchedSubs = validateSubElementBatch(parseCreationJson(raw), elements);
         // Each group carries who wrote it to `writeTopics`, which stamps it
@@ -601,7 +603,7 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
                 lang: ctx.lang, sources: topicsBlock(src, [element]), size: ctx.size, earlier: earlierSections(ctx, catIdx),
             }),
             validateSubElements,
-            { signal: ctx.signal, minItems: 1, label: 'Sub-elements', answered }
+            { signal: ctx.signal, minItems: 1, label: 'Sub-elements', answered, callId: 'create.topics_one' }
         );
         ctx.endCall('topics');
         if (subElements.length === 0) ctx.gaps.push({ what: `topics for "${element.title}"`, lastAnswer: subElements.lastAnswer });
@@ -636,8 +638,31 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
     // Each waits for its link pass until `linkTopic` has run it to the end.
     for (const s of subElements) ctx.pendingLinks.add(s.id);
     ctx.savePending();
+    // The course's first topics exist now: their lessons are written while the
+    // rest of the course is, so Study works before the creation ends.
+    firstLessons(ctx);
     await tick();
     return subElements;
+}
+
+/**
+ * Ask for the lessons of the topics the course's Study starts on
+ * (feedGen.js `askFirstLessons`), as soon as there are any. A continuation
+ * calls it before it writes anything, for a course whose topics exist already.
+ * Called after every section: once the topics are picked, each call asks for
+ * the same ones again, because a request lapses after 30 minutes and on a
+ * one-slot local model, shared with the creation, two topics' lessons can take
+ * longer. Asking again for a topic already taught costs no call: the writer
+ * skips it while the creation runs.
+ */
+export function firstLessons(ctx) {
+    if (ctx.firstLessonIds) {
+        for (const id of ctx.firstLessonIds) requestNode(id);
+        return;
+    }
+    // A first section of one topic asks again after the next section.
+    const ids = askFirstLessons(ctx.projectId);
+    if (ids.length >= FIRST_LESSON_TOPICS) ctx.firstLessonIds = ids;
 }
 
 /**

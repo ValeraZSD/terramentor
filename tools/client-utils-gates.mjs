@@ -22,7 +22,7 @@
 // throws.
 
 import { createRequire } from 'node:module';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -153,6 +153,20 @@ try {
     }
     restoreGlobals();
 
+    // `await navigator.clipboard?.writeText(x)` resolves to undefined where the
+    // API is missing (plain http), so the "Copied" tick that follows it shows
+    // for a copy that never happened. Copy goes through `copyText`, which says
+    // whether the text arrived.
+    section('no copy button reads `navigator.clipboard?.writeText` for itself');
+    {
+        const srcDir = join(repo, 'src');
+        const files = readdirSync(srcDir, { recursive: true })
+            .map((f) => String(f).replace(/\\/g, '/'))
+            .filter((f) => /\.(ts|tsx)$/.test(f) && f !== 'utils/clipboard.ts');
+        const offenders = files.filter((f) => /clipboard\?\.writeText/.test(readFileSync(join(srcDir, f), 'utf8')));
+        check('every optional-chained clipboard write is in utils/clipboard.ts', offenders.length === 0, offenders.join(', '));
+    }
+
     // -----------------------------------------------------------------------
     section('switching the interface language: the newest pick wins, a failed chunk is not shown');
     {
@@ -237,7 +251,7 @@ try {
         // The store, with the server and the language applier replaced: what is
         // under test is which pick it WRITES, not how a chunk loads.
         const stubs = [
-            [/(^|\/)api$/, 'export const api = globalThis.__api;\nexport const goToSiteSignIn = () => {};'],
+            [/(^|\/)api$/, 'export const api = globalThis.__api;\nexport const goToSiteSignIn = () => {};\nexport const newAttemptId = () => Math.random().toString(36).slice(2, 14);'],
             [/(^|\/)i18n$/, `export default { t: (k) => k, language: 'en' };
                 export const setUiLanguage = (code) => globalThis.__apply(code);
                 export const resolveLanguagePreference = (code) => code;

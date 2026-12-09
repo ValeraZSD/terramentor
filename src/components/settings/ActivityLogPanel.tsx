@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { ScrollText, RefreshCw, Download, Trash2 } from 'lucide-react';
-import { api } from '../../api';
+import { api, type ConnectionKind } from '../../api';
+import { k } from '../../i18n';
+import { providerOf } from './connections/providers';
 import { switchSaver } from '../../utils/switchSaver';
 import { useStore } from '../../store';
 import type { ActivityEvent, ActivityStats } from '../../types';
@@ -11,6 +14,7 @@ import SegmentedControl from '../ui/SegmentedControl';
 import ScrollShade from '../ui/ScrollShade';
 import { SettingNote } from '../ui/SettingRow';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 
 /**
  * Settings → Library & about → "Activity log": what the app has been doing, on this
@@ -45,6 +49,27 @@ function when(iso: string, locale: string): string {
     return sameDay ? time : `${d.toLocaleDateString(locale, { day: 'numeric', month: 'short' })} ${time}`;
 }
 
+/** A saved key put in, swapped or taken out (server `logKeyChange`), in words.
+ *  The row's detail names only WHICH key — `connection=3 kind=openrouter` or
+ *  `search=brave` — so this is all there is to say about it. */
+const KEY_EVENT_TEXT: Record<string, { connection: string; search: string }> = {
+    'key.added': { connection: k("Key added: {{provider}}"), search: k("Search key added: {{engine}}") },
+    'key.replaced': { connection: k("Key replaced: {{provider}}"), search: k("Search key replaced: {{engine}}") },
+    'key.removed': { connection: k("Key removed: {{provider}}"), search: k("Search key removed: {{engine}}") },
+};
+/** The search engines' names as Settings → Web & research shows them. */
+const SEARCH_ENGINE: Record<string, string> = { tavily: 'Tavily', brave: 'Brave', jina: 'Jina' };
+
+function keyEventText(e: ActivityEvent, t: TFunction): string | null {
+    const text = KEY_EVENT_TEXT[e.event];
+    if (!text || !e.detail) return null;
+    const connection = /^connection=\d+ kind=([a-z]+)$/.exec(e.detail);
+    if (connection) return t(text.connection, { provider: t(providerOf(connection[1] as ConnectionKind).name) });
+    const search = /^search=([a-z]+)$/.exec(e.detail);
+    if (search) return t(text.search, { engine: SEARCH_ENGINE[search[1]] ?? search[1] });
+    return null;
+}
+
 const LEVEL_DOT: Record<string, string> = {
     info: 'bg-slate-300 dark:bg-slate-600',
     warn: 'bg-amber-500',
@@ -62,21 +87,40 @@ export default function ActivityLogPanel() {
     const [stats, setStats] = useState<ActivityStats | null>(null);
     const [filter, setFilter] = useState<'all' | 'problems'>('all');
     const [loading, setLoading] = useState(false);
+    /** The last read's failure, said in the list's place (it ran as a toast
+     *  over whichever Settings page was open, the tabs being mounted). */
+    const [loadError, setLoadError] = useState<unknown>(null);
+    /** Rows are on screen: a failed refresh leaves them and says so in a toast. */
+    const shownRef = useRef(false);
+    shownRef.current = events.length > 0;
 
+    /** Only the latest read speaks: an older filter's answer, or its failure,
+     *  arriving after a newer one's would put the wrong list on screen. */
+    const readSeq = useRef(0);
     const load = useCallback(async (level: 'all' | 'problems') => {
+        const mine = ++readSeq.current;
         setLoading(true);
         try {
             const r = await api.getActivity({ limit: PAGE, level: level === 'problems' ? 'problems' : undefined });
+            if (mine !== readSeq.current) return;
             setEvents(r.events);
             setStats(r.stats);
+            setLoadError(null);
         } catch (e: any) {
-            addToast('error', tr("Could not read the activity log"), e.message);
+            if (mine !== readSeq.current) return;
+            setLoadError(e ?? new Error(''));
+            // Rows already on screen stay; a refresh that did not happen is
+            // still said (a toast the computer being gone holds back).
+            if (shownRef.current) addToast('error', tr("Couldn't read the activity log"), e?.message);
         } finally {
-            setLoading(false);
+            if (mine === readSeq.current) setLoading(false);
         }
     }, [addToast, tr]);
 
     useEffect(() => { void load(filter); }, [load, filter]);
+    // Not while a read is out: Refresh's own answer brings the line down.
+    useReloadOnReturn(loadError != null, () => load(filter), loading);
+    const unread = stats == null && loadError != null;
 
     // Optimistic: the switch is the one control here whose lag would be felt.
     const enabledSaver = useRef(switchSaver()).current;
@@ -175,7 +219,12 @@ export default function ActivityLogPanel() {
                 rows ran straight into the controls above and below. */}
             <div className="mt-3 overflow-hidden rounded-lg border border-slate-300 dark:border-slate-600">
                 <ScrollShade className="max-h-80" data-testid="activity-events">
-                    {events.length === 0 ? (
+                    {events.length === 0 && loadError != null ? (
+                        <div className="px-3">
+                            {/* No Try again of its own: Refresh above is the one way to ask again. */}
+                            <LoadFailed compact title={tr("Couldn't read the activity log")} waiting={tr("Waiting for the activity log")} error={loadError} />
+                        </div>
+                    ) : events.length === 0 ? (
                         <p className="px-3 py-6 text-sm text-slate-500 dark:text-slate-400">
                             {stats && !stats.enabled
                                 ? tr("Recording is off, so nothing new is being written.")
@@ -216,7 +265,7 @@ export default function ActivityLogPanel() {
                                         all — a project's name is something to say,
                                         so "— · Log probe" is not a thing. */}
                                     <div className="ps-4 mt-0.5 text-slate-700 dark:text-slate-200 break-words">
-                                        {e.detail}
+                                        {keyEventText(e, tr) ?? e.detail}
                                         {e.detail && e.projectTitle ? ' · ' : ''}
                                         {e.projectTitle && (
                                             <span className="text-slate-500 dark:text-slate-400">{e.projectTitle}</span>
@@ -244,15 +293,20 @@ export default function ActivityLogPanel() {
                         ? tr("{{rows}} of {{max}} events kept · {{problems}} warning or error", { count: stats.max,
                             rows: num(stats.rows), max: num(stats.max), problems: num(stats.problems),
                         })
-                        : '…'}
+                        // A failed read says so above; a "…" under it would wait forever.
+                        : loadError != null ? '' : '…'}
                 </p>
                 <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
                     {/* A real link, not a fetch: the file goes straight from the
                         server to the browser's downloads, so a 20,000-line log
                         never passes through a string in this tab. */}
+                    {/* A log that could not be read cannot be downloaded or cleared either. */}
                     <ButtonLink
                         href={api.activityExportUrl()}
                         download
+                        className={unread ? 'pointer-events-none opacity-45' : undefined}
+                        aria-disabled={unread}
+                        tabIndex={unread ? -1 : undefined}
                         icon={<Download className="w-4 h-4" aria-hidden="true" />}
                     >
                         {tr("Download the full log")}
@@ -260,6 +314,7 @@ export default function ActivityLogPanel() {
                     <Button
                         variant="danger"
                         onClick={clear}
+                        disabled={unread}
                         icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}
                     >
                         {tr("Clear")}

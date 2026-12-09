@@ -1,0 +1,29 @@
+{
+  "contract": 1,
+  "kind": "session",
+  "skill": "Explain how an everyday device works to a given reader",
+  "knobs": {
+    "level": { "type": "choice", "values": ["plain", "technical"], "weights": [1, 1] }
+  },
+  "rubric": {
+    "criteria": [
+      { "name": "Accuracy", "levels": ["Wrong or missing", "Partly right, with an error", "Right, with gaps", "Right and complete"] },
+      { "name": "Fit for the reader", "levels": ["Not written for this reader", "Often too hard or too vague", "Mostly fits", "Fits throughout"] },
+      { "name": "Order", "levels": ["No order", "Jumps around", "Mostly in order", "Clear order from start to end"] }
+    ],
+    "anchors": [
+      { "answer": "A kettle is a pot.", "levels": { "Accuracy": 0, "Fit for the reader": 0, "Order": 0 } },
+      { "answer": "Water goes in. It gets hot because of electricity. Then it boils and clicks off.", "levels": { "Accuracy": 2, "Fit for the reader": 2, "Order": 3 } },
+      { "answer": "An element at the bottom turns electric current into heat. The heat warms the water until it boils. Steam reaches a bimetal strip, which bends and switches the power off.", "levels": { "Accuracy": 3, "Fit for the reader": 2, "Order": 3 } },
+      { "answer": "It switches off with the bimetal strip. Before that the element heats. You fill it first.", "levels": { "Accuracy": 3, "Fit for the reader": 1, "Order": 1 } },
+      { "answer": "You pump air in and the tyre gets bigger. Inside, a piston pushes air through a valve that only lets air go one way, so it cannot come back out.", "levels": { "Accuracy": 3, "Fit for the reader": 3, "Order": 3 } },
+      { "answer": "The pump sucks the air out of the tyre to make it hard.", "levels": { "Accuracy": 0, "Fit for the reader": 2, "Order": 2 } },
+      { "answer": "Piston, check valve, Schrader core, compression ratio, done.", "levels": { "Accuracy": 1, "Fit for the reader": 0, "Order": 0 } },
+      { "answer": "A heat pump moves heat instead of making it. A liquid that boils at a low temperature takes heat from outside air, a compressor squeezes it so it gets hotter, and it gives that heat to the house.", "levels": { "Accuracy": 3, "Fit for the reader": 3, "Order": 3 } },
+      { "answer": "A heat pump is like a fridge. It makes heat with a very strong heater outside.", "levels": { "Accuracy": 1, "Fit for the reader": 2, "Order": 1 } },
+      { "answer": "Smoke gets into a little chamber. Then the alarm beeps. It has a battery. Light inside gets scattered by the smoke onto a sensor, and that is what sets it off.", "levels": { "Accuracy": 2, "Fit for the reader": 2, "Order": 1 } },
+      { "answer": "A thermostat measures how warm the room is and turns the heating on when it is colder than the number you set, and off when it is warmer.", "levels": { "Accuracy": 3, "Fit for the reader": 3, "Order": 2 } },
+      { "answer": "Thermostats regulate via hysteresis-bounded setpoint control loops actuating the boiler relay.", "levels": { "Accuracy": 2, "Fit for the reader": 0, "Order": 2 } }
+    ]
+  }
+}

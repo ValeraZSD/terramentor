@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useArrivalFocus } from '../../hooks/useArrivalFocus';
 import QuestionStem from '../QuestionStem';
 import AnswerHelp from '../AnswerHelp';
@@ -11,13 +11,21 @@ import { formatOf, answerHint, defaultAnswer, answerIsComplete, answerAsText, co
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import { gradeAnswer, GradedAnswer } from '../../utils/grading';
+import { holdReload } from '../../utils/freshness';
 import { QuizQuestion } from '../../types';
-import { Check, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { verdictKind, VERDICT_LOOK } from '../answer/verdict';
 import { useTranslation } from 'react-i18next';
 import UncheckedKeyNote, { isUnchecked } from '../UncheckedKeyNote';
 import { ReportLink, ReportScope } from '../ui/ReportItem';
+import { UncheckedNote } from '../ConnectionLine';
+import { useServerDown } from '../../hooks/useServerDown';
+import { isSlowCheck, isUnreached } from '../../utils/serverReach';
 
 export type { GradedAnswer };
+
+/** Two answers are the same try when only their spacing differs. */
+const squash = (s: string) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 interface Props {
     question: QuizQuestion;
@@ -52,19 +60,93 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     const { t } = useTranslation();
     const [draft, setDraft] = useState('');
     const [checking, setChecking] = useState(false);
+    // One more try after an answer wrong on its FORM alone (`formMiss`: a task
+    // about a verb form, an ending, spelling), given while the card is on
+    // screen. Finding the slip yourself, prompted, teaches more than reading
+    // the corrected form. 'open': the answer is open again; 'shown': the
+    // learner asked for the answer instead; 'tried': the second answer was
+    // checked (`second`). The first answer is the one handed up and recorded.
+    const [retry, setRetry] = useState<null | 'open' | 'shown' | 'tried'>(null);
+    const [second, setSecond] = useState<GradedAnswer | null>(null);
     const result = graded;
     const format = formatOf(question);
     const hint = answerHint(question, useStore(s => s.forgiveSpelling));
+
+    useEffect(() => {
+        if (!result) { setRetry(null); setSecond(null); }
+    }, [result]);
+
+    // The computer cannot be reached (the line under the header says so): a
+    // format the checker grades is greyed out under the reason. `unreached`:
+    // one check got no answer (`lost`) or timed out with the computer there
+    // (`slow`), so the answer stays as typed, unmarked, and Check becomes Try
+    // again. Both clear when the computer answers again.
+    const down = useServerDown();
+    const [unreached, setUnreached] = useState<false | 'lost' | 'slow'>(false);
+    useEffect(() => { if (!down) setUnreached(false); }, [down]);
+    // A code question the runner grades needs the computer too: the runner
+    // page (`/runner.html`) is loaded from it on every run.
+    const blocked = down && format.grading === 'ai';
+    // An answer typed and not yet checked, or one whose check got no verdict,
+    // lives only on this screen: an update's reload waits for it
+    // (`utils/freshness.ts`), or it would be wiped when the computer is back.
+    const unsettled = (!!draft.trim() && (!result || retry === 'open')) || !!unreached;
+    useEffect(() => (unsettled ? holdReload('inline-question') : undefined), [unsettled]);
+
+    /** A verdict, or null when there is none to give (no answer from the checker). */
+    const check = async (answer: string): Promise<GradedAnswer | null> => {
+        try {
+            const res = await gradeAnswer(question, answer, { nodeId });
+            setUnreached(false);
+            return res;
+        } catch (err) {
+            if (isUnreached(err)) setUnreached('lost');
+            else if (isSlowCheck(err)) setUnreached('slow');
+            else throw err;
+            return null;
+        }
+    };
 
     const grade = async (answer: string) => {
         if (!answer.trim() || result || checking) return;
         setChecking(true);
         try {
-            onGraded(await gradeAnswer(question, answer));
+            const res = await check(answer);
+            if (!res) return;
+            // Batched with the parent's write of `res`: the key never shows
+            // before the second try is offered.
+            if (res.formMiss && !res.correct) {
+                setDraft(res.answer);
+                setRetry('open');
+            }
+            onGraded(res);
         } finally {
             setChecking(false);
         }
     };
+
+    const checkAgain = async () => {
+        if (retry !== 'open' || !result || checking || !draft.trim()) return;
+        // The same answer again earns the same verdict, without a second call.
+        if (squash(draft) === squash(result.answer)) {
+            setSecond({ ...result, formMiss: false });
+            setRetry('tried');
+            return;
+        }
+        setChecking(true);
+        try {
+            const res = await check(draft);
+            if (!res) return;
+            setSecond(res);
+            setRetry('tried');
+        } finally {
+            setChecking(false);
+        }
+    };
+    const open = retry === 'open' && !!result && !reportedNote;
+    // The verdict on display: the second try's once it was checked.
+    const final = retry === 'tried' && second ? second : result;
+    const tryHint = result?.hint || t("Look again at the form and spelling of each word.");
 
     // An untouched ordering is already an answer (the served order counts);
     // prose and code are answers once something is typed.
@@ -76,11 +158,25 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     // with the verdict) lands on the verdict instead of the top of the page.
     // Only a verdict given while the card is on screen: one it mounts with
     // (a reload, a card scrolled back) neither speaks nor takes focus.
-    const shown = result && !reportedNote ? (result.correct ? 'correct' : result.unsure ? 'unsure' : 'wrong') : '';
+    // A second try is an arrival of its own: the open answer keeps the focus
+    // it takes on mount, and the verdict on the try takes it from the gone
+    // Check again button.
+    const kind = verdictKind;
+    const shown = result && final && !reportedNote ? (open ? 'again' : `${kind(final)}${retry ? `-${retry}` : ''}`) : '';
     const { ref: verdictRef, arrived } = useArrivalFocus<HTMLDivElement>(shown);
-    const correctLine = t(correctVerdict(question, result?.answer ?? ''));
-    const verdict = !arrived ? ''
-        : shown === 'correct' ? correctLine : shown === 'unsure' ? t("Not marked") : shown === 'wrong' ? t("Not quite") : '';
+    const said = final ? kind(final) : '';
+    const correctLine = retry === 'tried' ? t("Right this time") : t(correctVerdict(question, final?.answer ?? ''));
+    const headline = said === 'correct' ? correctLine
+        : said === 'partial' ? t("Partly right")
+            : said === 'unsure' ? t("Not marked") : t("Not quite");
+    const verdict = !arrived || !shown ? ''
+        // The second try opens only on a form miss, never on a partial
+        // answer, and its block reads "Not quite": the words match it.
+        : open ? `${t("Not quite")}. ${tryHint}`
+            : said === 'partial' ? `${headline}. ${t("Not right yet: answer every part of the question.")}`
+                : headline;
+    const look = final ? VERDICT_LOOK[kind(final)] : null;
+    const Mark = look?.icon ?? X;
 
     return (
         // One item: the flag at the stem and the line under a wrong verdict
@@ -103,23 +199,30 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                     sitting. Undo brings both back. */}
                 {!reportedNote && (
                     <AnswerInput
+                        // Remounted when it opens again, so it takes the caret.
+                        key={open ? 'again' : 'first'}
                         question={question}
                         value={draft}
                         onChange={setDraft}
                         onCommit={format.commitsOnSelect ? grade : undefined}
-                        onSubmit={() => { if (submittable) void submit(); }}
+                        onSubmit={() => { if (blocked) return; if (open) void checkAgain(); else if (submittable) void submit(); }}
                         disabled={checking}
-                        result={result}
+                        result={open ? null : final}
+                        // Only after the learner's own Check opened the second try.
+                        // eslint-disable-next-line jsx-a11y/no-autofocus -- see above
+                        autoFocus={open}
                     />
                 )}
 
                 {!format.commitsOnSelect && !result && !reportedNote && (
                     <div className="flex items-center justify-between gap-3 mt-2">
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
-                            {hint ? t(hint) : ''}
-                        </p>
-                        <Button variant="primary" size="md" busy={checking} disabled={!submittable} onClick={submit} className="shrink-0">
-                            {t("Check answer")}
+                        {blocked || unreached ? <UncheckedNote why={blocked ? 'down' : unreached || 'lost'} /> : (
+                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                                {hint ? t(hint) : ''}
+                            </p>
+                        )}
+                        <Button variant="primary" size="md" busy={checking} disabled={!submittable || blocked} onClick={submit} className="shrink-0">
+                            {unreached && !blocked ? t("Try again") : t("Check answer")}
                         </Button>
                     </div>
                 )}
@@ -133,43 +236,68 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                     rule down the left carries the verdict just as loudly and leaves
                     the content room to have structure of its own. */}
                 <p className="sr-only" role="status">{verdict}</p>
-                {result && !reportedNote && (
-                    <div ref={verdictRef} tabIndex={-1} className={`mt-4 ps-3 sm:ps-4 border-s-2 outline-none ${result.correct
-                        ? 'border-emerald-500 dark:border-emerald-500'
-                        : 'border-red-400 dark:border-red-500'}`}
-                    >
-                        <p className={`flex items-center gap-1.5 text-sm font-semibold ${result.correct
-                            ? 'text-emerald-700 dark:text-emerald-300'
-                            : 'text-red-700 dark:text-red-300'}`}
-                        >
-                            {result.correct ? <Check className="w-4 h-4 shrink-0" /> : <X className="w-4 h-4 shrink-0" />}
-                            {result.correct ? correctLine : result.unsure ? t("Not marked") : t("Not quite")}
+                {/* Wrong on form alone: where to look, never the answer. The
+                    key and the explanation wait for the second try or for
+                    "Show the answer". */}
+                {open && (
+                    <div ref={verdictRef} tabIndex={-1} className="mt-4 ps-3 sm:ps-4 border-s-2 outline-none border-red-400 dark:border-red-500">
+                        <p className="flex items-center gap-1.5 text-sm font-semibold text-red-700 dark:text-red-300">
+                            <X className="w-4 h-4 shrink-0" />
+                            {t("Not quite")}
                         </p>
-                        {!result.correct && (
+                        <p className="text-sm leading-6 text-slate-600 dark:text-slate-400 mt-1.5">
+                            <MathText content={tryHint} />
+                        </p>
+                        {(blocked || unreached) && <UncheckedNote why={blocked ? 'down' : unreached || 'lost'} className="mt-3" />}
+                        <div className="flex flex-wrap items-center justify-end gap-2 mt-3">
+                            <Button size="md" disabled={checking} onClick={() => setRetry('shown')}>
+                                {t("Show the answer")}
+                            </Button>
+                            <Button variant="primary" size="md" busy={checking} disabled={!draft.trim() || blocked} onClick={() => void checkAgain()}>
+                                {unreached && !blocked ? t("Try again") : t("Check again")}
+                            </Button>
+                        </div>
+                    </div>
+                )}
+                {final && !open && !reportedNote && look && (
+                    <div ref={verdictRef} tabIndex={-1} className={`mt-4 ps-3 sm:ps-4 border-s-2 outline-none ${look.rule}`}>
+                        <p className={`flex items-center gap-1.5 text-sm font-semibold ${look.text}`}>
+                            <Mark className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            {headline}
+                        </p>
+                        {/* Half right reads as a step, not a failure, and still
+                            says plainly that it is not a right answer. */}
+                        {said === 'partial' && (
+                            <p className="text-sm text-slate-700 dark:text-slate-300 mt-1">{t("Not right yet: answer every part of the question.")}</p>
+                        )}
+                        {!final.correct && (
                             <div className="mt-1.5">
                                 <AnswerKey question={question} />
                             </div>
                         )}
-                        {!result.correct && !result.unsure && <SpellingOffer question={question} answer={result.answer} projectId={projectId} className="mt-1.5" />}
-                        {/* The headline already says it was a slip: the note adds only the spelling. */}
-                        {result.correct && <SpellingNote question={question} answer={result.answer} headed className="mt-1.5" />}
-                        {result.explanation && (
+                        {!final.correct && !final.unsure && <SpellingOffer question={question} answer={final.answer} projectId={projectId} className="mt-1.5" />}
+                        {/* A first-try headline already says it was a slip: the note adds
+                            only the spelling. "Right this time" does not, so it says both. */}
+                        {final.correct && <SpellingNote question={question} answer={final.answer} headed={retry !== 'tried'} className="mt-1.5" />}
+                        {/* The shown verdict's own explanation only: the first try's
+                            is about the first answer, not a different second one. */}
+                        {final.explanation && (
                             <p className="text-sm leading-6 text-slate-600 dark:text-slate-400 mt-1.5">
-                                <MathText content={result.explanation} />
+                                <MathText content={final.explanation} />
                             </p>
                         )}
                         {/* Marked wrong, the learner may know better than the key.
                             "Not marked" is no verdict, so it asks nothing. */}
-                        {!result.correct && !result.unsure && <ReportLink className="mt-1.5" />}
+                        {!final.correct && !final.unsure && <ReportLink className="mt-1.5" />}
                         {/* Same escape hatch as the mastery check review: learn the thing
                             you just missed without leaving to go and search for it. */}
-                        {!result.correct && nodeId != null && nodeTitle && (
+                        {!final.correct && nodeId != null && nodeTitle && (
                             <AnswerHelp
                                 nodeId={nodeId}
                                 nodeTitle={nodeTitle}
                                 question={question.question}
                                 correctAnswer={answerAsText(question, question.correct_answer)}
-                                userAnswer={answerAsText(question, result.answer)}
+                                userAnswer={answerAsText(question, final.answer)}
                                 context={projectName}
                                 projectId={projectId}
                             />

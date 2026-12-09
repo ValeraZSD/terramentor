@@ -389,6 +389,8 @@ console.log('\n--- a bundle whose manifest is not an object ---');
 
 // A fresh card per sequence, so each block reads only its own history.
 const mkCard = () => Number(db.prepare(`INSERT INTO flashcards (node_id, front, back) VALUES (?, 'f', 'b')`).run(topic).lastInsertRowid);
+mkCard.withSchedule = (cols) => Number(db.prepare(`INSERT INTO flashcards (node_id, front, back, ${Object.keys(cols).join(', ')})
+    VALUES (?, 'f', 'b', ${Object.keys(cols).map(() => '?').join(', ')})`).run(topic, ...Object.values(cols)).lastInsertRowid);
 const cardRow = (id) => db.prepare('SELECT * FROM flashcards WHERE id = ?').get(id);
 const logOf = (id) => db.prepare('SELECT reviewed_at FROM review_log WHERE card_id = ? ORDER BY id').all(id).map(x => x.reviewed_at);
 const tA = '2026-09-01T10:00:00.000Z';
@@ -453,8 +455,13 @@ console.log('\n--- the FSRS-7 fast trace travels with stability ---');
 // FSRS-7 keeps two stabilities. The pair is one memory state: a slow trace
 // written without its fast one would be read with whatever fast trace the row
 // held before, which belongs to a different review.
+// The cards here start from an earlier FSRS-6 review, so the stabilities these
+// ratings write are ones the scheduler could give (server/scheduleBounds.js
+// refuses a brand-new card's first Good written as thirty days).
+const mkReviewed = () => mkCard.withSchedule({ stability: 25, fsrs_difficulty: 5, state: 2, review_count: 4, last_interval: 30,
+    last_reviewed: '2026-06-01T10:00:00.000Z', next_review: '2026-07-01T10:00:00.000Z' });
 {
-    const c = mkCard();
+    const c = mkReviewed();
     r = await api(`/api/ai/flashcards/${c}`, json('PUT', { ...rateAt(tA, 30), stability_fast: 3 }));
     let row = cardRow(c);
     check('a rating writes the fast trace beside the slow one', r.status === 200 && row.stability === 30 && row.stability_fast === 3,
@@ -477,7 +484,7 @@ console.log('\n--- the FSRS-7 fast trace travels with stability ---');
     // review is taken back must read as FSRS-6 again, so it is seeded again
     // rather than carrying the fast trace of a review that no longer exists.
     {
-        const s6 = mkCard();
+        const s6 = mkReviewed();
         await api(`/api/ai/flashcards/${s6}`, json('PUT', rateAt('2026-08-01T10:00:00.000Z', 20)));
         const asFsrs6 = cardRow(s6);
         const tFirst = '2026-09-01T11:00:00.000Z';
@@ -659,6 +666,8 @@ console.log('\n--- the tree routes take only what they can store ---');
     const b = mk('B', null, 1);
     const a1 = mk('A1', a, 0), a2 = mk('A2', a, 1), a3 = mk('A3', a, 2);
     const b1 = mk('B1', b, 0);
+    // B keeps a topic when B1 moves out: a phase left with none goes with the move.
+    mk('B2', b, 1);
 
     for (const [label, body] of [
         ['no title', {}], ['a blank title', { title: '   ' }], ['a number for a title', { title: 123 }],
@@ -712,6 +721,28 @@ console.log('\n--- the tree routes take only what they can store ---');
     const afterReparent = order(a);
     check('a topic re-parented with no position goes last among its new siblings', r.status === 200
         && afterReparent.at(-1)?.id === b1 && new Set(afterReparent.map(n => n.position)).size === afterReparent.length, JSON.stringify(afterReparent));
+
+    // Wrap and undo-move answer a 400 for a body they cannot use, never a 500,
+    // and write nothing.
+    const nodeCount = () => db.prepare('SELECT COUNT(*) FROM nodes').pluck().get();
+    const rowsBefore = nodeCount();
+    for (const [label, body] of [
+        ['a number for a name', { title: 5 }], ['a row to move in sent as text', { title: 'P', move: 'x' }],
+        ['a row to move in sent as an object', { title: 'P', move: {} }], ['a topic to add sent as a number', { title: 'P', add: 5 }],
+    ]) {
+        r = await api(`/api/nodes/${a2}/wrap`, json('POST', body));
+        check(`a wrap with ${label} is a 400 and writes nothing`, r.status === 400 && nodeCount() === rowsBefore && row(a2).parent_id === a,
+            `${r.status} ${JSON.stringify(r.body)}`);
+    }
+    for (const [label, body] of [
+        ['the row to bring back sent as an object', { parent_id: a, restore: {}, from: a }],
+        ['a parent sent as true', { parent_id: true, restore: a, from: a }],
+        ['no from', { parent_id: a, restore: a }],
+        ['a from sent as text', { parent_id: a, restore: a, from: 'top' }],
+    ]) {
+        r = await api(`/api/nodes/${a2}/undo-move`, json('POST', body));
+        check(`an undo-move with ${label} is a 400`, r.status === 400 && row(a2).parent_id === a, `${r.status} ${JSON.stringify(r.body)}`);
+    }
 
     const res = Number(db.prepare(`INSERT INTO resources (node_id, title, url, type, position) VALUES (?, 'Link', 'https://example.com', 'article', 0)`)
         .run(a2).lastInsertRowid);

@@ -6,7 +6,7 @@ it uses are defined in the [glossary](#glossary) at the end.
 ## Before you start
 
 **Install.** Download the zip for Windows, macOS (Apple Silicon) or Linux from the
-[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it anywhere and start
+[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it into a folder where it can stay (not Downloads) and start
 it; it carries its own runtime, so nothing else is installed. Its window is drawn by a
 Chromium-family browser already on the computer (Edge, Chrome and the like); with none, it opens
 in your default browser as a tab and works the same. The steps for each system, and
@@ -14,16 +14,15 @@ where your data is kept, are in [DESKTOP.md](DESKTOP.md). Docker and running fro
 the README's [Install](../README.md#install) section.
 
 **What a model costs.** The app is free; the model is paid to whoever runs it. With a hosted
-model you pay the provider per use, under your own key. A fast, low-cost model such as
-GLM-5.3-Flash on OpenRouter costs about US$0.20 per day of study; yours depends on the model, the
-subject and how much you study. A lesson is written once and kept, so reading it again costs
-nothing, and the provider's dashboard shows what you have spent.
+model you pay the provider per use, under your own key, or use a ChatGPT Plus or Pro plan you
+already have. What you spend depends on the model, the subject and how much you study. A lesson
+is written once and kept, so reading it again costs nothing, and the provider's dashboard shows
+what you have spent.
 
-**What a local model needs.** A model on your own computer costs nothing per lesson but needs
-the hardware. A typical 8 GB graphics card runs only smaller models, which write weaker lessons
-and write them slowly; the open models that teach well want 24 GB or more of video memory, or a
-large amount of system memory, and then they run slowly. For most people a hosted model is the
-better start.
+**What a local model needs.** A model on your own computer costs nothing per lesson. The open
+models that teach well want 24 GB or more of video memory, or a large amount of system memory,
+where they run more slowly. A typical 8 GB graphics card runs smaller models, which write weaker
+lessons, more slowly. For most people a hosted model is the quicker start.
 
 ## The welcome screen
 
@@ -38,7 +37,7 @@ A new library opens on four short steps before anything else:
    matters. **Connect OpenRouter** signs you in at openrouter.ai and brings back a key you own
    (you can cap or revoke it there); or paste a key for OpenAI or another OpenAI-compatible
    service; or point it at a server on your own computer (Ollama, LM Studio, llama.cpp), which
-   only teaches well on a large graphics card. Then pick a model from the list: a recent one from
+   teaches well with 24 GB of video memory or more. Then pick a model from the list: a recent one from
    a major lab, and a fast, low-cost one is enough for most subjects.
 4. **You're set up**, and on to your first project. In the desktop app this step also offers **Start when I
    sign in**, off unless you tick it. On Windows the app then runs in the background from sign-in,
@@ -48,7 +47,8 @@ A new library opens on four short steps before anything else:
 
 Every step can be skipped, and Settings changes any of it later. Skipping the model step means
 the app opens your courses, lessons and flashcards but writes nothing new until a model is
-connected. After that, the *Getting
+connected. Until your first lesson is written, Today shows a **Start here** card with the one
+next step: with no course yet, its button opens the New course form. After that, the *Getting
 started* checklist at the top of the feed is the short version of this page: five steps, each
 ticked by doing the thing.
 
@@ -90,17 +90,25 @@ Inside, topics form a tree. Two rules are worth knowing:
 Deleting a course, a topic, a note, a card, a quiz or a link moves it to Settings → Library &
 about → *Recently deleted*, from where it comes back with everything you studied in it.
 
+Projects shows every course on one grid of cards, whatever its shape, each counting its topics,
+and its phases where it has any.
+
 **New course** first asks whether to create a course or import one. **Create a course** asks for
 a name, what you want to learn, and optionally its material: any number of files and links (a web
-page, a PDF, a YouTube video), mixed. You never pick a size: the model judges it from the name,
-the goal and the material. A small source with a plain goal usually becomes a short course of a
-few topics with no dates; anything bigger, any material over about 40,000 words, and any run
-whose size or short course the model could not write, becomes a full course in phases. For a
+page, a PDF, a YouTube video), mixed. Its **Size** row starts on **Auto**, where the model judges
+the size from the name, the goal and the material: a small source with a plain goal usually
+becomes a short course of a few topics with no dates; anything bigger, any material over about
+40,000 words, and any run whose size or short course the model could not write, becomes a full
+course in phases. **Short** (3 to 12 topics on one level), **Medium** (about 12 to 24 topics in 2
+or 3 phases) and **Long** (more, in phases) set it yourself; Short still becomes phases when the
+material is too long for one level. For a
 full course the model drafts the whole curriculum; with files, the course follows their chapters
 and each lesson draws first on the pages its topic came from. Lessons are written in your language unless
 you pick another, and a course that teaches a language is explained in yours. The draft runs in the
 background: its screen shows each stage and the time left, closing it does not stop it, and the
-task bar at the bottom of every page shows how far it has got. Up to three drafts run at once on a
+task bar at the bottom of every page shows how far it has got. You can start studying as soon as
+the first lesson is written (the draft's screen offers **Start Studying** then); Today and the course's Study show
+a lesson still being written in its place, and it appears there when it is ready. Up to three drafts run at once on a
 hosted model; on a model running on your own computer the next one waits its turn. A course file
 (`.studyvault` or JSON) or an Anki deck is opened with **Import a course**, the dialog's other first choice.
 
@@ -113,7 +121,7 @@ The app then judges the date against **your own pace**: the topics (in a card de
 you closed each week across all your courses, your recent weeks and your best month. One word
 says how it looks: *on pace*, *under pace*, *tight*, *out of reach*, or *learning* while it has
 under two weeks of your record. Once it has four weeks of your record it can name a range of
-likely finish dates, never a single one, because a pace that comes in bursts cannot honestly give
+likely finish dates, never a single one, because a pace that comes in bursts cannot give
 one. From two weeks on, courses with dates share your weekly pace (topics and cards counted
 apart), the nearest date first; a course that cannot make its date takes the rest of the week,
 and later or undated courses counted the same way (topics, or cards) wait. A paused course
@@ -146,6 +154,9 @@ Three modes, in Settings → Learning → *Proving a topic*:
 closed for progress and pace, but it is tracked separately from a verified completion. The point is
 that the app never has to lie to you about what you actually know.
 
+A typed answer to a question that asks for two things, right on one and silent on the other, is
+marked **Partly right**; it is scored as a miss.
+
 Got a question wrong? On the review screen every missed answer offers **Teach me this** and a video
 search, so you can close the gap without leaving the app.
 
@@ -176,26 +187,43 @@ This is what makes the plan cumulative instead of a checklist you sweep once and
 
 ## The Vault, short courses, and the assistant
 
-Three ways to bring things in and out:
+Ways to bring things in, and to ask about them:
 
 - **The Vault**: upload PDFs, notes and documents to a project. They are indexed and searched when
   the AI answers questions about that project, so the assistant and the lessons work from *your* material, not only
   its own knowledge.
 - **Short courses**: when **New course** is given a small source (an article, a video, a short
-  document) and a plain goal, the model may judge it a short course: three to eight topics on one level, written
+  document) and a plain goal, the model may judge it a short course: three to twelve topics on one level, written
   from that material. It joins the feed and your reviews the same day, with no dates to set, and
-  **Projects** lists it under Short courses once you have one. A single fact you want to
+  its page shows its topics as one list. A single fact you want to
   keep goes in as a card on the topic it belongs to: ask the assistant for one.
 - **The assistant** (the speech-bubble icon, press **a**, or **Ask the assistant** in a topic): it
   sees every project at once. Ask what to do today, what to drop when you are behind, or about
   whatever is on screen; with a topic open it knows that topic, your notes on it and its
   documents, and teaches it. It can look up a course's progress for itself and read the documents
   in your library page by page. It can prepare a mastery check, a flashcard, a short course
-  from a link, a change to a course (its name, colour, description, a topic's title) or a problem report,
-  but nothing is added, changed or sent until you press the button under its answer, and a change
-  can be undone. The **+** beside the box attaches a file, a photo or a screenshot (or drop or
-  paste one onto the panel), and the model looks at it itself. **New chat** starts a fresh
-  conversation; the clock icon lists the earlier ones.
+  from a link, a change to a course (its name, colour, description, a topic's title) or to its
+  outline (topics added, moved, described anew, removed or skipped, each step listed under its
+  section first), or a problem report, but nothing is added, changed or sent until you press the
+  button under its answer, and a change can be undone. A topic you have started or studied, or
+  that holds your notes, answers, chats, documents or a practice set the app wrote for it, is
+  skipped rather than deleted (one you already finished stays as it is); anything else it removes, saved links and cards included, comes
+  back with Undo. Two texts that read best next to each other (a sentence and its translation, a
+  sentence before and after a fix, the same code in two languages) it shows in one card, side by
+  side (one above the other on a phone), each with its own Copy. The words a fix changed are
+  marked, and an arrow shows which text was made from which: a fix or a translation you asked
+  for gets one, two versions that are both right do not. When it names a topic, the pair can be
+  kept as a flashcard. The **+** beside the box attaches a file, a photo or a screenshot (or drop
+  or paste one onto the panel), and the model looks at it itself. **New chat** starts a fresh
+  conversation; the clock icon lists the earlier ones, with a search field above them that
+  finds a conversation by its words. Ask about something said in an old chat and the assistant
+  looks there itself.
+- **Explain**: select a word, a phrase or a formula in a lesson and press **Explain** for its
+  meaning beside it; a short term can then be added as a flashcard.
+- **Word lists**: **New course → Create a course → Or make flashcards from a word list** takes a
+  word list (one word per line, or a word and its translation), typed, pasted or opened from a
+  .csv, .tsv or .txt file, and makes it a deck; **Import a course** opens such a file the same way. The words a lesson glosses,
+  and the key terms of any other lesson, come back as flashcards on their own, up to 12 a topic.
 
 All of it is written by the model you connected on the welcome screen; change it in Settings → AI
 & Models. Your library itself stays on this machine.
@@ -203,7 +231,7 @@ All of it is written by the model you connected on the welcome screen; change it
 ## What to do next
 
 1. Go to **Projects**, press **New course** and describe what you want to learn.
-2. Give it a deadline.
+2. Give it a deadline: **Set Schedule** at the top of the course.
 3. Come back to the feed tomorrow.
 
 ## Glossary
@@ -220,10 +248,13 @@ The words the app and these documents use, each in one place.
   of its topic, never a topic of its own, and is never scheduled.
 - **Overview**: the short text that introduces a topic, usually written by the model.
 - **Lesson part**: one card of a topic's lesson. A long topic is taught as several parts, shown
-  as "Part 2 of 4".
+  as "Part 2 of 4", and Today marks how many parts you have read. A finished topic keeps its
+  parts as they were taught; its details open them from a *Lesson in N parts* row.
 - **Question**: a check in the feed right after a lesson part. Practice only; one answer never
   closes a topic.
-- **Mastery check**: a set of questions drawn from a topic's bank. Passing it is what makes the
+- **Mastery check**: a set of questions drawn from a topic's bank, which is written from the
+  topic's lessons once they are all written; one taken earlier, or on a head start, is written
+  from the topic's outline and, once answered, stays in the bank. Passing it is what makes the
   topic **proven**.
 - **Proven, done, skipped**: proven means passed a mastery check (or the evidence reached the
   same bar); done means closed; skipped means closed without proof, and stays visibly different.
@@ -234,6 +265,6 @@ The words the app and these documents use, each in one place.
 - **Head start**: a topic the placement check or another project suggests you already know. It
   is taught as a shorter review and offers the mastery check first; it never counts as proof.
 - **Pace**: the topics (or new cards) you close each week, across all your courses; a date is judged against it.
-- **Short course**: a course of three to eight topics on one level, made when the model judges the input small, never scheduled.
+- **Short course**: a course of three to twelve topics on one level, made when the model judges the input small, never scheduled.
 - **Vault**: the documents you upload, to a project or to the whole library, which the assistant
   can read; a project's own documents also feed its lessons.

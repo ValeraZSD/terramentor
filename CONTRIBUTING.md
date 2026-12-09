@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for looking. This is a single-maintainer project, so read this before writing code; it will save you work.
+Thanks for looking. Read this before writing code; it will save you work.
 
 ## Licence and the CLA, up front
 
@@ -13,8 +13,8 @@ shared code under other terms for optional components built on it. Adding a CLA 
 nothing; retrofitting one after real contributions exist means tracking down every past
 contributor, and projects have been stuck for years on exactly that. If you object to a CLA on principle (a reasonable
 position), say so in the issue and we can discuss keeping your change in a separate,
-AGPL-only module. (An add-on would need no CLA at all, but the add-on system is a design and
-not something you can ship against yet; see `docs/ADDONS.md`.)
+AGPL-only module. (Add-ons will need no CLA at all once the add-on system in
+`docs/ADDONS.md` is built.)
 
 Sign through the CLA Assistant bot's one-click link on your first PR; the signature sticks to
 your GitHub account for every pull request after.
@@ -129,7 +129,7 @@ line, a file or a folder; a `.env` or `.certs` there is never copied.
 
 ```bash
 npm test                            # every guard suite; prints the live per-suite counts
-npm run check                       # frontend types (tsc --noEmit)
+npm run check                       # types: the frontend, then the listed server modules
 node --check server/app.js          # and each server file you touched
 node -e "import('./server/app.js').then(() => process.exit(0))"   # the server links
 npm run build                       # the app builds
@@ -158,15 +158,22 @@ alone because it reads every file under `tools/` while other suites write there,
 `--jobs 1` runs them one after another in name order, as before. Each suite's output is printed
 whole when it ends, a failing one's under its `FAIL` line, and the run ends with the ten slowest
 suites. A suite that runs past its time limit is stopped together with every process it started.
-CI splits the suites over several runners per platform with `--shard`: `axe` (axe-gates alone),
-`browser` (the other browser suites) and `rest`; `npm test -- --shard rest --list` prints what
-one shard runs.
+CI splits the suites over several runners per platform with `--shard`. The shards are `axe`
+(axe-gates alone), `browser-scroll`, `browser-layout` and `browser-other` (the other browser
+suites), and `rest-1` and `rest-2` (everything else); `browser` and `rest` name those groups
+together. `npm test -- --shard rest --list` prints what a shard runs. `npm test -- security dns-pinning`
+runs only `tools/security-gates.mjs` and `tools/dns-pinning-gates.mjs`; a name that matches no
+suite is refused.
 A suite therefore must not take a fixed port, a fixed temp folder or a fixed file in the repo
 that another suite also uses: take a free port (`listen(0)`) and an `mkdtemp` folder.
+Under `npm test` each suite gets a temp folder of its own (`TMP`, `TEMP` and `TMPDIR`), so its
+`tmpdir()` folders and the temp files of any browser it starts land there; the folder is removed
+when the suite ends, and links in it are removed as links, never followed.
 
 The suite asks a little more of Node than the app does: the app runs on the `engines` floor in
 `package.json` (24, which `ts-fsrs` requires), while `jsdom`, which only the tests load,
-declares 24.15 and later. Use a current 24 (`.nvmrc` says 24) and `npm ci` will not warn.
+declares 24.15 and later. Use a current 24 and `npm ci` will not warn; `.nvmrc` names the exact
+version the desktop packages ship.
 
 Six tools work on your own library rather than a fixture, so `npm test` does not run them
 (the list is in the header of `tools/run-gates.mjs`). Run the ones that cover what you
@@ -202,6 +209,16 @@ reader** workflow on a Windows runner ([docs/ACCESSIBILITY.md](docs/ACCESSIBILIT
 
 The `tools/*-gates.mjs` scripts are the safety net; if you add a subtle invariant, add a check
 to one of them. A new `*-gates.mjs` file is picked up by `npm test` automatically.
+
+### Type-checked server modules
+
+The server is plain JavaScript, and `node --check` only parses it. Some of its modules are also
+type-checked: `tsconfig.server.json` lists them under `files`, and `npm run check` runs
+`tsc -p tsconfig.server.json` after the frontend's check. To add a module, add its path to that
+list and run `npm run check`. Where TypeScript cannot work out a type, write a JSDoc
+annotation (`/** @param {string} key */`, `/** @type {Map<string, number>} */`); the file stays
+`.js`. Every server module a listed file imports is checked too, so start with modules that
+import little beyond `node:` built-ins and modules already on the list.
 
 ### Pictures in the docs
 
@@ -256,14 +273,6 @@ line falls, but a near miss can still show; the Windows run is the one that coun
   mounted, a route above the password check, and a route an earlier one answers first.
 - **Commits**: short subject (≤70 chars), imperative, one logical change. Split bundled work by
   file, never by editing files to shape a commit.
-- **The author is a person.** Use whatever tools you like, agents included, and say so in the
-  pull request as asked above. But strip the `Co-Authored-By: Claude`-style trailers some of
-  them append. GitHub builds its contributor list from those trailers and links a name to a profile only when
-  the email belongs to a real account, so an agent's no-reply address shows up as an unclickable
-  name with no commits behind it, or, when someone happens to have registered that address,
-  credits a stranger who had nothing to do with the change. Authorship records who is answerable
-  for the code. Run `npm run hooks` once and a `commit-msg` hook strips them for you; CI
-  (`tools/no-ai-attribution.mjs`) fails a PR that carries them.
 
 ## What is genuinely wanted
 
@@ -276,8 +285,8 @@ line falls, but a near miss can still show; the Windows run is the one that coun
   `tools/language-gates.mjs`. A native speaker's eye is the scarce input.
 - **Breaking the quality gates.** If you can produce feed content that is wrong and passes
   `server/feedQuality.js`, that is a valuable bug report even without a fix.
-- **Packaging**: making the desktop app easier to install. The install barrier is the single
-  biggest problem the project has.
+- **Packaging**: making the desktop app easier to install. A simpler install helps every new
+  user.
 
 ## Releasing (maintainer)
 
@@ -286,8 +295,9 @@ Three channels, and no infrastructure beyond what GitHub gives you:
 - **`main`** is green at all times; CI runs the full guard suite on every push and pull
   request, on Node 24. This is the contributor channel.
 - **Nightly** is `main` published as a GitHub prerelease named `X.Y.Z-nightly.YYYYMMDD.N` by
-  `.github/workflows/nightly.yml`. Every hour it checks two things: `main` has commits the last
-  nightly lacks, and that nightly is at least six hours old. When both hold, it publishes.
+  `.github/workflows/nightly.yml`. Every hour, and each time the guard suite passes on `main`,
+  it checks two things: `main` has commits the last nightly lacks, and that nightly is at least
+  six hours old. When both hold, it publishes.
   X.Y.Z is the next minor after the newest stable tag, or `package.json`'s version when that is
   further ahead. The image is tagged `nightly`, never `latest`, and only installs set to the
   Nightly update channel are offered it. A commit whose nightly failed is not retried every
@@ -303,14 +313,19 @@ To cut a stable release:
 1. Pick the number by one rule: if the release adds a capability or migrates the database it
    is a **minor**, and if it is fixes only it is a **patch**. Nothing derives this for you, so
    the argument to have is about the database, not about the digit.
-2. Add the `CHANGELOG.md` section by hand: the heading, then **one line**: a bold headline and
-   a sentence. If the release migrates the database, end that line with **Database:** and say
-   whether the change can be undone. That is what tells someone whether it is safe to update.
+2. Add the `CHANGELOG.md` section by hand: the heading, then the bold headline, one sentence on
+   a line of its own, then three to eight `- ` highlights, each one short line (140 characters
+   at most) naming a change someone deciding whether to try the release would look for, then
+   **one line** naming everything else. If the release migrates the database, end that line
+   with **Database:** and say whether the change can be undone. That is what tells someone
+   whether it is safe to update. The headline comes first because an installed app titles the
+   release with the first bold text of its notes. `tools/version-gates.mjs` fails a section
+   from 1.6.0 on that is not shaped so.
 3. Bump `version` in `package.json` to match, in the same pull request as the changelog line.
    CI **fails a release that disagrees with it**, because an app that reports one version while
    the update check compares another leaves every install believing it is permanently out of
    date.
-4. Once that pull request is merged, let a nightly build it (the next scheduled one, or run
+4. Once that pull request is merged, let a nightly build it (the next automatic one, or run
    **Nightly** by hand with **nightly**) and try that build. On Windows,
    `tools/windows-sandbox-check.ps1 -Tag <the nightly's tag>` tries its zip the way someone
    who has never run Terramentor would ([docs/DESKTOP.md](docs/DESKTOP.md#how-it-is-built)).

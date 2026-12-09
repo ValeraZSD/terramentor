@@ -8,6 +8,7 @@ import * as tasks from '../tasks.js';
 import { runChatTurn, withActions } from '../chatTurn.js';
 import { buildPageContext } from '../pageContext.js';
 import { conversationTitle } from '../chatConversations.js';
+import { listConversations, searchConversations } from '../chatSearch.js';
 import {
     ATTACH_MAX_FILES, attachmentsByMessage, deleteConversationAttachments, getAttachment, unavailableAttachments,
 } from '../chatAttachments.js';
@@ -23,6 +24,27 @@ function createConversation(title, nodeId) {
     const now = new Date().toISOString();
     return Number(db.prepare('INSERT INTO chat_conversations (title, node_id, created_at, updated_at) VALUES (?, ?, ?, ?)')
         .run(title, nodeId ?? null, now, now).lastInsertRowid);
+}
+
+/**
+ * The parts of a message the learner did not type (pasted or dropped text, a
+ * prefilled question), as the composer reported them: text only, at most 20.
+ * A span edited after it was pasted is kept too: then nothing in the message
+ * counts as typed. One entry per paste: the same text pasted twice stays
+ * twice, so a copy edited afterwards is still noticed. A tapped answer is
+ * untyped whole. A request
+ * with no `untyped` field says nothing about what was typed: null, and none of
+ * it counts as theirs. Read by server/rememberLine.js, so a sentence offered
+ * for About you is their own.
+ */
+function untypedSpans(message, spans, picked) {
+    if (picked) return message.trim() ? [message] : [];
+    if (!Array.isArray(spans)) return null;
+    const kept = spans.filter(s => typeof s === 'string' && s.trim());
+    // More, or longer, than a row should hold: the whole message counts as
+    // not typed, never the part a cut would have left out.
+    if (kept.length > 20 || kept.some(s => s.length > 20000)) return message.trim() ? [message] : [];
+    return kept;
 }
 
 /** A turn's title: its question, or — a message of files alone — its first file's name. */
@@ -86,11 +108,14 @@ app.post('/api/ai/assistant/stream', (req, res) => {
         // question, the way a quiz's chip names its topic.
         label: title,
         origin: { surface: 'assistant' },
-        meta: { message: String(message), conversationId, attachments },
+        // `picked`: an answer pressed under the assistant's question; the
+        // drawer retries a failed one without touching the composer.
+        meta: { message: String(message), conversationId, attachments, ...(req.body.picked === true ? { picked: true } : {}) },
         run: async ({ emit, signal }) => {
             try {
                 return await runChatTurn({
                     conversationId, message: String(message), page, attachments,
+                    untyped: untypedSpans(String(message), req.body.untyped, req.body.picked === true),
                     emit, signal, timeZone: req.body.timeZone,
                 });
             } finally {
@@ -101,18 +126,11 @@ app.post('/api/ai/assistant/stream', (req, res) => {
     attachTaskStream(req, res, task.id);
 });
 
-// Newest first. `nodeTitle` is read through the node, so a renamed topic is
-// named as it is now, and a deleted one is simply absent.
+// Newest first; with `?q=`, the conversations that hold its words, best first
+// (server/chatSearch.js). A search is a read: nothing goes to the activity log.
 app.get('/api/ai/conversations', (req, res) => {
-    const rows = db.prepare(`
-        SELECT c.id, c.title, c.node_id AS nodeId, n.title AS nodeTitle, n.project_id AS projectId,
-               c.created_at AS createdAt, c.updated_at AS updatedAt,
-               (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.id) AS messageCount
-        FROM chat_conversations c
-        LEFT JOIN live_nodes n ON n.id = c.node_id
-        ORDER BY c.updated_at DESC, c.id DESC
-    `).all();
-    res.json(rows);
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    res.json(q.trim() ? searchConversations(q) : listConversations());
 });
 
 app.get('/api/ai/conversations/:id/messages', (req, res) => {

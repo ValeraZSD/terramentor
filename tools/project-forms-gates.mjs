@@ -43,10 +43,11 @@ const bundle = (await esbuild.build({
             import ProjectImportZone from './src/components/ProjectImportZone';
             import PaceIndicator from './src/components/PaceIndicator';
             import AnkiImportModal from './src/components/AnkiImportModal';
+            import PaceHistory from './src/components/plan/PaceHistory';
             import { api } from './src/api';
             import { createElement as h, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, node) => { const root = createRoot(el); act(() => root.render(node)); return root; };
-            window.__gate = { useStore, mount, act, h, ScheduleModal, ProjectImportZone, PaceIndicator, AnkiImportModal, api };`,
+            window.__gate = { useStore, mount, act, h, ScheduleModal, ProjectImportZone, PaceIndicator, AnkiImportModal, PaceHistory, api };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -128,7 +129,7 @@ section('the schedule dialog starts from the project it opens on');
 // ---------------------------------------------------------------------------
 section('a date marked "cannot move" is read-only in the panel and has no Remove');
 {
-    const { w, g, host } = page((url) => /\/pace$/.test(url)
+    const { w, g, host } = page((url) => /\/pace(\?|$)/.test(url)
         ? { ok: false, status: 500, body: { error: 'down' } }
         : { ok: true, status: 200, body: {} });
     const exam = { id: 7, name: 'Physics', kind: 'curriculum', start_date: '2026-11-01', deadline: '2027-02-01', study_days: '[1,2,3,4,5]', deadline_fixed: 1 };
@@ -158,7 +159,7 @@ section('a date marked "cannot move" is read-only in the panel and has no Remove
 }
 {
     // Untick, type a new date, tick again, one Save: the typed date goes, locked.
-    const { w, g, host } = page((url) => /\/pace$/.test(url)
+    const { w, g, host } = page((url) => /\/pace(\?|$)/.test(url)
         ? { ok: false, status: 500, body: { error: 'down' } }
         : { ok: true, status: 200, body: {} });
     const exam = { id: 9, name: 'Biology', kind: 'curriculum', start_date: '2026-11-01', deadline: '2027-02-01', study_days: '[1,2,3,4,5]', deadline_fixed: 1 };
@@ -192,7 +193,7 @@ section('a date marked "cannot move" is read-only in the panel and has no Remove
     // Untick and tick again with nothing typed, then the saved date moves on
     // another device: the locked field follows the saved date, not the one the
     // panel opened with.
-    const { w, g, host } = page((url) => /\/pace$/.test(url)
+    const { w, g, host } = page((url) => /\/pace(\?|$)/.test(url)
         ? { ok: false, status: 500, body: { error: 'down' } }
         : { ok: true, status: 200, body: {} });
     const exam = { id: 10, name: 'History', kind: 'curriculum', start_date: '2026-11-01', deadline: '2027-02-01', study_days: '[1,2,3,4,5]', deadline_fixed: 1 };
@@ -216,7 +217,7 @@ section('a date marked "cannot move" is read-only in the panel and has no Remove
 {
     // The mark untouched, a study day changed, and the date locked meanwhile
     // (another device): Save must not send the stale "not locked" it opened with.
-    const { w, g, host } = page((url) => /\/pace$/.test(url)
+    const { w, g, host } = page((url) => /\/pace(\?|$)/.test(url)
         ? { ok: false, status: 500, body: { error: 'down' } }
         : { ok: true, status: 200, body: {} });
     const course = { id: 8, name: 'Chemistry', kind: 'curriculum', start_date: '2026-11-01', deadline: '2027-02-01', study_days: '[1,2,3,4,5]', deadline_fixed: 0 };
@@ -392,6 +393,31 @@ section('undoing an Anki import whose course is already gone closes the importer
     check('Undo meeting a 404 closes the importer (the course is gone either way)', closed === 1,
         `closed ${closed}; on screen: ${w.document.querySelector('[role="alert"]')?.textContent ?? host.textContent.slice(0, 200)}`);
     check('…and reads the project list again', fetched.slice(before).some(u => /\/api\/projects(\?|$)/.test(u)), fetched.slice(before).join(', '));
+    w.close();
+}
+
+// ---------------------------------------------------------------------------
+section('the pace chart keeps working when its series gets shorter under a picked day');
+{
+    // The last day of a 10-day series is picked from the keyboard; a save that
+    // moved the start then hands the chart 5 days. The picked day is no longer
+    // on the chart: it must not be read from the shorter series.
+    const { w, g, host } = page();
+    const today = '2026-12-02';
+    const days = (n) => Array.from({ length: n }, (_, i) => ({
+        day: new Date(Date.parse(`${today}T00:00:00Z`) - (n - 1 - i) * 86_400_000).toISOString().slice(0, 10), done: i,
+    }));
+    const props = (n) => ({ chart: { points: days(n), ahead: null }, facts: { startDay: -(n - 1), endDay: 100, dateDay: 90 }, unit: 'topics', total: 20, today, deadline: '2027-03-01' });
+    const errors = [];
+    let root;
+    try { root = g.mount(host, g.h(g.PaceHistory, props(10))); } catch (e) { errors.push(String(e)); }
+    const slider = () => w.document.querySelector('[role="slider"]');
+    await g.act(async () => { slider()?.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'End', bubbles: true })); await settle(); });
+    check('End picks the last of the 10 days', slider()?.getAttribute('aria-valuenow') === '9', `valuenow ${slider()?.getAttribute('aria-valuenow')}`);
+    try { await g.act(async () => { root?.render(g.h(g.PaceHistory, props(5))); await settle(); }); } catch (e) { errors.push(String(e)); }
+    check('…and a 5-day series after it renders, reading today, not the gone day 9',
+        errors.length === 0 && slider()?.getAttribute('aria-valuenow') === '4' && /Today/.test(slider()?.getAttribute('aria-valuetext') ?? ''),
+        errors.join(' | ') || `valuenow ${slider()?.getAttribute('aria-valuenow')}, text "${slider()?.getAttribute('aria-valuetext')}"`);
     w.close();
 }
 

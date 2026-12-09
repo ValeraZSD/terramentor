@@ -7,7 +7,8 @@ import {
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useStore } from '../store';
-import { getVisibleNodes, todayStr, isLeafNode, isOneLevelCourse, isReadyToProve } from '../utils/tree';
+import { getVisibleNodes, todayStr, isLeafNode, isReadyToProve } from '../utils/tree';
+import { drawnAsRow, outlineShape, type OutlineShape } from '../utils/outlineShape';
 import { hexToRgba } from '../utils/color';
 import {
     FlatItem, flattenVisible, removeDescendants, getProjection, getDropPosition, illegalParent,
@@ -31,8 +32,8 @@ import { IconButton } from './ui/Button';
 interface SidebarRowProps {
     item: FlatItem;
     projectColor: string;
-    /** The course has no phases (`isOneLevelCourse`): its top rows are topics. */
-    oneLevel: boolean;
+    /** How the Outline draws the course's top level (`outlineShape`): a top row it draws as a topic is one here too. */
+    shape: OutlineShape;
     isActive: boolean;
     /** Non-null only for the row being dragged: the live projected nesting depth. */
     projectedDepth: number | null;
@@ -42,7 +43,7 @@ interface SidebarRowProps {
     dropParentTitle?: string | null;
 }
 
-function SidebarRow({ item, projectColor, oneLevel, isActive, projectedDepth, isDropParent, dropParentTitle }: SidebarRowProps) {
+function SidebarRow({ item, projectColor, shape, isActive, projectedDepth, isDropParent, dropParentTitle }: SidebarRowProps) {
     const { t } = useTranslation();
     const { node, depth } = item;
     const expanded = useStore(s => s.expanded);
@@ -91,8 +92,9 @@ function SidebarRow({ item, projectColor, oneLevel, isActive, projectedDepth, is
     const isLeaf = isLeafNode(node);
     const isSelected = selectedNodeId === node.id;
     // A top row is a phase, drawn with the course badge, tint and percentage,
-    // unless the course has no phases: then it is a topic like any other.
-    const isRoot = shownDepth === 0 && !oneLevel;
+    // unless the Outline draws it as a topic (a course with no phases, or a
+    // loose topic between phases): then it is a topic like any other.
+    const isRoot = shownDepth === 0 && !drawnAsRow(node, shape);
     const isNote = !!node.is_note;
 
     const today = todayStr();
@@ -276,7 +278,12 @@ function SidebarRow({ item, projectColor, oneLevel, isActive, projectedDepth, is
     );
 }
 
-export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
+/**
+ * `width` is the width it is drawn at (the stored one, or less when the row
+ * has no room for it: utils/workspaceFit); `maxWidth` the widest a drag may
+ * make it while the columns beside it keep their minimums.
+ */
+export default function Sidebar({ isDrawer = false, width, maxWidth }: { isDrawer?: boolean; width?: number; maxWidth?: number }) {
     const { t } = useTranslation();
     const tree = useStore(s => s.tree);
     const expanded = useStore(s => s.expanded);
@@ -289,6 +296,8 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
     const toggleAllExpanded = useStore(s => s.toggleAllExpanded);
     const sidebarWidth = useStore(s => s.sidebarWidth);
     const setSidebarWidth = useStore(s => s.setSidebarWidth);
+    const maxWidthRef = useRef(maxWidth);
+    maxWidthRef.current = maxWidth;
     const moveNode = useStore(s => s.moveNode);
     const projects = useStore(s => s.projects);
     const currentProjectId = useStore(s => s.currentProjectId);
@@ -304,7 +313,7 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
 
     const project = projects.find(p => p.id === currentProjectId);
     const projectColor = project?.color || '#8B5CF6';
-    const oneLevel = useMemo(() => isOneLevelCourse(tree, project), [tree, project]);
+    const shape = useMemo(() => outlineShape(tree, project), [tree, project]);
 
     // Keep the sidebar scrolled to whatever node is selected (from any view).
     useScrollToSelected(selectedNodeId, sidebarRef);
@@ -398,7 +407,9 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
     useEffect(() => {
         const handleMouseMove = (e: MouseEvent) => {
             if (!resizing.current) return;
-            setSidebarWidth(fromInlineStart(e.clientX));
+            const most = maxWidthRef.current;
+            const wanted = Math.round(fromInlineStart(e.clientX));
+            setSidebarWidth(most != null && most > 0 ? Math.min(wanted, Math.floor(most)) : wanted);
         };
 
         const handleMouseUp = () => {
@@ -521,7 +532,7 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
             ref={sidebarRef}
             data-course-sidebar={isDrawer ? undefined : ''}
             className={`bg-white dark:bg-slate-800 border-e border-slate-200 dark:border-slate-700 flex flex-col relative ${isDrawer ? 'w-full h-full' : 'shrink-0'}`}
-            style={isDrawer ? undefined : { width: sidebarWidth }}
+            style={isDrawer ? undefined : { width: width ?? sidebarWidth }}
             tabIndex={0}
         >
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between shrink-0">
@@ -547,7 +558,7 @@ export default function Sidebar({ isDrawer = false }: { isDrawer?: boolean }) {
                                 key={item.id}
                                 item={item}
                                 projectColor={projectColor}
-                                oneLevel={oneLevel}
+                                shape={shape}
                                 isActive={activeId === item.id}
                                 projectedDepth={activeId === item.id && projection ? projection.depth : null}
                                 isDropParent={dropParentId != null && item.id === dropParentId}

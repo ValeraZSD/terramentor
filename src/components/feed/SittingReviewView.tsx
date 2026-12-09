@@ -131,6 +131,7 @@ export default function SittingReviewView({ evidenceId, onBack, onLeave, backLab
                         question={item.question}
                         answer={item.answer}
                         correct={item.correct}
+                        partial={item.partial}
                         explanation={item.explanation}
                         nodeId={review.nodeId}
                         nodeTitle={review.nodeTitle}

@@ -25,6 +25,7 @@ import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { clearProjectSetting } from './projectSettings.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
 import { sweepOrphanMedia } from './ankiImport.js';
+import { stampUnstampedLessons } from './topicSource.js';
 
 export { CONTENT_TABLES };
 
@@ -112,7 +113,7 @@ const isLive = ([t, id]) => !!prep(`SELECT 1 FROM ${t} WHERE id = ? AND deleted_
 
 /**
  * Bring back a deleted row and exactly the rows it took with it.
- * `{ restored }` on success; `{ error: 'not_deleted' | 'parent_deleted' }` when
+ * `{ restored }` on success; `{ refused: 'not_deleted' | 'parent_deleted' }` when
  * there is nothing to restore here. `app: true` also restores a row the app
  * withdrew (a report's undo); the learner's Restore never sees those.
  */
@@ -120,15 +121,18 @@ export function restore(table, id, { app = false } = {}) {
     if (!isContentTable(table)) throw new Error(`No soft delete for ${table}`);
     return db.transaction(() => {
         const row = rowOf(table, id);
-        if (!row || !row.deleted_at) return { error: 'not_deleted' };
-        if (row.deleted_by != null && !(app && row.deleted_by === BY_APP)) return { error: 'not_deleted' };
+        if (!row || !row.deleted_at) return { refused: 'not_deleted' };
+        if (row.deleted_by != null && !(app && row.deleted_by === BY_APP)) return { refused: 'not_deleted' };
         const parent = parentOf(table, row);
-        if (parent && !isLive(parent)) return { error: 'parent_deleted' };
+        if (parent && !isLive(parent)) return { refused: 'parent_deleted' };
         let restored = prep(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL WHERE id = ?`).run(id).changes;
         const mark = markOf(table, row);
         for (const t of CONTENT_TABLES) {
             restored += prep(`UPDATE ${t} SET deleted_at = NULL, deleted_by = NULL WHERE deleted_by = ? AND deleted_at IS NOT NULL`).run(mark).changes;
         }
+        // A saved lesson of a topic that was deleted when the app last opened
+        // the library has no stamp yet: stamped now, before it can be edited.
+        if (table === 'projects' || table === 'nodes') stampUnstampedLessons(db);
         return { restored, row };
     })();
 }
@@ -143,6 +147,7 @@ export function revive(table, ids) {
     const back = prep(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL WHERE id = ? AND deleted_at IS NOT NULL`);
     let n = 0;
     for (const id of ids) n += back.run(id).changes;
+    if (n && (table === 'projects' || table === 'nodes')) stampUnstampedLessons(db);
     return n;
 }
 
@@ -189,8 +194,8 @@ export function releaseUuid(table, uuid) {
 export function purge(table, id, { listed = false } = {}) {
     if (!isContentTable(table)) throw new Error(`No soft delete for ${table}`);
     const row = rowOf(table, id);
-    if (!row || !row.deleted_at) return { error: 'not_deleted' };
-    if (listed && row.deleted_by != null) return { error: 'not_deleted' };
+    if (!row || !row.deleted_at) return { refused: 'not_deleted' };
+    if (listed && row.deleted_by != null) return { refused: 'not_deleted' };
     // The files outlive their rows unless freed: captured before the delete,
     // freed after it, as every other document delete does (documentAssets.js).
     let docs = [];

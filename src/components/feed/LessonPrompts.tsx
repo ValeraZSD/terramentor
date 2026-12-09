@@ -9,6 +9,9 @@ import { TextArea } from '../ui/Field';
 import { cx } from '../ui/vocabulary';
 import ReportItem, { ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
 import { gradeLocally } from '../../utils/grading';
+import { gotNoAnswer } from '../../utils/serverReach';
+import { useServerDown } from '../../hooks/useServerDown';
+import { UncheckedNote } from '../ConnectionLine';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useItemReports, useReportOn } from '../../utils/itemReportStore';
 import { FeedLessonCard, QuizQuestion } from '../../types';
@@ -138,7 +141,12 @@ export function ExplainBack({ feedItemId, onReread, onVerdict }: {
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     // 'model': no model is set up any more, so trying again cannot help.
-    const [failed, setFailed] = useState<null | 'retry' | 'model'>(null);
+    // 'lost': the computer gave no answer; the note says so, not "try again".
+    const [failed, setFailed] = useState<null | 'retry' | 'model' | 'lost'>(null);
+    // The marker runs on the computer: greyed out, under the reason, while it
+    // cannot be reached; a lost check's note goes when it answers again.
+    const down = useServerDown();
+    useEffect(() => { if (!down) setFailed(f => (f === 'lost' ? null : f)); }, [down]);
     const [verdict, setVerdict] = useState<Verdict | null>(null);
     // The text the verdict is about. Once marked, the check button shows only
     // when the text changes: "Check again" on the same words offered the same
@@ -188,8 +196,9 @@ export function ExplainBack({ feedItemId, onReread, onVerdict }: {
             setRound(r => r + 1);
             report.current?.(v.verdict);
         } catch (err) {
+            const lost = await gotNoAnswer(err);
             if (!alive.current) return;
-            setFailed((err as { status?: number })?.status === 409 ? 'model' : 'retry');
+            setFailed(lost ? 'lost' : (err as { status?: number })?.status === 409 ? 'model' : 'retry');
         } finally {
             if (alive.current) { setBusy(false); setRefocus(fromKeyboard); }
         }
@@ -268,7 +277,9 @@ export function ExplainBack({ feedItemId, onReread, onVerdict }: {
                 // to: on the right it stacked on the part's own outlined
                 // "Continue anyway", two equal buttons for opposite moves.
                 <div className={cx('flex flex-wrap items-center gap-2', weak && (!canCheck || !text.trim()) ? 'mt-3 justify-start' : 'mt-4 justify-end')}>
-                    {failed && (
+                    {down || failed === 'lost' ? (
+                        <UncheckedNote why={down ? 'down' : 'lost'} className="me-auto" />
+                    ) : failed && (
                         <p role="alert" className="me-auto text-sm text-red-700 dark:text-red-300">
                             {failed === 'model'
                                 ? t("No model is set up to mark this. Your text is kept.")
@@ -290,11 +301,11 @@ export function ExplainBack({ feedItemId, onReread, onVerdict }: {
                         // Rewritten, checking is the one step left: "Read the
                         // part again" beside it, over "Continue anyway", made
                         // a stack of three. The part is still one scroll up.
-                        <Button key="check" size="md" variant="primary" busy={busy} onClick={check}>
+                        <Button key="check" size="md" variant="primary" busy={busy} disabled={down} onClick={check}>
                             {t("Check again")}
                         </Button>
                     ) : (
-                        <Button size="md" busy={busy} disabled={!text.trim()} onClick={check}>
+                        <Button size="md" busy={busy} disabled={!text.trim() || down} onClick={check}>
                             {verdict ? t("Check again") : t("Check my explanation")}
                         </Button>
                     )}

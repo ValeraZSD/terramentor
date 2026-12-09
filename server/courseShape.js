@@ -3,12 +3,14 @@
 // IN PHASES (phases, sections, topics; how many of each is then the phase
 // plan's call, server/courseSize.js).
 //
-// The learner never picks. The New course window has one Create form, and its
-// material takes any mix of files and links; one short model call judges the
-// shape from the name, the goal and a summary of that material (what each
-// source is, how long, its top-level contents), before anything else is
-// asked. A learner may say it outright ("a quick intro", "everything for my
-// exam"), and a single short video with a plain goal is a short course.
+// The New course form's Size row starts on Auto, and then the learner does not
+// pick: its material takes any mix of files and links, and one short model
+// call judges the shape from the name, the goal and a summary of that material
+// (what each source is, how long, its top-level contents), before anything
+// else is asked. A learner may say it outright ("a quick intro", "everything
+// for my exam"), and a single short video with a plain goal is a short course.
+// A learner who picks Short, Medium or Full has decided it (`shapeByChoice`),
+// within the bound below: no model call is made.
 //
 // The bounds the model cannot move are here, in code:
 //   - material longer than one short course holds (SHORT.maxWords) is always
@@ -35,6 +37,22 @@ export const COURSE_SHAPES = Object.freeze(['short', 'phased']);
 /** The shape the bounds alone decide, or null when the model is to judge. */
 export function shapeByBounds({ words = 0 } = {}) {
     return words > SHORT.maxWords ? 'phased' : null;
+}
+
+/**
+ * The shape the learner's Size choice decides (courseSize.js SIZE_CHOICES), or
+ * null for Auto, which the model judges. Medium and Full are courses in
+ * phases. Short is one level, unless the material is longer than a short
+ * course holds: then it is in phases by the bound, and the run says why.
+ * `words` is a word count per source. `by` is 'learner' or 'bounds'.
+ */
+export function shapeByChoice(choice, words = []) {
+    const total = words.reduce((n, w) => n + (Number(w) || 0), 0);
+    if (choice === 'medium' || choice === 'full') return { shape: 'phased', by: 'learner', words: total };
+    if (choice !== 'short') return null;
+    return shapeByBounds({ words: total })
+        ? { shape: 'phased', by: 'bounds', words: total }
+        : { shape: 'short', by: 'learner', words: total };
 }
 
 /** The shape a reply names, or null: `{"shape": "short"}`, in a fence or not. */
@@ -72,7 +90,8 @@ MATERIAL: ${block ? `${words} words in all.${block}` : 'none'}`,
  * Short or phased, for a creation about to start. `src` and `words` describe
  * the learner's material (sourceMaterial.js creationSources, a word count per
  * source). Never throws for the model's sake: a failed call is a course in
- * phases. A cancel still throws (the run stops).
+ * phases. A cancel still throws (the run stops), and so does a final refusal
+ * (aiJobs.js fallsOver): the phases would meet it call by call.
  *
  * Returns `{ shape, by }`: `by` is 'bounds', 'model' or 'fallback'.
  */
@@ -83,12 +102,12 @@ export async function decideCourseShape({ name = '', goal = '', src = null, word
     const { system, user } = coursePrompt({ name, goal, block: shapeBlock(src, words), words: total });
     try {
         const raw = await generate(user, system, [], {
-            signal, temperature: 0.1, top_p: 0.8, operation: 'course_shape', job: 'courses', timeout: 60_000,
+            signal, temperature: 0.1, top_p: 0.8, operation: 'course_shape', job: 'courses', timeout: 60_000, callId: 'create.shape',
         });
         const shape = readShapeReply(raw);
         return shape ? { shape, by: 'model', words: total } : { shape: 'phased', by: 'fallback', words: total };
     } catch (err) {
-        if (signal?.aborted) throw err;
+        if (signal?.aborted || err?.final === true) throw err;
         console.log(`[AI] Course shape call failed, building in phases: ${String(err?.message || err).slice(0, 120)}`);
         return { shape: 'phased', by: 'fallback', words: total };
     }

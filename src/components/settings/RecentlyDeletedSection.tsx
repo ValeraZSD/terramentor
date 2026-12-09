@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { useStore } from '../../store';
@@ -7,6 +7,7 @@ import type { DeletedItem } from '../../types';
 import { k } from '../../i18n';
 import { dayLabel } from '../../utils/locale';
 import { Button } from '../ui/Button';
+import { useReloadOnReturn } from '../LoadFailed';
 import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 
 const KIND_LABEL: Record<DeletedItem['kind'], string> = {
@@ -31,16 +32,29 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
     const [restoring, setRestoring] = useState<string | null>(null);
     const [emptying, setEmptying] = useState(false);
 
+    const [reading, setReading] = useState(false);
+    /** Only the latest read speaks: an older one failing after a newer one came
+     *  back would grey Restore and Empty over a list that is there. */
+    const readSeq = useRef(0);
     const load = useCallback(async () => {
+        const mine = ++readSeq.current;
+        setReading(true);
         try {
-            setItems((await api.listDeleted()).items);
+            const { items: list } = await api.listDeleted();
+            if (mine !== readSeq.current) return;
+            setItems(list);
             setFailed(false);
         } catch {
-            setFailed(true);
+            if (mine === readSeq.current) setFailed(true);
+        } finally {
+            if (mine === readSeq.current) setReading(false);
         }
     }, []);
     // Read each time the section is opened: something may have been deleted since.
     useEffect(() => { if (active) void load(); }, [active, load]);
+    // A read the computer never answered is asked again when it does; one
+    // still out at the return is asked again if it then fails.
+    useReloadOnReturn(active && failed, load, reading);
 
     const restore = async (item: DeletedItem) => {
         const key = `${item.table}:${item.id}`;
