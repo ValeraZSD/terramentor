@@ -8,18 +8,18 @@
 // reader who scrolled to it met it halfway through. Video players and the
 // learning apps that show motion start on a still frame with a play button
 // over it; the reader starts it. So a drawn ```animation or ```p5 now arrives
-// paused on its frame, under a half-transparent veil holding one round Play
-// button (src/components/ui/PlayOverlay.tsx), and:
+// paused on its frame at half strength, under one Play button with an
+// outline mark (src/components/ui/PlayOverlay.tsx), and:
 //   - Play runs it from its start, and the strip's pause and replay take
-//     over, with focus on pause (the veil that held it is gone);
+//     over, with focus on pause (the button that held it is gone);
 //   - a drawing the reader asked for in this block (Draw it) plays on
 //     arrival: the press was the ask;
 //   - with motion reduced, everything arrives still, a press or not;
 //   - after Play, a resize or a theme change does not cover it again; a new
 //     source does;
-//   - a drawing that is not ready keeps its own states (no veil over an
+//   - a drawing that is not ready keeps its own states (no Play over an
 //     offer, a progress line or an error), and a graph or a widget is never
-//     veiled: they do not move by themselves.
+//     held: they do not move by themselves.
 //
 // Mounts the REAL VisualBlock and the REAL animation renderer in jsdom
 // (api/store/i18n stubbed; the SVG clock is a stand-in jsdom lacks). p5 runs
@@ -196,7 +196,7 @@ const check = (label, cond, extra = '') => {
 const settle = async (ms = 400) => { await act(async () => { await new Promise(r => setTimeout(r, ms)); }); };
 const text = () => host.textContent.replace(/\s+/g, ' ').trim();
 const click = async (el) => { if (!el) return; await act(async () => { el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); }); };
-const veil = () => host.querySelector('button[aria-label="Play the animation"], button[aria-label="Play the simulation"]');
+const playButton = () => host.querySelector('button[aria-label="Play the animation"], button[aria-label="Play the simulation"]');
 const stage = () => host.querySelector('.visual-block-stage');
 const scene = () => stage()?.querySelector('svg[viewBox]');
 const strip = () => [...(stage()?.querySelectorAll('div') ?? [])].find(d => /replay/.test(d.textContent || '') && d.querySelector('button'));
@@ -209,13 +209,13 @@ const resize = async (w) => {
 };
 
 // A background tab: the fade's end and its 400 ms fallback both wait. Only the
-// fading veil (PlayOverlay's PlayVeilLeaving) sets a 400 ms timer.
+// fading mark (PlayOverlay's PlayLeaving) sets a 400 ms timer.
 const holdFadeFallback = () => {
     const real = window.setTimeout;
     window.setTimeout = (fn, ms, ...rest) => (ms === 400 ? -1 : real.call(window, fn, ms, ...rest));
     return () => { window.setTimeout = real; };
 };
-const fading = () => host.querySelector('.vb-veil-leave');
+const fading = () => host.querySelector('.vb-play-leave');
 
 const SPEC = '<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="200" height="100" fill="#ffffff"/><circle cx="20" cy="50" r="8" fill="#0e7490"><animate attributeName="cx" values="20;180;20" dur="3s" repeatCount="indefinite"/></circle></svg>';
 const SPEC2 = SPEC.replace('r="8"', 'r="10"');
@@ -229,42 +229,47 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     check('the scene is drawn', !!scene(), text());
     check('…and held still', scene()?.__paused === true, `paused ${scene()?.__paused}`);
     check('…on its most drawn moment, not a blank start (0.55 of its 3 s loop)', Math.abs((scene()?.__t ?? -1) - 1.65) < 1e-6, `held at ${scene()?.__t}`);
-    check('a Play button covers it, named for what it plays', !!veil(), host.innerHTML.slice(0, 300));
-    const v = veil();
-    check('…the veil spans the stage it sits on (one button over the whole picture)', !!v && /(^|\s)absolute(\s|$)/.test(v.className) && /(^|\s)inset-0(\s|$)/.test(v.className), v?.className);
+    check('a Play button covers it, named for what it plays', !!playButton(), host.innerHTML.slice(0, 300));
+    const v = playButton();
+    check('…the button spans the stage it sits on (one button over the whole picture)', !!v && /(^|\s)absolute(\s|$)/.test(v.className) && /(^|\s)inset-0(\s|$)/.test(v.className), v?.className);
     check('…inside the card that clips it', !!v?.closest('.visual-block'));
+    check('…over the drawing at half strength (the stage is marked held)', stage()?.classList.contains('vb-held') === true && !stage()?.classList.contains('vb-release'), stage()?.className);
+    const mark = v?.querySelector('svg');
+    check('…its mark drawn in lines: a ring and a triangle, outlined in the theme\'s ink, no fill', mark?.getAttribute('fill') === 'none' && mark?.getAttribute('stroke') === 'currentColor' && !!mark?.querySelector('circle') && !!mark?.querySelector('polygon'), mark?.outerHTML?.slice(0, 200) ?? 'no mark');
     check('the strip\'s pause and replay wait under it, keeping their room', strip()?.style.visibility === 'hidden', strip()?.getAttribute('style') ?? 'no strip');
     const before = scene();
     v?.focus();
     const release = holdFadeFallback();
     await click(v);
     const leaving = fading();
-    check('…the veil\'s picture fades out over it, a picture and not a control (hidden from assistive tech, no button)', !!leaving && leaving.tagName === 'DIV' && leaving.getAttribute('aria-hidden') === 'true' && !leaving.querySelector('button, [tabindex]'), leaving?.outerHTML?.slice(0, 160) ?? 'no fading veil');
-    check('…never in the way: a press or a drag in the drawing\'s first moment reaches the drawing', /(^|\s)pointer-events-none(\s|$)/.test(leaving?.className ?? ''), leaving?.className ?? 'no fading veil');
-    const leavingDisc = leaving?.firstElementChild;
-    check('…its disc answers no hover or focus, and keeps its resting size when no pointer rested on it', !!leavingDisc && !/(^|\s)group(\s|$)/.test(leaving.className) && !/group-hover|group-focus|scale-105/.test(leavingDisc.className), `${leaving?.className} / ${leavingDisc?.className}`);
+    check('…Play brings the drawing back to full strength, on the fade\'s ease', !stage()?.classList.contains('vb-held') && stage()?.classList.contains('vb-release') === true, stage()?.className);
+    check('…its mark fades out over it, a picture and not a control (hidden from assistive tech, no button)', !!leaving && leaving.tagName === 'DIV' && leaving.getAttribute('aria-hidden') === 'true' && !leaving.querySelector('button, [tabindex]'), leaving?.outerHTML?.slice(0, 160) ?? 'no fading mark');
+    check('…never in the way: a press or a drag in the drawing\'s first moment reaches the drawing', /(^|\s)pointer-events-none(\s|$)/.test(leaving?.className ?? ''), leaving?.className ?? 'no fading mark');
+    const leavingMark = leaving?.firstElementChild;
+    check('…the fading mark answers no hover or focus, and keeps its resting size when no pointer rested on it', !!leavingMark && !/(^|\s)group(\s|$)/.test(leaving.className) && !/group-hover|group-focus|scale-105/.test(leavingMark.className), `${leaving?.className} / ${leavingMark?.className}`);
     await settle(200);
-    check('Play takes the veil away', !veil(), host.innerHTML.slice(0, 200));
+    check('Play takes the button away', !playButton(), host.innerHTML.slice(0, 200));
     check('…and runs the scene', scene()?.__paused === false, `paused ${scene()?.__paused}`);
     check('…from its start (a fresh copy of the scene)', !!scene() && scene() !== before);
     check('…the strip is back', strip()?.style.visibility !== 'hidden', strip()?.getAttribute('style') ?? 'no strip');
-    check('…and focus is on its pause button, not lost with the veil', window.document.activeElement === pauseButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
+    check('…and focus is on its pause button, not lost with the button', window.document.activeElement === pauseButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
     await act(async () => { fading()?.firstElementChild?.dispatchEvent(new window.AnimationEvent('animationend', { bubbles: true, animationName: 'spin' })); });
     check('…a part of it finishing an animation of its own does not end the fade', !!fading());
-    await act(async () => { fading()?.dispatchEvent(new window.AnimationEvent('animationend', { bubbles: true, animationName: 'vb-veil-leave' })); });
+    await act(async () => { fading()?.dispatchEvent(new window.AnimationEvent('animationend', { bubbles: true, animationName: 'vb-play-leave' })); });
     check('…its own fade ending takes it off the stage', !fading(), fading()?.outerHTML?.slice(0, 120));
+    check('…and the ease with it: a drawing\'s own changes of strength never ease', !stage()?.classList.contains('vb-release'), stage()?.className);
     release();
     const played = scene();
     await resize(560);
-    check('after Play, a new width redraws it playing, not covered again', !veil() && scene()?.__paused === false && scene() !== played, `veil ${!!veil()}, paused ${scene()?.__paused}, redrawn ${scene() !== played}`);
+    check('after Play, a new width redraws it playing, not covered again', !playButton() && scene()?.__paused === false && scene() !== played, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== played}`);
     m.render({ ...lessonProps, code: SPEC2 });
     // Twice: the source is debounced, and act flushes the debounced value only
     // when the first settle ends, so the render runs in the second.
     await settle(450);
     await settle(700);
-    check('a new source arrives still again', !!veil() && scene()?.__paused === true, `veil ${!!veil()}, paused ${scene()?.__paused}`);
-    await click(veil());
-    check('…its Play fades the veil out too', !!fading());
+    check('a new source arrives still again', !!playButton() && scene()?.__paused === true, `play ${!!playButton()}, paused ${scene()?.__paused}`);
+    await click(playButton());
+    check('…its Play fades the mark out too', !!fading());
     await settle(450);
     check('…which is gone after the fade, even where the fade never reports its end', !fading(), fading()?.outerHTML?.slice(0, 120));
     m.unmount();
@@ -279,7 +284,7 @@ console.log('\n--- a fade cut short stays gone ---');
     globalThis.__author.calls = [];
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
     await settle(600);
-    await click(veil());
+    await click(playButton());
     check('a fade under way (its end held back, as in a background tab)', !!fading());
     m.render({ ...lessonProps, code: BRIEF });
     await settle(450);
@@ -288,37 +293,37 @@ console.log('\n--- a fade cut short stays gone ---');
     globalThis.__author.answer = SPEC;
     await click(button(/Draw it/));
     await settle(700);
-    check('…and the drawing asked for there lands playing, with no fade over it', !!scene() && scene()?.__paused === false && !veil() && !fading(), `scene ${!!scene()}, paused ${scene()?.__paused}, veil ${!!veil()}, fading ${!!fading()}`);
+    check('…and the drawing asked for there lands playing, with no fade over it', !!scene() && scene()?.__paused === false && !playButton() && !fading(), `scene ${!!scene()}, paused ${scene()?.__paused}, play ${!!playButton()}, fading ${!!fading()}`);
     m.unmount();
     release();
 }
 
-console.log('\n--- what is not veiled ---');
+console.log('\n--- what is not held ---');
 {
     globalThis.__author.calls = [];
     let m = globalThis.__mount(host, { ...lessonProps, code: BRIEF });
     await settle(500);
-    check('a brief not drawn yet keeps its offer, with no veil over it', /Ready to draw from this description/.test(text()) && !veil(), text());
+    check('a brief not drawn yet keeps its offer, with no Play over it', /Ready to draw from this description/.test(text()) && !playButton(), text());
     globalThis.__author.answer = SPEC;
     await click(button(/Draw it/));
     await settle(700);
-    check('a drawing the reader asked for here plays when it lands', !!scene() && !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    check('a drawing the reader asked for here plays when it lands', !!scene() && !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
 
     globalThis.__author.calls = [];
     m = globalThis.__mount(host, { ...lessonProps, surface: 'assistant', code: BRIEF, autoBuild: true });
     await settle(700);
-    check('a drawing made without a press (a fresh answer) arrives still', !!scene() && !!veil(), `scene ${!!scene()}, veil ${!!veil()}`);
+    check('a drawing made without a press (a fresh answer) arrives still', !!scene() && !!playButton(), `scene ${!!scene()}, play ${!!playButton()}`);
     m.unmount();
 
     m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: '{"data":[{"fn":"x^2"}]}', live: false, surface: 'feed' });
     await settle(500);
-    check('a graph is never veiled: it does not move by itself', !!stage()?.querySelector('svg[data-drawn]') && !veil(), text());
+    check('a graph is never held: it does not move by itself', !!stage()?.querySelector('svg[data-drawn]') && !playButton(), text());
     m.unmount();
 
     m = globalThis.__mount(host, { ...lessonProps, code: '<svg viewBox="0 0 10 10"><circle r="1"/></svg>' });
     await settle(600);
-    check('a scene that fails to draw keeps its error card, with no veil', /Couldn't render/.test(text()) && !veil(), text());
+    check('a scene that fails to draw keeps its error card, with no Play', /Couldn't render/.test(text()) && !playButton(), text());
     m.unmount();
 }
 
@@ -337,16 +342,16 @@ console.log('\n--- a repaired drawing, written back as its source ---');
     m = globalThis.__mount(host, props);
     await settle(700);
     await settle(400);
-    check('a scene the model fixed is drawn, held under Play (nobody asked for it)', !!scene() && !!veil() && !!echo, `scene ${!!scene()}, veil ${!!veil()}, echo ${!!echo}, ${text().slice(0, 120)}`);
-    await click(veil());
+    check('a scene the model fixed is drawn, held under Play (nobody asked for it)', !!scene() && !!playButton() && !!echo, `scene ${!!scene()}, play ${!!playButton()}, echo ${!!echo}, ${text().slice(0, 120)}`);
+    await click(playButton());
     await settle(200);
     await act(async () => { echo?.(); });
     await settle(450);
     await settle(700);
-    check('…its fix, written back as the source after Play, does not cover it again', !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    check('…its fix, written back as the source after Play, does not cover it again', !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
     const beforeResize = scene();
     await resize(500);
-    check('…nor does a redraw at a new width after that', !veil() && scene()?.__paused === false && scene() !== beforeResize, `veil ${!!veil()}, paused ${scene()?.__paused}, redrawn ${scene() !== beforeResize}`);
+    check('…nor does a redraw at a new width after that', !playButton() && scene()?.__paused === false && scene() !== beforeResize, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== beforeResize}`);
     m.unmount();
     globalThis.__repairAnswer = '';
 }
@@ -360,16 +365,16 @@ console.log('\n--- motion reduced: still, a press or not ---');
     await settle(500);
     await click(button(/Draw it/));
     await settle(700);
-    check('a drawing asked for with Draw it still arrives still', !!scene() && !!veil() && scene()?.__paused === true, `veil ${!!veil()}, paused ${scene()?.__paused}`);
-    await click(veil());
+    check('a drawing asked for with Draw it still arrives still', !!scene() && !!playButton() && scene()?.__paused === true, `play ${!!playButton()}, paused ${scene()?.__paused}`);
+    await click(playButton());
     await settle(200);
-    check('…and Play is the explicit start it waits for', !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
-    check('…its veil goes at once, with no fade', !host.querySelector('.vb-veil-leave'), host.querySelector('.vb-veil-leave')?.outerHTML?.slice(0, 120));
+    check('…and Play is the explicit start it waits for', !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
+    check('…its Play button goes at once, with no fade, and the drawing is at full strength at once', !fading() && !stage()?.classList.contains('vb-held') && !stage()?.classList.contains('vb-release'), `${fading()?.outerHTML?.slice(0, 120)} / ${stage()?.className}`);
     // A redraw after Play (a new width, a theme change) must not read "motion
     // reduced" as "arrives still" again: the reader already asked it to move.
     const playedReduced = scene();
     await resize(globalThis.__widths.block - 80);
-    check('…and after Play, a new width redraws it still playing, not covered again', !veil() && scene()?.__paused === false && scene() !== playedReduced, `veil ${!!veil()}, paused ${scene()?.__paused}, redrawn ${scene() !== playedReduced}`);
+    check('…and after Play, a new width redraws it still playing, not covered again', !playButton() && scene()?.__paused === false && scene() !== playedReduced, `play ${!!playButton()}, paused ${scene()?.__paused}, redrawn ${scene() !== playedReduced}`);
     m.unmount();
     window.document.documentElement.removeAttribute('data-motion');
 }
@@ -396,47 +401,47 @@ console.log('\n--- a rebuild from "Fix this" is a new drawing: its own Play ---'
     window.document.documentElement.setAttribute('data-motion', 'reduce');
     let m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
     await settle(600);
-    await click(veil());
+    await click(playButton());
     await settle(200);
-    check('motion reduced: the first drawing plays after its Play', !!scene() && !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    check('motion reduced: the first drawing plays after its Play', !!scene() && !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
     await rebuild(SPEC2);
-    check('…the rebuilt drawing arrives held, under its own Play (the press was on the old one)', radius() === '10' && !!veil() && scene()?.__paused === true, `r ${radius()}, veil ${!!veil()}, paused ${scene()?.__paused}`);
-    await click(veil());
+    check('…the rebuilt drawing arrives held, under its own Play (the press was on the old one)', radius() === '10' && !!playButton() && scene()?.__paused === true, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
+    await click(playButton());
     await settle(200);
-    check('…and its Play starts it', radius() === '10' && !veil() && scene()?.__paused === false, `r ${radius()}, veil ${!!veil()}, paused ${scene()?.__paused}`);
+    check('…and its Play starts it', radius() === '10' && !playButton() && scene()?.__paused === false, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
     window.document.documentElement.removeAttribute('data-motion');
 
     m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
     await settle(600);
     await rebuild(SPEC2);
-    check('motion on: a rebuild they asked for plays when it lands, with no veil', radius() === '10' && !veil() && scene()?.__paused === false, `r ${radius()}, veil ${!!veil()}, paused ${scene()?.__paused}`);
+    check('motion on: a rebuild they asked for plays when it lands, with no Play', radius() === '10' && !playButton() && scene()?.__paused === false, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
     globalThis.__repairAnswer = '';
 }
 
 console.log('\n--- Play on the old picture while a new source is drawn ---');
 {
-    // A new source is drawn behind the old picture, which keeps its veil until
+    // A new source is drawn behind the old picture, which keeps its Play until
     // the swap. A press there plays the old picture; the new one is a
     // different drawing and arrives held, under its own Play.
     const radius = () => scene()?.querySelector('circle')?.getAttribute('r');
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
     await settle(600);
-    check('the first source is held under Play', radius() === '8' && !!veil(), `r ${radius()}, veil ${!!veil()}`);
+    check('the first source is held under Play', radius() === '8' && !!playButton(), `r ${radius()}, play ${!!playButton()}`);
     let open;
     globalThis.__imageGate = new Promise(r => { open = r; });
     m.render({ ...lessonProps, code: SPEC2 });
     await settle(450);
     await settle(200);
-    check('…while the new source is drawn, the old picture and its veil stay', radius() === '8' && !!veil(), `r ${radius()}, veil ${!!veil()}`);
-    await click(veil());
+    check('…while the new source is drawn, the old picture and its Play stay', radius() === '8' && !!playButton(), `r ${radius()}, play ${!!playButton()}`);
+    await click(playButton());
     await settle(100);
-    check('…its Play plays the old picture', radius() === '8' && !veil() && scene()?.__paused === false, `r ${radius()}, veil ${!!veil()}, paused ${scene()?.__paused}`);
+    check('…its Play plays the old picture', radius() === '8' && !playButton() && scene()?.__paused === false, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     globalThis.__imageGate = null;
     open();
     await settle(700);
-    check('…and the new drawing arrives held, under its own Play', radius() === '10' && !!veil() && scene()?.__paused === true, `r ${radius()}, veil ${!!veil()}, paused ${scene()?.__paused}`);
+    check('…and the new drawing arrives held, under its own Play', radius() === '10' && !!playButton() && scene()?.__paused === true, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
 }
 
@@ -447,7 +452,7 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('the display sketch is built still when the shell holds it, and moving when the reader set it moving', /buildSketchDoc\(sketch, token, false, themeJs, \{ still: held, moving: ctx\.still === false \}\)/.test(p5), 'no still display doc');
     check('…stops after its first frame, unless Play came first', /if \(STILL && !playAsked && window\.noLoop\) hold\(\);/.test(p5));
     check('…and runs on the host\'s Play, the one new message it accepts', /e\.data\.type === 'play'/.test(p5) && /if \(window\.loop\) resume\(\);/.test(p5));
-    check('…its own reduced-motion stop is kept only for a sketch nobody veils and nobody set moving', /const stopForMotion = !still && !moving && motionReduced\(\);/.test(p5) && /if \(\$\{stopForMotion \? 'true' : 'false'\} && window\.noLoop\) \{\s*hold\(\);/.test(p5));
+    check('…its own reduced-motion stop is kept only for a sketch nobody holds and nobody set moving', /const stopForMotion = !still && !moving && motionReduced\(\);/.test(p5) && /if \(\$\{stopForMotion \? 'true' : 'false'\} && window\.noLoop\) \{\s*hold\(\);/.test(p5));
     check('…and its tap to play resumes the same way', /p\.addEventListener\('click', function \(\) \{ p\.remove\(\); resume\(\); \}\)/.test(p5));
     // Time runs on through noLoop(): without the held clock the first frame
     // after Play has a deltaTime, a millis() and a Date.now() that count the
@@ -486,18 +491,23 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
         page.real += 10;
         check('…a second hold leaves out both waits', Math.abs(now() - at.perf - 27) < 1e-6 && wall() - at.wall === 27, `perf +${now() - at.perf}, wall +${wall() - at.wall}`);
     }
-    check('…and under the veil the sketch is out of reach (Tab and a screen reader) until Play', /if \(held\) frame\.inert = true;/.test(p5) && /const play = \(\) => \{[^}]*frame\.inert = false;/.test(p5));
+    check('…and under the Play button the sketch is out of reach (Tab and a screen reader) until Play', /if \(held\) frame\.inert = true;/.test(p5) && /const play = \(\) => \{[^}]*frame\.inert = false;/.test(p5));
     check('the renderer hands the shell its Play', /ctx\.onStill\?\.\(/.test(p5));
-    check('the shell veils both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
+    check('the shell holds both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
     const css = read('src/index.css');
     const overlay = read('src/components/ui/PlayOverlay.tsx');
-    check('the fading veil\'s disc keeps the size the press left it, grown under a resting pointer (no shrink as it fades)', /onPlay\(e\.currentTarget\.matches\(':hover'\)\)/.test(overlay) && /lifted && 'can-hover:motion-on:scale-105'/.test(overlay) && /hovered \? 'lifted' : 'rest'/.test(block));
-    check('the veil\'s fade is short and stops for reduced motion',/\.vb-veil-leave \{\s*animation: vb-veil-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-veil-leave \{\s*animation: none;/.test(css));
-    check('source: the veil button sets forced-colors:outline-0 (Tailwind 3 outline-none is a transparent outline, which forced colours paint)', /'group cursor-pointer outline-none forced-colors:outline-0'/.test(overlay));
-    const veilFill = overlay.match(/'bg-white\/(\d+) dark:bg-slate-900\/(\d+)'/);
-    check('the dark veil is lighter than the light one (the drawing has less contrast to lose)', !!veilFill && Number(veilFill[2]) < Number(veilFill[1]));
-    check('Higher contrast and forced colours draw no veil, in either theme: the drawing keeps its full strength and the disc alone says it waits (the attribute out-ranks `.dark .dark:bg-…`; under forced colours `html.dark` is needed)', /html\[data-contrast="more"\] \.vb-veil \{\s*background-color: transparent;/.test(css) && /@media \(forced-colors: active\) \{\s*html \.vb-veil,\s*html\.dark \.vb-veil \{\s*background-color: transparent;/.test(css));
-    check('the disc wears a rim of the stage paper in both themes, in the fading copy too, so it stays a disc where it crosses a line of its own colour', /^[ \t]*'ring-1 ring-white dark:ring-slate-900 ring-offset-2 ring-offset-white dark:ring-offset-slate-900',/m.test(overlay) && /live && 'group-focus-visible:ring-2 group-focus-visible:ring-accent'/.test(overlay));
+    check('the fading mark keeps the size the press left it, grown under a resting pointer (no shrink as it fades)', /onPlay\(e\.currentTarget\.matches\(':hover'\)\)/.test(overlay) && /lifted && 'can-hover:motion-on:scale-105'/.test(overlay) && /hovered \? 'lifted' : 'rest'/.test(block));
+    check('the mark\'s fade is short and stops for reduced motion', /\.vb-play-leave \{\s*animation: vb-play-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-play-leave \{\s*animation: none;/.test(css));
+    check('source: the Play button sets forced-colors:outline-0 (Tailwind 3 outline-none is a transparent outline, which forced colours paint)', /'group cursor-pointer outline-none forced-colors:outline-0'/.test(overlay));
+    check('held, the drawing is at half strength and half colour, toward the stage paper in either theme (not brightness, which greys a light stage)', /\.visual-block-stage\.vb-held > \* \{\s*opacity: 0\.5;\s*filter: saturate\(0\.5\);\s*\}/.test(css) && !/vb-held[^{]*\{[^}]*brightness/.test(css));
+    const leave = css.match(/\.vb-play-leave \{\s*animation: vb-play-leave (\d+)ms (cubic-bezier\([^)]*\))/);
+    const back = css.match(/\.visual-block-stage\.vb-release > \* \{\s*transition: opacity (\d+)ms (cubic-bezier\([^)]*\)), filter (\d+)ms (cubic-bezier\([^)]*\));/);
+    check('…and Play brings it back on the mark\'s own fade, the same length and ease', !!leave && !!back && back[1] === leave[1] && back[3] === leave[1] && back[2] === leave[2] && back[4] === leave[2], `${leave?.slice(1)} / ${back?.slice(1)}`);
+    check('…its class set in the same frame as the swap, before the state that renders it', /el\.classList\.toggle\('vb-held', heldBy\.play != null\);\s*setHeld\(heldBy\.play != null\);/.test(block) && /\$\{held \? 'vb-held' : ''\} \$\{playLeaving \? 'vb-release' : ''\}/.test(block));
+    check('Higher contrast and forced colours do not dim it: the drawing keeps its full strength and the mark alone says it waits', /html\[data-contrast="more"\] \.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*filter: none;/.test(css) && /@media \(forced-colors: active\) \{\s*\.visual-block-stage\.vb-held > \* \{\s*opacity: 1;\s*filter: none;/.test(css));
+    check('the mark is the theme\'s ink on a disc of the stage paper, both themes, never the accent', /'block h-16 w-16 rounded-full bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100'/.test(overlay) && /'forced-colors:bg-\[ButtonFace\] forced-colors:text-\[ButtonText\]'/.test(overlay) && !/(text|bg|stroke|fill)-accent/.test(overlay.replace(/group-focus-visible:ring-accent/g, '')));
+    check('…drawn in lines, ring and triangle (an outline play, no filled shape)', /<svg viewBox="0 0 24 24" className="h-full w-full" fill="none" stroke="currentColor"/.test(overlay) && /<circle cx="12" cy="12" r="10" \/>/.test(overlay) && /<polygon points="9\.5 7\.5 17 12 9\.5 16\.5" \/>/.test(overlay));
+    check('…its focus an accent ring set off by the stage paper', /live && 'group-focus-visible:ring-2 group-focus-visible:ring-accent group-focus-visible:ring-offset-2 ring-offset-white dark:ring-offset-slate-900'/.test(overlay));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the OS will */ }

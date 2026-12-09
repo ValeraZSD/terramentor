@@ -1390,36 +1390,47 @@ pre:has(> .visual-block) {
 .visual-block-stage.vb-arrive {
   animation: vb-arrive 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
-/* A still drawing's Play veil (ui/PlayOverlay) arrives WITH the stage it
-   covers, on the same curve: shown at once, it was a pale sheet over an empty
-   card for the stage's first frames. */
-.vb-veil.vb-arrive {
+/* A still drawing's Play mark (ui/PlayOverlay) arrives WITH the stage it
+   sits on, on the same curve: shown at once, it hung over an empty card for
+   the stage's first frames. */
+.vb-play.vb-arrive {
   animation: vb-arrive 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
-/* Play pressed: the veil's picture (ui/PlayOverlay `PlayVeilLeaving`) fades
-   out over the drawing that has started, shorter than it came and easing in,
-   so the press answers at once and the picture brightens rather than blinks. */
-.vb-veil-leave {
-  animation: vb-veil-leave 160ms cubic-bezier(0.4, 0, 1, 1) both;
+/* Held under Play, the drawing waits at half strength: half way to the
+   stage's paper and half its colour, so the mark reads first and the picture
+   is plainly not running yet. Toward the paper rather than brightness(0.5),
+   which turned the white stage grey: lighter on light paper, darker on dark. */
+.visual-block-stage.vb-held > * {
+  opacity: 0.5;
+  filter: saturate(0.5);
 }
-@keyframes vb-veil-leave {
+/* Play pressed: the mark (ui/PlayOverlay `PlayLeaving`) fades out over the
+   drawing that has started while the drawing comes back to full strength,
+   shorter than they came and easing in, so the press answers at once and the
+   picture brightens rather than blinks. Only then: a drawing's own opacity
+   changes never ease. */
+.vb-play-leave {
+  animation: vb-play-leave 160ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+@keyframes vb-play-leave {
   from { opacity: 1; }
   to { opacity: 0; }
 }
-/* Higher contrast and forced colours: no veil at all. The paused drawing keeps
-   its full strength (the palette's 3:1 for every line: any veil takes a line
-   near that floor under it, 12% left a dark-theme line at 2.9:1) and the disc
-   alone says it waits; it keeps 3:1 against the stage, and its own edge under
-   forced colours. The attribute already out-ranks the `dark:` fill
-   (`.dark .dark\:bg-…`); under forced colours plain `html .vb-veil` does not,
-   so the `html.dark` line is load-bearing. */
-html[data-contrast="more"] .vb-veil {
-  background-color: transparent;
+.visual-block-stage.vb-release > * {
+  transition: opacity 160ms cubic-bezier(0.4, 0, 1, 1), filter 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+/* Higher contrast and forced colours: no dimming at all. The held drawing
+   keeps its full strength (the palette's 3:1 for every line: any fade takes a
+   line near that floor under it, 12% left a dark-theme line at 2.9:1) and the
+   mark alone says it waits, on its own disc of paper. */
+html[data-contrast="more"] .visual-block-stage.vb-held > * {
+  opacity: 1;
+  filter: none;
 }
 @media (forced-colors: active) {
-  html .vb-veil,
-  html.dark .vb-veil {
-    background-color: transparent;
+  .visual-block-stage.vb-held > * {
+    opacity: 1;
+    filter: none;
   }
 }
 /* Delay and duration arrive inline from arrival.ts (they win over the
@@ -1441,11 +1452,11 @@ html[data-contrast="more"] .vb-veil {
     vb-edge-draw-back 560ms cubic-bezier(0.3, 0, 0.35, 1) both;
 }
 html[data-motion="reduce"] .visual-block-stage.vb-arrive,
-html[data-motion="reduce"] .vb-veil.vb-arrive,
+html[data-motion="reduce"] .vb-play.vb-arrive,
 html[data-motion="reduce"] .visual-block-stage.vb-arrive [data-vb-arrive] {
   animation: none;
 }
-html[data-motion="reduce"] .vb-veil-leave {
+html[data-motion="reduce"] .vb-play-leave {
   animation: none;
   opacity: 0;
 }

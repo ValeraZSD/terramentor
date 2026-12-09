@@ -56,7 +56,7 @@ const MAX_HEIGHT = 560;
  * p5's frame clock (deltaTime) reads the requestAnimationFrame timestamp,
  * millis() reads performance.now(), and a sketch may read performance.now()
  * or Date.now() itself. Each of them leaves out the time held, so a sketch
- * that moves by any of them goes on from the frame shown under the veil
+ * that moves by any of them goes on from the frame shown under Play
  * instead of leaping by the wait. A calendar read (new Date(), hour()) keeps
  * the real time of day. tools/still-first-gates.mjs runs this text as is.
  */
@@ -110,9 +110,9 @@ function legend(entries) {
  * behind an explicit Play overlay.
  *
  * `still`: the host holds this sketch under its own Play button (the shell's
- * veil, VisualBlock): it stops after its first frame and runs when the host
+ * ui/PlayOverlay, VisualBlock): it stops after its first frame and runs when the host
  * posts `play`, and its own reduced-motion overlay is left out, since the
- * veil is that overlay. `moving`: the host says the reader already asked for
+ * button is that overlay. `moving`: the host says the reader already asked for
  * it to run (`ctx.still === false`), so reduced motion does not stop it again
  * when it is drawn anew (a resize, a theme change).
  */
@@ -463,7 +463,7 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
         frame.inert = false;
         frame.contentWindow?.postMessage({ __p5: token, type: 'play' }, '*');
     };
-    // Under the veil a sketch's own controls (a slider, a button) are out of
+    // Under the Play button a sketch's own controls (a slider, a button) are out of
     // reach until the Play that covers them: not by Tab, and not by a screen
     // reader's own reading either (a tabindex alone keeps only Tab out).
     if (held) frame.inert = true;

@@ -106,7 +106,7 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
 
     let current: SVGSVGElement | null = null;
     // Held for the shell's Play (`ctx.still`): drawn, on its poster frame, with
-    // the strip's controls waiting under the veil until the reader starts it.
+    // the strip's controls waiting under the Play button until the reader starts it.
     let held = !!ctx.still;
     // WCAG 2.3.3: motion-sensitive users get a still frame + an explicit Play,
     // unless the shell says the reader already pressed it (`still: false`,
@@ -211,7 +211,7 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     setTimeout(fitWhenLaidOut, 0);
 
     // The shell's Play: the scene from its start, the strip back, and focus
-    // on pause, so a keyboard reader is not dropped when the veil goes.
+    // on pause, so a keyboard reader is not dropped when the button goes.
     if (held) {
         ctx.onStill?.(() => {
             untouched = false;

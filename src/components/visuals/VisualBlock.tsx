@@ -21,7 +21,7 @@ import { FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { motionReduced } from '../../utils/accessibility';
-import PlayOverlay, { PlayVeilLeaving } from '../ui/PlayOverlay';
+import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
 
 /** Kinds rendered inside a sandboxed iframe, whose pixels the page cannot read. */
 const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'widget']);
@@ -33,7 +33,7 @@ const INTERACTIVE_KINDS: ReadonlySet<string> = new Set(['animation', 'p5', 'widg
 // button (ui/PlayOverlay): one that started the moment it was drawn played its
 // first loop to nobody when it was further down a lesson, and met a reader
 // who scrolled to it halfway through. A graph, a diagram or a widget never
-// moves on its own, so it is never veiled.
+// moves on its own, so it is never held.
 const STILL_KINDS = new Set(['animation', 'p5']);
 
 /**
@@ -455,13 +455,13 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     /** The drawing on the stage is held still, and this plays it. */
     const [held, setHeld] = useState(false);
     const playRef = useRef<(() => void) | null>(null);
-    /** Play was pressed with motion on: the veil's picture fades out over the started drawing ('lifted': its disc grown under a resting pointer). */
-    const [veilLeaving, setVeilLeaving] = useState<'rest' | 'lifted' | null>(null);
-    const veilGone = useCallback(() => setVeilLeaving(null), []);
+    /** Play was pressed with motion on: the mark fades out over the started drawing ('lifted': grown under a resting pointer). */
+    const [playLeaving, setPlayLeaving] = useState<'rest' | 'lifted' | null>(null);
+    const playGone = useCallback(() => setPlayLeaving(null), []);
     // Held again (a new source), or the stage gave way to an offer, a progress
     // line or an error, before the fade ended: that fade is over, and must not
     // come back over a drawing that lands later.
-    useEffect(() => { if (held || status !== 'ok') setVeilLeaving(null); }, [held, status]);
+    useEffect(() => { if (held || status !== 'ok') setPlayLeaving(null); }, [held, status]);
 
     const debouncedCode = useDebounced(code, 350);
     // What we actually render: the AI-repaired spec if we have one, else the source.
@@ -687,7 +687,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         runRevise(activeCode, text, feedbackId);
     };
 
-    /** The veil's Play: the renderer runs its drawing from the start. */
+    /** The Play button's press: the renderer runs its drawing from the start. */
     const playStill = (hovered: boolean) => {
         const play = playRef.current;
         // Pressed on the picture of an older source while a new one is drawn:
@@ -699,8 +699,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         playRef.current = null;
         play?.();
         setHeld(false);
-        setVeilLeaving(motionReduced() ? null : hovered ? 'lifted' : 'rest');
-        // The veil had focus and is going: an animation hands it to its pause
+        setPlayLeaving(motionReduced() ? null : hovered ? 'lifted' : 'rest');
+        // The button had focus and is going: an animation hands it to its pause
         // button; a sketch's controls are inside its frame, so the stage takes it.
         const stage = containerRef.current;
         if (stage && !stage.contains(document.activeElement)) stage.focus({ preventScroll: true });
@@ -951,7 +951,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 if (lookupOnly) lookupOnlyRef.current = false;
                 el.replaceChildren(...Array.from(scratch.childNodes));
                 shownGenRef.current = gen;
-                // The veil goes on or off with the picture it covers, never
+                // Play goes on or off with the picture it holds, never
                 // before it: until the swap the old picture is still showing.
                 // Play pressed on the old picture while this one was drawn
                 // (a resize, a theme change): this one plays.
@@ -960,6 +960,10 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     heldBy.play = null;
                 }
                 playRef.current = heldBy.play;
+                // Dimmed in the same frame as the swap (index.css `.vb-held`):
+                // the state's class comes a render later, and a held drawing
+                // shown at full strength first would flash.
+                el.classList.toggle('vb-held', heldBy.play != null);
                 setHeld(heldBy.play != null);
                 if (!hasRenderedRef.current) {
                     // First paint: let it arrive. A diagram's parts are stamped
@@ -1370,7 +1374,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     aria-label={twin.title ? `${label}: ${twin.title}` : label}
                     aria-describedby={status === 'ok' && twinHasBody(twin) ? twinId : undefined}
                     tabIndex={status === 'ok' ? 0 : -1}
-                    className={`visual-block-stage overflow-x-auto p-2 sm:p-3 bg-white dark:bg-slate-900 ${FOCUS_RING} ${status === 'ok' ? '' : 'hidden'} ${arriving ? 'vb-arrive' : ''}`}
+                    className={`visual-block-stage overflow-x-auto p-2 sm:p-3 bg-white dark:bg-slate-900 ${FOCUS_RING} ${status === 'ok' ? '' : 'hidden'} ${arriving ? 'vb-arrive' : ''} ${held ? 'vb-held' : ''} ${playLeaving ? 'vb-release' : ''}`}
                 />
                 {/* A drawing that moves arrives still, and this is its start
                     (STILL_KINDS). Over the stage only: the toolbar above stays
@@ -1382,7 +1386,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         arriving={arriving}
                     />
                 )}
-                {status === 'ok' && !held && veilLeaving && <PlayVeilLeaving lifted={veilLeaving === 'lifted'} onDone={veilGone} />}
+                {status === 'ok' && !held && playLeaving && <PlayLeaving lifted={playLeaving === 'lifted'} onDone={playGone} />}
             </div>
             {status === 'ok' && twinHasBody(twin) && <TwinText id={twinId} twin={twin} />}
 
