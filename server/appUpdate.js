@@ -431,7 +431,7 @@ export async function stageUpdate({
         // copy followed while it downloaded: on Nightly that can be a stable
         // release, which a later switch to Stable still takes.
         schema: 1, version: latest.version, tag: latest.tag, channel: manifest.channel, platform, from: current,
-        files: ref.files, mode: staged.mode, bytes: staged.bytes, stagedAt: new Date().toISOString(),
+        files: ref.files, mode: staged.mode, bytes: staged.bytes, twinsDownloaded: staged.twinsDownloaded || 0, stagedAt: new Date().toISOString(),
     };
     // The signed manifest as it arrived, for the updater: it checks the
     // signature again and takes the file list's hash from these bytes, never
@@ -579,7 +579,9 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
     await Promise.all(Array.from({ length: 4 }, maker));
     if (makeFailure) throw makeFailure.error;
     await fetchEntries(missed);
-    return { list, mode: 'delta', bytes: fetched };
+    // Counted for the log: a runtime whose compression differs from the
+    // build's makes every twin a download, and that should show.
+    return { list, mode: 'delta', bytes: fetched, twinsDownloaded: missed.length };
 
     /** Download these entries: coalesced into reads, RANGE_LANES at a time,
      *  each file checked against the list as its read arrives. One read
@@ -741,7 +743,8 @@ export function startDownload({ latest, appRoot = APP_ROOT, current, fetchImpl, 
             return;
         }
         mine.phase = 'ready';
-        log.log?.(`[update] ${ready.version} is ready (${ready.mode}, ${(ready.bytes / 1e6).toFixed(1)} MB downloaded)`);
+        const twins = ready.twinsDownloaded ? `; ${ready.twinsDownloaded} compressed copies made here differed from the release's and were downloaded` : '';
+        log.log?.(`[update] ${ready.version} is ready (${ready.mode}, ${(ready.bytes / 1e6).toFixed(1)} MB downloaded${twins})`);
     }, (e) => {
         // Stopped by the person: back to "available", and what arrived stays
         // (staged files, a .part) so the next press continues from there.

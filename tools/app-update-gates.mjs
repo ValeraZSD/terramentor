@@ -657,6 +657,7 @@ try {
     check('a twin made the build\'s way is made here, not downloaded', r.mode === 'delta' && !read(entry('dist/assets/big.js.gz')) && !read(entry('dist/assets/big.js.br')) && read(entry('dist/assets/big.js')),
         `${r.mode}; gz ${read(entry('dist/assets/big.js.gz'))}, br ${read(entry('dist/assets/big.js.br'))}`);
     check('…one made another way is downloaded', read(entry('dist/assets/odd.js.br')));
+    check('…and counted, for the log line that says so', r.twinsDownloaded === 1, String(r.twinsDownloaded));
     check('…and the staged tree is the release, file for file', await core.verifyTree(nextDir, core.parseFileList(readFileSync(join(srcT, 'files.json'), 'utf8'))) === null);
     rmSync(join(appA, '.update'), { recursive: true, force: true });
 }
