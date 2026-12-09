@@ -243,18 +243,24 @@ const found = clientFences.map((pair) => {
     return `${name}=${got[0]?.kind ?? 'none'}`;
 }).sort();
 eq('…and finds a brief under each of them', found, clientFences);
-// …and reads them as the card's Markdown does (react-markdown parses with
-// mdast-util-from-markdown): the same briefs, with the same text, so the
-// drawing is cached under the hash the card asks for.
-const { fromMarkdown } = await import('mdast-util-from-markdown');
+// …and reads them as the card's Markdown does: react-markdown with the card's
+// own remark plugins, rendered here, so the same briefs come out with the same
+// text and the drawing is cached under the hash the card asks for.
+const markdownSrc = readFileSync(new URL('../src/components/Markdown.tsx', import.meta.url), 'utf8');
+check('source: the card still parses with remark-gfm, remark-math and remark-breaks (the plugins this check renders with)', markdownSrc.includes('remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}'));
+const { createElement } = await import('react');
+const { renderToStaticMarkup } = await import('react-dom/server');
+const { default: ReactMarkdown } = await import('react-markdown');
+const remarkPlugins = await Promise.all(['remark-gfm', 'remark-math', 'remark-breaks'].map(async (name) => (await import(name)).default));
 const clientKind = new Map(clientFences.map(p => p.split('=')));
 const cardBriefs = (md) => {
     const seen = [];
-    const walk = (n) => {
-        if (n.type === 'code' && clientKind.has(String(n.lang || '').toLowerCase())) seen.push(`${clientKind.get(n.lang.toLowerCase())}:${n.value.trim()}`);
-        for (const c of n.children || []) walk(c);
+    const code = ({ className, children }) => {
+        const lang = /(?:^|\s)language-(\S+)/.exec(className || '')?.[1]?.toLowerCase();
+        if (lang && clientKind.has(lang)) seen.push(`${clientKind.get(lang)}:${String(children).trim()}`);
+        return null;
     };
-    walk(fromMarkdown(md));
+    renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins, components: { code } }, md));
     return seen;
 };
 const indentIn = (text, pad) => text.split('\n').map(l => pad + l).join('\n');
@@ -482,10 +488,11 @@ drawCalls.length = 0; asked.length = 0;
 const stopWait = new AbortController();
 const waiting = drawAhead({ kind: 'animation', brief: WAITED, hash: hW, signal: stopWait.signal, retry: retryOn(60_000) }).catch(err => ({ threw: String(err?.message || err) }));
 await until(() => asked.length === 1);
-const stoppedAt = Date.now();
 stopWait.abort();
+// "At once" is the race: 3 s against a 60 s wait, so a wait that outlives the
+// stop answers 'still waiting' however loaded the machine is.
 const waitedOut = await Promise.race([waiting, new Promise(r => setTimeout(() => r('still waiting'), 3000))]);
-check('a feed stopped during the retry\'s wait ends the drawing at once, cancelled', waitedOut?.cancelled === true && Date.now() - stoppedAt < 3000, `${JSON.stringify(waitedOut)} after ${Date.now() - stoppedAt} ms`);
+check('a feed stopped during the retry\'s wait ends the drawing at once, cancelled', waitedOut?.cancelled === true, JSON.stringify(waitedOut));
 check('…and lets go of the brief', drawingAhead(hW) === null);
 
 // A press that joined the feed's drawing still wants its picture when the
