@@ -81,8 +81,8 @@ const VEIL = cx(
     // 40% in light: the picture reads as waiting and stays legible. 25% in
     // dark, where a drawing has less contrast to lose: the accent wave is
     // 3.35:1 on the dark stage (5.36:1 on white), 40% left it at 2.0:1 and
-    // 25% keeps it at 2.4:1, near the light theme's 2.5:1. Higher contrast halves
-    // both (index.css `.vb-veil`).
+    // 25% keeps it at 2.4:1, near the light theme's 2.5:1. Higher contrast and
+    // forced colours draw no veil at all (index.css `.vb-veil`).
     'bg-white/40 dark:bg-slate-900/25',
 );
 

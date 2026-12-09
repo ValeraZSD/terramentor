@@ -1406,13 +1406,20 @@ pre:has(> .visual-block) {
   from { opacity: 1; }
   to { opacity: 0; }
 }
-/* Higher contrast: the paused drawing stays near full strength and the disc
-   alone says it waits (the disc keeps 3:1 against the stage either way). */
-html[data-contrast="more"] .vb-veil {
-  background-color: rgb(var(--c-white) / 0.2);
-}
+/* Higher contrast and forced colours: no veil at all. The paused drawing keeps
+   its full strength (the palette's 3:1 for every line: any veil takes a line
+   near that floor under it, 12% left a dark-theme line at 2.9:1) and the disc
+   alone says it waits; it keeps 3:1 against the stage, and its own edge under
+   forced colours. `html.dark` out-ranks the `dark:` fill. */
+html[data-contrast="more"] .vb-veil,
 html[data-contrast="more"].dark .vb-veil {
-  background-color: rgb(var(--c-slate-900) / 0.12);
+  background-color: transparent;
+}
+@media (forced-colors: active) {
+  html .vb-veil,
+  html.dark .vb-veil {
+    background-color: transparent;
+  }
 }
 /* Delay and duration arrive inline from arrival.ts (they win over the
    shorthand's own zero/defaults — inline longhands out-rank a stylesheet). */
