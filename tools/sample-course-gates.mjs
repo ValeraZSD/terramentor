@@ -68,6 +68,8 @@ process.env.VAULT_ROOT = join(scratch, 'vault');
 // socket, under every client (fetch, undici, http, https, tls), and installed
 // before any server module loads, so a client a module captured at load is
 // counted too. A control below proves the counter sees each kind of client.
+// Counted, then refused: no socket is opened, the client gets an error (the
+// gates run with no network, and the controls must not reach one either).
 let outbound = 0;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const realConnect = net.Socket.prototype.connect;
@@ -76,8 +78,26 @@ net.Socket.prototype.connect = function (...args) {
     if (Array.isArray(a)) a = a[0];
     const host = typeof a === 'number' ? (typeof args[1] === 'string' ? args[1] : 'localhost')
         : a && typeof a === 'object' ? (a.path ? null : (a.host ?? 'localhost')) : null;
-    if (host && !LOOPBACK.has(String(host).toLowerCase())) outbound++;
+    if (host && !LOOPBACK.has(String(host).toLowerCase())) {
+        outbound++;
+        const refused = Object.assign(new Error(`connect ECONNREFUSED ${host} (the gate allows loopback only)`), { code: 'ECONNREFUSED' });
+        process.nextTick(() => this.destroy(refused));
+        return this;
+    }
     return realConnect.apply(this, args);
+};
+
+// The clock is PINNED, never read: Today's choice of what to serve, card due
+// dates and the study day all read it. Pinned to a Monday at noon UTC and
+// then running, so code that times itself (timeouts, the study clock) still
+// sees time pass. SQL's own clock is not pinned.
+const PINNED_MS = Date.parse('2026-03-02T12:00:00Z');
+const RealDate = globalThis.Date;
+const startedAt = RealDate.now();
+const pinnedNow = () => PINNED_MS + (RealDate.now() - startedAt);
+globalThis.Date = class PinnedDate extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [pinnedNow()])); }
+    static now() { return pinnedNow(); }
 };
 
 const { default: db } = await import(B + 'database.js');
@@ -298,6 +318,10 @@ try {
             calls.fail = false; calls.n = 0;
             const done = await Promise.allSettled([A.addSampleCourse(), A.addSampleCourse()]);
             check('after a failure a press imports again, and two at once import once', calls.n === 1 && done.every(r => r.status === 'fulfilled'), `${calls.n} imports, ${done.map(r => r.status)}`);
+            // The feed's reload takes the card away and may bring a new one
+            // back: its press after an import that worked imports nothing.
+            const again = await A.addSampleCourse().then(() => 'fulfilled', () => 'rejected');
+            check('a press after an import that worked imports nothing more', calls.n === 1 && again === 'fulfilled', `${calls.n} imports, ${again}`);
         }
     }
 } catch (err) {
@@ -305,6 +329,7 @@ try {
     console.log(`  FAIL  ${err?.stack || err}`);
 } finally {
     net.Socket.prototype.connect = realConnect;
+    globalThis.Date = RealDate;
     await new Promise(ok => appServer.close(ok));
     db.close();
     rmSync(scratch, { recursive: true, force: true });
