@@ -183,6 +183,16 @@ section('1. what pendingVisual picks');
 check('the setting defaults to on, like the other prepare-ahead switches', getFeedSettings().drawAhead === true, JSON.stringify(getFeedSettings()));
 eq('the first undrawn brief of the first unread lesson, read as the renderer reads it', picked(), want('animation', hA, l2));
 check('…and it hands over the brief itself, word for word', pendingVisual(node)?.brief === ANIM, JSON.stringify(pendingVisual(node)?.brief));
+{
+    // The burst asks this of every topic on every pass (pickTarget), so the
+    // lessons it reads come from a statement compiled once per shape.
+    const realPrepare = db.prepare;
+    let compiled = 0;
+    db.prepare = function (sql) { if (/FROM feed_items/.test(sql) && /kind = 'lesson'/.test(sql) && /ORDER BY seq/.test(sql)) compiled++; return realPrepare.call(this, sql); };
+    try { for (let i = 0; i < 3; i++) { pendingVisual(node); pendingVisual(node, { near: true }); } }
+    finally { db.prepare = realPrepare; }
+    check('…reading the lessons through statements compiled once, not on every call', compiled <= 2, `${compiled} compiles over 6 calls`);
+}
 
 setSetting('feed_draw_ahead', 'false');
 check('switched off in Settings: nothing is drawn ahead', getFeedSettings().drawAhead === false && pendingVisual(node) === null);

@@ -965,13 +965,7 @@ const NEAR_VISUAL_LESSONS = 2;
  */
 export function pendingVisual(nodeId, { near = false } = {}) {
     if (!getFeedSettings().drawAhead) return null;
-    const lessons = db.prepare(`
-        SELECT id, content, meta FROM feed_items
-        WHERE node_id = ? AND kind = 'lesson' AND status = 'ready' AND ${NOT_REPORTED()}
-        ORDER BY seq
-        ${near ? `LIMIT ${NEAR_VISUAL_LESSONS}` : ''}
-    `).all(nodeId);
-    for (const lesson of lessons) {
+    for (const lesson of unreadLessons(nodeId, near)) {
         if (!safeParse(lesson.meta)?.factChecked) continue;
         for (const { kind, brief } of briefsIn(lesson.content)) {
             const hash = visualBriefHash(kind, brief);
@@ -981,6 +975,24 @@ export function pendingVisual(nodeId, { near = false } = {}) {
         }
     }
     return null;
+}
+
+// The burst asks pendingVisual about every topic on every pass (pickTarget),
+// so its two statements (the next unread lessons, or all of them) are
+// compiled once.
+const unreadLessonStmts = new Map();
+function unreadLessons(nodeId, near) {
+    let stmt = unreadLessonStmts.get(near);
+    if (!stmt) {
+        stmt = db.prepare(`
+            SELECT id, content, meta FROM feed_items
+            WHERE node_id = ? AND kind = 'lesson' AND status = 'ready' AND ${NOT_REPORTED()}
+            ORDER BY seq
+            ${near ? `LIMIT ${NEAR_VISUAL_LESSONS}` : ''}
+        `);
+        unreadLessonStmts.set(near, stmt);
+    }
+    return stmt.all(nodeId);
 }
 
 /** Has some part of this topic already spent its single widget? */
