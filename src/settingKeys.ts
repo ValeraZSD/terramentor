@@ -10,7 +10,7 @@
 export const CLIENT_SETTING_KEYS = [
     // How the app looks
     'theme', 'theme_tint', 'theme_surfaces', 'accent_color',
-    'app_icon_style', 'app_icon_bg', 'app_icon_radius',
+    'app_icon_style', 'app_icon_bg', 'app_icon_radius', 'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour',
     'ui_scale', 'ui_language', 'number_format', 'key_shortcuts',
     'motion', 'contrast', 'letter_spacing', 'word_spacing', 'line_spacing', 'reading_line',
     'read_aloud', 'speech_rate', 'card_audio_autoplay', 'confirm_answers', 'larger_ui',

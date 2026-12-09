@@ -73,7 +73,8 @@ const stubs = {
             (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
             () => sel(g.__st.state));
         useStore.getState = () => g.__st.state;`,
-    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });`,
+    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+        let attempts = 0; export const newAttemptId = () => 'a'.repeat(31) + (++attempts % 10);`,
     // The player plays one full round as soon as it mounts.
     'player': `import { useEffect } from 'react';
         export default function DrillPlayer({ onRoundComplete }) {
@@ -102,7 +103,8 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+store$/ }, () => ({ path: 'store', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\/DrillPlayer$/ }, () => ({ path: 'player', namespace: 'stub' }));
-        b.onResolve({ filter: /^\.\.\/MathText$/ }, () => ({ path: 'mathtext', namespace: 'stub' }));
+        // `../MathText` from the drill title, `./MathText` from CardText (the lesson-card tiles).
+        b.onResolve({ filter: /^\.{1,2}\/MathText$/ }, () => ({ path: 'mathtext', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+utils\/scan\/warp$/ }, () => ({ path: 'warp', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.\/Markdown$/ }, () => ({ path: 'markdown', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.\/ui\/ReportItem$/ }, () => ({ path: 'reportitem', namespace: 'stub' }));

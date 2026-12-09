@@ -9,6 +9,7 @@ import DropdownMenu from './DropdownMenu';
 import Modal from './Modal';
 import { TreeNode } from '../types';
 import type { FlatItem } from '../utils/treeDnd';
+import type { TopLevelWords } from '../utils/outlineWords';
 import {
   ChevronDown,
   ChevronRight,
@@ -30,8 +31,9 @@ import { countsInCards } from '../utils/projectShape';
 import { listStartRow } from '../utils/defaultExpansion';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { Button, IconButton } from './ui/Button';
-import { TextInput } from './ui/Field';
+import { Field, TextInput } from './ui/Field';
 import { MenuItem } from './ui/Popover';
+import OwnLine from './ui/OwnLine';
 
 /** The row being dragged, when this card is the one drawing it. */
 export interface CardRowDrag {
@@ -43,6 +45,8 @@ export interface CardRowDrag {
 
 interface Props {
   node: TreeNode;
+  /** What the board calls its top rows: phases, or topics in a course with no phases. */
+  words: TopLevelWords;
   /** This card's visible rows, worked out by the board: during a drag, a row carried in from another card is among them. */
   rows: FlatItem[];
   /** Set on the card drawing the dragged row. */
@@ -53,7 +57,7 @@ interface Props {
   dropIndicator?: 'before' | 'after' | null;
 }
 
-export default function CategoryCard({ node, rows, rowDrag, rowTarget, dropIndicator }: Props) {
+export default function CategoryCard({ node, words, rows, rowDrag, rowTarget, dropIndicator }: Props) {
   const { t } = useTranslation();
   const move = useSiblingMove(node);
   const selectNode = useStore((s) => s.selectNode);
@@ -141,7 +145,7 @@ export default function CategoryCard({ node, rows, rowDrag, rowTarget, dropIndic
 
   const handleDelete = async () => {
     const confirmed = await showConfirm({
-      title: t("Delete Category"),
+      title: isNote ? t("Delete note") : t(words.remove),
       message: t("Delete \"{{title}}\" and all its contents? You can bring it back from Recently deleted in Settings.", { title: node.title }),
       confirmLabel: t("Delete"),
       variant: 'danger',
@@ -172,12 +176,14 @@ export default function CategoryCard({ node, rows, rowDrag, rowTarget, dropIndic
           : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 hover:shadow-md'
           } ${isDragging ? 'shadow-2xl drag-ring' : ''} ${flash?.className ?? ''} ${rowTarget ? 'drop-target outline-offset-2' : ''}`}
       >
-        {/* Grid drop hint: a bar in the gutter on the side the dragged card lands. */}
+        {/* Drop hint: a bar in the gutter on the side the dragged card lands,
+            beside the card in a grid of several columns, above or below it in
+            one column (a phone, a board of phases and topics). */}
         {dropIndicator === 'before' && (
-          <div className="absolute -left-2.5 top-3 bottom-3 w-1 rounded-full bg-accent z-10" />
+          <div className={`absolute rounded-full bg-accent z-10 ${sideways ? '-start-2.5 top-3 bottom-3 w-1' : '-top-2.5 start-3 end-3 h-1'}`} />
         )}
         {dropIndicator === 'after' && (
-          <div className="absolute -right-2.5 top-3 bottom-3 w-1 rounded-full bg-accent z-10" />
+          <div className={`absolute rounded-full bg-accent z-10 ${sideways ? '-end-2.5 top-3 bottom-3 w-1' : '-bottom-2.5 start-3 end-3 h-1'}`} />
         )}
         {/* Header band. Light: slate-50 — a hair off the card's white, and
             distinct from the canvas. Dark: slate-700/50, a raised band over
@@ -218,16 +224,16 @@ export default function CategoryCard({ node, rows, rowDrag, rowTarget, dropIndic
                       onClick={(e) => { e.stopPropagation(); if (!isDragging) selectNode(node.id); }}
                       data-larger-wraps
                       aria-label={t("Open {{title}}", { title: node.title })}
-                      className={`-mx-1 px-1 max-w-full truncate align-top text-left rounded ${FOCUS_RING}`}
+                      className={`-mx-1 px-1 max-w-full truncate align-top text-start rounded ${FOCUS_RING}`}
                     >
-                      {node.title}
+                      <OwnLine>{node.title}</OwnLine>
                     </button>
                   </h3>
                   {!isNote && (
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {inCards
                         ? t("{{value}} / {{value2}} cards met", { count: subtreeCards, value: num(node.progress?.seen ?? 0), value2: num(subtreeCards) })
-                        : <>{node.progress?.completed || 0} / {node.progress?.total || 0} {t("completed")}</>}
+                        : <><span dir="ltr">{node.progress?.completed || 0} / {node.progress?.total || 0}</span> {t("completed")}</>}
                     </p>
                   )}
                   {isNote && <p className="text-xs text-slate-500 dark:text-slate-400">{t("Note")}</p>}
@@ -238,9 +244,11 @@ export default function CategoryCard({ node, rows, rowDrag, rowTarget, dropIndic
                 <DropdownMenu
                   trigger={<IconButton size="sm" tooltip={false} label={t("Actions for {{title}}", { title: node.title })} icon={<MoreVertical className="w-4 h-4" />} />}
                 >
-                  <MenuItem onSelect={() => setShowAddModal(true)} icon={<Plus className="w-4 h-4" />}>
-                    {t("Add Item")}
-                  </MenuItem>
+                  {!isNote && (
+                    <MenuItem onSelect={() => setShowAddModal(true)} icon={<Plus className="w-4 h-4" />}>
+                      {t("Add topic")}
+                    </MenuItem>
+                  )}
                   {move.up && (
                     <MenuItem onSelect={move.up} icon={<EarlierIcon className="w-4 h-4" />}>
                       {t("Move earlier")}
@@ -264,9 +272,9 @@ export default function CategoryCard({ node, rows, rowDrag, rowTarget, dropIndic
                 aria-expanded={isExpanded}
                 onClick={(e) => { e.stopPropagation(); toggleExpanded(node.id); }}
                 icon={isExpanded ? <ChevronDown className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
-                className="-ml-2.5"
+                className="-ms-2.5"
               >
-                {isExpanded ? t("Collapse") : t("Expand")} {t("({{length}} items)", { count: node.children.length, length: node.children.length })}
+                {isExpanded ? t("Collapse") : t("Expand")}
               </Button>
             )}
           </div>
@@ -299,24 +307,31 @@ export default function CategoryCard({ node, rows, rowDrag, rowTarget, dropIndic
             </SortableContext>
           </div>
         )}
-        {isExpanded && node.children.length === 0 && (
+        {/* A phase the model is still writing has no topics yet; a note with
+            nothing under it says nothing. */}
+        {isExpanded && node.children.length === 0 && !isNote && (
           <div className="border-t border-slate-100 dark:border-slate-700 px-4 py-6 text-center">
-            <p className="text-sm text-slate-500 dark:text-slate-400">{t("No items yet")}</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">{t("No topics yet")}</p>
           </div>
         )}
       </div>
 
-      <Modal isOpen={showAddModal} onClose={() => setShowAddModal(false)} title={t("Add New Item")} footer={<>
+      <Modal isOpen={showAddModal} onClose={() => setShowAddModal(false)} title={t("Add topic")} footer={<>
         <Button variant="quiet" onClick={() => setShowAddModal(false)}>{t("Cancel")}</Button>
         <Button variant="primary" onClick={handleAddChild} disabled={!newItemTitle.trim()}>{t("Add")}</Button>
       </>}>
-        <TextInput
-          value={newItemTitle}
-          onChange={(e) => setNewItemTitle(e.target.value)}
-          placeholder={t("Item title…")}
-          autoFocus
-          onKeyDown={(e) => e.key === 'Enter' && handleAddChild()}
-        />
+        <Field label={t("Topic name")}>
+          {(id) => (
+            <TextInput
+              id={id}
+              value={newItemTitle}
+              onChange={(e) => setNewItemTitle(e.target.value)}
+              placeholder={t("e.g., Fractions")}
+              autoFocus
+              onKeyDown={(e) => e.key === 'Enter' && handleAddChild()}
+            />
+          )}
+        </Field>
       </Modal>
     </>
   );

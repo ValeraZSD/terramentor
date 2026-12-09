@@ -48,7 +48,7 @@ const ago = (n, from = TODAY) => dayStr(dayNum(from) - n);
 const ahead = (n, from = TODAY) => dayStr(dayNum(from) + n);
 
 const model = await import('../server/paceModel.js');
-const { learnerPace, judgeDate, BANDS, OFFERS } = model;
+const { learnerPace, judgeDate, weeklyTarget, BANDS, OFFERS, STRIP_BANDS } = model;
 
 /** `perWeek[i]` completions in the block ending `7i + 1` days before today, newest first. */
 function learnerFromWeeks(perWeek, { today = TODAY, sinceWeeks = perWeek.length, bulk = false } = {}) {
@@ -262,6 +262,21 @@ console.log('\n--- offers: who set the date decides ---');
         && judgeDate(crunchPace, { open: 9, deadline: ago(2), today: TODAY, assigned: true }).offers.length === 0);
     check('every offer kind is one of the published set', [out(), tight(), out({ fixed: true })].flatMap(kinds).every(k => OFFERS.includes(k)));
     check('"move the date" is only ever last', [out(), tight()].every(v => kinds(v).indexOf('move_date') === v.offers.length - 1));
+}
+
+console.log('\n--- the week\'s target, fixed from Monday ---');
+{
+    // A Monday by the calendar (8 June 2026 was a Monday), and a date two weeks on.
+    const MON = '2026-06-08', TWO_WEEKS = '2026-06-22';
+    const target = (open, doneThisWeek, deadline = TWO_WEEKS) => (typeof weeklyTarget === 'function'
+        ? weeklyTarget({ open, doneThisWeek, deadline, weekStart: MON }) : undefined);
+    check('6 topics open on Monday, two weeks to the date: 3 a week', target(6, 0) === 3, show(target(6, 0)));
+    check('…and still 3 once 2 of them are closed this week (4 open, 2 done)', target(4, 2) === 3, show(target(4, 2)));
+    check('…and once all 6 are', target(0, 6) === 3, show(target(0, 6)));
+    check('a part of a topic rounds up: 7 or 8 in two weeks is 4', target(7, 0) === 4 && target(8, 0) === 4, show([target(7, 0), target(8, 0)]));
+    check('a date inside this week takes the whole of it: 5 open, due Thursday, is 5', target(5, 0, '2026-06-11') === 5, show(target(5, 0, '2026-06-11')));
+    check('under one a week: no target (1 open, four weeks)', target(1, 0, '2026-07-06') === null, show(target(1, 0, '2026-07-06')));
+    check('no date, or a date before the week: no target', target(6, 0, null) === null && target(6, 0, '2026-06-01') === null);
 }
 
 console.log('\n--- a course measured in cards ---');
@@ -564,11 +579,471 @@ console.log('\n--- routes: the verdict rides beside the old pace ---');
             && open.length === 6 && open.every(n => n.s && n.s >= TODAY), show({ status: r.status, s: open.map(n => n.s) }));
         const stored = db.prepare('SELECT start_date FROM projects WHERE id = ?').get(underway).start_date;
         check('…and keeps the window\'s own start', stored === ago(30), show(stored));
+
+        console.log('\n--- routes: this week so far, for the line under the plan\'s strip ---');
+        // The week starts on Monday (the study-day picker's ISO week), on the
+        // learner's calendar: 00:30 on Monday in Amsterdam is Sunday evening in
+        // UTC, and counts; 23:30 on the Sunday before does not.
+        // Monday found by its name, walking back from today, not by the code's arithmetic.
+        const weekdayName = (d) => new Intl.DateTimeFormat('en', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
+        let monday = TODAY;
+        while (weekdayName(monday) !== 'Monday') monday = ago(1, monday);
+        const amsOffsetH = (d) => (new Date(`${d}T12:00:00Z`).toLocaleString('en-US', { timeZone: AMS, hour: 'numeric', hour12: false }) - 12);
+        const amsAt = (d, h) => iso(dayNum(d) * DAY_MS + (h - amsOffsetH(d)) * 3600_000);
+        const weekly = mkProject('This week', { deadline: ahead(40), start: ago(60) });
+        mkNode(weekly, 'closed Monday just after midnight', null, { status: 'completed', completedAt: amsAt(monday, 0.5) });
+        mkNode(weekly, 'closed this morning', null, { status: 'completed', completedAt: amsAt(TODAY, 10) });
+        mkNode(weekly, 'closed late on the Sunday before', null, { status: 'completed', completedAt: amsAt(ago(1, monday), 23.5) });
+        mkNode(weekly, 'still open', null);
+        const elsewhere = mkProject('Another course', { deadline: ahead(40), start: ago(60) });
+        mkNode(elsewhere, 'closed this morning elsewhere', null, { status: 'completed', completedAt: amsAt(TODAY, 9) });
+        mkNode(elsewhere, 'open elsewhere', null);
+        const wk = await get(`/api/projects/${weekly}/pace`);
+        check('/pace counts this course\'s topics closed since Monday on the learner\'s calendar',
+            wk.weekSoFar?.since === monday && wk.weekSoFar?.count === 2, show(wk.weekSoFar));
+        const wDeck = mkProject('Deck this week', { kind: 'deck', deadline: ahead(40), start: ago(60) });
+        const wStage = mkNode(wDeck, 'Stage', mkNode(wDeck, 'stages', null), { role: 'pagination' });
+        // The unmet card is still new, so the deck has work open and a strip.
+        const wCard = (n, seen = true) => Number(db.prepare(`INSERT INTO flashcards (node_id, front, back, review_count, last_reviewed, created_at) VALUES (?, 'q', 'a', ?, ?, ?)`)
+            .run(wStage, seen ? 1 : 0, seen ? iso(NOW_MS - DAY_MS) : null, iso(NOW_MS - (20 + n) * DAY_MS).replace('T', ' ').slice(0, 19)).lastInsertRowid);
+        const metToday = wCard(1), metLongAgo = wCard(2), unmet = wCard(3, false);
+        review(metToday, Date.parse(amsAt(TODAY, 8)));
+        review(metLongAgo, Date.parse(amsAt(ago(10, monday), 8)));
+        review(metLongAgo, Date.parse(amsAt(TODAY, 8.5))); // a second look is not a card met
+        const dk = await get(`/api/projects/${wDeck}/pace`);
+        check('…and a deck\'s cards met for the first time since Monday', dk.verdict?.unit === 'cards'
+            && dk.weekSoFar?.count === 1, show({ unit: dk.verdict?.unit, band: dk.verdict?.band, open: dk.verdict?.open, week: dk.weekSoFar, unmet }));
+        // The whole course so far, in the same unit: the strip's fill and count.
+        check('/pace gives the course\'s work so far: 3 of its 4 topics closed',
+            wk.workSoFar?.done === 3 && wk.workSoFar?.total === 4, show(wk.workSoFar));
+        check('…and the deck\'s: 2 of its 3 cards met', dk.workSoFar?.done === 2 && dk.workSoFar?.total === 3, show(dk.workSoFar));
+
+        // The work over time from the course's start, the chart under the
+        // strip: each day's work on the learner's calendar, and what was
+        // closed before the start or has no day as the starting amount, so
+        // the series ends on the same count as the line under the strip.
+        const overTime = mkProject('Work over time', { deadline: ahead(60), start: ago(10) });
+        mkNode(overTime, 'closed before the start', null, { status: 'completed', completedAt: amsAt(ago(12), 10) });
+        // The start day's edges on the learner's calendar: 23:30 the evening
+        // before is before the start, 00:30 on it is on it.
+        mkNode(overTime, 'closed late the evening before the start', null, { status: 'completed', completedAt: amsAt(ago(11), 23.5) });
+        mkNode(overTime, 'closed just after midnight on the start day', null, { status: 'completed', completedAt: amsAt(ago(10), 0.5) });
+        mkNode(overTime, 'skipped, so closed with no day', null, { status: 'skipped' });
+        mkNode(overTime, 'closed five days ago, morning', null, { status: 'completed', completedAt: amsAt(ago(5), 9) });
+        mkNode(overTime, 'closed five days ago, evening', null, { status: 'completed', completedAt: amsAt(ago(5), 21) });
+        mkNode(overTime, 'closed just after midnight three days ago', null, { status: 'completed', completedAt: amsAt(ago(3), 0.5) });
+        mkNode(overTime, 'closed this morning', null, { status: 'completed', completedAt: amsAt(TODAY, 10) });
+        mkNode(overTime, 'still open', null);
+        mkNode(overTime, 'a note is no work', null, { isNote: true, status: 'completed', completedAt: amsAt(ago(4), 10) });
+        const ot = await get(`/api/projects/${overTime}/pace?series=1`);
+        const otPlain = await get(`/api/projects/${overTime}/pace`);
+        const otWant = { from: ago(10), to: TODAY, base: 3, days: [{ day: ago(10), count: 1 }, { day: ago(5), count: 2 }, { day: ago(3), count: 1 }, { day: TODAY, count: 1 }] };
+        check('/pace gives the work over time from the start: 3 before it, then 1, 2, 1 and 1 on their days',
+            isDeepStrictEqual(ot.workOverTime, otWant), show({ got: ot.workOverTime, want: otWant }));
+        check('…ending on the count under the strip (8 of 9)', ot.workSoFar?.done === 8
+            && ot.workOverTime && ot.workOverTime.base + ot.workOverTime.days.reduce((a, d) => a + d.count, 0) === 8, show(ot.workSoFar));
+        const dkWant = { from: ago(60), to: TODAY, base: 0, days: [{ day: ago(10, monday), count: 1 }, { day: TODAY, count: 1 }] };
+        check('…only when the dialog asks for it (?series=1): every other /pace call skips the query',
+            otPlain.verdict && otPlain.workSoFar?.done === 8 && !('workOverTime' in otPlain), show(Object.keys(otPlain)));
+        const dkS = await get(`/api/projects/${wDeck}/pace?series=1`);
+        check('…and a deck\'s: each card on the day it was first met', isDeepStrictEqual(dkS.workOverTime, dkWant), show({ got: dkS.workOverTime, want: dkWant }));
+        // Two cards met a second apart are a script, not a person (CARD_MET,
+        // the "this week" line's rule): no day for them, they start the line.
+        const burstDeck = mkProject('Deck met in a burst', { kind: 'deck', deadline: ahead(40), start: ago(30) });
+        const bStage = mkNode(burstDeck, 'Stage', mkNode(burstDeck, 'stages', null), { role: 'pagination' });
+        const bCard = () => Number(db.prepare(`INSERT INTO flashcards (node_id, front, back, review_count, last_reviewed, created_at) VALUES (?, 'q', 'a', 1, ?, ?)`)
+            .run(bStage, iso(NOW_MS - DAY_MS), iso(NOW_MS - 40 * DAY_MS).replace('T', ' ').slice(0, 19)).lastInsertRowid);
+        const [byHand, burst1, burst2] = [bCard(), bCard(), bCard()];
+        bCard(); // still to meet: the deck has work open
+        db.prepare('UPDATE flashcards SET review_count = 0, last_reviewed = NULL WHERE id = (SELECT MAX(id) FROM flashcards)').run();
+        review(byHand, Date.parse(amsAt(ago(5), 10)));
+        review(burst1, Date.parse(amsAt(ago(3), 10)));
+        review(burst2, Date.parse(amsAt(ago(3), 10)) + 500);
+        const bd = await get(`/api/projects/${burstDeck}/pace?series=1`);
+        const bdWant = { from: ago(30), to: TODAY, base: 2, days: [{ day: ago(5), count: 1 }] };
+        check('…cards met in a burst start the line instead of spiking a day', isDeepStrictEqual(bd.workOverTime, bdWant), show({ got: bd.workOverTime, want: bdWant, work: bd.workSoFar }));
+        const notYet = mkProject('Starts later', { deadline: ahead(60), start: ahead(5) });
+        mkNode(notYet, 'open', null);
+        const ny = await get(`/api/projects/${notYet}/pace?series=1`);
+        check('…none for a course that starts later (no history to draw)', ny.verdict && ny.workOverTime === null, show(ny.workOverTime));
+        const startsToday = mkProject('Starts today', { deadline: ahead(60), start: TODAY });
+        mkNode(startsToday, 'open', null);
+        const st = await get(`/api/projects/${startsToday}/pace?series=1`);
+        check('…nor for one that starts today (one day is not a line)', st.verdict && st.workOverTime === null, show(st.workOverTime));
+
+        // The week's target is fixed from Monday: closing topics this week
+        // leaves it where it was. Six open on Monday, two weeks to the date
+        // from Monday: three a week, before and after two of them close.
+        const frozen = mkProject('Fixed target', { deadline: ahead(14, monday), start: ago(60) });
+        const six = Array.from({ length: 6 }, (_, i) => mkNode(frozen, `topic ${i + 1}`, null));
+        const before = await get(`/api/projects/${frozen}/pace`);
+        const close = db.prepare(`UPDATE nodes SET status = 'completed', completed_at = ? WHERE id = ?`);
+        close.run(amsAt(TODAY, 10), six[0]);
+        close.run(amsAt(TODAY, 10.5), six[1]);
+        const after = await get(`/api/projects/${frozen}/pace`);
+        check('the week\'s target: 3 a week for 6 topics open on Monday, two weeks to the date',
+            before.weekSoFar?.target === 3 && before.weekSoFar?.count === 0, show(before.weekSoFar));
+        check('…still 3 after 2 of them close this week, with the count at 2',
+            after.weekSoFar?.target === 3 && after.weekSoFar?.count === 2 && after.verdict?.open === 4, show({ week: after.weekSoFar, open: after.verdict?.open }));
+        const passedCourse = mkProject('Passed date', { deadline: ago(3), start: ago(60) });
+        mkNode(passedCourse, 'open', null);
+        const gone = await get(`/api/projects/${passedCourse}/pace?series=1`);
+        check('a passed date counts no week (the strip is not drawn)', gone.verdict?.band === 'passed' && gone.weekSoFar === null && gone.workSoFar === null
+            && gone.workOverTime === null, show({ band: gone.verdict?.band, week: gone.weekSoFar, work: gone.workSoFar, overTime: gone.workOverTime }));
+        const finished = mkProject('Finished course', { deadline: ahead(20), start: ago(60) });
+        mkNode(finished, 'closed this morning', null, { status: 'completed', completedAt: amsAt(TODAY, 10) });
+        const doneCourse = await get(`/api/projects/${finished}/pace`);
+        check('…nor does a course with nothing left (done)', doneCourse.verdict?.band === 'done' && doneCourse.weekSoFar === null, show({ band: doneCourse.verdict?.band, week: doneCourse.weekSoFar }));
     } finally {
         Date.now = realNow;
         srv.closeAllConnections();
         await new Promise(ok => srv.close(ok));
     }
+}
+
+// ---------------------------------------------------------------------------
+// 3. The panel's words and its forward strip (src/components/plan/verdict.tsx).
+// Every expected value below comes from the band rules, written out here:
+//   - the strip is drawn while the date is ahead and work is open (on pace,
+//     under pace, tight, out of reach, learning), never once done or passed;
+//   - its range is the recent finish range, its flag is the date, in the
+//     verdict's own colour (the flag and the headline agree);
+//   - the line under it is this week's count against the weekly amount the
+//     date needs, rounded up;
+//   - each fact is said once on the panel: the range's dates, that weekly
+//     amount, the best month's rate (only where the date misses).
+{
+    console.log('\nthe plan panel: the strip in every band, each fact once:');
+    const { createRequire } = await import('node:module');
+    const { pathToFileURL } = await import('node:url');
+    const esbuild = createRequire(import.meta.url)('esbuild');
+    const out = join(scratch, 'verdict.mjs');
+    await esbuild.build({
+        entryPoints: [join(root, 'src', 'components', 'plan', 'verdict.tsx')],
+        bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent', jsx: 'automatic',
+        // The words only: i18next is not started, the key is the English text.
+        plugins: [{
+            name: 'stub-i18n',
+            setup(build) {
+                build.onResolve({ filter: /\/i18n$/ }, () => ({ path: 'i18n-stub', namespace: 'stub' }));
+                build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+                    contents: `export const k = (s) => s; export const currentLocale = () => 'en';`, loader: 'js',
+                }));
+            },
+        }],
+    });
+    const panel = await import(pathToFileURL(out).href);
+    const t = (key, p = {}) => key.replace(/\{\{(\w+)\}\}/g, (_, name) => String(p[name]));
+    const num = (v, { decimals = 0 } = {}) => v.toFixed(decimals);
+    const strip = (v) => (typeof panel.stripFacts === 'function' ? panel.stripFacts(v, t, num, TODAY) : undefined);
+    const week = (v, w) => (typeof panel.weekLine === 'function' ? panel.weekLine(v, w, t, num) : undefined);
+    // The day of month alone, in English: the range's two dates are told apart by it.
+    const md = (d) => new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
+    const tokens = (s) => s.match(/\d+(?:\.\d+)?/g) ?? [];
+    const times = (s, token) => tokens(s).filter(x => x === token).length;
+    const count = (s, sub) => s.split(sub).length - 1;
+
+    // The bands with a strip, by the rule above; the server counts the week
+    // for the same ones (server/paceModel.js), the panel draws the same ones.
+    const DRAWN = ['on_pace', 'under_pace', 'tight', 'out_of_reach', 'learning'];
+    const same = (set) => set && [...set].length === DRAWN.length && DRAWN.every(b => [...set].includes(b));
+    check('the server and the panel draw the strip for the same bands', same(STRIP_BANDS) && same(panel.STRIP_BANDS),
+        show({ server: STRIP_BANDS, panel: panel.STRIP_BANDS && [...panel.STRIP_BANDS] }));
+
+    const BEST = 2.6; // rates no other number in the panel reads as
+    const FROM = ahead(30), TO = ahead(80); // two months apart, so the range names both
+    const base = { unit: 'topics', open: 13, recent: 1.4, best: BEST, quietWeeks: 0, early: false, fits: 9 };
+    const cases = [
+        // band, its date, the needed rate, whether the recent range exists; the date's place by the rule
+        { band: 'on_pace', deadline: ahead(95), needed: 2.3, recent: 3.7, range: true, place: 'after' },
+        { band: 'under_pace', deadline: ahead(40), needed: 1.3, range: true, place: 'inside' },
+        { band: 'tight', deadline: ahead(20), needed: 2.3, range: true, place: 'before' },
+        { band: 'out_of_reach', deadline: ahead(20), needed: 3.4, range: true, place: 'before' },
+        { band: 'out_of_reach', deadline: ahead(20), needed: 3.4, range: false, place: null }, // under four weeks of data
+        { band: 'learning', deadline: ahead(20), needed: 2.3, range: false, place: null },
+        { band: 'passed', deadline: ago(3), needed: null, range: false, place: null },
+        { band: 'done', deadline: ahead(20), needed: null, open: 0, range: false, place: null },
+    ];
+    for (const c of cases) {
+        const v = {
+            ...base, band: c.band, deadline: c.deadline, needed: c.needed, open: c.open ?? base.open,
+            ...(c.recent != null ? { recent: c.recent } : {}),
+            ranges: { recent: c.range ? { from: FROM, to: TO } : null, best: null },
+        };
+        const name = `${c.band}${c.range ? '' : ' (no range)'}`;
+        const drawn = DRAWN.includes(c.band);
+        const s = strip(v);
+        const w = week(v, { since: TODAY, count: 1, target: c.needed == null ? null : Math.ceil(c.needed) });
+        if (!drawn) {
+            check(`${name}: no strip and no week line`, s === null && w === null, show({ s, w }));
+            continue;
+        }
+        const daysToDate = dayNum(c.deadline) - dayNum(TODAY);
+        check(`${name}: the strip puts the date ${daysToDate} days ahead`, s?.dateDay === daysToDate, show(s));
+        check(`${name}: the date falls ${c.place ?? 'against no range'}`, s?.place === c.place, show(s?.place));
+        check(`${name}: the strip reaches past the date and the range`,
+            s?.endDay >= daysToDate && s?.endDay >= (c.range ? dayNum(TO) - dayNum(TODAY) : 0), show(s?.endDay));
+        if (c.range) {
+            check(`${name}: the range is named "Likely done", ${md(FROM)} to ${md(TO)}`,
+                /^Likely done /.test(s?.rangeLabel ?? '') && s.rangeLabel.includes(md(FROM)) && s.rangeLabel.includes(md(TO)), show(s?.rangeLabel));
+        } else {
+            check(`${name}: no range is drawn or named`, s?.range === null && s?.rangeLabel === null, show(s));
+        }
+        check(`${name}: a screen reader hears the strip in one sentence`, typeof s?.sentence === 'string' && s.sentence.endsWith('.')
+            && (c.range ? s.sentence.includes(md(FROM)) : s.sentence.includes(String(daysToDate))), show(s?.sentence));
+        const m = Math.ceil(c.needed);
+        check(`${name}: "This week: 1 of the ${m} topics your date needs"`, w?.text === `This week: 1 of the ${m} topics your date needs` && w?.met === false, show(w));
+
+        // Once each, across everything the panel says above its offers.
+        const words = [panel.verdictHeadline(v, t, TODAY), ...panel.verdictSentences(v, t, num, TODAY),
+            s?.rangeLabel ?? '', w?.text ?? ''].join(' | ');
+        // Numbers are counted with the dates taken out, so a day of the month
+        // never reads as an amount whatever day the gate runs on.
+        const amounts = [c.deadline, FROM, TO].reduce((acc, d) => acc.replaceAll(md(d), 'DATE'), words);
+        check(`${name}: the weekly amount ${m} is said once`, times(amounts, String(m)) === 1, words);
+        if (c.range) {
+            check(`${name}: the range's start (${md(FROM)}) is said once`, count(words, md(FROM)) === 1, words);
+        }
+        const misses = ['under_pace', 'tight', 'out_of_reach'].includes(c.band);
+        check(`${name}: the best month's rate ${misses ? 'once' : 'nowhere'}`, times(amounts, String(BEST)) === (misses ? 1 : 0), words);
+    }
+
+    // A deck counts new cards; a week already at the amount says so, and one
+    // past it names both numbers once.
+    const deckV = { ...base, unit: 'cards', band: 'under_pace', deadline: ahead(40), needed: 11.2, ranges: { recent: null, best: null } };
+    const wk12 = (count) => ({ since: TODAY, count, target: 12 });
+    check('a deck: "This week: 4 of the 12 new cards your date needs"', week(deckV, wk12(4))?.text === 'This week: 4 of the 12 new cards your date needs', show(week(deckV, wk12(4))));
+    const atAmount = week(deckV, wk12(12));
+    check('…12 of 12 is met', atAmount?.met === true && atAmount.text === 'This week: 12 of the 12 new cards your date needs', show(atAmount));
+    const past = week({ ...deckV, unit: 'topics' }, wk12(15));
+    check('…15 past 12 is met and names each number once', past?.met === true && times(past.text, '15') === 1 && times(past.text, '12') === 1, show(past));
+    check('…and an unknown week draws no line', week(deckV, null) === null, show(week(deckV, null)));
+    const none = week({ ...deckV, unit: 'topics' }, wk12(0));
+    check('a week with nothing closed yet: "This week: 0 of the 12 topics your date needs", not met', none?.text === 'This week: 0 of the 12 topics your date needs' && none.met === false, show(none));
+    const moved = week({ ...deckV, unit: 'topics', needed: 2.1 }, wk12(3));
+    check('the line counts against the week\'s target, not today\'s rate (12, while the rate reads 2.1)', moved?.text === 'This week: 3 of the 12 topics your date needs', show(moved));
+    const tiny = week({ ...deckV, unit: 'topics' }, { since: TODAY, count: 0, target: null });
+    check('no target this week (under one a week) draws no line', tiny === null, show(tiny));
+
+    // The strip's edges: a date due today, and a date on the range's first and last days.
+    const rangeV = (deadline) => ({ ...base, band: 'under_pace', deadline, needed: 2, ranges: { recent: { from: FROM, to: TO }, best: null } });
+    const dueToday = strip(rangeV(TODAY));
+    check('a date due today sits at today, before the range, on a week-long strip',
+        dueToday?.dateDay === 0 && dueToday.place === 'before' && dueToday.endDay >= 7, show(dueToday));
+    const todayNoRange = strip({ ...rangeV(TODAY), ranges: { recent: null, best: null } });
+    check('…and with no range a screen reader hears "Your date is today."', todayNoRange?.sentence === 'Your date is today.', show(todayNoRange?.sentence));
+    const onEnd = strip(rangeV(TO));
+    check('a date on the range' + "'" + 's last day falls inside it', onEnd?.place === 'inside', show(onEnd));
+    const onStart = strip(rangeV(FROM));
+    check('…and on its first day too', onStart?.place === 'inside', show(onStart));
+
+    // The labels: wherever the three marks land, no two labels in one lane
+    // overlap and every label stays inside the strip.
+    if (typeof panel.placeLabels !== 'function') {
+        check('the strip places its labels apart (placeLabels)', false, 'no placeLabels export');
+    } else {
+        const ALL = ['above', 'below', 'under'];
+        const W = 360, GAP = 8;
+        let worst = null;
+        for (const dateX of [0, 20, 90, 180, 300, 360]) {
+            for (const rangeX of [0, 40, 120, 200, 340, 360]) {
+                const asks = [
+                    { id: 'today', x: 0, w: 40, start: true, lanes: ['below', 'above', 'under'] },
+                    { id: 'date', x: dateX, w: 70, start: false, lanes: ['below', 'above', 'under'] },
+                    { id: 'range', x: rangeX, w: 150, start: false, lanes: ['above', 'below', 'under'] },
+                ];
+                const got = panel.placeLabels(asks, W, GAP);
+                const boxes = asks.map(a => ({ id: a.id, lane: got[a.id]?.lane, a: got[a.id]?.left, b: (got[a.id]?.left ?? NaN) + a.w }));
+                const bad = boxes.some(x => !ALL.includes(x.lane) || !(x.a >= 0 && x.b <= W))
+                    || boxes.some((x, i) => boxes.some((y, j) => i < j && x.lane === y.lane && x.a < y.b + GAP && y.a < x.b + GAP));
+                if (bad && !worst) worst = { dateX, rangeX, boxes };
+            }
+        }
+        check('the labels never overlap and stay inside the strip, wherever the marks land', worst === null, show(worst));
+        const apart = panel.placeLabels([
+            { id: 'today', x: 0, w: 40, start: true, lanes: ['below', 'above', 'under'] },
+            { id: 'date', x: 300, w: 70, start: false, lanes: ['below', 'above', 'under'] },
+            { id: 'range', x: 150, w: 150, start: false, lanes: ['above', 'below', 'under'] },
+        ], W, GAP);
+        const wide = panel.placeLabels([
+            { id: 'today', x: 0, w: 40, start: true, lanes: ['below', 'above', 'under'] },
+            { id: 'range', x: 200, w: 500, start: false, lanes: ['above', 'below', 'under'] },
+        ], W, GAP);
+        check('a label wider than the strip is given the strip width from its left edge, never more',
+            wide.range?.left === 0 && wide.range.width === W && wide.today?.width === 40, show(wide));
+        check('marks far apart keep their first lanes: today and the date below, the range above',
+            apart.today?.lane === 'below' && apart.date?.lane === 'below' && apart.range?.lane === 'above'
+            && apart.today.left === 0 && apart.date.left === 265 && apart.range.left === 75, show(apart));
+
+        // A fourth label, the start's, is optional: wherever today, the date
+        // and the range land, it either finds a free lane or is left out.
+        let worst4 = null;
+        for (const todayX of [0, 30, 60, 120, 200]) {
+            for (const dateX of [20, 90, 180, 300, 360]) {
+                for (const rangeX of [0, 120, 200, 340]) {
+                    const asks = [
+                        { id: 'today', x: todayX, w: 40, start: false, lanes: ['below', 'above', 'under'] },
+                        { id: 'date', x: dateX, w: 70, start: false, lanes: ['below', 'above', 'under'] },
+                        { id: 'range', x: rangeX, w: 150, start: false, lanes: ['above', 'below', 'under'] },
+                        { id: 'start', x: 0, w: 95, start: true, optional: true, lanes: ['below', 'above', 'under'] },
+                    ];
+                    const got = panel.placeLabels(asks, W, GAP);
+                    const boxes = asks.filter(a => got[a.id]).map(a => ({ id: a.id, lane: got[a.id].lane, a: got[a.id].left, b: got[a.id].left + a.w }));
+                    const bad = !(got.today && got.date && got.range)
+                        || boxes.some(x => !ALL.includes(x.lane) || !(x.a >= 0 && x.b <= W))
+                        || boxes.some((x, i) => boxes.some((y, j) => i < j && x.lane === y.lane && x.a < y.b + GAP && y.a < x.b + GAP));
+                    if (bad && !worst4) worst4 = { todayX, dateX, rangeX, boxes };
+                }
+            }
+        }
+        check('with the start label too, no two labels overlap; only the start is ever left out', worst4 === null, show(worst4));
+        // Every lane taken at the strip's left: the start gives way.
+        const crowded = panel.placeLabels([
+            { id: 'today', x: 20, w: 40, start: false, lanes: ['below', 'above', 'under'] },
+            { id: 'date', x: 30, w: 70, start: false, lanes: ['below', 'above', 'under'] },
+            { id: 'range', x: 40, w: 150, start: false, lanes: ['above', 'below', 'under'] },
+            { id: 'start', x: 0, w: 95, start: true, optional: true, lanes: ['below', 'above', 'under'] },
+        ], W, GAP);
+        check('…and where all three lanes are taken at its place, the start label is the one left out',
+            !crowded.start && !!crowded.today && !!crowded.date && !!crowded.range, show(crowded));
+
+        // A start still ahead takes its lane before the range (it is the only
+        // mark that shows the start); labelsClear tells the strip when that
+        // left the range on top of another label, so it falls back.
+        if (typeof panel.labelsClear !== 'function') {
+            check('the strip can tell overlapping labels (labelsClear)', false, 'no labelsClear export');
+        } else {
+            const phone = panel.placeLabels([
+                { id: 'today', x: 0, w: 72, start: true, lanes: ['below', 'above', 'under'] },
+                { id: 'date', x: 570, w: 120, start: false, lanes: ['below', 'above', 'under'] },
+                { id: 'start', x: 40, w: 160, start: true, optional: true, lanes: ['above', 'below', 'under'] },
+                { id: 'range', x: 296, w: 417, start: false, lanes: ['above', 'below', 'under'] },
+            ], 620, GAP);
+            check('a start ahead begins at its mark above the track; the range moves to a free lane',
+                phone.start?.lane === 'above' && phone.start.left === 40 && phone.range?.lane === 'under'
+                && panel.labelsClear(phone, GAP), show(phone));
+            const forced = panel.placeLabels([
+                { id: 'a', x: 0, w: 300, start: true, lanes: ['above'] },
+                { id: 'b', x: 100, w: 100, start: true, lanes: ['above'] },
+            ], 620, GAP);
+            check('labelsClear: two labels drawn over each other in one lane are not clear; labels far apart are',
+                panel.labelsClear(forced, GAP) === false && panel.labelsClear(apart, GAP) === true
+                && panel.labelsClear({ a: { left: 0, lane: 'above', width: 92 }, b: { left: 100, lane: 'above', width: 50 } }, GAP) === true
+                && panel.labelsClear({ a: { left: 0, lane: 'above', width: 93 }, b: { left: 100, lane: 'above', width: 50 } }, GAP) === false,
+                show(forced));
+        }
+    }
+
+    // The strip from the course's start: one time scale for the start, today,
+    // the fill and the date. 100 days in, 300 to go, a quarter done: the fill
+    // reaches exactly today (an even pace).
+    const histV = { ...base, band: 'under_pace', deadline: ahead(300), needed: 2, ranges: { recent: null, best: null } };
+    const START = ago(100);
+    const hist = strip(histV);
+    check('no start given: the strip begins today, with no start label and no fill',
+        hist?.startDay === 0 && hist.startLabel === null && hist.doneDay === null, show(hist && { startDay: hist.startDay, startLabel: hist.startLabel, doneDay: hist.doneDay }));
+    const sv = typeof panel.stripFacts === 'function' ? panel.stripFacts(histV, t, num, TODAY, { start: START, work: { done: 50, total: 200 } }) : undefined;
+    check(`a start 100 days back begins the strip there, named "Started ${md(START)}"`,
+        sv?.startDay === -100 && sv.startLabel === `Started ${md(START)}`, show(sv && { startDay: sv.startDay, startLabel: sv.startLabel }));
+    check('…a quarter done of the 400 days from the start to the date fills to today', sv?.doneDay === 0, show(sv?.doneDay));
+    check('…and a screen reader hears the start first', sv?.sentence?.startsWith(`Started ${md(START)}. `), show(sv?.sentence));
+    const behind = panel.stripFacts?.(histV, t, num, TODAY, { start: START, work: { done: 10, total: 200 } });
+    check('a twentieth done fills to day 20 of 400, short of today', behind?.doneDay === -80, show(behind?.doneDay));
+    const allDone = panel.stripFacts?.(histV, t, num, TODAY, { start: START, work: { done: 250, total: 200 } });
+    check('…and the fill never runs past the date', allDone?.doneDay === 300, show(allDone?.doneDay));
+    const later = panel.stripFacts?.(histV, t, num, TODAY, { start: ahead(10), work: { done: 50, total: 200 } });
+    check('a course that starts later begins the strip today, with no start label and no fill',
+        later?.startDay === 0 && later.startLabel === null && later.doneDay === null, show(later && { startDay: later.startDay, startLabel: later.startLabel, doneDay: later.doneDay }));
+    check(`…and marks its start 10 days on, "Starts ${md(ahead(10))}"`,
+        later?.startAhead?.day === 10 && later.startAhead.label === `Starts ${md(ahead(10))}`, show(later?.startAhead));
+    check('…which a screen reader hears first', later?.sentence?.startsWith(`Starts ${md(ahead(10))}. `), show(later?.sentence));
+    const farStart = panel.stripFacts?.({ ...histV, deadline: ahead(5) }, t, num, TODAY, { start: ahead(20) });
+    check('…and the strip reaches a start later than its end would be', farStart?.startAhead?.day === 20 && farStart.endDay >= 20, show(farStart && { startAhead: farStart.startAhead, endDay: farStart.endDay }));
+    const startedToday = panel.stripFacts?.(histV, t, num, TODAY, { start: TODAY, work: { done: 50, total: 200 } });
+    check('…and so does one that starts today', startedToday?.startDay === 0 && startedToday.startLabel === null, show(startedToday?.startLabel));
+    check('…with no start mark either: Today is the start', startedToday?.startAhead === null, show(startedToday?.startAhead));
+    check('a past start has no start mark ahead', sv?.startAhead === null, show(sv?.startAhead));
+
+    // The chart under the strip, a burn-up to the date: the work done day by
+    // day from the start, and from today a dashed line at the recent pace.
+    // The course above: 2 closed before its start, 2 on day 5, 1 on day 7,
+    // 1 today, 6 done; the date 60 days on, so 70 days from start to date.
+    const ph = (series, work, deadline, recent) => (typeof panel.paceHistory === 'function' ? panel.paceHistory(series, work, deadline, recent) : undefined);
+    const series = { from: ago(10), to: TODAY, base: 2, days: [{ day: ago(5), count: 2 }, { day: ago(3), count: 1 }, { day: TODAY, count: 1 }] };
+    const hp = ph(series, { done: 6, total: 7 }, ahead(60), 7);
+    const wantDone = [2, 2, 2, 2, 2, 4, 4, 5, 5, 5, 6];
+    check('the chart: one point a day from the start to today, the running count',
+        isDeepStrictEqual(hp?.points?.map(p => p.done), wantDone), show({ got: hp?.points?.map(p => p.done), want: wantDone }));
+    check('…dated from the start, 70 days wide (the start to the date)', hp?.points?.[0]?.day === ago(10) && hp.points.at(-1)?.day === TODAY && hp.span === 70,
+        show(hp && { first: hp.points?.[0]?.day, last: hp.points?.at(-1)?.day, span: hp.span }));
+    // The dashed line is the pace the headline judges by. 40 topics, 34 left,
+    // 60 days (8.57 weeks) to go: the date needs 3.97 a week.
+    const big = { done: 6, total: 40 };
+    const fast = ph(series, big, ahead(60), 7);
+    const slow = ph(series, big, ahead(60), 3.5);
+    check('…at 7 a week (more than the 3.97 the date needs) it reaches all 40 on day 44, before the date (day 70)',
+        isDeepStrictEqual(fast?.ahead, { day: 44, value: 40 }), show(fast?.ahead));
+    check('…at 3.5 a week (less than the date needs) it ends on the date at 36 of 40, short of the whole',
+        isDeepStrictEqual(slow?.ahead, { day: 70, value: 36 }), show(slow?.ahead));
+    check('…no dashed line without a recent pace, at a pace of 0, or with nothing left',
+        ph(series, big, ahead(60), null)?.ahead === null && ph(series, big, ahead(60), 0)?.ahead === null
+        && ph(series, { done: 6, total: 6 }, ahead(60), 7)?.ahead === null, show([ph(series, big, ahead(60), null)?.ahead, ph(series, { done: 6, total: 6 }, ahead(60), 7)?.ahead]));
+    check('…a date today: the chart ends today', ph(series, big, TODAY, 7)?.span === 10, show(ph(series, big, TODAY, 7)?.span));
+    check('…no chart without a series', ph(null, big, ahead(60), 7) === null, show(ph(null, big, ahead(60), 7)));
+    check('…nor without a date, or with the date passed',
+        ph(series, big, null, 7) === null && ph(series, big, ago(1), 7) === null && ph(series, big, ago(12), 7) === null,
+        show([ph(series, big, null, 7), ph(series, big, ago(1), 7)]));
+    check('…nor with nothing done yet (a flat line at nothing says what "0 of 7" says)',
+        ph({ from: ago(4), to: TODAY, base: 0, days: [] }, { done: 0, total: 7 }, ahead(60), 2) === null,
+        show(ph({ from: ago(4), to: TODAY, base: 0, days: [] }, { done: 0, total: 7 }, ahead(60), 2)));
+    check('…work with no day starts the line: 2 done before the start, none since, still drawn',
+        isDeepStrictEqual(ph({ from: ago(4), to: TODAY, base: 2, days: [] }, { done: 2, total: 7 }, ahead(60), 1)?.points?.map(p => p.done), [2, 2, 2, 2, 2]),
+        show(ph({ from: ago(4), to: TODAY, base: 2, days: [] }, { done: 2, total: 7 }, ahead(60), 1)));
+
+    // The chart draws on the strip's own scale, so a day sits at one pixel in
+    // both. A start 100 days back, a strip to day 300: 400 days, times 1.06 for
+    // the room past the end, over the whole 1000 px box: the start sits at its
+    // left edge, in line with the text above and below the strip.
+    const sc = typeof panel.stripScale === 'function' ? panel.stripScale({ startDay: -100, endDay: 300 }, 1000) : undefined;
+    const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-6;
+    check('the strip\'s scale: the start at the box\'s left edge (0 px, no inset), today 100/424 of the 1000 px on, day 300 at 400/424',
+        near(sc?.x(-100), 0) && near(sc?.x(0), (100 / 424) * 1000) && near(sc?.x(300), (400 / 424) * 1000),
+        show(sc && [sc.x(-100), sc.x(0), sc.x(300)]));
+    check('…and reads a position back as its day', near(sc?.dayAt((100 / 424) * 1000), 0) && near(sc?.dayAt(0), -100), show(sc && [sc.dayAt((100 / 424) * 1000), sc.dayAt(0)]));
+    // The chart's axis on it: a series from that start, a date on day 250. Its
+    // first day under the strip's start (0 px), its day 100 (today) under the
+    // dot, the date's line under the flag, the grid to the box's right edge
+    // as the strip's track.
+    const cs = typeof panel.chartScale === 'function' ? panel.chartScale({ startDay: -100, endDay: 300, dateDay: 250 }, ago(100), TODAY, 1000) : undefined;
+    check('the chart on the strip\'s scale: its first day at the start (0 px), today (day 100) at the strip\'s today, the date at the flag (350/424 on)',
+        near(cs?.xOf(0), 0) && near(cs?.left, 0) && near(cs?.xOf(100), (100 / 424) * 1000) && near(cs?.dateX, (350 / 424) * 1000),
+        show(cs && { first: cs.xOf(0), left: cs.left, today: cs.xOf(100), date: cs.dateX }));
+    check('…its grid ends where the strip\'s track does, at the box\'s right edge, and a position reads back as its day',
+        cs?.right === 1000 && near(cs?.dayOf(cs.xOf(37)), 37), show(cs && { right: cs.right, day37: cs.dayOf(cs.xOf(37)) }));
+    // Both components take their positions from it: no second scale, and no
+    // gutter in the chart that would shift its days off the strip's.
+    const plain = f => readFileSync(join(root, f), 'utf8').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
+    const chartSrc = plain('src/components/plan/PaceHistory.tsx');
+    const stripSrc = plain('src/components/plan/PlanStrip.tsx');
+    check('…the strip places days with stripScale and the chart with chartScale, and neither keeps a scale of its own',
+        /chartScale\(/.test(chartSrc) && /stripScale\(/.test(stripSrc) && !/\* 1\.06|scale\.x\(/.test(chartSrc + stripSrc) && !/gutter/.test(chartSrc),
+        show({ chart: /chartScale\(/.test(chartSrc), strip: /stripScale\(/.test(stripSrc) }));
+    // A round cap would push the line half its width left of the strip's start.
+    const seriesPath = chartSrc.match(/<path d=\{line\}[^>]*>/)?.[0] ?? '';
+    check('…the done line starts at the strip\'s start, not a cap\'s width before it (butt cap)',
+        /strokeLinecap="butt"/.test(seriesPath), show({ seriesPath }));
+
+    // The line under the strip that says what the fill is.
+    const wl = (v, work, studiedText) => (typeof panel.workLine === 'function' ? panel.workLine(v, work, studiedText, t, num) : undefined);
+    check('a deck: "Cards met: 116 of 1501 · Time studied: 6 h 20 min"',
+        wl({ ...histV, unit: 'cards' }, { done: 116, total: 1501 }, '6 h 20 min') === 'Cards met: 116 of 1501 · Time studied: 6 h 20 min', show(wl({ ...histV, unit: 'cards' }, { done: 116, total: 1501 }, '6 h 20 min')));
+    check('a course: "Topics done: 8 of 20", with no time when none was studied',
+        wl(histV, { done: 8, total: 20 }, null) === 'Topics done: 8 of 20', show(wl(histV, { done: 8, total: 20 }, null)));
+    check('…the time alone when the count is unknown', wl(histV, null, '45 min') === 'Time studied: 45 min', show(wl(histV, null, '45 min')));
+    const sinceLine = typeof panel.workLine === 'function' ? panel.workLine(histV, { done: 8, total: 20 }, '45 min', t, num, ago(20), TODAY) : undefined;
+    check(`…and the day it was counted from when the course is older than the clock: "Time studied since ${md(ago(20))}"`,
+        sinceLine === `Topics done: 8 of 20 · Time studied since ${md(ago(20))}: 45 min`, show(sinceLine));
+    check('…and no line for a band with no strip', wl({ ...histV, band: 'passed' }, { done: 8, total: 20 }, '45 min') === null, show(wl({ ...histV, band: 'passed' }, { done: 8, total: 20 }, '45 min')));
 }
 
 console.log(`\n${pass} passed, ${fail} failed\n`);

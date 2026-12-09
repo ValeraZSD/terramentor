@@ -24,17 +24,12 @@
 import { readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, extname, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync, brotliCompressSync, constants } from 'node:zlib';
+// The settings live in server/staticTwins.js: an update rebuilds these twins
+// locally instead of downloading them, and must make the same bytes.
+import { twinsSync } from '../server/staticTwins.js';
 
 const COMPRESSIBLE = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg', '.webmanifest']);
 const MIN_BYTES = 1024;
-
-// Not the maximum settings, on purpose — this runs inside `npm run build`, and
-// the build is something a person waits for. Brotli quality 11 + gzip 9 takes
-// about ten times as long as quality 6 + gzip 6 for roughly five percent less
-// to download: a saving nobody is watching, for seconds of a build somebody is.
-const BROTLI_QUALITY = 6;
-const GZIP_LEVEL = 6;
 
 function* walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -52,13 +47,7 @@ export function precompress(distDir) {
         if (!COMPRESSIBLE.has(extname(file))) continue;
         const bytes = readFileSync(file);
         if (bytes.length < MIN_BYTES) continue;
-        const gz = gzipSync(bytes, { level: GZIP_LEVEL });
-        const brotli = brotliCompressSync(bytes, {
-            params: {
-                [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY,
-                [constants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
-            },
-        });
+        const { gz, br: brotli } = twinsSync(bytes);
         // Only keep a twin that actually saves something — an already-packed
         // asset (a woff2, a png inlined as base64) can come out bigger.
         if (gz.length < bytes.length) writeFileSync(`${file}.gz`, gz);

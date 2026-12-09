@@ -18,8 +18,8 @@ import db from './database.js';
 import { WORK_LEAF } from './today.js';
 import { estimateProven, PROVING_EVIDENCE_TYPES } from './mastery.js';
 import { getSetting } from './settingsStore.js';
-import { learnerTimeZone, localDate, minuteDates } from './studyDay.js';
-import { hourDate } from './studyTime.js';
+import { learnerTimeZone, localDate, minuteDates, mondayOf } from './studyDay.js';
+import { hourDate, STUDY_ACTIVITIES } from './studyTime.js';
 import { streamActivityLog, logActivity, failureFacts } from './activityLog.js';
 
 /** Week lines kept: a year of them, newest last. */
@@ -54,6 +54,26 @@ function statements() {
             FROM mock_sittings WHERE status = 'done' AND finished_at IS NOT NULL GROUP BY at
         `),
         time: db.prepare('SELECT hour, SUM(active_ms) AS ms FROM study_time GROUP BY hour'),
+        timeBy: db.prepare('SELECT activity, SUM(active_ms) AS ms FROM study_time GROUP BY activity'),
+        // The button pressed on each card review done in this app.
+        grades: db.prepare("SELECT rating, COUNT(*) AS n FROM review_log WHERE source = 'app' GROUP BY rating"),
+        // A mock exam not yet handed in (`writing`) or handed in and not yet
+        // marked (`marking`); a placement check whose questions wait for
+        // answers (`ready`). A check of any other kind is stored only once it
+        // is finished, so nothing records one left half done. Courses in the
+        // trash are left out: their work is no longer open to the learner.
+        // Finished work stays counted wherever it lives, as the reviews do.
+        mocksOpen: db.prepare(`
+            SELECT COUNT(*) AS n FROM mock_sittings s
+            JOIN exam_papers p ON p.id = s.paper_id
+            JOIN live_projects lp ON lp.id = p.project_id
+            WHERE s.status != 'done'
+        `),
+        placementsOpen: db.prepare(`
+            SELECT COUNT(*) AS n FROM placement_probes pp
+            JOIN live_projects lp ON lp.id = pp.project_id
+            WHERE pp.state = 'ready'
+        `),
         checks: db.prepare(`
             SELECT evidence_type AS type, COUNT(*) AS n FROM mastery_evidence
             WHERE evidence_type IN (${types}) GROUP BY evidence_type
@@ -73,21 +93,14 @@ function statements() {
     return stmts;
 }
 
-/** The Monday on or before a `YYYY-MM-DD` date, as a date. */
-function mondayOf(date) {
-    const [y, m, d] = date.split('-').map(Number);
-    const ms = Date.UTC(y, m - 1, d);
-    const back = (new Date(ms).getUTCDay() + 6) % 7;
-    return new Date(ms - back * DAY_MS).toISOString().slice(0, 10);
-}
-
 const addDays = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
 /**
  * The counts, as numbers. `now` is the instant "this week" is read at.
  *
  * @returns {{ studyDays, studyMinutes, proven, checks, checksBy, answers,
- *   reviews, mocksFinished, courses, firstDay, weeks }}
+ *   reviews, mocksFinished, minutesBy, grades, mocksOpen, placementsOpen,
+ *   courses, firstDay, weeks }}
  */
 export function studySummary({ now = Date.now(), timeZone = learnerTimeZone() } = {}) {
     const s = statements();
@@ -111,6 +124,12 @@ export function studySummary({ now = Date.now(), timeZone = learnerTimeZone() } 
         day(hourDate(r.hour, timeZone)).ms += r.ms;
         totalMs += r.ms;
     }
+
+    const minutesBy = Object.fromEntries(STUDY_ACTIVITIES.map(a => [a, 0]));
+    for (const r of s.timeBy.all()) if (r.activity in minutesBy && r.ms > 0) minutesBy[r.activity] = Math.round(r.ms / 60000);
+    const grades = { again: 0, hard: 0, good: 0, easy: 0 };
+    const GRADE_OF = { 1: 'again', 2: 'hard', 3: 'good', 4: 'easy' };
+    for (const r of s.grades.all()) if (GRADE_OF[r.rating]) grades[GRADE_OF[r.rating]] = r.n;
 
     const checksBy = Object.fromEntries(PROVING_EVIDENCE_TYPES.map(t => [t, 0]));
     for (const r of s.checks.all()) checksBy[r.type] = r.n;
@@ -157,6 +176,10 @@ export function studySummary({ now = Date.now(), timeZone = learnerTimeZone() } 
         answers: s.answers.get().n,
         reviews: s.reviews.get().n,
         mocksFinished: s.mocks.get().n,
+        minutesBy,
+        grades,
+        mocksOpen: s.mocksOpen.get().n,
+        placementsOpen: s.placementsOpen.get().n,
         courses: s.courses.get().n,
         firstDay: dates[0] || null,
         weeks,
@@ -164,19 +187,26 @@ export function studySummary({ now = Date.now(), timeZone = learnerTimeZone() } 
     };
 }
 
+/** The study clock's activities as the summary names them. */
+const ACTIVITY_WORDS = { paper: 'paper exercises' };
+
 /** The summary as `#` lines, so a reader of events per line skips it. */
 export function studySummaryLines(summary) {
     const field = (label, value) => `#  ${label.padEnd(22)}${value}\n`;
     const c = summary.checksBy;
+    const g = summary.grades;
     const lines = [
         '# Study summary: how much and when, as counts only, read from the study record when this file was made. Days follow your own time zone.\n',
         field('study days', summary.studyDays),
         field('study minutes', summary.studyMinutes),
+        field('minutes by activity', STUDY_ACTIVITIES.map(a => `${ACTIVITY_WORDS[a] || a} ${summary.minutesBy[a]}`).join(', ')),
         field('proven topics', summary.proven),
         field('checks', `${summary.checks} (mastery checks ${c.mastery_check}, quizzes ${c.quiz}, paper exercises ${c.paper})`),
         field('questions answered', summary.answers),
         field('card reviews', summary.reviews),
+        field('card grades', `Again ${g.again}, Hard ${g.hard}, Good ${g.good}, Easy ${g.easy}`),
         field('mock exams finished', summary.mocksFinished),
+        field('unfinished', `mock exams ${summary.mocksOpen}, placement checks ${summary.placementsOpen}`),
         field('courses', summary.courses),
         field('first study day', summary.firstDay || 'none yet'),
     ];

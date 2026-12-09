@@ -61,11 +61,13 @@
 import db from './database.js';
 import { applySeededPrior, forgetSeed, GUESS_BY_QUESTION_TYPE } from './mastery.js';
 import { layTopicDates } from './scheduling.js';
-import { AI_PROMPTS, buildNodeContext, questionSource, generateResponse, checkAnswerWithAI } from './ai.js';
+import { AI_PROMPTS, aiProvenanceFields, questionSource, generateResponse, checkAnswerWithAI, graderUnreached } from './ai.js';
+import { nodeContext } from './promptContext.js';
 import { parseQuestionReply, normalizeChoice, sanitizeExplanation } from './agentic.js';
 import { questionDefects, verifyQuestion } from './feedQuality.js';
-import { getProjectLanguage } from './language.js';
-import { isUnverified } from './questionTrust.js';
+import { getProjectLanguage, getNodeLanguage } from './language.js';
+import { isUnverified, settleFormFlag } from './questionTrust.js';
+import { formTested, readFormFlag } from './answerFormats.js';
 import { KeyedError } from './clientError.js';
 
 // Long enough to say something, short enough to still read as a warm-up. An
@@ -306,7 +308,10 @@ export function computeSeeds(sequence, results, measured = new Set()) {
 
 // ---- persistence ------------------------------------------------------------
 
-const probeRow = db.prepare('SELECT * FROM placement_probes WHERE id = ?');
+// Only a probe of a live course: a deleted course's probe is not read, answered
+// or graded, and writes no evidence, until its Restore.
+const LIVE_COURSE = 'project_id IN (SELECT id FROM live_projects)';
+const probeRow = db.prepare(`SELECT * FROM placement_probes WHERE id = ? AND ${LIVE_COURSE}`);
 
 function parseJson(text, fallback) {
     try {
@@ -333,7 +338,7 @@ export function hydrateProbe(row) {
 /** The project's current probe, whatever state it is in, or null. */
 export function getProbe(projectId) {
     return hydrateProbe(db.prepare(
-        'SELECT * FROM placement_probes WHERE project_id = ? ORDER BY id DESC LIMIT 1'
+        `SELECT * FROM placement_probes WHERE project_id = ? AND ${LIVE_COURSE} ORDER BY id DESC LIMIT 1`
     ).get(projectId));
 }
 
@@ -575,6 +580,7 @@ const sameLayout = (a, b) => {
 
 /** Close the probe. A probe can be finished early — it seeds what it measured. */
 export function finishProbe(probeId) {
+    if (!probeRow.get(probeId)) throw new KeyedError('Probe not found');
     db.prepare("UPDATE placement_probes SET state = 'done', completed_at = CURRENT_TIMESTAMP WHERE id = ?")
         .run(probeId);
     const probe = hydrateProbe(probeRow.get(probeId));
@@ -633,7 +639,7 @@ export function summariseProbe(probe) {
 }
 
 export function getProbeById(probeId) {
-    return hydrateProbe(db.prepare('SELECT * FROM placement_probes WHERE id = ?').get(probeId));
+    return hydrateProbe(probeRow.get(probeId));
 }
 
 // ---- authoring --------------------------------------------------------------
@@ -655,8 +661,11 @@ function questionTypeFor(index) {
 
 function normalizeProbeQuestion(raw, type, nodeId = null) {
     if (!raw || typeof raw !== 'object') return null;
-    const q = { ...raw, type };
+    const { tests_form: _claim, ...rest } = raw;
+    const q = { ...rest, type };
     if (typeof q.question !== 'string' || !q.question.trim()) return null;
+    // An open probe about a form may say so; the verifier settles it after.
+    if (type !== 'multiple_choice' && readFormFlag(raw)) q.tests_form = true;
 
     if (type === 'multiple_choice') {
         const opts = Array.isArray(q.options)
@@ -699,7 +708,7 @@ function normalizeProbeQuestion(raw, type, nodeId = null) {
  */
 export async function authorProbeQuestion(target, { signal, lang = null, index = 0 } = {}) {
     const type = questionTypeFor(index);
-    const context = buildNodeContext(target.node_id);
+    const { text: context, manifest } = nodeContext(target.node_id, { call: 'placement.write', lessons: true });
     const source = questionSource(target.node_id);
     let priorFault = null;
 
@@ -708,13 +717,16 @@ export async function authorProbeQuestion(target, { signal, lang = null, index =
             context, phaseTitle: target.phase_title, lang, priorFault,
         });
         let parsed;
+        let writer;
         try {
             // `operation: 'questions'` buys the 300s budget (a thinking local model
             // blows the 120s default on most targets) and the `high` effort a
             // question with an answer key is written at.
             const resp = await generateResponse(user, system, [], {
-                temperature: 0.4, signal, operation: 'questions',
+                temperature: 0.4, signal, operation: 'questions', callId: 'placement.write', manifest,
             });
+            // Read now, before the verifier answers: the model that wrote it.
+            writer = aiProvenanceFields({ job: 'questions' }).model ?? null;
             if (!/\{[\s\S]*\}/.test(resp)) { priorFault = 'the reply contained no JSON object'; continue; }
             parsed = parseQuestionReply(resp);
         } catch (err) {
@@ -747,7 +759,8 @@ export async function authorProbeQuestion(target, { signal, lang = null, index =
         }
 
         return {
-            ...q,
+            // A form flag the model added stands only if the verifier agreed.
+            ...settleFormFlag(q, verdict),
             node_id: target.node_id,
             seq: target.seq,
             node_title: target.title,
@@ -756,6 +769,9 @@ export async function authorProbeQuestion(target, { signal, lang = null, index =
             // before carry `false`, and `applyProbeSeeds` refuses to seed from
             // those.
             verified: true,
+            // The model id alone, as a question's own claim is written
+            // (courseFiles.js); the learner's flag says "Written by AI" from it.
+            ...(writer ? { generated_by: writer } : {}),
         };
     }
     console.warn(`[Placement] dropped target "${target.title}": ${priorFault}`);
@@ -817,7 +833,14 @@ export async function answerProbeQuestion(probeId, questionIndex, userAnswer) {
     if (q.type === 'multiple_choice') {
         correct = normalizeChoice(userAnswer) === normalizeChoice(q.correct_answer);
     } else {
-        const graded = await checkAnswerWithAI(q.question, q.correct_answer, String(userAnswer ?? ''));
+        const testsForm = formTested(q);
+        const graded = await checkAnswerWithAI(q.question, q.correct_answer, String(userAnswer ?? ''), {
+            testsForm, lang: getNodeLanguage(q.node_id),
+        });
+        // No verdict from the checker: nothing is recorded and nothing seeds,
+        // the question stays unanswered and the learner may send it again.
+        // The key stays hidden, so that answer is still their own.
+        if (graderUnreached(graded) && !graded.correct) return { ungraded: true, correct: false, explanation: '', correctAnswer: '' };
         correct = !!graded.correct;
         if (graded.explanation) explanation = graded.explanation;
     }

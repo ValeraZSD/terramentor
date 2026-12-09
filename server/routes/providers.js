@@ -14,7 +14,8 @@ import { localEndpointFetch } from '../netSafety.js';
 import { readCappedJson } from '../httpBody.js';
 import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
-import { aiConnected, reconcile } from '../aiConnections.js';
+import { activeKeyOrigin, aiConnected, reconcile } from '../aiConnections.js';
+import { jobReady } from '../aiJobs.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { apiError, endpointBody, errorFields, keyed, publicBody, publicMessage } from '../clientError.js';
@@ -75,12 +76,19 @@ app.post('/api/searxng/test', async (req, res) => {
 app.get('/api/ai/status', wrap(async (req, res) => {
     // Never echo the API key (it may come from .env, not just the settings the
     // client already knows) — expose only whether one is configured.
-    const { apiKey, ...settings } = getAISettings();
+    // `chosen` is the server's own bookkeeping (ai.js), not a setting.
+    const { apiKey, chosen, ...settings } = getAISettings();
     const health = await statusHealth(undefined, { fresh: req.query.fresh === '1' });
     // A ChatGPT plan has a sign-in, not a key; to everything that asks "can
     // this app reach a hosted model", the two are the same answer.
     const hasApiKey = !!apiKey || (settings.apiFormat === 'chatgpt' && hasPlanSignIn(settings.connectionId));
-    res.json({ ...settings, hasApiKey, connected: aiConnected(settings), ...health });
+    // Whether the assistant's turn and a course run would find a model: read
+    // from each job's own list (aiJobs.js `jobReady`), never the main model
+    // alone, since a job can have a model of its own while that one is unset.
+    res.json({
+        ...settings, hasApiKey, connected: aiConnected(settings),
+        chatReady: jobReady('conversation'), coursesReady: jobReady('courses'), ...health,
+    });
 }));
 
 // The provider key's own write route, beside the status endpoint that reports
@@ -103,13 +111,24 @@ app.put('/api/ai/key', (req, res) => {
         // The key goes to the credentials file beside the library, never into
         // it; the library keeps the origin it is bound to (ai.js, secrets.js).
         saveActiveKey(apiKey, origin);
+        // The connection in use takes the key now, not at the next read of
+        // the list, so the activity log dates the change to this request.
+        // Only when the stored address is already that origin: while the URL
+        // field's save is still in flight, the rows name the OLD connection,
+        // which must keep its key until the new address lands.
+        if (activeKeyOrigin() === origin) reconcile();
         return res.json({ success: true, hasApiKey: true, apiKeyOrigin: origin });
     }
     clearActiveKey();
+    // The same guard for a clear that names the address on screen: one for an
+    // address not saved yet leaves the connection in use its key. A clear
+    // that names no address (and the DELETE) means the connection in use.
+    if (!baseUrl || activeKeyOrigin() === apiKeyOriginOf(process.env.AI_BASE_URL || baseUrl)) reconcile();
     res.json({ success: true, hasApiKey: false });
 });
 app.delete('/api/ai/key', (req, res) => {
     clearActiveKey();
+    reconcile();
     res.json({ success: true, hasApiKey: false });
 });
 
@@ -136,6 +155,13 @@ app.delete('/api/ai/key', (req, res) => {
 // costing the learner the attempt they actually started.
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const OPENROUTER_CONNECT_TTL_MS = 10 * 60 * 1000;
+// The approval form on openrouter.ai starts with this credit limit, in US
+// dollars, and this label on the key it makes. The learner sees both there and
+// may change or clear the limit before approving; the app enforces nothing
+// itself. A leaked key then costs at most its limit. Without `limit` the form's
+// default is no limit at all.
+const OPENROUTER_KEY_LIMIT_USD = '10';
+const OPENROUTER_KEY_LABEL = 'Terramentor';
 let openRouterPending = null;   // { verifier, state, at }
 
 /** Do two strings match, in time that does not depend on where they differ? */
@@ -162,6 +188,8 @@ app.post('/api/ai/openrouter/start', (req, res) => {
     url.searchParams.set('code_challenge', createHash('sha256').update(verifier).digest('base64url'));
     url.searchParams.set('code_challenge_method', 'S256');
     url.searchParams.set('state', state);
+    url.searchParams.set('limit', OPENROUTER_KEY_LIMIT_USD);
+    url.searchParams.set('key_label', OPENROUTER_KEY_LABEL);
     res.json({ url: url.toString() });
 });
 

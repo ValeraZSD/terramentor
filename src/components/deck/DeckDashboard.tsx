@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Layers, Loader2, RefreshCw, GraduationCap } from 'lucide-react';
 import { api } from '../../api';
 import { useStore } from '../../store';
@@ -8,6 +8,8 @@ import { ProjectStudyTimeSection } from '../studyTime/StudyTime';
 import { fmt } from './deckPalette';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../ui/Button';
+import OwnLine from '../ui/OwnLine';
+import { LoadFailedPage, useReloadOnReturn } from '../LoadFailed';
 
 /**
  * The page for a project whose content is CARDS.
@@ -40,9 +42,12 @@ export default function DeckDashboard() {
     const addToast = useStore(s => s.addToast);
 
     const [deck, setDeck] = useState<DeckData | null>(null);
+    const [loadError, setLoadError] = useState<unknown>(null);
     const [loading, setLoading] = useState(true);
     const [reloadKey, setReloadKey] = useState(0);
     const [switching, setSwitching] = useState(false);
+    const shownDeck = useRef<DeckData | null>(null);
+    shownDeck.current = deck;
 
     const project = projects.find(p => p.id === currentProjectId);
 
@@ -51,15 +56,25 @@ export default function DeckDashboard() {
         if (currentProjectId == null) return;
         setLoading(true);
         api.getDeck(currentProjectId)
-            .then(data => { if (!cancelled) setDeck(data); })
-            .catch(e => addToast('error', t("Could not load this deck"), e.message))
+            .then(data => { if (!cancelled) { setDeck(data); setLoadError(null); } })
+            .catch(e => {
+                if (cancelled) return;
+                // With no deck on screen the page says it; over a shown deck a toast does.
+                // Read through a ref, never inside a setDeck updater: React may
+                // run an updater twice, and a toast there would show twice.
+                setLoadError(e ?? new Error(''));
+                if (shownDeck.current) addToast('error', t("Couldn't load this deck"), e?.message);
+            })
             .finally(() => { if (!cancelled) setLoading(false); });
         return () => { cancelled = true; };
     }, [currentProjectId, reloadKey, addToast]);
+    // Not while a load is out: Try again's own answer brings the line down,
+    // and a second load then would cancel the one that just arrived.
+    useReloadOnReturn(!deck && loadError != null, () => setReloadKey(k => k + 1), loading);
 
     if (loading && !deck) {
         return (
-            <div className="flex flex-1 items-center justify-center bg-slate-100 dark:bg-slate-900">
+            <div className="flex flex-1 items-center justify-center page-canvas">
                 <div className="text-center">
                     <Loader2 className="mx-auto mb-4 h-10 w-10 animate-spin text-accent-fg" />
                     <p className="font-medium text-slate-600 dark:text-slate-300">{t("Counting your cards…")}</p>
@@ -67,9 +82,14 @@ export default function DeckDashboard() {
             </div>
         );
     }
+    if (!deck && loadError != null && currentProjectId != null) {
+        return (
+            <LoadFailedPage className="flex-1" title={t("Couldn't load this deck")} waiting={t("Waiting for this deck")} error={loadError} onRetry={() => setReloadKey(k => k + 1)} />
+        );
+    }
     if (!deck || currentProjectId == null) {
         return (
-            <div className="flex flex-1 items-center justify-center bg-slate-100 dark:bg-slate-900">
+            <div className="flex flex-1 items-center justify-center page-canvas">
                 <div className="text-center text-slate-400">
                     <Layers className="mx-auto mb-3 h-12 w-12 opacity-50" />
                     <p className="text-lg font-medium">{t("No deck data")}</p>
@@ -98,7 +118,7 @@ export default function DeckDashboard() {
     };
 
     return (
-        <div className="flex-1 overflow-auto bg-slate-100 dark:bg-slate-900">
+        <div className="flex-1 overflow-auto page-canvas [--lane:28rem]">
             <div className="mx-auto max-w-4xl space-y-4 p-4 sm:space-y-6 sm:p-6">
 
                 <div className="flex items-start justify-between gap-3">
@@ -111,12 +131,12 @@ export default function DeckDashboard() {
                             >
                                 <Layers className="h-5 w-5" />
                             </span>
-                            <span className="truncate">{deck.project.name}</span>
+                            <span className="truncate"><OwnLine>{deck.project.name}</OwnLine></span>
                         </h2>
                         {/* Indented by the badge (h-10) plus the gap (gap-3), in
                             rem like them: `52px` drifted off the title as soon as
                             `ui_scale` moved (30px short at 160%). */}
-                        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 sm:ml-[3.25rem]">
+                        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 sm:ms-[3.25rem]">
                             {t("{{fmt}} cards", { count: deck.totals.cards, fmt: fmt(deck.totals.cards) })}
                             {/* JSX drops the newline between these, so the space before each
                                 separator has to be written: "1 828 cards· 27 sections". */}
@@ -129,7 +149,7 @@ export default function DeckDashboard() {
 
                 {/* The panel keeps its own counts, so Refresh has to reach it, and a
                     session ending in it has to refresh the header's "met so far". */}
-                <CardsPanel projectId={currentProjectId} showStages reloadKey={reloadKey} onSessionEnd={() => setReloadKey(k => k + 1)} />
+                <CardsPanel key={currentProjectId} projectId={currentProjectId} showStages reloadKey={reloadKey} onSessionEnd={() => setReloadKey(k => k + 1)} />
 
                 <ProjectStudyTimeSection projectId={currentProjectId} reloadKey={reloadKey} />
 

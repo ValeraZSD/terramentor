@@ -9,6 +9,7 @@ import { setNewPerDay } from './decks.js';
 import { mediaStorage } from './vaultStorage.js';
 import { releaseUuid } from './softDelete.js';
 import { PHOTO_BYTES, PHOTO_MIMES } from './topicPhotos.js';
+import { parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
 
 // IMPORT / EXPORT
 
@@ -55,8 +56,13 @@ const provenanceModel = (stored) => {
 // ~10 s, every other request waiting behind it.
 const once = (sql) => { let stmt; return () => (stmt ??= db.prepare(sql)); };
 const quizzesOfNode = once('SELECT questions, generated_by FROM live_quizzes quizzes WHERE node_id = ? ORDER BY id');
-const cardsOfNode = once('SELECT uuid, front, back, extra, extra_front, media, generated_by FROM live_flashcards flashcards WHERE node_id = ? ORDER BY id');
+const cardsOfNode = once('SELECT uuid, front, back, extra, extra_front, media, say, generated_by FROM live_flashcards flashcards WHERE node_id = ? ORDER BY id');
 const resourcesOfNode = once('SELECT uuid, title, url, type, completed FROM live_resources resources WHERE node_id = ? ORDER BY position');
+const cardMediaOfProject = once(`SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+    WHERE n.project_id = ? AND f.media IS NOT NULL`);
+// The photos a live topic of the course holds (server/topicPhotos.js).
+const photoMediaOfProject = once(`SELECT ph.hash FROM node_photos ph JOIN live_nodes n ON n.id = ph.node_id
+    WHERE n.project_id = ? AND ph.status = 'found' AND ph.hash IS NOT NULL`);
 
 /** A topic's links in export order. */
 const exportedResourceRows = (nodeId) => resourcesOfNode().all(nodeId);
@@ -129,6 +135,10 @@ const exportedFlashcards = (nodeId, mediaNames = null) => {
         if (model) card.generated_by = model;
         if (r.extra) card.extra = r.extra;
         if (r.extra_front) card.extra_front = r.extra_front;
+        // What it says aloud, as the model that wrote it marked it (`[]` too:
+        // "nothing to say" is a mark, not an absence).
+        const say = r.say == null ? null : parseSpeechMarks(r.say);
+        if (say) card.say = say;
         if (mediaNames && r.media) {
             let parsed = null;
             try { parsed = JSON.parse(r.media); } catch { parsed = null; }
@@ -139,6 +149,8 @@ const exportedFlashcards = (nodeId, mediaNames = null) => {
                     name: mediaNames.get(m.hash),
                     kind: m.kind,
                     ...(m.alt ? { alt: m.alt } : {}),
+                    ...(m.at ? { at: m.at } : {}),
+                    ...(m.say ? { say: m.say } : {}),
                 }));
                 if (named.length) media[side] = named;
             }
@@ -152,14 +164,25 @@ const exportedFlashcards = (nodeId, mediaNames = null) => {
  * One file name per media blob a project's cards reference. The stored name
  * is the author's (`media_files.filename`), which two different files may
  * share; a collision keeps the first and prefixes the rest with their hash,
- * so every entry in the bundle's `media/` folder is one file.
+ * so every entry in the bundle's `media/` folder is one file. Only the files
+ * the exported (live) cards and live topics' photos name: a file only deleted
+ * cards show stays home.
  */
 const projectMediaNames = (projectId) => {
     const rows = db.prepare('SELECT hash, filename, mime, kind FROM media_files WHERE project_id = ? ORDER BY id').all(projectId);
+    const named = new Set();
+    for (const raw of cardMediaOfProject().pluck().all(projectId)) {
+        let parsed = null;
+        try { parsed = JSON.parse(raw); } catch { continue; }
+        for (const side of ['front', 'back']) {
+            for (const m of Array.isArray(parsed?.[side]) ? parsed[side] : []) if (typeof m?.hash === 'string') named.add(m.hash);
+        }
+    }
+    for (const hash of photoMediaOfProject().pluck().all(projectId)) named.add(hash);
     const names = new Map();
     const used = new Set();
     for (const r of rows) {
-        if (!r.hash || !mediaStorage.exists(r.hash)) continue;
+        if (!r.hash || !named.has(r.hash) || !mediaStorage.exists(r.hash)) continue;
         const base = String(r.filename || r.hash).replace(/[\\/]/g, '_').replace(/\.\./g, '_').slice(0, 180) || r.hash;
         const name = used.has(base) ? `${r.hash.slice(0, 12)}-${base}` : base;
         used.add(name);
@@ -214,8 +237,8 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
     // reads it; an export with progress writes it). A file without one leaves
     // it empty: a missing record, never a false one.
     const insertNode = db.prepare(`
-        INSERT INTO nodes (project_id, parent_id, title, description, notes, status, is_note, position, uuid, role, completed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO nodes (project_id, parent_id, title, description, notes, status, is_note, position, uuid, role, completed_at, generated_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertResource = db.prepare(`
         INSERT INTO resources (node_id, title, url, type, completed, position, uuid)
@@ -226,9 +249,9 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
     // with the importer's name would make a hand-authored course indexable as
     // AI-written for the rest of its life. What a FILE says about an item is
     // kept as the file's claim and nothing more: a question keeps its own
-    // `generated_by` inside the JSON, and a card that one names stores
-    // `{"model","via":"import"}` — so exporting again cannot wash the mark out,
-    // and an unmarked card stays NULL.
+    // `generated_by` inside the JSON, and a card or a topic that one names
+    // stores `{"model","via":"import"}` — so exporting again cannot wash the
+    // mark out, and an unmarked one stays NULL.
     const insertQuiz = db.prepare(`
         INSERT INTO quizzes (node_id, title, questions, generated_by) VALUES (?, ?, ?, NULL)
     `);
@@ -237,8 +260,8 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
     // map the bundle importer made when it stored the bytes; a name that
     // resolved to nothing is dropped and counted, never invented.
     const insertCard = db.prepare(`
-        INSERT INTO flashcards (node_id, front, back, extra, extra_front, media, generated_by, uuid)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO flashcards (node_id, front, back, extra, extra_front, media, generated_by, uuid, say)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const declaredBy = (model) => (model ? JSON.stringify({ model, via: 'import' }) : null);
     // A topic's photos (server/topicPhotos.js): one whose file the bundle
@@ -266,7 +289,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
             for (const m of media[side] || []) {
                 const found = mediaByName?.get(m.name);
                 if (!found) { unresolvedMedia++; continue; }
-                kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '' });
+                kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
             }
             if (kept.length) out[side] = kept;
         }
@@ -278,7 +301,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
         const result = insertNode.run(
             newProjectId, parentId, node.title, node.description, node.notes,
             node.status, node.is_note, position, claimUuid('nodes', node.uuid), node.role,
-            node.completed_at ?? null,
+            node.completed_at ?? null, declaredBy(node.generated_by),
         );
         const newNodeId = result.lastInsertRowid;
         if (onNode) onNode(node, newNodeId, path);
@@ -301,7 +324,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
         }
         for (const card of node.flashcards || []) {
             insertCard.run(newNodeId, card.front, card.back, card.extra, card.extra_front, resolveMedia(card.media),
-                declaredBy(card.generated_by), claimUuid('flashcards', card.uuid));
+                declaredBy(card.generated_by), claimUuid('flashcards', card.uuid), speechMarksColumn(card.say));
             cardCount++;
         }
         (node.photos || []).forEach((p, idx) => {
@@ -345,4 +368,4 @@ function applyImportedCardDial(projectId, project, cardCount) {
     setNewPerDay(projectId, project.new_per_day);
 }
 
-export { IMPORT_QUESTION_DEPS, applyImportedCardDial, childrenLookup, claimUuid, exportedFlashcards, exportedQuestions, exportedResourceRows, insertImportedTree, newPerDaySetting, projectMediaNames };
+export { IMPORT_QUESTION_DEPS, applyImportedCardDial, childrenLookup, claimUuid, exportedFlashcards, exportedQuestions, exportedResourceRows, insertImportedTree, newPerDaySetting, projectMediaNames, provenanceModel };

@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import OwnLine from '../ui/OwnLine';
 
 interface Props {
     regions: AtlasRegion[];
@@ -24,9 +25,9 @@ interface Props {
     /** Which surface is on screen: Terra paints its own ladder. */
     surface: ColourSurface;
     /** Name a region by hand. */
-    onRename: (region: AtlasRegion, label: string) => Promise<void>;
+    onRename: (region: AtlasRegion, label: string) => Promise<boolean>;
     /** Hand it back to the map: the medoid now, a model name on the next sweep. */
-    onResetName: (region: AtlasRegion) => Promise<void>;
+    onResetName: (region: AtlasRegion) => Promise<boolean>;
 }
 
 /**
@@ -43,8 +44,8 @@ interface Props {
  */
 function RegionName({ region, onRename, onResetName, children }: {
     region: AtlasRegion;
-    onRename: (region: AtlasRegion, label: string) => Promise<void>;
-    onResetName: (region: AtlasRegion) => Promise<void>;
+    onRename: (region: AtlasRegion, label: string) => Promise<boolean>;
+    onResetName: (region: AtlasRegion) => Promise<boolean>;
     children: ReactNode;
 }) {
     const { t: tr } = useTranslation();
@@ -62,12 +63,14 @@ function RegionName({ region, onRename, onResetName, children }: {
         const next = value.trim();
         if (!next || next === region.label) { setEditing(false); return; }
         setBusy(true);
-        try { await onRename(region, next); setEditing(false); } finally { setBusy(false); }
+        // A save that failed (the page has said why) leaves the editor open
+        // with the draft, so the reader can try again without retyping it.
+        try { if (await onRename(region, next)) setEditing(false); } finally { setBusy(false); }
     };
 
     const reset = async () => {
         setBusy(true);
-        try { await onResetName(region); setEditing(false); } finally { setBusy(false); }
+        try { if (await onResetName(region)) setEditing(false); } finally { setBusy(false); }
     };
 
     if (editing) {
@@ -197,7 +200,7 @@ export default function RegionList({ regions, selectedId, onSelect, dark, accent
                     data-row
                     onClick={() => onSelect(open ? null : region.id)}
                     aria-expanded={open}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 min-h-11 rounded-lg text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${open
+                    className={`relative w-full flex items-center gap-2.5 px-3 py-2 min-h-11 rounded-lg text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${open
                         ? 'bg-accent/10'
                         : 'can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700/60'}`}
                 >
@@ -207,7 +210,7 @@ export default function RegionList({ regions, selectedId, onSelect, dark, accent
                         style={{ background: regionColor(region, colorMode, hues, accent, dark, surface) }}
                     />
                     <span className={`min-w-0 flex-1 truncate text-sm text-slate-800 dark:text-slate-100 ${open ? 'font-medium' : ''}`}>
-                        {region.label}
+                        <OwnLine>{region.label}</OwnLine>
                     </span>
                     <span aria-hidden="true" className="shrink-0 text-xs tabular-nums text-slate-500 dark:text-slate-400">
                         {inKnown ? `${num(region.mastery.proven)}/${num(region.size)}` : num(region.size)}
@@ -224,7 +227,7 @@ export default function RegionList({ regions, selectedId, onSelect, dark, accent
                 </button>
 
                 {open && (
-                    <div className="mx-1 mb-2 px-2 pb-1 rounded-b-lg border-l-2 border-accent/40">
+                    <div className="mx-1 mb-2 px-2 pb-1 rounded-b-lg border-s-2 border-accent/40">
                         <RegionName region={region} onRename={onRename} onResetName={onResetName}>
                             {region.projects.map(p => (
                                 <span
@@ -236,7 +239,7 @@ export default function RegionList({ regions, selectedId, onSelect, dark, accent
                                         className="w-2 h-2 shrink-0 rounded-full"
                                         style={{ background: p.color || '#94a3b8' }}
                                     />
-                                    <span className="truncate">{p.name}</span>
+                                    <span className="truncate"><OwnLine>{p.name}</OwnLine></span>
                                     <span className="shrink-0 tabular-nums">{num(p.count)}</span>
                                 </span>
                             ))}

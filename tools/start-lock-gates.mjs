@@ -14,6 +14,7 @@
 
 import * as nodeFs from 'node:fs';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,6 +22,7 @@ import {
     START_LOCK, START_LOCK_MAX_MS, claimStartLock, readStartLock, startLockLive, markStartLockUp,
     releaseStartLock, settleStart, pidAlive, autostartPlan,
 } from '../desktop/lib.js';
+import { INSTANCE_KEY_FILE, OWNER_PROOF_HEADER, ownerProof, readInstanceKeyFile } from '../server/instanceKey.js';
 import { scratchApp } from './lib/scratchApp.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -298,7 +300,13 @@ try {
     // --- two real launchers at once -----------------------------------------------
     if (!process.argv.includes('--quick')) {
         const dataDir = freshDir();
-        const port = 39000 + Math.floor(Math.random() * 800);
+        // A port the system hands out as free, not one from a fixed range: other
+        // suites run beside this one.
+        const port = await new Promise((resolve, reject) => {
+            const probe = createServer();
+            probe.once('error', reject);
+            probe.listen(0, '127.0.0.1', () => { const free = probe.address().port; probe.close(() => resolve(free)); });
+        });
         const env = { ...process.env };
         for (const k of ['DATA_DIR', 'DB_PATH', 'VAULT_ROOT', 'SECRETS_PATH', 'PORT', 'TERRAMENTOR_TRAY']) delete env[k];
         // A scratch home, so nothing these launchers write per user (the login
@@ -354,7 +362,11 @@ try {
         if (servers.length === 0 || failures) console.log(`--- launcher A ---\n${a.out}\n--- launcher B ---\n${b.out}`);
         const url = servers[0]?.out.match(/Serving at (\S+)/)?.[1];
         if (url) {
-            try { await fetch(`${url}/api/desktop/quit`, { method: 'POST' }); } catch { /* killed below */ }
+            // The desktop server answers this computer's owner only (server/auth.js):
+            // the quit carries a proof made with the library's key, as the launcher's own does.
+            const key = readInstanceKeyFile(join(dataDir, INSTANCE_KEY_FILE));
+            const headers = key ? { [OWNER_PROOF_HEADER]: ownerProof(key, Number(new URL(url).port)) } : {};
+            try { await fetch(`${url}/api/desktop/quit`, { method: 'POST', headers }); } catch { /* killed below */ }
             await Promise.race([servers[0].done, new Promise((r) => setTimeout(r, 10_000))]);
             check('the server releases its lock when it stops', existsSync(lockIn(dataDir)), false);
         }

@@ -90,7 +90,7 @@ export async function compileWidget({ spec, specHash, error = '', previousHtml =
     const answered = {};
     try {
         const { system, user } = widgetCompilePrompt(spec, { error, previousHtml });
-        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.2, think: true, job: 'courses', answered })) {
+        for await (const part of streamResponse(user, system, [], { signal, temperature: 0.2, think: true, job: 'courses', answered, callId: 'widget.compile' })) {
             if (part && part.type === 'content' && part.content) {
                 raw += part.content;
                 emit({ progress: raw.length });

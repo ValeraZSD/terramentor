@@ -6,6 +6,7 @@ import { Award, CheckCircle2, ShieldAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
 import ProgressBar from '../ui/ProgressBar';
+import LessonCardsList from './LessonCardsList';
 import { isReadyToProve } from '../../utils/tree';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
@@ -31,10 +32,11 @@ interface Props {
  * While the gate is on and the topic is not proven, the mastery check IS how it
  * ends: the one primary, with one sentence saying what it is. Closing it
  * without the check stays one press away (Skip is always allowed; advisory may
- * also mark it done), as a quiet button that says it goes without the check.
- * Two outlined buttons of one size read as two equal ways out, and the test
- * looked skippable. Proven, or with the gate off, completing is the finish and
- * leads. Guard: `tools/finish-topic-gates.mjs`.
+ * also mark it done), as an outlined button that says it goes without the
+ * check. Two outlined buttons of one size read as two equal ways out, and the
+ * test looked skippable, so the check is the filled primary; a quiet way out,
+ * with no edge, read as a caption. Proven, or with the gate off, completing is
+ * the finish and leads. Guard: `tools/finish-topic-gates.mjs`.
  *
  * "Take the mastery check" opens the gate modal RIGHT HERE. Navigating into the
  * workspace instead would leave the learner staring at a node detail panel,
@@ -247,6 +249,8 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                 </div>
             </div>
 
+            <LessonCardsList nodeId={card.nodeId} refresh={savedHere + gateClosedHere} />
+
             {/* Late and already known well enough to pass: this card IS the
                 check that closes it, so it says that, not "behind schedule"
                 in red (`isReadyToProve`, src/utils/tree.ts). */}
@@ -292,17 +296,18 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                                 ? t("The mastery check is a short test on this topic. Pass it to show you know it.")
                                 : t("The mastery check is a short test on this topic. Pass it to finish the topic.")}
                     </p>
-                    {/* The ways out without the check: quiet, and named for what
-                        they do. Advisory may mark it done; enforced may only
-                        skip it, and a topic already skipped has neither. */}
+                    {/* The ways out without the check: outlined, as they do
+                        something, and named for what they do. Advisory may mark
+                        it done; enforced may only skip it, and a topic already
+                        skipped has neither. */}
                     <div className={row}>
                         {inOrder(
                             skipped ? null : gateMode === 'advisory' ? (
-                                <Button key="out" variant="quiet" block={stack} wrap={stack} onClick={() => complete(true)} busy={saving}>
+                                <Button key="out" block={stack} wrap={stack} onClick={() => complete(true)} busy={saving}>
                                     {t("Mark done without the check")}
                                 </Button>
                             ) : (
-                                <Button key="out" variant="quiet" block={stack} wrap={stack} onClick={skip} busy={saving}>
+                                <Button key="out" block={stack} wrap={stack} onClick={skip} busy={saving}>
                                     {t("Skip topic")}
                                 </Button>
                             ),

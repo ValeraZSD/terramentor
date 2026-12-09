@@ -1,11 +1,14 @@
-import CardText, { Ruby } from './CardText';
+import CardText from './CardText';
 import { splitWordReading, hasRichCardText, contextSentence, stripCardMarkup } from '../utils/cardText';
 
 /** A line with markup, readings and spacing removed, for telling twins apart. */
 const bareLine = (s: string) => stripCardMarkup(s).replace(/\s+/g, ' ').trim().toLowerCase();
 import CardExtra from './CardExtra';
-import CardMedia, { CardMediaSides, CardAudioProvider, AudioClipButton, type CardMediaRef } from './CardMedia';
-import { useContentLang } from '../utils/contentLang';
+import type { ReactNode } from 'react';
+import CardMedia, { CardMediaSides, CardAudioProvider, LineClipsButton, SpeakLineButton, useHasLocalVoice, type CardMediaRef } from './CardMedia';
+import { useContentLang, useCourseLanguages } from '../utils/contentLang';
+import { spokenLine } from '../utils/pronunciation';
+import { lineKey, parseSpeechMarks } from '../../server/speechMarks.js';
 
 interface Props {
     front: string;
@@ -17,8 +20,13 @@ interface Props {
     extraFront?: string | null;
     flipped: boolean;
     media: CardMediaSides;
+    /** The card's speech marks (`flashcards.say`), as stored. See below. */
+    say?: string | null;
     /** Play this side's clips as soon as it is shown. See CardMedia. */
     autoPlay?: boolean;
+    /** The question side never spoke by itself here (the feed), so the flip
+     *  says the question's recordings first, then the answer's. */
+    sayQuestion?: boolean;
     size?: 'feed' | 'review';
 }
 
@@ -60,7 +68,7 @@ interface Props {
  * The three review surfaces (session, node panel, feed) all render through here
  * so they cannot drift apart; only the type scale differs.
  */
-export default function CardFace({ front, back, extra, extraFront, flipped, media, autoPlay = false, size = 'review' }: Props) {
+export default function CardFace({ front, back, extra, extraFront, flipped, media, say, autoPlay = false, sayQuestion = false, size = 'review' }: Props) {
     const review = size === 'review';
     const lang = useContentLang();
     // A review session is read at arm's length for an hour at a time, and
@@ -76,8 +84,15 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     // engine for the whole side (`CardAudioProvider`), so the buttons can be
     // anywhere in the face and autoplay still runs the clips in deck order.
     const sideAudio = sideMedia.filter(m => m.kind === 'audio');
+    // The answer side still shows the question, so the question's recordings
+    // keep their buttons there (as Anki's replay buttons do). The flip does not
+    // play them again where the question side already spoke; with
+    // `sayQuestion` it says them first. Only a clip that names a line can find it.
+    const questionAudio = flipped ? media.front.filter(m => m.kind === 'audio' && m.at) : [];
+    const openingAudio = sayQuestion ? [...questionAudio, ...sideAudio] : sideAudio;
+    const replayAudio = sayQuestion ? [] : questionAudio;
     const anchored = new Map<string, CardMediaRef[]>();
-    for (const clip of sideAudio) {
+    for (const clip of [...sideAudio, ...questionAudio]) {
         const k = clip.at ? bareLine(clip.at) : '';
         if (!k) continue;
         const list = anchored.get(k) ?? [];
@@ -90,9 +105,58 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
         for (const c of list) placed.add(c);
         return list;
     };
-    const inlineClips = (line: string) => clipsFor(line).map((c, i) => (
-        <AudioClipButton key={`${c.hash}-${i}`} item={c} label={line} compact />
-    ));
+    // **A line in the language the course teaches can be said.** Where the
+    // card carries no recording of a line, a speaker beside it says it with
+    // the device's own voice for that language, when the device has one; a
+    // recording always wins over the device's voice.
+    //
+    // **Which lines, and which words, is the card's own call when it has one.**
+    // A card the model wrote in a language course carries speech marks
+    // (`say`, server/speechMarks.js, checked when the card was written): then
+    // exactly the marked lines speak, saying the marked words. A card with
+    // none (an Anki import, an older course, a hand-made card) falls back to
+    // `spokenLine`, the rules that guess from scripts and labels.
+    const langs = useCourseLanguages();
+    const voiced = useHasLocalVoice(langs?.learning);
+    const marks = parseSpeechMarks(say);
+    const markOf = new Map((marks ?? []).map(m => [lineKey(m.at), m]));
+    // A question-side line printed again among the answer's lines (see the
+    // twins below) is one line in two copies: a mark naming either copy speaks
+    // beside whichever is drawn.
+    const twinOf = new Map<string, string>();
+    if (marks && extraFront) {
+        const authoredByBare = new Map(extraFront.split('\n').filter(l => l.trim()).map(l => [bareLine(l), l]));
+        for (const l of (extra ?? '').split('\n')) {
+            const a = l.trim() ? authoredByBare.get(bareLine(l)) : undefined;
+            if (a) { twinOf.set(lineKey(l), a); twinOf.set(lineKey(a), l); }
+        }
+    }
+    const sayFor = (line: string): { text: string; lang?: string } | null => {
+        if (!langs) return null;
+        if (marks) return markOf.get(lineKey(line)) ?? markOf.get(lineKey(twinOf.get(lineKey(line)) ?? '')) ?? null;
+        const said = spokenLine(line, langs);
+        return said ? { text: said } : null;
+    };
+    const speakerFor = (line: string) => {
+        if (!langs || !voiced) return null;
+        const said = sayFor(line);
+        if (!said) return null;
+        const lang = said.lang ?? langs.learning;
+        // Keyed by what it says: a review screen keeps this face mounted from card
+        // to card, and a button reused for another card's line would carry on
+        // the last card's speech (and, below, its turn between voices).
+        return <SpeakLineButton key={`say:${lang}:${said.text}`} text={said.text} lang={lang} />;
+    };
+    // One button per line, however many recordings it carries (two voices
+    // saying the same words share it, see `LineClipsButton`). Named by the
+    // words it says: the recording's own, else the line's mark or rules, else
+    // the whole line.
+    const lineButton = (line: string): ReactNode => {
+        const clips = clipsFor(line);
+        const name = clips.find(c => c.say)?.say || sayFor(line)?.text || stripCardMarkup(line).trim();
+        if (clips.length) return <LineClipsButton key={`clips:${clips.map(c => c.hash).join(',')}`} items={clips} label={name} />;
+        return speakerFor(line);
+    };
 
     // The word's own reading belongs ON the word, not on a loose line under the
     // answer (see `splitWordReading`). Answer side only: on the question side it
@@ -142,35 +206,41 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     // clips are consumed as their lines render; what is left over goes to the
     // media region. That has to be computed AFTER the lines, so the region's
     // list is built as a function and read last.
-    const frontClips = inlineClips(front);
+    const frontSound = lineButton(front);
     const contextLines = (context ?? '').split('\n').filter(l => l.trim());
     const contextRows = contextLines.map((line, i) => (
-        <p key={i} className={`${review ? 'text-lg sm:text-xl' : 'text-sm'} max-w-lg leading-relaxed text-slate-600 dark:text-slate-300 inline-flex flex-wrap items-center justify-center gap-x-2`}>
-            <span><CardText content={line} hideReadings={!flipped} /></span>
-            {inlineClips(line)}
+        <p key={i} className={`${review ? 'text-lg sm:text-xl' : 'text-sm'} max-w-lg leading-relaxed text-slate-600 dark:text-slate-300`}>
+            <span><CardText content={line} hideReadings={!flipped} tail={lineButton(line)} /></span>
         </p>
     ));
-    const backClips = flipped ? inlineClips(back) : [];
+    const backSound = flipped ? lineButton(back) : null;
+    // The opening sequence says each DRAWN line once. Clips naming a line that
+    // is not on this side sit in the row under the card, a button each, and
+    // each is played.
+    const drawn = new Set([front, ...contextLines, ...(flipped ? [back, ...(restLines ?? '').split('\n')] : [])].map(bareLine).filter(Boolean));
+    const lineOf = (c: CardMediaRef) => {
+        const k = c.at ? bareLine(c.at) : '';
+        return drawn.has(k) ? k : '';
+    };
 
     return (
-        <CardAudioProvider items={sideAudio} autoPlay={autoPlay}>
+        <CardAudioProvider items={openingAudio} replay={replayAudio} autoPlay={autoPlay} lineOf={lineOf}>
         <div lang={lang} className={`flex w-full min-w-0 flex-col items-center text-center ${review ? 'gap-4' : 'gap-3'}`}>
             {/* The question — on the front as the prompt, on the back as the
                 thing the answer belongs to. On the back, Read aloud skips it
                 and reads only the answer (as Anki and Quizlet do): the learner
                 heard the question a moment ago. `contents` keeps the gap. */}
             <div data-read-skip={flipped || undefined} className="contents">
-            <p className={`${big} max-w-lg text-slate-800 dark:text-slate-100 ${reading || rubyWord ? 'leading-[2.1]' : ''} ${frontClips.length ? 'inline-flex flex-wrap items-center justify-center gap-x-2' : ''}`}>
+            <p dir="auto" className={`${big} max-w-lg text-slate-800 dark:text-slate-100 ${reading || rubyWord ? 'leading-[2.1]' : ''}`}>
                 <span>
                     {rubyWord
                         // The deck's per-kanji form of the word, rendered through the
                         // ordinary parser so each reading lands on its own character.
-                        ? <CardText content={rubyWord} />
+                        ? <CardText content={rubyWord} tail={frontSound} />
                         : reading && !hasRichCardText(front)
-                            ? <Ruby base={front} reading={reading} />
-                            : <CardText content={front} />}
+                            ? <CardText content={front} reading={reading} tail={frontSound} />
+                            : <CardText content={front} tail={frontSound} />}
                 </span>
-                {frontClips}
             </p>
 
             {contextRows}
@@ -178,12 +248,12 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
 
             {flipped && (
                 <>
-                    <p className={`${big} max-w-lg text-accent-fg font-medium ${backClips.length ? 'inline-flex flex-wrap items-center justify-center gap-x-2' : ''}`}>
-                        <span><CardText content={back} /></span>
-                        {backClips}
+                    <p dir="auto" className={`${big} max-w-lg text-accent-fg font-medium`}>
+                        <span><CardText content={back} tail={backSound} /></span>
                     </p>
-                    <hr className="w-16 border-t border-slate-300 dark:border-slate-600" />
-                    <CardExtra text={restLines} size={size} className="max-w-lg text-center" clipsFor={clipsFor} />
+                    {/* The line divides the answer from the notes under it: no notes, no line. */}
+                    {(restLines ?? '').trim() && <hr className="w-16 border-t border-slate-300 dark:border-slate-600" />}
+                    <CardExtra text={restLines} size={size} className="max-w-lg text-center" soundFor={lineButton} />
                 </>
             )}
 

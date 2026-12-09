@@ -1,5 +1,5 @@
 // What the short-course routes answer (server/routes/shortCourses.js), as the
-// strip on Projects and the assistant's ```short card read them.
+// New course window and the assistant's ```short card read them.
 import type { StagedDocument } from '../../types';
 
 /** Where a source came from: `topic` is "Write it from the title", no source at all. */
@@ -59,27 +59,6 @@ export interface ShortReadFail {
 }
 
 export type ShortRead = ShortReadOk | ShortReadFail;
-
-export type ShortRowState = 'building' | 'failed' | 'ready' | 'studying' | 'finished';
-
-/** One short course on the strip (GET /api/short-courses). */
-export interface ShortCourseRow {
-    id: number;
-    name: string;
-    icon: string;
-    color: string;
-    kind: SourceKind;
-    /** The source as the learner would recognise it: a site or a file name. */
-    from: string | null;
-    url: string | null;
-    minutes: number | null;
-    /** Made from several sources: how many besides the one `from` names. */
-    more: number;
-    topics: number;
-    done: number;
-    state: ShortRowState;
-    taskId: string | null;
-}
 
 /** What Create sends: one source, and what the assistant showed, if it was the assistant. */
 export interface ShortCourseCreate {

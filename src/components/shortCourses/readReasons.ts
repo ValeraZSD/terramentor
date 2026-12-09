@@ -9,7 +9,7 @@ export const READ_REASON: Record<string, string> = {
     refused: k("The app does not open addresses on this computer or its network."),
     no_such_site: k("No site answers at this address. Check the link."),
     not_found: k("The site says this page does not exist. Check the link."),
-    blocked: k("The site did not let the app read this page. Save the page as a file and choose it here."),
+    blocked: k("The site did not let the app read this page. Save the page as a file and add that instead."),
     scripted: k("This page draws itself in the browser, so there is no text to read. Save it as a PDF and choose the file."),
     site_error: k("The site had a problem answering. Try again in a moment."),
     timeout: k("The site took too long to answer."),

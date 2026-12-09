@@ -9,7 +9,7 @@ import ProjectDates from './schedule/ProjectDates';
 import ProgressRing from './ProgressRing';
 import Modal from './Modal';
 import ExportProjectModal from './ExportProjectModal';
-import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, BookPlus, Trophy, Play, CalendarX, ArrowUp, ArrowDown, ArrowLeft, ArrowRight } from 'lucide-react';
+import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, BookPlus, Trophy, Play, CalendarX, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, ExternalLink, CircleAlert } from 'lucide-react';
 import { MaterialPassPanel } from './ExternalAuthoring';
 import ProjectFormFields from './ProjectFormFields';
 import { Button, IconButton } from './ui/Button';
@@ -21,6 +21,9 @@ import { useSidewaysInGrid } from '../hooks/useDragA11y';
 import { useTranslation } from 'react-i18next';
 import { uiLocale } from '../utils/locale';
 import { countsInCards } from '../utils/projectShape';
+import { sourceOf } from './projects/madeFrom';
+import { api } from '../api';
+import { useNumberFormat } from '../hooks/useNumberFormat';
 
 interface Props {
     project: Project;
@@ -45,9 +48,23 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
     const openCompletion = useStore(s => s.openCompletion);
     const updateProject = useStore(s => s.updateProject);
     const showConfirm = useStore(s => s.showConfirm);
+    const addToast = useStore(s => s.addToast);
+    const loadProjects = useStore(s => s.loadProjects);
+    const num = useNumberFormat();
     const { isProjectGenerating, openGenerationModal } = useAICreationContext();
 
-    const isGenerating = isProjectGenerating(project.id);
+    // A course made from a link, a file or a title is written in one call
+    // (`creation_state`, server/projectSummary.js): while it is, the card
+    // shows "Writing the topics…" in place of its dates and Study; if it
+    // ended with no topics, it shows that and offers Try again. A run in
+    // phases keeps its own button to the run's screen.
+    const building = project.creation_state === 'building';
+    const failed = project.creation_state === 'failed';
+    const unwritten = building || failed;
+    const isGenerating = !building && isProjectGenerating(project.id);
+    // Where it was made from (a site, a file), named under the name.
+    const source = sourceOf(project);
+    const [retrying, setRetrying] = useState(false);
     const hasWindow = !!(project.start_date && project.deadline);
 
     const [showMenu, setShowMenu] = useState(false);
@@ -111,6 +128,7 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
     // A taught import has both halves and both are true, so the card prints
     // both: the count of topics closed, and the cards underneath it.
     const alsoHasCards = !isDeck && cards > 0;
+    const phases = project.phase_count ?? 0;
 
     const handleDelete = async (e: React.MouseEvent) => {
         e.stopPropagation();
@@ -189,6 +207,20 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
 
     const status = project.status ?? 'active';
 
+    const retry = async (e: React.MouseEvent) => {
+        e.stopPropagation();
+        setRetrying(true);
+        try {
+            await api.retryShortCourse(project.id);
+            await loadProjects({ silent: true });
+        } catch (err) {
+            const error = err as { data?: { reason?: string } } & Error;
+            addToast('error', t("Could not write it"), error.data?.reason === 'no_ai' ? t("Writing it needs an AI connection.") : error.message);
+        } finally {
+            setRetrying(false);
+        }
+    };
+
     const handleSaveEdit = async () => {
         // A refused edit (search words with markup, an empty name) keeps the
         // dialog open: closing it threw away every field the learner had typed.
@@ -264,21 +296,32 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                             <ProjectIcon icon={project.icon} className="h-6 w-6" />
                         </div>
 
-                        <h3 className="min-w-0 flex-1 font-semibold text-slate-900 dark:text-white text-lg leading-snug">
-                            <button data-row="title"
-                                type="button"
-                                onClick={(e) => { e.stopPropagation(); if (!isDragging) openProject(project.id); }}
-                                aria-label={t("Open {{name}}", { name: project.name })}
-                                title={project.name}
-                                // Three lines, not two: beside the mark the
-                                // name has two thirds of the card's width,
-                                // and two lines cut "… / CCVX Deficiency
-                                // Exam" off names that fitted below it.
-                                className={`-mx-1 px-1 line-clamp-3 text-left rounded ${FOCUS_RING}`}
-                            >
-                                {project.name}
-                            </button>
-                        </h3>
+                        <div className="min-w-0 flex-1">
+                            <h3 className="font-semibold text-slate-900 dark:text-white text-lg leading-snug">
+                                <button data-row="title"
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); if (!isDragging) openProject(project.id); }}
+                                    aria-label={t("Open {{name}}", { name: project.name })}
+                                    title={project.name}
+                                    // Three lines, not two: beside the mark the
+                                    // name has two thirds of the card's width,
+                                    // and two lines cut "… / CCVX Deficiency
+                                    // Exam" off names that fitted below it.
+                                    className={`-mx-1 px-1 line-clamp-3 text-start rounded ${FOCUS_RING}`}
+                                >
+                                    {/* The name keeps its own direction (punctuation at its end) while the line stays on the card's start edge. */}
+                                    <bdi>{project.name}</bdi>
+                                </button>
+                            </h3>
+                            {source && (
+                                <p data-row="source" className="mt-0.5 flex items-center gap-1.5 min-w-0 text-sm text-slate-500 dark:text-slate-400">
+                                    <source.Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <bdi dir="auto" className="truncate" title={source.name}>{source.name}</bdi>
+                                    {/* Made from several sources: the first, and how many more. */}
+                                    {source.more > 0 && <span className="shrink-0">{t("+{{n}} more", { n: num(source.more) })}</span>}
+                                </p>
+                            )}
+                        </div>
 
                         <div className="relative self-start shrink-0">
                             {/* Hover-reveal only where a hover pointer exists. On touch this was
@@ -297,6 +340,11 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                             />
 
                             <MenuPopover open={showMenu} onClose={() => setShowMenu(false)} anchorRef={menuBtnRef} label={t("Project options")} align="end">
+                                    {source?.url && (
+                                        <MenuItem icon={<ExternalLink className="w-4 h-4" />} href={source.url} onSelect={() => setShowMenu(false)}>
+                                            {t("Open the source")}
+                                        </MenuItem>
+                                    )}
                                     <MenuItem onSelect={handleEdit} icon={<Edit2 className="w-4 h-4" />}>
                                         {t("Edit")}
                                     </MenuItem>
@@ -304,8 +352,9 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                                         {t("Export")}
                                     </MenuItem>
                                     {/* A deck has no phases and no topics to write
-                                        readings for — its material is its cards. */}
-                                    {!isDeck && (
+                                        readings for — its material is its cards. Nor
+                                        has a course whose topics are not written. */}
+                                    {!isDeck && !unwritten && (
                                         <MenuItem onSelect={handleAddMaterial} icon={<BookPlus className="w-4 h-4" />}>
                                             {t("Add material")}
                                         </MenuItem>
@@ -332,7 +381,9 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
 
                                     <div className="my-1 h-px bg-slate-100 dark:bg-slate-600" />
 
-                                    {status !== 'completed' && (
+                                    {/* Nothing to complete before its topics are written:
+                                        a build landing later would fill a finished course. */}
+                                    {status !== 'completed' && !unwritten && (
                                         <MenuItem onSelect={e => changeStatus(e, 'completed')} icon={<CheckCircle2 className="w-4 h-4 text-emerald-500" />}>
                                             {t("Mark completed")}
                                         </MenuItem>
@@ -368,7 +419,7 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                     </div>
 
                     {project.description && (
-                        <p className="text-sm text-slate-500 dark:text-slate-400 line-clamp-3">{project.description}</p>
+                        <p className="text-sm text-slate-500 dark:text-slate-400 line-clamp-3"><bdi>{project.description}</bdi></p>
                     )}
 
                     {/* When it runs and whether it is on pace, and the control
@@ -379,7 +430,7 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                         control, not a badge, that opens the creation screen
                         over the grid while every other card stays usable. */}
                     <div className="mt-auto">
-                        {isGenerating ? (
+                        {building || failed ? null : isGenerating ? (
                             <div className="pt-4">
                                 <Button
                                     variant="subtle"
@@ -409,18 +460,33 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                             the course is, so they sit together on the left; Study
                             ends the row on the right. With the ring last, it sat
                             beside Study and away from the numbers it sums up. */}
-                        <div className="flex items-center gap-3 pt-4 mt-4 border-t border-slate-100 dark:border-slate-700">
-                            <ProgressRing progress={progress} color={progressColor} size={40} />
-                            <div className="flex-1 text-sm text-slate-500 dark:text-slate-400 min-w-0">
-                                {isDeck
-                                    ? t("{{value}} / {{value2}} cards met", { count: cards, value: (project.seen_card_count || 0).toLocaleString(uiLocale()), value2: cards.toLocaleString(uiLocale()) })
-                                    : t("{{done}} / {{total}} items", { count: topics, done: project.completed_topic_count || 0, total: topics })}
-                                {alsoHasCards && (
-                                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                                        {t("{{value}} / {{value2}} cards met", { count: cards, value: (project.seen_card_count || 0).toLocaleString(uiLocale()), value2: cards.toLocaleString(uiLocale()) })}
-                                    </div>
-                                )}
-                            </div>
+                        <div className="flex items-center gap-3 pt-4 mt-4 border-t border-slate-100 dark:border-slate-700 min-h-14">
+                            {building ? (
+                                <span data-row="state" role="status" className="flex-1 inline-flex items-center gap-2 text-sm text-accent-fg min-w-0">
+                                    <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" /> {t("Writing the topics…")}
+                                </span>
+                            ) : failed ? (
+                                <span data-row="state" role="status" className="flex-1 inline-flex items-center gap-2 text-sm text-amber-700 dark:text-amber-300 min-w-0">
+                                    <CircleAlert className="w-4 h-4 shrink-0" aria-hidden="true" /> {t("Its topics could not be written.")}
+                                </span>
+                            ) : (<>
+                                <ProgressRing progress={progress} color={progressColor} size={40} />
+                                <div className="flex-1 text-sm text-slate-500 dark:text-slate-400 min-w-0">
+                                    {isDeck
+                                        ? t("{{value}} / {{value2}} cards met", { count: cards, value: (project.seen_card_count || 0).toLocaleString(uiLocale()), value2: cards.toLocaleString(uiLocale()) })
+                                        : <>
+                                            {t("{{done}} / {{total}} topics", { count: topics, done: num(project.completed_topic_count || 0), total: num(topics) })}
+                                            {/* The phases only where there are any: a course
+                                                whose topics all sit at its top has none to count. */}
+                                            {phases > 0 && <> · {t("{{value}} phases", { count: phases, value: num(phases) })}</>}
+                                        </>}
+                                    {alsoHasCards && (
+                                        <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                            {t("{{value}} / {{value2}} cards met", { count: cards, value: (project.seen_card_count || 0).toLocaleString(uiLocale()), value2: cards.toLocaleString(uiLocale()) })}
+                                        </div>
+                                    )}
+                                </div>
+                            </>)}
                             {/* Study is the card's own action, and it goes
                                 straight into the course's stream. Without it the
                                 tile is a READ — a title, a count and a ring — and
@@ -429,8 +495,22 @@ export default function ProjectCard({ project, schedule, onScheduleChanged, isDr
                                 sits INSIDE the footer row, so the tile does not
                                 grow a line and break the grid's level rows.
                                 Active courses only: a finished or archived one is
-                                a record, and its menu still has Summary. */}
-                            {(project.status ?? 'active') === 'active' && (
+                                a record, and its menu still has Summary. A course
+                                whose topics are being written has nothing to
+                                study yet; one whose writing failed offers Try
+                                again instead. */}
+                            {failed ? (
+                                <Button
+                                    variant="neutral"
+                                    className="shrink-0"
+                                    busy={retrying}
+                                    title={t("Try again: {{name}}", { name: project.name })}
+                                    onClick={e => { void retry(e); }}
+                                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                                >
+                                    {t("Try again")}
+                                </Button>
+                            ) : !building && (project.status ?? 'active') === 'active' && (
                                 <Button
                                     variant="primary"
                                     className="shrink-0"

@@ -99,9 +99,13 @@ Notable direct dependencies by licence:
 ## Fonts, models and data
 
 The interface draws with the reader's system fonts. The one font family in the
-build is KaTeX's (`KaTeX_*.woff2` under `dist/assets/`), which arrives with the
-`katex` package and is covered by its MIT licence (Khan Academy). No other font
-is vendored. One model file does ship: the English OCR data that PDF math recovery
+page is KaTeX's (`KaTeX_*.woff2` under `dist/assets/`), which arrives with the
+`katex` package and is covered by its MIT licence (Khan Academy). The server
+draws instrument pictures with Noto Sans (Regular and Bold), shipped in
+`server/instruments/fonts` with its licence beside it (SIL Open Font License
+1.1, Copyright 2022 The Noto Project Authors). No other font is vendored.
+
+One model file does ship: the English OCR data that PDF math recovery
 uses (`@tesseract.js-data/eng`, packaged under MIT; the trained data itself comes
 from the Tesseract project's `tessdata`, Apache-2.0), so that recovery never
 downloads anything. The language model is whichever endpoint the reader configures;

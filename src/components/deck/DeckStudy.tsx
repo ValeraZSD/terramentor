@@ -33,7 +33,7 @@ export default function DeckStudy({ projectId, nodeId = null }: { projectId: num
     };
 
     return (
-        <div className="flex-1 overflow-auto bg-slate-100 dark:bg-slate-900">
+        <div className="flex-1 overflow-auto page-canvas">
             <div className="mx-auto max-w-2xl space-y-4 p-4 sm:p-6">
                 {/* Keyed: a new project or section is a new arrival, and
                     arriving is what starts a session. */}

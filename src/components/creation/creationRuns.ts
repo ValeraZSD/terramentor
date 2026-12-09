@@ -17,10 +17,11 @@
  * never guessed from the project row.
  */
 import { create } from 'zustand';
-import { api, type AIProjectProgress, type CreationTrack, type ShapeBy } from '../../api';
+import { api, type AIProjectProgress, type CreationTrack, type ShapeBy, type SizeChoice } from '../../api';
 import type { AITaskSummary, StagedDocument } from '../../types';
 import type { FailureFacts } from '../../utils/failureCause';
 import i18n from '../../i18n';
+import { storedError } from '../../utils/serverText';
 import { useStore } from '../../store';
 import {
     type LiveNode, addCategories, addElements, addSubElements, markSubElementDone,
@@ -54,6 +55,8 @@ export interface CreationInput {
      *  the course is built from them, and the project keeps them. A run that
      *  fails before it made a project leaves them staged, so "Back" has them. */
     documents: StagedDocument[];
+    /** The form's Size row; absent = Auto. */
+    size?: SizeChoice;
 }
 
 export interface CreationRun {
@@ -84,6 +87,8 @@ export interface CreationRun {
     shape: 'short' | 'phased' | null;
     /** What judged it: 'bounds' = the material's length alone. */
     shapeBy: ShapeBy | null;
+    /** The size the learner picked in the form, as the run read it. */
+    sizeChoice: SizeChoice | null;
     /** How many topics a short course's write made; `tree` follows the
      *  database after a reload, which the learner may have added to since. */
     topicsWritten: number | null;
@@ -93,6 +98,9 @@ export interface CreationRun {
     thinking: string;
     totalResources: number;
     error: string | null;
+    /** The key `error` was filled from, and its values: drawn with storedError(). */
+    errorKey: string | null;
+    errorParams: Record<string, unknown> | null;
     /** The part of the server's failure record the screen names the cause from
      *  (utils/failureCause.ts); screenFailure in createProject.js picks it. */
     failure: FailureFacts | null;
@@ -120,7 +128,7 @@ interface RunsState {
 export const useCreationRuns = create<RunsState>(() => ({ runs: {}, order: [], viewing: null, draft: null }));
 
 const LIVE: ReadonlySet<CreationStatus> = new Set(['starting', 'live', 'reattached']);
-export const isRunLive = (run: CreationRun | undefined | null) => !!run && LIVE.has(run.status);
+export const isRunLive = (run: Pick<CreationRun, 'status'> | undefined | null) => !!run && LIVE.has(run.status);
 
 // ---- internal plumbing -----------------------------------------------------
 
@@ -191,8 +199,8 @@ function newRun(key: string, input: CreationInput, over: Partial<CreationRun> = 
         status: 'starting', phase: '', messageKey: null, params: null,
         currentCategory: null, currentElement: null, currentSubElement: null,
         queuePosition: null, track: null, trackAt: Date.now(),
-        tree: [], shape: null, shapeBy: null, topicsWritten: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
-        error: null, failure: null, startedAt: Date.now(), finishedAt: null,
+        tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
+        error: null, errorKey: null, errorParams: null, failure: null, startedAt: Date.now(), finishedAt: null,
         attempt: 0, inputKnown: true,
         ...over,
     };
@@ -227,6 +235,7 @@ function applyFrame(key: string, f: AIProjectProgress) {
             case 'sized':
                 if (f.shape === 'short' || f.shape === 'phased') next.shape = f.shape;
                 if (f.by) next.shapeBy = f.by;
+                if (f.size) next.sizeChoice = f.size;
                 break;
             case 'topics_written':
                 // A short course: its topics are the whole tree, one level.
@@ -281,7 +290,7 @@ function applyFrame(key: string, f: AIProjectProgress) {
         }
         if (f.phase === 'complete') log = settleLog(log, 'success');
         if (f.phase === 'cancelled') log = settleLog(log, 'warning');
-        if (f.error) { next.error = f.error; log = settleLog(log, 'error'); }
+        if (f.error) { Object.assign(next, errorOf(f)); log = settleLog(log, 'error'); }
         if (f.failure) next.failure = f.failure;
         if (log !== run.log) next.log = log;
         return next;
@@ -289,14 +298,23 @@ function applyFrame(key: string, f: AIProjectProgress) {
     if (f.phase !== 'thinking') saveLogsSoon();
 }
 
-function settle(key: string, status: 'complete' | 'cancelled' | 'error', error: string | null = null) {
+type RunError = Pick<CreationRun, 'error' | 'errorKey' | 'errorParams'>;
+
+/** A frame's or snapshot's failure line with its key; a line the client wrote is already in the interface language. */
+function errorOf(src: { error?: string | null; errorKey?: string | null; errorParams?: Record<string, unknown> | null } | string): RunError {
+    if (typeof src === 'string') return { error: src, errorKey: null, errorParams: null };
+    return { error: src.error ?? null, errorKey: src.errorKey ?? null, errorParams: src.errorParams ?? null };
+}
+
+function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed: RunError | null = null) {
     // Once only: a local cancel and the server's own "cancelled" frame both
     // arrive here, and the toast must not.
     if (!isRunLive(useCreationRuns.getState().runs[key])) return;
+    const said = failed?.error ? failed : null;
     patch(key, run => ({
         status,
         finishedAt: run.finishedAt ?? Date.now(),
-        error: error ?? run.error,
+        ...(said ?? {}),
         tree: status === 'complete' ? markAllCreated(run.tree) : status === 'cancelled' ? markStoppedAsCancelled(run.tree) : markStoppedAsFailed(run.tree),
         log: settleLog(run.log, status === 'complete' ? 'success' : status === 'cancelled' ? 'warning' : 'error'),
         queuePosition: null,
@@ -312,7 +330,7 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', error: 
     if (!run || useCreationRuns.getState().viewing === key) return;
     if (status === 'complete') addToast('success', i18n.t("Project \"{{newName}}\" created with AI!", { newName: run.name }));
     else if (status === 'cancelled') addToast('info', i18n.t("AI creation cancelled"), run.projectId ? i18n.t("Partial project saved.") : i18n.t("No project was created."));
-    else addToast('error', i18n.t("AI creation failed"), error ?? run.error ?? undefined);
+    else addToast('error', i18n.t("AI creation failed"), storedError(said ?? run));
 }
 
 // ---- starting and stopping -------------------------------------------------
@@ -334,7 +352,7 @@ type Stream = (signal: AbortSignal) => AsyncGenerator<AIProjectProgress>;
 // the moment it exists, so nothing is uploaded from here.
 const freshStream = (input: CreationInput): Stream => signal => api.createProjectWithAI(
     input.name, input.description, input.color, input.icon || 'brain', signal, input.language,
-    input.documents.flatMap(d => (d.ok ? [d.id] : [])),
+    input.documents.flatMap(d => (d.ok ? [d.id] : [])), input.size ?? 'auto',
 );
 
 async function consume(key: string, open: Stream) {
@@ -355,7 +373,7 @@ async function consume(key: string, open: Stream) {
             }
             if (frame.phase === 'complete' || frame.done) { settle(key, 'complete'); return; }
             if (frame.phase === 'cancelled') { settle(key, 'cancelled'); return; }
-            if (frame.phase === 'error' || frame.error) { settle(key, 'error', frame.error || null); return; }
+            if (frame.phase === 'error' || frame.error) { settle(key, 'error', frame.error ? errorOf(frame) : null); return; }
         }
         // The stream ended without an outcome: the socket dropped, not the run.
         // Follow it on the server's snapshot instead.
@@ -371,7 +389,7 @@ async function consume(key: string, open: Stream) {
             if (run && isRunLive(run)) settle(key, 'cancelled');
             return;
         }
-        settle(key, 'error', e?.message || i18n.t("Something went wrong"));
+        settle(key, 'error', errorOf(e?.message || i18n.t("Something went wrong")));
     } finally {
         controllers.delete(key);
     }
@@ -393,7 +411,9 @@ const replacing = (taskId: string | null, open: Stream): Stream => async functio
 };
 
 export const canContinue = (run: CreationRun | undefined): run is CreationRun & { projectId: number } =>
-    !!run && run.projectId != null && (run.status === 'error' || run.status === 'cancelled');
+    !!run && stoppedWithCourse(run);
+const stoppedWithCourse = (run: Pick<CreationRun, 'status' | 'projectId'>) =>
+    run.projectId != null && (run.status === 'error' || run.status === 'cancelled');
 
 /**
  * Carry on a run that stopped with a project: the same record goes live again,
@@ -414,7 +434,7 @@ export async function continueCreationRun(key: string) {
         phase: '', messageKey: null, params: null,
         currentCategory: null, currentElement: null, currentSubElement: null,
         queuePosition: null, track: null, trackAt: Date.now(),
-        thinking: '', error: null, failure: null, startedAt: Date.now(), finishedAt: null,
+        thinking: '', error: null, errorKey: null, errorParams: null, failure: null, startedAt: Date.now(), finishedAt: null,
     }));
     // Stopped again while the outline loaded, or stopped and continued anew:
     // only the latest attempt draws its outline and opens a stream.
@@ -457,6 +477,35 @@ export function continueCreationForProject(projectId: number, name: string, colo
 
 export const canRetry = (run: CreationRun | undefined): run is CreationRun =>
     !!run && run.status === 'error' && run.projectId == null && run.inputKnown;
+
+/**
+ * What the run screen's foot holds. `firstLesson`: the topic the course's Study
+ * opens on has a written lesson (GET /api/feed/projects/:id/first-lesson).
+ *
+ *  - `live`: Stop creating, and Close, which says the creation carries on.
+ *  - `live-study`: Stop creating, and Start Studying in Close's place (the
+ *    head's ✕ closes then): the course can be studied while it is written.
+ *  - `continue`: stopped with a course; carrying on comes first, and the
+ *    course as it is can be opened. Not Study as well: a third button.
+ *  - `finished` / `finished-study`: Go to Project, with Start Studying as the
+ *    way on once the lesson is there, so a button offered mid-run stays put
+ *    when the run ends.
+ *  - `setup`: failed before it made a course; `close`: nothing more to do.
+ */
+export type RunFoot = 'live' | 'live-study' | 'continue' | 'finished' | 'finished-study' | 'setup' | 'close';
+
+export function runFoot(run: Pick<CreationRun, 'status' | 'projectId' | 'inputKnown'>, firstLesson: boolean): RunFoot {
+    const study = firstLesson && footOffersStudy(run);
+    if (isRunLive(run)) return study ? 'live-study' : 'live';
+    if (stoppedWithCourse(run)) return 'continue';
+    if (run.status === 'complete' && run.projectId != null) return study ? 'finished-study' : 'finished';
+    return run.status === 'error' && run.projectId == null ? 'setup' : 'close';
+}
+
+/** Could this run's foot offer Study: a course, live or finished. The screen
+ *  asks whether the first lesson is written only then. */
+export const footOffersStudy = (run: Pick<CreationRun, 'status' | 'projectId'> | undefined | null): boolean =>
+    !!run && run.projectId != null && (isRunLive(run) || run.status === 'complete');
 
 /** Start a run that failed before it made a project again, from the same
  *  input. Its files are still staged: no project claimed them. */
@@ -562,7 +611,7 @@ function reconcileShapeLog(log: LogEntry[], g: Snapshot): LogEntry[] {
         entry && rows.some(e => own(e, id) && !same(e, entry))
             ? rows.map(e => (own(e, id) ? { ...entry, id: e.id } : e))
             : rows;
-    let next = replace(log, 'size', eventToLogEntry({ phase: 'sized', shape: g.shape, by: g.shapeBy }));
+    let next = replace(log, 'size', eventToLogEntry({ phase: 'sized', shape: g.shape, by: g.shapeBy, size: g.sizeChoice ?? undefined }));
     const writing = next.some(e => own(e, 'short-topics') && e.status === 'running');
     if (writing && g.shape === 'phased') {
         next = replace(next, 'short-topics', eventToLogEntry({ phase: 'topics_written', failed: true }));
@@ -591,10 +640,11 @@ function applySnapshot(key: string, g: Snapshot) {
         model: g.model || run.model,
         summary: run.summary || g.summary,
         totalResources: g.resourceTotal || run.totalResources,
-        error: g.error ?? run.error,
+        ...(g.error ? errorOf(g) : {}),
         failure: g.failure ?? run.failure,
         shape: g.shape ?? run.shape,
         shapeBy: g.shapeBy ?? run.shapeBy,
+        sizeChoice: g.sizeChoice ?? run.sizeChoice,
         topicsWritten: g.topicsWritten ?? run.topicsWritten,
         log: reconcileShapeLog(run.log, g),
     }));
@@ -637,11 +687,11 @@ async function pollOnce() {
         const g = generations.find(x => x.runId === run.runId);
         if (!g) {
             // Neither running nor recently settled: the server restarted under it.
-            settle(run.key, 'error', i18n.t("The generation stopped when the server restarted."));
+            settle(run.key, 'error', errorOf(i18n.t("The generation stopped when the server restarted.")));
             continue;
         }
         applySnapshot(run.key, g);
-        if (g.outcome !== 'running') settle(run.key, g.outcome, g.error);
+        if (g.outcome !== 'running') settle(run.key, g.outcome, errorOf(g));
     }
     if (!Object.values(useCreationRuns.getState().runs).some(r => r.status === 'reattached')) stopPolling();
 }
@@ -699,7 +749,7 @@ export async function reattachCreationRuns() {
             order: [...s.order, key],
         }));
         applySnapshot(key, g);
-        if (g.outcome !== 'running') settle(key, g.outcome, g.error);
+        if (g.outcome !== 'running') settle(key, g.outcome, errorOf(g));
     }
     if (Object.values(useCreationRuns.getState().runs).some(r => r.status === 'reattached')) startPolling();
 }

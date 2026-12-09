@@ -94,6 +94,7 @@ const outline = (id) => [
 // What the page shows, in one word.
 const kind = (text) =>
     text.includes('No Data Available') ? 'empty'
+        : /Couldn't load your study hub|Waiting for your study hub/.test(text) ? 'failed'
         : text.includes('Loading your study hub') ? 'spinner'
             : /Hero of course (\d)/.test(text) ? `hub${text.match(/Hero of course (\d)/)[1]}` : null;
 
@@ -250,13 +251,17 @@ section('a mount that finds no hub and no load under way waits for its own reque
     s.close();
 }
 
-section('a hub that cannot load still says so (passes on the pre-fix code too: it pins that the fix kept it)');
+section('a hub that cannot load says so, never "No Data Available"');
 {
     const s = page();
     await s.open(1);
     await s.answer(NODES(1), outline(1));
     await quiet(async () => { while (await s.answer(HUB(1), { error: 'boom' }, { status: 500 })) { /* every copy fails */ } });
-    check('with every request failed, the empty state is what is left', s.text().includes('No Data Available'), s.text().slice(0, 160));
+    // Not "No Data Available": the course has data, it did not come. The page
+    // says so with the server's reason and Try again (`LoadFailed`).
+    check('with every request failed, the hub says it could not load, with the reason and Try again',
+        s.text().includes("Couldn't load your study hub") && s.text().includes('boom') && s.text().includes('Try again') && !s.text().includes('No Data Available'),
+        s.text().slice(0, 160));
     s.close();
 }
 

@@ -66,18 +66,29 @@ interface TextInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'si
 }
 
 /**
+ * The last day a date field takes. Without a `max`, Chromium's date field lets
+ * the year run to six digits (275760), so "01.01.222225" could be typed; a
+ * four-digit last year keeps the year segment to four digits. The year is the
+ * last the server saves (`isScheduleDate`, server/scheduling.js: 1900 to 2199).
+ */
+export const LAST_DATE = '2199-12-31';
+
+/**
  * A text field on the app's field scale. It goes DOWN the surface ladder
  * (`bg-white dark:bg-slate-900`), which is what separates it from a button of
- * the same height sitting beside it.
+ * the same height sitting beside it. A date field without its own `max` gets
+ * `LAST_DATE`.
  */
 export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(
-    { size = 'md', icon, className, ...rest }, ref,
+    { size = 'md', icon, className, max, ...rest }, ref,
 ) {
-    const field = <input ref={ref} className={cx('w-full', FIELD_BASE, FIELD_SIZE[size], icon ? 'pl-9' : '', className)} {...rest} />;
+    // `||`: an empty `max=""` (no end date yet) still gets the cap.
+    const last = max || (rest.type === 'date' ? LAST_DATE : undefined);
+    const field = <input ref={ref} className={cx('w-full', FIELD_BASE, FIELD_SIZE[size], icon ? 'ps-9' : '', className)} max={last} {...rest} />;
     if (!icon) return field;
     return (
         <div className="relative min-w-0">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 pointer-events-none" aria-hidden="true">
+            <span className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 pointer-events-none" aria-hidden="true">
                 {icon}
             </span>
             {field}
@@ -124,10 +135,10 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(fu
             className={cx('relative min-w-0', className)}
             onBlur={onBlur && (e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onBlur(e); })}
         >
-            <TextInput ref={ref} size={size} type={shown ? 'text' : 'password'} className="pr-10 touch:pr-12" data-reveal-field="" {...rest} />
+            <TextInput ref={ref} size={size} type={shown ? 'text' : 'password'} className="pe-10 touch:pe-12" data-reveal-field="" {...rest} />
             <IconButton
                 size="sm"
-                className="absolute right-1 top-1/2 -translate-y-1/2"
+                className="absolute end-1 top-1/2 -translate-y-1/2"
                 // Pressing the eye must not take the caret out of the field.
                 onMouseDown={e => e.preventDefault()}
                 onClick={() => setShown(!shown)}

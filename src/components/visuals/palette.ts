@@ -308,7 +308,7 @@ function adaptSolidColor(
  * their accent. Each is run through `ensureContrast` against the live
  * background before it is handed out.
  */
-const SERIES_SEED = ['#3b82f6', '#f97316', '#10b981', '#a855f7', '#ef4444', '#14b8a6'];
+export const SERIES_SEED = ['#3b82f6', '#f97316', '#10b981', '#a855f7', '#ef4444', '#14b8a6'];
 
 function cssVar(name: string, fallback: string): string {
     if (typeof document === 'undefined') return fallback;
@@ -342,8 +342,8 @@ export function readVisualPalette(themeKey: string): VisualPalette {
     const bg = dark ? slate(900, '#0f172a') : (white ? rgbToHex(white) : '#ffffff');
     const bgRgb = parseColor(bg) ?? { r: 1, g: 1, b: 1 };
 
-    const accentRgb = parseColor(cssVar('--accent-rgb', '14 116 144')) ?? { r: 0.05, g: 0.45, b: 0.56 };
-    const accentFgRgb = parseColor(cssVar('--accent-fg-rgb', '14 116 144')) ?? accentRgb;
+    const accentRgb = parseColor(cssVar('--accent-rgb', '3 105 161')) ?? { r: 0.01, g: 0.41, b: 0.63 };
+    const accentFgRgb = parseColor(cssVar('--accent-fg-rgb', '3 105 161')) ?? accentRgb;
 
     return {
         theme: themeKey,

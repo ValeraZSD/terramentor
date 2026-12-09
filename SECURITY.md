@@ -12,65 +12,155 @@ That shapes the whole threat model. The security claim here is **architectural, 
 cryptographic**: it is not "we encrypt your data so we can't read it", it is "we never receive
 your data at all." Those are different claims and we only make the second one.
 
+## How the protections fit together
+
+The rest of this file is detailed, so here is the shape of it first. Each line below is
+described in full further down, with the file that does it.
+
+- **Who can reach the server.** It listens on `127.0.0.1` unless you choose another address
+  (the Docker image listens on every address inside its container, and its compose file
+  publishes the port on `127.0.0.1` only). A web page may call its API only when the app served
+  that page itself (same scheme, name and port as the request) or from an address you listed, so
+  a site you visit cannot use it through your browser (`server/originGuard.js`; browsers older
+  than Safari 16.4 or Firefox 90 get an older form of this check). With no password, the app
+  answers this computer, the devices you connected with a one-time code, and the computer's own
+  Tailscale account if you turn that switch on (it starts off). In the desktop app, "this
+  computer" means the account that owns the library: its window and its local programs prove
+  that with
+  `instance.key`, a key in the library's folder that other ordinary accounts cannot read when
+  that folder is yours alone. With a password set, every other request needs the password, the
+  API key or a connected device.
+- **What a caller may change.** A page may write only the settings `server/settingsSchema.js`
+  lists, each in the shape its reader expects. Where the app sends requests (model addresses,
+  keys, the search address) and the desktop's own controls (quit, restoring a library) change
+  only from this computer or with the password; a connected device cannot change them. With a
+  password set, adding, changing or removing an address or key also takes the password typed
+  again within the last five minutes. It may
+  install an update only while no password is set, and only the newest signed release.
+- **What leaves the computer.** A short, closed list of connections, each named below, and no
+  telemetry. A request whose address came from content (a link in a course, a page the model
+  picked) goes through `server/netSafety.js`, and so do the hosted search engines, the update
+  download and the ChatGPT sign-in: private and loopback addresses are refused, the connection
+  is pinned to the address that was checked, every redirect is checked again, and a redirect to
+  another origin loses the request's keys. Addresses you typed yourself (a model server,
+  SearXNG) may be on your own network, as such servers are, and are never followed through a
+  redirect. The few fixed public hosts the code names itself (the built-in DuckDuckGo,
+  Wikipedia and GitHub searches, the update check, OpenRouter's key exchange) are called
+  directly.
+- **Where credentials live.** Provider and search keys, sign-in tokens, the password hash and
+  the API key are kept in `terramentor.secrets.json` beside the library, never in the library
+  file, so a library file you copy or share carries none of them (a copy of the whole data
+  folder does). A provider key is sent only to the address it
+  was saved for.
+- **What runs content the app did not write.** The page runs only the app's own scripts
+  (Content-Security-Policy). AI-drawn visuals and code answers run in sandboxed frames that
+  are given no way to send anything out, and a picture from another site loads only when you press it.
+  An instrument (a small program that makes practice questions) runs on the server in a
+  WebAssembly engine inside a separate process, and is handed no file, network or key.
+- **How updates are trusted.** The update check ships off, and nothing downloads until you
+  press the button. A one-click update installs only a release whose manifest is signed with a
+  key the installed copy already holds, every file is checked against that manifest, and a
+  separate updater checks it all again and goes back to the previous version if the new one
+  does not start.
+
+These layers keep your library from the network and from sites you visit. On a computer with
+other accounts, the desktop app also keeps it from their programs, fully once a password is
+set. A program that runs under your own account, and an administrator of the computer, are
+different cases, covered with the other limits under "What is NOT protected".
+
 ## What is protected
 
 - **Your study data never leaves your machine** unless you send it somewhere. The only outbound
-  connections the app makes are (a) to the AI endpoint configured in Settings (embeddings go
-  to the same endpoint once you have set one up, never to a built-in default address and never
-  to a connection that has no embeddings, such as an Anthropic key or a ChatGPT plan; or to your
-  Ollama address if you route them there), plus the one key
-  exchange of *Connect OpenRouter* when you press it, the test calls of a connection you add
-  or test (including OpenRouter's `/key` route, and its public model list for the thinking
-  levels a model offers), and with *Continue with ChatGPT* the sign-in, token refresh and
-  revocation at `auth.openai.com` (all below); (b) **resource curation while
-  the AI creates a project**, which is **on by default** (Settings → AI & Models → "Find
-  resources"), and the same curation for one topic when you press **Find resources** on it,
-  whether that switch is on or not; it sends
-  search queries the model writes from each topic's *title* (and, while a project is being
-  created, the one-line description the AI has just written for it), never your notes or documents,
-  to DuckDuckGo, Wikipedia and GitHub,
-  plus your own SearXNG if you configured one, plus any hosted search engine whose API key you
-  saved in Settings (Tavily, Brave, Jina — see "Web search for answers"; a host is reached only
-  if its key is saved);
-  (b2) **reading a topic's links while its lessons are written**, which is **on by default**
-  (Settings → AI & Models → Model jobs → "Let lessons read their topic’s links"): when a lesson
-  is written for a topic, the app opens that topic's first two web links (no videos, no PDFs),
-  an ordinary page request (the site sees your IP address, the page's address and a generic
-  browser `User-Agent`, and that a lesson is being written now; nothing about you or the course
-  content is sent), through the same URL vetting (`server/netSafety.js`, a bounded read,
-  15 seconds), and gives the model the one passage of each page that matches the lesson, after
-  the course's own documents and only into the room they leave (`server/lessonSources.js`). The
-  links read are whatever the topic holds, so a course file you imported from someone else can
-  name the pages your machine opens; turn the setting off while you study such a course if that
-  matters. A page is normally opened once every few hours however many lessons the topic has
-  (the app remembers the last 32 pages, forgets them when it restarts, asks a page that timed
-  out or whose server failed again after a few minutes, and a page the site refused or does not
-  have only hours later), and a lesson that used one ends with a link to it; (c) fetching a
-  URL you explicitly asked it to fetch; (c2) **reading a link you add as course material**:
-  in the New course window a link is read when you paste or drop it there, or press Add link
-  (several at once, up to 100 sources in all), and when you press Create on a short course the
-  assistant prepared from a link (`server/linkReader.js`): a web page or a PDF is one ordinary request to
-  the address you gave, through the same URL vetting (`server/netSafety.js`: an address on your
-  own machine or network is refused before any connection unless the server was started with
-  `ALLOW_PRIVATE_FETCH=1`, a redirect is vetted again), with a
-  generic browser `User-Agent` and an `Accept-Language` naming the app's language; a page is
-  read up to 3 MB, a PDF or other file up to 25 MB (a page served under another type is
-  downloaded under that 25 MB limit, and only its first 3 MB decoded and parsed). A YouTube video is read from its captions: up to three
-  requests to YouTube's player API (`www.youtube.com/youtubei/v1/player`, carrying the video's
-  id, the app's language as `hl` and the fixed identity of one of YouTube's own apps, never a
-  cookie or an account; each answer read up to 4 MB), each followed by at most one request for
-  the caption track it names, which is fetched only if it is on `youtube.com` (and a redirect
-  only followed if it stays there) and read up to
-  8 MB. The site sees your IP address, the address or video read and the language asked for,
-  nothing about you or your library; (d) the update check described below, which is **off
-  by default**, and the update download, which happens only when you press the update button;
-  and (e) web search for an ANSWER, described next, which is also **off by
-  default**; and (f) only on a server running the site front desk (`server/site/`, never in
-  the app on your own machine), the breached-password check when someone sets a password there,
-  described under "Accounts on a site"; and (g) photos for a topic learned by sight, from
-  Wikimedia Commons, while a course is created with the "Photos" job on (**on by default**) and when you press
-  **Look again** on such a topic, described under "Photos for topics learned by sight". Nothing else. There is **no telemetry, no analytics and no crash reporting**;
-  see "Verifying the no-telemetry claim" below, because you should not take our word for it.
+  connections the app makes are these:
+  - **(a) The AI endpoint configured in Settings.** Embeddings go to the same endpoint once you
+    have set one up, never to a built-in default address and never to a connection that has no
+    embeddings, such as an Anthropic key or a ChatGPT plan; or to your Ollama address if you
+    route them there. Besides it: the one key exchange of *Connect OpenRouter* when you press
+    it, the test calls of a connection you add or test (including OpenRouter's `/key` route,
+    and its public model list for the thinking levels a model offers), and with *Continue with
+    ChatGPT* the sign-in, token refresh and revocation at `auth.openai.com` (all below).
+  - **(b) Resource curation while the AI creates a project**, which is **on by default**
+    (Settings → AI & Models → "Find resources"), and the same curation for one topic when you
+    press **Find resources** on it, whether that switch is on or not. It sends search queries
+    the model writes from each topic's *title* (and, while a project is being created, the
+    one-line description the AI has just written for it), never your notes or documents, to
+    DuckDuckGo, Wikipedia and GitHub, plus your own SearXNG if you configured one, plus any
+    hosted search engine whose API key you saved in Settings (Tavily, Brave, Jina: see "Web
+    search for answers"; a host is reached only if its key is saved).
+  - **(b2) Reading a topic's links while its lessons are written**, which is **on by default**
+    (Settings → AI & Models → Model jobs → "Let lessons read their topic’s links"). When a lesson
+    is written for a topic, the app opens that topic's first two web links (no videos, no
+    PDFs), an ordinary page request (the site sees your IP address, the page's address and a
+    generic browser `User-Agent`, and that a lesson is being written now; nothing about you or
+    the course content is sent), through the same URL vetting (`server/netSafety.js`, a bounded
+    read, 15 seconds), and gives the model the one passage of each page that matches the
+    lesson, after the course's own documents and only into the room they leave
+    (`server/lessonSources.js`). The links read are whatever the topic holds, so a course file
+    you imported from someone else can name the pages your machine opens; turn the setting off
+    while you study such a course if that matters. A page is normally opened once every few
+    hours however many lessons the topic has (the app remembers the last 32 pages, forgets them
+    when it restarts, asks a page that timed out or whose server failed again after a few
+    minutes, and a page the site refused or does not have only hours later), and a lesson that
+    used one ends with a link to it.
+  - **(c) Fetching a URL you explicitly asked it to fetch.**
+  - **(c2) Reading a link you add as course material.** In the New course window a link is read
+    when you paste or drop it there, or press Add link (several at once, up to 100 sources in
+    all), and when you press Create on a short course the assistant prepared from a link
+    (`server/linkReader.js`).
+    - A web page or a PDF is one ordinary request to the address you gave, through the same URL
+      vetting (`server/netSafety.js`: an address on your own machine or network is refused
+      before any connection unless the server was started with `ALLOW_PRIVATE_FETCH=1`, a
+      redirect is vetted again), with a generic browser `User-Agent` and an `Accept-Language`
+      naming the app's language; a page is read up to 3 MB, a PDF or other file up to 25 MB (a
+      page served under another type is downloaded under that 25 MB limit, and only its first
+      3 MB decoded and parsed).
+    - A YouTube video is read from its captions: up to three requests to YouTube's player API
+      (`www.youtube.com/youtubei/v1/player`, carrying the video's id, the app's language as `hl`
+      and the fixed identity of one of YouTube's own apps, never a cookie or an account; each
+      answer read up to 4 MB), each followed by at most one request for the caption track it
+      names, which is fetched only if it is on `youtube.com` (and a redirect only followed if
+      it stays there) and read up to 8 MB.
+
+    The site sees your IP address, the address or video read and the language asked for,
+    nothing about you or your library.
+  - **(d) The update check** described below, which is **off by default**, and the update
+    download, which happens only when you press the update button.
+  - **(e) Web search for an ANSWER**, described under "Web search for answers", which is also
+    **off by default**.
+  - **(f) Photos for a topic learned by sight**, from Wikimedia Commons, while a course is
+    created with the "Photos" job on (**on by default**) and when you press **Look again** on
+    such a topic, described under "Photos for topics learned by sight".
+
+  Nothing else. There is **no telemetry, no analytics and no crash reporting**;
+  "Verifying the no-telemetry claim" below shows how to check it yourself.
+- **A fetch for content goes only where it was checked to go** (`server/netSafety.js`,
+  `safeFetch`). A course you import, a model choosing pages from search results, or a link
+  someone sent you could otherwise point the server at a service on your own computer or
+  network (a local model server, your router, a cloud metadata address) and bring its answer
+  back as course material. So before every such request:
+  - the address must be `http` or `https`, with no name or password inside it;
+  - every address its host resolves to, including a number written in an unusual form, must be
+    public. In IPv4, loopback, the private ranges, link-local, carrier-grade NAT (where
+    Tailscale lives), the documentation ranges, multicast and the reserved blocks are refused;
+    in IPv6, loopback, unique-local, link-local, site-local, multicast, discard-only and Teredo
+    are, and an IPv4 address written inside an IPv6 one is judged as itself. One bad answer
+    among good ones refuses the name. One rarely routed block, `198.18.0.0/15`, is left open on
+    purpose: proxy tools in fake-IP mode answer every public name from it, and refusing it
+    would refuse every fetch on such a machine;
+  - the connection is pinned to the addresses that were just checked, so a name that answers
+    differently a moment later (DNS rebinding) cannot move it; the URL keeps its name, so the
+    TLS certificate is still checked against that name;
+  - a redirect is not followed blindly: each hop is resolved, checked and pinned again, three
+    at most, and a hop to another origin (scheme, host or port) carries only `Accept`, `Accept-Language`, `User-Agent`,
+    `Content-Type` and `Range` (which bytes to send; an update downloads only the files that changed
+    from the host a release download is sent on to), so a search engine's API key cannot be redirected to someone else; a
+    caller whose body holds a credential (the ChatGPT sign-in) also names which hosts a
+    redirect may reach, and any other is refused before anything is sent.
+
+  `ALLOW_PRIVATE_FETCH=1` opens your own computer and network again for course material that
+  lives there (a wiki on your LAN); only metadata addresses stay refused then. Addresses you typed into
+  Settings yourself are handled separately, under "A model request goes to the address you
+  entered" below.
 - **No model or asset is fetched at first use.** The one thing that could be: PDF math recovery
   falls back to OCR, and tesseract.js downloads its language model from a CDN unless it is told
   where the model already is. This app ships the English model inside the install
@@ -161,7 +251,8 @@ your data at all." Those are different claims and we only make the second one.
   refuse every relayed sign-in, your own phone's included, for 15 minutes; signing in on this
   computer is unaffected) covers every `/api` route
   except the sign-in endpoints themselves, the desktop launcher's status and heartbeat probe,
-  and the app icon and manifest (none of which carries library data). It is
+  the app icon and manifest, and the boot report a page that never started sends (one
+  sanitised, rate-limited line in the server log); none of these carries library data. It is
   **off by default**, because on a loopback-only bind there is nothing to authenticate against.
   - **A sign-in is a record on the server** (`server/authSessions.js`, table `auth_sessions`):
     the HttpOnly cookie carries a random id signed with the session secret, and the library
@@ -173,6 +264,18 @@ your data at all." Those are different claims and we only make the second one.
     removing the password ends every sign-in as well. The session cookie is accepted only as
     a cookie: `Authorization: Bearer` takes the API key and nothing else. Sign-ins made by a
     version before this one are not recognised, so everyone signs in once after the upgrade.
+  - **Changing an AI key, or where requests go, takes the password again** (`server/reauth.js`).
+    With a password set, saving or clearing the model key or a search key, adding a model
+    connection, giving one a new key, address or region, removing one, starting the OpenRouter
+    or ChatGPT sign-in, changing the model provider (`ai_provider`) or the model's, Ollama's or
+    SearXNG's address in the settings, and choosing the embeddings provider are refused until
+    that sign-in (or that API key) has typed the password within the last five minutes. The
+    window belongs to the one sign-in that typed it and is not extended by use; a password
+    change, **Sign out everywhere** or removing the password closes every window. Wrong
+    answers count against the same sign-in throttle. So a session cookie on its own, copied
+    or left open, cannot add, change or remove an endpoint or key. Switching between
+    connections already saved is not asked: it reaches only an address and key the owner
+    saved.
   - **A new password has at least 10 characters.** A password set before that rule, shorter
     than 10, still signs in until it is changed. Checking a password runs scrypt off the main
     thread, at most two at a time with sixteen waiting; past that a sign-in is answered "busy,
@@ -186,11 +289,45 @@ your data at all." Those are different claims and we only make the second one.
     it to `127.0.1.1`, so `http://<name>:3001` opened on the machine itself is still this
     machine; only its own hosts file answers that name). Anything else is refused, and setting the first password from
     another device takes a one-time setup code printed in the server's log, so whoever
-    reaches an unlocked app first cannot choose its password. A container always sees its
+    reaches an unlocked app first cannot choose its password. A device already let in (below)
+    needs that code too: a password set from it would make it the owner and sign this computer
+    out. A container always sees its
     requests arrive from outside, so the Docker image asks for the code on first use
     (`docker compose logs app`). `AUTH_ALLOW_OPEN_REMOTE=1` turns this off. **What the app
     cannot see:** a raw TCP tunnel that sends `Host: localhost` and adds no header looks
-    exactly like this computer; set a password before running one.
+    exactly like this computer; set a password before running one. (The desktop app also asks
+    such a request for the owner proof below, which a tunnel does not carry, so there it reads
+    nothing from the library.)
+  - **In the desktop app, "this computer" means the account that owns the library.** Every
+    account on a computer can reach `127.0.0.1`, so when the desktop launcher starts the server
+    (`TERRAMENTOR_DESKTOP=1`), a loopback request with no password also has to show that it can
+    read `instance.key` in the library's folder (`server/auth.js`, `server/instanceKey.js`).
+    On Linux and macOS the app makes that file readable by the owning account only. On Windows
+    it takes the permissions of its folder: the desktop app's folder under your user profile is
+    yours alone, and a library kept elsewhere (a portable copy's `data` folder, another drive)
+    has that folder's. It shows that in one of two ways:
+    - **The app's window** opens on a small page the launcher writes into its own browser
+      profile folder, inside the library's folder, rather than on an address in the browser's
+      command line, which other accounts can read on Linux and macOS. The page goes straight on
+      to `/api/auth/launch` with a proof signed with the key: it names the port, lasts five
+      minutes and is taken once. The server answers by setting an HttpOnly, `SameSite=Strict`
+      cookie, `sp_own_<port>`, signed with the same key, and redirects to `/`, so the address
+      bar never keeps the proof, and one found later in the browser's history is already
+      spent. The cookie ends when the window's browser closes, and the server stops taking one
+      older than 30 days. While the app is used it is renewed once a day, and every launch
+      makes a new one.
+    - **A program on this computer** (the launcher's own checks, the MCP server on stdio) sends
+      a fresh proof in an `X-Terramentor-Proof` header with each request.
+
+    Any other loopback request reads nothing from the library, except one that the Tailscale
+    daemon itself relays from another of the owner's devices while that switch is on (see "Two
+    ways in without the password" below; the other limits are under "What is NOT protected").
+    The page it opens says
+    to start Terramentor from its icon or to set a password, and setting the first password from
+    there takes the one-time setup code, like any other device. Once a password is set, the password
+    decides, as it does everywhere. `npm run dev`, `npm run standalone` and the Docker image do
+    not ask for the proof: the first two are started by the person at the keyboard, and a
+    container's requests never look local, so it already asks for the setup code.
   - **The app says when it can be reached from elsewhere with no password.** With `HOST`
     other than a loopback address, `ALLOWED_HOSTS`/`ALLOWED_ORIGINS` naming a host that is
     not this computer, or `AUTH_ALLOW_OPEN_REMOTE=1`, and no password, a strip under the
@@ -244,7 +381,8 @@ your data at all." Those are different claims and we only make the second one.
     is listed with a Remove that ends it on its next request; one unused for 180 days is
     forgotten; setting the first password, or changing it, ends every one but the device that
     did it. Neither way in may press the desktop's own controls (quit, open the data folder,
-    start at login, window mode, restore a library, download or install an update) or
+    start at login, window mode, restore a library, and, while a password is set, download or
+    install an update) or
     change where the app sends requests (the model connections and addresses, the models each
     job runs on, the search address, the hosted search keys, the embeddings provider, the
     ChatGPT sign-in, pulling or deleting a local model): those stay with this computer or a password session. A connected device cannot read or change the API key, which
@@ -264,13 +402,29 @@ your data at all." Those are different claims and we only make the second one.
     Tailscale itself says the relayed address belongs to that login (`tailscale whois`, so a
     header a proxy passed along cannot make an address the owner's). Any program on this
     computer could send the same headers, which is why it counts only when there is no
-    password: it is trusted exactly as far as a request from this computer is.
+    password. In the desktop app, where a request from this computer also needs the owner
+    proof (above) and `tailscale serve` adds none, two more things must hold. The program
+    holding the other end of the connection, found by both of its addresses and both ports, is
+    the Tailscale daemon: on Windows the process of the service named `Tailscale`, or a process
+    whose parent is that service and that started after it (`netstat -ano` and the service's
+    processes, read after the request arrived); on Linux the owner of the established
+    connection is root (`/proc/net/tcp`, `/proc/net/tcp6`). An ordinary account can make
+    neither. And the relayed address is not this computer's own tailnet address, because the
+    daemon relays a browser on this computer, whichever account runs it, with the owner's login
+    too. Where the program cannot be read (macOS; a `tailscaled` that runs without root on
+    Linux, or a service under another name on Windows; a lookup that fails), the desktop app
+    lets no Tailscale request in without the owner proof: use a connected device or a password
+    there. A connection's answer is kept while it stays open; one that could not be read is
+    asked again on its next request.
     100.64.0.0/10 is also carrier-NAT space, which is why both the Host and whois are checked.
-    On by default, one switch in Settings; the owner and each address's owner are re-read at
+    Off until you turn it on in Settings → Devices & security → *Other devices*. A switch
+    turned on before this default changed stays on; one never touched is now off, so its
+    devices connect with the one-time code once. The owner and each address's owner are re-read at
     most a minute old. **Without a password, a program that forwards outside connections to
     the app over loopback (a raw TCP tunnel such as `ngrok tcp` or `ssh -R`) and passes a
     `Host: localhost` along makes the outside look like this computer** (see "what the app
-    cannot see" above): set a password before running one. Settings can also run `tailscale serve` for the user (a free
+    cannot see" above), except in the desktop app, which also asks for the owner proof: set a
+    password before running one. Settings can also run `tailscale serve` for the user (a free
     HTTPS port, never one another site holds, never Funnel, and nothing at all when the
     current serve configuration cannot be read); that is a call to the local Tailscale CLI by
     its installed path and opens no outbound connection of its own.
@@ -299,10 +453,26 @@ your data at all." Those are different claims and we only make the second one.
   password, through this writer and through every other door to them: adding, editing,
   choosing or removing a model connection, choosing which connections a job and its backups
   run on, saving the provider key or a hosted search key, the OpenRouter and ChatGPT
-  sign-ins, the embeddings provider, and pulling or deleting a local model. A
+  sign-ins, the embeddings provider, and pulling or deleting a local model. With a password
+  set, the doors that add, change or remove an address or key also take it typed again
+  within five minutes (see "Changing an AI key" above); choosing among saved connections
+  does not. A
   device connected without the password changes everything else, and still reads and tests
   the saved connections and reads each job's models. `settings-registry-gates.mjs`
   fails when the server reads a row that is not in that list.
+- **A card's schedule is checked before it is stored.** The review screens compute a card's next
+  stability, difficulty and due date in the browser and send them (`PUT /api/ai/flashcards/:id`,
+  and the card review in an agent's window). The server reruns the app's own scheduler
+  (`server/scheduleBounds.js`) and refuses, with a message the learner can read and nothing
+  written: a value outside FSRS's model bounds (stability 0 to 36,500 days, difficulty 1 to 10);
+  a review stamped more than a day after the server's clock; a rating whose stability, fast
+  trace, interval or due date is more than twice what the scheduler gives for it at the card's
+  course target (judged at 0.90 when the course is higher), on the fitted weights or the defaults; and an undo or any other write that gives the card a
+  stability or interval higher than its row and review log ever held, or a due date later than
+  twice the day its memory falls to 0.70 recall, the lowest target a course can have. The bounds
+  catch a broken client, a stale tab and a wrong clock. A client that sets out to push one
+  card's schedule out can still gain up to twice per write, inside its own library.
+  `schedule-bounds-gates.mjs`.
 - **The provider key goes only to the address it was saved for.** It is stored with the origin
   (scheme, host and port) of the base URL it was entered against, and a model call to any other
   origin carries no key. The base URL is a setting, so without this anything able to change it
@@ -311,7 +481,10 @@ your data at all." Those are different claims and we only make the second one.
   `AI_API_KEY_ORIGIN`, else `https://api.openai.com`. It never follows the stored base URL.
 - **Connect OpenRouter makes one request, and only when pressed.** The button (the welcome screen,
   Settings → AI & Models, the feed's setup card) sends your browser to `openrouter.ai/auth` with a
-  PKCE challenge, a random state and this app's own address to come back to. You sign in and
+  PKCE challenge, a random state and this app's own address to come back to. It also asks
+  openrouter.ai to fill in a credit limit of USD 10 and the label `Terramentor` on the key it
+  makes, so a key that leaks can spend at most that; you see both on the approval page and can
+  change or clear the limit there. The app sets no limit of its own. You sign in and
   approve there; openrouter.ai sends the browser back with a one-time code and the same state,
   and the server makes one POST to `https://openrouter.ai/api/v1/auth/keys` with that code and
   the verifier it kept in memory. A return whose state is not the one this attempt sent is
@@ -358,8 +531,10 @@ your data at all." Those are different claims and we only make the second one.
   stops and asks you to choose again rather than falling back to the main model. With nothing
   chosen, every request goes to the connection in use, as above. The job that checks answers is
   sent the topic's material with each question it checks, as the job that wrote the question was:
-  the topic's Overview, your notes on it and, for a feed question, its lesson part (up to 12,000
-  characters), so a model you choose for checking receives that text too. Each key still goes
+  the topic's Overview, the notes filed under it and the lesson parts written for the topic (for
+  a feed question, its own part and the parts before it), cut to fit 9,200 tokens, each cut
+  marked, so a model you choose for checking receives that text
+  too; your private notes on the topic are not sent to it, nor to the job that wrote the question. Each key still goes
   only to its own service. Beside each model on that screen the server shows its price and, for
   the job that reads pictures, whether the model can, asked of that model's own connection only:
   OpenRouter's public model list and its `/models/<id>/endpoints` route, or a local Ollama's own model details.
@@ -422,10 +597,36 @@ your data at all." Those are different claims and we only make the second one.
   `tools/code-runner-gates.mjs` in headless Edge, which goes red when the sandbox is weakened
   (a network route reaches a local listener, the origin is not opaque, a loop outlives the
   limit, a 600 MB allocation succeeds); measured running in Firefox and WebKit too.
+- **Instruments run on the server in two layers, a WebAssembly engine inside a separate
+  process, and what they draw is checked before it is drawn** (`server/instruments/`). An
+  instrument is a small JavaScript module that makes a practice question from a seed; a model
+  may write it, so its code is treated as untrusted wherever it came from. It runs in
+  QuickJS-ng compiled to WebAssembly (`sandbox.js`), which has no file system and no network.
+  No host function is exposed: the seeded random generator and the capped log it is handed
+  are written in JavaScript inside the engine, and `Date`, `performance`, `Math.random` and
+  `Intl` are removed. Every call gets a fresh runtime and context, QuickJS's own 32 MB
+  allocation limit, a 256 KB stack and a 500 ms deadline; the engine's fixed 64 MB WebAssembly
+  memory cannot grow, is shared by the calls in one child process (an engine that faults, or
+  whose call cannot be cleaned up, is replaced with a new one), and is the ceiling for everything they hold; its log and its result
+  are capped inside the engine with references taken before the instrument's code runs, and
+  the result again in UTF-8 bytes on the host. The
+  engine runs in a child process (`checkProcess.js`, started through `server/isolatedProcess.js`)
+  with V8's old space capped at 256 MB, a wall clock of its own (two minutes for a check, one for
+  drawing), the server's environment stripped to the operating system's own variables (`PATH`,
+  the temp folder) so no key, password or app path is in it, and no database
+  handle; one such process runs at a time. A picture is SVG text, and no SVG library is given
+  it: `svg.js` reads it against an allowlist of ten elements and their attributes with no DOM,
+  refuses everything else (scripts, links, images, styles, any named entity beyond XML's five,
+  a DOCTYPE) and anything too large to draw quickly (coordinates, nested transforms or arcs
+  reaching beyond a million units, over 100 texts, dash patterns of more than 10,000 dashes),
+  and `render.js` draws the resulting tree with canvas calls in the same child, so
+  the only text a native parser reads is path data rewritten from parsed numbers. The result is
+  a PNG; no SVG an instrument wrote reaches a page. Pinned by `tools/instrument-gates.mjs`.
 - **An upload is bounded in the aggregate, not only per file** (`server/uploadGuard.js`). A
   multipart body is judged on its `Content-Length` before any of it is read: over the route's
   cap it is refused, and a body that declares no length at all (a chunked upload) is refused
-  outright, because the per-file caps alone would let a hundred files sit in memory at once.
+  outright, because the per-file caps alone would let a hundred files sit in memory (or, for
+  course and library files, on the learner's disk) at once.
   Browsers always declare the length of a file upload, so no supported client meets that refusal.
 - **Course and deck archives are bounded where they are decompressed.** Every ZIP-based input
   is first checked for its entry count (`assertZipSafe`), which an archive cannot understate: it
@@ -452,61 +653,66 @@ your data at all." Those are different claims and we only make the second one.
   Archive entry names are never used as filesystem paths — media files and vault originals are
   stored under the SHA-256 of their own bytes.
 
-## Accounts on a site
+## The extension point
 
-`server/site/` is a front desk for a server where several people each have their own library at
-one address (`docs/HOSTING.md`, "Many people at one address"). The app on your own machine never
-loads it. What it does:
+The app can be given one server module and some client modules of a deployment's own. None ship
+with it, and a copy built from this repository loads none.
 
-- **Each person's library is a separate process under its own system user.** The front desk
-  starts one `server/index.js` per account, as a numeric user of its own (from `SITE_UID_BASE`,
-  default 100000), with the library's folder owned by that user and readable by no one else
-  (`0700`). A library listens only on a Unix socket inside its own folder, never on a port, so
-  another library cannot connect to it. `tools/site-proofs.mjs` checks this on Linux: a library
-  is refused reading another's database, listing or writing its folder, connecting to its socket
-  and reading its environment.
-- **The front desk vouches for the person, the library checks the voucher.** Every request it
-  passes on carries a short-lived note (30 seconds) signed with a key only that library and the
-  front desk hold; a library treats a request without a valid note for itself as signed out
-  (below, "What answers without a session"), and a note
-  sent by a browser is removed before the request is passed on. Signing in and out happens only
-  at the front desk; the library's own password routes are refused.
-- **Passwords**: at least 15 characters, at most 128, stored as argon2id (19 MiB, two passes,
-  one lane, Node's built-in `crypto.argon2`), at most two hashed at once. A wrong sign-in costs
-  the same time whether or not the address has an account, and gives the same answer.
-- **Wrong guesses are counted in the site's database**, per account (five free, then a doubling
-  wait up to 15 minutes; after 100 in a row the password stops working until the operator
-  runs `node server/site/cli.js unlock <email>`) and per network (an IPv4 address or an IPv6 /64; twenty free).
-- **Sessions**: a random 32-byte token in a `__Host-` cookie (`Secure`, `HttpOnly`,
-  `SameSite=Lax`, `Path=/`); only its SHA-256 is stored. A session ends after 30 days unused or
-  90 days in all. Settings → Devices & security lists the account's sessions (device name, last
-  used, signed in; `GET /site/sessions.json`, never the token) and signs out any one of them or all
-  but the current one (`POST /site/sessions/<id>/sign-out`, `POST /site/sign-out-others`, both
-  under the same same-origin check as every other form post).
-- **Signing out clears the browser, and so does signing in.** Both answers carry
-  `Clear-Site-Data: "cache", "storage"` (signing in too, for whatever a session that ran out or
-  was ended from another device left behind), every answer from a library is sent
-  `Cache-Control: no-store`, and the app's service worker never caches `/site` pages, so the
-  next person on the same browser is not shown the last person's pages. Ending a session also
-  closes any answer still streaming to it.
-- **What answers without a session**: at the front desk, only its own `/site` pages (sign-in,
-  invite, health); every other request is sent to sign in. Behind it, a library treats the note
-  as its sign-in, so what the app answers signed out (its auth status route and the built
-  static files, the same for everyone) also answers a request with no note; only the front desk
-  can reach a library's socket to ask.
-- **Names**: bound beyond loopback, the front desk refuses to start without `SITE_HOSTS`, and
-  answers 421 to any other `Host`.
-- **The breached-password check** is the one outbound call the front desk makes. When someone
-  sets a password, the first five characters of its SHA-1 are sent to
-  `https://api.pwnedpasswords.com/range/<five characters>` with `Add-Padding: true`; the
-  password and the rest of its hash never leave the server, and the match is made on the
-  server. A password found there is refused. `SITE_BREACH_CHECK=0` turns the check off; if the
-  service does not answer in 5 seconds the password is accepted.
-- **Not there yet**: public sign-up, email, password reset, a second factor and export. The
-  front desk itself runs as root, because it must start each library as its own user.
+- **Server**: `TERRAMENTOR_EXTENSION` names a JavaScript file. `server/index.js` loads it once
+  at start, before the app is built and before anything listens; nothing reads the variable
+  again, and no setting, library, file the app stores or request can name a module. Whoever sets
+  the server's environment already chooses the code it runs, so the variable opens no new way in.
+  The path must be absolute. The hooks it may provide are listed at the top of
+  `server/extension.js`; a name not on that list, or a hook of the wrong type, stops the server
+  from starting. With none named, every hook is absent and the app behaves exactly as described
+  in the rest of this file.
+- **Client**: the build includes every module in `src/extensions/` (empty here) and the texts in
+  `src/extensions/texts/`. Vite reads the folder when it builds, so a module is part of the
+  build that holds it and nothing at run time can add one. `src/clientExtension.ts` lists what a
+  module may provide.
+- **What a hook can change** is what the person running the server could change by editing the
+  code: who is signed in, which settings the page may write, which model a call uses and the
+  OpenAI-shaped requests sent to it (the native Ollama client does not go through the hook). It
+  may hide the update and desktop controls; refusing their writes is its request guard's job. A
+  request its `authenticate` hook signs in counts as holding the password
+  wherever the password's own session counts: the network settings, the connected-device list and the
+  Tailscale switch, the API key (read, regenerate, delete) and update controls only the owner may
+  change. A code that connects a new device, and passing the app on to the tailnet, still take this
+  computer or the password typed again. So do the AI keys and the addresses the model's calls go
+  to, and a sign-in the hook made has no password to type: with a password set, those writes stay
+  refused to it. A request it refuses is refused on the sign-in routes too:
+  it pairs no device, sets no first password and ends no sessions. Its `trustProxy` value decides
+  which client address and scheme the server reads from a relayed request: the address the sign-in
+  throttle counts, the tailnet check behind Tailscale sign-in, the session cookie's Secure flag and
+  the address offered to a phone. A request that carries a forwarded header never counts as this
+  machine, whatever the value. A module is trusted like the server itself; it is not
+  sandboxed. Its own outbound calls, if it makes any, are not in the list above, which covers the
+  app alone.
 
 ## What is NOT protected
 
+These are the edges of what the app can promise, and what to do at each one.
+
+- **A program running as you is trusted like you.** The protections above keep your library
+  from the network, from sites you visit and, in the desktop app, from other accounts'
+  programs. A program that runs under your own account is inside all three: it can read the library,
+  `terramentor.secrets.json` and `instance.key` as you can, so it can send requests as the
+  owner, read your saved keys and change the app's files. That is the line the operating system
+  draws for every program you run, and an administrator (root on Linux and macOS) can read
+  every account's files the same way. Run software you trust, and keep the system's own
+  protections (its updates, its malware scanner, full-disk encryption) on.
+- **On a computer shared with other accounts, set a password.** Without one, the desktop app
+  answers only the account that owns the library (see "In the desktop app, 'this computer'
+  means the account that owns the library"), with one exception: a page another account serves
+  on another port of `127.0.0.1`, if you open it in the app's window. A browser sends a site's
+  cookies to every port of that site, so the page receives the window's owner cookie, and the
+  server accepts a copy of it for up to 30 days.
+
+  With a password set, that does not count either: every request needs the password, the API key or a
+  connected device, whichever account sends it. One thing a password does not change is who
+  can read the files. A library in a folder other accounts can read (on Windows, a portable
+  copy's `data` folder or one on another drive takes that folder's permissions) is readable to
+  them directly, so keep it in a folder only you can open.
 - **The database is not encrypted at rest.** `terramentor.db` is a plain SQLite file, kept in
   `%LOCALAPPDATA%\Terramentor`, `~/Library/Application Support/Terramentor` or
   `~/.local/share/Terramentor` by the desktop app, in `/data` in Docker and in `server/` when run
@@ -514,14 +720,17 @@ loads it. What it does:
   including your private notes. Neither is `terramentor.secrets.json` beside it: keeping your keys
   out of the library means a copy of the library does not carry them, not that the keys are
   encrypted, and any program running as you can read both files. If you need encryption at rest,
-  use full-disk encryption (BitLocker, FileVault, LUKS). We do not currently offer
-  application-level encryption.
-- **There is no multi-user model.** No roles, no per-user data separation, no record of who did
-  what (the Activity log below records what the app did, for one person). One person, one
-  machine. Do not run this as a shared service for a class.
-- **The auth gate is a gate, not a hardened perimeter.** It is designed to stop a casual passerby
-  on your LAN or a mesh network, not a determined attacker. Prefer a private network
-  (Tailscale/WireGuard) over port-forwarding, always.
+  use full-disk encryption (BitLocker, FileVault, LUKS).
+- **One library is one person.** Inside a library there are no roles, no per-user data
+  separation and no record of who did what (the Activity log below records what the app did,
+  for one person). Do not share one library among a class; give each person their own
+  library.
+- **The password is built for your own networks.** It keeps other people on your LAN or
+  tailnet out (scrypt hashing, the sign-in throttle and server-side sign-ins described above).
+  The app has no second factor, and it is not built or tested as a public web service. Over
+  plain HTTP on a local network, anyone who can read that network's traffic can read the
+  password and the sign-in cookie as they pass; Tailscale and HTTPS encrypt them. Reach it from elsewhere over a private network (Tailscale, WireGuard),
+  never by forwarding a port to the internet.
 - **Your prompts go to whatever endpoint you configure.** If you point the app at a hosted API,
   your lesson content, questions, notes-in-context, photographed paper and your learner profile
   (the lines you wrote about yourself, which ride along with every request) go to that provider
@@ -533,14 +742,21 @@ loads it. What it does:
   also carry up to two excerpts of the web pages linked on its topic (about 700 characters each),
   so a course with no documents but with links sends those. With embeddings
   on, the topic and part title of each such lesson also goes to the embedding endpoint to rank
-  the passages. A file you attach in the assistant goes there too: a picture as itself, to the
+  the passages. Text you select in a lesson goes there when you press Explain on it, with the
+  sentence around it, up to 4,000 characters of the lesson part it sits in, and the topic's
+  context, cut to fit 2,000 tokens with each cut marked: the course's name and languages, the
+  topic's place in the course, its overview, subtopics, the notes filed under it, resource titles
+  and your notes on it, the descriptions of the
+  pictures on its cards, the titles of topics you completed, and your learner profile. Nothing
+  goes when you only select it; the answer is not stored. A file you attach in the assistant
+  goes there too: a picture as itself, to the
   chat model, in the message it was attached to and again in the next messages while it is
   among the newest pictures of that conversation (or when the assistant reopens it), and a
   document as its extracted text. A phone photo is redrawn in the browser before it is
   uploaded, which leaves the camera's location data behind. Attached files are stored on your
   machine with their conversation and deleted with it. Local models (Ollama, llama.cpp) keep it
-  on the machine. The app cannot
-  make a remote provider private and does not pretend to. What it can do is pass on a term you
+  on the machine. A remote provider's own terms decide what it does with what you send. What
+  the app can do is pass on a term you
   set yourself: `AI_EXTRA_BODY` (see `.env.example`) merges a JSON object into every request to
   an OpenAI-compatible endpoint, chat and embeddings alike, which is how you send something like
   OpenRouter's `{"provider":{"zdr":true,"data_collection":"deny"}}`; retention there is decided
@@ -577,6 +793,16 @@ loads it. What it does:
   A run also keeps one processor core busy until it is stopped. The same goes for a
   phone with little memory under a large program. Timing side channels between the frame and
   the page are left to the browser's own mitigations.
+- **The instrument runner's limits.** QuickJS checks its 500 ms deadline every few thousand
+  operations, so a loop of slow built-in calls can run past it; the child's wall clock then
+  stops the run and the instrument fails, after keeping one core busy for up to two minutes,
+  and imports that use the same one-at-a-time child process wait behind it. The 256 MB cap is
+  V8's old space, not the whole process: the young generation, the engine's 64 MB WebAssembly
+  memory and the canvas's pixel buffers sit outside it, the last bounded by the picture size
+  limits. The process bounds time and memory; it is not a file-system or network wall: code
+  that escaped both QuickJS and Node's WebAssembly sandbox, or a memory-safety bug in the
+  native canvas drawing the parsed picture, would run as the app's own user and reach what
+  that user can.
 
 ## The update check
 
@@ -685,12 +911,14 @@ Docker and git installs are shown the command to run instead (see below).
   the installed copy, hashed when it was staged, by size and file identity), swaps the folders,
   starts the new version, and puts the previous one back if it does not start within two
   minutes. "Started" means the new server answered a fresh random challenge with a proof made
-  from a key kept in the data folder (`instance.key`, readable by this user only), the same
+  from a key kept in the data folder (`instance.key`, see "In the desktop app, 'this computer'
+  means the account that owns the library" for who can read it), the same
   check the launcher uses to decide that a copy is already running; another program answering
   on the port does not count.
-- **Who may press it:** this computer, or a session signed in with the password. A device
-  connected by its key without the password (see "What is protected") reads the update panel but
-  cannot download, install, check or change the update settings. So the most anyone who may
+- **Who may press it:** this computer, or a session signed in with the password. While no
+  password is set, a device that is in (see "What is protected") may press it too: it has no
+  password to sign in with. Once one is set, a device connected by its key without the password
+  reads the update panel but cannot download, install, check or change the update settings. So the most anyone who may
   press the button can do is make your copy install the newest official release, which is
   what pressing it does.
 - **What it never touches:** your library. It lives outside the app's folder (or in the
@@ -878,7 +1106,10 @@ while nobody runs it nothing here changes.
   agents: a program holding it can call any `/api` route the key opens, not only the MCP
   server's tools. Treat a harness config file that holds it like the password. Settings → Devices &
   security → API key → Regenerate key or Delete key ends it. Without a password the app answers only
-  this computer, and the server needs no key.
+  this computer, and the server needs no key. The desktop app with no password also asks for the
+  owner's proof (see "Until it is on" above): on stdio the server reads `instance.key` from the
+  library's folder, found the way the launcher finds it, and signs a fresh proof for each
+  request. It only reads that file and never creates it.
 - **The key goes only to this computer or over https.** A `TERRAMENTOR_URL` with plain
   `http://` to another machine is refused, because the key would cross the network unencrypted.
   A redirect from that address is not followed, so the key does not go along to another one.
@@ -894,7 +1125,8 @@ while nobody runs it nothing here changes.
     - the peer is not loopback.
   - **It holds no key.** It forwards each caller's own `Authorization` header and ignores
     `TERRAMENTOR_API_KEY`, so another process on this computer cannot use it to get around the
-    password.
+    password. For the same reason it never sends the owner's proof, so the desktop app with no
+    password answers it nothing: set a password and send the API key.
 - **It is shipped, never started.** The desktop app and the Docker image carry `mcp/`, but
   the app does not run it and nothing listens for it. A harness starts it.
 
@@ -977,7 +1209,7 @@ about ten minutes:
 2. Start a capture: `tcpdump`/Wireshark, or your OS firewall's outbound logging.
 3. Start the app, use it hard: browse the feed, open projects, add notes, run a review. Upload a
    PDF whose equations came out as empty brackets and let recovery run in "OCR only"; that is
-   the path that would download a language model if this file were lying to you.
+   the path that would download a language model, if any did.
 4. You should see **zero** outbound connections beyond loopback.
 5. Now turn AI features on and repeat. You should see connections to your configured endpoint
    (and to the connections you gave a job or chose as backups, if you did)
@@ -1020,10 +1252,18 @@ Submit on GitHub.
 ## The activity log
 
 Settings → Library & about → **Activity log** keeps a local record of what the app did: model calls (which
-provider, which model id, which operation, how long, how much came back), background jobs and
-their failures, projects created, imported and deleted, each server start, and each press of
+provider, which model id, which operation, how long, how much came back, the tokens in and out
+when the endpoint reports them, and the cost in US dollars when the endpoint is OpenRouter, which
+sends it with every answer; the app keeps no price list of its own), background jobs and
+their failures (why one failed, as a word from a fixed list or an HTTP status: `http 402`,
+`timeout`, `unusableReply` for an answer the app could not use, `vetoed` for one a check
+refused; never the error's text), projects created, imported and deleted, each server
+start (the app version, how it is installed, the update channel, the commit when known, the
+Node.js version and the operating system), and each press of
 "Share it on Tailscale" with whether it took and, if not, which kind of refusal (a word from a
-fixed list, never what Tailscale printed, which names your computer on your tailnet). It is written to
+fixed list, never what Tailscale printed, which names your computer on your tailnet), and each
+time a saved AI or search key is added, replaced or removed (which connection, by its number and
+provider, or which search engine; never any part of the key). It is written to
 your own database, it is capped at 20,000 events and the app never sends it anywhere: the
 Download button hands the file to your browser, and what happens to it after that is your decision.
 
@@ -1035,9 +1275,12 @@ by line first. The study summary at the top of the file is different: it says ho
 you studied, so look at it before you decide who gets the file.
 
 The downloaded file starts with a study summary, worked out from your study record at the
-moment you press Download: study days, study minutes, proven topics, checks taken, questions
-answered, card reviews done in the app, mock exams finished, the number of courses, the first
-study day, and one line per week (days, minutes, checks, answers, reviews) for up to a year.
+moment you press Download: study days, study minutes and the minutes per activity (reading,
+questions, cards, checks, paper exercises), proven topics, checks taken, questions answered,
+card reviews done in the app and how many of them were Again, Hard, Good and Easy, mock exams
+finished, mock exams not yet handed in or not yet marked, placement checks written and not yet
+answered (courses in the trash left out of both), the number of courses,
+the first study day, and one line per week (days, minutes, checks, answers, reviews) for up to a year.
 It is numbers and dates only: it selects no title, note, card, question, answer or course name,
 so none can be in the file. It is not stored anywhere and the app does not send it either; it is
 in the file because the log alone, which keeps only its newest events, cannot show whether
@@ -1055,15 +1298,14 @@ of them reaches the downloaded file.
 Report privately, not as a public issue: **valerazsd@gmail.com**. Include what you did, what
 happened, and what you expected. You will get an acknowledgement within a few days.
 
-This is a single-maintainer project. There is no bug bounty and no formal SLA. What you will
-get is an honest answer about whether it is a real problem, and if it is, a fix and a public
-note about it.
+There is no bug bounty and no formal SLA. You will get an answer on whether it is a real
+problem and, if it is, a fix and a public note about it.
 
 Please do not test against anyone else's instance.
 
 ## Supported versions
 
-Single maintainer: support means the latest release and the current `main`. Security fixes are
+Supported: the latest release and the current `main`. Security fixes are
 not backported to older tags.
 
 ## Dependency advisories
@@ -1072,6 +1314,13 @@ not backported to older tags.
 guess which of them matter, this section lists every one that is open, what it is, and whether
 it is reachable in this app. It is checked before each release; if it is out of date relative
 to `npm audit`, that is a bug; please report it.
+
+Between releases, `.github/workflows/npm-audit.yml` runs `npm audit --omit=dev
+--audit-level=high` on the lockfile every week and on every pull request that changes it, and
+goes red on a high or critical advisory in a runtime dependency. Before it audits, it runs the
+same command on a fixture lockfile pinning a version with known high advisories and fails
+unless that comes back red, so an audit that could not reach the advisory database never passes
+as a clean one. The repository's Dependabot alerts and security updates are on as well.
 
 The standing rule: an advisory is fixed promptly when it is reachable, and one that provably is
 not is still closed, in a release of its own if it needs a major-version bump.
@@ -1086,7 +1335,8 @@ prebuilt `dist/`, but a **contributor** running `npm run dev` was exposed),
 `react-router-dom` 6 → 7 (an open redirect via a backslash in
 `<Link>`/`useNavigate`, and constructor injection during SSR hydration; neither was reachable,
 since the app does no SSR and renders no `<Link>`), `multer` 2.3 → 2.4 (orphaned disk writes on
-an aborted upload; every upload here uses memory storage) and `undici` 8.10 → 8.11 (a WebSocket
+an aborted upload; the course and library uploads now wait on disk, on the fixed version, and
+the rest use memory storage) and `undici` 8.10 → 8.11 (a WebSocket
 decompression crash; undici is also the app's own outbound HTTP client now, and it opens no
 WebSocket).
 
@@ -1097,7 +1347,14 @@ growth, and a prototype write via untrusted custom stats, the only *high* outsid
 last are build-time only; `@xmldom/xmldom` runs when a `.docx` file is read, through `mammoth`. For 1.3.0: `body-parser` 2.3 → 2.4 (a compressed body with trailing bytes),
 `multer` 2.4 → 2.5 (a pending async `fileFilter`; none is async here), `dompurify` 3.4.16 →
 3.4.17 through `mermaid` (three sanitizer bypasses; mermaid sanitizes every model-written
-diagram with it, so this one was reachable) and `postcss-selector-parser` 6.1.4 → 6.1.5.
+diagram with it, so this one was reachable) and `postcss-selector-parser` 6.1.4 → 6.1.5. For
+1.7.0: `@hono/node-server` 2.1.5 → 2.1.11 through `@modelcontextprotocol/node` (a crash on a
+socket reset during a WebSocket upgrade, and a backslash read as a path separator past a
+proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp` alone and
+refuses a relayed request). For 1.8.0: `dompurify` 3.4.18 → 3.5.1 (a nested `<form>` lets a
+template expression reassemble when output sanitized with `SAFE_FOR_TEMPLATES` is parsed again;
+neither the app's own sanitizer in `src/components/visuals/sanitizeSvgAnim.ts` nor mermaid's
+config sets that option, so it was not reachable).
 
 Closed by an `overrides` entry, because a transitive pin held them back:
 
@@ -1114,16 +1371,25 @@ Closed by an `overrides` entry, because a transitive pin held them back:
   `^0.16.0`, and `mermaid`, which asks for `^0.18.0`, while the app's own copy is 0.19.0.
   `overrides: { "katex": "$katex" }` makes every copy the app's own; the maths gates in
   `tools/security-gates.mjs` render through it.
+- `unzipper` (Zip Slip: an entry whose path shares a prefix with the target folder is written
+  beside it), reached through `exceljs` 4.4.0, which pins `^0.10.11`. Not reachable: only
+  `exceljs`'s streaming `WorkbookReader` uses `unzipper`, and the app reads a spreadsheet with
+  `workbook.xlsx.load(buffer)` in `server/extract.js`, which unzips in memory and writes no
+  file. `overrides: { "unzipper": "^0.12.5" }` holds the fixed version. The streaming
+  reader cannot read a workbook exceljs itself wrote, under this version as under 0.10.14
+  before it; the app does not use that reader.
 
 ## Search providers, and add-ons later
 
-**Search providers** (`docs/SEARCH_PROVIDERS.md`) are the only extension point inside the app
-(the MCP server above is a separate program that uses the app's API), and they run no code: a
-name, an icon and an https URL template that is inert until you click it.
+**Search providers** (`docs/SEARCH_PROVIDERS.md`) are the only extension point a learner can add
+from inside the app (the MCP server above is a separate program that uses the app's API; the
+start-up modules in [The extension point](#the-extension-point) are chosen by whoever starts the
+server, not from the app), and they run no code: a name, an icon and an https URL template that
+is inert until you click it.
 `validateUrlTemplate` is the boundary: https only (which is what blocks `javascript:` reaching
 an `href`), no embedded credentials, no unknown placeholders.
 
-A real add-on system is designed but **not built** (`docs/ADDONS.md`), and it will be
+The add-on system (`docs/ADDONS.md`) is a design, and it will be
 capability-based on purpose. Declarative add-ons would execute no code at all; anything that does
 run code would run sandboxed with no ambient
 network or filesystem access. This is a deliberate departure from the Obsidian/VS Code model,

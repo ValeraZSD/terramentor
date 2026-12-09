@@ -1,7 +1,7 @@
 // Mastery: per-topic state, quiz and drill evidence, the mastery check, the daily plan.
 import db from '../database.js';
 import {
-    ATTEMPT_ID_ERROR, AttemptReusedError, getNodeMasteryDetail, getProjectMasteryStats, readAttemptId, updateMasteryFromAttempt,
+    ATTEMPT_ID_ERROR, AttemptReusedError, getNodeMasteryDetail, getProjectMasteryStats, readAttemptId, recordOnce, updateMasteryFromAttempt,
 } from '../mastery.js';
 import { recordMasteryCheck } from '../masteryCheck.js';
 import { getEvidenceTrail } from '../evidenceTrail.js';
@@ -88,6 +88,7 @@ const DRILL_KEY = /^(?:f[0-9a-f]{8}|cards)$/;
  * than stored half-true.
  */
 const DRILL_ITEM = /^(?:i[0-9a-f]{8}|c\d{1,12})$/;
+class NodeGoneError extends Error {}
 function readDrillItems(raw, score, total) {
     if (!Array.isArray(raw) || raw.length !== total) return null;
     const items = [];
@@ -104,12 +105,25 @@ app.post('/api/nodes/:nodeId/mastery/drill', (req, res) => {
     const { score, total } = attempt;
     const drillKey = typeof req.body?.drillKey === 'string' && DRILL_KEY.test(req.body.drillKey) ? req.body.drillKey : null;
     const items = drillKey ? readDrillItems(req.body?.items, score, total) : null;
+    // A round kept on a phone while the computer was gone is sent again with
+    // the id it first carried: written once (`recordOnce`), however often sent.
+    const attemptId = readAttemptId(req.body?.attemptId);
+    if (attemptId === undefined) return res.status(400).json(apiError(ATTEMPT_ID_ERROR));
     try {
-        const result = updateMasteryFromAttempt(req.params.nodeId, score, total, 'drill', {
-            source: 'drill', ...(drillKey ? { drillKey } : {}), ...(items ? { items } : {}),
-        });
-        res.json(result);
+        const { outcome } = recordOnce('drill', attemptId, () => {
+            // A round kept for a topic deleted meanwhile is refused for good
+            // (and let go by the phone), not failed on the foreign key as a 500
+            // it would retry. Checked inside the write, so a round already
+            // recorded before the topic went still answers with its outcome.
+            if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(req.params.nodeId)) throw new NodeGoneError();
+            return updateMasteryFromAttempt(req.params.nodeId, score, total, 'drill', {
+                source: 'drill', ...(drillKey ? { drillKey } : {}), ...(items ? { items } : {}),
+            });
+        }, req.params.nodeId);
+        res.json(outcome);
     } catch (err) {
+        if (err instanceof NodeGoneError) return res.status(404).json(keyed('Node not found'));
+        if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         res.status(500).json(errorBody(err));
     }
 });

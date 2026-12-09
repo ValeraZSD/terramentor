@@ -9,6 +9,8 @@ import { useTranslation } from 'react-i18next';
 import i18n, { k } from '../i18n';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { motionReduced } from '../utils/accessibility';
+import { storedError } from '../utils/serverText';
+import { announce } from '../utils/a11y';
 
 /**
  * A CHIP IS COLOURED BY ITS OWN PROJECT, never by the page it is floating over.
@@ -102,7 +104,7 @@ function reducedMotion(): boolean {
 /**
  * Global AI task dock — the small bar pinned to the bottom of the screen that
  * shows every background AI generation (tutor turns, mastery checks, flashcards,
- * insights, briefings, project creation) wherever you are in the app.
+ * project creation) wherever you are in the app.
  *
  * Each chip: a breathing dot in the owning project's colour while running
  * (grey while queued), the task label, and live progress (percent where a
@@ -196,10 +198,10 @@ function ChipExit({ leaving, children }: { leaving: boolean; children: React.Rea
             className="grid shrink-0 min-w-0"
             style={{
                 gridTemplateColumns: leaving ? '0fr' : '1fr',
-                marginRight: leaving ? '-0.25rem' : 0,
+                marginInlineEnd: leaving ? '-0.25rem' : 0,
                 transition: still ? 'none'
                     : `grid-template-columns ${EXIT_COLLAPSE_MS}ms ease ${EXIT_FADE_MS}ms,`
-                        + ` margin-right ${EXIT_COLLAPSE_MS}ms ease ${EXIT_FADE_MS}ms`,
+                        + ` margin-inline-end ${EXIT_COLLAPSE_MS}ms ease ${EXIT_FADE_MS}ms`,
             }}
             aria-hidden={leaving || undefined}
         >
@@ -314,7 +316,7 @@ const TaskChip = memo(function TaskChip({ task, onHold, onDismiss }: TaskChipPro
     const tooltip = `${kindLabel}: ${title}` +
         (task.projectName ? ` · ${task.projectName}` : '') +
         (active && task.progress.message ? `\n${task.progress.message}` : '') +
-        (task.error ? ` — ${task.error}` : '') +
+        (task.error ? ` — ${storedError(task)}` : '') +
         `\n${tr("Tap for details")}`;
 
     return (
@@ -325,7 +327,7 @@ const TaskChip = memo(function TaskChip({ task, onHold, onDismiss }: TaskChipPro
             // The dock is still the container; the tint only draws the seam.
             // min-h, not h: with the larger setting its buttons are 44px tall,
             // and a fixed 36px chip let the dock's rail cut them to 36.
-            className={`flex items-center gap-1.5 pl-2.5 pr-0.5 min-h-9 rounded-lg bg-slate-100/80 dark:bg-slate-700/50 transition-colors
+            className={`flex items-center gap-1.5 ps-2.5 pe-0.5 min-h-9 rounded-lg bg-slate-100/80 dark:bg-slate-700/50 transition-colors
                 ${task.status === 'queued' ? 'opacity-70' : ''}`}
             // Scoped here, on the chip's own root, so everything accented
             // inside it — the progress token, the focus rings — says which
@@ -466,7 +468,9 @@ export default function TaskDock() {
     // Centred on the *app column*, not the viewport: `--assistant-w` is the width
     // of the docked assistant panel (0 when closed), and a fixed element has no
     // other way to learn that the page it belongs to no longer fills the screen.
-    const DOCK_CENTRE = { transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2))' } as const;
+    // The panel docks at the line's end, the left in right to left, so the
+    // column's centre moves the other way there (`--inline-sign`, index.css).
+    const DOCK_CENTRE = { transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))' } as const;
     // When there are more than MAX_VISIBLE tasks, the overflow hides behind a
     // "+N" pill; clicking it reveals the full list (and clicking again re-hides).
     const [showAll, setShowAll] = useState(false);
@@ -529,6 +533,10 @@ export default function TaskDock() {
             for (const task of useStore.getState().aiTasks) {
                 if (task.status === 'running' || task.status === 'queued') continue;
                 if (!task.finishedAt) continue;
+                // One the last run of the app left unfinished waits for its ✕:
+                // its `finishedAt` is when the app stopped, so the countdown
+                // would take it away the second the dock is first seen.
+                if (task.failure?.interrupted) continue;
                 if (holdsRef.current.has(task.id) || askedRef.current.has(task.id)) continue;
                 const since = Date.parse(task.finishedAt);
                 if (Number.isFinite(since) && now - since >= autoDismissMs(task.status)) beginExit(task.id);
@@ -538,12 +546,31 @@ export default function TaskDock() {
         return () => window.clearInterval(timer);
     }, [anySettled, beginExit]);
 
-    // Forget ids the list no longer carries, so neither set grows with the
+    // The bar is no live region (its progress redraws would be read out), so a
+    // task that lands is said once, through the page's one announcer: on the
+    // step from running or queued to done or failed, in the chip's own words.
+    // A task first seen already settled (a reload) was never watched landing
+    // and is not said; a cancel is the learner's own act and is not said.
+    const seenRef = useRef<Map<string, AITaskSummary['status']>>(new Map());
+    useEffect(() => {
+        const landed: string[] = [];
+        for (const task of aiTasks) {
+            const was = seenRef.current.get(task.id);
+            seenRef.current.set(task.id, task.status);
+            if ((was === 'running' || was === 'queued') && (task.status === 'done' || task.status === 'error')) {
+                landed.push(`${taskTitle(task, tr)}: ${progressText(task)}`);
+            }
+        }
+        if (landed.length > 0) announce(landed.join('. '));
+    }, [aiTasks, tr]);
+
+    // Forget ids the list no longer carries, so no set grows with the
     // session (and a task id that somehow returns is treated as new).
     useEffect(() => {
         const live = new Set(aiTasks.map(t => t.id));
         for (const id of askedRef.current) if (!live.has(id)) askedRef.current.delete(id);
         for (const id of holdsRef.current) if (!live.has(id)) holdsRef.current.delete(id);
+        for (const id of seenRef.current.keys()) if (!live.has(id)) seenRef.current.delete(id);
     }, [aiTasks]);
 
     // The dock floats over everything (fixed, bottom-centre). On a phone that
@@ -619,7 +646,11 @@ export default function TaskDock() {
             // the only thing that limits it — which is what it was written for.
             className="fixed safe-bottom-3 left-1/2 z-40 w-max max-w-[calc(100vw-1.5rem-var(--assistant-w,0px)-var(--safe-left)-var(--safe-right))]"
             style={DOCK_CENTRE}
-            role="status"
+            // A labelled group, not a live region: the chips redraw their
+            // progress every few seconds, and inside role="status" a screen
+            // reader read each of those redraws out over whatever it was reading.
+            // A task landing is announced once instead (the effect above).
+            role="group"
             aria-label={tr("Background AI tasks")}
         >
             {/* Opaque, not /95: this floats over lesson prose, and body text
@@ -654,7 +685,11 @@ export default function TaskDock() {
                         type="button"
                         onClick={() => setShowAll(true)}
                         aria-label={tr("Show {{count}} more AI tasks", { count: overflow })}
-                        title={tr("{{overflow}} more queued", { overflow })}
+                        // "Queued" only when every hidden task is: past three,
+                        // the hidden ones are usually finished results.
+                        title={tasks.slice(visible.length).every(t => t.status === 'queued')
+                            ? tr("{{overflow}} more queued", { overflow })
+                            : tr("Show {{count}} more AI tasks", { count: overflow })}
                         className="shrink-0 flex items-center justify-center min-w-[2rem] h-8 px-2 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-semibold tabular-nums text-slate-600 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 transition outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                         +{overflow}

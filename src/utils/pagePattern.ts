@@ -1,0 +1,561 @@
+import { k } from '../i18n';
+import { PATTERN_SHAPES, type PatternShape } from './pagePatternShapes';
+import { themeRamp, type ThemeMode } from './themeRamp';
+
+/**
+ * PAGE PATTERNS: a drawing in the page colour, behind a screen's content.
+ *
+ * A wide window leaves the page colour bare on both sides of the reading
+ * column. A pattern fills that space the way a messenger's chat wallpaper
+ * does: one small square tile, repeated, drawn tone on tone in a deeper rung
+ * of the page's own colour so a green page gets green leaves and a dark page
+ * pale ones. It is off until the learner picks one (Settings → General →
+ * Appearance → Background).
+ *
+ * WHAT A TILE IS. Outline icons from the set the whole interface uses
+ * (`pagePatternShapes.ts`, copied from lucide), scattered over a square with
+ * a seeded random layout, each turned and sized a little differently so the
+ * repeat is hard to see. A shape that crosses an edge of the square is drawn
+ * again across the opposite edge, so the tile meets its neighbours without a
+ * seam; the layout measures distance on the wrapped square for the same
+ * reason. The same id always gives the same tile.
+ *
+ * WHERE IT SHOWS. Only on an element with the `page-canvas` class
+ * (`index.css`), as that element's own background. The background stays put
+ * while the content scrolls over it (a scroller's background does not scroll
+ * with its content), which costs no paint per frame; `background-attachment:
+ * fixed` would repaint on every scroll and is ignored by iOS Safari. Each
+ * canvas names its reading column's half width (`--lane`), and a veil in the
+ * page colour lies over the pattern inside it, so lines of text sit on a page
+ * that is almost plain while the margins carry the drawing. A canvas too
+ * narrow for margins (a phone) gets one even veil over the whole page instead,
+ * as light as keeps muted text readable over the drawing's darkest line
+ * (`narrowVeil`), so the pattern still shows behind the cards and text.
+ *
+ * WHAT IT COSTS. One SVG of 4 to 8 KB per pattern, made in the page as
+ * a data: URL (no file to fetch, nothing to cache wrongly); the browser draws
+ * the tile once and repeats the bitmap. No animation, no blur.
+ */
+
+export const PAGE_PATTERN_IDS = ['none', 'leaves', 'forest', 'flowers', 'sea', 'night', 'school', 'animals', 'shapes', 'dots'] as const;
+export type PagePatternId = typeof PAGE_PATTERN_IDS[number];
+
+export const DEFAULT_PAGE_PATTERN: PagePatternId = 'none';
+export const MIN_PATTERN_STRENGTH = 10;
+export const MAX_PATTERN_STRENGTH = 100;
+export const PATTERN_STRENGTH_STEP = 5;
+export const DEFAULT_PATTERN_STRENGTH = 50;
+
+/** The tile's side in its own units at Normal spacing. It is drawn at that many
+ *  CSS pixels at 100% interface size and Medium size, and scales with the
+ *  interface (the stylesheet sizes it in rem, `patternTileRem`), so a larger
+ *  interface gets larger leaves, not more of them. */
+export const TILE = 320;
+
+/** How large the drawing is, in percent of the default: the whole tile, shapes
+ *  and the gaps between them, drawn at this share. A slider, so the page behind
+ *  the screen follows the drag. 140 at most: that size at the widest spacing on
+ *  a three-times-density phone at 160% interface size is already a bitmap about
+ *  2,700 px a side. The three named steps it replaced (Small, Medium, Large)
+ *  read as 75, 100 and 140. */
+export type PatternSize = number;
+export const MIN_PATTERN_SIZE = 75;
+export const MAX_PATTERN_SIZE = 140;
+export const PATTERN_SIZE_STEP = 5;
+export const DEFAULT_PATTERN_SIZE: PatternSize = 100;
+const NAMED_SIZE: Record<string, number> = { small: 75, medium: 100, large: 140 };
+
+/** How close the shapes sit, in percent of the default: the side of the square
+ *  the same shapes are spread over, at the same drawn size. They are placed once
+ *  on the closest square and moved apart for the others (`computeLayout`), so
+ *  every spacing draws the same shapes in the same arrangement and only the room
+ *  between them changes. 90 at least (288 units), where every pattern still
+ *  places all its shapes; 125 (400 units) at most, for the bitmap above. The
+ *  named steps it replaced (Closer, Normal, Wider) read as 90, 100 and 125. */
+export type PatternSpacing = number;
+export const MIN_PATTERN_SPACING = 90;
+export const MAX_PATTERN_SPACING = 125;
+export const PATTERN_SPACING_STEP = 5;
+export const DEFAULT_PATTERN_SPACING: PatternSpacing = 100;
+const NAMED_SPACING: Record<string, number> = { close: 90, normal: 100, wide: 125 };
+
+/** The tile's side in its own units for a spacing. */
+export function patternSide(spacing: PatternSpacing): number {
+    return Math.round(TILE * clampPatternSpacing(spacing) / 100);
+}
+
+/** The tile's drawn side in rem, for a spacing and a size. */
+export function patternTileRem(spacing: PatternSpacing, size: PatternSize): number {
+    return Math.round(patternSide(spacing) / 16 * clampPatternSize(size) / 100 * 100) / 100;
+}
+
+/** The stroke in an icon's own 24 units. The whole tile scales with Size, so a
+ *  fixed stroke would thin to a blur when small and thicken to a marker when
+ *  large; this keeps the drawn line near the default's, inside the 1 to 2 the
+ *  icon set is drawn for. */
+export function patternStroke(size: PatternSize): number {
+    return Math.round(Math.min(2, Math.max(1, 1.6 / (clampPatternSize(size) / 100))) * 100) / 100;
+}
+
+interface IconPattern {
+    kind: 'icons';
+    /** The shapes it is drawn from, used in turn. */
+    shapes: readonly PatternShape[];
+    /** How many shapes one tile holds. */
+    count: number;
+    /** Drawn size of a shape in tile units: smallest and largest. */
+    size: readonly [number, number];
+    /** How far a shape may turn either way, in degrees. */
+    turn: number;
+    /** Small dots between the shapes, as a doodled wallpaper has. */
+    dots: number;
+}
+
+interface DotPattern {
+    kind: 'dots';
+}
+
+type PatternSpec = (IconPattern | DotPattern) & { label: string };
+
+export const PAGE_PATTERNS: Record<Exclude<PagePatternId, 'none'>, PatternSpec> = {
+    leaves: { kind: 'icons', label: k("Leaves"), shapes: ['leaf', 'sprout', 'leaf', 'leafy-green', 'leaf', 'sprout', 'shrub'], count: 24, size: [20, 34], turn: 70, dots: 18 },
+    forest: { kind: 'icons', label: k("Forest"), shapes: ['tree-pine', 'tree-deciduous', 'bird', 'tree-pine', 'mountain', 'tree-deciduous', 'bird'], count: 24, size: [20, 34], turn: 10, dots: 16 },
+    flowers: { kind: 'icons', label: k("Flowers"), shapes: ['flower', 'flower-2', 'rose', 'flower', 'sprout', 'flower-2', 'rose'], count: 21, size: [20, 32], turn: 30, dots: 18 },
+    sea: { kind: 'icons', label: k("Sea"), shapes: ['fish', 'shell', 'waves', 'anchor', 'fish', 'sailboat', 'shell'], count: 21, size: [20, 32], turn: 15, dots: 20 },
+    night: { kind: 'icons', label: k("Night sky"), shapes: ['moon', 'star', 'cloud', 'star', 'rocket', 'cloud', 'star', 'telescope', 'satellite'], count: 26, size: [16, 30], turn: 25, dots: 28 },
+    school: { kind: 'icons', label: k("School"), shapes: ['book-open', 'pencil', 'lightbulb', 'graduation-cap', 'atom', 'globe', 'calculator', 'ruler', 'flask-conical', 'music', 'palette', 'puzzle', 'sigma', 'microscope', 'compass'], count: 26, size: [20, 30], turn: 22, dots: 12 },
+    animals: { kind: 'icons', label: k("Animals"), shapes: ['cat', 'paw-print', 'dog', 'rabbit', 'bird', 'paw-print', 'cat'], count: 24, size: [20, 32], turn: 18, dots: 22 },
+    shapes: { kind: 'icons', label: k("Shapes"), shapes: ['circle', 'triangle', 'square', 'hexagon', 'diamond', 'pentagon'], count: 30, size: [12, 24], turn: 45, dots: 26 },
+    dots: { kind: 'dots', label: k("Dots") },
+};
+
+export function isPagePatternId(value: unknown): value is PagePatternId {
+    return typeof value === 'string' && (PAGE_PATTERN_IDS as readonly string[]).includes(value);
+}
+
+/** A strength the setting may hold: a whole step inside the range, else the default. */
+export function clampPatternStrength(value: unknown): number {
+    const n = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10);
+    if (!Number.isFinite(n)) return DEFAULT_PATTERN_STRENGTH;
+    const stepped = Math.round(n / PATTERN_STRENGTH_STEP) * PATTERN_STRENGTH_STEP;
+    return Math.min(MAX_PATTERN_STRENGTH, Math.max(MIN_PATTERN_STRENGTH, stepped));
+}
+
+/** A whole step inside a range, from a number, a numeric string or one of the
+ *  old step names; anything else is the default. */
+function clampStepped(value: unknown, named: Record<string, number>, min: number, max: number, step: number, fallback: number): number {
+    if (typeof value === 'string' && Object.prototype.hasOwnProperty.call(named, value)) return named[value];
+    const n = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n / step) * step));
+}
+
+/** A size the setting may hold, else the default. */
+export function clampPatternSize(value: unknown): PatternSize {
+    return clampStepped(value, NAMED_SIZE, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP, DEFAULT_PATTERN_SIZE);
+}
+
+/** A spacing the setting may hold, else the default. */
+export function clampPatternSpacing(value: unknown): PatternSpacing {
+    return clampStepped(value, NAMED_SPACING, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP, DEFAULT_PATTERN_SPACING);
+}
+
+// ---- The colour choice ---------------------------------------------------------
+
+/**
+ * What colour the drawing is: the page's own deeper shade (tone on tone, the
+ * default), one colour, or a gradient between four corner colours that runs
+ * across the whole page, seen only through the drawing's lines. The colours of
+ * the modes not in use are kept, so switching back finds them as they were.
+ * Stored as one JSON row (`page_pattern_colour`).
+ */
+export type PatternColourMode = 'page' | 'solid' | 'gradient';
+export interface PatternColour {
+    mode: PatternColourMode;
+    solid: string;
+    /** Top left, top right, bottom right, bottom left. */
+    corners: [string, string, string, string];
+}
+export const DEFAULT_PATTERN_COLOUR: PatternColour = {
+    mode: 'page',
+    solid: '#3B82F6',
+    corners: ['#6e98cf', '#9f89d2', '#d47da8', '#5dac7a'],
+};
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+/** A colour choice the setting may hold, field by field; anything unreadable is the default's. */
+export function clampPatternColour(value: unknown): PatternColour {
+    let v: unknown = value;
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch { v = null; } }
+    const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+    const mode = o.mode === 'solid' || o.mode === 'gradient' ? o.mode : 'page';
+    const solid = typeof o.solid === 'string' && HEX.test(o.solid) ? o.solid : DEFAULT_PATTERN_COLOUR.solid;
+    const given = Array.isArray(o.corners) ? o.corners : [];
+    const corners = DEFAULT_PATTERN_COLOUR.corners.map((d, i) =>
+        typeof given[i] === 'string' && HEX.test(given[i] as string) ? given[i] as string : d) as PatternColour['corners'];
+    return { mode, solid, corners };
+}
+
+// ---- The layout ---------------------------------------------------------------
+
+/** A small seeded generator (mulberry32): the same pattern id lays out the same tile everywhere. */
+function seeded(text: string): () => number {
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    let a = h >>> 0;
+    return () => {
+        a = (a + 0x6D2B79F5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+/** Distance on the square whose edges wrap, which is the square a tile repeats on. */
+function wrappedDistance(ax: number, ay: number, bx: number, by: number, side: number): number {
+    const dx = Math.abs(ax - bx), dy = Math.abs(ay - by);
+    return Math.hypot(Math.min(dx, side - dx), Math.min(dy, side - dy));
+}
+
+export interface PlacedShape {
+    shape: PatternShape | 'dot';
+    x: number;
+    y: number;
+    /** Drawn size in tile units (a dot's diameter). */
+    size: number;
+    rotate: number;
+}
+
+/** The radius a placed shape keeps clear around its centre: half its rotated
+ *  box, plus breathing room so two shapes never touch. */
+const clearance = (p: PlacedShape) => (p.shape === 'dot' ? p.size / 2 + 6 : p.size * 0.62 + 5);
+
+/**
+ * Where each shape of a pattern sits: Mitchell's best candidate on the wrapped
+ * square. Each new shape tries several spots and takes the one farthest from
+ * every shape already placed (edge to edge, so a large shape keeps more room),
+ * which spreads them evenly without the grid a repeat would show. Largest
+ * first, so the small ones fill the gaps; the shapes are handed out in turn
+ * so each appears about equally often. A shape that still overlaps one
+ * already placed is dropped rather than drawn into it (the gate holds every
+ * pattern to its full count). The shapes are placed on the closest square and
+ * then moved apart in proportion for a wider spacing, which only adds room,
+ * so a spacing opens up the same scatter. Worked out once per pattern and
+ * spacing: the layout does not depend on colour, strength or size.
+ */
+export function layoutPattern(id: Exclude<PagePatternId, 'none'>, spacing: PatternSpacing = DEFAULT_PATTERN_SPACING): PlacedShape[] {
+    const key = `${id}|${spacing}`;
+    let placed = layouts.get(key);
+    if (!placed) layouts.set(key, placed = computeLayout(id, spacing));
+    return placed;
+}
+
+const layouts = new Map<string, PlacedShape[]>();
+
+/** The layout worked out afresh; exported so the gate can show two runs agree. */
+export function computeLayout(id: Exclude<PagePatternId, 'none'>, spacing: PatternSpacing = DEFAULT_PATTERN_SPACING): PlacedShape[] {
+    const spec = PAGE_PATTERNS[id];
+    if (spec.kind !== 'icons') return [];
+    const side = patternSide(spacing);
+    const rand = seeded(id);
+    const placed: PlacedShape[] = [];
+    let square = patternSide(MIN_PATTERN_SPACING);
+    const room = (p: PlacedShape) => placed.reduce(
+        (least, q) => Math.min(least, wrappedDistance(p.x, p.y, q.x, q.y, square) - clearance(p) - clearance(q)),
+        Infinity,
+    );
+    const place = (make: () => PlacedShape, tries: number) => {
+        let best: PlacedShape | null = null, bestRoom = -Infinity;
+        for (let i = 0; i < tries; i++) {
+            const p = make();
+            const r = room(p);
+            if (r > bestRoom) { best = p; bestRoom = r; }
+        }
+        if (best && bestRoom >= 0) placed.push(best);
+        return best && bestRoom >= 0;
+    };
+    const sizes = Array.from({ length: spec.count }, () => spec.size[0] + rand() * (spec.size[1] - spec.size[0]))
+        .sort((a, b) => b - a);
+    let turn = 0;
+    for (const size of sizes) {
+        const shape = spec.shapes[turn % spec.shapes.length];
+        const rotate = (rand() * 2 - 1) * spec.turn;
+        // 120 spots each: at 40 the leaves keep only 22 of 24 on the Closer square.
+        if (place(() => ({ shape, x: rand() * square, y: rand() * square, size, rotate }), 120)) turn++;
+    }
+    // The dots are texture, not shapes: as many to the same area at every
+    // spacing, so a wider one opens room between the shapes, not bare patches.
+    // They are what fills the holes, so each looks harder for the emptiest spot.
+    // A spacing is reached one step at a time from the closest: each step moves
+    // what is there apart and adds the dots its extra area needs. So every
+    // spacing holds the one before it, moved apart, and dragging the slider
+    // spreads the same scatter instead of throwing the dots somewhere new.
+    let dots = 0;
+    const addDots = () => {
+        const want = Math.round(spec.dots * (square / TILE) ** 2);
+        for (; dots < want; dots++) {
+            const size = 2.5 + rand() * 1.5;
+            place(() => ({ shape: 'dot', x: rand() * square, y: rand() * square, size, rotate: 0 }), 80);
+        }
+    };
+    addDots();
+    for (let step = MIN_PATTERN_SPACING + PATTERN_SPACING_STEP; square < side; step += PATTERN_SPACING_STEP) {
+        const next = Math.min(side, patternSide(step));
+        const grow = next / square;
+        for (const p of placed) { p.x *= grow; p.y *= grow; }
+        square = next;
+        addDots();
+    }
+    return placed;
+}
+
+/** Every copy a placed shape needs: itself, and itself one tile over across
+ *  each edge (and corner) its clear circle crosses. */
+export function wrappedCopies(p: PlacedShape, side: number = TILE): [number, number][] {
+    const r = clearance(p);
+    const xs = [0, ...(p.x - r < 0 ? [side] : []), ...(p.x + r > side ? [-side] : [])];
+    const ys = [0, ...(p.y - r < 0 ? [side] : []), ...(p.y + r > side ? [-side] : [])];
+    return xs.flatMap(dx => ys.map(dy => [p.x + dx, p.y + dy] as [number, number]));
+}
+
+const round = (n: number) => Math.round(n * 100) / 100;
+
+/** The tile as SVG markup, in one ink at one opacity, for a spacing and a size. */
+export function patternSvg(
+    id: Exclude<PagePatternId, 'none'>, ink: string, opacity: number,
+    spacing: PatternSpacing = DEFAULT_PATTERN_SPACING, size: PatternSize = DEFAULT_PATTERN_SIZE,
+): string {
+    const spec = PAGE_PATTERNS[id];
+    const side = patternSide(spacing);
+    const head = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}" viewBox="0 0 ${side} ${side}">`;
+    return `${head}${patternMarks(id, ink, opacity, spacing, size)}</svg>`;
+}
+
+/** The tile's drawing without its `<svg>`: defs and one group, in one ink at one opacity. */
+function patternMarks(
+    id: Exclude<PagePatternId, 'none'>, ink: string, opacity: number,
+    spacing: PatternSpacing, size: PatternSize, idPrefix = 's',
+): string {
+    const spec = PAGE_PATTERNS[id];
+    const side = patternSide(spacing);
+    if (spec.kind === 'dots') {
+        // A half-drop grid: every other row moved half a step, the dots of a notebook's dot paper.
+        const step = side / 10;
+        const dots: string[] = [];
+        for (let row = 0; row < 10; row++) {
+            for (let col = 0; col < 10; col++) {
+                const x = (col + (row % 2 ? 0.75 : 0.25)) * step, y = (row + 0.5) * step;
+                dots.push(`<circle cx="${round(x)}" cy="${round(y)}" r="1.6"/>`);
+            }
+        }
+        return `<g fill="${ink}" opacity="${round(opacity)}">${dots.join('')}</g>`;
+    }
+    const placed = layoutPattern(id, spacing);
+    const used = [...new Set(placed.map(p => p.shape).filter((s): s is PatternShape => s !== 'dot'))];
+    const defs = used.map((s, i) => `<g id="${idPrefix}${i}">${PATTERN_SHAPES[s]}</g>`).join('');
+    const marks: string[] = [];
+    for (const p of placed) {
+        for (const [x, y] of wrappedCopies(p, side)) {
+            if (p.shape === 'dot') {
+                marks.push(`<circle cx="${round(x)}" cy="${round(y)}" r="${round(p.size / 2)}" fill="${ink}" stroke="none"/>`);
+            } else {
+                const scale = p.size / 24;
+                marks.push(`<use href="#${idPrefix}${used.indexOf(p.shape)}" transform="translate(${round(x)} ${round(y)}) rotate(${round(p.rotate)}) scale(${round(scale)}) translate(-12 -12)"/>`);
+            }
+        }
+    }
+    // One group opacity, not a stroke opacity: where two strokes of one icon
+    // cross, a stroke opacity would draw the crossing darker.
+    return `<defs>${defs}</defs><g fill="none" stroke="${ink}" color="${ink}" stroke-width="${patternStroke(size)}" stroke-linecap="round" stroke-linejoin="round" opacity="${round(opacity)}">${marks.join('')}</g>`;
+}
+
+/**
+ * The drawing seen through a gradient: ONE picture the size of the whole
+ * canvas (CSS `background-size: 100% 100%`), not a repeated tile, because the
+ * gradient runs corner to corner across the page while the drawing repeats.
+ *
+ * The tile becomes an SVG `<pattern>` drawn in white and used as an alpha mask;
+ * under the mask lie two horizontal gradients, the bottom edge's colours and,
+ * over it, the top edge's fading out downwards, which is the four-corner
+ * (bilinear) blend. Alpha masks, not luminance ones: a luminance mask is read in
+ * linear light and would bend both the fade and the strokes' soft edges.
+ *
+ * `tilePx` is the tile's drawn side in CSS pixels (its rem side times the root
+ * font size), since an SVG without a viewBox draws one unit to a pixel. The tile
+ * is shifted by half its side so it sits exactly where the repeated tile of the
+ * other colour modes sits (`background-position: center top`): switching modes
+ * changes the colour, never where the shapes are.
+ */
+export function patternGradientSvg(
+    id: Exclude<PagePatternId, 'none'>, corners: PatternColour['corners'], opacity: number,
+    spacing: PatternSpacing, size: PatternSize, tilePx: number,
+): string {
+    const side = patternSide(spacing);
+    const k = round(tilePx / side * 1000) / 1000;
+    const half = round(side / 2);
+    const [tl, tr, br, bl] = corners;
+    const tileId = 'pt', shapePrefix = 'q';
+    return '<svg xmlns="http://www.w3.org/2000/svg">'
+        + '<defs>'
+        + `<g id="tile">${patternMarks(id, '#fff', 1, spacing, size, shapePrefix)}</g>`
+        // The tile box is in pixels and starts at the middle of the canvas
+        // (a patternTransform would scale that 50% too); only its content is
+        // scaled from tile units.
+        + `<pattern id="${tileId}" patternUnits="userSpaceOnUse" x="50%" y="0" width="${round(side * k)}" height="${round(side * k)}">`
+        + `<g transform="scale(${k})"><use href="#tile" x="${-half}"/><use href="#tile" x="${half}"/></g>`
+        + '</pattern>'
+        + `<linearGradient id="gt"><stop offset="0" stop-color="${tl}"/><stop offset="1" stop-color="${tr}"/></linearGradient>`
+        + `<linearGradient id="gb"><stop offset="0" stop-color="${bl}"/><stop offset="1" stop-color="${br}"/></linearGradient>`
+        + '<linearGradient id="gv" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+        + '<mask id="mv" maskContentUnits="objectBoundingBox" style="mask-type:alpha"><rect width="1" height="1" fill="url(#gv)"/></mask>'
+        + `<mask id="mp" style="mask-type:alpha"><rect width="100%" height="100%" fill="url(#${tileId})"/></mask>`
+        + '</defs>'
+        + `<g mask="url(#mp)" opacity="${round(opacity)}">`
+        + '<rect width="100%" height="100%" fill="url(#gb)"/>'
+        + '<rect width="100%" height="100%" fill="url(#gt)" mask="url(#mv)"/>'
+        + '</g></svg>';
+}
+
+/** SVG markup as a CSS `url()`: only the characters a data URL cannot carry are escaped. */
+export function svgDataUrl(svg: string): string {
+    const body = svg
+        .replace(/"/g, "'")
+        .replace(/%/g, '%25')
+        .replace(/#/g, '%23')
+        .replace(/</g, '%3C')
+        .replace(/>/g, '%3E')
+        .replace(/\s+/g, ' ');
+    return `url("data:image/svg+xml,${body}")`;
+}
+
+// ---- The colour ------------------------------------------------------------------
+
+/**
+ * The pattern's ink and how opaque it is drawn, for a mode, a tint and a
+ * strength. Tone on tone: the ink is the page's own `500` rung in light mode
+ * (darker than the page, same hue) and its `400` in dark mode (lighter than
+ * the page), so the drawing reads as the page's texture rather than a second
+ * colour laid on it.
+ *
+ * Opacity rises with strength from barely there to clearly drawn. Dark mode
+ * runs lower: light lines on a dark page glare at the opacity that reads as
+ * quiet on a light one (the reason a messenger dims its wallpaper in dark mode).
+ */
+export function patternInk(mode: ThemeMode, tint: string, strength: number, solid?: string): { ink: string; opacity: number } {
+    const ramp = themeRamp(mode, tint);
+    const s = (clampPatternStrength(strength) - MIN_PATTERN_STRENGTH) / (MAX_PATTERN_STRENGTH - MIN_PATTERN_STRENGTH);
+    const [low, high] = mode === 'dark' ? [0.08, 0.3] : [0.1, 0.42];
+    // Rounded as the SVG writes it, so the veils are worked out for the opacity drawn.
+    return { ink: solid ?? ramp[mode === 'dark' ? '400' : '500'], opacity: round(low + s * (high - low)) };
+}
+
+/** Every ink a colour choice draws with, for the veils: the page's shade, the
+ *  one colour, or the gradient read on a 5 by 5 grid over the page. A blend
+ *  between two corners can be darker than both (red to green passes olive), so
+ *  the corners alone are not enough; the blend is the one the picture draws,
+ *  across in sRGB and then down (`patternGradientSvg`). */
+function inksOf(mode: ThemeMode, tint: string, colour: PatternColour): number[][] {
+    if (colour.mode === 'solid') return [rgbOf(colour.solid)];
+    if (colour.mode === 'gradient') {
+        const [tl, tr, br, bl] = colour.corners.map(rgbOf);
+        const out: number[][] = [];
+        for (let y = 0; y <= 4; y++) {
+            for (let x = 0; x <= 4; x++) out.push(mixRgb(mixRgb(tl, tr, x / 4), mixRgb(bl, br, x / 4), y / 4));
+        }
+        return out;
+    }
+    return [rgbOf(patternInk(mode, tint, MIN_PATTERN_STRENGTH).ink)];
+}
+
+/** Share of the pattern the veil over a reading column hides, per mode
+ *  (`index.css` `.page-canvas`, kept in step by `page-pattern-gates`). Set by
+ *  the text it lies under: muted text on the page keeps AA over the strongest
+ *  stroke in every shipped tint. Light mode has almost no room (the white tint's
+ *  muted text is 4.64:1 on the plain page), so its column is nearly plain; dark
+ *  mode's muted text has room to spare and lets more of the drawing through. */
+export const LANE_VEIL = { light: 0.95, dark: 0.8 } as const;
+
+/** The least share of the pattern hidden on a NARROW canvas: one with no room
+ *  beside its column, as on a phone, where the drawing shows behind the cards
+ *  and the text instead, and quieter than in a wide window's margins. */
+export const NARROW_VEIL_FLOOR = 0.35;
+
+const rgbOf = (hex: string): [number, number, number] =>
+    [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map(v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrastOf = (a: number[], b: number[]) => {
+    const x = luminance(a), y = luminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+const mixRgb = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i] - v) * t);
+
+/** The veil over a narrow canvas, for a mode, a tint and a strength: the least,
+ *  from NARROW_VEIL_FLOOR up to the column's LANE_VEIL (up to all of it for a
+ *  chosen colour), that keeps muted text
+ *  readable over the strongest stroke (AA, or within 3% of what it has on the
+ *  plain page when that is under AA). A dark page needs little, a pale tinted
+ *  one about half, white nearly all of it. */
+export function narrowVeil(mode: ThemeMode, tint: string, strength: number, colour: PatternColour = DEFAULT_PATTERN_COLOUR): number {
+    return veilFrom(mode, tint, strength, colour, NARROW_VEIL_FLOOR);
+}
+
+/** The veil over a wide canvas's reading column: LANE_VEIL, or more when a
+ *  chosen colour is harsher on muted text than the page's own shade. */
+export function laneVeil(mode: ThemeMode, tint: string, strength: number, colour: PatternColour = DEFAULT_PATTERN_COLOUR): number {
+    return colour.mode === 'page' ? LANE_VEIL[mode] : veilFrom(mode, tint, strength, colour, LANE_VEIL[mode]);
+}
+
+/** The least veil from `floor` that keeps muted text readable over the
+ *  strongest stroke of every ink the choice draws with (AA, or within 3% of
+ *  what it has on the plain page when that is under AA). Tone on tone stops at
+ *  the column's LANE_VEIL, as it always has; a chosen colour may need more. */
+function veilFrom(mode: ThemeMode, tint: string, strength: number, colour: PatternColour, floor: number): number {
+    const ramp = themeRamp(mode, tint);
+    const page = rgbOf(ramp[mode === 'dark' ? '900' : '100']);
+    const muted = rgbOf(ramp[mode === 'dark' ? '400' : '500']);
+    const { opacity } = patternInk(mode, tint, strength);
+    const strokes = inksOf(mode, tint, colour).map(ink => mixRgb(page, ink, opacity));
+    const plain = contrastOf(muted, page);
+    const top = Math.round((colour.mode === 'page' ? LANE_VEIL[mode] : 1) * 100);
+    for (let step = Math.round(floor * 100); step < top; step++) {
+        const fine = strokes.every(stroke => {
+            const over = contrastOf(muted, mixRgb(stroke, page, step / 100));
+            return plain < 4.5 ? over >= plain * 0.97 : over >= 4.5;
+        });
+        if (fine) return step / 100;
+    }
+    return top / 100;
+}
+
+/** The CSS background for a pattern, or null for none. Every theme repaint
+ *  asks for it (and a slider drag asks once per step), so the last few are
+ *  kept: the same pattern, mode, tint, strength, spacing, size and colour is
+ *  the same string. A gradient is one picture the size of the canvas
+ *  (`patternGradientSvg`), so it also needs the tile's side in pixels. */
+export function pagePatternImage(
+    id: PagePatternId, mode: ThemeMode, tint: string, strength: number,
+    spacing: PatternSpacing = DEFAULT_PATTERN_SPACING, size: PatternSize = DEFAULT_PATTERN_SIZE,
+    colour: PatternColour = DEFAULT_PATTERN_COLOUR, rootPx = 16,
+): string | null {
+    if (id === 'none') return null;
+    const tilePx = colour.mode === 'gradient' ? patternTileRem(spacing, size) * rootPx : 0;
+    const key = `${id}|${mode}|${tint}|${strength}|${spacing}|${size}|${colour.mode}|${colour.mode === 'solid' ? colour.solid : ''}|${colour.mode === 'gradient' ? `${colour.corners.join()}|${tilePx}` : ''}`;
+    let image = images.get(key);
+    if (image === undefined) {
+        const { ink, opacity } = patternInk(mode, tint, strength, colour.mode === 'solid' ? colour.solid : undefined);
+        image = svgDataUrl(colour.mode === 'gradient'
+            ? patternGradientSvg(id, colour.corners, opacity, spacing, size, tilePx)
+            : patternSvg(id, ink, opacity, spacing, size));
+        if (images.size >= MAX_KEPT_IMAGES) images.delete(images.keys().next().value as string);
+        images.set(key, image);
+    }
+    return image;
+}
+
+const images = new Map<string, string>();
+const MAX_KEPT_IMAGES = 40;

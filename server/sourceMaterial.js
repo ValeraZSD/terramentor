@@ -205,7 +205,7 @@ export function planBlock(src) {
 3. ${many ? 'Every file counts: with a textbook and past exams, or notes and a syllabus, the phases teach what all of them hold, in the order of the main text.' : 'Teach what the file holds, in its order; do not add unrelated material.'}
 4. Each phase also carries "sections": the § numbers of the parts it covers, in order, e.g. { "title": "...", "description": "...", "sections": [3, 4] }.
 5. Name each phase after what it teaches, in the files' own terms and notation. A § number is a reference for "sections" and "skip" only: never write one in a title or description.
-6. The "size" is what the files hold: one chapter or an exam sheet is "short", a whole book "full". Phases that would be more than the size allows take several parts each.`,
+6. The "size" is what the files hold: one chapter or an exam sheet is "small", a whole book "full". Phases that would be more than the size allows take several parts each.`,
         user: `\n\nSOURCE MATERIAL:${wrap(wholeBlock(src, SOURCE_BUDGET.plan))}`,
     };
 }
