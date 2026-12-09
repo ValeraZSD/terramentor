@@ -1,0 +1,299 @@
+// tools/still-first-gates.mjs — a drawing that moves arrives still, under a
+// Play button, and moves when the reader asks.
+//
+// Run:  node tools/still-first-gates.mjs
+//
+// WHY. An animation started the moment it was drawn, wherever the reader was.
+// A lesson card below the fold played its whole first loop to nobody, and a
+// reader who scrolled to it met it halfway through. Video players and the
+// learning apps that show motion start on a still frame with a play button
+// over it; the reader starts it. So a drawn ```animation or ```p5 now arrives
+// paused on its frame, under a half-transparent veil holding one round Play
+// button (src/components/ui/PlayOverlay.tsx), and:
+//   - Play runs it from its start, and the strip's pause and replay take
+//     over, with focus on pause (the veil that held it is gone);
+//   - a drawing the reader asked for in this block (Draw it) plays on
+//     arrival: the press was the ask;
+//   - with motion reduced, everything arrives still, a press or not;
+//   - after Play, a resize or a theme change does not cover it again; a new
+//     source does;
+//   - a drawing that is not ready keeps its own states (no veil over an
+//     offer, a progress line or an error), and a graph or a widget is never
+//     veiled: they do not move by themselves.
+//
+// Mounts the REAL VisualBlock and the REAL animation renderer in jsdom
+// (api/store/i18n stubbed; the SVG clock is a stand-in jsdom lacks). p5 runs
+// in a sandboxed frame jsdom cannot run, so its half is asserted at source.
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { join, resolve, dirname } from 'node:path';
+
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+const { JSDOM, VirtualConsole } = require('jsdom');
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..');
+const read = (p) => readFileSync(join(root, p), 'utf8');
+const cache = join(root, 'node_modules', '.cache');
+mkdirSync(cache, { recursive: true });
+const scratch = mkdtempSync(join(cache, 'still-first-gates-'));
+const out = join(scratch, 'bundle.cjs');
+
+// jsdom has no canvas: the motion probe says "could not run" (null), which is
+// the path every renderer takes when it cannot look. Its notice is noise here.
+const virtualConsole = new VirtualConsole();
+virtualConsole.on('jsdomError', (e) => { if (!/getContext|Not implemented/.test(String(e?.message))) console.error(e); });
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true, url: 'http://localhost/', virtualConsole });
+const { window } = dom;
+globalThis.window = window;
+globalThis.document = window.document;
+Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+// The DOM's own names (NodeFilter, DOMParser …), as a browser has them: the
+// sanitizer walks the scene with them.
+for (const name of Object.getOwnPropertyNames(window)) {
+    if (!(name in globalThis) && /^[A-Z]/.test(name)) globalThis[name] = window[name];
+}
+globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.__observers = new Set();
+globalThis.__resizeAll = () => { for (const o of [...globalThis.__observers]) o.cb([]); };
+window.ResizeObserver = class {
+    constructor(cb) { this.cb = cb; }
+    observe() { globalThis.__observers.add(this); }
+    unobserve() { }
+    disconnect() { globalThis.__observers.delete(this); }
+};
+globalThis.ResizeObserver = window.ResizeObserver;
+window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+globalThis.requestAnimationFrame ??= (cb) => setTimeout(() => cb(Date.now()), 0);
+globalThis.cancelAnimationFrame ??= (id) => clearTimeout(id);
+globalThis.__widths = { block: 640 };
+const clientWidth = Object.getOwnPropertyDescriptor(window.Element.prototype, 'clientWidth');
+Object.defineProperty(window.Element.prototype, 'clientWidth', {
+    configurable: true,
+    get() { return this.classList?.contains('visual-block') ? globalThis.__widths.block : clientWidth.get.call(this); },
+});
+// The SVG clock jsdom lacks: paused or running, and the time it was put at.
+Object.assign(window.SVGSVGElement.prototype, {
+    pauseAnimations() { this.__paused = true; },
+    unpauseAnimations() { this.__paused = false; },
+    animationsPaused() { return !!this.__paused; },
+    setCurrentTime(t) { this.__t = t; },
+    getCurrentTime() { return this.__t ?? 0; },
+});
+// jsdom loads no image and has no canvas, so the motion probe's frames are
+// stand-ins: an image "loads" at once, and frame i of each probe (its 0, 0.3,
+// 0.55 and 0.8 of the loop) has __ink[i] pixels drawn over a white page. The
+// scene below draws itself in: most of it is there at 0.55 of the loop.
+globalThis.__ink = [40, 90, 400, 260];
+window.Image = globalThis.Image = class { set src(_) { setTimeout(() => this.onload?.(), 0); } };
+let probeFrame = 0;
+window.HTMLCanvasElement.prototype.getContext = () => ({
+    clearRect() { }, drawImage() { },
+    getImageData: (_x, _y, w, h) => {
+        const data = new Uint8ClampedArray(w * h * 4).fill(255);
+        const ink = globalThis.__ink[probeFrame++ % 4];
+        for (let p = 1; p <= ink && p < w * h; p++) { data[p * 4] = 14; data[p * 4 + 1] = 116; data[p * 4 + 2] = 144; }
+        return { data };
+    },
+});
+
+globalThis.__author = { calls: [], answer: '' };
+const stubs = {
+    store: `const state = { theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
+            export const useStore = Object.assign((sel) => sel(state), { getState: () => state });
+            export const isDarkTheme = () => false;
+            export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
+    api: `export const api = {
+            authorVisual: async (kind, brief, opts = {}) => {
+                globalThis.__author.calls.push({ kind, opts: { ...opts } });
+                if (opts.cacheOnly) return { spec: '', cached: false };
+                return { spec: globalThis.__author.answer, cached: false };
+            },
+            compileWidget: async () => ({ html: '', cached: false }),
+            reportVisualBuildFailure: async () => ({ recorded: true }),
+            repairVisual: async () => ({ code: '' }),
+            reportRepairUnusable: async () => ({}),
+            reportVisual: async () => ({ id: null }),
+            cancelTask: async () => ({}),
+          };`,
+    i18n: `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
+           export const k = (s) => s;
+           export const setUiLanguage = async () => {};
+           export const i18nReady = Promise.resolve();
+           export const currentLocale = () => 'en-GB';
+           export default { t };`,
+    'react-i18next': `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
+           export const useTranslation = () => ({ t });`,
+    renderPlot: `export default async (el, code) => {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('data-drawn', code);
+            el.appendChild(svg);
+          };`,
+};
+const stubPlugin = {
+    name: 'stubs',
+    setup(b) {
+        b.onResolve({ filter: /(^|\/)(?:\.\.\/)+(api|store|i18n)$/ }, args => ({ path: args.path.split('/').pop(), namespace: 'stub' }));
+        b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
+        b.onResolve({ filter: /^\.\/renderPlot$/ }, () => ({ path: 'renderPlot', namespace: 'stub' }));
+        b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js' }));
+    },
+};
+
+await esbuild.build({
+    stdin: {
+        contents: `
+            import * as React from 'react';
+            import { createRoot } from 'react-dom/client';
+            import VisualBlock from './src/components/visuals/VisualBlock';
+            const act = React.act;
+            globalThis.__act = (fn) => act(fn);
+            globalThis.__mount = (el, props) => {
+                const root = createRoot(el);
+                const render = (p) => act(() => { root.render(React.createElement(VisualBlock, p)); });
+                render(props);
+                return { render, unmount: () => act(() => root.unmount()) };
+            };`,
+        resolveDir: root,
+        loader: 'tsx',
+    },
+    bundle: true, format: 'cjs', platform: 'node', outfile: out,
+    jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' },
+    packages: 'external',
+    // p5's source is text the sandbox writes; this gate never opens one.
+    external: ['p5/*'],
+    define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
+    plugins: [stubPlugin],
+    logLevel: 'silent',
+});
+require(out);
+
+const act = globalThis.__act;
+const host = window.document.getElementById('root');
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const settle = async (ms = 400) => { await act(async () => { await new Promise(r => setTimeout(r, ms)); }); };
+const text = () => host.textContent.replace(/\s+/g, ' ').trim();
+const click = async (el) => { if (!el) return; await act(async () => { el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); }); };
+const veil = () => host.querySelector('button[aria-label="Play the animation"], button[aria-label="Play the simulation"]');
+const stage = () => host.querySelector('.visual-block-stage');
+const scene = () => stage()?.querySelector('svg[viewBox]');
+const strip = () => [...(stage()?.querySelectorAll('div') ?? [])].find(d => /replay/.test(d.textContent || '') && d.querySelector('button'));
+const pauseButton = () => [...(stage()?.querySelectorAll('button') ?? [])].find(b => b.title === 'Pause the animation');
+const button = (re) => [...host.querySelectorAll('button')].find(b => !b.closest('[inert]') && re.test(b.textContent || ''));
+const resize = async (w) => {
+    globalThis.__widths.block = w;
+    await act(async () => { globalThis.__resizeAll(); window.dispatchEvent(new window.Event('resize')); });
+    await settle(300);
+};
+
+const SPEC = '<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="200" height="100" fill="#ffffff"/><circle cx="20" cy="50" r="8" fill="#0e7490"><animate attributeName="cx" values="20;180;20" dur="3s" repeatCount="indefinite"/></circle></svg>';
+const SPEC2 = SPEC.replace('r="8"', 'r="10"');
+const BRIEF = 'Shows: a ball rolling across.\nDraw: a ball on a line.\nMoves: the ball rolls left to right.\nNotice: it keeps its speed.';
+const lessonProps = { kind: 'animation', language: 'animation', live: false, autoRepair: false, autoBuild: false, surface: 'feed', nodeId: 3 };
+
+console.log('\n--- a drawn animation in a lesson arrives still, under Play ---');
+{
+    const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+    await settle(600);
+    check('the scene is drawn', !!scene(), text());
+    check('…and held still', scene()?.__paused === true, `paused ${scene()?.__paused}`);
+    check('…on its most drawn moment, not a blank start (0.55 of its 3 s loop)', Math.abs((scene()?.__t ?? -1) - 1.65) < 1e-6, `held at ${scene()?.__t}`);
+    check('a Play button covers it, named for what it plays', !!veil(), host.innerHTML.slice(0, 300));
+    const v = veil();
+    check('…the veil spans the stage it sits on (one button over the whole picture)', !!v && /(^|\s)absolute(\s|$)/.test(v.className) && /(^|\s)inset-0(\s|$)/.test(v.className), v?.className);
+    check('…inside the card that clips it', !!v?.closest('.visual-block'));
+    check('the strip\'s pause and replay wait under it, keeping their room', strip()?.style.visibility === 'hidden', strip()?.getAttribute('style') ?? 'no strip');
+    const before = scene();
+    v?.focus();
+    await click(v);
+    await settle(200);
+    check('Play takes the veil away', !veil(), host.innerHTML.slice(0, 200));
+    check('…and runs the scene', scene()?.__paused === false, `paused ${scene()?.__paused}`);
+    check('…from its start (a fresh copy of the scene)', !!scene() && scene() !== before);
+    check('…the strip is back', strip()?.style.visibility !== 'hidden', strip()?.getAttribute('style') ?? 'no strip');
+    check('…and focus is on its pause button, not lost with the veil', window.document.activeElement === pauseButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
+    await resize(560);
+    check('after Play, a new width redraws it playing, not covered again', !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    m.render({ ...lessonProps, code: SPEC2 });
+    // Twice: the source is debounced, and act flushes the debounced value only
+    // when the first settle ends, so the render runs in the second.
+    await settle(450);
+    await settle(700);
+    check('a new source arrives still again', !!veil() && scene()?.__paused === true, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    m.unmount();
+}
+
+console.log('\n--- what is not veiled ---');
+{
+    globalThis.__author.calls = [];
+    let m = globalThis.__mount(host, { ...lessonProps, code: BRIEF });
+    await settle(500);
+    check('a brief not drawn yet keeps its offer, with no veil over it', /Ready to draw from this description/.test(text()) && !veil(), text());
+    globalThis.__author.answer = SPEC;
+    await click(button(/Draw it/));
+    await settle(700);
+    check('a drawing the reader asked for here plays when it lands', !!scene() && !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    m.unmount();
+
+    globalThis.__author.calls = [];
+    m = globalThis.__mount(host, { ...lessonProps, surface: 'assistant', code: BRIEF, autoBuild: true });
+    await settle(700);
+    check('a drawing made without a press (a fresh answer) arrives still', !!scene() && !!veil(), `scene ${!!scene()}, veil ${!!veil()}`);
+    m.unmount();
+
+    m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: '{"data":[{"fn":"x^2"}]}', live: false, surface: 'feed' });
+    await settle(500);
+    check('a graph is never veiled: it does not move by itself', !!stage()?.querySelector('svg[data-drawn]') && !veil(), text());
+    m.unmount();
+
+    m = globalThis.__mount(host, { ...lessonProps, code: '<svg viewBox="0 0 10 10"><circle r="1"/></svg>' });
+    await settle(600);
+    check('a scene that fails to draw keeps its error card, with no veil', /Couldn't render/.test(text()) && !veil(), text());
+    m.unmount();
+}
+
+console.log('\n--- motion reduced: still, a press or not ---');
+{
+    window.document.documentElement.setAttribute('data-motion', 'reduce');
+    globalThis.__author.calls = [];
+    globalThis.__author.answer = SPEC;
+    const m = globalThis.__mount(host, { ...lessonProps, code: BRIEF });
+    await settle(500);
+    await click(button(/Draw it/));
+    await settle(700);
+    check('a drawing asked for with Draw it still arrives still', !!scene() && !!veil() && scene()?.__paused === true, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    await click(veil());
+    await settle(200);
+    check('…and Play is the explicit start it waits for', !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    // A redraw after Play (a new width, a theme change) must not read "motion
+    // reduced" as "arrives still" again: the reader already asked it to move.
+    await resize(520);
+    check('…and after Play, a new width redraws it still playing, not covered again', !veil() && scene()?.__paused === false, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    m.unmount();
+    window.document.documentElement.removeAttribute('data-motion');
+}
+
+console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
+{
+    const p5 = read('src/components/visuals/renderP5.ts');
+    const block = read('src/components/visuals/VisualBlock.tsx');
+    check('the display sketch is built still when the shell holds it, and moving when the reader set it moving', /buildSketchDoc\(sketch, token, false, themeJs, \{ still: held, moving: ctx\.still === false \}\)/.test(p5), 'no still display doc');
+    check('…stops after its first frame, unless Play came first', /if \(STILL && !playAsked && window\.noLoop\) window\.noLoop\(\);/.test(p5));
+    check('…and runs on the host\'s Play, the one new message it accepts', /e\.data\.type === 'play'/.test(p5) && /window\.loop\(\)/.test(p5));
+    check('…its own reduced-motion stop is kept only for a sketch nobody veils and nobody set moving', /const stopForMotion = !still && !moving && motionReduced\(\);/.test(p5) && /if \(\$\{stopForMotion \? 'true' : 'false'\} && window\.noLoop\)/.test(p5));
+    check('…and under the veil the sketch is out of the Tab order until Play', /if \(held\) frame\.tabIndex = -1;/.test(p5) && /const play = \(\) => \{[^}]*frame\.removeAttribute\('tabindex'\)/.test(p5));
+    check('the renderer hands the shell its Play', /ctx\.onStill\?\.\(/.test(p5));
+    check('the shell veils both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
+}
+
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the OS will */ }
+console.log(`\nstill-first gates: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

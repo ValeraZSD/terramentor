@@ -79,8 +79,16 @@ function legend(entries) {
  * per-render token; on later per-frame errors it stops the loop and shows the
  * message inside the iframe. Honors prefers-reduced-motion by starting stopped
  * behind an explicit Play overlay.
+ *
+ * `still`: the host holds this sketch under its own Play button (the shell's
+ * veil, VisualBlock): it stops after its first frame and runs when the host
+ * posts `play`, and its own reduced-motion overlay is left out, since the
+ * veil is that overlay. `moving`: the host says the reader already asked for
+ * it to run (`ctx.still === false`), so reduced motion does not stop it again
+ * when it is drawn anew (a resize, a theme change).
  */
-export function buildSketchDoc(sketch: string, token: string, validate: boolean, themeJs: string): string {
+export function buildSketchDoc(sketch: string, token: string, validate: boolean, themeJs: string, { still = false, moving = false }: { still?: boolean; moving?: boolean } = {}): string {
+    const stopForMotion = !still && !moving && motionReduced();
     // Blank-canvas guard (probe only): a draw() with off-screen coordinates or
     // no real drawing runs fine but renders nothing. After the manual first
     // frame, sample the pixels — if every pixel is identical the sketch painted
@@ -166,6 +174,9 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
     const bootstrap = `
 (function () {
     var TOKEN = ${JSON.stringify(token)};
+    var STILL = ${still ? 'true' : 'false'};
+    // The host's Play may land before the first frame does: then it never stops.
+    var playAsked = false;
     var reported = false;
     function send(type, extra) {
         try { parent.postMessage(Object.assign({ __p5: TOKEN, type: type }, extra || {}), '*'); } catch (e) {}
@@ -205,10 +216,11 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
     ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach(function (t) {
         window.addEventListener(t, active, { capture: true, passive: true });
     });
-    // The TWO things the host may ask a running sketch to do, both of them a
-    // doorbell: react (nudge), and draw itself as switched off (mute). A sketch
+    // The THREE things the host may ask a running sketch to do, each of them a
+    // doorbell: react (nudge), draw itself as switched off (mute), and run
+    // (play, for a sketch held still under the host's Play button). A sketch
     // that defines the function gets it called; every other sketch ignores the
-    // message, nothing comes back, and nothing else is accepted.
+    // first two, nothing comes back, and nothing else is accepted.
     //
     // (No backticks in here: this whole bootstrap is a template literal, and
     // one in a comment ends the string — it cost a round.)
@@ -225,6 +237,12 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
         try {
             if (e.data.type === 'nudge' && typeof window.nudge === 'function') window.nudge();
             else if (e.data.type === 'mute' && typeof window.setMuted === 'function') window.setMuted(!!e.data.on);
+            else if (e.data.type === 'play') {
+                playAsked = true;
+                var tap = document.querySelector('[data-p5-play]');
+                if (tap) tap.remove();
+                if (window.loop) window.loop();
+            }
         } catch (err) { fail(err && err.message ? err.message : err); }
     });
     // p5 1.x runs setup() through a promise (async-setup support), so a throw
@@ -249,6 +267,8 @@ export function buildSketchDoc(sketch: string, token: string, validate: boolean,
                 // error; an extra frame is harmless in the visible iframe).
 ${geomGuard}
                 try { if (typeof window.draw === 'function') window.draw(); } catch (e) {}${geomVerdict}${blankCheck}
+                // Held for the host's Play: this frame is the still picture.
+                if (STILL && !playAsked && window.noLoop) window.noLoop();
                 // Grace window: a setup() that throws right after createCanvas()
                 // must report the error, not a premature ok.
                 setTimeout(function () {
@@ -256,9 +276,10 @@ ${geomGuard}
                     reported = true;
                     var r = c.getBoundingClientRect();
                     send('ok', { w: Math.round(r.width), h: Math.round(r.height) });
-                    if (${motionReduced() ? 'true' : 'false'} && window.noLoop) {
+                    if (${stopForMotion ? 'true' : 'false'} && window.noLoop) {
                         window.noLoop();
                         var p = overlay('▶ tap to play', false);
+                        p.setAttribute('data-p5-play', '1');
                         p.addEventListener('click', function () { p.remove(); window.loop(); });
                     }
                 }, 250);
@@ -399,7 +420,21 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
     frame.style.height = `${Math.min(size.h, MAX_HEIGHT)}px`;
     // Display doc skips the blank-canvas probe: rAF drives it live, and probing
     // already proved the first frame renders — no need to re-judge on replay.
-    const stopShowing = showInSandbox(frame, buildSketchDoc(sketch, token, false, themeJs));
+    // Held for the shell's Play (`ctx.still`), it stops on its first frame.
+    const held = !!ctx.still;
+    const stopShowing = showInSandbox(frame, buildSketchDoc(sketch, token, false, themeJs, { still: held, moving: ctx.still === false }));
+
+    // The shell's Play. Pressed before the sandbox has booted, the message
+    // finds no listener, so it is sent again when the sketch says it is up.
+    let played = false;
+    const play = () => {
+        played = true;
+        frame.removeAttribute('tabindex');
+        frame.contentWindow?.postMessage({ __p5: token, type: 'play' }, '*');
+    };
+    // Under the veil a sketch's own controls (a slider, a button) are not
+    // reached by Tab before the Play that covers them.
+    if (held) frame.tabIndex = -1;
 
     const onMessage = (e: MessageEvent<SandboxMessage>) => {
         if (!e.data || e.data.__p5 !== token || e.source !== frame.contentWindow) return;
@@ -407,10 +442,12 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
         // after the checks above, and from nowhere else.
         if (e.data.type === 'active') reportFrameActivity();
         if (e.data.type === 'ok' && e.data.h) frame.style.height = `${Math.min(e.data.h, MAX_HEIGHT)}px`;
+        if (e.data.type === 'ok' && played) play();
     };
     window.addEventListener('message', onMessage);
 
     el.appendChild(frame);
+    if (held) ctx.onStill?.(play);
     return () => {
         window.removeEventListener('message', onMessage);
         stopShowing();

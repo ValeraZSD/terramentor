@@ -89,29 +89,59 @@ export function hasCssAnimation(svg: Element): boolean {
  * also has CSS animation prove nothing (null, not false).
  */
 export async function probeMotion(svg: SVGSVGElement, loopSeconds: number): Promise<boolean | null> {
+    return (await probeFrames(svg, loopSeconds)).moves;
+}
+
+/** The instants of the loop the probe looks at, as shares of it. */
+const PROBE_SHARES = [0, 0.3, 0.55, 0.8];
+
+/**
+ * The motion probe's frames, read twice: does anything move (`moves`, as
+ * `probeMotion` says it), and which instant shows the most of the scene
+ * (`poster`, seconds into the loop).
+ *
+ * A drawing held still before the reader presses Play is held on `poster`.
+ * Its time zero is often the emptiest moment of all: a scene that draws
+ * itself in, a curve that grows, a label that fades up. "Most of the scene"
+ * is ink: pixels that differ from the corner pixel, which is the scene's
+ * background or the transparent page. The earliest frame within 5% of the
+ * most ink wins, so a scene that only moves things around keeps its start.
+ * A scene animated by CSS cannot be shifted in time here, so it is held at
+ * its start (0), as it is when the probe cannot run.
+ */
+export async function probeFrames(svg: SVGSVGElement, loopSeconds: number): Promise<{ moves: boolean | null; poster: number }> {
     const hasSmil = svg.querySelector('animate, animateTransform, animateMotion, set') != null;
-    if (!hasSmil) return null;
+    if (!hasSmil) return { moves: null, poster: 0 };
     const hasCss = hasCssAnimation(svg);
     try {
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return null;
+        if (!ctx) return { moves: null, poster: 0 };
         const { w, h } = pictureSize(svg, 160);
         canvas.width = w;
         canvas.height = h;
         let first: Uint8ClampedArray | null = null;
-        for (const share of [0, 0.3, 0.55, 0.8]) {
+        let moves = false;
+        const ink: number[] = [];
+        const differs = (a: Uint8ClampedArray, i: number, b: Uint8ClampedArray, j: number) =>
+            Math.abs(a[i] - b[j]) + Math.abs(a[i + 1] - b[j + 1]) + Math.abs(a[i + 2] - b[j + 2]) + Math.abs(a[i + 3] - b[j + 3]) > 24;
+        for (const share of PROBE_SHARES) {
             const img = await loadSvgImage(svgDocumentAtTime(svg, share * loopSeconds, w, h));
             ctx.clearRect(0, 0, w, h);
             ctx.drawImage(img, 0, 0, w, h);
             const data = ctx.getImageData(0, 0, w, h).data;
-            if (!first) { first = data; continue; }
+            let drawn = 0;
             for (let i = 0; i < data.length; i += 4) {
-                if (Math.abs(data[i] - first[i]) + Math.abs(data[i + 1] - first[i + 1]) + Math.abs(data[i + 2] - first[i + 2]) + Math.abs(data[i + 3] - first[i + 3]) > 24) return true;
+                if (differs(data, i, data, 0)) drawn++;
+                if (first && !moves && differs(data, i, first, i)) moves = true;
             }
+            ink.push(drawn);
+            if (!first) first = data;
         }
-        return hasCss ? null : false;
+        const most = Math.max(...ink);
+        const at = hasCss || most === 0 ? 0 : ink.findIndex(n => n >= most * 0.95);
+        return { moves: moves ? true : hasCss ? null : false, poster: PROBE_SHARES[Math.max(0, at)] * loopSeconds };
     } catch {
-        return null;
+        return { moves: null, poster: 0 };
     }
 }

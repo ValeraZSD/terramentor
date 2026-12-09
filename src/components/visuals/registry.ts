@@ -86,6 +86,19 @@ export interface VisualContext {
      * brief-backed animation was being shown three sentences of prose.
      */
     onResolved?: (spec: string) => void;
+    /**
+     * Arrive still: a drawing that moves by itself (an animation, a p5
+     * sketch) is drawn and held on one frame, and the shell covers it with a
+     * Play button. The renderer hands the shell its start through `onStill`;
+     * calling it runs the drawing from its beginning and gives the renderer's
+     * own controls back. Unset, it plays on arrival unless motion is reduced
+     * (the settings gallery). `false` says the reader asked for it to move in
+     * this block (VisualBlock: a press of Draw it, or under reduced motion a
+     * press of Play): it plays, reduced motion or not.
+     */
+    still?: boolean;
+    /** Called once a still drawing is on its frame, with the call that plays it. */
+    onStill?: (play: () => void) => void;
 }
 
 /**

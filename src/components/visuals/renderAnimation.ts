@@ -4,7 +4,7 @@ import { legibleStageWidth } from './animationStage';
 import { themeSvgColors } from './palette';
 import { resolveVisualSpec } from './resolveBrief';
 import { animationLoopSeconds, fitSvgLabels } from './svgLabelFit';
-import { probeMotion } from './svgFrames';
+import { probeFrames } from './svgFrames';
 import i18n from '../../i18n';
 import { motionReduced } from '../../utils/accessibility';
 
@@ -74,8 +74,10 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     // loop, rasterized at thumbnail size and compared. Identical frames are
     // not a subtle animation, they are a broken one, and the message names
     // the ways SMIL fails silently so the repair loop has something to fix.
+    // The same frames say which instant shows the most of the scene: a
+    // drawing that arrives still is held there, not on an empty first frame.
     const loopSeconds = animationLoopSeconds(pristine);
-    const moves = await probeMotion(pristine, loopSeconds);
+    const { moves, poster } = await probeFrames(pristine, loopSeconds);
     if (moves === false) {
         throw new Error('nothing moves — the browser is ignoring every animation in this scene. For each <animate>/<animateTransform>: keyTimes and values must be semicolon-separated lists of the SAME length, keyTimes running from 0 to 1; every animation needs dur; an <animateTransform> must be a CHILD of the <g> it moves; an object driven by <animateMotion> is drawn at the origin (the path supplies its position); and at least one element must change position, angle or size, not only opacity.');
     }
@@ -103,11 +105,23 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     applyLegibleWidth();
 
     let current: SVGSVGElement | null = null;
-    // WCAG 2.3.3: motion-sensitive users get the first frame + an explicit Play.
-    let paused = motionReduced();
+    // Held for the shell's Play (`ctx.still`): drawn, on its poster frame, with
+    // the strip's controls waiting under the veil until the reader starts it.
+    let held = !!ctx.still;
+    // WCAG 2.3.3: motion-sensitive users get a still frame + an explicit Play,
+    // unless the shell says the reader already pressed it (`still: false`,
+    // VisualBlock): a resize or a theme change draws it anew, still running.
+    let paused = held || (ctx.still !== false && motionReduced());
 
     const controls = document.createElement('div');
     controls.className = 'flex items-center justify-end gap-3 pt-2';
+    // Hidden, not removed: the strip keeps its room, so Play does not move
+    // the card's height under the reader's finger.
+    controls.style.visibility = held ? 'hidden' : '';
+    // Reduced motion gives every element a 0.01ms transition of `all`
+    // (index.css), visibility included: the strip would still read hidden at
+    // the moment Play hands focus to pause, and the focus would be refused.
+    controls.style.transitionProperty = 'none';
     const playBtn = makeButton('', '');
     const replayBtn = makeButton('', i18n.t("Restart the animation"));
     replayBtn.innerHTML = `${icon('replay')}<span>${i18n.t("replay")}</span>`;
@@ -131,6 +145,14 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
         playBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
     };
 
+    /** A still scene stands on its poster frame (set on the clock, not by
+     *  shifting begins, so the GIF export from the live scene is not moved). */
+    const holdOnPoster = () => {
+        if (!current || !paused) return;
+        current.pauseAnimations();
+        current.setCurrentTime?.(poster);
+    };
+
     const mount = () => {
         const fresh = document.importNode(pristine, true);
         fresh.style.width = '100%';
@@ -140,13 +162,18 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
         else stage.appendChild(fresh);
         current = fresh;
         applyPauseState();
+        holdOnPoster();
     };
 
+    // Until the reader touches a control, a paused scene stands on its poster.
+    let untouched = true;
     playBtn.addEventListener('click', () => {
+        untouched = false;
         paused = !paused;
         applyPauseState();
     });
     replayBtn.addEventListener('click', () => {
+        untouched = false;
         paused = false;
         mount();
     });
@@ -164,6 +191,11 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     // and a feed card is routinely rendered while the tab is in the background.
     let tries = 0;
     const fitWhenLaidOut = () => {
+        // A scene's clock takes a time only once it is in the document, laid
+        // out or not: the poster is set from then on (unless a control came
+        // first), so the first frame painted is it, never t=0, and a stage
+        // hidden for a while still opens on it.
+        if (current?.isConnected && untouched) holdOnPoster();
         if (!current || !current.isConnected || current.getBoundingClientRect().width === 0) {
             if (++tries < 40) setTimeout(fitWhenLaidOut, 50);
             return;
@@ -177,6 +209,19 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
         }
     };
     setTimeout(fitWhenLaidOut, 0);
+
+    // The shell's Play: the scene from its start, the strip back, and focus
+    // on pause, so a keyboard reader is not dropped when the veil goes.
+    if (held) {
+        ctx.onStill?.(() => {
+            untouched = false;
+            held = false;
+            paused = false;
+            controls.style.visibility = '';
+            mount();
+            playBtn.focus({ preventScroll: true });
+        });
+    }
 };
 
 export default renderAnimation;
