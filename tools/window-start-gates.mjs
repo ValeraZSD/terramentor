@@ -540,6 +540,11 @@ if (typeof lib.clearStaleWindowContent === 'function') {
         const dir = make();
         const r = lib.clearStaleWindowContent({ profileDir: dir, build: 'b2b2', inUse: free });
         check('no marker (the first start of this build): the saved pages go', r.cleared.sort(), [...STALE].sort());
+        // Renamed at once, deleted later: deleting them here held the start of
+        // every new build back by a second.
+        ok('...renamed aside at once, the delete left for after the window opens',
+            STALE.every((n) => !existsSync(join(dir, 'Default', n))) && r.asides?.length === STALE.length && r.asides.every((p) => existsSync(p)));
+        await lib.removeAsides(r.asides);
         check('...and everything the learner keeps stays', left(dir), [...KEPT].sort());
         rmSync(dir, { recursive: true, force: true });
     }
@@ -569,9 +574,9 @@ if (typeof lib.clearStaleWindowContent === 'function') {
     {
         const dir = make({ marker: 'b2b2' });
         mkdirSync(join(dir, 'Default', 'Service Worker.stale-123', 'x'), { recursive: true });
-        lib.clearStaleWindowContent({ profileDir: dir, build: 'b2b2', inUse: free });
+        await lib.removeAsides(lib.clearStaleWindowContent({ profileDir: dir, build: 'b2b2', inUse: free }).asides);
         mkdirSync(join(dir, 'Default', 'Extension State.stale-5', 'x'), { recursive: true });
-        lib.clearStaleWindowContent({ profileDir: dir, build: 'b2b2', inUse: free });
+        await lib.removeAsides(lib.clearStaleWindowContent({ profileDir: dir, build: 'b2b2', inUse: free }).asides);
         ok('a folder an earlier clearing could not finish removing is swept', !existsSync(join(dir, 'Default', 'Service Worker.stale-123')));
         ok('...and only one of the folders it clears: a browser folder that happens to end so stays', existsSync(join(dir, 'Default', 'Extension State.stale-5')));
         rmSync(dir, { recursive: true, force: true });
@@ -607,6 +612,8 @@ if (typeof lib.profileInUse === 'function') {
         serverImport > 0 && at('clearStaleWindowContent(') > at('settleStart(') && at('clearStaleWindowContent(') < serverImport);
     ok('...never from a launch that only opens a window on a running app',
         at('clearStaleWindowContent(') > at('openWindow(running.url'));
+    ok('...and deletes what it set aside only after it opened its own window',
+        at('removeAsides(staleAsides)') > at('openWindow(ready.url'));
     // `--check` starts a server too, and leaves the profile alone: the
     // clearing sits inside the block that `checkOnly` skips.
     const block = at('if (!checkOnly) {');

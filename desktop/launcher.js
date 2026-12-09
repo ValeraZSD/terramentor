@@ -23,7 +23,7 @@
 //         --autostart  this run came from the login item, so whether a window
 //                      opens is the stored preference rather than a given.
 
-import { existsSync, appendFileSync, writeFileSync, readFileSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, appendFileSync, writeFileSync, readFileSync, copyFileSync, linkSync, mkdirSync, rmSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
@@ -35,6 +35,7 @@ import {
     LAST_LIBRARY, libraryFallbackNotice, userDataDir, relaunchCommand, launcherInstanceKey,
     whenStarted, START_LOCK, settleStart, markStartLockUp, releaseStartLock, writeLaunchPage,
     clearStaleWindowContent,
+    removeAsides,
 } from './lib.js';
 import { libraryId, resolveDataPaths } from '../server/paths.js';
 import { INSTANCE_KEY_FILE, OWNER_PROOF_HEADER, OWNER_PROOF_TTL_S, newNonce, ownerProof, provesInstance } from '../server/instanceKey.js';
@@ -283,6 +284,8 @@ process.env.TERRAMENTOR_BROWSER_PROFILE = profileDir;
 /* What quitting closes. Armed by the launcher that RUNS the server (main,
  * below), never by a transient open. */
 let appProfile = null;
+/** The window's saved pages this start set aside (lib.js clearStaleWindowContent). */
+let staleAsides = [];
 
 /** Resolves once the start has been answered (and any fallback started), so a
  *  transient launch can wait for it before it exits. */
@@ -446,8 +449,8 @@ function ensureStartMenuShortcut() {
 // The server downloads and stages the next version (server/appUpdate.js); it
 // never installs it. "Restart to update" hands over to this function, which
 // starts desktop/updater.js as a separate, detached process and lets this one
-// exit. The updater runs from a COPY under `.update/runner/` — the runtime, the
-// updater and the three modules it imports — because the folders it moves are
+// exit. The updater runs from `.update/runner/` — the runtime (a link, below),
+// the updater and the three modules it imports — because the folders it moves are
 // the ones this process runs from, and Windows refuses to rename a folder while
 // a program inside it is open. `request` is what the server's Restart handed
 // over; its `channels` are the release channels the copy follows.
@@ -456,7 +459,11 @@ function startUpdater(request) {
     rmSync(runner, { recursive: true, force: true });
     for (const d of ['desktop', 'server', 'runtime']) mkdirSync(join(runner, d), { recursive: true });
     const node = join(runner, 'runtime', basename(process.execPath));
-    copyFileSync(process.execPath, node);
+    // A hard link where the disk allows it: a fresh copy of the ~90 MB runtime
+    // is a new file to the antivirus, which scanned it before it would run
+    // (2.24 s measured on Windows, 0.07 s through a link). The swap still
+    // renames runtime/ away beneath a running link.
+    try { linkSync(process.execPath, node); } catch { copyFileSync(process.execPath, node); }
     copyFileSync(join(here, 'updater.js'), join(runner, 'desktop', 'updater.js'));
     copyFileSync(join(here, 'updateCore.js'), join(runner, 'desktop', 'updateCore.js'));
     copyFileSync(join(appRoot, 'server', 'version.js'), join(runner, 'server', 'version.js'));
@@ -601,7 +608,8 @@ async function startedMidSwap() {
         // owner proof the server names it only to the window, which holds the
         // cookie.
         try {
-            const { cleared, why } = clearStaleWindowContent({ profileDir, build: buildIdOf(join(appRoot, 'dist', 'index.html')) });
+            const { cleared, why, asides } = clearStaleWindowContent({ profileDir, build: buildIdOf(join(appRoot, 'dist', 'index.html')) });
+            staleAsides = asides || [];
             if (cleared.length) console.log(`Cleared the window's saved pages (${cleared.join(', ')}): ${why}`);
             else if (why === 'in use') console.log('Left the window\'s saved pages: a browser is still running on its profile');
         } catch (e) {
@@ -760,4 +768,8 @@ async function startedMidSwap() {
     // only if this one did not.
     markStartLockUp(startLockFile, startLockToken, { window: openedWindow });
     ensureStartMenuShortcut();
+    // The saved pages renamed aside before the server started go now, in the
+    // background and a little after the window, so the delete does not
+    // compete with its first page for the disk.
+    if (staleAsides.length) setTimeout(() => { removeAsides(staleAsides); }, 10_000).unref();
 })();
