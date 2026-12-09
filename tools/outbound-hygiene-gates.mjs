@@ -272,6 +272,18 @@ try {
         check('a hop to another origin carries no credential header of any name', hop && leaked.length === 0, `carried: ${leaked.join(', ')}`);
         check('a hop to another origin keeps accept and user-agent', hop && hop.headers.accept === 'application/json' && hop.headers['user-agent'] === 'gate', JSON.stringify(hop?.headers || {}));
 
+        // A release download is a redirect from github.com to its file host,
+        // another origin. Without its Range the host sends the whole package:
+        // every desktop update downloaded ~125 MB instead of the changed files
+        // (1.4.0 to 1.9.0), and a cut download restarted from byte 0.
+        landed.length = 0;
+        const ranged = await settle(netSafety.safeFetch(`http://127.0.0.1:${HOP}/away`, {
+            method: 'GET', headers: { range: 'bytes=2-5', authorization: 'Bearer k7', 'user-agent': 'gate' },
+        }));
+        if (ranged.ok) await ranged.v.body?.cancel();
+        const rangedHop = landed.find(l => l.where === 'other');
+        check('a hop to another origin keeps range, and still drops authorization', rangedHop && rangedHop.headers.range === 'bytes=2-5' && !('authorization' in rangedHop.headers), JSON.stringify(rangedHop?.headers || ranged.e?.message || {}));
+
         // Headers given as an array of pairs, the third shape fetch accepts.
         landed.length = 0;
         const pairs = await settle(netSafety.safeFetch(`http://127.0.0.1:${HOP}/away`, {

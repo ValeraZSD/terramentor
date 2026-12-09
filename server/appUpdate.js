@@ -17,19 +17,25 @@
 // and, on "Restart to update", run the newest official release — the same
 // thing the person would get by downloading the zip by hand.
 //
-// HOW LITTLE IT DOWNLOADS. A release zip is ~119 MB, and between two releases
-// only a few MB of it usually changes (a few hundred of ~6,900 files; the Node
+// HOW LITTLE IT DOWNLOADS. A release zip is ~125 MB, and between two releases
+// only a few MB of it usually changes (a few hundred of ~6,000 files; the Node
 // runtime and the libraries are identical). The zip's table
 // of contents sits at its end and says where each file's bytes are, so the
 // changed files are fetched with HTTP Range requests and the rest are taken
 // from the running install — after hashing them, so a damaged install is not
 // carried forward. A server that will not answer a range gets the whole zip,
-// resumed where a cut left it.
+// resumed where a cut left it. GitHub sends every download on to its file
+// host, another origin, so the Range header must survive that hop
+// (netSafety.js CROSS_ORIGIN_HEADERS): without it the host answers with the
+// whole zip and every update is a full download. The `.gz`/`.br` twins of the
+// changed files are made here, not downloaded (staticTwins.js).
 
 import { copyFileSync, chmodSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readSync, closeSync, rmSync, statSync, statfsSync, writeFileSync, createWriteStream } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { rm } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Readable, Transform } from 'node:stream';
 import { appVersion, compareVersions, downloadPrefix, readBuildInfo, updateChannel, userAgent } from './version.js';
 // Every request of a download goes through the app's outbound guard: GitHub
@@ -37,6 +43,7 @@ import { appVersion, compareVersions, downloadPrefix, readBuildInfo, updateChann
 // socket pinned) like any other fetch the server makes. The gates pass their
 // own fetch for the stand-in GitHub on loopback.
 import { safeFetch } from './netSafety.js';
+import { TWIN_SUFFIXES, twinOf } from './staticTwins.js';
 import { appPlacement, macBundleOf } from './appPlacement.js';
 import { keyed } from './clientError.js';
 
@@ -80,6 +87,16 @@ const offeredChannel = (latest) => (latest?.prerelease ? 'nightly' : 'stable');
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const RANGE_TIMEOUT_MS = 120_000;
 const RANGE_TRIES = 3;
+/** Range reads in flight at once. Each is its own connection (netSafety keeps
+ *  none alive), so a delta of fifty reads one after another spent most of its
+ *  time opening connections rather than receiving bytes. */
+const RANGE_LANES = 4;
+/** Unchanged bytes between two changed files that are read through rather
+ *  than skipped with a request of their own. Measured on real releases (9 Dec
+ *  2026): 256 KB read the compressed twins of nearly every changed chunk as
+ *  filler, so rebuilding them saved little; at 64 KB the 1.8.0-nightly.20261204.2
+ *  to 1.9.0-nightly.20261208.3 delta fell from 17.2 to 9.4 MB, in 50 reads. */
+const RANGE_GAP = 64 * 1024;
 /** A whole-package download that receives nothing for this long has stalled. */
 const IDLE_MS = 60_000;
 
@@ -213,9 +230,20 @@ function classify(e) {
 
 /** One HTTP Range read, retried on a dropped connection. GitHub answers a
  *  release download with a redirect to its file host, which `fetch` follows;
- *  the bytes are checked against the manifest whatever host served them. */
-async function rangeRead(fetchImpl, url, start, end, signal) {
+ *  the bytes are checked against the manifest whatever host served them.
+ *
+ *  `source` is `{ url, direct }`: the release's own address, and the file
+ *  host's address it was last sent on to. The first read follows the
+ *  redirect and keeps where it landed, so the reads after it go there in one
+ *  request instead of two. That address is signed and expires within minutes;
+ *  one the host refuses (403 and the like) is dropped and the read asks GitHub
+ *  again at once, so a slow download never turns into the whole package. */
+async function rangeRead(fetchImpl, source, start, end, signal) {
+    // Set once the file host refused its own address: from then on this read
+    // goes to GitHub, so a host that refuses every address cannot loop it.
+    let viaGitHub = false;
     for (let i = 1; ; i++) {
+        const url = viaGitHub ? source.url : source.direct || source.url;
         try {
             const res = await fetchImpl(url, {
                 headers: { Range: `bytes=${start}-${end}`, 'User-Agent': userAgent() },
@@ -232,15 +260,26 @@ async function rangeRead(fetchImpl, url, start, end, signal) {
                 // answer (a 200 that ignores Range, a 416, a 400/403/404/501
                 // that will not change) means no ranges: the whole zip.
                 const busy = res.status === 408 || res.status === 429 || (res.status >= 500 && res.status !== 501);
+                if (!busy && url !== source.url) {
+                    // The file host's address expired: back to GitHub for a
+                    // fresh one, not counted as a try.
+                    if (source.direct === url) source.direct = null;
+                    viaGitHub = true;
+                    i--;
+                    continue;
+                }
                 throw new UpdateError(busy ? 'network' : 'no-range', `The download server answered ${res.status} to a partial request.`);
             }
             const buf = Buffer.from(await res.arrayBuffer());
             if (buf.length !== end - start + 1) throw new UpdateError('network', 'A part of the download arrived cut short.');
             const total = Number(/\/(\d+)\s*$/.exec(res.headers.get('content-range') || '')?.[1]);
+            if (url === source.url && res.url && res.url !== url) source.direct = res.url;
             return { buf, total };
         } catch (e) {
             if (signal.aborted || e instanceof UpdateError && e.kind !== 'network' || i >= RANGE_TRIES) throw e;
-            await new Promise((r) => setTimeout(r, 1000 * i));
+            // A stop, or another read failing (`halt`), ends the wait at once.
+            await sleep(1000 * i, undefined, { signal }).catch(() => {});
+            if (signal.aborted) throw signal.reason;
         }
     }
 }
@@ -250,11 +289,11 @@ async function rangeRead(fetchImpl, url, start, end, signal) {
  *  runtime: as a single request on a slow line it never finished inside the
  *  limit, every retry started again from byte 0, and nothing moved on screen. */
 const RANGE_CHUNK = 4 * 1024 * 1024;
-async function rangeReadChunked(fetchImpl, url, start, end, signal, onChunk = () => {}, chunk = RANGE_CHUNK) {
+async function rangeReadChunked(fetchImpl, source, start, end, signal, onChunk = () => {}, chunk = RANGE_CHUNK) {
     const parts = [];
     let total;
     for (let at = start; at <= end; at += chunk) {
-        const r = await rangeRead(fetchImpl, url, at, Math.min(end, at + chunk - 1), signal);
+        const r = await rangeRead(fetchImpl, source, at, Math.min(end, at + chunk - 1), signal);
         parts.push(r.buf);
         total ??= r.total;
         onChunk(r.buf.length);
@@ -365,13 +404,17 @@ export async function stageUpdate({
     // A staging area for another version (an older offer, a failed try) is
     // thrown away; one for this version is resumed.
     const marker = join(upd, 'next.version');
+    // First, so nothing offers a staging area while it is being changed.
+    rmSync(join(upd, 'ready.json'), { force: true });
     if (!existsSync(marker) || readFileSync(marker, 'utf8') !== latest.version) {
-        rmSync(nextDir, { recursive: true, force: true });
-        rmSync(join(upd, 'download'), { recursive: true, force: true });
+        rmSync(marker, { force: true });
+        // Not rmSync: an earlier version's staging area is a whole app, and
+        // deleting it held the server still for a second (measured 0.62 s).
+        await rm(nextDir, { recursive: true, force: true, maxRetries: 3 });
+        await rm(join(upd, 'download'), { recursive: true, force: true, maxRetries: 3 });
         mkdirSync(nextDir, { recursive: true });
         writeFileSync(marker, latest.version);
     }
-    rmSync(join(upd, 'ready.json'), { force: true });
 
     let staged;
     try {
@@ -388,7 +431,7 @@ export async function stageUpdate({
         // copy followed while it downloaded: on Nightly that can be a stable
         // release, which a later switch to Stable still takes.
         schema: 1, version: latest.version, tag: latest.tag, channel: manifest.channel, platform, from: current,
-        files: ref.files, mode: staged.mode, bytes: staged.bytes, stagedAt: new Date().toISOString(),
+        files: ref.files, mode: staged.mode, bytes: staged.bytes, twinsDownloaded: staged.twinsDownloaded || 0, stagedAt: new Date().toISOString(),
     };
     // The signed manifest as it arrived, for the updater: it checks the
     // signature again and takes the file list's hash from these bytes, never
@@ -423,8 +466,10 @@ function needSpace(freeBytes, dir, bytes) {
 async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, signal, onProgress, freeBytes, version, chunkBytes }) {
     // Every byte this path takes off the network, for the "downloaded N MB" line.
     let fetched = 0;
-    const read = async (start, end, onChunk) => {
-        const r = await rangeReadChunked(fetchImpl, asset.url, start, end, signal, onChunk, chunkBytes);
+    // The file host's address, once the first read has been sent on to it (rangeRead).
+    const source = { url: asset.url, direct: null };
+    const read = async (start, end, onChunk, sig = signal) => {
+        const r = await rangeReadChunked(fetchImpl, source, start, end, sig, onChunk, chunkBytes);
         fetched += r.buf.length;
         return r;
     };
@@ -504,32 +549,78 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
         if (!entry || entry.usize !== f.size) throw new UpdateError('hash', `The package and its file list disagree about ${f.path}.`);
         todo.push({ ...entry, file: f });
     }
-    const groups = core.coalesce(todo);
-    const total = groups.reduce((n, g) => n + (g.end - g.start), 0);
     needSpace(freeBytes, appRoot, todo.reduce((n, e) => n + e.usize, 0));
-    let received = 0;
-    onProgress({ step: 'downloading', received, total, mode: 'delta' });
-    for (const g of groups) {
-        const before = received;
-        const { buf } = await read(g.start, g.end - 1, (n) => {
-            received += n;
-            onProgress({ step: 'downloading', received, total, mode: 'delta' });
-        });
-        received = before;
-        for (const e of g.entries) {
-            let bytes;
-            try {
-                bytes = core.entryBytes(e, buf.subarray(e.start - g.start, e.end - g.start));
-            } catch {
-                throw new UpdateError('hash', `${e.file.path} is damaged in the package.`);
+    // A `.gz` or `.br` beside a listed file is that file compressed
+    // (server/staticTwins.js): it is made here once the file is staged, and
+    // downloaded only if what is made here is not the release's.
+    const twinOfListed = (path) => TWIN_SUFFIXES.some((s) => path.endsWith(s)) && listed.has(path.slice(0, -3));
+    const twins = todo.filter((e) => twinOfListed(e.file.path));
+    let total = 0, received = 0;
+    await fetchEntries(todo.filter((e) => !twinOfListed(e.file.path)));
+    const missed = [];
+    let at = 0, makeFailure = null;
+    // A write that fails (a full disk) ends all four before this step does,
+    // as with the reuse workers. A stop is not checked here: like the whole
+    // zip's unpack, work that needs no network is finished and staged.
+    const maker = async () => {
+        try {
+            while (at < twins.length && !makeFailure) {
+                const e = twins[at++];
+                const f = e.file;
+                let made = null;
+                try { made = await twinOf(readFileSync(join(nextDir, ...f.path.slice(0, -3).split('/'))), f.path.slice(-3)); } catch { /* downloaded instead */ }
+                if (makeFailure) break;   // another one's write failed meanwhile: write nothing more
+                if (made && made.length === f.size && core.sha256(made) === f.sha256) put(nextDir, f.path, made, f.exec);
+                else missed.push(e);
             }
-            if (core.sha256(bytes) !== e.file.sha256) throw new UpdateError('hash', `${e.file.path} does not match the release.`);
-            put(nextDir, e.file.path, bytes, e.file.exec);
-        }
-        received += g.end - g.start;
+        } catch (e) { makeFailure ??= { error: e }; }
+    };
+    // As many at once as the thread pool runs (four by default).
+    await Promise.all(Array.from({ length: 4 }, maker));
+    if (makeFailure) throw makeFailure.error;
+    await fetchEntries(missed);
+    // Counted for the log: a runtime whose compression differs from the
+    // build's makes every twin a download, and that should show.
+    return { list, mode: 'delta', bytes: fetched, twinsDownloaded: missed.length };
+
+    /** Download these entries: coalesced into reads, RANGE_LANES at a time,
+     *  each file checked against the list as its read arrives. One read
+     *  failing cuts the others' reads off (`halt`), and this ends only when
+     *  every lane has, as the reuse workers above do. */
+    async function fetchEntries(entries) {
+        if (!entries.length) return;
+        const groups = core.coalesce(entries, { gap: RANGE_GAP });
+        total += groups.reduce((n, g) => n + (g.end - g.start), 0);
         onProgress({ step: 'downloading', received, total, mode: 'delta' });
+        let nextGroup = 0;
+        let stop = null;
+        const halt = new AbortController();
+        const laneSignal = AbortSignal.any([signal, halt.signal]);
+        const lane = async () => {
+            try {
+                while (nextGroup < groups.length && !stop) {
+                    if (signal.aborted) throw signal.reason;
+                    const g = groups[nextGroup++];
+                    const { buf } = await read(g.start, g.end - 1, (n) => {
+                        received += n;
+                        onProgress({ step: 'downloading', received, total, mode: 'delta' });
+                    }, laneSignal);
+                    for (const e of g.entries) {
+                        let bytes;
+                        try {
+                            bytes = core.entryBytes(e, buf.subarray(e.start - g.start, e.end - g.start));
+                        } catch {
+                            throw new UpdateError('hash', `${e.file.path} is damaged in the package.`);
+                        }
+                        if (core.sha256(bytes) !== e.file.sha256) throw new UpdateError('hash', `${e.file.path} does not match the release.`);
+                        put(nextDir, e.file.path, bytes, e.file.exec);
+                    }
+                }
+            } catch (e) { stop ??= { error: e }; halt.abort(); }
+        };
+        await Promise.all(Array.from({ length: Math.min(RANGE_LANES, groups.length) }, lane));
+        if (stop) throw stop.error;
     }
-    return { list, mode: 'delta', bytes: fetched };
 }
 
 /** The fallback: the whole zip, appended to a `.part` file so a cut resumes,
@@ -603,7 +694,15 @@ async function stageFromZip({ core, asset, ref, appRoot, nextDir, upd, fetchImpl
         if (core.sha256(listBytes) !== ref.files.sha256) throw new UpdateError('hash', 'The package\'s file list does not match the release manifest.');
         const list = core.parseFileList(listBytes.toString('utf8'), { version });
         const want = new Map(list.files.map((f) => [f.path, f]));
+        // Thousands of files inflated and written in one go held the server
+        // still for seconds (4.1 s measured, 5,775 files): every page the
+        // person had open stopped answering. It lets other work in every 50 ms.
+        let since = Date.now();
         for (const e of files) {
+            if (Date.now() - since > 50) {
+                await new Promise((r) => setImmediate(r));
+                since = Date.now();
+            }
             const rel = core.safeRelPath(e.name.slice(base.length));
             if (!rel) throw new UpdateError('hash', `The package names an unsafe path: ${e.name}`);
             const f = want.get(rel);
@@ -644,7 +743,8 @@ export function startDownload({ latest, appRoot = APP_ROOT, current, fetchImpl, 
             return;
         }
         mine.phase = 'ready';
-        log.log?.(`[update] ${ready.version} is ready (${ready.mode}, ${(ready.bytes / 1e6).toFixed(1)} MB downloaded)`);
+        const twins = ready.twinsDownloaded ? `; ${ready.twinsDownloaded} compressed copies made here differed from the release's and were downloaded` : '';
+        log.log?.(`[update] ${ready.version} is ready (${ready.mode}, ${(ready.bytes / 1e6).toFixed(1)} MB downloaded${twins})`);
     }, (e) => {
         // Stopped by the person: back to "available", and what arrived stays
         // (staged files, a .part) so the next press continues from there.

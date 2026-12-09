@@ -6,6 +6,7 @@
 // platform from one machine. `launcher.js` is the thin script that runs them.
 
 import { existsSync, statSync, renameSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync, linkSync, rmSync, readlinkSync } from 'node:fs';
+import { rm as rmAsync } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -537,25 +538,27 @@ export function profileInUse(profileDir, { platform = process.platform, fs = { r
  * profile's saved pages unless its marker says a page of this build already
  * started there. So the first start of a new build, and every start after a
  * window that never came up, begins from the server alone. Nothing is done
- * while a browser runs on the profile. Each folder is renamed aside first
- * (which fails, and leaves it, if anything holds a file in it), then removed;
- * a rename an earlier start could not remove is swept here.
- * Returns `{ cleared: [names], why }`.
+ * while a browser runs on the profile. Each folder is renamed aside (which
+ * fails, and leaves it, if anything holds a file in it); the renamed folders,
+ * and those an earlier start left, are returned in `asides` for
+ * `removeAsides`, which the launcher runs once the window is up: deleting
+ * them here held every start of a new build back by a second (1.07 s measured
+ * after an update), and the rename alone already takes them out of the
+ * browser's way.
+ * Returns `{ cleared: [names], why, asides: [paths] }`.
  */
-export function clearStaleWindowContent({ profileDir, build, inUse = profileInUse, fs = { existsSync, readFileSync, readdirSync, renameSync, rmSync }, now = Date.now } = {}) {
-    if (!profileDir || !build) return { cleared: [], why: 'no build' };
+export function clearStaleWindowContent({ profileDir, build, inUse = profileInUse, fs = { existsSync, readFileSync, readdirSync, renameSync }, now = Date.now } = {}) {
+    if (!profileDir || !build) return { cleared: [], why: 'no build', asides: [] };
     const pages = join(profileDir, 'Default');
-    if (!fs.existsSync(pages)) return { cleared: [], why: 'new profile' };
+    if (!fs.existsSync(pages)) return { cleared: [], why: 'new profile', asides: [] };
     let marker = null;
     try { marker = fs.readFileSync(join(profileDir, WINDOW_MARKER), 'utf8').trim(); } catch { /* none yet */ }
-    if (inUse(profileDir)) return { cleared: [], why: 'in use' };
+    if (inUse(profileDir)) return { cleared: [], why: 'in use', asides: [] };
     let leftovers = [];
     // Only renames of the folders below: a browser folder that happens to end so is not ours.
     try { leftovers = fs.readdirSync(pages).filter((name) => SAVED_PAGES.some((kept) => name.startsWith(`${kept}.stale-`) && /^\d+$/.test(name.slice(kept.length + '.stale-'.length)))); } catch { /* listed below again */ }
-    for (const name of leftovers) {
-        try { fs.rmSync(join(pages, name), { recursive: true, force: true }); } catch { /* next time */ }
-    }
-    if (marker === build) return { cleared: [], why: 'this build started here' };
+    const asides = leftovers.map((name) => join(pages, name));
+    if (marker === build) return { cleared: [], why: 'this build started here', asides };
     const cleared = [];
     const stamp = now();
     for (const name of SAVED_PAGES) {
@@ -564,9 +567,15 @@ export function clearStaleWindowContent({ profileDir, build, inUse = profileInUs
         const aside = `${dir}.stale-${stamp}`;
         try { fs.renameSync(dir, aside); } catch { continue; }
         cleared.push(name);
-        try { fs.rmSync(aside, { recursive: true, force: true }); } catch { /* swept on a later start */ }
+        asides.push(aside);
     }
-    return { cleared, why: marker ? `the last window started build ${marker}` : 'no window has started this build here' };
+    return { cleared, why: marker ? `the last window started build ${marker}` : 'no window has started this build here', asides };
+}
+
+/** Delete the folders `clearStaleWindowContent` set aside. Never throws: one
+ *  that cannot go now is found and swept by a later start. */
+export async function removeAsides(paths, { remove = (p) => rmAsync(p, { recursive: true, force: true }) } = {}) {
+    await Promise.all((paths || []).map((p) => remove(p).catch(() => {})));
 }
 
 /** Remove launch pages old enough that their proof has expired. */

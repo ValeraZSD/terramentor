@@ -26,12 +26,12 @@
 //      a switch mid-download stops a download the new channel does not take.
 
 import { createServer } from 'node:http';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign as edSign } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import JSZip from 'jszip';
 
@@ -53,11 +53,48 @@ const throwsWith = async (fn, re) => {
 const files = new Map();               // url path → Buffer
 const served = { bytes: 0, requests: [] };
 // `cutPart`: the .part file a cut download writes (see the cut below).
-const behaviour = { ranges: true, cutAfter: null, cutPart: null, stall: false };
+// `redirect`: answer every release file the way GitHub does, with a 302 to a
+// file host on ANOTHER origin (the second server below), under a token good for
+// `tokenUses` requests, as GitHub's signed addresses expire. `delayMs` holds
+// each of the file host's answers back, so reads that overlap are seen to.
+const behaviour = { ranges: true, cutAfter: null, cutPart: null, stall: false, redirect: false, tokenUses: Infinity, delayMs: 0, faultFrom: 0 };
+const fileHost = { requests: [], tokens: new Map(), inFlight: 0, maxInFlight: 0, rangeReads: 0 };
 const stalled = [];
 const server = createServer((req, res) => {
-    const body = files.get(decodeURIComponent(req.url));
     served.requests.push({ url: req.url, range: req.headers.range || null });
+    if (behaviour.redirect && files.has(decodeURIComponent(req.url))) {
+        const token = randomBytes(6).toString('hex');
+        fileHost.tokens.set(token, behaviour.tokenUses);
+        res.statusCode = 302;
+        res.setHeader('Location', `${hostOrigin}/f/${token}${req.url}`);
+        return res.end();
+    }
+    respond(req, res, decodeURIComponent(req.url));
+});
+const hostServer = createServer((req, res) => {
+    fileHost.requests.push({ url: req.url, range: req.headers.range || null });
+    const m = /^\/f\/([0-9a-f]+)(\/.*)$/.exec(req.url);
+    const left = m ? fileHost.tokens.get(m[1]) : 0;
+    if (!left) { res.statusCode = 403; return res.end(); }
+    fileHost.tokens.set(m[1], left - 1);
+    fileHost.maxInFlight = Math.max(fileHost.maxInFlight, ++fileHost.inFlight);
+    res.on('close', () => { if (--fileHost.inFlight === 0) fileHost.whenIdle?.(); });
+    // `faultFrom`: the Nth Range read at the host gets bytes of the right
+    // length but wrong, and every read after it is held open until the client
+    // lets go. The manifest and its signature come whole and are not counted.
+    const nth = req.headers.range ? ++fileHost.rangeReads : 0;
+    if (behaviour.faultFrom && nth > behaviour.faultFrom) return;
+    if (behaviour.faultFrom && nth === behaviour.faultFrom) {
+        const rm = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
+        const len = rm ? Number(rm[2]) - Number(rm[1]) + 1 : 0;
+        res.statusCode = 206;
+        res.setHeader('Content-Range', `bytes ${rm?.[1]}-${rm?.[2]}/${files.get(decodeURIComponent(m[2]))?.length}`);
+        return setTimeout(() => res.end(Buffer.alloc(len, 0x5a)), 100);
+    }
+    setTimeout(() => respond(req, res, decodeURIComponent(m[2])), behaviour.delayMs);
+});
+function respond(req, res, path) {
+    const body = files.get(path);
     if (!body) { res.statusCode = 404; return res.end(); }
     const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
     if (m && behaviour.ranges) {
@@ -70,7 +107,7 @@ const server = createServer((req, res) => {
     }
     res.statusCode = 200;
     res.setHeader('Content-Length', body.length);
-    if (behaviour.stall && !req.headers.range && /\.zip$/.test(decodeURIComponent(req.url))) {
+    if (behaviour.stall && !req.headers.range && /\.zip$/.test(path)) {
         // Headers and a first piece, then nothing more: a connection that hangs.
         // Only the whole-package download: a stalled manifest or range probe
         // waits out its own longer limit and never reaches the download's.
@@ -97,9 +134,11 @@ const server = createServer((req, res) => {
     }
     served.bytes += body.length;
     res.end(body);
-});
+}
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
+await new Promise((r) => hostServer.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
+const hostOrigin = `http://127.0.0.1:${hostServer.address().port}`;
 const REPO = `${origin}/ValeraZSD/terramentor`;
 process.env.UPDATE_REPO_URL = REPO;     // read when server/version.js loads, below
 const dl = (v, name) => `/ValeraZSD/terramentor/releases/download/${encodeURIComponent(TAG(v))}/${encodeURIComponent(name)}`;
@@ -214,7 +253,7 @@ function makeAppList(dir, version) {
 async function zipApp(dir, top) {
     const zip = new JSZip();
     const walk = (d) => {
-        for (const f of readdirSync(d)) {
+        for (const f of readdirSync(d).sort()) {
             const p = join(d, f);
             if (statSync(p).isDirectory()) { walk(p); continue; }
             zip.file(`${top}/${relative(dir, p).split(sep).join('/')}`, readFileSync(p));
@@ -497,6 +536,139 @@ check('installState reports it ready', appUpdate.installState({ appRoot: appA, c
     await stage({ latest: B.latest });
     check('a damaged installed file is downloaded again, not reused', readFileSync(join(nextDir, 'node_modules', 'pkg7', 'index.js')).equals(good));
     writeFileSync(victim, good);
+}
+
+// GitHub answers a release download with a 302 to its file host, another
+// origin. Every desktop update from 1.4.0 to 1.9.0 downloaded the whole
+// package because of it: netSafety dropped Range on that hop, the host sent
+// the whole file, and the delta fell back to the full zip.
+{
+    const zipPath = dl('1.4.1', `Terramentor-1.4.1-${PLATFORM}.zip`);
+    const atGitHub = () => served.requests.filter((q) => q.url === zipPath).length;
+    const atHost = () => fileHost.requests.filter((q) => q.url.endsWith(zipPath));
+    const fresh = () => {
+        rmSync(join(appA, '.update'), { recursive: true, force: true });
+        served.requests.length = 0;
+        fileHost.requests.length = 0;
+        fileHost.maxInFlight = 0;
+        fileHost.rangeReads = 0;
+    };
+    behaviour.redirect = true;
+
+    // The app's own fetch, end to end: a child with the outbound guard opened
+    // to loopback (it is read once, when netSafety loads), since this process
+    // proves above that the guard refuses the stand-in.
+    fresh();
+    const script = `const [root, appRoot, latest, keys, now, platform] = process.argv.slice(1);
+const { stageUpdate } = await import(new URL('server/appUpdate.js', root).href);
+try {
+    const r = await stageUpdate({ appRoot, current: '1.4.0', platform, latest: JSON.parse(latest), releaseKeys: JSON.parse(keys), now: Number(now) });
+    console.log(JSON.stringify({ mode: r.mode, bytes: r.bytes }));
+} catch (e) { console.log(JSON.stringify({ error: e.message, kind: e.kind })); }`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, pathToFileURL(repoRoot + sep).href, appA, JSON.stringify(B.latest), JSON.stringify(GATE_KEYS), String(STAGE_NOW), PLATFORM],
+        { env: { ...process.env, ALLOW_PRIVATE_FETCH: '1', UPDATE_REPO_URL: REPO }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { out += d; });
+    await new Promise((r) => child.on('close', r));
+    let real = {};
+    try { real = JSON.parse(out.trim().split('\n').pop()); } catch { /* shown below */ }
+    check('through safeFetch and a redirect to another host, an update downloads only what changed', real.mode === 'delta' && real.bytes < B.zip.length / 3, out.trim().slice(0, 300));
+    check('…and every read reached the file host with its Range', atHost().length > 0 && atHost().every((q) => q.range), JSON.stringify(atHost().slice(0, 3)));
+
+    // GitHub once, then the file host directly: a read that follows the 302
+    // again is two connections where one does.
+    fresh();
+    let r = await stage({ latest: B.latest });
+    check('the redirect is followed once: later reads go to the file host directly', r.mode === 'delta' && atGitHub() === 1 && atHost().length > 2, `${r.mode}; ${atGitHub()} at GitHub, ${atHost().length} at the host`);
+
+    // The file host's address expires (GitHub signs it for minutes): a refused
+    // one is asked of GitHub again, never the whole package.
+    fresh();
+    behaviour.tokenUses = 2;
+    r = await stage({ latest: B.latest });
+    check('an expired file-host address is asked of GitHub again, and the update stays a delta', r.mode === 'delta' && atGitHub() > 1 && atHost().every((q) => q.range), `${r.mode}; ${atGitHub()} at GitHub`);
+    check('…and what it staged is the release', await core.verifyTree(nextDir, core.parseFileList(readFileSync(join(srcB, 'files.json'), 'utf8'))) === null);
+    behaviour.tokenUses = Infinity;
+
+    // Reads overlap: each is its own connection, and fifty in a row spent
+    // more time connecting than receiving.
+    fresh();
+    behaviour.delayMs = 150;
+    r = await stage({ latest: B.latest });
+    check('the changed files are read several at a time', r.mode === 'delta' && fileHost.maxInFlight >= 2 && fileHost.maxInFlight <= 4, `${fileHost.maxInFlight} at once`);
+    behaviour.delayMs = 0;
+
+    // One read arrives damaged while the others hang: the update fails at
+    // once with the damage, not after the others' two-minute limits. The
+    // first three Range reads are the size probe, the zip's tail and the file
+    // list; the fourth is the first changed file's.
+    fresh();
+    behaviour.faultFrom = 4;
+    const faultStarted = Date.now();
+    let faultErr = null;
+    try { await stage({ latest: B.latest }); } catch (e) { faultErr = e; }
+    const faultMs = Date.now() - faultStarted;
+    behaviour.faultFrom = 0;
+    check('a damaged read stops the reads still in flight: the update fails at once, naming the damage',
+        faultErr?.kind === 'hash' && /is damaged in the package|does not match the release/.test(faultErr.message) && faultMs < 10_000 && fileHost.rangeReads > 4,
+        `${faultErr?.kind}: ${faultErr?.message}; ${faultMs} ms; ${fileHost.rangeReads} range reads`);
+    // The host sees each held read closed by the client, a moment after the
+    // throw: awaited as that event, with a cap far below the reads' own
+    // two-minute limit, which is what an unaborted read would take.
+    if (fileHost.inFlight > 0) {
+        let cap;
+        await Promise.race([
+            new Promise((r) => { fileHost.whenIdle = r; }),
+            new Promise((r) => { cap = setTimeout(r, 10_000); }),
+        ]);
+        clearTimeout(cap);
+        fileHost.whenIdle = null;
+    }
+    check('…and none of those reads is left open at the file host', fileHost.inFlight === 0, `${fileHost.inFlight} still open`);
+    behaviour.redirect = false;
+}
+
+// A .gz or .br twin is its file compressed the build's way
+// (server/staticTwins.js): made here once the file is staged, not downloaded.
+// One the build made otherwise is downloaded after all.
+{
+    const { twinsSync } = await import('../server/staticTwins.js');
+    const { brotliCompressSync } = await import('node:zlib');
+    const srcT = join(scratch, 'src-1.4.5');
+    makeApp(srcT, '1.4.5', { changed: 'twins' });
+    // Text that compresses about as a JavaScript chunk does.
+    const words = Array.from({ length: 400 }, () => randomBytes(4).toString('hex'));
+    const text = (n) => {
+        const pick = randomBytes(n * 2);
+        return Array.from({ length: n }, (_, i) => `${words[pick.readUInt16LE(i * 2) % words.length]}${i % 11 ? ' ' : ';\n'}`).join('');
+    };
+    const big = Buffer.from(`/* 1.4.5 */ ${text(60_000)}`);
+    const odd = Buffer.from(`/* 1.4.5 */ ${text(30_000)}`);
+    writeFileSync(join(srcT, 'dist/assets/big.js'), big);
+    const t = twinsSync(big);
+    writeFileSync(join(srcT, 'dist/assets/big.js.gz'), t.gz);
+    writeFileSync(join(srcT, 'dist/assets/big.js.br'), t.br);
+    writeFileSync(join(srcT, 'dist/assets/odd.js'), odd);
+    writeFileSync(join(srcT, 'dist/assets/odd.js.br'), brotliCompressSync(odd));     // quality 11: not the build's way
+    makeAppList(srcT, '1.4.5');
+    const T = await publish('1.4.5', srcT);
+    const end = core.readEndRecord(T.zip.subarray(Math.max(0, T.zip.length - core.TAIL_BYTES)), T.zip.length);
+    const entries = core.readCentralDirectory(T.zip.subarray(end.offset, end.offset + end.size), end.offset);
+    const entry = (rel) => entries.find((e) => e.name.endsWith(`/${rel}`));
+    const read = (e) => served.requests.some((q) => {
+        const m = /^bytes=(\d+)-(\d+)$/.exec(q.range || '');
+        return m && Number(m[1]) < e.end && Number(m[2]) >= e.start;
+    });
+    rmSync(join(appA, '.update'), { recursive: true, force: true });
+    served.requests.length = 0;
+    const r = await stage({ latest: T.latest });
+    check('a twin made the build\'s way is made here, not downloaded', r.mode === 'delta' && !read(entry('dist/assets/big.js.gz')) && !read(entry('dist/assets/big.js.br')) && read(entry('dist/assets/big.js')),
+        `${r.mode}; gz ${read(entry('dist/assets/big.js.gz'))}, br ${read(entry('dist/assets/big.js.br'))}`);
+    check('…one made another way is downloaded', read(entry('dist/assets/odd.js.br')));
+    check('…and counted, for the log line that says so', r.twinsDownloaded === 1, String(r.twinsDownloaded));
+    check('…and the staged tree is the release, file for file', await core.verifyTree(nextDir, core.parseFileList(readFileSync(join(srcT, 'files.json'), 'utf8'))) === null);
+    rmSync(join(appA, '.update'), { recursive: true, force: true });
 }
 
 // A second run for the same version keeps what is staged.
@@ -932,6 +1104,9 @@ const installedVersion = (app = appA) => JSON.parse(readFileSync(join(app, 'pack
 
 // 3a. A good update (1.4.1 is staged from section 2).
 await stage({ latest: B.latest });
+// What the update before this one left: set aside by the swap, removed once 1.4.1 answers.
+mkdirSync(join(appA, '.update', 'previous', 'runtime'), { recursive: true });
+writeFileSync(join(appA, '.update', 'previous', 'runtime', 'older.txt'), 'the version before the last');
 let run = runUpdater();
 check('swap: the updater installed 1.4.1 and it answered', run.result.ok === true && installedVersion() === '1.4.1', run.stdout + run.stderr);
 // This plan names no channels (as a hand-written one would): either is taken, and the log says so.
@@ -941,6 +1116,8 @@ check('swap: the old file list goes with it, the new one takes its place', JSON.
     && JSON.parse(readFileSync(join(appA, 'files.json'), 'utf8')).version === '1.4.1');
 check('swap: the portable library and the pointer were not moved', readFileSync(join(appA, 'data', 'terramentor.db'), 'utf8') === 'the library' && existsSync(join(appA, 'library-location.txt')));
 check('swap: the staging area and the journal are cleaned up', !existsSync(join(appA, '.update', 'next')) && !existsSync(join(appA, '.update', 'swap.json')) && !existsSync(join(appA, '.update', 'ready.json')));
+check('swap: the copy from the update before is gone once the new version answered, and only it',
+    !readdirSync(join(appA, '.update')).some((n) => n.startsWith('previous.old-')) && !existsSync(join(appA, '.update', 'previous', 'runtime', 'older.txt')), readdirSync(join(appA, '.update')).join());
 await killApp();
 
 // 3a-mac. The same swap inside a macOS bundle: the app folder is replaced, the
@@ -1055,11 +1232,29 @@ await killApp();
     const markJf = join(scratch, 'marked.json');
     const seen = [];
     const SWAPPED = 1_700_000_000_000;
-    const journal = await core.swapIn({ appRoot: app, nextDir: next, previousDir: join(scratch, 'marked-prev'), names, journalFile: markJf, now: () => SWAPPED,
+    // The update before this one left its copy in `previous`. Deleting a whole
+    // app there took 0.6-0.7 s of the restart; it is renamed aside instead,
+    // and removed once the new version answers.
+    const olderPrev = join(scratch, 'marked-prev');
+    mkdirSync(join(olderPrev, 'runtime'), { recursive: true });
+    writeFileSync(join(olderPrev, 'runtime', 'older.txt'), 'the version before the last');
+    const journal = await core.swapIn({ appRoot: app, nextDir: next, previousDir: olderPrev, names, journalFile: markJf, now: () => SWAPPED,
         rename: (a, b) => { seen.push(JSON.parse(readFileSync(markJf, 'utf8')).swappedAt); renameSync(a, b); } });
     const after = JSON.parse(readFileSync(markJf, 'utf8'));
     check('the journal names no end while files are moving, and the end once the last one moved',
         seen.length === after.moves.length && seen.every((s) => s === undefined) && after.swappedAt === SWAPPED, JSON.stringify({ seen, swappedAt: after.swappedAt }));
+    const asideDir = `${olderPrev}.old-${SWAPPED}`;
+    check('the swap sets the copy before the last update aside instead of deleting it',
+        existsSync(join(asideDir, 'runtime', 'older.txt')) && existsSync(join(olderPrev, 'package.json')) && !existsSync(join(olderPrev, 'runtime', 'older.txt')));
+    // sweepAside reads the folder `previous` lives in: here a folder of its
+    // own, holding this test's aside and two names it must leave alone.
+    const sweepRoot = join(scratch, 'sweep');
+    mkdirSync(sweepRoot, { recursive: true });
+    renameSync(asideDir, join(sweepRoot, `previous.old-${SWAPPED}`));
+    mkdirSync(join(sweepRoot, 'previous.older'), { recursive: true });
+    mkdirSync(join(sweepRoot, 'previous'), { recursive: true });
+    await core.sweepAside(sweepRoot);
+    check('…and sweepAside removes it, and nothing else', readdirSync(sweepRoot).sort().join() === 'previous,previous.older', readdirSync(sweepRoot).join());
     // A swap done but its journal's last write lost (a disk error, a lock): the
     // files are the new version's and stay so; the journal is judged from them.
     const app3 = join(scratch, 'marked3');
@@ -1591,6 +1786,7 @@ console.log('\n4. A release staged on one channel, after a switch to the other')
 }
 
 server.close();
+hostServer.close();
 // Windows lets a just-killed process hold its folder for a moment.
 try { rmSync(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch (e) { console.log(`  (scratch not removed: ${e.code})`); }
 console.log(`\n${pass} passed, ${fail} failed`);

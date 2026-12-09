@@ -5,7 +5,7 @@
 //   node <app>/.update/runner/desktop/updater.js <plan.json>
 //
 // Started by desktop/launcher.js when the person presses "Restart to update",
-// as a DETACHED process running from a copy of the runtime under
+// as a DETACHED process running from the runtime linked (or copied) under
 // `.update/runner/`, because nothing can rename a folder while a program inside
 // it is running — and the folders this moves are the ones the app runs from.
 // The copy holds this file, updateCore.js, server/version.js (for the version
@@ -28,9 +28,11 @@
 //
 // Order of events:
 //   1. wait for the app's processes (the server, and the Windows tray host) to exit
-//   2. verify `.update/next` against the release's file list
+//   2. verify `.update/next` against the release's file list (while 1 waits;
+//      acted on only after it)
 //   3. move the app's own top-level entries to `.update/previous`, the staged
-//      ones into the app folder — journalled, so a cut can be undone
+//      ones into the app folder — journalled, so a cut can be undone; the
+//      `previous` of the update before is set aside, and removed once 5 passes
 //   4. start the new version with the same command line the person used
 //   5. wait for it to answer as THIS library on THAT version; if it does not
 //      within the limit, or exits first: stop it, undo the swap, start the old
@@ -43,7 +45,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { join } from 'node:path';
 import {
-    SIGNATURE_NAME, UPDATER_START_ENV, UPDATE_DIR, appTopLevel, fileListRef, parseFileList, readJson, safeRelPath, sha256, swapIn, undoSwap, verifySignedManifest, verifyTree,
+    SIGNATURE_NAME, UPDATER_START_ENV, UPDATE_DIR, appTopLevel, fileListRef, parseFileList, readJson, safeRelPath, sha256, swapIn, sweepAside, undoSwap, verifySignedManifest, verifyTree,
 } from './updateCore.js';
 import { compareVersions } from '../server/version.js';
 import { newNonce, provesInstance, readInstanceKeyFile } from '../server/instanceKey.js';
@@ -97,11 +99,12 @@ const alive = (pid) => {
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const readIfThere = (file) => { try { return readFileSync(file); } catch { return null; } };
 
+// Every 50 ms: the person is looking at a closed window while this waits.
 async function waitForExit(pids, limitMs) {
     const until = Date.now() + limitMs;
     while (pids.some(alive)) {
         if (Date.now() > until) return false;
-        await pause(200);
+        await pause(50);
     }
     return true;
 }
@@ -206,6 +209,12 @@ function finish(result) {
     const installed = readJson(join(appRoot, 'package.json'))?.version || '0.0.0';
     const base = { from: installed, to: ready?.version || null };
 
+    // 2. Verify before anything moves: while the app closes, since the check
+    //    reads only the staged files and the copy it was staged against,
+    //    neither of which the closing app writes. What it finds is acted on
+    //    only once the app has gone.
+    const checkStarted = Date.now();
+    const checked = verifyStaged(ready, installed).then((r) => ({ ...r, ms: Date.now() - checkStarted }));
     if (!await waitForExit(plan.waitPids || [], 60_000)) {
         // The app is still running: moving its files now would break it, and
         // starting another copy beside it would put two servers on one
@@ -218,7 +227,72 @@ function finish(result) {
     log(planChannels ? `taking releases of: ${planChannels.join(', ')}${plan.channels === planChannels ? '' : ' (the plan\'s list was not a valid one)'}`
         : 'the plan names no channels; taking releases of either');
 
-    // 2. Verify before anything moves.
+    const { problem, list, otherChannel, ms: checkMs } = await checked;
+    if (!problem) log(`checked the update in ${checkMs} ms`);
+    if (problem) {
+        // A damaged staging area is thrown away so the next try downloads again.
+        if (!otherChannel) {
+            rmSync(nextDir, { recursive: true, force: true });
+            rmSync(join(upd, 'ready.json'), { force: true });
+        }
+        finish({ ...base, ok: false, step: 'verify', reason: otherChannel ? `${problem} Nothing was changed.` : `The downloaded update failed its check (${problem}). Nothing was changed.` });
+        start();
+        return;
+    }
+
+    // 3. Swap.
+    // The installed list only widens what counts as the app's; one that cannot
+    // be read is not a reason to stop half way with the app already closed.
+    let installedList = null;
+    try { installedList = parseFileList(readFileSync(join(appRoot, 'files.json'), 'utf8')); } catch { /* the new list alone */ }
+    const names = appTopLevel(installedList, list);
+    let journal;
+    const swapStarted = Date.now();
+    try {
+        journal = await swapIn({ appRoot, nextDir, previousDir, names, journalFile });
+    } catch (e) {
+        finish({ ...base, ok: false, step: 'swap', reason: `Files of the app could not be replaced (${e.code || e.message}). Nothing was changed.` });
+        start();
+        return;
+    }
+    log(`swapped ${names.length} entries in ${Date.now() - swapStarted} ms`);
+
+    // 4–5. Start it and watch.
+    rmSync(join(upd, 'start-failed.txt'), { force: true });
+    const t0 = Date.now();
+    let run = start();
+    const up = await waitHealthy({ version: ready.version, run: () => run, restart: () => { run = start(); } });
+    if (up.ok) {
+        // The result before the journal: an open page asks again only while
+        // the journal is there (`trial`), so a result written after it, behind
+        // the slow delete of the download, landed after the asking had stopped.
+        try {
+            finish({ ...base, ok: true, startedInMs: Date.now() - t0, port: up.port });
+        } finally {
+            rmSync(journalFile, { force: true });
+            rmSync(join(upd, 'ready.json'), { force: true });
+            rmSync(join(upd, 'download'), { recursive: true, force: true });
+            rmSync(nextDir, { recursive: true, force: true });
+        }
+        // The version before the last one, which the swap set aside: the new
+        // one answers, so it is no longer needed.
+        await sweepAside(upd);
+        return;
+    }
+    await rollBack({ base, installed, ready, journal, run, up });
+})().catch((e) => {
+    log(`unexpected: ${e.stack || e.message}`);
+    // Still say something the app can show, and start whatever is installed:
+    // the person pressed "Restart" and must not be left with no app.
+    try { finish({ ok: false, step: 'updater', reason: `The updater stopped unexpectedly (${e.code || e.message}).` }); } catch { /* the log line stands */ }
+    try { start(); } catch { /* nothing more to try */ }
+    process.exitCode = 1;
+});
+
+/** The staged update, checked against the release: its signed manifest, the
+ *  channel, the version, the file list and every file. Never throws; returns
+ *  `{ problem, list, otherChannel }`, `problem` null when all is well. */
+async function verifyStaged(ready, installed) {
     let problem = null, list = null, otherChannel = false;
     try {
         if (!ready || typeof ready.version !== 'string') throw new Error('No update is staged.');
@@ -253,53 +327,11 @@ function finish(result) {
     } catch (e) {
         problem = e.message;
     }
-    if (problem) {
-        // A damaged staging area is thrown away so the next try downloads again.
-        if (!otherChannel) {
-            rmSync(nextDir, { recursive: true, force: true });
-            rmSync(join(upd, 'ready.json'), { force: true });
-        }
-        finish({ ...base, ok: false, step: 'verify', reason: otherChannel ? `${problem} Nothing was changed.` : `The downloaded update failed its check (${problem}). Nothing was changed.` });
-        start();
-        return;
-    }
+    return { problem, list, otherChannel };
+}
 
-    // 3. Swap.
-    // The installed list only widens what counts as the app's; one that cannot
-    // be read is not a reason to stop half way with the app already closed.
-    let installedList = null;
-    try { installedList = parseFileList(readFileSync(join(appRoot, 'files.json'), 'utf8')); } catch { /* the new list alone */ }
-    const names = appTopLevel(installedList, list);
-    let journal;
-    try {
-        journal = await swapIn({ appRoot, nextDir, previousDir, names, journalFile });
-    } catch (e) {
-        finish({ ...base, ok: false, step: 'swap', reason: `Files of the app could not be replaced (${e.code || e.message}). Nothing was changed.` });
-        start();
-        return;
-    }
-    log(`swapped ${names.length} entries`);
-
-    // 4–5. Start it and watch.
-    rmSync(join(upd, 'start-failed.txt'), { force: true });
-    const t0 = Date.now();
-    let run = start();
-    const up = await waitHealthy({ version: ready.version, run: () => run, restart: () => { run = start(); } });
-    if (up.ok) {
-        // The result before the journal: an open page asks again only while
-        // the journal is there (`trial`), so a result written after it, behind
-        // the slow delete of the download, landed after the asking had stopped.
-        try {
-            finish({ ...base, ok: true, startedInMs: Date.now() - t0, port: up.port });
-        } finally {
-            rmSync(journalFile, { force: true });
-            rmSync(join(upd, 'ready.json'), { force: true });
-            rmSync(join(upd, 'download'), { recursive: true, force: true });
-            rmSync(nextDir, { recursive: true, force: true });
-        }
-        return;
-    }
-
+/** The new version did not come up: stop it, put the installed one back, say why. */
+async function rollBack({ base, installed, ready, journal, run, up }) {
     log(`${ready.version} did not come up (${up.why}); putting ${installed} back`);
     // A start that ended long ago (it handed itself on) keeps its pid only on
     // paper: the system may have given it to another program since.
@@ -336,12 +368,4 @@ function finish(result) {
     const back = start();
     const ok = await waitHealthy({ version: installed, run: () => back });
     log(ok.ok ? `${installed} is running again` : `${installed} did not come back up (${ok.why})`);
-})().catch((e) => {
-    log(`unexpected: ${e.stack || e.message}`);
-    // Still say something the app can show, and start whatever is installed:
-    // the person pressed "Restart" and must not be left with no app.
-    try { finish({ ok: false, step: 'updater', reason: `The updater stopped unexpectedly (${e.code || e.message}).` }); } catch { /* the log line stands */ }
-    try { start(); } catch { /* nothing more to try */ }
-    process.exitCode = 1;
-});
-
+}

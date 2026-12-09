@@ -2,12 +2,12 @@ import Database from 'better-sqlite3';
 import * as sqliteVec from 'sqlite-vec';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { existsSync, readFileSync, statSync, readdirSync, unlinkSync, renameSync } from 'fs';
+import { copyFileSync, existsSync, readFileSync, statSync, readdirSync, rmSync, unlinkSync, renameSync } from 'fs';
 import { dataPaths } from './paths.js';
 import { makePrivateFile, warnIfOpenToOthers } from './privateFiles.js';
 import { migrateToConversations } from './chatConversations.js';
 import {
-  ACTIVE_KEY, ACTIVE_KEY_ORIGIN, credentialsHeldInLibrary, getSecret, moveSecretsOutOfLibrary, scrubLibraryCopy, secretsFile, setSecret,
+  ACTIVE_KEY, ACTIVE_KEY_ORIGIN, COMPACT_PENDING, credentialsHeldInLibrary, getSecret, moveSecretsOutOfLibrary, scrubLibraryCopy, secretsFile, setSecret,
 } from './secrets.js';
 import { CONTENT_TABLES, FIRST_UUID_TABLES, LOCAL_DEVICE, UUID_SQL, UUID_TABLES, deriveMissingUuids } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
@@ -111,11 +111,15 @@ try {
 // per start — otherwise a machine that restarts the server twenty times a day
 // fills the disk with identical copies.
 //
-// `VACUUM INTO` rather than a file copy: it is SQLite's own snapshot, it folds in
-// whatever is sitting in the WAL, and it is synchronous, which matters because
-// this must finish before the first migration runs. A plain `copyFileSync` of a
-// WAL-mode database copies the main file and leaves the recent writes behind in
-// a `-wal` it does not take.
+// The WAL folded into the file first, then a file copy (`snapshotInto`). A
+// plain `copyFileSync` of a WAL-mode database copies the main file and leaves
+// the recent writes behind in a `-wal` it does not take; after a full
+// checkpoint, with the write lock held, the main file is the whole library.
+// `VACUUM INTO`, SQLite's own snapshot, is the fallback whenever the
+// checkpoint cannot finish: it rewrites every page, which took 347-438 ms of
+// the first start after every update on a 75 MB library, against 23-66 ms for
+// the checkpoint and copy (9 Dec 2026). Both are synchronous, which matters
+// because this must finish before the first migration runs.
 //
 // A copy that cannot be made (a full disk, a folder that cannot be written)
 // stops the start before anything is changed, with a message saying why and
@@ -156,6 +160,75 @@ function pruneBackups() {
   } catch { /* housekeeping, never fatal */ }
 }
 
+/** Copy the whole library to `partial`: every write in the WAL checkpointed
+ *  into the file, then the file copied while this connection holds the write
+ *  lock, so nothing can land between the two. A checkpoint another reader
+ *  keeps from finishing, a write lock it holds, or a WAL that is not empty
+ *  after it, takes `VACUUM INTO` instead, and so does a library whose unused
+ *  pages may still hold moved credentials (COMPACT_PENDING): a file copy
+ *  carries those pages, VACUUM INTO writes only live rows. A checkpoint or
+ *  copy that fails takes VACUUM INTO as well. Returns which way it went. */
+function snapshotInto(partial) {
+  const compactPending = !!db.prepare('SELECT 1 FROM settings WHERE key = ?').get(COMPACT_PENDING);
+  // The checkpoint and the lock are taken only if they are free now: with
+  // the connection's busy timeout, a reader holding the WAL made the
+  // checkpoint wait 5 s before VACUUM INTO, which needs neither, ran anyway.
+  const timeout = db.pragma('busy_timeout', { simple: true });
+  try {
+    db.pragma('busy_timeout = 0');
+    let copied = false;
+    const [cp] = compactPending ? [] : db.pragma('wal_checkpoint(TRUNCATE)');
+    if (cp?.busy === 0) {
+      try { db.exec('BEGIN IMMEDIATE'); } catch { /* another writer: VACUUM INTO needs only a read */ }
+      if (db.inTransaction) {
+        try {
+          const wal = statSync(`${DB_FILE}-wal`, { throwIfNoEntry: false });
+          if (!wal || wal.size === 0) {
+            copyFileSync(DB_FILE, partial);
+            copied = true;
+          }
+        } finally {
+          db.exec('ROLLBACK');
+        }
+      }
+    }
+    if (copied) {
+      // The copy carries the library's WAL mark in its header; VACUUM INTO's
+      // copy never did. Set back to a plain file, so it opens (and is
+      // scrubbed, below) the way those always were, with no -wal beside it.
+      try {
+        const copy = new Database(partial);
+        try { copy.pragma('journal_mode = DELETE'); } finally { copy.close(); }
+      } finally {
+        dropJournals(partial);
+      }
+      return 'copy';
+    }
+  } catch {
+    // A checkpoint or copy that failed (an I/O error, a scanner holding the
+    // new file) does not refuse the start: VACUUM INTO writes the snapshot
+    // its own way, and says so itself if it cannot either.
+    if (db.inTransaction) {
+      try { db.exec('ROLLBACK'); } catch { /* VACUUM INTO below refuses inside one */ }
+    }
+    rmSync(partial, { force: true });
+    dropJournals(partial);
+  } finally {
+    db.pragma(`busy_timeout = ${Number.isInteger(timeout) ? timeout : 5000}`);   // better-sqlite3's default
+  }
+  db.prepare('VACUUM INTO ?').run(partial);
+  return 'vacuum';
+}
+
+/** The -wal, -shm and -journal SQLite may leave beside a copy, a crash
+ *  mid-copy among them: one left there would be read with the next copy made
+ *  under that name. Each goes on its own, so one held file keeps none. */
+function dropJournals(path) {
+  for (const side of ['-wal', '-shm', '-journal']) {
+    try { rmSync(`${path}${side}`, { force: true }); } catch { /* the others still go */ }
+  }
+}
+
 /** The migration code about to run (server/schemaGuard.js), recorded with the schema once it has run. */
 const MIGRATION_CODE = migrationCodeId();
 
@@ -192,7 +265,7 @@ function backupBeforeMigrations() {
     return;
   }
   // Written under a temporary name and renamed only once complete, so a failed
-  // or interrupted VACUUM never leaves a partial file under the real name.
+  // or interrupted copy never leaves a partial file under the real name.
   const partial = `${target}.partial`;
   let room = null;
   try {
@@ -201,7 +274,8 @@ function backupBeforeMigrations() {
       throw Object.assign(new Error(`${room.free} bytes free, the copy needs about ${room.needed}`), { code: 'ENOSPC' });
     }
     if (existsSync(partial)) unlinkSync(partial);  // VACUUM INTO refuses to overwrite
-    db.prepare('VACUUM INTO ?').run(partial);
+    dropJournals(partial);
+    const how = snapshotInto(partial);
     // A start whose credentials could not be moved still has them in the
     // library; this copy is kept for three upgrades, so it is made without
     // them (the library keeps its own until a start moves them).
@@ -220,13 +294,14 @@ function backupBeforeMigrations() {
     db.prepare("INSERT INTO settings (key, value) VALUES ('migration_attempt', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(label);
     pruneBackups();
     console.log(previous === version
-      ? `[DB] Snapshot before this build of ${version} changes the schema: ${target}`
-      : `[DB] Snapshot before upgrading ${previous || 'an earlier build'} -> ${version}: ${target}`);
+      ? `[DB] Snapshot before this build of ${version} changes the schema (${how}): ${target}`
+      : `[DB] Snapshot before upgrading ${previous || 'an earlier build'} -> ${version} (${how}): ${target}`);
   } catch (e) {
     const cause = e?.code || e?.message || 'unknown';
     // A copy that died half-way is not kept either way: it is not whole, and a
     // full disk needs its space back.
     try { if (existsSync(partial)) unlinkSync(partial); } catch { /* the refusal below names the same place */ }
+    dropJournals(partial);
     if (process.env[MIGRATE_WITHOUT_BACKUP] === '1') {
       console.warn(`[DB] Could not snapshot before migrating (${cause}: ${e?.message}); migrating without a copy because ${MIGRATE_WITHOUT_BACKUP}=1`);
       return;
