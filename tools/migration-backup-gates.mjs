@@ -9,7 +9,7 @@
 // delete that file and snapshot the half-migrated library under the same name.
 // Proved here by booting
 // the real module twice, in two processes, against a scratch library.
-import { mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync, openSync, readSync, closeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -77,6 +77,32 @@ check('the retry KEEPS the original snapshot rather than replacing it with the h
     existsSync(target) && markerIn(target) === 'original', existsSync(target) ? markerIn(target) : 'snapshot gone');
 check('the retry says it kept it', /Keeping the snapshot/.test(second.stdout || ''), (second.stdout || '').slice(0, 200));
 check('no partial file is left behind', !readdirSync(scratch).some(f => f.endsWith('.partial')));
+
+// The snapshot is the WAL folded into the file and the file copied (a tenth
+// of the time VACUUM INTO took on a real library). Writes still in the WAL
+// must be in it, and a reader that keeps the checkpoint from finishing must
+// not leave them out: then it is VACUUM INTO, as before.
+for (const [label, holdRead] of [['the checkpoint finishes', false], ['a reader holds the log open', true]]) {
+    const ver = holdRead ? '0.0.3-gate' : '0.0.2-gate';
+    const snap = `${dbPath}.pre-${ver}.bak`;
+    const keep = new Database(dbPath);
+    keep.pragma('journal_mode = WAL');
+    keep.pragma('wal_autocheckpoint = 0');
+    keep.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(ver);
+    keep.prepare("DELETE FROM settings WHERE key = 'migration_attempt'").run();
+    keep.prepare('UPDATE gate_marker SET v = ?').run(`in the log ${ver}`);
+    if (holdRead) { keep.exec('BEGIN'); keep.prepare('SELECT count(*) FROM gate_marker').get(); }
+    const run = boot();
+    if (holdRead) keep.exec('COMMIT');
+    keep.close();
+    check(`${label}: the start succeeds`, run.status === 0, (run.stderr || '').slice(0, 300));
+    check(`${label}: the snapshot holds the writes that were still in the log`, existsSync(snap) && markerIn(snap) === `in the log ${ver}`, existsSync(snap) ? markerIn(snap) : 'no snapshot');
+    check(`${label}: taken by ${holdRead ? 'VACUUM INTO' : 'checkpoint and copy'}`, new RegExp(`\\(${holdRead ? 'vacuum' : 'copy'}\\)`).test(run.stdout || ''), (run.stdout || '').split('\n').find((l) => l.includes('Snapshot')) || '');
+    // A copied file carries the library's WAL mark (header bytes 18-19 = 2);
+    // VACUUM INTO's never did. Either way the snapshot is a plain file, alone.
+    const mark = existsSync(snap) ? (() => { const b = Buffer.alloc(20); const fd = openSync(snap, 'r'); try { readSync(fd, b, 0, 20, 0); } finally { closeSync(fd); } return `${b[18]},${b[19]}`; })() : 'none';
+    check(`${label}: the snapshot is a plain file, nothing beside it`, mark === '1,1' && !existsSync(`${snap}-wal`) && !existsSync(`${snap}-shm`), `header ${mark}`);
+}
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle briefly */ }
 console.log(`\n${pass} passed, ${fail} failed`);
