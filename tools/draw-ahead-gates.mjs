@@ -269,6 +269,10 @@ const SHAPES = {
     'inside a list item, indented': `1. First step.\n2. Then watch:\n\n   \`\`\`animation\n${indentIn(ANIM, '   ')}\n   \`\`\`\n\n3. Last step.\n`,
     'with a space before the name': `\`\`\` p5\n${SIM}\n\`\`\`\n`,
     'after a code fence holding a fence line': `\`\`\`text\nwrite it as:\n\`\`\`p5 here\nnot a brief\n\`\`\`\n\n\`\`\`p5\n${SIM}\n\`\`\`\n`,
+    'in a tilde fence': `Intro.\n\n~~~animation\n${ANIM}\n~~~\n`,
+    'after a longer fence that shows one as an example (not drawn)': `\`\`\`\`text\n\`\`\`animation\n${ANIM}\n\`\`\`\n\`\`\`\`\n\n\`\`\`p5\n${SIM}\n\`\`\`\n`,
+    'closed by a longer run of its own mark': `\`\`\`animation\n${ANIM}\n\`\`\`\`\`\n`,
+    'left open at the end of the lesson': `Intro.\n\n\`\`\`p5\n${SIM}\n`,
 };
 for (const [shape, md] of Object.entries(SHAPES)) {
     const card = cardBriefs(md);
@@ -538,9 +542,13 @@ section('5. runBurst asks for it in the right places');
 const src = readFileSync(new URL('../server/feedGen.js', import.meta.url), 'utf8');
 const burst = src.slice(src.indexOf('async function runBurst()'), src.indexOf('export async function generateForNode'));
 const wantedFind = burst.slice(burst.indexOf('let hit = pickTarget(wanted'), burst.indexOf('const wantedOpen'));
+// Both must be there before their order means anything: indexOf is -1 for a
+// guard that was taken out, and -1 comes first.
+const creatingAt = wantedFind.indexOf('if (creating)');
+const drawAt = wantedFind.indexOf('pendingVisual(');
 check('a topic the reader opened draws the part they are on before writing the next',
-    /pendingVisual\(f\.nodeId/.test(wantedFind) && wantedFind.indexOf('pendingVisual(') > wantedFind.indexOf('if (creating)'), wantedFind.slice(0, 400));
-check('…never while a course is being created (only teaching steps run then)', wantedFind.indexOf('if (creating)') < wantedFind.indexOf('pendingVisual('));
+    /pendingVisual\(f\.nodeId/.test(wantedFind) && drawAt !== -1, wantedFind.slice(0, 400));
+check('…never while a course is being created (only teaching steps run then)', creatingAt !== -1 && drawAt !== -1 && creatingAt < drawAt, `creating ${creatingAt}, draw ${drawAt}`);
 check('…and the part they are on comes before the next step to write', /return near \?\? step \?\?/.test(wantedFind), wantedFind.slice(0, 400));
 const nearAt = burst.search(/pickTarget\(teachable, f => pendingVisual\(f\.nodeId, \{ near: true \}\)\)/);
 const writeAt = burst.indexOf('if (!hit && !buffer.full)');

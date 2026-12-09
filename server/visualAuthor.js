@@ -94,20 +94,32 @@ const BRIEF_FENCES = new Map([
  * Read as the card's Markdown reads it, or the drawing is cached under a hash
  * the card never asks for: a fence may be indented (inside a list item) and
  * its text then loses that indentation, a space may sit before the name, and
- * only a bare fence closes one (a later ```p5 line does not close a ```python).
+ * the fences are CommonMark's: three or more backticks or tildes open one,
+ * only a bare run of the same mark at least as long closes it (a later ```p5
+ * line does not close a ```python, nor ``` a ````text), nothing inside a fence
+ * opens another, and a fence left open runs to the end.
  */
 export function briefsIn(markdown) {
     const out = [];
-    const re = /^([ \t]*)```[ \t]*([\w-]+)[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/gm;
-    let m;
-    while ((m = re.exec(String(markdown || ''))) !== null) {
-        const kind = BRIEF_FENCES.get(m[2].toLowerCase());
+    const lines = String(markdown || '').split('\n').map(line => line.replace(/\r$/, ''));
+    for (let i = 0; i < lines.length; i++) {
+        const open = /^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)(.*)$/.exec(lines[i]);
+        if (!open) continue;
+        const [, pad, run, name, rest] = open;
+        // A backtick in a backtick fence's info string makes the line inline code.
+        if (run[0] === '`' && rest.includes('`')) continue;
+        const closes = new RegExp(`^[ \\t]*${run[0] === '`' ? '`' : '~'}{${run.length},}[ \\t]*$`);
+        const body = [];
+        let j = i + 1;
+        for (; j < lines.length && !closes.test(lines[j]); j++) body.push(lines[j]);
+        i = j;
+        const kind = BRIEF_FENCES.get(name.toLowerCase());
         if (!kind) continue;
-        const indent = m[1].length;
-        const body = indent
-            ? m[3].split('\n').map(line => line.replace(new RegExp(`^[ \\t]{0,${indent}}`), '')).join('\n')
-            : m[3];
-        const brief = body.trim();
+        const indent = pad.length;
+        const text = indent
+            ? body.map(line => line.replace(new RegExp(`^[ \\t]{0,${indent}}`), '')).join('\n')
+            : body.join('\n');
+        const brief = text.trim();
         if (isVisualBrief(kind, brief)) out.push({ kind, brief });
     }
     return out;
