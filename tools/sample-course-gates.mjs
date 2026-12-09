@@ -272,6 +272,32 @@ try {
             check('a chosen model that does not answer: the sample', offers({ ...base, available: false }) === true);
             check('no model on the course job\'s list: the sample', offers({ ...base, coursesReady: false }) === true);
             check('status unknown (no answer yet): no sample', offers(null) === false);
+
+            // Two presses before the card re-renders (React applies `busy`
+            // in a microtask, so two clicks in one task both reach the
+            // handler) import the course once: the second press joins the
+            // first import. One that failed may be tried again.
+            const apiStub = join(scratch, 'api-stub.js');
+            writeFileSync(apiStub, [
+                'export const calls = { n: 0, fail: false };',
+                'export const api = { importProject: () => { calls.n++; const failing = calls.fail;',
+                '  return new Promise((ok, no) => setTimeout(() => failing ? no(new Error("refused")) : ok({ projectId: 1 }), 20)); } };',
+                '',
+            ].join('\n'));
+            const addOut = join(scratch, 'sampleCourse.mjs');
+            await esbuild.build({
+                entryPoints: [join(repoRoot, 'src/samples/sampleCourse.ts')],
+                bundle: true, format: 'esm', platform: 'node', outfile: addOut, logLevel: 'silent',
+                plugins: [{ name: 'stub-api', setup(build) { build.onResolve({ filter: /(^|\/)api$/ }, () => ({ path: pathToFileURL(apiStub).href, external: true })); } }],
+            });
+            const A = await import(pathToFileURL(addOut).href);
+            const { calls } = await import(pathToFileURL(apiStub).href);
+            calls.fail = true;
+            const failed = await Promise.allSettled([A.addSampleCourse(), A.addSampleCourse()]);
+            check('two presses at once while the import fails: one import, both told', calls.n === 1 && failed.every(r => r.status === 'rejected'), `${calls.n} imports, ${failed.map(r => r.status)}`);
+            calls.fail = false; calls.n = 0;
+            const done = await Promise.allSettled([A.addSampleCourse(), A.addSampleCourse()]);
+            check('after a failure a press imports again, and two at once import once', calls.n === 1 && done.every(r => r.status === 'fulfilled'), `${calls.n} imports, ${done.map(r => r.status)}`);
         }
     }
 } catch (err) {

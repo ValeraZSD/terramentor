@@ -9,8 +9,20 @@ import type { ExportData } from '../types';
  * import, loaded only when asked for. Written in English; the card says so in
  * any other interface language. `tools/sample-course-gates.mjs` studies it
  * end to end with no model.
+ *
+ * A press while an import is running joins it rather than starting another:
+ * React disables the button in a microtask, so two clicks in one task both
+ * reach here, and each would import the course. One that failed may be
+ * tried again.
  */
-export async function addSampleCourse() {
+let running: ReturnType<typeof importSample> | null = null;
+
+export function addSampleCourse() {
+    running ??= importSample().finally(() => { running = null; });
+    return running;
+}
+
+async function importSample() {
     const { default: course } = await import('./how-memory-works.json');
     return api.importProject(course as unknown as ExportData);
 }
