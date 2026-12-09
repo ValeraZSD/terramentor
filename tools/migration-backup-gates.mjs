@@ -92,6 +92,9 @@ for (const [label, holdRead] of [['the checkpoint finishes', false], ['a reader 
     keep.prepare("DELETE FROM settings WHERE key = 'migration_attempt'").run();
     keep.prepare('UPDATE gate_marker SET v = ?').run(`in the log ${ver}`);
     if (holdRead) { keep.exec('BEGIN'); keep.prepare('SELECT count(*) FROM gate_marker').get(); }
+    // What a start that crashed mid-copy leaves: journal files beside the
+    // half-made copy, which a fresh copy must not be read together with.
+    for (const side of ['-wal', '-shm', '-journal']) writeFileSync(`${snap}.partial${side}`, 'stale');
     const run = boot();
     if (holdRead) keep.exec('COMMIT');
     keep.close();
@@ -102,6 +105,8 @@ for (const [label, holdRead] of [['the checkpoint finishes', false], ['a reader 
     // VACUUM INTO's never did. Either way the snapshot is a plain file, alone.
     const mark = existsSync(snap) ? (() => { const b = Buffer.alloc(20); const fd = openSync(snap, 'r'); try { readSync(fd, b, 0, 20, 0); } finally { closeSync(fd); } return `${b[18]},${b[19]}`; })() : 'none';
     check(`${label}: the snapshot is a plain file, nothing beside it`, mark === '1,1' && !existsSync(`${snap}-wal`) && !existsSync(`${snap}-shm`), `header ${mark}`);
+    const leftover = readdirSync(scratch).filter((f) => f.includes('.partial'));
+    check(`${label}: no half-made copy or journal of one is left`, leftover.length === 0, leftover.join());
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle briefly */ }

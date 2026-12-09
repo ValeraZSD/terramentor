@@ -197,9 +197,18 @@ function snapshotInto(partial) {
     const copy = new Database(partial);
     try { copy.pragma('journal_mode = DELETE'); } finally { copy.close(); }
   } finally {
-    for (const side of ['-wal', '-shm']) rmSync(`${partial}${side}`, { force: true });
+    dropJournals(partial);
   }
   return 'copy';
+}
+
+/** The -wal, -shm and -journal SQLite may leave beside a copy, a crash
+ *  mid-copy among them: one left there would be read with the next copy made
+ *  under that name. Each goes on its own, so one held file keeps none. */
+function dropJournals(path) {
+  for (const side of ['-wal', '-shm', '-journal']) {
+    try { rmSync(`${path}${side}`, { force: true }); } catch { /* the others still go */ }
+  }
 }
 
 /** The migration code about to run (server/schemaGuard.js), recorded with the schema once it has run. */
@@ -247,6 +256,7 @@ function backupBeforeMigrations() {
       throw Object.assign(new Error(`${room.free} bytes free, the copy needs about ${room.needed}`), { code: 'ENOSPC' });
     }
     if (existsSync(partial)) unlinkSync(partial);  // VACUUM INTO refuses to overwrite
+    dropJournals(partial);
     const how = snapshotInto(partial);
     // A start whose credentials could not be moved still has them in the
     // library; this copy is kept for three upgrades, so it is made without
@@ -273,6 +283,7 @@ function backupBeforeMigrations() {
     // A copy that died half-way is not kept either way: it is not whole, and a
     // full disk needs its space back.
     try { if (existsSync(partial)) unlinkSync(partial); } catch { /* the refusal below names the same place */ }
+    dropJournals(partial);
     if (process.env[MIGRATE_WITHOUT_BACKUP] === '1') {
       console.warn(`[DB] Could not snapshot before migrating (${cause}: ${e?.message}); migrating without a copy because ${MIGRATE_WITHOUT_BACKUP}=1`);
       return;
