@@ -1,5 +1,5 @@
 import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useStore, scopeKey } from '../../store';
+import { useStore, scopeKey, setFeedReaderFront } from '../../store';
 import type { FeedCard, LessonWrite } from '../../types';
 import { courseBlocks, groupCards, groupLead, type ChapterCard, type FeedGroup, type StandaloneCard } from './courseBlocks';
 import CourseBlock from './CourseBlock';
@@ -14,6 +14,7 @@ import RevisitCard from './RevisitCard';
 import NoticeCard from './NoticeCard';
 import LookBackCard from './LookBackCard';
 import StreamRoundHeader from './StreamRoundHeader';
+import LessonsEnd from './LessonsEnd';
 import { STREAM_SCROLL_MARGIN as CARD_SCROLL_MARGIN, StandaloneHeading, StreamCourse } from './streamCourse';
 import MockSittingScreen from '../mockExam/MockSittingScreen';
 import OnboardingCard from './OnboardingCard';
@@ -22,7 +23,7 @@ import AiSetupCard from './AiSetupCard';
 import StartHereCard from './StartHereCard';
 import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
-import { feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
+import { READER_AT_END, feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
 import { ArrowLeft, FolderOpen, History, Loader2, ListTree } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
@@ -203,7 +204,35 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         markFeedCardDone(key);
         // Let the done-state paint first, then glide to the next item.
         requestAnimationFrame(() => advanceFrom(key));
-    }, [markFeedCardDone, advanceFrom]);
+        // A topic closed: the writer moves on to the next one now, and its
+        // lesson is asked for at once rather than at the next task signal.
+        if (key.startsWith('checkpoint-')) void pullFeedUpdates({ force: true });
+    }, [markFeedCardDone, advanceFrom, pullFeedUpdates]);
+
+    // Where new teaching goes when a page is merged (`deliverAhead`): the
+    // first card below the reader's screen, measured at that moment; none
+    // below it means they are at the end of what is loaded.
+    useEffect(() => {
+        setFeedReaderFront(() => {
+            const bottom = Math.min(window.innerHeight, scrollerRef.current?.getBoundingClientRect().bottom ?? Infinity);
+            let front: string | null = null;
+            let top = Infinity;
+            for (const [key, el] of cardRefs.current) {
+                const r = el.getBoundingClientRect();
+                if (r.top >= bottom && r.top < top) { top = r.top; front = key; }
+            }
+            return front ?? (cardRefs.current.size ? READER_AT_END : null);
+        });
+        return () => setFeedReaderFront(null);
+    }, []);
+
+    // Back on the tab after a while: lessons written meanwhile come now, not
+    // at the writer's next signal, which may never come if it finished.
+    useEffect(() => {
+        const onVisible = () => { if (document.visibilityState === 'visible') void pullFeedUpdates(); };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => document.removeEventListener('visibilitychange', onVisible);
+    }, [pullFeedUpdates]);
 
     // Infinite extension: fetch the next batch while the reader approaches the
     // end. The store appends only unseen keys, so this is jank-free.
@@ -287,7 +316,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 }
             }
             const activity = best ? feedCardActivity(best.kind) : null;
-            const nodeId = !best ? null : best.kind === 'flashcard' ? best.card.node_id : best.kind === 'notice' || best.kind === 'lookback' ? null : best.nodeId;
+            const nodeId = !best ? null : best.kind === 'flashcard' ? best.card.node_id : best.kind === 'notice' || best.kind === 'lookback' || best.kind === 'reviews' ? null : best.nodeId;
             setClockKey(activity && nodeId != null ? `${nodeId}|${activity}` : '');
         };
         const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
@@ -336,10 +365,14 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
 
     // A lesson slot waits on the writer, and no task moves when AI is switched
     // off or its model changed: ask again then, or the slot would keep saying
-    // "writing" with nothing writing behind it.
+    // "writing" with nothing writing behind it. So does a course's lessons-end
+    // line saying its next part is being written or could not be (Set up AI
+    // and back, say).
     const aiConfigRev = useStore(s => s.aiConfigRev);
+    const courseNext = useStore(s => s.feedCourseNext);
     const waitingOnWrite = useRef(false);
-    waitingOnWrite.current = lessonWrite != null || Object.keys(lessonWrites).length > 0;
+    waitingOnWrite.current = lessonWrite != null || Object.keys(lessonWrites).length > 0
+        || Object.values(courseNext).some(n => n.state === 'writing' || n.state === 'failed');
     useEffect(() => {
         if (!aiConfigRev || !waitingOnWrite.current) return;
         void pullFeedUpdates();
@@ -650,7 +683,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
             // `relative`, as the cards above: hidden lines stay inside the feed.
             className="relative outline-none"
         >
-            {group.card.kind === 'lookback'
+            {group.card.kind === 'lookback' || group.card.kind === 'reviews'
                 ? renderStandalone(group.card, !!feedDone[group.card.key], handleDone, openLookBack)
                 : <StandaloneHeading>{renderStandalone(group.card, !!feedDone[group.card.key], handleDone, openLookBack)}</StandaloneHeading>}
         </div>
@@ -836,7 +869,8 @@ function chapterCard(card: ChapterCard, done: boolean, onDone: (key: string) => 
 type OpenLookBack = (sittingId: number, projectId: number) => void;
 
 function renderStandalone(card: StandaloneCard, done: boolean, onDone: (key: string) => void, onOpenLookBack: OpenLookBack) {
-    const projectId = card.kind === 'flashcard' ? card.card.project_id : 'projectId' in card ? card.projectId : null;
+    // The lessons' end is the interface speaking, not the course's content.
+    const projectId = card.kind === 'flashcard' ? card.card.project_id : card.kind === 'reviews' ? null : 'projectId' in card ? card.projectId : null;
     return <ContentLang projectId={projectId}>{standaloneCard(card, done, onDone, onOpenLookBack)}</ContentLang>;
 }
 
@@ -850,5 +884,25 @@ function standaloneCard(card: StandaloneCard, done: boolean, onDone: (key: strin
             return <NoticeCard card={card} />;
         case 'lookback':
             return <LookBackCard card={card} done={done} onDone={onDone} onOpen={onOpenLookBack} />;
+        case 'reviews':
+            return <CourseLessonsEnd projectId={card.projectId} />;
     }
+}
+
+/**
+ * Where a course's lessons end and its cards begin, with what comes next for
+ * that course (`feedCourseNext`): Try again retries its next part, Start it now
+ * opens the next topic's own page.
+ */
+function CourseLessonsEnd({ projectId }: { projectId: number }) {
+    const courseNext = useStore(s => s.feedCourseNext[projectId]);
+    const retryCourseNext = useStore(s => s.retryCourseNext);
+    const studyNode = useStore(s => s.studyNode);
+    return (
+        <LessonsEnd
+            next={courseNext}
+            onRetry={() => retryCourseNext(projectId)}
+            onStart={nodeId => studyNode(projectId, nodeId)}
+        />
+    );
 }

@@ -685,6 +685,9 @@ function previousTopicOf(nodeId, projectId, leavesOf) {
 // How many of a finished topic's bank questions one press of Practice asks.
 const PRACTICE_ROUND = 5;
 
+// A course's next open topic outside today's focus (`composeFeed`'s courseNext).
+let nextTopicStmt = null;
+
 /**
  * Compose the next batch of feed cards.
  * excludeKeys: keys the client already holds — never re-served.
@@ -698,6 +701,18 @@ const PRACTICE_ROUND = 5;
  *   `read-N` held, or served on this page); the route's `streamLessonWriter`.
  *   What it answers is returned as `lessonWrites`, by topic: the page draws
  *   "Writing the lesson" in that stand-in's place.
+ * nextLessonOf: on the home and course streams, `(nodeId) => LessonWrite |
+ *   null` for a course's open topic whose next lesson part is still to be
+ *   written (`feedGen.nextLessonWriter`). Asked only for a course whose
+ *   lessons ran out on the page (its `reviews-<course>` marker, served here
+ *   or held), and answered as `courseNext`: the page says there what comes
+ *   next instead of a run of cards with no word on why.
+ * updates: a background pull, not a page asked for by scrolling. Only new
+ *   teaching of the courses already on screen: no flashcard, no course block
+ *   opened, no recall round or look back. Each pull used to bring the next
+ *   page of cards, so a minute of the writer's ticks loaded a day's cards
+ *   nobody had scrolled to, and a lesson written next went under all of them.
+ *   On an empty stream it is an ordinary first page.
  * now: the instant the recall round reads (which topics are fading, how many
  *   days ago); gates pin it, everyone else gets the real one.
  * practice: on a finished topic's page, `{ nodeId, rounds }` after the learner
@@ -707,7 +722,7 @@ const PRACTICE_ROUND = 5;
  *   topic's new version (`feedGen.newVersionState`); without it, a version
  *   asked for counts as being written.
  */
-export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, now = new Date(), courses = [], practice = null, newVersionOf = null } = {}) {
+export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, nextLessonOf = null, updates = false, now = new Date(), courses = [], practice = null, newVersionOf = null } = {}) {
     // The learner's day as the instants it spans: every "today" counter below
     // counts what was stamped inside it (server/studyDay.js).
     const day = studyDay();
@@ -723,7 +738,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     const projectScope = !scoped && Number.isInteger(projectId) && projectId > 0 ? projectId : null;
     const { focus, projectInfos, capacity } = scoped
         ? getFocusForNode(nodeId)
-        : getFocusNodes(projectScope ? { projectId: projectScope } : {});
+        : getFocusNodes(projectScope ? { projectId: projectScope, now } : { now });
     // The topic's first lesson, while the writer is on it, or after it failed.
     // Only on that topic's own page: there the page draws the lesson's slot
     // under the Overview (`lessonSlot`, feedPlacement.ts), and while it is
@@ -1022,8 +1037,13 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         // off would otherwise serve nothing forever — treat it as degraded.
         const stalledSequence = plan && ready.length === 0 && !planDone && !aiEnabled;
         // The writer stored the outline and not yet the lesson: the Overview
-        // still stands in, or a reload mid-write opened on an empty topic.
-        const outlineOnly = write?.nodeId === f.nodeId && plan && ready.length === 0 && consumedLessons === 0;
+        // still stands in, or a reload mid-write opened on an empty topic. On
+        // the home and course streams too, with AI on: there the topic served
+        // nothing at all between its outline and its first part, so the
+        // stream went on to the course's cards with no word of the lesson
+        // coming, and the part, once written, was put after all of them.
+        const outlineOnly = plan && ready.length === 0 && consumedLessons === 0
+            && (write?.nodeId === f.nodeId || (!scoped && aiEnabled));
 
         if ((plan || ready.length) && !stalledSequence && !outlineOnly) {
             // AI path: serve cached generated cards in sequence order, with the
@@ -1343,11 +1363,24 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         ...projectInfos.map(i => i.project.id),
         ...[...due, ...news].map(c => c.card.project_id),
     ])];
-    const blockOrder = [
+    // Ahead of it, a course the page holds a stand-in of (`read-N`) whose
+    // lesson has landed since: the page drew "Writing the lesson" there and
+    // waits for it. Behind another course's block it did not come on the next
+    // page, and that page no longer said the topic was being written, so the
+    // slot turned back into the Overview and the lesson stayed out of reach.
+    const landed = new Set(nodeQueues
+        .filter(q => excluded(`read-${q.f.nodeId}`) && q.cards.some(c => c.kind === 'lesson' && !c.degraded))
+        .map(q => q.f.projectId));
+    const blockOrder = [...new Set([
+        ...urgencyOrder.filter(id => landed.has(id)),
         ...urgencyOrder.filter(id => id === current),
         ...urgencyOrder.filter(id => !opened.has(id)),
         ...urgencyOrder.filter(id => opened.has(id) && id !== current),
-    ];
+    ])];
+    // A background pull (`updates`) serves only the courses on screen, and
+    // only their teaching. On an empty stream it is an ordinary first page.
+    const teachingOnly = updates && !scoped && (homeStream ? held.length > 0 : excludeKeys.size > 0);
+    const courseOnScreen = (pid) => !homeStream || opened.has(pid);
     const poolsBy = (cards) => {
         const by = new Map();
         for (const c of cards) {
@@ -1454,16 +1487,51 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         };
     });
 
+    // --- What comes after a course's lessons ---------------------------------
+    // The course's next open topic outside today's focus: planned for a later
+    // day, or past the focus window's share. Its date only when it is ahead.
+    const today = studyToday({ now });
+    nextTopicStmt ??= db.prepare(`
+        SELECT n.id, n.title, n.role, n.scheduled_start
+        FROM plan_nodes n
+        WHERE n.project_id = ? AND ${OPEN_LEAF} AND NOT ${WAITING_CONTAINER}
+        ORDER BY CASE WHEN n.scheduled_start IS NULL THEN 1 ELSE 0 END, n.scheduled_start ASC, n.id ASC
+    `);
+    const focusIdSet = new Set(focus.map(f => f.nodeId));
+    const nextTopicOf = perCourse((pid) => {
+        if (!projectTeaches(pid)) return null;
+        const row = nextTopicStmt.all(pid).find(r => r.role !== 'pagination' && !focusIdSet.has(r.id));
+        return row ? { nodeId: row.id, title: row.title, date: row.scheduled_start > today ? row.scheduled_start : null } : null;
+    });
+    // A course with a topic still to teach: today's, or a later one.
+    const teachesCourse = (pid) => focus.some(f => f.projectId === pid && f.teachable && !f.closed) || nextTopicOf(pid) != null;
+    // What the page says at a course's marker: the next lesson part being
+    // written (or why it could not be), else the next topic and its day. Not a
+    // topic drawn as "Writing the lesson" on the page: its slot says that
+    // already, and a second "being written" under it repeated it.
+    const nextFor = (pid) => {
+        for (const f of focus) {
+            if (f.projectId !== pid || !f.teachable || f.closed || streamWrites[f.nodeId]) continue;
+            if (excluded(`checkpoint-${f.nodeId}`)) continue;
+            const w = typeof nextLessonOf === 'function' ? nextLessonOf(f.nodeId) : null;
+            if (w) return { ...w, nodeId: f.nodeId, title: f.title };
+        }
+        const later = nextTopicOf(pid);
+        return later ? { state: 'later', ...later } : null;
+    };
+
     // --- Interleave, one block at a time ------------------------------------
     const items = [];
     // The blocks this page reached; one it stopped before is still to come.
     const visited = new Set();
     for (const pid of blockOrder) {
         if (items.length >= limit) break;
+        if (teachingOnly && !courseOnScreen(pid)) continue;
         const head = [];
-        const offer = opensHere(pid) && offerOpen ? offerFor(pid) : null;
+        const opens = !teachingOnly && opensHere(pid);
+        const offer = opens && offerOpen ? offerFor(pid) : null;
         if (offer) head.push(offer);
-        if (opensHere(pid)) head.push(...roundFor(pid));
+        if (opens) head.push(...roundFor(pid));
         // A round is asked as one, under one header: never cut across pages.
         // The page ends before the block instead, and the next one opens it.
         if (head.length && items.length && items.length + head.length > limit) break;
@@ -1480,6 +1548,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         let flashSlot = 0;
 
         const pushFlash = () => {
+            if (teachingOnly) return false;
             flashSlot++;
             const pick = (flashSlot % 3 === 0 && newsHere.length) ? newsHere.shift() : (dueHere.shift() || newsHere.shift());
             if (!pick) return false;
@@ -1496,7 +1565,9 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     // The topic's own new cards come BEFORE its checkpoint: the
                     // checkpoint is the chapter's end, and a topic stream must not
                     // open on "End of chapter" with the topic's first cards under it.
-                    for (let i = 0; i < newsHere.length && items.length < limit - 1;) {
+                    // Not on a pull for teaching only: they come as the reader
+                    // scrolls, with the course's other cards.
+                    for (let i = 0; !teachingOnly && i < newsHere.length && items.length < limit - 1;) {
                         if (newsHere[i].card.node_id === queue.f.nodeId) items.push(...newsHere.splice(i, 1));
                         else i++;
                     }
@@ -1513,6 +1584,24 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         }
 
         // Teaching exhausted — the rest of this course's cards close its block.
+        // A course that teaches opens that run with its marker, once per
+        // stream: the learner is told the lessons stopped here and what comes
+        // next (`courseNext`), not left to wonder why it is all cards now. It
+        // never ends a page alone: with no room for a card after it, the page
+        // ends before it (another course's block must not come in between).
+        if (teachingOnly) continue;
+        const markerKey = `reviews-${pid}`;
+        if (!scoped && (dueHere.length || newsHere.length) && !excluded(markerKey) && teachesCourse(pid)) {
+            // (A page of one is never empty for it: that page would be served forever.)
+            if (items.length && items.length > limit - 2) break;
+            const info = projectInfos.find(i => i.project.id === pid)?.project;
+            const pooled = (dueHere[0] ?? newsHere[0]).card;
+            items.push({
+                key: markerKey, kind: 'reviews', projectId: pid,
+                projectName: info?.name ?? pooled.project_name ?? '',
+                projectColor: info?.color ?? pooled.project_color ?? null,
+            });
+        }
         while (items.length < limit && (dueHere.length || newsHere.length)) {
             if (!pushFlash()) break;
         }
@@ -1547,8 +1636,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // nothing yet to serve, gets what is actually true.
     // A look back offer alone is no stream: the notices below still say why
     // nothing else is there (all but "nothing left", which the offer belies).
+    // A pull for teaching only that found none is no empty stream: the cards
+    // are still there to scroll to, and a notice would land mid-stream.
     const offers = items.filter(i => i.kind === 'lookback');
-    if (!scoped && items.length === offers.length && projectInfos.length > 0) {
+    if (!scoped && !teachingOnly && items.length === offers.length && projectInfos.length > 0) {
         const { topics, cards, open, openTaught, cardsLeft, building } = explainEmpty(projectInfos.map(i => i.project.id));
         // A first page: the learner holds nothing yet. Later, an empty draw just
         // means they hold everything there is, and the stream's own end says so.
@@ -1644,7 +1735,22 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
 
     // `capacity`: the library's week this stream was ranked by, for the
     // header built in the same request (null on one course or one topic).
-    return { items, exhausted, transfers, placements, lessonWrite: write, lessonWrites: streamWrites, capacity: capacity ?? null };
+    // What comes next at each course's marker: on this page or held. Asked
+    // again on every page and pull, so the marker follows the writer.
+    const courseNext = {};
+    if (!scoped) {
+        const marked = new Set(items.filter(c => c.kind === 'reviews').map(c => c.projectId));
+        for (const k of excludeKeys) {
+            const m = /^reviews-(\d+)$/.exec(k);
+            if (m) marked.add(Number(m[1]));
+        }
+        for (const pid of marked) {
+            const next = nextFor(pid);
+            if (next) courseNext[pid] = next;
+        }
+    }
+
+    return { items, exhausted, transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null };
 }
 
 /** Slim header for the feed shell: today's activity, catch-up state, deadline chip. */
