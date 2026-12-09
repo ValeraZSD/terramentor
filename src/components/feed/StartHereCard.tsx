@@ -57,20 +57,33 @@ function FirstCourse() {
     const loadFeed = useStore(s => s.loadFeed);
     const addToast = useStore(s => s.addToast);
     const [sample, setSample] = useState(false);
+    // Whether the card may show yet: once the status answers (or fails), or
+    // after a short wait. Shown at once, a library with no model saw the AI
+    // pitch with Create a course as the primary, then both flipped.
+    const [known, setKnown] = useState(false);
     const [adding, setAdding] = useState(false);
     const live = useRef(true);
+    const added = useRef(false);
     useEffect(() => {
         live.current = true;
-        api.getAIStatus().then(s => { if (live.current) setSample(offersSampleCourse(s)); }).catch(() => { });
-        return () => { live.current = false; };
+        const wait = window.setTimeout(() => setKnown(true), 1500);
+        api.getAIStatus()
+            .then(s => { if (live.current) setSample(offersSampleCourse(s)); })
+            .catch(() => { })
+            .finally(() => { if (live.current) setKnown(true); });
+        return () => { live.current = false; window.clearTimeout(wait); };
     }, []);
     // The stream first: once it holds the lesson, FeedView takes this card
     // away and the lesson stands in its place. Then the course list. A card
-    // still here afterwards (no lesson came back) is free to press again.
+    // still here afterwards (no lesson came back) is free to press again, and
+    // a course already added is only loaded again, never imported twice.
     const openSample = async () => {
         setAdding(true);
         try {
-            await addSampleCourse();
+            if (!added.current) {
+                await addSampleCourse();
+                added.current = true;
+            }
             await loadFeed();
             await loadProjects();
         } catch (e) {
@@ -81,34 +94,42 @@ function FirstCourse() {
     };
     const english = (i18n.resolvedLanguage ?? i18n.language ?? 'en').startsWith('en');
     const rowRef = useRef<HTMLDivElement>(null);
-    const stacked = useRowOrStack(rowRef, sample ? [t("Create a course"), t("Try a sample course")] : [t("Create a course")]);
+    const stacked = useRowOrStack(rowRef, sample ? [t("Create a course"), t("Open the sample course")] : [t("Create a course")]);
     return (
-        <>
-            <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-white">{t("Create your first course")}</p>
-            {/* With no model the AI cannot plan anything yet, so the line
-                speaks for the sample instead, and says its language before the
-                press, not under the buttons. */}
+        // Held invisible (its space kept) until `known`.
+        <div className={known ? undefined : 'invisible'}>
+            {/* With no model the AI cannot plan anything yet, so the heading
+                and its line speak for the sample: what it is about, and its
+                language before the press, not under the buttons. */}
+            <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-white">
+                {sample ? t("A sample course is ready") : t("Create your first course")}
+            </p>
             <p className="mx-auto mt-2 max-w-md text-base text-slate-600 dark:text-slate-300">
                 {!sample
                     ? t("Say what you want to learn. The AI plans the course and writes your first lesson.")
                     : english
-                        ? t("The sample course is ready to study now: lessons, questions and flashcards.")
-                        : t("The sample course, in English, is ready to study now: lessons, questions and flashcards.")}
+                        ? t("A short course on how memory works, with lessons, questions and flashcards.")
+                        : t("A short course in English on how memory works, with lessons, questions and flashcards.")}
             </p>
-            {/* One group: the alternative outlined, the primary last; one row
-                when both fit, else an even stack. The sample is the primary
-                when offered: it is the one that works now (Create a course
-                still opens, says no model is connected, and imports a file). */}
-            <div ref={rowRef} className={stacked ? 'mt-5 flex flex-col gap-2' : 'mt-5 flex flex-wrap justify-center gap-2'}>
-                <Button variant={sample ? 'neutral' : 'primary'} size="lg" block={stacked} disabled={adding} onClick={() => navigate('/projects', { state: { create: true, form: true } })}>
-                    {t("Create a course")}
-                </Button>
-                {sample && (
-                    <Button variant="primary" size="lg" block={stacked} busy={adding} onClick={() => void openSample()}>
-                        {t("Try a sample course")}
+            {/* One group: the alternative outlined, the primary last, both one
+                width; one row when both fit, else an even stack. The sample is
+                the primary when offered: it is the one that works now (Create
+                a course still opens, says no model is connected, and imports
+                a file). The row measures the grid, its one child, at its
+                natural width (w-max, shrink-0): a grid allowed to shrink wraps the
+                labels inside the buttons and never reads as too wide. */}
+            <div ref={rowRef} className={stacked ? 'mt-5' : 'mt-5 flex justify-center'}>
+                <div className={stacked ? 'grid gap-2' : 'grid w-max shrink-0 grid-flow-col auto-cols-fr gap-2'}>
+                    <Button variant={sample ? 'neutral' : 'primary'} size="lg" block disabled={adding} onClick={() => navigate('/projects', { state: { create: true, form: true } })}>
+                        {t("Create a course")}
                     </Button>
-                )}
+                    {sample && (
+                        <Button variant="primary" size="lg" block busy={adding} onClick={() => void openSample()}>
+                            {t("Open the sample course")}
+                        </Button>
+                    )}
+                </div>
             </div>
-        </>
+        </div>
     );
 }

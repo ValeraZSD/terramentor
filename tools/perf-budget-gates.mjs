@@ -282,7 +282,8 @@ const SCREENS = {
     // the page still marked as loading (a lazy route's fallback is aria-busy).
     // The scratch library has no project, so a drawn feed is its empty state;
     // FeedView's "Building your feed…" block has neither that text nor a card.
-    home: `!!document.querySelector('nav') && !!document.querySelector('main') && !document.querySelector('[aria-busy="true"]') && /Create your first course/.test(document.querySelector('main').innerText)`,
+    // With no model (this library) the Start here card offers the sample course.
+    home: `!!document.querySelector('nav') && !!document.querySelector('main') && !document.querySelector('[aria-busy="true"]') && /Create your first course|A sample course is ready/.test(document.querySelector('main').innerText)`,
 };
 
 const PROFILES = {
