@@ -148,6 +148,9 @@ static class Launcher
                 continue;
             }
             if (a.StartsWith("--", StringComparison.Ordinal) || a.Length == 0) { rest.Add(a); continue; }
+            // Only a course file is the file to open; any other word is dropped
+            // like a second file, and never asks for a window of its own.
+            if (!a.EndsWith(".studyvault", StringComparison.OrdinalIgnoreCase)) continue;
             // A file is opened once: one more (two files dropped on the program)
             // is not passed on, or every later "Open" would offer it again.
             if (bare == null) bare = a;

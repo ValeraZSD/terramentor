@@ -74,6 +74,12 @@ const ARGS = [
     [['--open', '--no-window'], null, ['--no-window']],
     [['--open', '', WIN_FILE], WIN_FILE, []],
     [['', '--check'], null, ['', '--check']],
+    // A bare word that names no course file is not the file: it never makes
+    // a run that wanted no window open one.
+    [['notes.txt'], null, []],
+    [['--autostart', 'hello'], null, ['--autostart']],
+    [['notes.txt', WIN_FILE], WIN_FILE, []],
+    [['C:\\Courses\\Dutch.STUDYVAULT'], 'C:\\Courses\\Dutch.STUDYVAULT', []],
 ];
 for (const [argv, want] of ARGS) check(`openRequest ${JSON.stringify(argv)}`, openRequest(argv), want);
 

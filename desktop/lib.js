@@ -636,9 +636,12 @@ export function portRange(start = DEFAULT_PORT, count = PORT_ATTEMPTS) {
 
 /** Flags whose next argument is their value, never a file to open. */
 const VALUE_FLAGS = new Set(['--data-dir', '--port', '--open']);
+/** What a bare argument must name to be taken as the file (server/openedFiles.js OPENABLE). */
+const COURSE_FILE_NAME = /\.studyvault$/i;
 
 /** The file this launch was asked to open, or null. `--open <path>` wins; else
- *  the first argument that is neither a flag nor a flag's value. A flag right
+ *  the first argument that is neither a flag nor a flag's value and names a
+ *  course file, so a stray word never asks for a window of its own. A flag right
  *  after `--open` stays a flag. desktop/wrappers/Launcher.cs `SplitOpenRequest`
  *  is the same rule, and tools/open-file-gates.mjs holds the two together. */
 export function openRequest(argv) {
@@ -654,7 +657,7 @@ export function openRequest(argv) {
         }
         if (VALUE_FLAGS.has(a)) { i++; continue; }
         if (a.startsWith('--')) continue;
-        if (bare == null && a) bare = a;
+        if (bare == null && COURSE_FILE_NAME.test(a)) bare = a;
     }
     return named ?? bare;
 }
