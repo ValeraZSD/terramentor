@@ -56,6 +56,13 @@ writeFileSync(launcher, [
     `    fs.copyFileSync = (from, to, ...rest) => { if (String(to).endsWith('.partial')) throw Object.assign(new Error('held by another program'), { code: 'EBUSY' }); return copy(from, to, ...rest); };`,
     `    syncBuiltinESMExports();`,
     `}`,
+    // GATE_FAIL_CHECKPOINT: the WAL checkpoint before the copy throws (an I/O error).
+    `if (process.env.GATE_FAIL_CHECKPOINT) {`,
+    `    const { createRequire } = await import('node:module');`,
+    `    const Database = createRequire(${JSON.stringify(join(root, 'server', 'database.js'))})('better-sqlite3');`,
+    `    const pragma = Database.prototype.pragma;`,
+    `    Database.prototype.pragma = function (source, ...rest) { if (/wal_checkpoint/i.test(source)) throw Object.assign(new Error('disk I/O error'), { code: 'SQLITE_IOERR' }); return pragma.call(this, source, ...rest); };`,
+    `}`,
     // GATE_DB_MODULE names another copy of the module (the pre-fix one, for the control run).
     `const { default: db } = await import(${JSON.stringify(pathToFileURL(join(root, 'server', process.env.GATE_DB_MODULE || 'database.js')).href)});`,
     'db.close();',
@@ -134,6 +141,22 @@ for (const [label, holdRead] of [['the checkpoint finishes', false], ['a reader 
         (run.stdout || '').split('\n').find((l) => l.includes('Snapshot')) || 'no snapshot line');
     const leftover = readdirSync(scratch).filter((f) => f.includes('.partial'));
     check('…and no half-made copy is left', leftover.length === 0, leftover.join());
+}
+
+// The same for the WAL checkpoint before the copy: an error there is not a
+// refused start either.
+{
+    const ver = '0.0.5-gate';
+    const snap = `${dbPath}.pre-${ver}.bak`;
+    const db = new Database(dbPath);
+    db.prepare("UPDATE settings SET value = ? WHERE key = 'app_version'").run(ver);
+    db.prepare("DELETE FROM settings WHERE key = 'migration_attempt'").run();
+    db.prepare('UPDATE gate_marker SET v = ?').run(`before ${ver}`);
+    db.close();
+    const run = boot({ GATE_FAIL_CHECKPOINT: '1' });
+    check('a checkpoint that fails: the start still succeeds', run.status === 0, (run.stderr || '').slice(0, 300));
+    check('…the snapshot is taken by VACUUM INTO and holds the library', /\(vacuum\)/.test(run.stdout || '') && existsSync(snap) && markerIn(snap) === `before ${ver}`,
+        (run.stdout || '').split('\n').find((l) => l.includes('Snapshot')) || 'no snapshot line');
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle briefly */ }
