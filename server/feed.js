@@ -80,6 +80,10 @@ export const FEED_DEFAULTS = Object.freeze({
     // served. See `pendingMaterial` in feedGen.js.
     prepareCheck: true,
     prepareCards: true,
+    // Draw a written lesson's animations and simulations (its scene briefs)
+    // before the learner reaches them, rather than when the card is on screen
+    // (`pendingVisual` in feedGen.js). One model call each, like a widget.
+    drawAhead: true,
 });
 const FEED_BOUNDS = {
     focusPerProject: [1, 10],
@@ -100,6 +104,7 @@ const FEED_SETTING_KEYS = {
     widgets: 'feed_widgets',
     prepareCheck: 'feed_prepare_check',
     prepareCards: 'feed_prepare_cards',
+    drawAhead: 'feed_draw_ahead',
 };
 
 /** The feed's dials as currently set, defaults filled in, numbers clamped. */

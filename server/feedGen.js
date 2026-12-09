@@ -14,7 +14,9 @@ import { generateMaterial, writeLessonCards, checkLessons, checkWantsLessons, ba
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
-import { recordBuildFailure } from './visualBuilds.js';
+import { autoBuildVerdict, buildFailure, recordBuildFailure } from './visualBuilds.js';
+import { briefsIn, getCachedVisual, visualBriefHash } from './visualAuthor.js';
+import { drawAhead, drawingAhead } from './drawAhead.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
 import { lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
@@ -734,7 +736,9 @@ async function generateStep(target, missing, signal) {
     try {
         await generateOne(target, missing, signal, scope);
     } catch (err) {
-        if (!isTransient(err, signal)) throw err;
+        // A drawing has retried already, inside drawAhead: there a card that
+        // looks during the wait joins the second try instead of missing it.
+        if (missing.type === 'visual' || !isTransient(err, signal)) throw err;
         console.warn(`[FeedGen] Transient failure on "${target.title}" (${missing.type}), retrying once: ${err.message}`);
         await new Promise(r => setTimeout(r, RETRY_DELAY_MS));
         if (signal?.aborted) throw err;
@@ -933,6 +937,48 @@ function pendingWidget(nodeId) {
         const specHash = specHashOf(spec);
         if (getCachedBuild(specHash)) continue; // already built (possibly by chat)
         return { lessonId: lesson.id, spec, specHash, meta };
+    }
+    return null;
+}
+
+// How many of a topic's next unread lessons count as "about to be read": their
+// pictures are drawn before the next lesson is written (runBurst), the rest of
+// the topic's later on.
+const NEAR_VISUAL_LESSONS = 2;
+
+/**
+ * The next scene brief (```animation / ```p5) of an unread lesson of this
+ * topic that has not been drawn, as a `visual` step: the drawing a lesson card
+ * would otherwise make the reader wait for when they scroll to it
+ * (server/drawAhead.js). `near` looks only at the next unread lessons.
+ *
+ * Only a lesson the fact audit has read: one it has not may still be deleted
+ * and written again, and its picture with it. Never a brief that is drawn,
+ * being drawn (here, or by a person's press), or one an unasked build may not
+ * start: a kind switched off, the model gate, a drawing this model already
+ * failed (`autoBuildVerdict`, the terms every unasked build keeps). Stricter
+ * than that verdict on one point: a brief that failed at all, under any model,
+ * is left to the reader's own press. The verdict compares the model that
+ * failed with today's first choice, and a backup that failed is recorded
+ * under its own name: the burst would pick the same brief again at once and
+ * spend a model call on every pass.
+ */
+export function pendingVisual(nodeId, { near = false } = {}) {
+    if (!getFeedSettings().drawAhead) return null;
+    const lessons = db.prepare(`
+        SELECT id, content, meta FROM feed_items
+        WHERE node_id = ? AND kind = 'lesson' AND status = 'ready' AND ${NOT_REPORTED()}
+        ORDER BY seq
+        ${near ? `LIMIT ${NEAR_VISUAL_LESSONS}` : ''}
+    `).all(nodeId);
+    for (const lesson of lessons) {
+        if (!safeParse(lesson.meta)?.factChecked) continue;
+        for (const { kind, brief } of briefsIn(lesson.content)) {
+            const hash = visualBriefHash(kind, brief);
+            if (getCachedVisual(hash) || drawingAhead(hash) || tasks.findByDedupeKey(`visual:${hash}`)) continue;
+            if (buildFailure(hash) || !autoBuildVerdict({ kind, hash }).build) continue;
+            return { type: 'visual', lessonId: lesson.id, kind, brief, hash };
+        }
     }
     return null;
 }
@@ -1269,6 +1315,20 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     // A lesson stored before the fact audit or the drill check existed.
     if (missing.type === 'recheck') {
         await recheckLesson(f, missing, signal);
+        return;
+    }
+    // Drawing a written lesson's scene brief: no teaching context either. A
+    // drawing the model got wrong is recorded and ends the step quietly (the
+    // card offers Draw it, saying why); one that could record nothing (the
+    // endpoint down or busy) is thrown by drawAhead, so the burst backs off.
+    if (missing.type === 'visual') {
+        // Its one retry after a transient failure is drawAhead's own (see
+        // generateStep), so the drawing stays joinable through the wait.
+        const out = await drawAhead({
+            kind: missing.kind, brief: missing.brief, hash: missing.hash, signal,
+            retry: { when: (err) => isTransient(err, signal), delayMs: RETRY_DELAY_MS },
+        });
+        if (out.failed) console.warn(`[FeedGen] Drawing ahead failed for "${f.title}" (${missing.kind}): ${out.error?.message}`);
         return;
     }
     // Compiling an already-written widget spec needs no teaching context.
@@ -1975,10 +2035,13 @@ async function runBurst() {
             // material, no lesson cards, no re-checks. Once taught, an open
             // topic's lesson cards come next: they are served on its page
             // before its checkpoint.
+            // The pictures of the part the reader is on come before the next
+            // part is written: they are on the page now, the next part is not.
             let hit = pickTarget(wanted, f => {
                 const step = nextMissing(f.nodeId, { lessonsOnly: f.closed });
                 if (creating) return step && !TEACHING_STEPS.has(step.type) ? null : step;
-                return step ?? (f.closed ? null : pendingLessonCards(f.nodeId));
+                const near = f.closed ? null : pendingVisual(f.nodeId, { near: true });
+                return near ?? step ?? (f.closed ? null : pendingLessonCards(f.nodeId));
             }, f => {
                 if (f.closed) { requested.delete(f.nodeId); closedAsked.delete(f.nodeId); }
                 else if (!creating && !pendingMaterial(f.nodeId)) requested.delete(f.nodeId);
@@ -2008,6 +2071,12 @@ async function runBurst() {
             // full, because they enrich cards ALREADY in the buffer (gating them
             // on buffer depth would mean the card is served before its build).
             const buffer = bufferStatus(teachable.map(x => x.nodeId));
+            // The animations of the next unread lessons, before another lesson
+            // is written: a reader who scrolls to one finds it drawn instead of
+            // a model call starting there. Only the next few lessons per topic,
+            // so an old library's backlog of undrawn briefs (the far tier
+            // below) cannot hold back the lessons themselves.
+            if (!hit) hit = pickTarget(teachable, f => pendingVisual(f.nodeId, { near: true }));
             if (!hit && !buffer.full) {
                 hit = pickTarget(teachable, f => nextMissing(f.nodeId));
             }
@@ -2049,6 +2118,8 @@ async function runBurst() {
                     return m?.type === 'practice' ? m : null;
                 });
             }
+            // The rest of these topics' animations, further down their lessons.
+            if (!hit) hit = pickTarget(teachable, f => pendingVisual(f.nodeId));
             if (!hit) {
                 hit = pickTarget(teachable, f => {
                     const w = pendingWidget(f.nodeId);
@@ -2096,11 +2167,16 @@ async function runBurst() {
             handle.setProject(target.projectId, target.projectName, target.projectColor);
             const detail = missing.type === 'plan' ? 'outline'
                 : missing.type === 'widget' ? 'building widget'
+                : missing.type === 'visual' ? (missing.kind === 'p5' ? 'drawing simulation' : 'drawing animation')
                 : missing.type === 'material' ? (missing.kind === 'flashcards' ? 'flashcards' : 'mastery check')
                 : missing.type === 'verify' ? 'checking a question'
                 : missing.type === 'recheck' ? 'checking a lesson'
                 : missing.type === 'bank-map' ? 'placing questions by part'
                 : `${missing.type} ${missing.i}`;
+            // A card already on screen for this brief watches for a task with
+            // its build key and looks again when one starts: its lookup then
+            // joins this drawing (routes/visuals.js) instead of waiting idle.
+            handle.building(missing.type === 'visual' ? `visual:${missing.hash}` : null);
             handle.update({
                 // Capped at 99 while work remains: settle() writes the real 100
                 // when the burst finishes, and a chip reading 100% next to a
@@ -2109,7 +2185,11 @@ async function runBurst() {
                 message: `${buffer.ready}/${buffer.total} lessons ready · ${target.title} — ${detail}`,
             });
 
-            await generateStep(target, missing, controller.signal);
+            try {
+                await generateStep(target, missing, controller.signal);
+            } finally {
+                if (missing.type === 'visual') handle.building(null);
+            }
             consecutiveFailures = 0;
         }
         if (handle) {

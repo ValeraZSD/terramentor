@@ -1,0 +1,467 @@
+// tools/draw-ahead-gates.mjs — a lesson's animations are drawn before the
+// reader reaches them.
+//
+// Run:  node tools/draw-ahead-gates.mjs
+//
+// WHY. A lesson's ```animation and ```p5 fences hold scene briefs, and a
+// lesson card mounts them with autoBuild off: the card looks the drawing up
+// and, on a miss, offers "Draw it". So the reader met a model call at the
+// exact moment they reached the picture. The feed generator now draws a
+// lesson's briefs in the background (server/drawAhead.js, the `visual` step in
+// server/feedGen.js), on the terms every unasked build keeps
+// (server/visualBuilds.js). What this holds:
+//
+//   1. `pendingVisual` picks the next undrawn brief of an unread, fact-checked
+//      lesson in reading order, and never: a read or reported lesson, one the
+//      fact audit has not read, a finished spec, a drawn brief, a brief a
+//      person's build is already drawing, a kind switched off, a kind the
+//      model gate withholds, a brief any model already failed (a backup's
+//      failure too), or anything with the setting off. `near` looks only at
+//      the next unread lessons.
+//   2. `drawAhead` caches the drawing (the card's lookup then answers at once)
+//      and clears an old failure; a drawing the model got wrong is recorded
+//      once and never picked again; an outage records nothing and is thrown,
+//      so the burst backs off; a cancelled one records nothing.
+//   3. A card's lookup, or a press of Draw it, while the drawing runs JOINS it
+//      through the real endpoint: progress, then the drawing, and still one
+//      model call. A lookup joined to a drawing that fails ends as a miss
+//      that names the failure; a press ends as an error. A transient failure
+//      gets one retry inside drawAhead, still listed through the wait, so a
+//      lookup then joins the second try.
+//   4. The feed's task carries the build key while it draws, so a card already
+//      on screen sees its drawing start and looks again.
+//   5. runBurst asks for it in the right places (asserted at source).
+//
+// Deterministic: a scratch library, a stub model on loopback through the
+// app's own AI_BASE_URL override; nothing reaches a real model.
+
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+
+const scratch = mkdtempSync(join(tmpdir(), 'draw-ahead-gates-'));
+process.env.DB_PATH = join(scratch, 'gate.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const section = (name) => console.log(`\n--- ${name} ---`);
+const tick = (ms = 10) => new Promise(r => setTimeout(r, ms));
+const until = async (cond, ms = 4000) => {
+    const end = Date.now() + ms;
+    while (!cond() && Date.now() < end) await tick(10);
+    return cond();
+};
+// A broken join can leave a held call nobody releases: say so, never hang.
+setTimeout(() => {
+    console.log(`  FAIL  the gate did not finish within 3 minutes (a drawing or a request never ended)\n\ndraw-ahead gates: ${pass} passed, ${fail + 1} failed`);
+    process.exit(1);
+}, 180_000).unref();
+
+// ---------------------------------------------------------------------------
+// The stub model: only the specialist drawer is part of this gate.
+//   draw   a finished SVG, streamed
+//   junk   words, no <svg> and no setup(): the model got the drawing wrong
+//   busy   HTTP 503 every time: the endpoint, not the brief
+//   hold   streams a first chunk, then waits for `release()` (which lets
+//          every held call go, so a second call made by mistake cannot hang)
+// and `busyFor`: whatever the mode, the next N calls answer 503 first.
+// ---------------------------------------------------------------------------
+const SVG = '<svg viewBox="0 0 100 60" xmlns="http://www.w3.org/2000/svg"><circle cx="20" cy="30" r="6" fill="#0e7490"><animate attributeName="cx" values="20;80;20" dur="3s" repeatCount="indefinite"/></circle></svg>';
+let mode = 'draw';
+let holdThen = 'draw';
+let busyFor = 0;
+const heldCalls = [];
+const release = () => { for (const go of heldCalls.splice(0)) go(); };
+const drawCalls = [];
+const stub = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', async () => {
+        let parsed = {};
+        try { parsed = JSON.parse(body); } catch { /* not JSON */ }
+        const user = (parsed.messages || []).find(m => m.role === 'user')?.content || '';
+        if (!/^Scene brief:/.test(String(user))) {
+            res.writeHead(400, { 'content-type': 'application/json' });
+            res.end('{"error":{"message":"stub: not part of this gate"}}');
+            return;
+        }
+        drawCalls.push(user);
+        if (mode === 'busy' || busyFor > 0) {
+            if (busyFor > 0) busyFor--;
+            res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '0' });
+            res.end('{"error":{"message":"stub: 503 the model is busy"}}');
+            return;
+        }
+        const held = mode === 'hold';
+        const kindOf = held ? holdThen : mode;
+        const content = kindOf === 'junk' ? 'I would draw a circle moving right.' : SVG;
+        const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+        if (parsed.stream === true) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            chunk({ choices: [{ delta: { content: content.slice(0, 30) } }] });
+            if (held) await new Promise(r => { heldCalls.push(r); });
+            chunk({ choices: [{ delta: { content: content.slice(30) } }] });
+            chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+            chunk({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 } });
+            res.end('data: [DONE]\n\n');
+            return;
+        }
+        if (held) await new Promise(r => { heldCalls.push(r); });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 50 } }));
+    });
+});
+await new Promise(r => stub.listen(0, '127.0.0.1', r));
+process.env.AI_PROVIDER = 'openai';
+process.env.AI_BASE_URL = `http://127.0.0.1:${stub.address().port}/v1`;
+process.env.AI_MODEL = 'stub-model';
+process.env.AI_API_KEY = 'stub-key';
+
+const B = new URL('../server/', import.meta.url).href;
+const { default: db } = await import(B + 'database.js');
+if (!String(db.name).startsWith(scratch)) { console.error(`refusing to run: the database is ${db.name}, not the scratch library`); process.exit(2); }
+const setSetting = (k, v) => db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+).run(k, v);
+setSetting('ai_enabled', 'true');
+// The model gate sizes a model it knows; this stub it does not, so it is told.
+setSetting('visual_tier', 'full');
+
+const { pendingVisual } = await import(B + 'feedGen.js');
+const { drawAhead, drawingAhead } = await import(B + 'drawAhead.js');
+const { getCachedVisual, visualBriefHash } = await import(B + 'visualAuthor.js');
+const vb = await import(B + 'visualBuilds.js');
+const { getFeedSettings } = await import(B + 'feed.js');
+const tasks = await import(B + 'tasks.js');
+
+// ---------------------------------------------------------------------------
+// Fixtures: one topic, its lessons in reading order.
+// ---------------------------------------------------------------------------
+const PROSE = 'A wave carries energy along a rope while each piece of the rope only moves up and down.';
+const brief = (what) => `Shows: ${what}.\nDraw: a rope across the scene.\nMoves: a crest travels left to right.\nNotice: the dot only bobs.`;
+const fence = (lang, body) => '```' + lang + '\n' + body + '\n```';
+const READ = brief('a lesson already read');
+const ANIM = brief('a transverse wave on a rope');
+const SIM = 'Shows: a mass on a spring.\nControls: none.\nMoves: the mass oscillates.\nNotice: the period does not depend on the amplitude.';
+const UNCHECKED = brief('a lesson the fact audit has not read');
+const REPORTED = brief('a lesson the reader reported');
+const LATER = brief('a lesson further down the topic');
+
+const project = Number(db.prepare(`INSERT INTO projects (name, content_language) VALUES ('Waves', 'en')`).run().lastInsertRowid);
+const node = Number(db.prepare('INSERT INTO nodes (project_id, title, description) VALUES (?, ?, ?)').run(project, 'Transverse waves', 'How a wave moves along a rope.').lastInsertRowid);
+const lesson = (seq, status, content, meta = { factChecked: true }, result = null) => Number(db.prepare(
+    `INSERT INTO feed_items (node_id, kind, seq, content, meta, status, result) VALUES (?, 'lesson', ?, ?, ?, ?, ?)`,
+).run(node, seq, content, JSON.stringify(meta), status, result).lastInsertRowid);
+
+lesson(1, 'consumed', [PROSE, fence('animation', READ)].join('\n\n'));
+const l2 = lesson(3, 'ready', [PROSE, fence('animation', ANIM), 'Now the spring.', fence('simulation', SIM), 'The same holds for sound.'].join('\n\n'));
+lesson(5, 'ready', [PROSE, fence('animation', UNCHECKED)].join('\n\n'), {});
+lesson(7, 'ready', [PROSE, fence('animation', REPORTED)].join('\n\n'), { factChecked: true }, JSON.stringify({ reported: true }));
+lesson(9, 'ready', [PROSE, fence('animation', SVG)].join('\n\n'));
+const l6 = lesson(11, 'ready', [PROSE, fence('anim', LATER)].join('\n\n'));
+
+const hA = visualBriefHash('animation', ANIM);
+const hS = visualBriefHash('p5', SIM);
+const hL = visualBriefHash('animation', LATER);
+const MODEL = 'stub-model';
+const picked = (opts) => { const p = pendingVisual(node, opts); return p ? { type: p.type, kind: p.kind, hash: p.hash, lessonId: p.lessonId } : null; };
+const want = (kind, hash, lessonId) => ({ type: 'visual', kind, hash, lessonId });
+const eq = (label, got, wanted) => check(label, JSON.stringify(got) === JSON.stringify(wanted), `got ${JSON.stringify(got)}, want ${JSON.stringify(wanted)}`);
+
+section('1. what pendingVisual picks');
+check('the setting defaults to on, like the other prepare-ahead switches', getFeedSettings().drawAhead === true, JSON.stringify(getFeedSettings()));
+eq('the first undrawn brief of the first unread lesson, read as the renderer reads it', picked(), want('animation', hA, l2));
+check('…and it hands over the brief itself, word for word', pendingVisual(node)?.brief === ANIM, JSON.stringify(pendingVisual(node)?.brief));
+
+setSetting('feed_draw_ahead', 'false');
+check('switched off in Settings: nothing is drawn ahead', getFeedSettings().drawAhead === false && pendingVisual(node) === null);
+setSetting('feed_draw_ahead', 'true');
+
+setSetting('visual_kinds_off', 'animation');
+eq('animations switched off: the simulation beside it is next (`simulation` is a p5 fence)', picked(), want('p5', hS, l2));
+setSetting('visual_tier', 'basic');
+eq('…and with the model gate at basic, no simulation either', picked(), null);
+setSetting('visual_tier', 'full');
+setSetting('visual_kinds_off', '');
+
+vb.recordBuildFailure({ hash: hA, kind: 'animation', error: new Error('no <svg> element in the output'), model: MODEL });
+eq('a brief this model already failed is not drawn again unasked', picked(), want('p5', hS, l2));
+vb.clearBuildFailure(hA);
+// A backup model's failure is recorded under the backup's name, and the
+// unasked-build verdict compares with today's first choice, so it would say
+// "build": the burst would pick the same brief on every pass, a call each time.
+vb.recordBuildFailure({ hash: hA, kind: 'animation', error: new Error('no <svg> element in the output'), model: 'backup/model' });
+check('a brief a backup model failed passes the unasked-build verdict (it compares with today\'s model)…', vb.autoBuildVerdict({ kind: 'animation', hash: hA }).build === true, JSON.stringify(vb.autoBuildVerdict({ kind: 'animation', hash: hA })));
+eq('…but is not drawn ahead either: a failure under any model is left to the reader\'s own press', picked(), want('p5', hS, l2));
+vb.clearBuildFailure(hA);
+
+const held = { release: null };
+const { task: learnerTask } = tasks.createTask({
+    kind: 'visual', label: 'Animation', origin: { surface: 'feed' }, dedupeKey: `visual:${hA}`,
+    run: ({ signal }) => new Promise((resolve) => { held.release = resolve; signal.addEventListener('abort', () => resolve({ cancelled: true })); }),
+});
+await until(() => tasks.findByDedupeKey(`visual:${hA}`));
+eq('a brief a person\'s build is already drawing is left to it', picked(), want('p5', hS, l2));
+tasks.cancelTask(learnerTask.id);
+held.release?.({ cancelled: true });
+await until(() => !tasks.findByDedupeKey(`visual:${hA}`));
+
+db.prepare(`INSERT INTO visual_builds (brief_hash, kind, brief, spec, model) VALUES (?, 'animation', ?, ?, ?)`).run(hA, ANIM, SVG, MODEL);
+eq('a drawn brief is skipped', picked(), want('p5', hS, l2));
+db.prepare('INSERT INTO visual_builds (brief_hash, kind, brief, spec, model) VALUES (?, ?, ?, ?, ?)').run(hS, 'p5', SIM, 'function setup(){} function draw(){ background(0); }', MODEL);
+eq('with the near lessons drawn, `near` has nothing (the unchecked lesson waits for its audit)', picked({ near: true }), null);
+eq('…while the whole topic still has a brief further down (a reported lesson and a finished SVG are skipped)', picked(), want('animation', hL, l6));
+check('…and that later brief came from an `anim` fence', pendingVisual(node)?.brief === LATER);
+check('a read lesson\'s brief is never picked', ![hA, hS, hL].includes(visualBriefHash('animation', READ)) && pendingVisual(node)?.hash !== visualBriefHash('animation', READ));
+db.prepare('DELETE FROM visual_builds').run();
+
+// The server reads a lesson's fences to find its briefs; the card reads the
+// same fences to render them. A fence name one side knows and the other does
+// not is a picture drawn for nothing, or one never drawn ahead.
+const registrySrc = readFileSync(new URL('../src/components/visuals/registry.ts', import.meta.url), 'utf8');
+const aliasBlock = registrySrc.slice(registrySrc.indexOf('const ALIASES'), registrySrc.indexOf('};', registrySrc.indexOf('const ALIASES')));
+const clientFences = [...aliasBlock.matchAll(/^\s*'?([\w-]+)'?\s*:\s*'(animation|p5)'/gm)].map(m => `${m[1]}=${m[2]}`).sort();
+const authorSrc = readFileSync(new URL('../server/visualAuthor.js', import.meta.url), 'utf8');
+const serverFences = [...authorSrc.matchAll(/\['([\w-]+)', '(animation|p5)'\]/g)].map(m => `${m[1]}=${m[2]}`).sort();
+check('the client names animation and p5 fences at all (this check reads its source)', clientFences.length >= 2, String(clientFences.length));
+eq('the server reads exactly the fence names the card renders as animation or p5', serverFences, clientFences);
+const { briefsIn } = await import(B + 'visualAuthor.js');
+const found = clientFences.map((pair) => {
+    const [name, kind] = pair.split('=');
+    const got = briefsIn(fence(name, kind === 'p5' ? SIM : ANIM));
+    return `${name}=${got[0]?.kind ?? 'none'}`;
+}).sort();
+eq('…and finds a brief under each of them', found, clientFences);
+
+section('2. drawAhead');
+vb.recordBuildFailure({ hash: hA, kind: 'animation', error: new Error('an old failure'), model: 'another/model' });
+mode = 'draw';
+drawCalls.length = 0;
+const drawn = await drawAhead({ kind: 'animation', brief: ANIM, hash: hA });
+check('one model call draws it', drawCalls.length === 1, `${drawCalls.length} calls`);
+check('the drawing is cached under the brief\'s hash (the card\'s lookup finds it)', /<svg/.test(getCachedVisual(hA)?.spec || '') && drawn?.spec === getCachedVisual(hA)?.spec, JSON.stringify(drawn));
+check('…and an old failure on record is cleared', vb.buildFailure(hA) === null, JSON.stringify(vb.buildFailure(hA)));
+check('…and nothing is left marked as drawing', drawingAhead(hA) === null);
+eq('so pendingVisual moves on', picked(), want('p5', hS, l2));
+
+mode = 'junk';
+drawCalls.length = 0;
+const junk = await drawAhead({ kind: 'p5', brief: SIM, hash: hS });
+check('a drawing the model got wrong is returned as failed, not thrown', junk?.failed === true && drawCalls.length === 1, JSON.stringify(junk));
+check('…recorded against this model, with the reason', vb.buildFailure(hS)?.model === MODEL && /setup/.test(vb.buildFailure(hS)?.reason || ''), JSON.stringify(vb.buildFailure(hS)));
+check('…and not cached', !getCachedVisual(hS));
+check('…so it is not picked again', pendingVisual(node)?.hash !== hS, JSON.stringify(picked()));
+
+mode = 'busy';
+drawCalls.length = 0;
+let thrown = null;
+try { await drawAhead({ kind: 'animation', brief: LATER, hash: hL }); } catch (err) { thrown = err; }
+check('an endpoint that is down is thrown, so the burst backs off', !!thrown, 'nothing thrown');
+// The AI layer's own tries on a 503, one attempt's worth (the retry below
+// counts in these).
+const perAttempt = drawCalls.length;
+check('…after the AI layer\'s own tries (one attempt\'s worth of calls is known)', perAttempt >= 1, String(perAttempt));
+check('…and records nothing against the brief', vb.buildFailure(hL) === null, JSON.stringify(vb.buildFailure(hL)));
+check('…so it is drawn once the endpoint is back', pendingVisual(node)?.hash === hL, JSON.stringify(picked()));
+
+mode = 'hold'; holdThen = 'draw';
+drawCalls.length = 0;
+const ac = new AbortController();
+const cancelling = drawAhead({ kind: 'animation', brief: LATER, hash: hL, signal: ac.signal });
+await until(() => drawCalls.length === 1);
+check('while it runs, the brief is marked as drawing', !!drawingAhead(hL));
+check('…and pendingVisual does not pick it a second time', pendingVisual(node)?.hash !== hL, JSON.stringify(picked()));
+ac.abort();
+release?.();
+const cancelled = await cancelling.catch(err => ({ threw: err.message }));
+check('a cancelled drawing ends quietly', cancelled?.cancelled === true, JSON.stringify(cancelled));
+check('…records nothing and caches nothing', vb.buildFailure(hL) === null && !getCachedVisual(hL));
+
+section('3. a card that looks while the drawing runs joins it');
+const { createApp } = await import('../server/app.js');
+const appServer = createServer(createApp());
+await new Promise(r => appServer.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${appServer.address().port}`;
+/** POST to the authoring endpoint and collect its SSE frames as they arrive. */
+const post = (body, frames) => fetch(`${base}/api/ai/visual/author`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+}).then(async (res) => {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let at;
+        while ((at = buf.indexOf('\n\n')) !== -1) {
+            const line = buf.slice(0, at); buf = buf.slice(at + 2);
+            if (line.startsWith('data: ')) frames.push(JSON.parse(line.slice(6)));
+        }
+    }
+    return res.headers.get('x-build-key');
+});
+/** The card's lookup on mount: the cache, or a drawing already running. */
+const lookup = (kind, text, frames) => post({ kind, brief: text, cacheOnly: true }, frames);
+/** The card's Draw it: the same request, asking for the drawing. */
+const press = (kind, text, frames) => post({ kind, brief: text }, frames);
+
+mode = 'hold'; holdThen = 'draw';
+drawCalls.length = 0;
+const ahead = drawAhead({ kind: 'animation', brief: LATER, hash: hL });
+await until(() => drawCalls.length === 1);
+const frames = [];
+const looked = lookup('animation', LATER, frames);
+await until(() => frames.some(f => f.status === 'running'));
+check('the lookup is told the drawing is running', frames.some(f => f.status === 'running'), JSON.stringify(frames));
+await until(() => frames.some(f => typeof f.progress === 'number' || typeof f.thinking === 'number'), 1500);
+check('…and how far it has got', frames.some(f => typeof f.progress === 'number'), JSON.stringify(frames));
+check('…and it has not ended as a miss', !frames.some(f => f.miss));
+release();
+const key = await looked;
+await ahead;
+const done = frames.find(f => f.done);
+check('then it gets the drawing', !!done && /<svg/.test(done.spec || ''), JSON.stringify(frames.slice(-2)));
+check('…from the same single model call', drawCalls.length === 1, `${drawCalls.length} calls`);
+check('…and the answer names its build, as every lookup does', key === `visual:${hL}`, String(key));
+const again = [];
+await lookup('animation', LATER, again);
+check('the next lookup answers from the cache', again.length === 1 && again[0].done && again[0].cached === true, JSON.stringify(again));
+
+const SIM2 = 'Shows: a pendulum.\nMoves: it swings.\nNotice: the period stays the same.';
+const hS2 = visualBriefHash('p5', SIM2);
+mode = 'hold'; holdThen = 'junk';
+drawCalls.length = 0;
+const failing = drawAhead({ kind: 'p5', brief: SIM2, hash: hS2 });
+await until(() => drawCalls.length === 1);
+const failFrames = [];
+const lookedFail = lookup('p5', SIM2, failFrames);
+await until(() => failFrames.some(f => f.status === 'running'));
+release();
+await lookedFail;
+await failing;
+const miss = failFrames.find(f => f.miss);
+check('a joined drawing that fails ends as a miss, not an error', !!miss && !failFrames.some(f => f.error), JSON.stringify(failFrames));
+check('…naming why, so the card can say its last drawing failed', /setup/.test(miss?.lastError || ''), JSON.stringify(miss));
+
+// A press of Draw it while the drawing runs (between the card's lookup and
+// the feed starting the drawing) joins it as well: one picture, one call.
+const PRESSED = brief('a standing wave between two posts');
+const hP = visualBriefHash('animation', PRESSED);
+mode = 'hold'; holdThen = 'draw';
+drawCalls.length = 0;
+const aheadP = drawAhead({ kind: 'animation', brief: PRESSED, hash: hP });
+await until(() => drawCalls.length === 1);
+const pressFrames = [];
+const pressed = press('animation', PRESSED, pressFrames);
+await until(() => pressFrames.some(f => f.status === 'running'));
+check('a press while the drawing runs joins it: it is told the drawing is running', pressFrames.some(f => f.status === 'running'), JSON.stringify(pressFrames));
+release();
+await pressed;
+await aheadP;
+check('…then gets the drawing', pressFrames.some(f => f.done && /<svg/.test(f.spec || '')), JSON.stringify(pressFrames.slice(-2)));
+check('…and the model was called once, not once more for the press', drawCalls.length === 1, `${drawCalls.length} calls`);
+
+const SIM3 = 'Shows: two pendulums joined by a spring.\nMoves: the swing passes from one to the other.\nNotice: the total stays the same.';
+const hS3 = visualBriefHash('p5', SIM3);
+mode = 'hold'; holdThen = 'junk';
+drawCalls.length = 0;
+const failingP = drawAhead({ kind: 'p5', brief: SIM3, hash: hS3 });
+await until(() => drawCalls.length === 1);
+const pressFail = [];
+const pressedFail = press('p5', SIM3, pressFail);
+await until(() => pressFail.some(f => f.status === 'running'));
+release();
+await pressedFail;
+await failingP;
+const pressError = pressFail.find(f => f.error);
+check('a press joined to a drawing that fails gets an error, not a miss (the card reads a miss as an empty drawing)', !!pressError && !pressFail.some(f => f.miss), JSON.stringify(pressFail));
+check('…naming why', /setup/.test(pressError?.error || ''), JSON.stringify(pressError));
+check('…and still one model call', drawCalls.length === 1, `${drawCalls.length} calls`);
+
+// A transient failure gets its one retry inside drawAhead, with the drawing
+// still listed through the wait: a card that looks then joins the second try
+// instead of missing it and offering a press that would pay again.
+const { isTransient } = await import(B + 'feedGen.js');
+const RETRIED = brief('a wave that reflects at a wall');
+const hR = visualBriefHash('animation', RETRIED);
+mode = 'draw'; busyFor = perAttempt;
+drawCalls.length = 0;
+const asked = [];
+const retryOn = (delayMs) => ({ when: (err) => { asked.push(String(err?.message || '')); return isTransient(err); }, delayMs });
+const retrying = drawAhead({ kind: 'animation', brief: RETRIED, hash: hR, retry: retryOn(600) })
+    .catch(err => ({ threw: String(err?.message || err) }));
+await until(() => asked.length === 1);
+check('a 503 that outlasted the AI layer\'s own tries is offered for the one retry, as transient', asked.length === 1 && /503/.test(asked[0]), JSON.stringify(asked));
+check('…and through the wait the brief is still listed as drawing', !!drawingAhead(hR) && drawCalls.length === perAttempt, `listed ${!!drawingAhead(hR)}, ${drawCalls.length} calls`);
+const waitFrames = [];
+const lookedWait = lookup('animation', RETRIED, waitFrames);
+await until(() => waitFrames.some(f => f.status === 'running'));
+check('…so a lookup during the wait joins it, not a miss', waitFrames.some(f => f.status === 'running') && !waitFrames.some(f => f.miss), JSON.stringify(waitFrames));
+const retriedOut = await retrying;
+await lookedWait;
+check('the second try draws it, and the lookup gets that drawing', /<svg/.test(retriedOut?.spec || '') && waitFrames.some(f => f.done && f.spec === retriedOut.spec), JSON.stringify(waitFrames.slice(-2)));
+check('…in exactly one more try', asked.length === 1 && drawCalls.length === perAttempt + 1, `asked ${asked.length}, ${drawCalls.length} calls`);
+check('…recording no failure', vb.buildFailure(hR) === null, JSON.stringify(vb.buildFailure(hR)));
+
+const DOWN = brief('a wave meeting a denser rope');
+const hD = visualBriefHash('animation', DOWN);
+mode = 'busy';
+drawCalls.length = 0; asked.length = 0;
+let downThrown = null;
+try { await drawAhead({ kind: 'animation', brief: DOWN, hash: hD, retry: retryOn(50) }); } catch (err) { downThrown = err; }
+check('an endpoint still down after the retry is thrown after that one retry, no more', !!downThrown && asked.length === 1 && drawCalls.length === 2 * perAttempt, `thrown ${!!downThrown}, asked ${asked.length}, ${drawCalls.length} calls`);
+check('…recording nothing, and nothing left listed', vb.buildFailure(hD) === null && drawingAhead(hD) === null);
+mode = 'draw';
+appServer.closeAllConnections?.();
+await new Promise(r => appServer.close(r));
+
+section('4. the feed\'s task names the build it is drawing');
+const handle = tasks.registerExternal({ kind: 'feed', label: 'Preparing feed lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
+const chip = () => tasks.listTasks().find(t => t.id === handle.id);
+check('a feed task names no build by default', chip()?.buildKey === null, JSON.stringify(chip()?.buildKey));
+handle.building?.(`visual:${hA}`);
+check('while it draws a brief, it carries that brief\'s build key', chip()?.buildKey === `visual:${hA}`, JSON.stringify(chip()?.buildKey));
+handle.building?.(null);
+check('…and drops it when the step ends', chip()?.buildKey === null, JSON.stringify(chip()?.buildKey));
+check('a build key on a feed task is not a dedupe key: a lookup never attaches to the feed\'s own stream', tasks.findByDedupeKey(`visual:${hA}`) === null);
+handle.finish();
+
+section('5. runBurst asks for it in the right places');
+const src = readFileSync(new URL('../server/feedGen.js', import.meta.url), 'utf8');
+const burst = src.slice(src.indexOf('async function runBurst()'), src.indexOf('export async function generateForNode'));
+const wantedFind = burst.slice(burst.indexOf('let hit = pickTarget(wanted'), burst.indexOf('const wantedOpen'));
+check('a topic the reader opened draws the part they are on before writing the next',
+    /pendingVisual\(f\.nodeId/.test(wantedFind) && wantedFind.indexOf('pendingVisual(') > wantedFind.indexOf('if (creating)'), wantedFind.slice(0, 400));
+check('…never while a course is being created (only teaching steps run then)', wantedFind.indexOf('if (creating)') < wantedFind.indexOf('pendingVisual('));
+const nearAt = burst.search(/pickTarget\(teachable, f => pendingVisual\(f\.nodeId, \{ near: true \}\)\)/);
+const writeAt = burst.indexOf('if (!hit && !buffer.full)');
+check('the next unread lessons of the focus window are drawn before more lessons are written', nearAt !== -1 && writeAt !== -1 && nearAt < writeAt, `near ${nearAt}, write ${writeAt}`);
+const farAt = burst.search(/pickTarget\(teachable, f => pendingVisual\(f\.nodeId\)\)/);
+check('…and the rest of the topic\'s briefs later, beside the widget builds', farAt !== -1 && farAt > burst.indexOf('m?.type === \'practice\''), `far ${farAt}`);
+check('the step names what it does on the chip, and carries the build key while it draws',
+    /missing\.type === 'visual' \? \(missing\.kind === 'p5' \? 'drawing simulation' : 'drawing animation'\)/.test(burst)
+    && /handle\.building\(missing\.type === 'visual' \? `visual:\$\{missing\.hash\}` : null\)/.test(burst));
+const step = src.slice(src.indexOf("if (missing.type === 'visual')"), src.indexOf("if (missing.type === 'widget')"));
+check('the step draws through drawAhead, handing it the feed\'s one transient retry', /await drawAhead\(/.test(step) && /retry: \{ when: \(err\) => isTransient\(err, signal\), delayMs: RETRY_DELAY_MS \}/.test(step), step.slice(0, 400));
+const gen = src.slice(src.indexOf('async function generateStep'), src.indexOf('const interactiveWorkActive'));
+check('…and generateStep does not retry a drawing a second time around it', /if \(missing\.type === 'visual' \|\| !isTransient\(err, signal\)\) throw err;/.test(gen), gen.slice(0, 500));
+const route = readFileSync(new URL('../server/routes/visuals.js', import.meta.url), 'utf8');
+const front = route.slice(route.indexOf('function answerBuildRequest'), route.indexOf('function trackedBuild'));
+check('the endpoint joins a drawing ahead for a lookup and a press alike (never a repair), after a running task',
+    /const ahead = !error \? drawingAhead\(hash\) : null;/.test(front) && front.indexOf('findByDedupeKey') < front.indexOf('drawingAhead(') && front.indexOf('drawingAhead(') < front.indexOf('if (cacheOnly && !error)'));
+
+db.close();
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a locked WAL on Windows; the OS temp sweep takes it */ }
+console.log(`\ndraw-ahead gates: ${pass} passed, ${fail} failed`);
+// exitCode, not exit(): exit() while fetch's keep-alive socket to the stub is
+// still closing trips a libuv assertion on Windows (UV_HANDLE_CLOSING).
+process.exitCode = fail ? 1 : 0;
+stub.closeAllConnections?.();
+stub.close();

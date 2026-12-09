@@ -485,7 +485,8 @@ function summarize(task, queuePos = null) {
         // Which visual build this is (widget:<hash> / visual:<hash>), so a
         // block on another device can tell its own build started, finished or
         // failed. Repairs and every other task keep their dedupe key private.
-        buildKey: /^(widget|visual):/.test(task.dedupeKey || '') ? task.dedupeKey : null,
+        // An external job names the build it is drawing itself (`building`).
+        buildKey: task.buildKey ?? (/^(widget|visual):/.test(task.dedupeKey || '') ? task.dedupeKey : null),
     };
 }
 
@@ -754,6 +755,8 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
         run: null,
         external: true,
         cancelHook: cancel,
+        // The visual build this job is drawing right now (`building` below).
+        buildKey: null,
     };
     tasksById.set(task.id, task);
     task.kept = worthKeeping(task);
@@ -782,6 +785,15 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
             if (!next) return;
             task.origin = next;
             if (isActive(task)) keeping(task, s => s.origin(task.id, next));
+            scheduleNotify();
+        },
+        // A job that draws a visual inside its own run (the feed drawing a
+        // lesson's animation ahead, server/drawAhead.js) names that build while
+        // it draws, so a block on screen for it sees it start and looks again.
+        // Never a dedupe key: a lookup joins the drawing itself, not this
+        // task's stream, which is about every step the job takes.
+        building(key) {
+            task.buildKey = key || null;
             scheduleNotify();
         },
         finish() { settle(task, 'done', { done: true }); },

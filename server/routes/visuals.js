@@ -11,6 +11,7 @@ import {
 import { compileWidget, getCachedBuild, specHashOf } from '../widgets.js';
 import { authorVisual, getCachedVisual, visualBriefHash, visualBriefLabel } from '../visualAuthor.js';
 import { autoBuildVerdict, buildFailure, claimUnaskedBuild, clearBuildFailure, recordBuildFailure } from '../visualBuilds.js';
+import { drawingAhead, followDrawing } from '../drawAhead.js';
 import * as tasks from '../tasks.js';
 import { appVersion } from '../version.js';
 import { firstChoice } from '../aiJobs.js';
@@ -283,6 +284,31 @@ function declineUnasked(req, res, kind, hash) {
     return true;
 }
 
+/**
+ * Stream a drawing ahead to a lookup that found it running: that it runs, how
+ * far it has got, then the drawing, or a miss (naming the failure when one was
+ * recorded, as a lookup after it would). The drawing itself never stops for a
+ * reader that leaves.
+ */
+function joinDrawingAhead(req, res, hash, entry, { lookup }) {
+    const { write, end, stopKeepAlive } = startSseResponse(req, res);
+    let closed = false;
+    const stop = followDrawing(entry, write);
+    res.on('close', () => { closed = true; stopKeepAlive(); stop(); });
+    entry.outcome.then((out) => {
+        stop();
+        if (closed) return;
+        if (out.spec) write({ done: true, spec: out.spec, briefHash: hash });
+        // A lookup that finds nothing is a miss, as it would be without the
+        // drawing; a press (or an unasked build) that joined it reads a miss
+        // as an empty drawing, so it is told the drawing stopped.
+        else if (lookup) write({ miss: true, ...(out.recorded ? { lastError: String(out.error?.message || '') } : {}) });
+        else if (out.cancelled) write({ cancelled: true });
+        else write({ error: String(out.error?.message || 'the drawing failed') });
+        end();
+    });
+}
+
 function answerBuildRequest(req, res, { kind, hash, dedupeKey, cached, cachedFrame }) {
     const { error, force, cacheOnly, auto } = req.body || {};
     // Which build this answer is about, whatever comes next: the block that
@@ -302,6 +328,12 @@ function answerBuildRequest(req, res, { kind, hash, dedupeKey, cached, cachedFra
         attachTaskStream(req, res, running.id);
         return true;
     }
+    // A lesson's brief the feed is drawing ahead right now (server/drawAhead.js):
+    // the lookup joins that drawing, so the card shows it coming and gets it,
+    // and a press never pays for the same picture twice: one that comes
+    // between its own lookup and the feed starting the drawing joins it too.
+    const ahead = !error ? drawingAhead(hash) : null;
+    if (ahead) { joinDrawingAhead(req, res, hash, ahead, { lookup: !!cacheOnly }); return true; }
     if (cacheOnly && !error) {
         const failed = buildFailure(hash);
         const { write, end } = startSseResponse(req, res);

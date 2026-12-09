@@ -76,6 +76,32 @@ export function isVisualBrief(kind, code) {
 }
 
 /**
+ * The fence languages the page draws as an animation or a simulation, and the
+ * kind each is drawn as: src/components/visuals/registry.ts ALIASES, the two
+ * kinds this pass authors (tools/draw-ahead-gates.mjs holds them equal). A
+ * brief the page would draw from an ```anim fence must be found ahead under
+ * that name too, and hashed under the kind the page asks for.
+ */
+const BRIEF_FENCES = new Map([
+    ['animation', 'animation'], ['animate', 'animation'], ['anim', 'animation'], ['smil', 'animation'],
+    ['svg-anim', 'animation'], ['svg-animation', 'animation'],
+    ['p5', 'p5'], ['p5js', 'p5'], ['p5-js', 'p5'], ['sketch', 'p5'], ['simulation', 'p5'],
+]);
+
+/** Every scene brief in a lesson's Markdown, in reading order: `{ kind, brief }`. */
+export function briefsIn(markdown) {
+    const out = [];
+    const re = /^```([\w-]+)[^\n]*\n([\s\S]*?)^```/gm;
+    let m;
+    while ((m = re.exec(String(markdown || ''))) !== null) {
+        const kind = BRIEF_FENCES.get(m[1].toLowerCase());
+        const brief = m[2].trim();
+        if (kind && isVisualBrief(kind, brief)) out.push({ kind, brief });
+    }
+    return out;
+}
+
+/**
  * Compile a brief into a finished spec and cache it.
  *
  * `error`/`previousSpec` drive the fix pass (the client's renderer reports what
