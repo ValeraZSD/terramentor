@@ -197,7 +197,7 @@ for (const file of files) {
     // white indicator dots & toggle knobs legitimately stay white in both modes.
     const LIGHT_BG = new Set(['bg-white', 'bg-slate-50', 'bg-slate-100', 'bg-slate-200', 'bg-gray-50', 'bg-gray-100', 'bg-gray-200']);
     const restingLightBg = tokens.find((t) => LIGHT_BG.has(t)); // resting = no prefix
-    const hasDarkBg = tokens.some((t) => t.startsWith('dark:bg-'));
+    const hasDarkBg = tokens.some((t) => /^dark:!?bg-/.test(t)); // tokens keep the important `!`
     const isSurface = tokens.some((t) => /^(p[xytblr]?-|border(-|$)|text-(slate|gray|zinc|red|amber|green|blue|accent))/.test(t));
     if (restingLightBg && !hasDarkBg && isSurface) {
       push({ check: 'dark', level: 'warn', file: rel, line, token: restingLightBg, msg: `${restingLightBg} surface has no dark: background — check dark mode` });
