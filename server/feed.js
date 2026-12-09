@@ -884,6 +884,8 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 source: 'generated',
                 saved: true,
                 readAt: p.readAt,
+                // The photos the part placed when it was first shown (topicPhotos.js).
+                ...lessonPhotoFields(f.nodeId, p.markdown, { partIndex: p.partIndex, partCount: p.partCount ?? parts.length }),
                 ...(p.checkFault ? { checkFault: p.checkFault } : {}),
                 ...(i === 0 && previousTopic ? { previousTopic } : {}),
             });
