@@ -66,6 +66,12 @@ window.ResizeObserver = class {
     disconnect() { globalThis.__observers.delete(this); }
 };
 globalThis.ResizeObserver = window.ResizeObserver;
+// React names its animation-end listener by whether the window has
+// AnimationEvent (a browser does, jsdom does not: it would listen for the
+// webkit name instead). Set before React loads.
+window.AnimationEvent = globalThis.AnimationEvent = class AnimationEvent extends window.Event {
+    constructor(type, init = {}) { super(type, init); this.animationName = init.animationName ?? ''; this.elapsedTime = init.elapsedTime ?? 0; this.pseudoElement = init.pseudoElement ?? ''; }
+};
 window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
 globalThis.requestAnimationFrame ??= (cb) => setTimeout(() => cb(Date.now()), 0);
 globalThis.cancelAnimationFrame ??= (id) => clearTimeout(id);
@@ -194,6 +200,15 @@ const resize = async (w) => {
     await settle(300);
 };
 
+// A background tab: the fade's end and its 400 ms fallback both wait. Only the
+// fading veil (PlayOverlay's PlayVeilLeaving) sets a 400 ms timer.
+const holdFadeFallback = () => {
+    const real = window.setTimeout;
+    window.setTimeout = (fn, ms, ...rest) => (ms === 400 ? -1 : real.call(window, fn, ms, ...rest));
+    return () => { window.setTimeout = real; };
+};
+const fading = () => host.querySelector('.vb-veil-leave');
+
 const SPEC = '<svg viewBox="0 0 200 100" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="200" height="100" fill="#ffffff"/><circle cx="20" cy="50" r="8" fill="#0e7490"><animate attributeName="cx" values="20;180;20" dur="3s" repeatCount="indefinite"/></circle></svg>';
 const SPEC2 = SPEC.replace('r="8"', 'r="10"');
 const BRIEF = 'Shows: a ball rolling across.\nDraw: a ball on a line.\nMoves: the ball rolls left to right.\nNotice: it keeps its speed.';
@@ -213,18 +228,26 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     check('the strip\'s pause and replay wait under it, keeping their room', strip()?.style.visibility === 'hidden', strip()?.getAttribute('style') ?? 'no strip');
     const before = scene();
     v?.focus();
+    const release = holdFadeFallback();
     await click(v);
+    const leaving = fading();
+    check('…the veil\'s picture fades out over it, a picture and not a control (hidden from assistive tech, no button)', !!leaving && leaving.tagName === 'DIV' && leaving.getAttribute('aria-hidden') === 'true' && !leaving.querySelector('button, [tabindex]'), leaving?.outerHTML?.slice(0, 160) ?? 'no fading veil');
+    check('…never in the way: a press or a drag in the drawing\'s first moment reaches the drawing', /(^|\s)pointer-events-none(\s|$)/.test(leaving?.className ?? ''), leaving?.className ?? 'no fading veil');
+    const leavingDisc = leaving?.firstElementChild;
+    check('…its disc answers no hover or focus, and keeps its resting size when no pointer rested on it', !!leavingDisc && !/(^|\s)group(\s|$)/.test(leaving.className) && !/group-hover|group-focus|scale-105/.test(leavingDisc.className), `${leaving?.className} / ${leavingDisc?.className}`);
     await settle(200);
     check('Play takes the veil away', !veil(), host.innerHTML.slice(0, 200));
     check('…and runs the scene', scene()?.__paused === false, `paused ${scene()?.__paused}`);
     check('…from its start (a fresh copy of the scene)', !!scene() && scene() !== before);
     check('…the strip is back', strip()?.style.visibility !== 'hidden', strip()?.getAttribute('style') ?? 'no strip');
     check('…and focus is on its pause button, not lost with the veil', window.document.activeElement === pauseButton(), window.document.activeElement?.outerHTML?.slice(0, 120));
-    const leaving = host.querySelector('.vb-veil-leave');
-    check('…the veil\'s picture fades out over it, a picture and not a control (hidden from assistive tech, no button)', !!leaving && leaving.tagName === 'DIV' && leaving.getAttribute('aria-hidden') === 'true' && !leaving.querySelector('button, [tabindex]'), leaving?.outerHTML?.slice(0, 160) ?? 'no fading veil');
+    await act(async () => { fading()?.firstElementChild?.dispatchEvent(new window.AnimationEvent('animationend', { bubbles: true, animationName: 'spin' })); });
+    check('…a part of it finishing an animation of its own does not end the fade', !!fading());
+    await act(async () => { fading()?.dispatchEvent(new window.AnimationEvent('animationend', { bubbles: true, animationName: 'vb-veil-leave' })); });
+    check('…its own fade ending takes it off the stage', !fading(), fading()?.outerHTML?.slice(0, 120));
+    release();
     const played = scene();
     await resize(560);
-    check('…and is gone after it, even where the animation never reports its end', !host.querySelector('.vb-veil-leave'), host.querySelector('.vb-veil-leave')?.outerHTML?.slice(0, 120));
     check('after Play, a new width redraws it playing, not covered again', !veil() && scene()?.__paused === false && scene() !== played, `veil ${!!veil()}, paused ${scene()?.__paused}, redrawn ${scene() !== played}`);
     m.render({ ...lessonProps, code: SPEC2 });
     // Twice: the source is debounced, and act flushes the debounced value only
@@ -232,7 +255,34 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     await settle(450);
     await settle(700);
     check('a new source arrives still again', !!veil() && scene()?.__paused === true, `veil ${!!veil()}, paused ${scene()?.__paused}`);
+    await click(veil());
+    check('…its Play fades the veil out too', !!fading());
+    await settle(450);
+    check('…which is gone after the fade, even where the fade never reports its end', !fading(), fading()?.outerHTML?.slice(0, 120));
     m.unmount();
+}
+
+console.log('\n--- a fade cut short stays gone ---');
+{
+    // Play, then within the fade the block turns to an offer (a new source
+    // that is a brief); a drawing asked for there later lands playing. The
+    // old fade must not come back over it.
+    const release = holdFadeFallback();
+    globalThis.__author.calls = [];
+    const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+    await settle(600);
+    await click(veil());
+    check('a fade under way (its end held back, as in a background tab)', !!fading());
+    m.render({ ...lessonProps, code: BRIEF });
+    await settle(450);
+    await settle(700);
+    check('…the block turns to an offer: the fade goes with the drawing', /Ready to draw from this description/.test(text()) && !fading(), text());
+    globalThis.__author.answer = SPEC;
+    await click(button(/Draw it/));
+    await settle(700);
+    check('…and the drawing asked for there lands playing, with no fade over it', !!scene() && scene()?.__paused === false && !veil() && !fading(), `scene ${!!scene()}, paused ${scene()?.__paused}, veil ${!!veil()}, fading ${!!fading()}`);
+    m.unmount();
+    release();
 }
 
 console.log('\n--- what is not veiled ---');
@@ -328,7 +378,9 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('the renderer hands the shell its Play', /ctx\.onStill\?\.\(/.test(p5));
     check('the shell veils both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
     const css = read('src/index.css');
-    check('the veil\'s fade is short and stops for reduced motion', /\.vb-veil-leave \{\s*animation: vb-veil-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-veil-leave \{\s*animation: none;/.test(css));
+    const overlay = read('src/components/ui/PlayOverlay.tsx');
+    check('the fading veil\'s disc keeps the size the press left it, grown under a resting pointer (no shrink as it fades)', /onPlay\(e\.currentTarget\.matches\(':hover'\)\)/.test(overlay) && /lifted && 'can-hover:motion-on:scale-105'/.test(overlay) && /hovered \? 'lifted' : 'rest'/.test(block));
+    check('the veil\'s fade is short and stops for reduced motion',/\.vb-veil-leave \{\s*animation: vb-veil-leave 1\d0ms/.test(css) && /html\[data-motion="reduce"\] \.vb-veil-leave \{\s*animation: none;/.test(css));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the OS will */ }

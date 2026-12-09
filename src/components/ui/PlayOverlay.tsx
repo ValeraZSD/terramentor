@@ -23,7 +23,8 @@ import { cx } from './vocabulary';
 export default function PlayOverlay({ label, onPlay, arriving = false }: {
     /** What the press plays ("Play the animation"): the button's whole name. */
     label: string;
-    onPlay: () => void;
+    /** `hovered`: a pointer rested on it at the press, so its disc had grown. */
+    onPlay: (hovered: boolean) => void;
     /** Arrives with the stage it covers (the stage's first paint). */
     arriving?: boolean;
 }) {
@@ -32,8 +33,8 @@ export default function PlayOverlay({ label, onPlay, arriving = false }: {
             type="button"
             aria-label={label}
             title={label}
-            onClick={onPlay}
-            className={cx(VEIL, 'cursor-pointer outline-none', arriving && 'vb-arrive')}
+            onClick={(e) => onPlay(e.currentTarget.matches(':hover'))}
+            className={cx(VEIL, 'group cursor-pointer outline-none', arriving && 'vb-arrive')}
         >
             <Disc />
         </button>
@@ -45,10 +46,14 @@ export default function PlayOverlay({ label, onPlay, arriving = false }: {
  * arrival's ease reversed and shorter (index.css `.vb-veil-leave`), as a
  * video's play button fades rather than blinks out (lite-youtube-embed). A
  * picture of the veil, not the button: the button is gone at the press, so
- * focus, Tab and a screen reader are already past it. Ends itself on its
- * animation's end, or after a moment if that never fires (a hidden tab).
+ * focus, Tab and a screen reader are already past it, and a press or a drag
+ * in the drawing's first moment passes through to the drawing. Its disc keeps
+ * the size the press left it, so nothing shrinks as it fades. Ends itself on
+ * its own animation's end, or after a moment if that never fires (a hidden tab).
  */
-export function PlayVeilLeaving({ onDone }: {
+export function PlayVeilLeaving({ lifted, onDone }: {
+    /** The pointer rested on the button at the press: its disc was grown. */
+    lifted: boolean;
     /** Takes it off the stage; kept stable by the caller (a fresh one restarts the wait). */
     onDone: () => void;
 }) {
@@ -57,31 +62,44 @@ export function PlayVeilLeaving({ onDone }: {
         return () => window.clearTimeout(t);
     }, [onDone]);
     return (
-        <div aria-hidden="true" className={cx(VEIL, 'vb-veil-leave')} onAnimationEnd={onDone}>
-            <Disc />
+        <div
+            aria-hidden="true"
+            className={cx(VEIL, 'pointer-events-none vb-veil-leave')}
+            onAnimationEnd={(e) => { if (e.target === e.currentTarget) onDone(); }}
+        >
+            <Disc lifted={lifted} />
         </div>
     );
 }
 
 const VEIL = cx(
-    'vb-veil group absolute inset-0 flex items-center justify-center',
+    'vb-veil absolute inset-0 flex items-center justify-center',
     // 40%: the picture reads as waiting and stays legible; at 55% a
     // dark theme's drawing all but vanished. Higher contrast thins
     // it further (index.css `.vb-veil`).
     'bg-white/40 dark:bg-slate-900/40',
 );
 
-function Disc() {
+/**
+ * The round Play mark. Without `lifted` it is the button's own disc and
+ * answers hover and focus; with it, the fading copy's, held at the size the
+ * press left it.
+ */
+function Disc({ lifted }: { lifted?: boolean }) {
+    const live = lifted === undefined;
     return (
         <span
             aria-hidden="true"
             className={cx(
                 'flex h-14 w-14 items-center justify-center rounded-full bg-accent text-white shadow-lg shadow-slate-900/25',
-                'ring-offset-2 ring-offset-white dark:ring-offset-slate-900 group-focus-visible:ring-2 group-focus-visible:ring-accent',
-                'motion-on:transition-transform motion-on:duration-150 can-hover:motion-on:group-hover:scale-105',
+                // The button's system colours, in the fading copy too: under
+                // forced colours a plain element would take the page's.
+                'forced-colors:border-2 forced-colors:border-[ButtonText] forced-colors:bg-[ButtonFace] forced-colors:text-[ButtonText]',
+                live && 'ring-offset-2 ring-offset-white dark:ring-offset-slate-900 group-focus-visible:ring-2 group-focus-visible:ring-accent',
+                live && 'motion-on:transition-transform motion-on:duration-150 can-hover:motion-on:group-hover:scale-105',
                 // Forced colours drop the ring (a shadow): focus is an outline there.
-                'forced-colors:border-2 forced-colors:border-[ButtonText]',
-                'forced-colors:group-focus-visible:outline forced-colors:group-focus-visible:outline-2 forced-colors:group-focus-visible:outline-offset-2 forced-colors:group-focus-visible:outline-[Highlight]',
+                live && 'forced-colors:group-focus-visible:outline forced-colors:group-focus-visible:outline-2 forced-colors:group-focus-visible:outline-offset-2 forced-colors:group-focus-visible:outline-[Highlight]',
+                lifted && 'can-hover:motion-on:scale-105',
             )}
         >
             {/* Drawn here rather than lucide's outline: a filled triangle,

@@ -453,11 +453,13 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     /** The drawing on the stage is held still, and this plays it. */
     const [held, setHeld] = useState(false);
     const playRef = useRef<(() => void) | null>(null);
-    /** Play was pressed with motion on: the veil's picture fades out over the started drawing. */
-    const [veilLeaving, setVeilLeaving] = useState(false);
-    const veilGone = useCallback(() => setVeilLeaving(false), []);
-    // Held again before the fade ended (a new source): that fade is over.
-    useEffect(() => { if (held) setVeilLeaving(false); }, [held]);
+    /** Play was pressed with motion on: the veil's picture fades out over the started drawing ('lifted': its disc grown under a resting pointer). */
+    const [veilLeaving, setVeilLeaving] = useState<'rest' | 'lifted' | null>(null);
+    const veilGone = useCallback(() => setVeilLeaving(null), []);
+    // Held again (a new source), or the stage gave way to an offer, a progress
+    // line or an error, before the fade ended: that fade is over, and must not
+    // come back over a drawing that lands later.
+    useEffect(() => { if (held || status !== 'ok') setVeilLeaving(null); }, [held, status]);
 
     const debouncedCode = useDebounced(code, 350);
     // What we actually render: the AI-repaired spec if we have one, else the source.
@@ -681,14 +683,14 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     };
 
     /** The veil's Play: the renderer runs its drawing from the start. */
-    const playStill = () => {
+    const playStill = (hovered: boolean) => {
         const play = playRef.current;
         motionAskedRef.current = true;
         playedRef.current = true;
         playRef.current = null;
         play?.();
         setHeld(false);
-        setVeilLeaving(!motionReduced());
+        setVeilLeaving(motionReduced() ? null : hovered ? 'lifted' : 'rest');
         // The veil had focus and is going: an animation hands it to its pause
         // button; a sketch's controls are inside its frame, so the stage takes it.
         const stage = containerRef.current;
@@ -1364,7 +1366,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         arriving={arriving}
                     />
                 )}
-                {status === 'ok' && !held && veilLeaving && <PlayVeilLeaving onDone={veilGone} />}
+                {status === 'ok' && !held && veilLeaving && <PlayVeilLeaving lifted={veilLeaving === 'lifted'} onDone={veilGone} />}
             </div>
             {status === 'ok' && twinHasBody(twin) && <TwinText id={twinId} twin={twin} />}
 
