@@ -374,7 +374,7 @@ function PhotoQuote({ hash, subject }: { hash: string; subject: string }) {
     const { t } = useTranslation();
     if (!/^[a-f0-9]{64}$/.test(hash)) return null;
     return (
-        <div className="flex items-center gap-3 rounded-lg border-l-4 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-900/40 dark:text-slate-200">
+        <div className="flex items-center gap-3 rounded-lg border-s-4 border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-900/40 dark:text-slate-200">
             <img src={`/api/media/${hash}`} alt={subject || t("Photo to recognise")} className="h-16 w-auto max-w-[8rem] shrink-0 rounded object-cover" />
             {subject && <p className="min-w-0 line-clamp-3 break-words">{subject}</p>}
         </div>
