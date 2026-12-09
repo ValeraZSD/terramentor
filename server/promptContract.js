@@ -160,6 +160,12 @@ export const CONTRACT = Object.freeze({
     'visual.revise': row('DRAW', 'ai.js streamReviseVisualSpec', 8192),
     'visual.repair': row('DRAW', 'ai.js streamRepairVisualSpec', 8192),
     'widget.compile': row('UTILITY', 'widgets.js', 16384, { thinking: true }),
+    // Photos for topics learned by sight (topicPhotos.js): the examples a
+    // course's topics are shown by, the pick among the archive's search
+    // results, and a look at the photo picked.
+    'photos.plan': row('CREATE', 'topicPhotos.js planPhotos', 16384),
+    'photos.choose': row('UTILITY', 'topicPhotos.js choosePhotos', 8192),
+    'photos.look': row('UTILITY', 'topicPhotos.js lookAtPhoto', 16384, { vision: true }),
 
     // ---- small jobs ----------------------------------------------------------------
     'atlas.region_name': row('UTILITY', 'regionNaming.js', 8192, { pieces: { language: true } }),
