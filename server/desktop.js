@@ -528,7 +528,7 @@ export function createDesktop({
         if (!provesOpenFile(proof, { key: instanceKey, nonce, port: req.socket?.localPort, path })) {
             return res.status(403).json(apiError('Not proved by this library\'s key'));
         }
-        if (!openedFiles.freshNonce(nonce)) return res.status(403).json(apiError('That proof was already used'));
+        if (!openedFiles.freshNonce(nonce)) return res.status(403).json(apiError('That proof was already used, or too many were made in the last ten minutes'));
         const answer = openedFiles.register(path);
         if (answer.refused) return res.status(400).json(apiError(`Cannot open that file: ${answer.refused}`));
         res.json({ token: answer.token });

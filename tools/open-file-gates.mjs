@@ -44,7 +44,7 @@ process.env.TERRAMENTOR_DESKTOP = '1';
 
 const { openRequest, openFileUrl, registerOpenFile, writeLaunchPage, OPEN_FILE_PARAM } = await import('../desktop/lib.js');
 const { openFileProof, provesOpenFile, instanceProof, loadInstanceKey, newNonce, ownerCookie } = await import('../server/instanceKey.js');
-const { openRefusal, createOpenedFiles, OPENABLE, MAX_OPENED_BYTES, TOKEN_TTL_MS, MAX_WAITING } = await import('../server/openedFiles.js');
+const { openRefusal, createOpenedFiles, OPENABLE, MAX_OPENED_BYTES, TOKEN_TTL_MS, MAX_WAITING, MAX_NONCES } = await import('../server/openedFiles.js');
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {
@@ -266,6 +266,13 @@ console.log('\n--- files waiting for a window ---');
     t += TOKEN_TTL_MS - 1;
     ok('…not even at the last moment', !nonces.freshNonce(nonce));
 
+    const flood = make();
+    let taken = 0;
+    for (let i = 0; i < MAX_NONCES + 5; i++) if (flood.freshNonce(newNonce())) taken++;
+    ok(`at most ${MAX_NONCES} nonces are remembered at once, the rest refused`, taken === MAX_NONCES);
+    t += TOKEN_TTL_MS;
+    ok('…and they make room once they lapse', flood.freshNonce(newNonce()));
+
     const real = createOpenedFiles();
     const tok = () => real.register(join(scratch, 'missing.studyvault'));
     check('the real file system is asked by default', tok(), { refused: 'not there' });
@@ -334,7 +341,7 @@ let openedViaDoor = null;
     const first = await call('/api/desktop/open-file', { method: 'POST', body: once });
     check('a proved request is answered with a token', first.status === 200 && /^[0-9a-f]{64}$/.test(first.json?.token || ''), true);
     const replay = await call('/api/desktop/open-file', { method: 'POST', body: once });
-    check('the same request sent again is refused', [replay.status, replay.json?.error], [403, 'That proof was already used']);
+    check('the same request sent again is refused', [replay.status, replay.json?.error], [403, 'That proof was already used, or too many were made in the last ten minutes']);
     const swapped = { ...once, path: join(scratch, 'other.studyvault') };
     check('…and its proof does not open another file', (await call('/api/desktop/open-file', { method: 'POST', body: swapped })).status, 403);
 

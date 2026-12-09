@@ -35,6 +35,10 @@ export const MAX_OPENED_BYTES = 1024 * 1024 * 1024;
 export const TOKEN_TTL_MS = 10 * 60_000;
 /** Files waiting at once. A person double-clicks a handful; more is a loop. */
 export const MAX_WAITING = 16;
+/** Nonces remembered at once. Each is kept for `TOKEN_TTL_MS`; a person opens
+ *  a few files in ten minutes, so a full memory means a loop, and a nonce it
+ *  cannot remember is refused rather than forgotten early. */
+export const MAX_NONCES = 256;
 
 const TOKEN = /^[0-9a-f]{64}$/;
 
@@ -77,10 +81,11 @@ export function createOpenedFiles({
         for (const [nonce, expires] of nonces) if (expires <= t) nonces.delete(nonce);
     }
 
-    /** True the first time a nonce is offered, false every time after. */
+    /** True the first time a nonce is offered, false every time after, and
+     *  false while `MAX_NONCES` are remembered. */
     function freshNonce(nonce) {
         sweep();
-        if (nonces.has(nonce)) return false;
+        if (nonces.has(nonce) || nonces.size >= MAX_NONCES) return false;
         nonces.set(nonce, now() + TOKEN_TTL_MS);
         return true;
     }
