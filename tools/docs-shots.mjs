@@ -408,7 +408,13 @@ export const STATES = {
             while (s && !(s.scrollHeight > s.clientHeight + 4 && /(auto|scroll)/.test(getComputedStyle(s).overflowY))) s = s.parentElement;
             if (s) s.scrollTop += el.getBoundingClientRect().top - s.getBoundingClientRect().top - 8;
             // A lesson's drawing waits, still, under its Play: the picture
-            // shows it playing, as the reader has it one press later.
+            // shows it playing, as the reader has it one press later. The
+            // renderer loads on its own time, so the drawings land first
+            // (up to 10 s; a lesson with none goes straight on), and the veil
+            // a frame after its drawing.
+            const undrawn = () => [...document.querySelectorAll('.visual-block')].some((v) => !v.querySelector('.visual-block-stage svg, .visual-block-stage iframe'));
+            for (let i = 0; i < 50 && undrawn(); i++) await new Promise((r) => setTimeout(r, 200));
+            for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(() => r()));
             for (const b of document.querySelectorAll('button[aria-label="Play the animation"], button[aria-label="Play the simulation"]')) b.click();
             await new Promise((r) => setTimeout(r, 2500));
             // An animation is shown at one fixed moment, the same in every run.
