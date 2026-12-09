@@ -44,6 +44,14 @@ export function isAINotConnected(status: AIStatus | null): boolean {
     return !!status && status.enabled && status.connected === false;
 }
 
+// Today's Start here card offers the sample course (`src/samples/`) when no
+// course can be written right now: nothing connected, AI turned off, a model
+// that does not answer, or no model on the course job's own list. Unknown
+// (not asked yet, or the ask failed) offers nothing.
+export function offersSampleCourse(status: AIStatus | null): boolean {
+    return !!status && (!isAIUsable(status) || status.coursesReady === false);
+}
+
 /**
  * Four states, four colours — the vocabulary of the status dot next to a model
  * name. Deliberately distinguishes "off" from "broken": a grey dot because the

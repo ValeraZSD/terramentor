@@ -1,9 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { ExternalLink } from 'lucide-react';
 import { connectOpenRouter } from '../utils/openRouterConnect';
-import { useElementWidth } from '../hooks/useElementWidth';
-import { useRootFontSize } from '../hooks/useRootFontSize';
+import { useRowOrStack } from '../hooks/useRowOrStack';
 import { Button } from './ui/Button';
 import { useTranslation } from 'react-i18next';
 
@@ -41,27 +40,10 @@ export default function ConnectAIActions({ returnTo, onLeave, onChatbot, confirm
         try { await connectOpenRouter(returnTo); } catch { setConnecting(false); toSettings(); }
     };
 
-    // One row when the buttons fit the group's own width, else one even stack:
-    // a row that wraps leaves one button alone on a line under the others. The
-    // row's width is measured from the buttons themselves while they stand in
-    // a row, again whenever what sizes them changes: the labels (a language
-    // change) or the text size. A group that mounted hidden measures once it
-    // has a width; until then it is the row.
+    // One row when the buttons fit the group's own width, else one even stack
+    // (`useRowOrStack`).
     const rowRef = useRef<HTMLDivElement>(null);
-    const width = useElementWidth(rowRef);
-    const rootPx = useRootFontSize();
-    const sizedBy = [t("Connect OpenRouter"), t("Other ways"), onChatbot ? t("Use your chatbot") : '', rootPx].join('\n');
-    const [fit, setFit] = useState<{ sizedBy: string; px: number } | null>(null);
-    const needPx = fit?.sizedBy === sizedBy ? fit.px : 0;
-    const stacked = needPx > 0 && width > 0 && needPx > width + 0.5;
-    useLayoutEffect(() => {
-        const row = rowRef.current;
-        if (needPx || !row) return;
-        const buttons = Array.from(row.children) as HTMLElement[];
-        const gap = parseFloat(window.getComputedStyle(row).columnGap) || 0;
-        const px = buttons.reduce((sum, b) => sum + b.offsetWidth, 0) + gap * Math.max(0, buttons.length - 1);
-        if (px > 0) setFit({ sizedBy, px });
-    }, [sizedBy, needPx, width]);
+    const stacked = useRowOrStack(rowRef, [t("Connect OpenRouter"), t("Other ways"), onChatbot ? t("Use your chatbot") : '']);
 
     // Beside the chatbot button "Other ways" is one of two alternatives, so
     // both are outlined, and in a stack every button is framed (a quiet one

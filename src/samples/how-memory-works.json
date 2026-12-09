@@ -1,0 +1,245 @@
+{
+  "project": {
+    "name": "How memory works",
+    "uuid": "4c677d6d-cfeb-453b-8e3d-c56d87253806",
+    "version": "1",
+    "description": "Why we forget, and four study habits that make learning last: recalling, spacing, mixing and sleeping on it.",
+    "color": "#5dac7a",
+    "icon": "brain",
+    "content_language": "en",
+    "teaches": true
+  },
+  "nodes": [
+    {
+      "title": "The forgetting curve",
+      "description": "Most of what we learn fades quickly at first and more slowly later. Knowing the shape of that loss tells you when a review does the most good.",
+      "children": [
+        {
+          "title": "Why we forget",
+          "is_note": true,
+          "description": "In the 1880s the German psychologist Hermann Ebbinghaus memorised long lists of nonsense syllables, such as *DAX* or *BOK*, and tested himself after different delays. Nonsense syllables meant nothing to him, so what he remembered could not lean on anything he already knew.\n\nHis results drew a curve that is still the starting point for memory research:\n\n- **The loss is steep at first.** A large part of a new list was gone within the first day.\n- **Then it slows down.** What survived the first days faded much more slowly after that.\n- **Relearning is faster.** Even a list he could no longer recall took less time to learn the second time. Something had stayed, below the level he could reach.\n\nThe curve is not the same for everything. Material that means something to you, connects to what you know, or that you have practised many times, fades more slowly than nonsense syllables.\n\n### What this means for studying\n\nA review just before you would have forgotten something resets the curve, and the next drop is gentler. After a few well-timed reviews a fact can stay for months. This is the idea behind every spaced repetition schedule."
+        }
+      ],
+      "questions": [
+        {
+          "question": "According to the forgetting curve, when do we lose newly learned material fastest?",
+          "type": "multiple_choice",
+          "options": ["Soon after learning it", "At a steady rate forever", "Only after several months", "Only when we learn something new"],
+          "correct_answer": "Soon after learning it",
+          "explanation": "The curve is steep at the start: much of a new list was gone within the first day, and the loss slowed down after that."
+        },
+        {
+          "question": "Ebbinghaus used nonsense syllables so that what he remembered could not lean on what he already knew.",
+          "type": "true_false",
+          "correct_answer": "true",
+          "explanation": "Syllables like DAX or BOK carry no meaning, so the experiment measured memory for new material on its own."
+        },
+        {
+          "question": "Ebbinghaus found that a list he could no longer recall took less time to learn again. What does that show?",
+          "type": "multiple_choice",
+          "options": ["Some memory stayed, below what he could recall", "The second time, the list was a different one", "He had never really learned the list", "Memory does not fade once it is learned"],
+          "correct_answer": "Some memory stayed, below what he could recall",
+          "explanation": "The savings in relearning show that a trace of the memory stayed below the level he could recall."
+        },
+        {
+          "question": "Which kind of material usually fades most slowly?",
+          "type": "multiple_choice",
+          "options": ["Material that connects to what you already know", "Random letter strings", "A list read once the night before", "Anything learned late in the day"],
+          "correct_answer": "Material that connects to what you already know",
+          "explanation": "Meaning and links to existing knowledge slow forgetting; nonsense syllables are close to the worst case."
+        },
+        {
+          "question": "Which study habit makes the best use of the forgetting curve?",
+          "type": "multiple_choice",
+          "options": ["Reviewing just before you would forget", "Reviewing once, at the very end", "Rereading many times straight after learning", "Never going back to old material"],
+          "correct_answer": "Reviewing just before you would forget",
+          "explanation": "A review at that moment resets the curve, and the next decline is gentler."
+        },
+        {
+          "question": "Every kind of material is forgotten at exactly the same rate.",
+          "type": "true_false",
+          "correct_answer": "false",
+          "explanation": "Material that means something to you, or that you have practised often, fades more slowly than nonsense syllables."
+        }
+      ],
+      "flashcards": [
+        { "front": "What is the shape of the forgetting curve?", "back": "A steep drop soon after learning, then a slower decline." },
+        { "front": "Who first measured the forgetting curve?", "back": "Hermann Ebbinghaus, in the 1880s." },
+        { "front": "What does a well-timed review do to the forgetting curve?", "back": "It resets it, and the next decline is gentler." }
+      ]
+    },
+    {
+      "title": "Retrieval practice",
+      "description": "Pulling an answer out of memory strengthens it more than reading it again. Testing yourself is a way to learn, not only a way to measure.",
+      "children": [
+        {
+          "title": "Recall beats rereading",
+          "is_note": true,
+          "description": "Rereading notes feels productive: the text looks familiar and seems easy. But familiarity is not the same as being able to recall something when the page is gone.\n\n**Retrieval practice** means recalling the answer yourself before you look: answering questions, explaining a topic from memory, or turning a flashcard over only after you have said the answer. Psychologists call the benefit the **testing effect**.\n\nIn a well-known experiment, students read a short text. Some read it again, others tried to write down everything they remembered. Five minutes later the rereaders did slightly better. A week later the students who had practised recall remembered clearly more, even though most of them expected the opposite.\n\n### Making it work\n\n- **Try before you look.** A wrong attempt followed by the right answer still helps.\n- **Check the answer.** Feedback keeps mistakes from being learned.\n- **Effort is a good sign.** Recall that feels hard often helps memory more than recall that comes easily.\n- **Use it early.** Retrieval is not only for the end of a course; it works from the first lesson."
+        }
+      ],
+      "questions": [
+        {
+          "question": "What is the testing effect?",
+          "type": "multiple_choice",
+          "options": ["Recalling information strengthens memory more than rereading it", "Tests make people anxious and forget more", "People score better on tests they have seen before", "Long tests are better than short ones"],
+          "correct_answer": "Recalling information strengthens memory more than rereading it",
+          "explanation": "The act of retrieving an answer is itself a learning event, not just a measurement."
+        },
+        {
+          "question": "In the experiment described, which group remembered more after one week?",
+          "type": "multiple_choice",
+          "options": ["The students who practised recall", "The students who reread the text", "Both groups remembered the same", "Neither group remembered anything"],
+          "correct_answer": "The students who practised recall",
+          "explanation": "Rereading helped a little in the five-minute test, but after a week the recall group was clearly ahead."
+        },
+        {
+          "question": "A wrong attempt at recall is wasted effort, even if you check the right answer afterwards.",
+          "type": "true_false",
+          "correct_answer": "false",
+          "explanation": "Trying first and then seeing the right answer still helps memory; the feedback is what keeps the mistake from being learned."
+        },
+        {
+          "question": "Why can rereading feel more effective than it is?",
+          "type": "multiple_choice",
+          "options": ["Familiar text feels easy, but that is not recall", "Rereading always takes longer than recall", "Notes are usually full of mistakes", "Reading uses a different part of the brain"],
+          "correct_answer": "Familiar text feels easy, but that is not recall",
+          "explanation": "Recognising something on the page and producing it from memory are different skills; only the second is tested later."
+        },
+        {
+          "question": "Which of these is retrieval practice?",
+          "type": "multiple_choice",
+          "options": ["Covering your notes and writing down what you remember", "Highlighting the key sentences in a chapter", "Reading the chapter a second time, slowly", "Copying your notes out neatly by hand"],
+          "correct_answer": "Covering your notes and writing down what you remember",
+          "explanation": "Only this one makes you produce the answer from memory; the others keep the text in front of you."
+        },
+        {
+          "question": "Retrieval practice is only useful at the end of a course, as a final test.",
+          "type": "true_false",
+          "correct_answer": "false",
+          "explanation": "It works from the first lesson on; recalling early and often is what makes it a way to learn."
+        }
+      ],
+      "flashcards": [
+        { "front": "What is retrieval practice?", "back": "Recalling information from memory, before looking at the answer." },
+        { "front": "Why check the answer after a recall attempt?", "back": "Feedback stops a wrong answer from being learned." },
+        { "front": "Is recall that feels hard a bad sign?", "back": "No. Effortful recall often strengthens memory more than easy recall." }
+      ]
+    },
+    {
+      "title": "Spacing your study",
+      "description": "The same amount of study works better spread over several days than crammed into one sitting. This is called the spacing effect.",
+      "children": [
+        {
+          "title": "Little and often",
+          "is_note": true,
+          "description": "Cramming the night before a test can get you through the test. A few days later much of it is gone. Spreading the same study time over several sessions, with gaps in between, leaves far more in memory weeks later.\n\nThis **spacing effect** is one of the most often repeated results in memory research. It holds for vocabulary, facts, skills such as maths procedures, and for people of every age.\n\n### Why gaps help\n\nWhen you come back after a gap, part of what you learned has started to fade. Recalling it then takes more effort, and that effort strengthens the memory more than a review while it is still fresh. Spacing and retrieval practice work together.\n\n### How long should the gaps be?\n\nThere is no single best gap. A useful rule is that the gap can grow as a memory gets stronger: review a new fact after a day, then after a few days, then after a week, then after a month. **Spaced repetition** schedules do exactly this. They also bring a fact back sooner when you forget it."
+        }
+      ],
+      "questions": [
+        {
+          "question": "You have six hours to study for an exam in two weeks. Which plan will most likely leave you remembering the most?",
+          "type": "multiple_choice",
+          "options": ["One hour on six different days", "Six hours the night before", "Three hours on each of the last two days", "Six hours on the first day"],
+          "correct_answer": "One hour on six different days",
+          "explanation": "The same time spread over several sessions makes use of the spacing effect; cramming works for days, not weeks."
+        },
+        {
+          "question": "The spacing effect only applies to learning words in a foreign language.",
+          "type": "true_false",
+          "correct_answer": "false",
+          "explanation": "It has been found for vocabulary, facts, skills such as maths procedures, and learners of every age."
+        },
+        {
+          "question": "Put these review moments for a new fact in the order a spaced repetition schedule would use.",
+          "type": "sequence",
+          "items": ["After one day", "After a few days", "After a week", "After a month"],
+          "explanation": "The gaps grow as the memory gets stronger."
+        },
+        {
+          "question": "Why does a review after a gap help memory more than one while the material is still fresh?",
+          "type": "multiple_choice",
+          "options": ["Recalling half-faded material takes effort, which strengthens it", "The brain is always more rested after a gap", "Fresh material cannot be reviewed at all", "A gap makes the material shorter to read"],
+          "correct_answer": "Recalling half-faded material takes effort, which strengthens it",
+          "explanation": "This is where spacing and retrieval practice meet: effortful recall after a gap is what makes the memory last."
+        },
+        {
+          "question": "Why does cramming often seem to work?",
+          "type": "multiple_choice",
+          "options": ["It can get you through tomorrow's test, then fades fast", "It stores material more deeply than spacing", "It stops forgetting for the rest of the term", "It is the quickest way to long-term memory"],
+          "correct_answer": "It can get you through tomorrow's test, then fades fast",
+          "explanation": "Crammed material is there for the next day's test; a few days later much of it is gone."
+        },
+        {
+          "question": "When you forget a fact, a spaced repetition schedule brings it back sooner.",
+          "type": "true_false",
+          "correct_answer": "true",
+          "explanation": "A forgotten fact starts again with short gaps, which grow as it gets stronger."
+        }
+      ],
+      "flashcards": [
+        { "front": "What is the spacing effect?", "back": "Study spread over several sessions is remembered better than the same study crammed into one." },
+        { "front": "In spaced repetition, what happens to the gap between reviews as a memory gets stronger?", "back": "It grows longer." },
+        { "front": "What does a spaced repetition schedule do when you forget a fact?", "back": "It brings the fact back sooner." }
+      ]
+    },
+    {
+      "title": "Mixing topics and sleeping on it",
+      "description": "Mixing different kinds of problems in one session teaches you to choose the right method, and sleep helps keep what you learned during the day.",
+      "children": [
+        {
+          "title": "Interleaving and sleep",
+          "is_note": true,
+          "description": "### Interleaving\n\nMost textbooks practise one kind of problem at a time: ten area-of-a-circle questions, then ten volume questions. That is called **blocked** practice. **Interleaved** practice mixes the kinds in one session.\n\nBlocked practice feels smoother, because you already know which method each problem needs. But an exam does not tell you that. Interleaving makes you decide which method fits each problem, which is the skill a test asks for. Studies in maths classes have found that mixed practice led to better scores on a later test, even though it felt harder during practice.\n\nInterleaving helps most when the things being mixed are easy to confuse: similar problem types, similar-looking words, or painters with similar styles.\n\n### Sleep\n\nSleep is not time off from learning. During sleep, the brain replays and strengthens memories from the day. People who sleep after learning usually remember more than people who stay awake for the same number of hours.\n\nThat makes an all-night study session a poor trade: the extra hours of reading cost the sleep that would have kept what was read."
+        }
+      ],
+      "questions": [
+        {
+          "question": "What is interleaved practice?",
+          "type": "multiple_choice",
+          "options": ["Mixing different kinds of problems in one session", "Practising one kind of problem until it is perfect", "Taking a break between every problem", "Studying with another person"],
+          "correct_answer": "Mixing different kinds of problems in one session",
+          "explanation": "Interleaving mixes problem types, so each problem asks you to choose the method first."
+        },
+        {
+          "question": "Why does interleaving help on a test?",
+          "type": "multiple_choice",
+          "options": ["It trains you to choose the right method for each problem", "It makes practice feel easier", "It means fewer problems to solve", "Tests only contain one kind of problem"],
+          "correct_answer": "It trains you to choose the right method for each problem",
+          "explanation": "Blocked practice tells you the method in advance; an exam does not."
+        },
+        {
+          "question": "Interleaving helps most when the things being mixed are easy to confuse.",
+          "type": "true_false",
+          "correct_answer": "true",
+          "explanation": "Mixing similar things forces you to notice the differences between them."
+        },
+        {
+          "question": "A student skips sleep to read for four more hours before an exam. What is the main problem with this?",
+          "type": "multiple_choice",
+          "options": ["The lost sleep costs memory of what was read", "Reading at night is always much slower", "Tired people do better on exams", "There is no problem with it at all"],
+          "correct_answer": "The lost sleep costs memory of what was read",
+          "explanation": "During sleep the brain strengthens the day's memories; giving it up to read more is a poor trade."
+        },
+        {
+          "question": "You are learning to tell apart three painters with similar styles. Which plan is interleaved practice?",
+          "type": "multiple_choice",
+          "options": ["Mix paintings by all three in each session", "All of one painter's work, then the next", "Only the most famous painting of each", "One painter a month, in a fixed order"],
+          "correct_answer": "Mix paintings by all three in each session",
+          "explanation": "Mixing them in one session makes you decide each time whose painting it is, which is the skill you want."
+        },
+        {
+          "question": "Blocked practice usually feels easier during practice than interleaved practice.",
+          "type": "true_false",
+          "correct_answer": "true",
+          "explanation": "With blocked practice you already know the method; that ease during practice is why it can look better than it is."
+        }
+      ],
+      "flashcards": [
+        { "front": "What is the difference between blocked and interleaved practice?", "back": "Blocked practises one kind of problem at a time; interleaved mixes the kinds in one session." },
+        { "front": "When does interleaving help most?", "back": "When the things being mixed are easy to confuse." },
+        { "front": "What does sleep do for memories from the day?", "back": "The brain replays and strengthens them." }
+      ]
+    }
+  ]
+}
