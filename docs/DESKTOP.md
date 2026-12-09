@@ -303,8 +303,8 @@ Design decisions worth knowing before changing it:
   launcher opens a Chromium `--app` window with a dedicated profile: its own
   taskbar entry and icon, no address bar, a remembered size, and independent
   of the person's daily browser. When no Chromium exists it opens the default
-  browser as a tab and everything still works. The 1.6.0 zips are 117 MB
-  (Windows), 120 MB (macOS) and 126 MB (Linux), a Node runtime included, and
+  browser as a tab and everything still works. The 1.8.0 zips are 118 MB
+  (Windows), 121 MB (macOS) and 127 MB (Linux), a Node runtime included, and
   `better-sqlite3` needs no Electron-ABI rebuild.
 - **The window is not the process.** A native app dies with its window; a
   server does not know a tab closed. So the page heartbeats
@@ -411,8 +411,8 @@ While it runs, the sandbox's window is kept past the edge of the screen, the
 keyboard is taken back each time the window grabs it while starting, and its
 sound is muted, so the machine stays usable (`-Watch` leaves the window in
 view). The sandbox itself is a virtual machine at normal priority, so run it
-when nothing heavy is running. For 1.4.0 the run inside took about 80 s:
-some 40 s to unpack, the first screen 7 s after the double-click.
+when nothing heavy is running. For 1.8.0 the run inside took 75 s:
+38 s to unpack, the first screen 7 s after the double-click.
 It needs the Windows Sandbox feature (Pro, Enterprise or Education), which no
 hosted runner offers, so it is run by hand. The sandbox is always the host's
 own Windows build, so Windows 11's Smart App Control stays outside what it can

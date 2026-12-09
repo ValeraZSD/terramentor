@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Films the README hero: an empty library, a new course drafted by the model, its first topic
- * explained with a drawing by the assistant, then one question answered and marked. One
- * continuous take, no camera moves; the model's replies come from recordings (serve.mjs).
+ * Films the README hero: an empty library, a new course drafted by the model (a callout in the
+ * form points at Course material, where your own files and links go), Start Studying, the first
+ * lesson with its animation, then its question answered and marked. One continuous take, no
+ * camera moves; the model's replies come from recordings (serve.mjs).
  *
  *   node tools/hero/film.mjs --recorder <demo.mjs> --cassettes <dir> [options]
  *
@@ -19,7 +20,7 @@
  *   --fallback-log, --order-logs, --no-fallback, --record, --max-usd, --max-real: passed to serve.mjs
  *
  * Env: HERO_NAME, HERO_DESCRIPTION (the course typed in), LAPSE (creation speed-up, default 3),
- * ANSWER_LAPSE (default 4).
+ * DRAW_LAPSE (the animation's drawing, default 4).
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
@@ -72,11 +73,9 @@ const { record } = await import(pathToFileURL(resolve(opt.recorder)).href);
 
 const NAME = process.env.HERO_NAME || 'Standing Waves';
 const DESCRIPTION = process.env.HERO_DESCRIPTION || 'How standing waves form on a string and in a pipe, for a first-year physics exam';
-const QUESTION = 'Explain this topic to me visually';
 const LAPSE = Number(process.env.LAPSE || 3);
-const ANSWER_LAPSE = Number(process.env.ANSWER_LAPSE || 4);
+const DRAW_LAPSE = Number(process.env.DRAW_LAPSE || 4);
 const BASE = `http://127.0.0.1:${opt.port}`;
-const ASSIST = 'aside[aria-label="Assistant"]';
 // The toasts and the floating update/help chips are not part of the story.
 const HIDE_CSS = '.fixed.safe-top-4.z-\\[60\\], .fixed.safe-bottom-3.left-1\\/2.z-40 { display: none !important; }';
 const HIDE_JS = `(() => { const s = document.createElement('style'); s.id = 'hero-hide'; s.textContent = ${JSON.stringify(HIDE_CSS)}; (document.head || document.documentElement).appendChild(s); })()`;
@@ -145,16 +144,54 @@ async function pointAt(d, expr, ms = 800, at = 0.35) {
     await d.move({ x: p[0], y: p[1] }, { ms });
     return true;
 }
-const ANSWER_TAIL = `[...(document.querySelector('${ASSIST}') || document.createElement('i')).querySelectorAll('p, li')].filter(e => { const r = e.getBoundingClientRect(); return r.height && r.top < 740; }).pop()`;
-const RICH_VISUAL = `[...(document.querySelector('${ASSIST}') || document).querySelectorAll('.visual-block')].find(v => {
+// A card beside the New course form, its arrow on Course material: what can go there, so a
+// viewer learns the course can be built from their own files and links. Not part of the app:
+// it flies in from the right, holds, and fades before Create is pressed.
+const CALLOUT_ICONS = {
+    file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    video: '<rect x="2" y="5" width="20" height="14" rx="4"/><path d="m10 9 5 3-5 3z"/>',
+    slides: '<path d="M2 3h20"/><path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3"/><path d="m7 21 5-5 5 5"/>',
+};
+const CALLOUT_ITEMS = [['file', 'PDF, Word'], ['link', 'Web pages'], ['video', 'YouTube'], ['slides', 'Slides']];
+const CALLOUT_SHOW = `(() => {
+    const field = document.querySelector('[role=dialog] input[placeholder^="Paste a link"]');
+    const dlg = document.querySelector('[role=dialog]');
+    if (!field || !dlg) return 'missing';
+    const add = [...dlg.querySelectorAll('button')].find(b => /Add files/.test(b.innerText)) || field;
+    const tr = add.getBoundingClientRect(), dr = dlg.getBoundingClientRect();
+    const probe = document.createElement('i'); probe.className = 'bg-accent'; document.body.appendChild(probe);
+    const accent = getComputedStyle(probe).backgroundColor; probe.remove();
+    const left = Math.round(dr.right + 34), width = Math.max(200, Math.min(256, innerWidth - 16 - left)), cy = Math.round((tr.top + tr.bottom) / 2);
+    const root = document.createElement('div'); root.id = 'hero-callout';
+    root.style.cssText = 'position:fixed;inset:0;z-index:2147483000;pointer-events:none;opacity:0;transform:translateX(28px);transition:opacity 380ms ease-out,transform 380ms ease-out;font:inherit';
+    const icons = ${JSON.stringify(CALLOUT_ICONS)};
+    const chips = ${JSON.stringify(CALLOUT_ITEMS)}.map(([k, label]) => '<div style="display:flex;align-items:center;gap:8px;font-size:0.875rem;color:#334155"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="' + accent + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + icons[k] + '</svg>' + label + '</div>').join('');
+    root.innerHTML = '<svg style="position:absolute;left:0;top:0;overflow:visible" width="1" height="1"><path d="M' + (left - 6) + ' ' + cy + ' L' + Math.round(tr.right + 12) + ' ' + cy + '" stroke="' + accent + '" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M' + Math.round(tr.right + 22) + ' ' + (cy - 8) + ' L' + Math.round(tr.right + 10) + ' ' + cy + ' L' + Math.round(tr.right + 22) + ' ' + (cy + 8) + '" stroke="' + accent + '" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>'
+        + '<div style="position:absolute;left:' + left + 'px;width:' + width + 'px;box-sizing:border-box;padding:16px 18px;border-radius:16px;background:#fff;box-shadow:0 10px 30px rgba(15,23,42,.28);border:2px solid ' + accent + '">'
+        + '<div style="font-size:1rem;font-weight:600;color:#0f172a;line-height:1.35">Add your own material</div>'
+        + '<div style="font-size:0.875rem;color:#475569;line-height:1.4;margin:4px 0 12px">The course is built from them.</div>'
+        + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 12px">' + chips + '</div></div>';
+    document.body.appendChild(root);
+    const card = root.lastElementChild;
+    card.style.top = Math.round(cy - card.offsetHeight / 2) + 'px';
+    requestAnimationFrame(() => requestAnimationFrame(() => { root.style.opacity = '1'; root.style.transform = 'none'; }));
+    return 'ok';
+})()`;
+const CALLOUT_HIDE = `(() => { const r = document.getElementById('hero-callout'); if (!r) return 0; r.style.transition = 'opacity 300ms ease-in'; r.style.opacity = '0'; setTimeout(() => r.remove(), 320); return 1; })()`;
+// The first of `blocks` (an expression for a list of visual blocks) that shows a drawing that moves.
+const richIn = (blocks) => `[...${blocks}].find(v => {
     if (/Couldn't render|Draw it|Rendering|Generating|Drawing/.test(v.innerText)) return false;
     return [...v.querySelectorAll('svg animate, svg animateMotion, svg animateTransform, canvas, iframe')]
         .some(e => (e.closest('svg, canvas, iframe') || e).getBoundingClientRect().height > 140);
 })`;
+const RICH_VISUAL = richIn(`(document.querySelector('main') || document).querySelectorAll('.visual-block')`);
+// The block Draw it was pressed on, once drawn: another drawn block on the page never stands in.
+const MARKED_RICH = richIn(`document.querySelectorAll('[data-hero-visual="1"]')`);
 // Wall-clock limits: a stepped take runs slower than the film it makes.
 const limit = (ms) => (opt.stepped ? ms * 4 : ms);
 
-// The topic the film opens: nodes and antinodes draw best, else harmonics, else the fifth topic.
+// The topic Start Studying opens: the course's first.
 function pickTopic() {
     const db = new Database(join(LIB, 'library.db'), { readonly: true });
     try {
@@ -163,9 +200,7 @@ function pickTopic() {
                 SELECT id, title, printf('%06d', COALESCE(position, 0)) || printf('%08d', id) FROM nodes WHERE project_id = ? AND parent_id IS NULL AND is_note = 0
                 UNION ALL SELECT n.id, n.title, t.path || '/' || printf('%06d', COALESCE(n.position, 0)) || printf('%08d', n.id) FROM nodes n JOIN t ON n.parent_id = t.id WHERE n.is_note = 0)
             SELECT t.id, t.title FROM t WHERE NOT EXISTS (SELECT 1 FROM nodes c WHERE c.parent_id = t.id AND c.is_note = 0) ORDER BY path`).all(pid);
-        const pick = leaves.find((l) => /antinode/i.test(l.title)) || leaves.find((l) => /\bnodes?\b/i.test(l.title))
-            || leaves.find((l) => /harmonic/i.test(l.title)) || leaves[4] || leaves[0];
-        return { projectId: pid, topics: leaves.length, ...pick };
+        return { projectId: pid, topics: leaves.length, ...leaves[0] };
     } finally { db.close(); }
 }
 
@@ -227,7 +262,7 @@ try {
         await d.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'New course'); if (b) b.setAttribute('data-hero-new', '1'); return !!b; })()`);
         await d.click('[data-hero-new="1"]', { after: 250 });
         await d.waitFor('[role=dialog] [data-tile]', 10000);
-        await d.dwell(700);                                  // Create | Import
+        await d.dwell(1300);                                 // Create | Import
         await d.click('[role=dialog] [data-tile]', { after: 250 });
         await d.waitFor('input[placeholder^="e.g., Machine"]', 10000);
         await d.dwell(900);                                  // the empty form
@@ -235,11 +270,20 @@ try {
         await d.type('input[placeholder^="e.g., Machine"]', NAME, { cps: 14 });
         await d.type('[role=dialog] textarea', DESCRIPTION, { cps: 22 });
         await lapse(d, 1);
-        await d.dwell(900);                                  // the filled form
+        await d.dwell(700);                                  // the filled form
+        if (await d.evaluate(CALLOUT_SHOW) !== 'ok') throw new Error('Course material is not in the form');
+        // Read in full: 0.8 s + 1 s per 15 characters of its ~80. Halfway the cursor goes where the
+        // arrow points, so the hold is not a still.
+        await d.dwell(2600);
+        const addFiles = await d.evaluate(`(() => { const b = [...document.querySelectorAll('[role=dialog] button')].find(b => /Add files/.test(b.innerText)); if (!b) return null; const r = b.getBoundingClientRect(); return [Math.round(r.left + r.width * 0.5), Math.round(r.bottom + 16)]; })()`);
+        if (addFiles) await d.move({ x: addFiles[0], y: addFiles[1] }, { ms: 1000 });
+        await d.dwell(2900);
+        await d.evaluate(CALLOUT_HIDE);
+        await d.dwell(500);
         await d.click('text=Create with AI', { after: 300 });
         stamp('create pressed');
         await d.waitFor('text=Stop creating', 20000).catch(() => { });
-        // The cursor steps aside, just outside the dialog, level with where Go to Project appears.
+        // The cursor steps aside, just outside the dialog, level with where Start Studying appears.
         const rest = await d.evaluate(`(() => { const r = document.querySelector('[role=dialog]').getBoundingClientRect(); return [Math.round(r.right + 48), Math.round(r.bottom - 44)]; })()`);
         await d.move({ x: rest[0], y: rest[1] }, { ms: 700 });
         // The whole run as a time-lapse: every stage appears and ticks as it really did.
@@ -266,70 +310,63 @@ try {
             // The finished run is the same picture before and after the cut, so the cut does not show.
             d.pause();
             await waitFeed();
+            // Start Studying joins Go to Project once the first lesson is written: off camera too.
+            for (let i = 0; i < 120 && !await d.evaluate('/Start Studying/.test(document.body.innerText)'); i++) await sleep(500);
             await d.resume({ ms: 0 });
         } else {
             fetch(`${BASE}/api/feed?nodeId=${pick.id}&limit=5`).catch(() => { });
         }
         await d.dwell(1600);                                  // the finished run
         if (opt.until === 'created') return;
-        await d.click('text=Go to Project', { after: 300 });
-        await d.dwell(900);                                   // the course page
-        const row = await d.evaluate(`(() => {
-            const want = ${JSON.stringify(pick.title)};
-            const all = [...document.querySelectorAll('body *')].filter(e => e.children.length === 0 && e.textContent.trim() === want)
-                .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
-            const el = all[0]; if (!el) return 'none';
-            el.setAttribute('data-hero-topic', '1');
-            return Math.round(el.getBoundingClientRect().top);
-        })()`);
-        if (row === 'none') throw new Error('topic not in the sidebar');
-        // The cursor goes to the sidebar first and the list scrolls under it.
-        if (row > 600 || row < 120) {
-            const x = await d.evaluate(`Math.round(document.querySelector('[data-hero-topic="1"]').getBoundingClientRect().left + 70)`);
-            await d.move({ x, y: 420 }, { ms: 700 });
-            await glideFilmed(d, `document.querySelector('[data-hero-topic="1"]')`, 400);
-            await d.dwell(400);
-        }
-        await d.click('[data-hero-topic="1"]', { after: 300 });
-        await d.dwell(1200);                                  // the topic opens
+        await d.waitFor('text=Start Studying', limit(120e3));
+        await d.click('text=Start Studying', { after: 300 });
+        // The course's first lesson, from its top.
+        await d.waitFor('main .visual-block', limit(60e3));
+        await d.dwell(700);                                   // the lesson opens
+        await pointAt(d, `[...document.querySelectorAll('main h2, main h3, h2, h3')].find(h => h.getBoundingClientRect().left > 300 && h.getBoundingClientRect().left < 800)`, 1200);
+        await d.dwell(1400);                                  // the lesson, from its top
         if (opt.until === 'opened') return;
-        await d.click('[aria-label="Ask the assistant"]', { after: 300 });
-        await d.waitFor(ASSIST, 10000).catch(() => { });
-        await d.dwell(700);
-        await lapse(d, 2.5);
-        await d.type(`${ASSIST} textarea`, QUESTION, { cps: 26 });
-        await lapse(d, 1);
-        await d.dwell(800);                                   // the question, read
-        await d.click(`${ASSIST} [aria-label="Send"]`, { after: 300 });
-        stamp('asked');
-        await lapse(d, ANSWER_LAPSE);
-        const answerCap = await d.caption(`Writing the answer · ${ANSWER_LAPSE}× speed`, 600000);
-        const t1 = Date.now();
-        let nextTail = 0;
-        for (let i = 0; ; i++) {
-            if (await d.evaluate(`(() => { const v = ${RICH_VISUAL}; return v ? 'ok' : ''; })()`)) break;
-            if (Date.now() - t1 > limit(180e3)) throw new Error('no animation in time');
-            // The cursor reads along with the answer as it arrives.
-            if (i >= nextTail) { await pointAt(d, ANSWER_TAIL, 700, 0.2); nextTail = i + 10; }
-            await d.wait(250);
+        // Its animation is drawn when asked: down to it, Draw it, the drawing as a time-lapse.
+        // Decided on the button: a block already drawn elsewhere in the lesson must not skip this one.
+        const drawable = await d.evaluate(`(() => {
+            const b = [...document.querySelectorAll('main .visual-block button')].find(b => /^(Draw it|Build widget)$/.test(b.innerText.trim()));
+            if (!b) return false;
+            b.setAttribute('data-hero-draw', '1'); b.closest('.visual-block').setAttribute('data-hero-visual', '1');
+            return true;
+        })()`);
+        if (!drawable && !await d.evaluate(`(() => { const v = ${RICH_VISUAL}; return v ? 'ok' : ''; })()`)) throw new Error('the first lesson has no animation to draw');
+        if (drawable) {
+            await glideFilmed(d, `document.querySelector('[data-hero-visual="1"]')`, 220, 1800);
+            await d.dwell(600);                               // what it will draw, read
+            await d.click('[data-hero-draw="1"]', { after: 300 });
+            // The cursor steps off the card while the model draws.
+            const side = await d.evaluate(`(() => { const v = document.querySelector('[data-hero-visual="1"]'); if (!v) return null; const r = v.getBoundingClientRect(); return [Math.round(Math.min(innerWidth - 40, r.right + 70)), Math.round(Math.min(740, r.top + 60))]; })()`);
+            if (!side) throw new Error('the animation block went away after Draw it');
+            await d.move({ x: side[0], y: side[1] }, { ms: 700 });
+            await lapse(d, DRAW_LAPSE);
+            const drawCap = await d.caption(`Drawing the animation · ${DRAW_LAPSE}× speed`, 600000);
+            const t1 = Date.now();
+            for (;;) {
+                if (await d.evaluate(`(() => { const v = ${MARKED_RICH}; return v ? 'ok' : ''; })()`)) break;
+                const state = await d.evaluate(`(() => { const v = document.querySelector('[data-hero-visual="1"]'); return !v ? 'gone' : /Its last build failed|Couldn't render/.test(v.innerText) ? 'failed' : ''; })()`);
+                if (state === 'gone') throw new Error('the animation block went away while drawing');
+                if (state === 'failed') throw new Error('the animation failed to draw');
+                if (Date.now() - t1 > limit(240e3)) throw new Error('no animation in time');
+                await d.wait(250);
+            }
+            await lapse(d, 1);
+            drawCap.end();
         }
-        await lapse(d, 1);
-        answerCap.end();
-        await d.evaluate(`(() => { const v = ${RICH_VISUAL}; v.setAttribute('data-hero-visual', '1'); return 1; })()`);
+        // A block drawn on camera stays the one filmed; with none, the lesson's first drawn one.
+        if (!drawable) await d.evaluate(`(() => { document.querySelectorAll('[data-hero-visual]').forEach(e => e.removeAttribute('data-hero-visual')); const v = ${RICH_VISUAL}; v.setAttribute('data-hero-visual', '1'); return 1; })()`);
         await glideFilmed(d, `document.querySelector('[data-hero-visual="1"]')`, 150, 1400);
         const VIS_SVG = `(document.querySelector('[data-hero-visual="1"] svg animate, [data-hero-visual="1"] svg animateTransform, [data-hero-visual="1"] canvas, [data-hero-visual="1"] iframe') || {}).closest?.('svg, canvas, iframe')`;
-        // One stop just under the drawing, then straight to Study.
+        // One stop just under the drawing, off the picture.
         const under = await d.evaluate(`(() => { const s = ${VIS_SVG}; if (!s) return null; const r = s.getBoundingClientRect(); return [Math.round(r.left + r.width * 0.62), Math.round(Math.min(r.bottom + 14, 760))]; })()`);
         if (under) await d.move({ x: under[0], y: under[1] }, { ms: 1000 });
-        await d.dwell(3000);                                  // it moves: several cycles
-        await d.click('button[title="Study this topic now"]', { after: 300 });
-        for (let i = 0; i < 480; i++) {
-            if (await d.evaluate(`!!document.querySelector('div.min-w-0.flex-1.text-base.font-medium') || /Got it, continue|End of chapter/.test(document.querySelector('main')?.innerText || '')`)) break;
-            await d.wait(250);
-        }
+        await d.dwell(3500);                                  // it moves: several cycles
         await d.caption('Then prove it: every answer is marked', 3400);
-        await pointAt(d, `[...document.querySelectorAll('main h2, main h3, h2, h3')].find(h => h.getBoundingClientRect().left > 300 && h.getBoundingClientRect().left < 800)`, 700);
-        await d.dwell(700);                                   // the lesson, from its top
+        await d.dwell(1200);                                  // the caption, read before the page moves
         const STEM = 'div.min-w-0.flex-1.text-base.font-medium';
         if (!await d.evaluate(`!!document.querySelector('${STEM}')`)) {
             // A written lesson holds its question back until "Got it, continue".
@@ -342,7 +379,8 @@ try {
         }
         const target = await chooseAnswer(d);
         stamp('answer', JSON.stringify(target));
-        await d.move('[data-hero-q="1"]', { kind: null }).catch(() => { });
+        // The glide alone brings the question up: moving the cursor to it first would scroll it into
+        // view in one frame.
         await glideFilmed(d, `document.querySelector('[data-hero-q="1"]')`, 200, 1800);
         await pointAt(d, `document.querySelector('[data-hero-q="1"] ${STEM}')`, 900, 0.6);
         await d.dwell(500);                                   // the question, read
@@ -354,10 +392,12 @@ try {
         }
         const q = await d.locate('[data-hero-q="1"]', false);
         await d.move({ x: Math.min(1240, q.left + q.w + 30), y: q.y }, { ms: 600 });
-        for (let i = 0; i < 300; i++) {
-            if (await d.evaluate(`(() => { const r = document.querySelector('[data-hero-q="1"]'); return r && /Correct|Not quite|Not marked/.test(r.innerText) ? 'ok' : ''; })()`)) break;
-            await d.wait(200);
+        let marked = false;
+        for (let i = 0; i < 300 && !marked; i++) {
+            marked = !!await d.evaluate(`(() => { const r = document.querySelector('[data-hero-q="1"]'); return r && /Correct|Not quite|Not marked/.test(r.innerText) ? 'ok' : ''; })()`);
+            if (!marked) await d.wait(200);
         }
+        if (!marked) throw new Error('the answer was never marked');
         const over = await d.evaluate(`(() => { const r = document.querySelector('[data-hero-q="1"]'); const v = [...r.querySelectorAll('p')].find(p => /^(Correct|Not quite|Not marked)/.test(p.innerText.trim())); return v ? Math.round(v.parentElement.getBoundingClientRect().bottom + 60 - innerHeight) : 0; })()`);
         if (over > 0) await glideFilmed(d, `document.querySelector('[data-hero-q="1"]')`, 200 - over, 900);
         await d.dwell(2000);                                  // the verdict

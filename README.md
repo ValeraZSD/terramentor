@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>Learn almost anything, from scratch to proven mastery. AI gets better, so do you.</b></p>
+<p align="center"><b>Learn anything, from scratch to proven mastery. AI gets better, so do you.</b></p>
 
 <p align="center">
   <a href="https://github.com/ValeraZSD/terramentor/releases">Download</a> ·
@@ -36,17 +36,18 @@ flashcards, but their own pages describe no reviews timed to when you are about 
 check you must pass before a topic counts. Anki times the reviews, once you have written the
 cards or found a deck. Terramentor runs the whole loop. Each step below says what it does and,
 where there is research behind it, what that research found. The pictures come from one physics
-course.
+course; the Atlas shows the whole library it sits in.
 
 ### Discover
 
 Describe what you want to learn and the model drafts a course: phases, then topics, each with an
 overview, in your language. Add a book or your notes and the course follows their chapters, and
-its lessons draw on their pages. The draft runs in the background, so you can keep
-studying meanwhile. Material can be any mix of files and links (a page, a PDF, a YouTube video),
-and you never pick a size: a small source with a plain goal can become a short course of a few
-topics with no dates, and anything the model cannot judge is built in phases. You can also import
-a course file or an Anki deck.
+its lessons draw on their pages. The draft runs in the background, and you can start the new
+course as soon as its first lesson is written; Today and Study show the lessons still being
+written. Material can be any mix of files and links (a page, a PDF, a YouTube video). The size is
+yours to pick (Short, Medium or Long) or the model's on Auto: a small source with a plain goal can
+become a short course of a few topics with no dates, and anything bigger is built in phases. You
+can also import a course file, an Anki deck or a word list, which becomes a deck of flashcards.
 
 ### Plan
 
@@ -64,8 +65,11 @@ The home page is a stream, one course at a time: lessons in short parts, a quest
 part, flashcards, and questions from earlier topics you are starting to forget. Diagrams, charts and animations are
 written by the model as code and checked before you see them. The assistant, open beside any
 screen, teaches the topic in front of you, answers from your own files, looks at a photo or a
-document you attach, and can change a course for you, with Undo. On a photo or a screenshot you
-attach, it can highlight the part it is talking about.
+document you attach, and can change a course for you, its outline included: it shows the change
+first, and Undo takes it back. On a photo or a screenshot you attach, it can highlight the part
+it is talking about, and it finds what was said in your earlier chats. Select a word or a
+phrase in a lesson and Explain gives its meaning beside it; a short term can be kept as a
+flashcard.
 
 Being asked about what you just read makes it stick better than reading it again, and more so
 when each answer comes with why it is right or wrong; both have strong research records.
@@ -74,11 +78,15 @@ when each answer comes with why it is right or wrong; both have strong research 
 
 ### Prove
 
-A topic is proven when you pass its mastery check (choices, numbers you work out, answers you
-type, steps you put in order, a sentence or an equation you build from pieces; code if you ask
-for it, with Python and JavaScript run against tests on your own device), or when you
-work an exercise on paper, photograph it and have it marked. Before you see a question with one right answer, the model answers it again without the answer key, and a
-key it disputes is thrown out. That catches slips in the key before a question reaches you, not a misconception the model holds both times. You
+A topic is proven when you pass its mastery check, written from the topic's lessons once they are all written (an outline
+check you already answered stays among its questions), or from its outline when you take it earlier or already know the topic (choices,
+numbers you work out, answers you type, steps you put in order, a sentence or an equation you
+build from pieces; code if you ask for it, with Python and JavaScript run against tests on your
+own device), or when you work an exercise on paper, photograph it and have it marked. A typed
+answer that gets one part of two right is marked Partly right. Before you see a question with
+one right answer, the model answers it again without the answer key, and a key it disputes is
+thrown out, as is a question the lessons did not teach. That catches slips in the key before a
+question reaches you, not a misconception the model holds both times. You
 can always skip a topic; it then stays marked as skipped, not as known. A pass mark before moving
 on has a weaker, more mixed research record than testing and feedback; Terramentor keeps it so
 that a topic counts only once you have answered for it.
@@ -87,8 +95,9 @@ that a topic counts only once you have answered for it.
 
 ### Remember
 
-Flashcards come back just before you would forget them (scheduled with FSRS-7, the newest FSRS,
-and fitted to your own reviews once there are enough of them). Reviews spread over days beat the
+The words and terms a lesson teaches become flashcards (the app writes up to 12 a topic on its own), and they come back just before you would
+forget them (scheduled with FSRS-7, the newest FSRS, and fitted to your own reviews once there
+are enough of them). Reviews spread over days beat the
 same reviews crammed together, by a wide margin in the studies below.
 Every two weeks or so a course offers a look back: ten questions from across it, and a topic you
 miss comes back as a question the next day you study. In the weeks before an exam whose date cannot
