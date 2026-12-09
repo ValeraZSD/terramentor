@@ -448,6 +448,16 @@ const card = (feed.items || []).find(c => c.kind === 'lesson' && c.nodeId === ha
 ok('the lesson card carries the photo it places, with its credit', card?.photos?.length === 1 && card.photos[0].uuid === hall.uuid
     && card.photos[0].author === 'Ann Lee' && card.photos[0].hash === hall.hash, JSON.stringify(card?.photos));
 ok('...and the photo no part places, after the text', card?.photoStrip?.length === 1 && card.photoStrip[0].uuid === hallRows[1]?.uuid, JSON.stringify(card?.photoStrip));
+if (hallsTopic) {
+    // A finished topic shows its saved lesson again (feed.js revisitQueue): with the same photos.
+    const was = db.prepare('SELECT status FROM nodes WHERE id = ?').get(hallsTopic.id).status;
+    db.prepare(`UPDATE nodes SET status = 'completed' WHERE id = ?`).run(hallsTopic.id);
+    const again = await (await fetch(`${base}/api/feed?nodeId=${hallsTopic.id}`)).json().catch(() => ({}));
+    db.prepare('UPDATE nodes SET status = ? WHERE id = ?').run(was, hallsTopic.id);
+    const savedCard = (again.items || []).find(c => c.kind === 'lesson' && c.saved && c.nodeId === hallsTopic.id);
+    ok('a finished topic\'s saved lesson still carries its photos', savedCard?.photos?.[0]?.uuid === hall.uuid
+        && savedCard?.photoStrip?.[0]?.uuid === hallRows[1]?.uuid, JSON.stringify(savedCard && { photos: savedCard.photos, strip: savedCard.photoStrip, saved: savedCard.saved }));
+}
 const w2 = roofsTopic ? await writePartOne(roofsTopic.id) : { prompt: '' };
 ok('a by-sight topic with no photo is told not to point at pictures', w2.prompt.includes('NO PICTURES') && !w2.prompt.includes('PHOTOS:'));
 const w3 = historyTopic ? await writePartOne(historyTopic.id) : { prompt: '' };

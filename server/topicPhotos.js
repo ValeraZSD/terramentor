@@ -810,8 +810,11 @@ export function lessonPhotoFields(nodeId, content, { partIndex = 1, partCount = 
     if (!rows.length) return {};
     const views = new Map(rows.map(r => [r.uuid, photoView(r)]));
     const here = [...new Set(placedPhotoIds(content))].filter(u => views.has(u));
-    const placedAnywhere = new Set(stmt(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson'`)
-        .all(nodeId).flatMap(r => placedPhotoIds(r.content)));
+    // The stream's parts and the saved ones (server/savedLessons.js): a
+    // finished topic is shown from the saved parts.
+    const placedAnywhere = new Set(stmt(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson'
+        UNION ALL SELECT content FROM lessons WHERE node_id = ? AND superseded_at IS NULL AND reported = 0`)
+        .all(nodeId, nodeId).flatMap(r => placedPhotoIds(r.content)));
     const unplaced = rows.filter(r => !placedAnywhere.has(r.uuid)).map(r => views.get(r.uuid));
     const stripHere = placedAnywhere.size === 0 ? partIndex === 1 : partIndex === partCount;
     return {
