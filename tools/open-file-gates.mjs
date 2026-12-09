@@ -219,7 +219,7 @@ console.log('\n--- files waiting for a window ---');
     let t = 1_000_000;
     let n = 0;
     const tokenOf = () => (n++).toString(16).padStart(64, '0');
-    const make = () => createOpenedFiles({ now: () => t, stat: () => ({ isFile: () => true, size: 10 }), absolute: win32.isAbsolute, newToken: tokenOf });
+    const make = () => createOpenedFiles({ now: () => t, stat: () => ({ isFile: () => true, size: 10 }), absolute: win32.isAbsolute, name: win32.basename, newToken: tokenOf });
     const files = make();
     const a = files.register('C:\\Courses\\Dutch.studyvault');
     ok('a registered file gets a token', typeof a.token === 'string' && /^[0-9a-f]{64}$/.test(a.token));

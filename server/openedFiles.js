@@ -62,7 +62,9 @@ export function openRefusal(path, { stat = statSync, absolute = isAbsolute } = {
  * The files waiting for a window. `register` takes a path the launcher proved
  * it may ask for; `take` hands one out by token, once.
  */
-export function createOpenedFiles({ now = Date.now, stat = statSync, absolute = isAbsolute, newToken = () => randomBytes(32).toString('hex') } = {}) {
+export function createOpenedFiles({
+    now = Date.now, stat = statSync, absolute = isAbsolute, name = basename, newToken = () => randomBytes(32).toString('hex'),
+} = {}) {
     const waiting = new Map();
     /** Nonces already answered, remembered for the life of a token. A proof
      *  replayed later registers the same file again, readable only by the
@@ -90,7 +92,7 @@ export function createOpenedFiles({ now = Date.now, stat = statSync, absolute = 
         if (refused) return { refused };
         if (waiting.size >= MAX_WAITING) return { refused: 'too many files waiting' };
         const token = newToken();
-        waiting.set(token, { path, name: basename(path), expires: now() + TOKEN_TTL_MS });
+        waiting.set(token, { path, name: name(path), expires: now() + TOKEN_TTL_MS });
         return { token };
     }
 
