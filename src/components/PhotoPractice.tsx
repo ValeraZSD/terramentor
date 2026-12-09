@@ -336,7 +336,8 @@ function Comparison({ shown, picked, pickedTopic }: {
     const panel = (photo: TopicPhoto & { topic: string }, label: string) => (
         <figure className={twoUp ? 'min-w-0 row-span-3 grid grid-cols-1 grid-rows-subgrid' : 'min-w-0 space-y-2'}>
             <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">{label}</p>
-            <PracticePhoto hash={photo.hash} width={photo.width} height={photo.height} alt={photoAlt(photo)} tile={twoUp} />
+            {/* Same-size tiles stacked too: a portrait photo is centred, not a half-width strip beside a full-width one. */}
+            <PracticePhoto hash={photo.hash} width={photo.width} height={photo.height} alt={photoAlt(photo)} tile />
             <figcaption><PhotoWords photo={photo} compact={twoUp} /></figcaption>
         </figure>
     );
