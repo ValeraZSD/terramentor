@@ -273,6 +273,28 @@ console.log('--- a feed question ---');
         !!s && s.body?.result?.correct === true && !('helped' in (s.body?.result ?? {})), JSON.stringify(s?.body?.result));
     p.close();
 }
+{
+    // Two cards with no uuid whose stems differ only inside the code fence,
+    // with the same options and answer: a press on one is not a press on the other.
+    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    const stem = (code) => `Which line prints four?\n\n\`\`\`python\n${code}\n\`\`\``;
+    const { uuid: _, ...bare } = MCQ(6);
+    const one = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, { ...QCARD(6), key: 'question:61', feedItemId: 61, question: { ...bare, question: stem('print(4)') } })));
+    const two = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, { ...QCARD(6), key: 'question:62', feedItemId: 62, question: { ...bare, question: stem('print(2 * 2)') } })));
+    await p.wait();
+    await p.pressExplainIn(one.host);
+    await p.click(p.buttons(two.host, '4')[0]);
+    await p.wait(300);
+    const s2 = p.sent(CONSUME)[0];
+    check('Explain on one card leaves another with the same words outside its code unhelped',
+        !!s2 && s2.body?.feedItemId === 62 && !('helped' in (s2.body?.result ?? {})), JSON.stringify(s2?.body));
+    await p.click(p.buttons(one.host, '4')[0]);
+    await p.wait(300);
+    const s1 = p.sent(CONSUME)[1];
+    check('...while the card it was pressed on still goes up `helped`',
+        !!s1 && s1.body?.feedItemId === 61 && s1.body?.result?.helped === true, JSON.stringify(s1?.body));
+    p.close();
+}
 
 // ---------------------------------------------------------------------------
 console.log('--- the mastery check ---');

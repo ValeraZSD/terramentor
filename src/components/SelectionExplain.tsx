@@ -16,10 +16,9 @@ import { useMediaQuery } from '../hooks/useMediaQuery';
 import { failureText } from '../utils/failureText';
 import { isTextEntry } from '../utils/escapeKey';
 import { isAIUsable } from '../utils/aiStatus';
-import { mathParts } from '../utils/mathText';
 import {
     readLessonSelection, selectionRegion, SELECTION_MAX, EXPLAIN_HELP_EVENT,
-    type ExplainKind, type LessonSelection, type SelectionRefusal,
+    type ExplainKind, type LessonSelection, type ReadingPart, type SelectionRefusal,
 } from '../utils/lessonSelection';
 
 /**
@@ -65,14 +64,14 @@ import {
 const QUOTE_SLOT = String.fromCharCode(0xE000);
 
 /**
- * The selection as the panel quotes it: a formula drawn as it was where it was
- * selected (the reading carries it as its TeX, `$…$`), every other word
- * printed as it is, never read as markdown.
+ * The selection as the panel quotes it: each formula drawn as it was in its
+ * sentence (the reading keeps its TeX apart, `parts`), every word printed as
+ * it is, never read as markdown or maths: a dollar sign stays a dollar sign.
  */
-function Quote({ text }: { text: string }) {
-    return <>{mathParts(text).map((p, i) => (p.math
-        ? <MathText key={i} content={`$${p.text}$`} />
-        : <Fragment key={i}>{p.text.replace(/\\\$/g, '$')}</Fragment>))}</>;
+function Quote({ parts }: { parts: ReadingPart[] }) {
+    return <>{parts.map((p, i) => (p.math
+        ? <MathText key={i} content={`$${p.text}$`} inline />
+        : <Fragment key={i}>{p.text}</Fragment>))}</>;
 }
 
 /**
@@ -410,7 +409,7 @@ export default function SelectionExplain() {
     ) : (
         <div className="flex flex-col gap-3 p-3 sm:p-4 max-h-[50dvh] overflow-y-auto">
             <p className="text-sm font-semibold text-slate-900 dark:text-white line-clamp-2 break-words">
-                {quoteOpen}<Quote text={chosen?.text ?? ''} />{quoteClose}
+                {quoteOpen}<Quote parts={chosen?.parts ?? []} />{quoteClose}
             </p>
             {uncounted && phase !== 'write' && (
                 <p className="text-sm text-slate-600 dark:text-slate-300">

@@ -31,11 +31,12 @@ interface Props {
 }
 
 /**
- * Per placement (its probe id), the question Explain was pressed on before its
- * answer, while the app is open: closed and opened again, the window resumes
- * at that same question, and its answer still comes after the help.
+ * Per placement (its probe id), the questions Explain was pressed on before
+ * their answer, while the app is open: closed and opened again, the window
+ * resumes at the first one unanswered (a skipped one too), and its answer
+ * still comes after the help.
  */
-const helpedPlacement = new Map<number, number>();
+const helpedPlacement = new Map<number, Set<number>>();
 
 /**
  * "What do you already know?" — asked once, before the feed starts teaching.
@@ -205,10 +206,14 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
     // ---- answering -----------------------------------------------------------
     // The question Explain was pressed on before its answer (`useExplainHelp`):
     // that answer is marked and shown, and seeds nothing (`helpedPlacement`).
-    // Pressed while an answer is being checked, it is kept only for that
-    // answer given again: the one in flight went up before the help.
+    // Not while an answer is being checked: it went up before the help, and
+    // the panel says nothing about it not counting.
     const questionArea = useRef<HTMLDivElement>(null);
-    useExplainHelp(questionArea, () => { if (probe && question && !verdict) helpedPlacement.set(probe.id, question.index); });
+    useExplainHelp(questionArea, () => {
+        if (!probe || !question || verdict || busy) return;
+        const marked = helpedPlacement.get(probe.id) ?? new Set<number>();
+        helpedPlacement.set(probe.id, marked.add(question.index));
+    });
 
     async function submit(answer: string) {
         if (!probe || !question || busy) return;
@@ -216,7 +221,7 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
         setError(null);
         setBusy(true);
         try {
-            const res = await api.answerPlacement(probe.id, question.index, answer, helpedPlacement.get(probe.id) === question.index);
+            const res = await api.answerPlacement(probe.id, question.index, answer, !!helpedPlacement.get(probe.id)?.has(question.index));
             setProbe(res.probe);
             setUnmarked(!!res.ungraded);
             if (!res.ungraded) setVerdict({ correct: res.correct, explanation: res.explanation, correctAnswer: res.correctAnswer });

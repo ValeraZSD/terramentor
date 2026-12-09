@@ -66,11 +66,14 @@ const KATEX_OPTIONS = {
     strict: 'ignore' as const,
 };
 
-const MathText = memo(({ content, className = '', lines = false }: {
+const MathText = memo(({ content, className = '', lines = false, inline = false }: {
     content: string;
     className?: string;
     /** Keep paragraphs and line breaks: for a question stem, never an option. */
     lines?: boolean;
+    /** One formula out of a line of text (Explain's quote of a selection): kept
+     *  in text style, as it was in its sentence, never promoted to display. */
+    inline?: boolean;
 }) => {
     // Quiz fields are typed as string but ultimately come from AI-generated JSON,
     // which a local model can malform — coerce so a bad payload degrades to text
@@ -84,11 +87,12 @@ const MathText = memo(({ content, className = '', lines = false }: {
     // LaTeX into a span in the first place, so a whole-string formula the model
     // wrote undelimited is promoted too) and before the binders, which look for
     // text either side of a span and find none on a string that is only math.
-    const safe = bindMathPunctuation(bindUnitsToMath(promoteInlineDisplay(sanitizeMathText(
+    const clean = sanitizeMathText(
         typeof content === 'string' ? content
         : content == null ? ''
         : String(content),
-    ))));
+    );
+    const safe = bindMathPunctuation(bindUnitsToMath(inline ? clean : promoteInlineDisplay(clean)));
 
     return (
         <span className={className}>

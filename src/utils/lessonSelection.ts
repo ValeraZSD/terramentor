@@ -101,9 +101,17 @@ export function selectionRegion(sel: Selection | null): ExplainRegion | null {
 const VISUAL = 'svg, canvas, iframe, img, video, [data-visual]';
 const BLOCK = 'p, li, td, th, blockquote, h1, h2, h3, h4, h5, h6, dd, dt, figcaption, pre';
 
-export interface LessonSelection {
-    /** What was selected, maths as its TeX (`$…$`), a dollar sign in the words escaped, whitespace collapsed. */
+/** A piece of a reading: words, or one formula's TeX (`math`). */
+export interface ReadingPart {
+    math: boolean;
     text: string;
+}
+
+export interface LessonSelection {
+    /** What was selected, maths as its TeX (`$…$`), whitespace collapsed. */
+    text: string;
+    /** The same, in pieces, so a formula can be drawn and a dollar sign in the words stays one. */
+    parts: ReadingPart[];
     /** The sentence (or sentences) it sits in, bounded by SENTENCE_MAX. */
     sentence: string;
     /** The lesson part it sits in, read the same way, bounded by PART_MAX around the selection. */
@@ -117,7 +125,43 @@ export interface LessonSelection {
 /** 'visual': inside a drawing, whose labels mean nothing without it. */
 export type SelectionRefusal = 'visual';
 
-const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+/**
+ * A formula's TeX is marked in a reading by two private-use characters, not by
+ * dollars, so a dollar sign in the words (a price, a shell variable) is never
+ * taken for a formula's edge. A reading leaves this file with the marks read
+ * out as `$` (`unmark`: what the model and a card get), and the selection in
+ * `parts` too (what the panel quotes, its formulas drawn).
+ */
+const MATH_OPEN = String.fromCharCode(0xE001);
+const MATH_CLOSE = String.fromCharCode(0xE002);
+const MARKS = new RegExp(`[${MATH_OPEN}${MATH_CLOSE}]`, 'g');
+const unmark = (s: string) => s.replace(MARKS, '$');
+const WORD_JOINER = String.fromCharCode(0x2060);
+const SPACE_BEFORE_PUNCTUATION = new RegExp(`${MATH_CLOSE} (?=[,.;:!?)\\]])`, 'g');
+const SPACE_AFTER_BRACKET = new RegExp(`(?<=[(\\[]) ${MATH_OPEN}`, 'g');
+
+/**
+ * Whitespace collapsed. A formula is read with a space either side, so its TeX
+ * never runs into a word; before a comma or a full stop, or after an opening
+ * bracket, that space was not on the page, and neither was the word joiner
+ * that keeps such punctuation on the formula's line (`bindMathPunctuation`).
+ */
+const squash = (s: string) => s.split(WORD_JOINER).join('').replace(/\s+/g, ' ')
+    .replace(SPACE_BEFORE_PUNCTUATION, MATH_CLOSE).replace(SPACE_AFTER_BRACKET, MATH_OPEN).trim();
+
+/** A marked reading in pieces: its words, and each formula's TeX apart. */
+function partsOf(marked: string): ReadingPart[] {
+    const [lead, ...rest] = marked.split(MATH_OPEN);
+    const out: ReadingPart[] = lead ? [{ math: false, text: lead }] : [];
+    for (const piece of rest) {
+        const at = piece.indexOf(MATH_CLOSE);
+        const tex = at < 0 ? piece : piece.slice(0, at);
+        const after = at < 0 ? '' : piece.slice(at + 1);
+        if (tex) out.push({ math: true, text: tex });
+        if (after) out.push({ math: false, text: after });
+    }
+    return out;
+}
 
 /** The element a boundary sits in (a text node's parent). */
 function elementOf(node: Node | null): Element | null {
@@ -142,7 +186,8 @@ const FIELD = 'textarea, input:not([type]), input[type="text"], input[type="sear
 
 /**
  * The text of a fragment as a reader means it: a KaTeX formula is its TeX
- * source between dollars, not the three copies KaTeX draws (MathML, the HTML
+ * source between marks (`MATH_OPEN`, `MATH_CLOSE`; dollars once read out by
+ * `unmark`), not the three copies KaTeX draws (MathML, the HTML
  * glyphs and the annotation); a typed answer is what was typed; what is
  * hidden from every reader is left out; blocks and tiles read apart.
  * `from` is the element a fragment was cut out of: a range inside one
@@ -152,16 +197,9 @@ function readable(frag: DocumentFragment | Element, from?: Element | null): stri
     const outer = from?.closest(BLOCK) ?? null;
     const box = frag.ownerDocument!.createElement('div');
     box.appendChild(frag.cloneNode(true));
-    // A dollar sign in the words is no formula's edge: escaped (`\$`), so the
-    // reading shows as it did wherever `$…$` is drawn as maths (the panel's
-    // quote, a card's front). A formula's own TeX is added after this.
-    const words = box.ownerDocument.createTreeWalker(box, 4 /* NodeFilter.SHOW_TEXT */);
-    for (let n = words.nextNode(); n; n = words.nextNode()) {
-        if (n.nodeValue?.includes('$') && !n.parentElement?.closest('.katex')) n.nodeValue = n.nodeValue.replace(/\$/g, '\\$');
-    }
     for (const k of Array.from(box.querySelectorAll('.katex'))) {
         const tex = k.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim();
-        k.replaceWith(box.ownerDocument.createTextNode(tex ? ` $${tex}$ ` : ' '));
+        k.replaceWith(box.ownerDocument.createTextNode(tex ? ` ${MATH_OPEN}${tex}${MATH_CLOSE} ` : ' '));
     }
     // A stray half of a formula that was not inside a whole .katex.
     for (const m of Array.from(box.querySelectorAll('.katex-mathml, .katex-html'))) m.remove();
@@ -253,8 +291,9 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
     const kEnd = endEl.closest('.katex');
     if (kEnd) range.setEndAfter(kEnd);
 
-    const text = squash(readRange(range));
-    if (!text) return null;
+    const marked = squash(readRange(range));
+    if (!marked) return null;
+    const text = unmark(marked);
 
     // The block holding BOTH ends: a selection running from one paragraph into
     // the next reads its sentences across the two, not the first one's tail.
@@ -269,7 +308,7 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
     const readSentence = (sealed: boolean) => {
         const unit = sealed ? elementOf(range.commonAncestorContainer)?.closest(UNIT) : block;
         const home = unit && startHome.contains(unit) ? unit : null;
-        if (!home || !home.contains(range.startContainer)) return text;
+        if (!home || !home.contains(range.startContainer)) return marked;
         // How much of the block's reading comes before a point in it, measured
         // on the same reading as the whole: a formula before the selection
         // counts as its TeX, a block as its leading space, on both sides. The
@@ -291,7 +330,7 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
         // An end on the edge of a block lands on the space read between two.
         while (from < to && /\s/.test(whole[from])) from++;
         while (to > from && /\s/.test(whole[to - 1])) to--;
-        return sentenceAround(whole, from, to, lang) || text;
+        return sentenceAround(whole, from, to, lang) || marked;
     };
     // The part the selection sits in, so a pronoun or "this rule" in the
     // sentence can be read the way the lesson meant it.
@@ -306,18 +345,18 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
     // holds other text, and the selection goes alone rather than with a
     // sentence and part that are not the ones the learner saw.
     let same: boolean | undefined;
-    const unchanged = () => (same ??= startHome.isConnected && squash(readRange(range)) === text);
+    const unchanged = () => (same ??= startHome.isConnected && squash(readRange(range)) === marked);
     let part: string | undefined;
     return {
-        text, tooLong: text.length > SELECTION_MAX, term: isTerm(text),
+        text, parts: partsOf(marked), tooLong: text.length > SELECTION_MAX, term: isTerm(text),
         get sentence() {
             const sealed = sealedNow();
             const key = sealed ? 'sealed' : 'open';
-            sentences[key] ??= unchanged() ? readSentence(sealed) : text;
+            sentences[key] ??= unchanged() ? unmark(readSentence(sealed)) : text;
             return sentences[key];
         },
         get part() {
-            part ??= unchanged() ? readPart() : '';
+            part ??= unchanged() ? unmark(readPart()) : '';
             return part;
         },
     };

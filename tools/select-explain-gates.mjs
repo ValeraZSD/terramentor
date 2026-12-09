@@ -88,7 +88,7 @@ const stubs = {
         export const themeKeyOf = () => 'light'; export const isDarkTheme = () => false;`,
     'Markdown': `import { createElement } from 'react'; export default function Markdown({ content }) { return createElement('div', { 'data-md': '' }, content); }`,
     // What MathText was handed, kept in sight: the panel's quote draws only its formulas with it.
-    'MathText': `import { createElement } from 'react'; export default function MathText({ content }) { return createElement('span', { 'data-mathtext': '' }, content); }`,
+    'MathText': `import { createElement } from 'react'; export default function MathText({ content, inline }) { return createElement('span', { 'data-mathtext': '', ...(inline ? { 'data-inline': '' } : {}) }, content); }`,
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => { (globalThis.__calls ??= []).push([name, ...args]); return (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args); } });`,
 };
 const stubPlugin = {
@@ -204,13 +204,33 @@ if (S) {
     r = S.readLessonSelection(selectText(cjk, '第二'), host);
     ok('with no space after a full stop, the sentence read is the one the selection sits in, not the one before it',
         r?.text === '第二' && r.sentence === '第二句。', JSON.stringify(r));
-    // A dollar sign in the words is escaped, so it is never taken for the edge of a formula.
+    // A dollar sign in the words stays what it is: the text the model and a
+    // card get is what was on the page, and `parts` holds no formula for it.
     const cost = doc.createElement('p');
     cost.textContent = 'It costs $5 and $10 to print.';
     host.querySelector('[data-explainable]').appendChild(cost);
     r = S.readLessonSelection(selectText(cost, 'costs $5 and $10'), host);
-    ok('a dollar sign in the words reads escaped (\\$), in the text and in its sentence',
-        r?.text === 'costs \\$5 and \\$10' && r.sentence === 'It costs \\$5 and \\$10 to print.', JSON.stringify(r));
+    ok('a dollar sign in the words reads as itself, in the text, its sentence and its parts (no formula)',
+        r?.text === 'costs $5 and $10' && r.sentence === 'It costs $5 and $10 to print.'
+        && JSON.stringify(r.parts) === JSON.stringify([{ math: false, text: 'costs $5 and $10' }]), JSON.stringify(r));
+    const shell = doc.createElement('p');
+    shell.textContent = 'Write echo \\$a and \\$b in the shell.';
+    host.querySelector('[data-explainable]').appendChild(shell);
+    r = S.readLessonSelection(selectText(shell, 'echo \\$a and \\$b'), host);
+    ok('…a backslash before one too',
+        r?.text === 'echo \\$a and \\$b' && JSON.stringify(r.parts) === JSON.stringify([{ math: false, text: 'echo \\$a and \\$b' }]), JSON.stringify(r));
+    // A formula's parts, and the punctuation after it where it was: the space
+    // read around a formula, and the word joiner holding a comma to it, were
+    // not on the page.
+    const exp = doc.createElement('p');
+    exp.innerHTML = 'Like <span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>x</mi></mrow><annotation encoding="application/x-tex">2^x = 10</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">2x=10</span></span>&#x2060;, take a log (<span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>y</mi></mrow><annotation encoding="application/x-tex">\\log_2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">log2</span></span>) of both sides.';
+    host.querySelector('[data-explainable]').appendChild(exp);
+    r = S.readLessonSelection(select(exp.firstChild, 0, exp.lastChild, exp.lastChild.data.length), host);
+    ok('a formula is read as its TeX between dollars, a comma and brackets close up to it as on the page',
+        r?.text === 'Like $2^x = 10$, take a log ($\\log_2$) of both sides.', JSON.stringify(r?.text));
+    ok('…and its parts hold each formula apart, for the panel to draw',
+        JSON.stringify(r?.parts) === JSON.stringify([{ math: false, text: 'Like ' }, { math: true, text: '2^x = 10' }, { math: false, text: ', take a log (' },
+            { math: true, text: '\\log_2' }, { math: false, text: ') of both sides.' }]), JSON.stringify(r?.parts));
     host.remove();
 
     // A selection starting inside a formula that opens a paragraph: the range
@@ -762,8 +782,9 @@ if (C) {
     await act(async () => { button('Explain').click(); });
     await settle();
     const quote = () => bar()?.querySelector('p.font-semibold');
-    ok('the panel quotes a formula in the selection drawn (handed to MathText), the words around it as words',
+    ok('the panel quotes a formula in the selection drawn (handed to MathText, in text style as in its sentence), the words around it as words',
         JSON.stringify([...(quote()?.querySelectorAll('[data-mathtext]') ?? [])].map(e => e.textContent)) === JSON.stringify(['$\\pi r^2$'])
+        && !!quote()?.querySelector('[data-mathtext][data-inline]')
         && quote()?.textContent === '“The area is $\\pi r^2$ for a circle.”', quote()?.innerHTML);
     await act(async () => { button('Close').click(); });
     selectText(costP, 'costs $5 and $10 to *print*');
@@ -1254,10 +1275,13 @@ ok('the lesson\'s text and the earlier parts\' text are marked explainable',
 const inlineQ = read('src/components/feed/InlineQuestion.tsx');
 ok('a question is a region unanswered until it is answered, and while its second try is open; not uncounted while an answer is being checked',
     /\{\.\.\.explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: !result \|\| open, uncounted: !result && !checking \}\)\} data-explainable=""/.test(inlineQ));
-ok('…and its first answer goes up helped when Explain was pressed on it before (read as the answer goes)',
-    /useExplainHelp\(regionRef, \(\) => \{ if \(!result\) helpedQuestions\.add\(questionId\); \}\)/.test(inlineQ)
+ok('…and its first answer goes up helped when Explain was pressed on it before (read as the answer goes), never for a press while it is being checked',
+    /useExplainHelp\(regionRef, \(\) => \{ if \(!result && !checking\) helpedQuestions\.add\(questionId\); \}\)/.test(inlineQ)
     && /const helped = helpedQuestions\.has\(questionId\);\s*setChecking\(true\);/.test(inlineQ)
     && /helpedQuestions\.delete\(questionId\);\s*onGraded\(helped \? \{ \.\.\.res, helped: true \} : res\)/.test(inlineQ));
+ok('…the question known by its feed card\'s key where it has one, both places the feed card shows it',
+    /const questionId = questionKey\(question, helpKey\);/.test(inlineQ)
+    && (read('src/components/feed/QuestionCard.tsx').match(/helpKey=\{card\.key\}/g) ?? []).length === 2);
 const feedCard = read('src/components/feed/FlashcardFeedCard.tsx');
 ok('a flashcard is a region unanswered until its back is shown',
     /data-explainable=""\s*\{\.\.\.explainRegion\(fc\.node_id, fc\.node_title, 'card', \{ unanswered: !flipped \}\)\}/.test(feedCard));
@@ -1297,8 +1321,8 @@ const helpedHere = [
     ['the mastery check leaves a helped answer out of the score and of what it sends', 'src/components/MasteryGateModal.tsx',
         /const left = \(i: number\) => out\.has\(i\) \|\| unmarked\.has\(i\) \|\| helpedOut\.has\(i\);/],
     // Kept by placement, not in the window: closed and opened again, it resumes at that question.
-    ['placement sends `helped` with the answer, kept by placement across the window closing', 'src/components/PlacementModal.tsx',
-        /const helpedPlacement = new Map<number, number>\(\);[\s\S]*helpedPlacement\.set\(probe\.id, question\.index\)[\s\S]*api\.answerPlacement\(probe\.id, question\.index, answer, helpedPlacement\.get\(probe\.id\) === question\.index\)/],
+    ['placement sends `helped` with the answer, every question pressed on kept by placement across the window closing, never a press while one is checked', 'src/components/PlacementModal.tsx',
+        /const helpedPlacement = new Map<number, Set<number>>\(\);[\s\S]*if \(!probe \|\| !question \|\| verdict \|\| busy\) return;[\s\S]*helpedPlacement\.set\(probe\.id, marked\.add\(question\.index\)\)[\s\S]*api\.answerPlacement\(probe\.id, question\.index, answer, !!helpedPlacement\.get\(probe\.id\)\?\.has\(question\.index\)\)/],
     ['a drill with Explain used is not scored', 'src/components/drills/DrillPlayer.tsx', /Explain was used \(not scored\)/],
 ];
 for (const [what, file, re] of helpedHere) ok(what, re.test(read(file)), file);

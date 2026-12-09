@@ -33,12 +33,15 @@ const squash = (s: string) => String(s ?? '').replace(/\s+/g, ' ').trim();
  * The questions Explain was pressed on before their first answer, while the
  * app is open: a card left and come back to is a new component, and its
  * answer still comes after the help. Kept by who the question is, not by its
- * object: a feed reload hands the same question down anew, and a repaired
- * drawing rewrites only the code inside its fence, so the stem around the
- * fences names a question that has no uuid.
+ * object (a feed reload hands the same question down anew): its card's key
+ * (`helpKey`), else its uuid, else its stem, options and answer with their
+ * code fences left out, since a repaired drawing rewrites only the code inside
+ * its fence, and two questions may share a stem around different code.
  */
 const helpedQuestions = new Set<string>();
-const questionKey = (q: QuizQuestion) => q.uuid ?? String(q.question ?? '').replace(/(```|~~~)[\s\S]*?\1/g, '');
+const unfenced = (s: unknown) => String(s ?? '').replace(/(```|~~~)[\s\S]*?\1/g, '');
+const questionKey = (q: QuizQuestion, helpKey?: string) => helpKey ?? q.uuid
+    ?? JSON.stringify([unfenced(q.question), (q.options ?? []).map(unfenced), unfenced(q.correct_answer)]);
 
 interface Props {
     question: QuizQuestion;
@@ -59,6 +62,8 @@ interface Props {
     /** Set once the question is reported: what that did, said under the
      *  stem, and in place of the input when it was never answered. */
     reportedNote?: ReactNode;
+    /** Who this question is on screen (its feed card's key): an Explain press is kept by it. */
+    helpKey?: string;
 }
 
 /**
@@ -69,7 +74,7 @@ interface Props {
  * Both go through `gradeAnswer`, which knows which formats grade locally and
  * which through the checker, so this component knows no format by name.
  */
-export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, reportedNote }: Props) {
+export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, reportedNote, helpKey }: Props) {
     const { t } = useTranslation();
     const [draft, setDraft] = useState('');
     const [checking, setChecking] = useState(false);
@@ -84,10 +89,11 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     const result = graded;
     // Explain pressed on the question before its first answer: that answer
     // goes up `helped` and is recorded as no evidence (`helpedQuestions`). A
-    // second try is not recorded, so help during it changes nothing.
+    // second try is not recorded, so help during it changes nothing, and
+    // neither does help while an answer is being checked: it went up before.
     const regionRef = useRef<HTMLDivElement>(null);
-    const questionId = questionKey(question);
-    useExplainHelp(regionRef, () => { if (!result) helpedQuestions.add(questionId); });
+    const questionId = questionKey(question, helpKey);
+    useExplainHelp(regionRef, () => { if (!result && !checking) helpedQuestions.add(questionId); });
     const format = formatOf(question);
     const hint = answerHint(question, useStore(s => s.forgiveSpelling));
 
@@ -128,8 +134,8 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
 
     const grade = async (answer: string) => {
         if (!answer.trim() || result || checking) return;
-        // Read as the answer goes: help asked for while it is being checked
-        // came after it. Kept when no verdict comes, for the answer given again.
+        // Read as the answer goes, and kept when no verdict comes, for the
+        // answer given again; dropped once one lands.
         const helped = helpedQuestions.has(questionId);
         setChecking(true);
         try {
