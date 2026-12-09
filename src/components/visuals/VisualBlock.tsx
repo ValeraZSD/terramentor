@@ -1374,7 +1374,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     aria-label={twin.title ? `${label}: ${twin.title}` : label}
                     aria-describedby={status === 'ok' && twinHasBody(twin) ? twinId : undefined}
                     tabIndex={status === 'ok' ? 0 : -1}
-                    className={`visual-block-stage overflow-x-auto p-2 sm:p-3 bg-white dark:bg-slate-900 ${FOCUS_RING} ${status === 'ok' ? '' : 'hidden'} ${arriving ? 'vb-arrive' : ''} ${held ? 'vb-held' : ''} ${playLeaving ? 'vb-release' : ''}`}
+                    className={`visual-block-stage overflow-x-auto p-2 sm:p-3 bg-white dark:bg-slate-900 ${FOCUS_RING} ${status === 'ok' ? '' : 'hidden'} ${arriving ? 'vb-arrive' : ''} ${held ? 'vb-held' : ''} ${status === 'ok' && !held && playLeaving ? 'vb-release' : ''}`}
                 />
                 {/* A drawing that moves arrives still, and this is its start
                     (STILL_KINDS). Over the stage only: the toolbar above stays

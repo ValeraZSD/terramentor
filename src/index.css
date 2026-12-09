@@ -1397,12 +1397,15 @@ pre:has(> .visual-block) {
   animation: vb-arrive 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 /* Held under Play, the drawing waits at half strength: half way to the
-   stage's paper and half its colour, so the mark reads first and the picture
-   is plainly not running yet. Toward the paper rather than brightness(0.5),
-   which turned the white stage grey: lighter on light paper, darker on dark. */
+   stage's paper, which halves both its contrast and its colour, so the mark
+   reads first and the picture is plainly not running yet. Toward the paper
+   rather than brightness(0.5), which turned the white stage grey: lighter on
+   light paper, darker on dark. Opacity alone, no filter: a sketch's frame and
+   an SVG's own backdrop are painted in the paper's colour (palette.ts), and a
+   filter takes that backdrop along, a faint box on a tinted theme (the
+   settings sample's `.vk-sample.vk-muted > iframe` below). */
 .visual-block-stage.vb-held > * {
   opacity: 0.5;
-  filter: saturate(0.5);
 }
 /* Play pressed: the mark (ui/PlayOverlay `PlayLeaving`) fades out over the
    drawing that has started while the drawing comes back to full strength,
@@ -1417,20 +1420,19 @@ pre:has(> .visual-block) {
   to { opacity: 0; }
 }
 .visual-block-stage.vb-release > * {
-  transition: opacity 160ms cubic-bezier(0.4, 0, 1, 1), filter 160ms cubic-bezier(0.4, 0, 1, 1);
+  transition: opacity 160ms cubic-bezier(0.4, 0, 1, 1);
 }
 /* Higher contrast and forced colours: no dimming at all. The held drawing
    keeps its full strength (the palette's 3:1 for every line: any fade takes a
    line near that floor under it, 12% left a dark-theme line at 2.9:1) and the
-   mark alone says it waits, on its own disc of paper. */
+   mark alone says it waits, on its own disc of paper. Both outrank the dim
+   by their selectors, not by coming after it. */
 html[data-contrast="more"] .visual-block-stage.vb-held > * {
   opacity: 1;
-  filter: none;
 }
 @media (forced-colors: active) {
-  .visual-block-stage.vb-held > * {
+  html .visual-block-stage.vb-held > * {
     opacity: 1;
-    filter: none;
   }
 }
 /* Delay and duration arrive inline from arrival.ts (they win over the

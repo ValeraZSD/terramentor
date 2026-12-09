@@ -97,7 +97,9 @@ function Mark({ lifted }: { lifted?: boolean }) {
                 'block h-16 w-16 rounded-full bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100',
                 // The button's system colours, in the fading copy too: under
                 // forced colours a plain element would take the page's.
-                'forced-colors:bg-[ButtonFace] forced-colors:text-[ButtonText]',
+                // Important, or the dark theme's paper and ink above (one
+                // more class, `.dark`) outrank them.
+                'forced-colors:!bg-[ButtonFace] forced-colors:!text-[ButtonText]',
                 live && 'group-focus-visible:ring-2 group-focus-visible:ring-accent group-focus-visible:ring-offset-2 ring-offset-white dark:ring-offset-slate-900',
                 live && 'motion-on:transition-transform motion-on:duration-150 can-hover:motion-on:group-hover:scale-105',
                 // Forced colours drop the ring (a shadow): focus is an outline there.

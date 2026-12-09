@@ -410,8 +410,8 @@ export const STATES = {
             // A lesson's drawing waits, still, under its Play: the picture
             // shows it playing, as the reader has it one press later. The
             // renderer loads on its own time, so the drawings land first
-            // (up to 10 s; a lesson with none goes straight on), and the veil
-            // a frame after its drawing.
+            // (up to 10 s; a lesson with none goes straight on), and the Play
+            // mark a frame after its drawing.
             const undrawn = () => [...document.querySelectorAll('.visual-block')].some((v) => !v.querySelector('.visual-block-stage svg, .visual-block-stage iframe'));
             for (let i = 0; i < 50 && undrawn(); i++) await new Promise((r) => setTimeout(r, 200));
             for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(() => r()));

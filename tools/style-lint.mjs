@@ -111,7 +111,7 @@ function extractScopes(text) {
       end = i - 1;
     }
     const blob = text.slice(start, end);
-    const tokens = blob.replace(/\$\{[^}]*\}/g, ' ').match(/[a-zA-Z][\w:/.\-\[\]#]*/g) || [];
+    const tokens = blob.replace(/\$\{[^}]*\}/g, ' ').match(/[a-zA-Z][\w:/.\-\[\]#!]*/g) || [];
     scopes.push({ line: lineAt(text, m.index), tokens, raw: blob, brace: m[1] === '{' });
     re.lastIndex = end;
   }
@@ -129,13 +129,15 @@ function literalSegments(scope) {
   while ((m = q.exec(scope.raw)) !== null) segs.push((m[1] ?? m[2] ?? m[3]).replace(/\$\{[^}]*\}/g, ' '));
   return segs.length ? segs : [scope.raw.replace(/\$\{[^}]*\}/g, ' ')];
 }
-const tokenize = (s) => s.match(/[a-zA-Z][\w:/.\-\[\]#]*/g) || [];
+// `!` is Tailwind's important modifier (`forced-colors:!bg-[ButtonFace]`): part
+// of the token, or the variant before it read as a class of its own.
+const tokenize = (s) => s.match(/[a-zA-Z][\w:/.\-\[\]#!]*/g) || [];
 
 // Split a class token into { variantKey, base } — variantKey groups responsive/
 // state/dark prefixes so `bg-white` and `dark:bg-slate-900` are distinct scopes.
 function splitVariants(token) {
   const parts = token.split(':');
-  const base = parts.pop();
+  const base = parts.pop().replace(/^!/, '');
   return { variantKey: parts.slice().sort().join(':'), prefixes: parts, base };
 }
 
@@ -171,7 +173,7 @@ for (const file of files) {
     if (!allowed) {
       // arbitrary colour utility e.g. bg-[#1e293b], text-[#fff]
       for (const t of tokens) {
-        const arb = t.match(/^(?:[a-z-]+:)*([a-z-]+)-\[#([0-9a-fA-F]{3,8})\]$/);
+        const arb = t.match(/^(?:[a-z-]+:)*!?([a-z-]+)-\[#([0-9a-fA-F]{3,8})\]$/);
         if (arb && COLOR_PREFIXES.includes(arb[1].split(':').pop())) {
           push({ check: 'hardcoded', level: 'error', file: rel, line, token: t, msg: `arbitrary hex "${t}" — use a Tailwind token or the accent variable` });
         }
