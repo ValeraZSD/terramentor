@@ -56,7 +56,9 @@ export function followDrawing(entry, onEvent) {
  *
  * `retry` ({ when(err), delayMs }): one more try after a failure `when` calls
  * passing, with the drawing still listed as running through the wait, so a
- * card that looks then joins the second try rather than missing it.
+ * card that looks then joins the second try rather than missing it. A failure
+ * `when` passes is the endpoint's, so it is never recorded against the brief,
+ * on the second try either.
  */
 export async function drawAhead({ kind, brief, hash, signal, retry = null }) {
     let entry = drawing.get(hash);
@@ -69,7 +71,10 @@ export async function drawAhead({ kind, brief, hash, signal, retry = null }) {
                 try { fn(evt); } catch { /* a reader that went away */ }
             }
         };
-        entry.outcome = draw({ kind, brief, hash, signal, emit, retry }).finally(() => drawing.delete(hash));
+        // A reader joining during the retry's wait starts from the second
+        // try, not from how far the first one got.
+        const restart = () => { entry.last = {}; };
+        entry.outcome = draw({ kind, brief, hash, signal, emit, retry, restart }).finally(() => drawing.delete(hash));
         drawing.set(hash, entry);
     }
     const out = await entry.outcome;
@@ -78,7 +83,7 @@ export async function drawAhead({ kind, brief, hash, signal, retry = null }) {
 }
 
 /** Never rejects: every reader (the feed, a joined lookup) reads the same outcome. */
-async function draw({ kind, brief, hash, signal, emit, retry }) {
+async function draw({ kind, brief, hash, signal, emit, retry, restart }) {
     for (let attempt = 0; ; attempt++) {
         try {
             const out = await authorVisual({ kind, brief, briefHash: hash, emit, signal });
@@ -87,16 +92,32 @@ async function draw({ kind, brief, hash, signal, emit, retry }) {
             return { spec: out.spec };
         } catch (error) {
             if (signal?.aborted) return { cancelled: true };
-            if (attempt === 0 && retry?.when(error)) {
+            const transient = retry?.when(error) === true;
+            if (attempt === 0 && transient) {
                 console.warn(`[DrawAhead] Transient failure drawing ${kind === 'p5' ? 'a simulation' : 'an animation'}, retrying once: ${error?.message}`);
-                await new Promise(r => setTimeout(r, retry.delayMs));
+                await waitOrCancel(retry.delayMs, signal);
                 if (signal?.aborted) return { cancelled: true };
+                restart();
                 continue;
             }
-            // A final refusal (aiJobs.js fallsOver) is no model for now, never a
-            // verdict on the brief; recordBuildFailure itself declines an outage.
-            const recorded = error?.final === true ? false : recordBuildFailure({ hash, kind, error });
+            // Recorded only when it says something about the brief: a final
+            // refusal (aiJobs.js fallsOver) is no model for now, and a failure
+            // the retry test calls transient is the endpoint's (a 504 or an
+            // "overloaded" that recordBuildFailure's own outage test, which
+            // knows fewer words, would otherwise record). recordBuildFailure
+            // still declines any other outage it knows.
+            const recorded = error?.final === true || transient ? false : recordBuildFailure({ hash, kind, error });
             return { failed: true, recorded, error };
         }
     }
+}
+
+/** The retry's wait, cut short by a cancel, so a stopped feed lets go of the brief at once. */
+function waitOrCancel(ms, signal) {
+    return new Promise((resolve) => {
+        if (signal?.aborted) return resolve();
+        const done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
+        const timer = setTimeout(done, ms);
+        signal?.addEventListener('abort', done, { once: true });
+    });
 }

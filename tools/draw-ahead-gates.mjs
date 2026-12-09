@@ -67,6 +67,7 @@ setTimeout(() => {
 //   draw   a finished SVG, streamed
 //   junk   words, no <svg> and no setup(): the model got the drawing wrong
 //   busy   HTTP 503 every time: the endpoint, not the brief
+//   gateway HTTP 504 with no word recordBuildFailure knows as an outage
 //   hold   streams a first chunk, then waits for `release()` (which lets
 //          every held call go, so a second call made by mistake cannot hang)
 // and `busyFor`: whatever the mode, the next N calls answer 503 first.
@@ -95,6 +96,11 @@ const stub = createServer((req, res) => {
             if (busyFor > 0) busyFor--;
             res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '0' });
             res.end('{"error":{"message":"stub: 503 the model is busy"}}');
+            return;
+        }
+        if (mode === 'gateway') {
+            res.writeHead(504, { 'content-type': 'application/json' });
+            res.end('{"error":{"message":"stub: upstream error"}}');
             return;
         }
         const held = mode === 'hold';
@@ -237,6 +243,32 @@ const found = clientFences.map((pair) => {
     return `${name}=${got[0]?.kind ?? 'none'}`;
 }).sort();
 eq('…and finds a brief under each of them', found, clientFences);
+// …and reads them as the card's Markdown does (react-markdown parses with
+// mdast-util-from-markdown): the same briefs, with the same text, so the
+// drawing is cached under the hash the card asks for.
+const { fromMarkdown } = await import('mdast-util-from-markdown');
+const clientKind = new Map(clientFences.map(p => p.split('=')));
+const cardBriefs = (md) => {
+    const seen = [];
+    const walk = (n) => {
+        if (n.type === 'code' && clientKind.has(String(n.lang || '').toLowerCase())) seen.push(`${clientKind.get(n.lang.toLowerCase())}:${n.value.trim()}`);
+        for (const c of n.children || []) walk(c);
+    };
+    walk(fromMarkdown(md));
+    return seen;
+};
+const indentIn = (text, pad) => text.split('\n').map(l => pad + l).join('\n');
+const SHAPES = {
+    'at the top level': `Intro.\n\n\`\`\`animation\n${ANIM}\n\`\`\`\n`,
+    'inside a list item, indented': `1. First step.\n2. Then watch:\n\n   \`\`\`animation\n${indentIn(ANIM, '   ')}\n   \`\`\`\n\n3. Last step.\n`,
+    'with a space before the name': `\`\`\` p5\n${SIM}\n\`\`\`\n`,
+    'after a code fence holding a fence line': `\`\`\`text\nwrite it as:\n\`\`\`p5 here\nnot a brief\n\`\`\`\n\n\`\`\`p5\n${SIM}\n\`\`\`\n`,
+};
+for (const [shape, md] of Object.entries(SHAPES)) {
+    const card = cardBriefs(md);
+    const server = briefsIn(md).map(b => `${b.kind}:${b.brief}`);
+    check(`a brief ${shape} is found as the card finds it, with the same text`, card.length === 1 && JSON.stringify(server) === JSON.stringify(card), `card ${JSON.stringify(card)}\n        server ${JSON.stringify(server)}`);
+}
 
 section('2. drawAhead');
 vb.recordBuildFailure({ hash: hA, kind: 'animation', error: new Error('an old failure'), model: 'another/model' });
@@ -423,11 +455,63 @@ const downFrames = [];
 const pressedDown = press('animation', DOWN, downFrames);
 await down;
 await pressedDown;
-check('an endpoint still down after the retry is thrown after that one retry, no more', !!downThrown && asked.length === 1 && drawCalls.length === 2 * perAttempt, `thrown ${!!downThrown}, asked ${asked.length}, ${drawCalls.length} calls`);
+check('an endpoint still down after the retry is thrown after that one retry, no more', !!downThrown && asked.length === 2 && drawCalls.length === 2 * perAttempt, `thrown ${!!downThrown}, asked ${asked.length}, ${drawCalls.length} calls`);
 check('…recording nothing, and nothing left listed', vb.buildFailure(hD) === null && drawingAhead(hD) === null);
 const downError = downFrames.find(f => f.error);
 check('a press joined to it gets an error, not a miss', !!downError && !downFrames.some(f => f.miss), JSON.stringify(downFrames));
 check('…saying the endpoint answered 503, without its address or its reply', /503/.test(downError?.error || '') && !/127\.0\.0\.1|https?:|model is busy/.test(JSON.stringify(downError)), JSON.stringify(downError));
+
+// A 504 says nothing recordBuildFailure's own outage test knows ("504",
+// "upstream"), but the retry test calls it transient: still the endpoint's,
+// so it is thrown and never recorded against the brief.
+const GATE = brief('a wave passing under a bridge');
+const hG = visualBriefHash('animation', GATE);
+mode = 'gateway';
+drawCalls.length = 0; asked.length = 0;
+let gateThrown = null;
+const gateOut = await drawAhead({ kind: 'animation', brief: GATE, hash: hG, retry: retryOn(50) }).catch((err) => { gateThrown = err; return null; });
+check('a gateway timeout the retry test calls transient is thrown after its retry, not returned as the model\'s failure', !!gateThrown && asked.length === 2, `thrown ${!!gateThrown}, asked ${asked.length}, out ${JSON.stringify(gateOut)}`);
+check('…and recorded against nothing', vb.buildFailure(hG) === null, JSON.stringify(vb.buildFailure(hG)));
+
+// The retry's wait ends when the feed is stopped: the brief is let go at
+// once, not after the wait, so a card's lookup does not join a dead drawing.
+const WAITED = brief('a wave on a slinky');
+const hW = visualBriefHash('animation', WAITED);
+mode = 'busy';
+drawCalls.length = 0; asked.length = 0;
+const stopWait = new AbortController();
+const waiting = drawAhead({ kind: 'animation', brief: WAITED, hash: hW, signal: stopWait.signal, retry: retryOn(60_000) }).catch(err => ({ threw: String(err?.message || err) }));
+await until(() => asked.length === 1);
+const stoppedAt = Date.now();
+stopWait.abort();
+const waitedOut = await Promise.race([waiting, new Promise(r => setTimeout(() => r('still waiting'), 3000))]);
+check('a feed stopped during the retry\'s wait ends the drawing at once, cancelled', waitedOut?.cancelled === true && Date.now() - stoppedAt < 3000, `${JSON.stringify(waitedOut)} after ${Date.now() - stoppedAt} ms`);
+check('…and lets go of the brief', drawingAhead(hW) === null);
+
+// A press that joined the feed's drawing still wants its picture when the
+// feed's run is stopped: it gets a build of its own, on the same stream.
+const STOPPED = brief('a wave on a string fixed at both ends');
+const hT = visualBriefHash('animation', STOPPED);
+mode = 'hold'; holdThen = 'draw';
+drawCalls.length = 0;
+const stopFeed = new AbortController();
+const aheadT = drawAhead({ kind: 'animation', brief: STOPPED, hash: hT, signal: stopFeed.signal });
+await until(() => drawCalls.length === 1);
+const stopFrames = [];
+const pressedStop = press('animation', STOPPED, stopFrames);
+const lookStop = [];
+const lookedStop = lookup('animation', STOPPED, lookStop);
+await until(() => stopFrames.some(f => f.status === 'running') && lookStop.some(f => f.status === 'running'));
+mode = 'draw';
+stopFeed.abort();
+const aheadTOut = await aheadT;
+await pressedStop;
+await lookedStop;
+release();
+check('the feed\'s own drawing ends cancelled', aheadTOut?.cancelled === true, JSON.stringify(aheadTOut));
+check('a press joined to a drawing the feed stopped gets its picture from a build of its own', stopFrames.some(f => f.done && /<svg/.test(f.spec || '')) && !stopFrames.some(f => f.cancelled || f.error), JSON.stringify(stopFrames.slice(-3)));
+check('…one more model call, the press\'s', drawCalls.length === 2, `${drawCalls.length} calls`);
+check('a lookup joined to it ends as a miss, starting nothing', lookStop.some(f => f.miss) && !lookStop.some(f => f.done || f.cancelled), JSON.stringify(lookStop));
 mode = 'draw';
 appServer.closeAllConnections?.();
 await new Promise(r => appServer.close(r));
@@ -450,6 +534,7 @@ const wantedFind = burst.slice(burst.indexOf('let hit = pickTarget(wanted'), bur
 check('a topic the reader opened draws the part they are on before writing the next',
     /pendingVisual\(f\.nodeId/.test(wantedFind) && wantedFind.indexOf('pendingVisual(') > wantedFind.indexOf('if (creating)'), wantedFind.slice(0, 400));
 check('…never while a course is being created (only teaching steps run then)', wantedFind.indexOf('if (creating)') < wantedFind.indexOf('pendingVisual('));
+check('…and the part they are on comes before the next step to write', /return near \?\? step \?\?/.test(wantedFind), wantedFind.slice(0, 400));
 const nearAt = burst.search(/pickTarget\(teachable, f => pendingVisual\(f\.nodeId, \{ near: true \}\)\)/);
 const writeAt = burst.indexOf('if (!hit && !buffer.full)');
 check('the next unread lessons of the focus window are drawn before more lessons are written', nearAt !== -1 && writeAt !== -1 && nearAt < writeAt, `near ${nearAt}, write ${writeAt}`);

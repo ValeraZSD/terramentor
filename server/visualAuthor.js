@@ -88,15 +88,27 @@ const BRIEF_FENCES = new Map([
     ['p5', 'p5'], ['p5js', 'p5'], ['p5-js', 'p5'], ['sketch', 'p5'], ['simulation', 'p5'],
 ]);
 
-/** Every scene brief in a lesson's Markdown, in reading order: `{ kind, brief }`. */
+/**
+ * Every scene brief in a lesson's Markdown, in reading order: `{ kind, brief }`.
+ *
+ * Read as the card's Markdown reads it, or the drawing is cached under a hash
+ * the card never asks for: a fence may be indented (inside a list item) and
+ * its text then loses that indentation, a space may sit before the name, and
+ * only a bare fence closes one (a later ```p5 line does not close a ```python).
+ */
 export function briefsIn(markdown) {
     const out = [];
-    const re = /^```([\w-]+)[^\n]*\n([\s\S]*?)^```/gm;
+    const re = /^([ \t]*)```[ \t]*([\w-]+)[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/gm;
     let m;
     while ((m = re.exec(String(markdown || ''))) !== null) {
-        const kind = BRIEF_FENCES.get(m[1].toLowerCase());
-        const brief = m[2].trim();
-        if (kind && isVisualBrief(kind, brief)) out.push({ kind, brief });
+        const kind = BRIEF_FENCES.get(m[2].toLowerCase());
+        if (!kind) continue;
+        const indent = m[1].length;
+        const body = indent
+            ? m[3].split('\n').map(line => line.replace(new RegExp(`^[ \\t]{0,${indent}}`), '')).join('\n')
+            : m[3];
+        const brief = body.trim();
+        if (isVisualBrief(kind, brief)) out.push({ kind, brief });
     }
     return out;
 }
