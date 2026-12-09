@@ -415,9 +415,19 @@ const hD = visualBriefHash('animation', DOWN);
 mode = 'busy';
 drawCalls.length = 0; asked.length = 0;
 let downThrown = null;
-try { await drawAhead({ kind: 'animation', brief: DOWN, hash: hD, retry: retryOn(50) }); } catch (err) { downThrown = err; }
+const down = drawAhead({ kind: 'animation', brief: DOWN, hash: hD, retry: retryOn(600) }).catch((err) => { downThrown = err; });
+// A press that joins during the wait hears how it ended, in words fit to
+// show: the endpoint's status, never its address or what it answered.
+await until(() => asked.length === 1);
+const downFrames = [];
+const pressedDown = press('animation', DOWN, downFrames);
+await down;
+await pressedDown;
 check('an endpoint still down after the retry is thrown after that one retry, no more', !!downThrown && asked.length === 1 && drawCalls.length === 2 * perAttempt, `thrown ${!!downThrown}, asked ${asked.length}, ${drawCalls.length} calls`);
 check('…recording nothing, and nothing left listed', vb.buildFailure(hD) === null && drawingAhead(hD) === null);
+const downError = downFrames.find(f => f.error);
+check('a press joined to it gets an error, not a miss', !!downError && !downFrames.some(f => f.miss), JSON.stringify(downFrames));
+check('…saying the endpoint answered 503, without its address or its reply', /503/.test(downError?.error || '') && !/127\.0\.0\.1|https?:|model is busy/.test(JSON.stringify(downError)), JSON.stringify(downError));
 mode = 'draw';
 appServer.closeAllConnections?.();
 await new Promise(r => appServer.close(r));

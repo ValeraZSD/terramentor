@@ -18,7 +18,7 @@ import { firstChoice } from '../aiJobs.js';
 import { getNodeLanguage } from '../language.js';
 import { attachTaskStream, requestOrigin, startSseResponse, visualTaskOrigin } from './taskStream.js';
 import { routeTable } from './routeTable.js';
-import { apiError, errorBody, errorFields, keyed } from '../clientError.js';
+import { apiError, errorBody, errorFields, keyed, publicBody } from '../clientError.js';
 
 const app = routeTable('visuals');
 
@@ -299,12 +299,17 @@ function joinDrawingAhead(req, res, hash, entry, { lookup }) {
         stop();
         if (closed) return;
         if (out.spec) write({ done: true, spec: out.spec, briefHash: hash });
-        // A lookup that finds nothing is a miss, as it would be without the
-        // drawing; a press (or an unasked build) that joined it reads a miss
-        // as an empty drawing, so it is told the drawing stopped.
-        else if (lookup) write({ miss: true, ...(out.recorded ? { lastError: String(out.error?.message || '') } : {}) });
+        // A lookup that finds nothing is a miss, naming the failure on record
+        // exactly as a lookup after the drawing would; a press (or an unasked
+        // build) that joined it reads a miss as an empty drawing, so it is told
+        // the drawing stopped, in words fit to show (clientError.js: a model
+        // endpoint's refusal without its address or reply, no path).
+        else if (lookup) {
+            const failed = out.recorded ? buildFailure(hash) : null;
+            write({ miss: true, ...(failed ? { lastError: failed.reason || '' } : {}) });
+        }
         else if (out.cancelled) write({ cancelled: true });
-        else write({ error: String(out.error?.message || 'the drawing failed') });
+        else write(publicBody(out.error ?? new Error('The drawing failed.')));
         end();
     });
 }
