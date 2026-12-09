@@ -1410,9 +1410,10 @@ pre:has(> .visual-block) {
    its full strength (the palette's 3:1 for every line: any veil takes a line
    near that floor under it, 12% left a dark-theme line at 2.9:1) and the disc
    alone says it waits; it keeps 3:1 against the stage, and its own edge under
-   forced colours. `html.dark` out-ranks the `dark:` fill. */
-html[data-contrast="more"] .vb-veil,
-html[data-contrast="more"].dark .vb-veil {
+   forced colours. The attribute already out-ranks the `dark:` fill
+   (`.dark .dark\:bg-…`); under forced colours plain `html .vb-veil` does not,
+   so the `html.dark` line is load-bearing. */
+html[data-contrast="more"] .vb-veil {
   background-color: transparent;
 }
 @media (forced-colors: active) {

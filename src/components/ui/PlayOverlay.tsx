@@ -101,7 +101,14 @@ function Disc({ lifted }: { lifted?: boolean }) {
                 // The button's system colours, in the fading copy too: under
                 // forced colours a plain element would take the page's.
                 'forced-colors:border-2 forced-colors:border-[ButtonText] forced-colors:bg-[ButtonFace] forced-colors:text-[ButtonText]',
-                live && 'ring-offset-2 ring-offset-white dark:ring-offset-slate-900 group-focus-visible:ring-2 group-focus-visible:ring-accent',
+                // A 3px rim of the stage's own paper all round, so the disc
+                // stays a disc where it crosses a line of its colour (an
+                // accent stroke touched it and merged, most of all with no
+                // veil under Higher contrast). It vanishes on empty paper;
+                // focus turns its outer 2px to the accent ring. Forced
+                // colours drop it with the shadow; the border above is there.
+                'ring-1 ring-white dark:ring-slate-900 ring-offset-2 ring-offset-white dark:ring-offset-slate-900',
+                live && 'group-focus-visible:ring-2 group-focus-visible:ring-accent',
                 live && 'motion-on:transition-transform motion-on:duration-150 can-hover:motion-on:group-hover:scale-105',
                 // Forced colours drop the ring (a shadow): focus is an outline there.
                 live && 'forced-colors:group-focus-visible:outline forced-colors:group-focus-visible:outline-2 forced-colors:group-focus-visible:outline-offset-2 forced-colors:group-focus-visible:outline-[Highlight]',
