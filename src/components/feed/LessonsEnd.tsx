@@ -34,7 +34,7 @@ export default function LessonsEnd({ next, onRetry, onStart }: {
     const Heading = useStreamHeading(2);
     // Inline with the title's first line, so a title that wraps on a phone
     // reads as one block between the rules instead of an icon beside it.
-    const icon = 'inline-block w-4 h-4 mr-1.5 align-[-0.1875em]';
+    const icon = 'inline-block w-4 h-4 me-1.5 align-[-0.1875em]';
     let mark: ReactNode;
     let title: string;
     let detail: ReactNode = null;
