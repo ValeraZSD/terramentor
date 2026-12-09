@@ -698,6 +698,36 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
         s.pauseHere(canvas);
         s.showCursor(canvas);
         check('…and never for a host with no Play of its own (not PAUSABLE): it runs on, no pointer', w.looping === true && s.sent.length === 0 && s.cursor() === '', `looping ${w.looping}, sent ${s.sent}, cursor ${s.cursor()}`);
+
+        // A press the sketch gave its canvas or an element of its own, run in
+        // the real p5 (the one the frame inlines): p5 keeps those handlers on
+        // the element, not on window, so only p5 itself can say where.
+        const p5Lib = readFileSync(require.resolve('p5/lib/p5.min.js'), 'utf8');
+        const stubCtx = () => new Proxy({}, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' ? () => stubCtx() : undefined), set: (t, k, v) => { t[k] = v; return true; } });
+        const realSketch = async (setupBody) => {
+            const frame = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://localhost/', virtualConsole });
+            const fw = frame.window;
+            fw.HTMLCanvasElement.prototype.getContext = function () { return this.__ctx || (this.__ctx = stubCtx()); };
+            fw.eval(`window.setup = function () { ${setupBody}; window.__ready = true; }; window.draw = function () {};`);
+            fw.eval(p5Lib);
+            fw.eval('if (!p5.instance) new p5();');
+            for (let i = 0; i < 100 && !fw.__ready; i++) await new Promise(r => setTimeout(r, 20));
+            fw.eval(`(function () { var PAUSABLE = true; function send() {}\n${clockJs}\n${pauseJs}\n    window.__pause = { pressPauses: pressPauses, ownsTheMouse: ownsTheMouse }; })();`);
+            return { ready: !!fw.__ready, pause: fw.__pause, canvas: fw.document.querySelector('canvas'), el: (sel) => fw.document.querySelector(sel), close: () => fw.close() };
+        };
+        let real = await realSketch('createCanvas(200, 100)');
+        check('…in the real p5, a click on a plain sketch\'s canvas pauses it (so the cases below test something)', real.ready && real.pause.pressPauses(real.canvas) === true, `ready ${real.ready}`);
+        real.close();
+        real = await realSketch('createCanvas(200, 100).mousePressed(function () {})');
+        check('…nor a sketch whose canvas answers the press itself (createCanvas(w, h).mousePressed(fn)), on the canvas or by a key', real.ready && real.pause.ownsTheMouse() === true && real.pause.pressPauses(real.canvas) === false && real.pause.pressPauses() === false);
+        real.close();
+        // (mouseClicked(false) takes it off; p5 1.x wraps mousePressed's, so false cannot.)
+        real = await realSketch('var c = createCanvas(200, 100); c.mouseClicked(function () {}); c.mouseClicked(false)');
+        check('…but one that took that handler off again pauses as a plain one does', real.ready && real.pause.pressPauses(real.canvas) === true);
+        real.close();
+        real = await realSketch('createCanvas(200, 100); createDiv(\'<b>tap</b>\').id(\'own\').mouseClicked(function () {})');
+        check('…nor a press on an element it gave a press of its own (createDiv().mouseClicked(fn)), or on what is inside it; the canvas still pauses', real.ready && real.pause.pressPauses(real.el('#own')) === false && real.pause.pressPauses(real.el('#own b')) === false && real.pause.pressPauses(real.canvas) === true);
+        real.close();
     }
     check('…for a host that shows it paused only (the shell\'s onPaused); a real press only, not the sketch clicking its own controls', /pausable: !!ctx\.onPaused/.test(p5) && /if \(PAUSABLE\) \{\s*document\.addEventListener\('click', function \(e\) \{ if \(e\.isTrusted\) pauseHere\(e\.target\); \}\);\s*document\.addEventListener\('pointermove', function \(e\) \{ showCursor\(e\.target\); \}\);/.test(p5));
     check('…the pointer set at its first frame and again when it runs on', /\n\s*showCursor\(\);\s*\n/.test(p5) && /if \(window\.loop\) \{ resume\(\); showCursor\(\); \}/.test(p5));

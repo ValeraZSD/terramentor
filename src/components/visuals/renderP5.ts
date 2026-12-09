@@ -85,19 +85,41 @@ export const HELD_CLOCK_JS = `
  * sketch, for a host that shows it paused (VisualBlock's Play). Not one held
  * already (hold() is a noLoop()), not one that stopped itself (a noLoop() at
  * its end stays), never one that answers the mouse or a touch itself (the
- * press is the sketch's then), and never a press on one of its own controls
- * (createSlider(), createButton() and the rest are pressed, not the picture).
+ * press is the sketch's then: a mousePressed() of its own, or one on its
+ * canvas, createCanvas(w, h).mousePressed(fn)), and never a press on one of
+ * its own controls (createSlider(), createButton() and the rest are pressed,
+ * not the picture, and so is an element it gave a press of its own).
  * A key on the host's stage asks by the same rule, with no target.
- * tools/still-first-gates.mjs runs this text as is.
+ * p5 1.x keeps an element's handlers in its _events, by DOM event name, and
+ * the sketch's canvas and elements on p5.instance. tools/still-first-gates.mjs
+ * runs this text as is, against the real p5.
  */
 export const CLICK_PAUSE_JS = `
+    var PRESSES = ['mousedown', 'mouseup', 'click', 'dblclick', 'wheel', 'touchstart', 'touchmove', 'touchend'];
+    function answersPresses(el) {
+        var on = el && el._events;
+        if (!on) return false;
+        for (var i = 0; i < PRESSES.length; i++) if (on[PRESSES[i]]) return true;
+        return false;
+    }
+    function sketch() {
+        return window.p5 && window.p5.instance;
+    }
     function ownsTheMouse() {
         var own = ['mousePressed', 'mouseReleased', 'mouseClicked', 'doubleClicked', 'mouseDragged', 'mouseWheel', 'touchStarted', 'touchMoved', 'touchEnded'];
         for (var i = 0; i < own.length; i++) if (typeof window[own[i]] === 'function') return true;
-        return false;
+        var s = sketch();
+        return answersPresses(s && s._renderer);
     }
     function onAControl(t) {
-        return !!(t && t.closest && t.closest('a, button, input, select, textarea, label, summary, [contenteditable], [tabindex]'));
+        if (!t) return false;
+        if (t.closest && t.closest('a, button, input, select, textarea, label, summary, [contenteditable], [tabindex]')) return true;
+        var s = sketch(), els = (s && s._elements) || [];
+        for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            if (el && el.elt && el.elt.contains && answersPresses(el) && el.elt.contains(t)) return true;
+        }
+        return false;
     }
     function pressPauses(target) {
         return typeof window.isLooping === 'function' && window.isLooping() && !ownsTheMouse() && !onAControl(target);
