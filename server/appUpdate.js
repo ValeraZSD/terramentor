@@ -35,6 +35,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rm } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Readable, Transform } from 'node:stream';
 import { appVersion, compareVersions, downloadPrefix, readBuildInfo, updateChannel, userAgent } from './version.js';
 // Every request of a download goes through the app's outbound guard: GitHub
@@ -276,7 +277,9 @@ async function rangeRead(fetchImpl, source, start, end, signal) {
             return { buf, total };
         } catch (e) {
             if (signal.aborted || e instanceof UpdateError && e.kind !== 'network' || i >= RANGE_TRIES) throw e;
-            await new Promise((r) => setTimeout(r, 1000 * i));
+            // A stop, or another read failing (`halt`), ends the wait at once.
+            await sleep(1000 * i, undefined, { signal }).catch(() => {});
+            if (signal.aborted) throw signal.reason;
         }
     }
 }
@@ -566,6 +569,7 @@ async function stageByRanges({ core, asset, ref, appRoot, nextDir, fetchImpl, si
                 const f = e.file;
                 let made = null;
                 try { made = await twinOf(readFileSync(join(nextDir, ...f.path.slice(0, -3).split('/'))), f.path.slice(-3)); } catch { /* downloaded instead */ }
+                if (makeFailure) break;   // another one's write failed meanwhile: write nothing more
                 if (made && made.length === f.size && core.sha256(made) === f.sha256) put(nextDir, f.path, made, f.exec);
                 else missed.push(e);
             }

@@ -253,7 +253,7 @@ function makeAppList(dir, version) {
 async function zipApp(dir, top) {
     const zip = new JSZip();
     const walk = (d) => {
-        for (const f of readdirSync(d)) {
+        for (const f of readdirSync(d).sort()) {
             const p = join(d, f);
             if (statSync(p).isDirectory()) { walk(p); continue; }
             zip.file(`${top}/${relative(dir, p).split(sep).join('/')}`, readFileSync(p));
@@ -613,6 +613,10 @@ try {
     check('a damaged read stops the reads still in flight: the update fails at once, naming the damage',
         faultErr?.kind === 'hash' && /is damaged in the package|does not match the release/.test(faultErr.message) && faultMs < 10_000 && fileHost.rangeReads > 4,
         `${faultErr?.kind}: ${faultErr?.message}; ${faultMs} ms; ${fileHost.rangeReads} range reads`);
+    // The host sees each held read closed by the client, a moment after the throw.
+    const letGo = Date.now();
+    while (fileHost.inFlight > 0 && Date.now() - letGo < 500) await new Promise((r) => setTimeout(r, 10));
+    check('…and none of those reads is left open at the file host', fileHost.inFlight === 0, `${fileHost.inFlight} still open`);
     behaviour.redirect = false;
 }
 
