@@ -2,9 +2,10 @@
 // tools/sample-course-gates.mjs — the sample course studies with no model.
 //
 // Run:  node tools/sample-course-gates.mjs
-//       node tools/sample-course-gates.mjs --server <dir>   (another copy of
-//                                                          server/, e.g. main's,
-//                                                          to watch it fail)
+//
+// Sections 1-5 hold the course FILE against the real server (the server is
+// unchanged by it); section 6 holds the client's offer rule. On a tree
+// without either, the run fails: no file is a FAIL, not a crash.
 //
 // WHY. A first run with no model connected reached a home page whose one
 // action was a form that cannot work without one. The Start here card now
@@ -34,25 +35,33 @@
 // never read back through the code under test. No model, no network beyond
 // loopback.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import http, { createServer } from 'node:http';
+import https from 'node:https';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const argv = process.argv.slice(2);
-const at = argv.indexOf('--server');
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
-const serverDir = at >= 0 ? resolve(argv[at + 1]) : join(repoRoot, 'server');
-const B = pathToFileURL(serverDir + '/').href;
+const B = pathToFileURL(join(repoRoot, 'server') + '/').href;
 
 const SAMPLE_FILE = join(repoRoot, 'src/samples/how-memory-works.json');
-const sample = JSON.parse(readFileSync(SAMPLE_FILE, 'utf8'));
+let sample;
+try { sample = JSON.parse(readFileSync(SAMPLE_FILE, 'utf8')); }
+catch (err) {
+    console.log(`  FAIL  the sample course file reads as JSON — ${err?.message || err}\n\n0 passed, 1 failed`);
+    process.exit(1);
+}
 const TOPICS = ['The forgetting curve', 'Retrieval practice', 'Spacing your study', 'Mixing topics and sleeping on it'];
 
 // Only the scratch library: nothing inherited from the caller's shell may point
 // a copy of server/ elsewhere, and the file actually OPENED is what is checked.
 const scratch = mkdtempSync(join(tmpdir(), 'sample-course-gates-'));
-for (const k of ['DATA_DIR', 'SECRETS_PATH', 'AI_API_KEY', 'OPENAI_API_KEY', 'AI_OLLAMA_URL']) delete process.env[k];
+// Every AI setting goes too (provider, address, model, keys), so a shell that
+// has one set cannot connect this library to a real model.
+for (const k of Object.keys(process.env)) {
+    if (k === 'DATA_DIR' || k === 'SECRETS_PATH' || /^(AI|OPENAI|OLLAMA|OPENROUTER|ANTHROPIC)_/i.test(k)) delete process.env[k];
+}
 process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 
@@ -72,15 +81,31 @@ const check = (label, cond, extra = '') => {
 };
 const section = (s) => console.log(`\n${s}`);
 
-// Any request that leaves loopback for a model would be a failure; with no
-// model connected there is no address to send one to, and this counts tries.
+// Any request that leaves loopback would be a failure. This counts tries made
+// through fetch and through node's http and https clients (what the server's
+// model clients use), whatever answers them.
 let outbound = 0;
+const offLoopback = (host) => !!host && !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(String(host).replace(/:\d+$/, ''));
 const realFetch = globalThis.fetch;
 globalThis.fetch = (url, init) => {
-    const u = new URL(typeof url === 'string' ? url : url.url);
-    if (u.hostname !== '127.0.0.1') outbound++;
+    const u = new URL(typeof url === 'string' ? url : url instanceof URL ? url.href : url.url);
+    if (offLoopback(u.hostname)) outbound++;
     return realFetch(url, init);
 };
+const realRequests = [];
+for (const mod of [http, https]) {
+    for (const fn of ['request', 'get']) {
+        const real = mod[fn];
+        realRequests.push([mod, fn, real]);
+        mod[fn] = function (...args) {
+            const a = args[0];
+            const host = typeof a === 'string' ? new URL(a).hostname : a instanceof URL ? a.hostname : (a?.hostname ?? a?.host);
+            if (offLoopback(host)) outbound++;
+            return real.apply(this, args);
+        };
+    }
+}
+syncBuiltinESMExports();
 
 const appServer = createServer(createApp());
 const port = await new Promise(ok => appServer.listen(0, '127.0.0.1', () => ok(appServer.address().port)));
@@ -184,16 +209,21 @@ try {
         const draw = (await api(`/nodes/${first}/mastery-check/draw`)).body;
         check('the check draws a full set from the file', Array.isArray(draw?.questions) && draw.questions.length >= draw.minQuestions && draw.questions.length >= 6,
             JSON.stringify({ n: draw?.questions?.length, min: draw?.minQuestions, bank: draw?.bankSize }));
-        // Every answer right, each one as the check sends it (graded above by
-        // the app itself).
-        const asked = (draw?.questions ?? []).map(x => ({ quizId: x.quizId, index: x.index, correct: true }));
+        // The right answer to each drawn question, marked by the app's own
+        // grader as the check screen does, then sent as the check sends it.
+        const asked = (draw?.questions ?? []).map(x => {
+            const src = sample.nodes.flatMap(node => node.questions).find(y => y.question === x.question);
+            const answer = x.type === 'sequence' ? JSON.stringify(src?.items) : x.correct_answer;
+            return { quizId: x.quizId, index: x.index, correct: gradeLocally(x, answer) === true };
+        });
+        check('the app grades every drawn answer right', asked.length > 0 && asked.every(a => a.correct), JSON.stringify(asked.filter(a => !a.correct)));
         const total = asked.length;
         const sent = await api(`/projects/${projectId}/mastery/mastery-check`, { method: 'POST', body: JSON.stringify({ nodeId: first, score: total, total, asked, attemptId: attemptId() }) });
         check('the check is recorded', sent.status === 200, `${sent.status} ${JSON.stringify(sent.body).slice(0, 200)}`);
         const status = db.prepare('SELECT status FROM nodes WHERE id = ?').get(first)?.status;
         check('the check passed', sent.body?.passed === true, JSON.stringify(sent.body).slice(0, 300));
         check('the topic is done', status === 'completed', status);
-        check('no request left this machine', outbound === 0, String(outbound));
+        check('no request left loopback (fetch, http, https)', outbound === 0, String(outbound));
     }
 
     section('5. the checklist');
@@ -210,9 +240,10 @@ try {
     {
         let esbuild;
         try { esbuild = await import('esbuild'); } catch { esbuild = null; }
-        if (!esbuild) {
-            console.log('SKIPPED: the client rule — esbuild unavailable');
-        } else {
+        // esbuild is a dev dependency: without it this section would hold
+        // nothing, so its absence fails rather than skips.
+        check('esbuild is installed (it bundles the client rule)', !!esbuild);
+        if (esbuild) {
             const stub = join(scratch, 'i18n-stub.js');
             writeFileSync(stub, 'export default { t: (k) => k };\n');
             const outfile = join(scratch, 'aiStatus.mjs');
@@ -237,6 +268,8 @@ try {
     console.log(`  FAIL  ${err?.stack || err}`);
 } finally {
     globalThis.fetch = realFetch;
+    for (const [mod, fn, real] of realRequests) mod[fn] = real;
+    syncBuiltinESMExports();
     await new Promise(ok => appServer.close(ok));
     db.close();
     rmSync(scratch, { recursive: true, force: true });
