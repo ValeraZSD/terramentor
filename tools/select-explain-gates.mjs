@@ -264,13 +264,36 @@ if (S) {
     const serverKinds = JSON.stringify(JSON.parse(/export const EXPLAIN_KINDS = (\[[^\]]*\]);/.exec(read('server/routes/quizzes.js'))?.[1].replace(/'/g, '"') ?? '[]'));
     ok('the client\'s kinds are the server\'s', JSON.stringify(S.EXPLAIN_KINDS) === serverKinds, `${S.EXPLAIN_KINDS.join(',')} | ${serverKinds}`);
     page.remove();
+
+    // A question as the feed draws it: JSX puts no space between its blocks
+    // and tiles, a copy of the options is laid out hidden only to be
+    // measured, and a typed answer shows in a field, not as text.
+    const quiz = doc.createElement('div');
+    quiz.innerHTML = '<div data-explainable=""><div><p>Which equation is quadratic?</p></div>'
+        + '<div aria-hidden="true"><span>x squared</span><span>x plus one</span></div>'
+        + '<div><button>x squared</button><button>x plus one</button></div>'
+        + '<textarea></textarea><p>Right: it has a square term.</p></div>';
+    doc.body.appendChild(quiz);
+    quiz.querySelector('textarea').value = 'my typed answer';
+    r = S.readLessonSelection(selectText(quiz.querySelectorAll('p')[1], 'square term'), quiz);
+    ok('a question reads apart: stem, options and feedback with spaces between, the hidden copy of the options left out, the typed answer as typed',
+        !!r?.part && r.part === 'Which equation is quadratic? x squared x plus one my typed answer Right: it has a square term.', JSON.stringify(r?.part));
+    r = S.readLessonSelection(selectText(quiz.querySelectorAll('button')[1], 'plus'), quiz);
+    ok('…and a word in an option reads a sentence with no options welded together',
+        !!r && r !== 'visual' && r.sentence.includes('x squared x plus one') && !/quadratic\?x|squaredx|onex|onemy/.test(r.sentence), JSON.stringify(r && r !== 'visual' ? r.sentence : r));
+    // A paragraph holding an inline button (a link to a topic) reads as one
+    // line: no space pushed into the middle of its sentence.
+    quiz.innerHTML = '<div data-explainable=""><p>See (<button>Parabolas</button>) for the shape.</p></div>';
+    r = S.readLessonSelection(select(quiz.querySelector('p').firstChild, 4, quiz.querySelector('p').lastChild, 1), quiz);
+    ok('…while a button inside a line of text stays part of that line', r?.text === '(Parabolas)' && r.sentence === 'See (Parabolas) for the shape.', JSON.stringify(r));
+    quiz.remove();
     window.getSelection().removeAllRanges();
 }
 
 // Under a finger: the offer stands clear of the phone's own menu, the
 // selection's handles and Chrome's search bar over the foot of the page.
 {
-    const P = await load('Popover (touch offer)', `export { placeTouchOffer, TOUCH_MENU_ROOM, TOUCH_HANDLE_ROOM, TOUCH_BOTTOM_KEEP } from './src/components/ui/Popover.tsx';`);
+    const P = await load('Popover (touch offer)', `export { placeTouchOffer, touchBottomKeep, TOUCH_MENU_ROOM, TOUCH_HANDLE_ROOM, TOUCH_BOTTOM_KEEP } from './src/components/ui/Popover.tsx';`);
     if (P) {
         const phone = { left: 0, top: 0, right: 390, bottom: 844 };
         const chip = { width: 120, height: 44 };
@@ -287,7 +310,23 @@ if (S) {
         sel = line(760);
         p = P.placeTouchOffer(sel, sel, chip, phone);
         ok('…near the foot of the screen it goes above the selection, past the phone\'s menu',
-            p.side === 'above' && p.top + chip.height <= sel.top - P.TOUCH_MENU_ROOM && p.top >= phone.top, JSON.stringify(p));
+            p.side === 'above' && p.top + chip.height <= sel.top - P.TOUCH_MENU_ROOM && p.top >= phone.top && footClear(p), JSON.stringify(p));
+        // A selection whose first line is in the foot itself: above it is still the foot.
+        sel = line(830);
+        p = P.placeTouchOffer(sel, sel, chip, phone);
+        ok('…a selection in the foot itself: the offer stands just above the foot, never in it', footClear(p) && p.top >= phone.top, JSON.stringify(p));
+        sel = line(750);
+        p = P.placeTouchOffer(sel, sel, chip, phone, { bottomKeep: 180 });
+        ok('…and the same with the task dock up: never on the dock', footClear(p, 180), JSON.stringify(p));
+        // The dock floats 0.75rem off the bottom edge: its height alone would let the offer touch it.
+        // Read through a guard: a build without the helper fails here, it does not stop the gate.
+        const keep = () => (typeof P.touchBottomKeep === 'function' ? P.touchBottomKeep() : NaN);
+        doc.documentElement.style.setProperty('--task-dock-h', '100px');
+        const withDock = keep();
+        doc.documentElement.style.setProperty('--task-dock-h', '0px');
+        ok('…the dock is kept clear with the 0.75rem it floats off the bottom edge; without it, the search bar\'s strip',
+            withDock >= 100 + 12 && keep() === P.TOUCH_BOTTOM_KEEP, `${withDock} / ${keep()}`);
+        doc.documentElement.style.removeProperty('--task-dock-h');
         // Near the top: the menu goes below the selection, so the offer goes below the menu.
         sel = line(30);
         p = P.placeTouchOffer(sel, sel, chip, phone);
@@ -450,6 +489,11 @@ const asNone = await kindPrompt(undefined);
 ok('an unknown kind, or none, reads as a lesson part, the prompt as it was before kinds',
     asOdd.usr.includes(`LESSON PART:\n${QPART}`) && asOdd.sys === asNone.sys && /^A learner is reading a lesson on "Lenses"/.test(asNone.sys)
     && /use the sentence, the lesson part and the course only to pick the meaning the lesson means/.test(asNone.sys), asOdd.usr.slice(-200));
+// Called directly, past the route's list: a name every object inherits is no kind either.
+const { AI_PROMPTS } = await import('../server/ai.js');
+const inherited = AI_PROMPTS.explain_selection('Lenses', 'D = 0', 'S', null, { part: QPART, kind: 'toString' });
+const asLesson = AI_PROMPTS.explain_selection('Lenses', 'D = 0', 'S', null, { part: QPART });
+ok('…and a name every object inherits (toString) reads as a lesson too', inherited.system === asLesson.system && inherited.user === asLesson.user, inherited.system.slice(0, 80));
 const src = read('server/routes/quizzes.js');
 const route = src.slice(src.indexOf("'/api/ai/explain-selection'"), src.indexOf("'/api/ai/check-answer'"));
 ok('the call names operation explain and the conversation job', /operation: 'explain', job: 'conversation'/.test(route));
@@ -517,9 +561,9 @@ if (C) {
 
     // One host for the page, as the layout mounts it; the text is a region
     // marked the way the app marks one (`explainRegion`).
-    async function mountLesson(html, { kind = 'lesson', locked = false } = {}) {
+    async function mountLesson(html, { kind = 'lesson', locked = false, focusable = true } = {}) {
         const article = doc.createElement('article');
-        article.tabIndex = -1;
+        if (focusable) article.tabIndex = -1;
         for (const [k, v] of Object.entries(S.explainRegion(7, 'Modal verbs', kind, { locked }))) article.setAttribute(k, v);
         article.innerHTML = `<div data-explainable="">${html}</div>`;
         doc.body.appendChild(article);
@@ -719,6 +763,60 @@ if (C) {
         !button('Explain') && /Explain works on the text, not on a drawing\./.test(bar()?.textContent ?? ''));
     await m.unmount();
 
+    // Text in a box that scrolls on its own (a topic's notes): scrolled out
+    // of that box, the offer goes with it; text that left the page takes the
+    // offer away rather than sending it to the screen's corner.
+    m = await mountLesson('<div class="scroller" style="overflow-y: auto"><p>The modal verbs kunnen and moeten take an infinitive.</p></div>');
+    const scroller = m.article.querySelector('.scroller');
+    const boxAt = (top, bottom) => () => ({ left: 0, right: 400, top, bottom, width: 400, height: bottom - top, x: 0, y: top });
+    scroller.getBoundingClientRect = boxAt(0, 1000);
+    selectText(m.article, 'kunnen');
+    await fire();
+    const styleOf = () => bar()?.getAttribute('style') ?? '';
+    const seen = !!bar() && !/visibility: hidden/.test(styleOf());
+    scroller.getBoundingClientRect = boxAt(200, 300);
+    await act(async () => { scroller.dispatchEvent(new window.Event('scroll')); });
+    ok('an offer whose text scrolled out of the box that scrolls it goes with it', seen && /visibility: hidden/.test(styleOf()), `${seen} | ${styleOf()}`);
+    scroller.getBoundingClientRect = boxAt(0, 1000);
+    await act(async () => { scroller.dispatchEvent(new window.Event('scroll')); });
+    const back = !/visibility: hidden/.test(styleOf());
+    await act(async () => { scroller.querySelector('p').remove(); window.dispatchEvent(new window.Event('resize')); });
+    ok('…and one whose text left the page goes too, not to the screen\'s corner', back && /visibility: hidden/.test(styleOf()), `${back} | ${styleOf()}`);
+    await m.unmount();
+
+    // The surface is mounted in the layout, outside the feed card that wears
+    // its course's colour: it takes the colour of the text it was selected in.
+    m = await mountLesson('<p class="tinted">The modal verbs kunnen and moeten take an infinitive.</p>');
+    const tinted = m.article.querySelector('.tinted');
+    const realStyle = globalThis.getComputedStyle;
+    globalThis.getComputedStyle = (el, ...rest) => {
+        const cs = realStyle(el, ...rest);
+        if (el !== tinted) return cs;
+        const course = { '--accent-rgb': '1 2 3', '--accent-fg-rgb': '4 5 6' };
+        return new Proxy(cs, { get: (o, k) => (k === 'getPropertyValue' ? (n) => course[n] ?? o.getPropertyValue(n) : typeof o[k] === 'function' ? o[k].bind(o) : o[k]) });
+    };
+    selectText(tinted, 'kunnen');
+    await fire();
+    globalThis.getComputedStyle = realStyle;
+    ok('the surface wears the colour of the text it was selected in (a feed card\'s course), not the layout\'s',
+        /--accent-rgb: 1 2 3/.test(styleOf()) && /--accent-fg-rgb: 4 5 6/.test(styleOf()), styleOf());
+    await m.unmount();
+
+    // A region that holds no focus of its own (a question, a card, notes):
+    // closed from the keyboard, focus still goes back to its text, and the
+    // region gives the focus up for good once it leaves.
+    m = await mountLesson('<p>The modal verbs kunnen and moeten take an infinitive.</p>', { kind: 'question', focusable: false });
+    selectText(m.article, 'moeten');
+    await fire();
+    await act(async () => { button('Explain')?.click(); });
+    await settle();
+    await act(async () => { m.article.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    const landed = doc.activeElement === m.article;
+    await act(async () => { m.article.blur(); });
+    ok('closed from the keyboard, focus goes back to text that holds no focus of its own, and leaves no tab stop behind',
+        landed && !m.article.hasAttribute('tabindex'), `${doc.activeElement?.tagName} | tabindex ${m.article.getAttribute('tabindex')}`);
+    await m.unmount();
+
     // A question not answered yet: Explain would be its answer key. The
     // selection says when it comes, and asks nothing.
     globalThis.__calls = [];
@@ -728,16 +826,32 @@ if (C) {
     ok('in a question not answered yet there is no Explain (nor a card), only when it comes',
         !button('Explain') && !button('Make a card') && /Explain works once you have answered\./.test(bar()?.textContent ?? ''), bar()?.outerHTML ?? 'no bar');
     ok('…and nothing is asked', calls('explainSelection').length === 0);
-    // Answered: the lock goes, and the same text offers Explain, sent as a question.
-    m.article.removeAttribute('data-explain-locked');
-    selectText(m.article, 'discriminant');
-    await fire();
+    // Answered with the text still selected: the lock goes and no selection
+    // changes, so no selectionchange comes; Explain comes all the same.
+    await act(async () => { m.article.removeAttribute('data-explain-locked'); });
+    await settle();
+    ok('answered with the text still selected, Explain comes at once (no new selection needed)', !!button('Explain'), bar()?.outerHTML ?? 'no bar');
     await act(async () => { button('Explain')?.click(); });
     await settle();
     const q = calls('explainSelection');
     ok('once answered the same text offers Explain, sent as a question with the text around it',
         q.length === 1 && q[0][2] === 'discriminant' && q[0][5] === 'question' && /Which statement is right\?/.test(q[0][4] ?? ''), JSON.stringify(q));
-    await act(async () => { button('Close')?.click(); });
+    // A second try opened while the answer shows: it is a test again, and the panel goes.
+    await act(async () => { m.article.setAttribute('data-explain-locked', ''); });
+    await settle();
+    ok('a second try opened beside the answer closes it', !bar(), bar()?.outerHTML);
+    // Locked again in the moment before the press (the watcher has not run yet): the press asks nothing.
+    await act(async () => { m.article.removeAttribute('data-explain-locked'); });
+    selectText(m.article, 'discriminant');
+    await fire();
+    const beforeLock = calls('explainSelection').length;
+    await act(async () => { m.article.setAttribute('data-explain-locked', ''); button('Explain')?.click(); });
+    await settle();
+    ok('…and locked in the moment before a press, the press asks nothing and says when Explain comes',
+        !!bar() && calls('explainSelection').length === beforeLock && /Explain works once you have answered\./.test(bar()?.textContent ?? ''), bar()?.outerHTML ?? 'no bar');
+    await act(async () => { m.article.removeAttribute('data-explain-locked'); });
+    window.getSelection().removeAllRanges();
+    await fire();
     // Text the app shows that is no course's (a setting, a toast): nothing.
     const loose = doc.createElement('div');
     loose.innerHTML = '<div data-explainable=""><p>Settings text the app wrote.</p></div>';
@@ -828,12 +942,31 @@ if (C) {
         ok('under a finger the offer stands by the selection, not pinned to the foot of the screen',
             !!bar() && /top: \d/.test(offerStyle) && /left: \d/.test(offerStyle) && !/bottom/.test(offerStyle), offerStyle);
         ok('…with a 44 px button', /\bh-11\b/.test(button('Explain')?.className ?? ''), button('Explain')?.className);
+        // A browser tells the page its selection went (jsdom does not): the
+        // press must not take that for the learner deselecting.
+        const selProto = Object.getPrototypeOf(window.getSelection());
+        const realRemove = selProto.removeAllRanges;
+        selProto.removeAllRanges = function () { realRemove.call(this); doc.dispatchEvent(new window.Event('selectionchange')); };
         await act(async () => { button('Explain').click(); });
         await settle();
+        selProto.removeAllRanges = realRemove;
         const sheetStyle = bar()?.getAttribute('style') ?? '';
         ok('the press lets the page\'s selection go (the phone\'s menu and search bar leave with it), and the answer shows',
             window.getSelection().isCollapsed && bar()?.textContent.includes(ANSWER), `${window.getSelection().rangeCount} ranges`);
         ok('…in a bar along the bottom, above the dock', /bottom: calc\(0\.75rem \+ var\(--task-dock-h/.test(sheetStyle) && !/top:/.test(sheetStyle), sheetStyle);
+        // A tap beside the panel closes it and goes no further: with the
+        // selection gone, its click would turn the card or open the notes.
+        let reached = 0;
+        const count = () => { reached++; };
+        m.article.addEventListener('click', count);
+        await act(async () => {
+            const down = new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+            Object.defineProperty(down, 'pointerType', { value: 'touch' });
+            m.article.dispatchEvent(down);
+        });
+        await act(async () => { m.article.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+        m.article.removeEventListener('click', count);
+        ok('a finger\'s tap beside the open panel closes it, and its click reaches nothing under it', !bar() && reached === 0, `bar ${!!bar()}, clicks ${reached}`);
         await m.unmount();
         // A soft keyboard rising over the bottom 300 px of a layout viewport that does not shrink for it.
         const vv = new window.EventTarget();
@@ -851,6 +984,21 @@ if (C) {
         await m.unmount();
         delete window.visualViewport;
     }
+    // Under a finger with no model: Make a card lets the selection go too.
+    status = statusOff;
+    const C5 = await load('SelectionExplain (touch, no model)', `export { default } from './src/components/SelectionExplain.tsx';`);
+    if (C5) {
+        Comp = C5.default;
+        m = await mountLesson('<p>The modal verbs kunnen and moeten take an infinitive.</p>');
+        selectText(m.article, 'moeten');
+        await fire();
+        await act(async () => { button('Make a card')?.click(); });
+        await settle();
+        ok('under a finger Make a card lets the page\'s selection go too, and the card form shows',
+            window.getSelection().isCollapsed && !!bar()?.querySelector('textarea'), `${window.getSelection().isCollapsed} | ${bar()?.outerHTML.slice(0, 120) ?? 'no bar'}`);
+        await m.unmount();
+    }
+    status = statusReady;
     coarse = false;
 }
 
@@ -898,12 +1046,12 @@ ok('a question is a region locked until it is answered, and while its second try
     /\{\.\.\.explainRegion\(nodeId, nodeTitle, 'question', \{ locked: !result \|\| open \}\)\} data-explainable=""/.test(inlineQ));
 const feedCard = read('src/components/feed/FlashcardFeedCard.tsx');
 ok('a flashcard is a region locked until its back is shown',
-    /explainRegion\(fc\.node_id, fc\.node_title, 'card', \{ locked: !flipped \}\)/.test(feedCard));
+    /data-explainable=""\s*\{\.\.\.explainRegion\(fc\.node_id, fc\.node_title, 'card', \{ locked: !flipped \}\)\}/.test(feedCard));
 ok('…and a selection on it does not turn it: the plate flips on a tap only (useTapGuard)',
     /const plateTap = useTapGuard\(/.test(feedCard) && /\{\.\.\.\(locked \? \{\} : plateTap\)\}/.test(feedCard) && !/onClick=\{\(\) => !locked && setFlipped/.test(feedCard));
 const notesSrc = read('src/components/MarkdownNotes.tsx'), detail = read('src/components/DetailPanel.tsx');
 ok('a topic\'s Overview, Material and notes are regions of their topic, as its own text',
-    /explainRegion\(nodeId, explainTitle, 'text'\)/.test(notesSrc) && (detail.match(/explainTitle=\{node\?\.title\}/g) ?? []).length === 2);
+    /\{ \.\.\.explainRegion\(nodeId, explainTitle, 'text'\), 'data-explainable': '' \}/.test(notesSrc) && (detail.match(/explainTitle=\{node\?\.title\}/g) ?? []).length === 2);
 const comp = read('src/components/SelectionExplain.tsx');
 ok('under a finger a press lets the page selection go, before the panel shows',
     /const leaveSelection = \(\) => \{\s*if \(touch\) window\.getSelection\(\)\?\.removeAllRanges\(\);/.test(comp));

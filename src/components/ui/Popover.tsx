@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useEffect } from 'react';
-import type { ReactNode, RefObject, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent } from 'react';
+import type { CSSProperties, ReactNode, RefObject, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { usePortalAccent } from '../../hooks/usePortalAccent';
@@ -137,8 +137,9 @@ export const TOUCH_BOTTOM_KEEP = 88;
  * So the offer goes under the selection, past its handles (and past the
  * system menu when that went below too); when that would land in the foot
  * `bottomKeep` keeps clear, above the selection, past the system menu; when
- * neither fits (a selection taller than the screen) just above the foot, over
- * the selected text. Centred on the line it stands by, inside the bounds.
+ * neither fits (a selection taller than the screen, or one that starts in the
+ * foot itself) just above the foot, over the selected text. Centred on the
+ * line it stands by, inside the bounds.
  * Pure, so the gate runs the cases a phone would.
  */
 export function placeTouchOffer(
@@ -156,7 +157,8 @@ export function placeTouchOffer(
     const above = first.top - (menuAbove ? TOUCH_MENU_ROOM : margin) - size.height;
     let top: number, line: Box, side: 'below' | 'above' | 'over';
     if (below + size.height <= maxY) { top = below; line = last; side = 'below'; }
-    else if (above >= minY) { top = above; line = first; side = 'above'; }
+    // A selection whose first line is itself in the foot: above it is still the foot.
+    else if (above >= minY && above + size.height <= maxY) { top = above; line = first; side = 'above'; }
     else { top = Math.max(minY, maxY - size.height); line = last; side = 'over'; }
     const width = Math.min(size.width, Math.max(0, bounds.right - bounds.left - 2 * margin));
     const centre = (line.left + line.right) / 2;
@@ -187,10 +189,16 @@ export function popoverBounds(): Box {
     };
 }
 
-/** The task dock's height at the foot of the screen (`--task-dock-h`, set on
- *  the root while the dock shows; 0 without it). */
-function dockHeight(): number {
-    return parseFloat(document.documentElement.style.getPropertyValue('--task-dock-h')) || 0;
+/** What a touch offer keeps clear at the foot of the screen: Chrome's search
+ *  bar, or the task dock when that stands taller. The dock publishes its height
+ *  (`--task-dock-h`, set on the root while it shows) and floats 0.75rem off
+ *  the bottom edge (`safe-bottom-3`); the safe area is already out of the bounds. */
+export function touchBottomKeep(): number {
+    const root = document.documentElement;
+    const dock = parseFloat(root.style.getPropertyValue('--task-dock-h')) || 0;
+    if (dock <= 0) return TOUCH_BOTTOM_KEEP;
+    const rem = parseFloat(getComputedStyle(root).fontSize) || 16;
+    return Math.max(TOUCH_BOTTOM_KEEP, dock + 0.75 * rem + MARGIN);
 }
 
 /** Calls `fn` when the visual viewport moves or resizes (a keyboard opens, a
@@ -644,13 +652,35 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
     children: ReactNode;
 }) {
     const [place, setPlace] = useState<{ left: number; top: number; maxHeight?: number; away: boolean } | null>(null);
-    const { anchor: accentAnchor, accent } = usePortalAccent(open);
+    const { anchor: accentAnchor, accent: mountAccent } = usePortalAccent(open);
+    // The accent of the selected text itself: mounted once in the layout, the
+    // surface would otherwise wear the app's accent beside a feed card dressed
+    // in its course's colour. Read every render (the selection moves between
+    // cards); a string, so an unchanged colour sets no state.
+    const [textAccent, setTextAccent] = useState('');
+    useLayoutEffect(() => {
+        if (!open) return;
+        const at = rangeRef.current?.startContainer;
+        const el = at ? (at.nodeType === 1 ? at as Element : at.parentElement) : null;
+        const cs = el?.isConnected ? getComputedStyle(el) : null;
+        setTextAccent(cs ? `${cs.getPropertyValue('--accent-rgb').trim()}|${cs.getPropertyValue('--accent-fg-rgb').trim()}` : '');
+    });
+    const [textRgb = '', textFg = ''] = textAccent.split('|');
+    const accent = textRgb || textFg ? ({ '--accent-rgb': textRgb, '--accent-fg-rgb': textFg } as CSSProperties) : mountAccent;
     // Under a finger an opened panel is a sheet along the bottom; the offer
     // stands by the selection, as it does under a pointer.
     const sheet = touch && role === 'dialog';
     const measure = useCallback(() => {
         const box = surfaceRef.current, range = rangeRef.current;
         if (sheet || !box || !range) return;
+        // The selected text left the page (its card was dealt away, the topic
+        // changed): the range has collapsed onto where it was cut out, whose
+        // rectangle reads as the screen's corner. An offer goes with it; an
+        // opened panel stays where it stood.
+        if (range.collapsed) {
+            setPlace(was => (was && !was.away ? { ...was, away: true } : was));
+            return;
+        }
         const rects = range.getClientRects();
         const r = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
         const first = rects.length ? rects[0] : r;
@@ -660,11 +690,16 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
         // would never let the panel grow back.
         const size = { width: box.offsetWidth, height: box.scrollHeight };
         const p: { left: number; top: number; maxHeight?: number } = touch
-            ? placeTouchOffer(edges(first), edges(r), size, bounds, { bottomKeep: Math.max(TOUCH_BOTTOM_KEEP, dockHeight() + MARGIN) })
+            ? placeTouchOffer(edges(first), edges(r), size, bounds, { bottomKeep: touchBottomKeep() })
             : placePopover(edges(r), size, bounds, { gap: 8, rtl: isRtl(box) });
         // Scrolled out of sight, the selection takes its offer with it rather
-        // than leaving it pinned to the screen's edge over other text.
-        const away = r.bottom < bounds.top || first.top > bounds.bottom;
+        // than leaving it pinned to the screen's edge over other text: off the
+        // screen, or past the edge of a box that scrolls it (a topic's notes
+        // scroll inside their own frame).
+        const at = range.startContainer;
+        const home = at.nodeType === 1 ? at as HTMLElement : at.parentElement;
+        const away = r.bottom < bounds.top || first.top > bounds.bottom
+            || (!!home && scrolledAway(home, { top: first.top, bottom: r.bottom } as DOMRect));
         setPlace(was => (was && was.left === p.left && was.top === p.top && was.maxHeight === p.maxHeight && was.away === away
             ? was : { left: p.left, top: p.top, maxHeight: p.maxHeight, away }));
     }, [rangeRef, surfaceRef, touch, sheet]);

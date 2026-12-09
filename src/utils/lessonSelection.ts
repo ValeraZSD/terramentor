@@ -5,7 +5,7 @@
 // only ever becomes a request when the learner presses a button.
 //
 // WHERE: an element made a region by `explainRegion()` (a lesson, a question,
-// a topic's Overview or Material, a flashcard, a check's review) names the
+// a topic's Overview, Material or the learner's notes, a flashcard in the feed) names the
 // topic its text belongs to; inside it, only text under a `data-explainable`
 // element is offered. One host (`SelectionExplain`, mounted once in the
 // layout) serves every region, so a new place to read course text needs the
@@ -111,12 +111,24 @@ function elementOf(node: Node | null): Element | null {
     return node.nodeType === 1 ? node as Element : node.parentElement;
 }
 
+/** Elements that stand as their own block: read with a space before them,
+ *  since JSX puts none between siblings (`<p>a</p><p>b</p>` reads "ab"). */
+const SPACED = `${BLOCK}, div, section, article, header, footer, aside, nav, figure, table, tr, ul, ol, dl, details, summary, form, fieldset`;
+/** A question's options and the like: apart, as tiles, unless they sit inside a line of text. */
+const TILE = 'button, label';
+/** A field a typed answer shows in, read as its value. */
+const FIELD = 'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="number"]';
+
 /**
  * The text of a fragment as a reader means it: a KaTeX formula is its TeX
  * source between dollars, not the three copies KaTeX draws (MathML, the HTML
- * glyphs and the annotation).
+ * glyphs and the annotation); a typed answer is what was typed; what is
+ * hidden from every reader is left out; blocks and tiles read apart.
+ * `from` is the element a fragment was cut out of: a range inside one
+ * paragraph clones its children, not the paragraph they sit in.
  */
-function readable(frag: DocumentFragment | Element): string {
+function readable(frag: DocumentFragment | Element, from?: Element | null): string {
+    const outer = from?.closest(BLOCK) ?? null;
     const box = frag.ownerDocument!.createElement('div');
     box.appendChild(frag.cloneNode(true));
     for (const k of Array.from(box.querySelectorAll('.katex'))) {
@@ -125,10 +137,27 @@ function readable(frag: DocumentFragment | Element): string {
     }
     // A stray half of a formula that was not inside a whole .katex.
     for (const m of Array.from(box.querySelectorAll('.katex-mathml, .katex-html'))) m.remove();
+    // Hidden from every reader (a copy of a question's options laid out only
+    // to be measured, an icon's glyph): not text anyone reads there.
+    for (const h of Array.from(box.querySelectorAll('[aria-hidden="true"]'))) h.remove();
     // A drawing the selection runs across: its labels are not the lesson's sentence.
     for (const v of Array.from(box.querySelectorAll(VISUAL))) v.replaceWith(' ');
     for (const br of Array.from(box.querySelectorAll('br'))) br.replaceWith(' ');
+    // A field's text is only its first value; what shows is its value (a
+    // cloned field keeps it). A blank inside a sentence reads in its place.
+    for (const f of Array.from(box.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(FIELD))) {
+        f.replaceWith(box.ownerDocument.createTextNode(f.tagName === 'TEXTAREA' ? ` ${f.value} ` : f.value));
+    }
+    // Only a space BEFORE each: a fragment cut off inside a block then reads
+    // as far as the whole block does, so lengths measured on both agree.
+    for (const b of Array.from(box.querySelectorAll(SPACED))) b.before(' ');
+    for (const b of Array.from(box.querySelectorAll(TILE))) if (!(b.parentElement?.closest(BLOCK) ?? outer)) b.before(' ');
     return box.textContent ?? '';
+}
+
+/** A range's text read as `readable` reads it, knowing where it was cut from. */
+function readRange(r: Range): string {
+    return readable(r.cloneContents(), elementOf(r.commonAncestorContainer));
 }
 
 /** Sentences of a block, by the platform's own rules where it has them. */
@@ -196,7 +225,7 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
     const kEnd = endEl.closest('.katex');
     if (kEnd) range.setEndAfter(kEnd);
 
-    const text = squash(readable(range.cloneContents()));
+    const text = squash(readRange(range));
     if (!text) return null;
 
     // The block holding BOTH ends: a selection running from one paragraph into
@@ -208,15 +237,21 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
     let sentence: string | undefined;
     const readSentence = () => {
         if (!block.contains(range.startContainer)) return text;
-        const before = block.ownerDocument.createRange();
-        before.selectNodeContents(block);
-        before.setEnd(range.startContainer, range.startOffset);
-        const whole = readable(block);
-        const lead = readable(before.cloneContents());
-        // Measured on the same reading, so a formula before the selection
-        // counts as its TeX on both sides.
-        const from = Math.min(lead.length, whole.length);
-        const to = Math.min(whole.length, from + readable(range.cloneContents()).length);
+        // How much of the block's reading comes before a point in it, measured
+        // on the same reading as the whole: a formula before the selection
+        // counts as its TeX, a block as its leading space, on both sides.
+        const upTo = (node: Node, offset: number) => {
+            const r = block.ownerDocument.createRange();
+            r.selectNodeContents(block);
+            r.setEnd(node, offset);
+            return readRange(r).length;
+        };
+        const whole = readable(block, block.parentElement);
+        let from = Math.min(upTo(range.startContainer, range.startOffset), whole.length);
+        let to = Math.min(whole.length, Math.max(from, upTo(range.endContainer, range.endOffset)));
+        // An end on the edge of a block lands on the space read between two.
+        while (from < to && /\s/.test(whole[from])) from++;
+        while (to > from && /\s/.test(whole[to - 1])) to--;
         return sentenceAround(whole, from, to, lang) || text;
     };
     // The part the selection sits in, so a pronoun or "this rule" in the
@@ -225,14 +260,14 @@ export function readLessonSelection(sel: Selection | null, root: Element | null,
         const toStart = startHome.ownerDocument.createRange();
         toStart.selectNodeContents(startHome);
         toStart.setEnd(range.startContainer, range.startOffset);
-        return windowAround(squash(readable(startHome)), squash(readable(toStart.cloneContents())).length, PART_MAX);
+        return windowAround(squash(readable(startHome, startHome.parentElement)), squash(readRange(toStart)).length, PART_MAX);
     };
     // Read late, the lesson may have changed under the selection since (a part
     // streamed in, a drawing redrawn, a text node replaced): the range then
     // holds other text, and the selection goes alone rather than with a
     // sentence and part that are not the ones the learner saw.
     let same: boolean | undefined;
-    const unchanged = () => (same ??= startHome.isConnected && squash(readable(range.cloneContents())) === text);
+    const unchanged = () => (same ??= startHome.isConnected && squash(readRange(range)) === text);
     let part: string | undefined;
     return {
         text, tooLong: text.length > SELECTION_MAX, term: isTerm(text),

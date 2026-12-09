@@ -354,8 +354,8 @@ app.post('/api/ai/explain-question', async (req, res) => {
     }
 });
 
-// What a piece of a lesson means, on the learner's press after selecting it
-// (src/components/feed/SelectionExplain.tsx). Blocking and stored nowhere, for
+// What a piece of a course's text means, on the learner's press after selecting
+// it (src/components/SelectionExplain.tsx). Blocking and stored nowhere, for
 // the same reasons as explain-question: one short answer, never a chat turn.
 // The client sends the selection, the sentence around it and the text it sits
 // in (a lesson part, an answered question, a topic's text, a card: `kind`),

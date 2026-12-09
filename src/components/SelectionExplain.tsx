@@ -8,7 +8,7 @@ import Markdown from './Markdown';
 import AiDisclosure from './AiDisclosure';
 import { Button } from './ui/Button';
 import { TextArea } from './ui/Field';
-import { SelectionSurface } from './ui/Popover';
+import { SelectionSurface, endOutsidePress } from './ui/Popover';
 import { useBackClose } from '../hooks/dialogHistory';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { failureText } from '../utils/failureText';
@@ -24,8 +24,9 @@ import {
  * to three sentences, beside the text. A short term can then become a card.
  *
  * WHERE: mounted ONCE, in the layout, and offered on any region
- * `explainRegion()` marks (a lesson, a question, a topic's Overview or
- * Material, a flashcard, a check's review), for its `data-explainable` text.
+ * `explainRegion()` marks (a lesson, a question, a topic's Overview,
+ * Material or the learner's notes, a flashcard in the feed), for its
+ * `data-explainable` text.
  * The region names the topic, so the answer is told the right course.
  *
  * A QUESTION IS NOT EXPLAINED BEFORE IT IS ANSWERED (nor a card before its
@@ -119,13 +120,25 @@ export default function SelectionExplain() {
     }, [setPhase]);
 
     // Closed from the keyboard or its own Close button: focus goes back to the
-    // text it was opened on (when that can hold focus), not to the top of the page.
+    // text it was opened on, not to the top of the page. A region that holds
+    // no focus of its own (a question, a card, a topic's text) takes it for
+    // this once and lets it go on blur, so a later click there focuses nothing
+    // new (a card's flip moves focus on to its ratings only when focus is lost).
     const dismiss = useCallback(() => {
         const at = document.activeElement;
         if (!at || at === document.body || boxRef.current?.contains(at)) {
             const region = regionRef.current;
-            if (region?.isConnected && region.hasAttribute('tabindex')) region.focus({ preventScroll: true });
-            else if (at instanceof HTMLElement && boxRef.current?.contains(at)) at.blur();
+            if (region?.isConnected) {
+                if (!region.hasAttribute('tabindex')) {
+                    region.setAttribute('tabindex', '-1');
+                    region.style.outline = 'none';
+                    region.addEventListener('blur', () => {
+                        region.removeAttribute('tabindex');
+                        region.style.removeProperty('outline');
+                    }, { once: true });
+                }
+                region.focus({ preventScroll: true });
+            } else if (at instanceof HTMLElement && boxRef.current?.contains(at)) at.blur();
         }
         close();
     }, [close]);
@@ -163,17 +176,27 @@ export default function SelectionExplain() {
             window.setTimeout(() => { pressing.current = false; }, 0);
             if (was) onChange();
         };
+        // A test answered or a card turned with its text still selected, or a
+        // second try opened: the lock changed and the selection did not, so no
+        // selectionchange comes. The offer reads the region again; a panel
+        // whose text is a test again closes rather than stand beside it.
+        const locks = new MutationObserver(() => {
+            if (phaseRef.current === 'offer') onChange();
+            else if (regionRef.current?.hasAttribute('data-explain-locked')) close();
+        });
+        locks.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-explain-locked'] });
         document.addEventListener('selectionchange', onChange);
         document.addEventListener('pointerdown', onDown, true);
         document.addEventListener('pointerup', onUp, true);
         document.addEventListener('pointercancel', onUp, true);
         return () => {
+            locks.disconnect();
             document.removeEventListener('selectionchange', onChange);
             document.removeEventListener('pointerdown', onDown, true);
             document.removeEventListener('pointerup', onUp, true);
             document.removeEventListener('pointercancel', onUp, true);
         };
-    }, []);
+    }, [close]);
 
     // After a press the panel takes the focus, so a keyboard or screen reader
     // follows the answer instead of being left on a button that is gone.
@@ -214,9 +237,13 @@ export default function SelectionExplain() {
                 if (first) { e.preventDefault(); first.focus(); }
             }
         };
+        // A finger's tap beside the panel is spent on closing it, as beside a
+        // menu (`endOutsidePress`): with the selection already let go, its
+        // click would otherwise turn the card or open the notes' editor.
         const onDown = (e: PointerEvent) => {
             if (phase === 'offer' || boxRef.current?.contains(e.target as Node)) return;
             close();
+            endOutsidePress(e);
         };
         document.addEventListener('keydown', onKey, true);
         document.addEventListener('pointerdown', onDown, true);
@@ -245,6 +272,13 @@ export default function SelectionExplain() {
 
     const explain = async () => {
         if (!chosen || chosen.tooLong) return;
+        // Locked again since the offer showed (a second try opened, before
+        // the lock's watcher ran): the key stays unsaid.
+        if (regionRef.current?.hasAttribute('data-explain-locked')) {
+            setPhase('offer');
+            setSel('locked');
+            return;
+        }
         const mine = ++asked.current;
         const { text, sentence, part } = chosen;
         setPhase('explaining');

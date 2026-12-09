@@ -4391,7 +4391,7 @@ Rules:
         const learning = lang?.learning
             ? ` This course teaches ${lang.learning.name}: a ${lang.learning.name} word or phrase keeps its own form, and what it means is said in ${lang.name}.`
             : '';
-        const where = EXPLAIN_WHERE[kind] ?? EXPLAIN_WHERE.lesson;
+        const where = Object.hasOwn(EXPLAIN_WHERE, kind) ? EXPLAIN_WHERE[kind] : EXPLAIN_WHERE.lesson;
         return {
             system: `A learner ${where.doing} on "${nodeTitle}" and selected a piece of it they do not understand. Explain what that piece means, here, in this sentence.
 Rules:
