@@ -540,7 +540,9 @@ const dashboardStillLoading = (projectId: number) => [...dashboardPending.values
  *  alone cannot say so — after A → B → A the first A's late answer names the
  *  right scope and is still the older stream. */
 let feedSeq = 0;
-// Moves on each Try again on a failed lesson (`pulledLessonWrite`).
+// Moves on each Try again on a failed lesson (`pulledLessonWrite`): at the
+// press, and again once the server has taken it, so a pull the server answered
+// before taking the press cannot put the failure back once "Writing" shows.
 let lessonRetrySeq = 0;
 /** Practice presses on the open finished topic's page; every load starts at none. */
 let feedPractice: FeedPractice | null = null;
@@ -2449,6 +2451,7 @@ export const useStore = create<AppState>((set, get) => ({
         lessonRetrySeq++;
         try {
             const res = await api.retryLessonWrite(write.nodeId);
+            lessonRetrySeq++;
             // The page shows "Writing the lesson" at once; the burst's task
             // signal pulls the lesson when it lands. Ignored when the page has
             // moved to another topic meanwhile.
@@ -2486,6 +2489,7 @@ export const useStore = create<AppState>((set, get) => ({
         const seq = feedSeq;
         try {
             const res = await api.retryLessonWrite(nodeId);
+            lessonRetrySeq++;
             // As on a topic's page: "Writing the lesson" at once, the lesson
             // pulled when it lands; ignored once the page left this stream.
             if (seq !== feedSeq) return;
@@ -2506,6 +2510,7 @@ export const useStore = create<AppState>((set, get) => ({
         const seq = feedSeq;
         try {
             await api.retryLessonWrite(next.nodeId);
+            lessonRetrySeq++;
             // The marker says "Writing your next lesson" at once, the same
             // part named; the part is pulled when it lands, and each page
             // after says the writer's word.
