@@ -144,6 +144,31 @@ check('"5 != 120" is a not-equal check, never 5! = 120', /read as "not equal"\):
 check('"5! = 120" is still a factorial', /5! = 120: TRUE \(exactly/.test(line('5! = 120')), line('5! = 120'));
 check('"≠" reads as not equal', /FALSE, the two sides are equal/.test(line('2 ≠ 2')), line('2 ≠ 2'));
 check('"2|x| = 6" reads |x| after a factor', /x = -3 \(checked exactly\); x = 3 \(checked exactly\)/.test(line('2|x| = 6')), line('2|x| = 6'));
+check('"4!=120" is asked about, never read as 4 ≠ 120', /reads two ways/.test(line('4!=120')) && !/TRUE/.test(line('4!=120')), line('4!=120'));
+check('…while "2≠3" with no spaces is still not-equal', /read as "not equal"\): TRUE, they differ/.test(line('2≠3')), line('2≠3'));
+
+// Each of these was once a wrong answer.
+const first = (input) => line(input).split('\n')[0];
+for (const [input, want] of [['ceil(ln(16)/ln(2))', '≈ 4'], ['floor(sqrt(3)^2)', '≈ 3'], ['ceil(sqrt(2)^2)', '≈ 2'], ['floor(2 - sqrt(2)^2)', '≈ 0'], ['sign(sqrt(2)^2 - 2)', '≈ 0'], ['ceil(exp(-30))', '≈ 1']]) {
+    check(`floor, ceil and sign see through rounding: ${input} ${want}`, first(input) === `- ${input} ${want}`, first(input));
+}
+for (const [input, want] of [['1e10 + sqrt(2) - 1e10 = 5', 'FALSE'], ['1e10 + sqrt(2) - 1e10 = sqrt(2)', 'TRUE'], ['pi + 10^9 = 1000000004', 'FALSE'], ['sin(1e20) = 0', 'FALSE']]) {
+    check(`a cancellation loosens "equal" only by its own rounding: ${input} is ${want}`, line(input).includes(`: ${want} (`), line(input));
+}
+check('the sine of a big exact number is worked out, never "≈ 0" (sin(10^15))', /≈ 0\.85827279317/.test(first('sin(10^15)')), first('sin(10^15)'));
+check('…and tan(10^16) has a value', /≈ -1\.2451734357/.test(first('tan(10^16)')), first('tan(10^16)'));
+check('…while a rounded angle past 1e14 is refused', /no reliable sine/.test(first('sin(10^15 * pi)')), first('sin(10^15 * pi)'));
+check('a root of a number past the float range is worked out ((10^401)^(1/2))', /≈ 3\.16227766016843e200/.test(first('(10^401)^(1/2)')), first('(10^401)^(1/2)'));
+check('an odd root of a negative is real past 1/64 too ((-8)^(1/101))', /≈ -1\.0208019359/.test(first('(-8)^(1/101)')), first('(-8)^(1/101)'));
+for (const input of ['(x^2-1)/(x-1) = 2', '(x^2-4)/(x-2) = 4', '(x-1)^2 + 1e-14 = 0', 'x + 10^13 = x + 10^13 + 1']) {
+    check(`no solution where the only candidate is a hole, a near miss or rounding: ${input}`, /no real solution for x found/.test(line(input)), line(input));
+}
+check('…while a root beside a pole stays (1/(x-3) = 2)', /x = 7\/2 \(≈ 3\.5\) \(checked exactly\)/.test(line('1/(x-3) = 2')), line('1/(x-3) = 2'));
+check('tiny roots are found to their own size (x^2 = 1e-20)', /x ≈ -1e-10; x ≈ 1e-10 — 2 real solutions/.test(line('x^2 = 1e-20')), line('x^2 = 1e-20'));
+check('…and x - 1e-20 = 0 at 1e-20', /x ≈ 1e-20 —/.test(line('x - 1e-20 = 0')), line('x - 1e-20 = 0'));
+check('a root right beside an exact zero is found, and the zero is a crossing', /x = 0 \(checked exactly\); x ≈ 0\.0001 — 2 real solutions/.test(line('x*(x-0.0001) = 0')), line('x*(x-0.0001) = 0'));
+check('roots are narrowed to the last digit (sin(x) = 0 at pi)', /x ≈ 3\.14159265358979;/.test(line('sin(x) = 0')), line('sin(x) = 0').slice(0, 200));
+check('"the 12 nearest" says it means the ones found', /the 12 found nearest to 0 shown/.test(line('tan(x) = 1')), line('tan(x) = 1').slice(-260));
 
 // Work is bounded: constants are worked out once, and a budget stops the rest.
 {
@@ -155,6 +180,10 @@ check('"2|x| = 6" reads |x| after a factor', /x = -3 \(checked exactly\); x = 3 
     const heavy = line('x*0 + (x*0 + 1000)! = 1');
     const heavyMs = Date.now() - t0;
     check(`a solve that would run on is stopped by the step budget (${heavyMs} ms)`, heavyMs < 5000 && /needs more work than one calculation may do/.test(heavy), heavy);
+    t0 = Date.now();
+    const folded = line(`a = (10^1400 + 1)/10^1400; x*${Array(200).fill('a').join('*')} = 1`);
+    const foldedMs = Date.now() - t0;
+    check(`a long-digit constant met at every point is converted once (${foldedMs} ms)`, foldedMs < 2000 && /x ≈ 1 —/.test(folded), folded.slice(-200));
 }
 
 // Whatever a model writes, the lookup answers in lines, never a throw.
@@ -224,8 +253,9 @@ feed(quad, { question: 'Order the steps.', type: 'sequence', correct_answer: JSO
 feed(decay, { question: 'Half-life of N = N0 · 2^(-t/5)?', correct_answer: '5' }, { correct: false, answer: '2' }, 4 * DAY); evidence(decay, 0, 4 * DAY);
 // An open answer the grader never judged (feed.js writes it no evidence).
 feed(logs, { ...q1, question: 'Explain why log turns a power into a product.' }, { correct: false, answer: 'because', gradedBy: 'fallback' }, 1 * DAY);
-// Wrong after asking for an explanation: listed, and said so.
-feed(logs, { ...q1, question: 'Solve 5^x = 40.' }, { correct: false, answer: 'x = 5 · log 40', helped: true }, 1.5 * DAY); evidence(logs, 0, 1.5 * DAY);
+// Wrong after asking for an explanation: listed, and said so. Like feed.js,
+// it writes no evidence, so the count line says it is not counted there.
+feed(logs, { ...q1, question: 'Solve 5^x = 40.' }, { correct: false, answer: 'x = 5 · log 40', helped: true }, 1.5 * DAY);
 // A recall (ghost) answer's evidence counts toward neither side of the rate.
 db.prepare("INSERT INTO mastery_evidence (node_id, evidence_type, score, total, metadata, created_at) VALUES (?, 'quiz', 0, 1, ?, ?)")
     .run(logs, JSON.stringify({ source: 'feed', ghost: true }), iso(DAY).replace('T', ' ').slice(0, 19));
@@ -262,7 +292,9 @@ db.prepare("INSERT INTO mastery_evidence (node_id, evidence_type, score, total, 
     check('…a sequence as its steps, not raw JSON', all.context.includes('solve → factor → set to zero') && all.context.includes('factor → set to zero → solve'), all.context);
     const order = ['Solve 5^x', 'Solve 7^x', 'Order the steps', 'Half-life', 'What is the discriminant'].map(s => all.context.indexOf(s));
     check('…newest first, feed and quiz review together', order.every((p, i) => p >= 0 && (i === 0 || p > order[i - 1])), order.join(' < '));
-    check('…with the feed\'s rate over its kept window, a recall answer counted neither way', /4 wrong of 5 answered/.test(all.context), all.context.split('\n')[1]);
+    check('…with the feed\'s rate over its kept window, a recall answer counted neither way', /counted toward mastery over the last 30 days: 3 wrong of 4\./.test(all.context), all.context.split('\n')[1]);
+    check('…and says a listed answer given after an explanation is not in that count', /listed below but not counted there/.test(all.context.split('\n')[1]), all.context.split('\n')[1]);
+    check('…and never says some went unlisted when the helped one is the difference', !/fewer are listed/.test(all.context), all.context.slice(-300));
 }
 {
     const sec = pastMistakes(`topic ${section}`);
@@ -279,6 +311,14 @@ db.prepare("INSERT INTO mastery_evidence (node_id, evidence_type, score, total, 
 {
     const r = await mistakesTool.run('all');
     check('the lookup returns the list with its count', r.count === 5 && /WRONG ANSWERS/.test(r.context), `${r.count}`);
+}
+{
+    // Two courses each with a topic of the same name: counted apart, by id.
+    const twin = addNode(other, 'Solving exponential equations');
+    feed(twin, { question: 'Solve e^t = 3.', correct_answer: 'ln 3' }, { correct: false, answer: '3/e' }, 0.5 * DAY); evidence(twin, 0, 0.5 * DAY);
+    const all = pastMistakes('all');
+    const line = all.context.split('\n').find(l => l.startsWith('Wrong answers on record')) || '';
+    check('the per-topic count keeps two topics of one name apart', line.includes(`Solving exponential equations (nodeId ${logs}) 2`) && line.includes(`Solving exponential equations (nodeId ${twin}) 1`), line);
 }
 
 // ---------------------------------------------------------------------------
@@ -344,6 +384,9 @@ console.log('\nPrompt and wiring\n');
     const asked = knownVision('some-model', { enabled: true, provider: 'openai', apiFormat: 'openai', baseUrl: 'http://127.0.0.1:9/v1', model: 'some-model' });
     check('knownVision reads the cache and asks nothing (no verdict yet is null, never a promise)', asked === null || asked === 'no', String(asked));
     check('with nothing connected the chat model is not known to see', chatModelKnownToSee() === false);
+    const attach = src('server/chatAttachments.js');
+    check('the hint reads the last verdict past its ten minutes, so the prompt keeps its shape while it is asked again', /knownVision\(s\.model, s, \{ stale: true \}\)/.test(attach));
+    check('…and a model is asked once at a time, never once a turn while an endpoint hangs', /if \(warming\.has\(key\)\) return;/.test(attach) && /\.finally\(\(\) => warming\.delete\(key\)\)/.test(attach));
     check('the arithmetic rule is offered by the tool being in the turn', /calculator: ragTools\.some\(t => t\.name === 'calculate_exact'\)/.test(turn));
     const { ATTACH_HINT } = await import('../server/chatAttachments.js');
     check('the photo hint names the + and asks for working on paper', /\+ beside the message box/.test(ATTACH_HINT) && /on paper/.test(ATTACH_HINT));
