@@ -247,7 +247,15 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
         }));
     };
 
-    const callers = deps.callers ?? modelCallers({ signal, onUsage: tally.add });
+    // The token cap holds inside a submit too: its checks' calls are model
+    // calls, and past the cap none starts (a call under way finishes). The
+    // stop ends the build with its drafts saved.
+    const overCap = () => failure('tokens', `The build reached its cap of ${limits.tokens} tokens.`);
+    const asked = deps.callers ?? modelCallers({ signal, onUsage: tally.add });
+    const callers = Object.fromEntries(Object.entries(asked).map(([k, fn]) => [k, typeof fn !== 'function' ? fn : (...a) => {
+        if (tally.total() >= limits.tokens) throw overCap();
+        return fn(...a);
+    }]));
     const modelChecks = async (d, free) => runModelChecks(instrumentOf(d), free, {
         builderModel: start.model,
         chain: chainFor('checks'),
@@ -336,9 +344,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             if (same && d.uuid && same.instrument_uuid !== d.uuid) {
                 return `This version is already saved in this course as instrument ${same.instrument_uuid}; change it, or write it as that instrument.`;
             }
-            // Past the token cap no check starts (a submit's checks are model
-            // calls too): the build stops with its drafts saved.
-            if (tally.total() >= limits.tokens) throw failure('tokens', `The build reached its cap of ${limits.tokens} tokens.`);
+            // Past the token cap no check starts, not even the free ones.
+            if (tally.total() >= limits.tokens) throw overCap();
             let full;
             try {
                 const free = await run.check(instrumentOf(d));

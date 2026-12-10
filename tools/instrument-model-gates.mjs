@@ -1025,6 +1025,22 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     check('...and a submit asked for past the cap runs no model check', overCap.status === 'stopped' && overCap.reason === 'tokens' && pricey.count() === 0,
         short({ s: overCap.status, r: overCap.reason, calls: pricey.count() }));
 
+    // The checks' calls are model calls too: a submit that reaches the cap
+    // partway starts no more of them.
+    reset();
+    const midTally = builder.usageTally();
+    const spender = callersWith({ blind: () => '50' });
+    const spending = { ...spender };
+    for (const k of ['verify', 'blind', 'brief', 'crossAnchors', 'grade']) {
+        spending[k] = async (e, a) => { midTally.add({ prompt_tokens: 400, completion_tokens: 0 }, { provider: 'openai', model: e.model }); return spender[k](e, a); };
+    }
+    A.plan = [round([['m1', ...draft('midcap', variant(CHART, 'midcap'))], ['m2', 'submit', { name: 'midcap' }]], { prompt_tokens: 900, completion_tokens: 200 })];
+    const midCap = await buildInstruments({ projectId: pid, nodeId: nid, caps: { tokens: 3000 }, deps: deps({ callers: spending, tally: midTally }) });
+    const midSaved = midCap.instruments.find((i) => i.name === 'midcap');
+    check('...and a submit that reaches the cap partway starts no more check calls: the build stops there, its draft saved unchecked',
+        midCap.status === 'stopped' && midCap.reason === 'tokens' && spender.count() === 5 && midSaved?.passed === null && !!midSaved?.instrument,
+        short({ s: midCap.status, r: midCap.reason, calls: spender.count(), saved: midSaved }));
+
     reset();
     const early = new AbortController();
     early.abort();
