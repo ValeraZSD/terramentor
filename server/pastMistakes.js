@@ -14,7 +14,9 @@
 //   - the feed's consumed questions (`feed_items.result` = {correct, answer}).
 //     The feed keeps an answered question 30 days, and not past the end of its
 //     topic (database.js sweeps both), so the count beside the list is read
-//     from the evidence rows, which are kept: the list may be the shorter;
+//     from the evidence rows, which are kept: the list may be the shorter. An
+//     answer after Explain, or to a question no verifier confirmed, writes no
+//     evidence (feed.js): it is listed, and the count line says it is not in it;
 //   - a graded mastery check or quiz's kept review (server/sittingReview.js),
 //     the missed questions only, with a reported question already taken out.
 //
@@ -78,7 +80,7 @@ function scopeFilter(s) {
     return { sql: '1 = 1', params: [] };
 }
 
-/** The feed's graded answers in scope over its kept window: how many, and how many wrong. */
+/** The feed's answers in scope over its kept window that counted toward mastery: how many, and how many wrong. */
 function feedTally(filter, sinceIso) {
     const row = db.prepare(`
         SELECT COUNT(*) AS answered, SUM(CASE WHEN me.score < me.total THEN 1 ELSE 0 END) AS wrong
@@ -112,6 +114,7 @@ function feedMisses(filter, sinceIso) {
         if (res.gradedBy === 'fallback') continue;
         out.push({
             at: r.at, day: dayOf(r.at), nodeId: r.nodeId, title: r.title, projectName: r.projectName,
+            helped: res.helped === true,
             where: res.helped === true ? 'feed question, answered after asking for an explanation' : 'feed question',
             question: clip(String(q.question).replace(/```[\s\S]*?```/g, '[diagram]'), STEM_CHARS),
             // Both read back as the result screen showed them (a sequence as its steps).
@@ -170,18 +173,26 @@ export function pastMistakes(query, { now = Date.now() } = {}) {
         .sort((a, b) => (String(b.at) > String(a.at) ? 1 : String(b.at) < String(a.at) ? -1 : 0));
     const listed = all.slice(0, MISTAKES_LISTED);
     const header = `WRONG ANSWERS in ${s.scope === 'topic' ? `the topic "${s.label}"` : s.scope === 'project' ? `the project "${s.label}"` : s.label}, newest first.`;
-    const rate = tally.answered
-        ? `In the learning feed over the last ${FEED_DAYS_KEPT} days: ${tally.wrong} wrong of ${tally.answered} answered.`
-        : `No answers in the learning feed over the last ${FEED_DAYS_KEPT} days.`;
+    const rate = (tally.answered
+        ? `Learning-feed answers that counted toward mastery over the last ${FEED_DAYS_KEPT} days: ${tally.wrong} wrong of ${tally.answered}.`
+        : `No learning-feed answer counted toward mastery over the last ${FEED_DAYS_KEPT} days.`)
+        + (feed.length ? ' An answer given after asking for an explanation, or to a practice question not yet verified, is listed below but not counted there.' : '');
     if (!listed.length) {
         return {
             context: `${header}\n${rate}\nNo wrong answer is on record here (feed questions are kept ${FEED_DAYS_KEPT} days and only while their topic is open; checks and quizzes keep their review). Say so; do not invent past mistakes.`,
             count: 0, label: s.label, summary: 'no wrong answers',
         };
     }
+    // Per topic by its id: two courses' "Introduction" are two topics.
     const byTopic = new Map();
-    for (const m of all) byTopic.set(m.title, (byTopic.get(m.title) || 0) + 1);
-    const perTopic = [...byTopic].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t, n]) => `${clip(t, 60)} ${n}`).join(', ');
+    for (const m of all) {
+        const t = byTopic.get(m.nodeId) || { title: m.title, n: 0 };
+        t.n++;
+        byTopic.set(m.nodeId, t);
+    }
+    const titles = [...byTopic.values()].map(t => t.title);
+    const perTopic = [...byTopic].sort((a, b) => b[1].n - a[1].n).slice(0, 8)
+        .map(([id, t]) => `${clip(t.title, 60)}${titles.filter(x => x === t.title).length > 1 ? ` (nodeId ${id})` : ''} ${t.n}`).join(', ');
     const lines = [
         header,
         rate,
@@ -196,6 +207,6 @@ export function pastMistakes(query, { now = Date.now() } = {}) {
         if (m.key) lines.push(`   Right answer: ${m.key}`);
         if (m.why) lines.push(`   Why: ${m.why}`);
     });
-    if (feed.length < tally.wrong) lines.push('', `(${tally.wrong} feed answers were wrong but fewer are listed: a finished topic's feed questions are no longer kept.)`);
+    if (feed.filter(m => !m.helped).length < tally.wrong) lines.push('', `(${tally.wrong} feed answers were wrong but fewer are listed: a finished topic's feed questions are no longer kept.)`);
     return { context: lines.join('\n'), count: listed.length, label: s.label, summary: `${listed.length} wrong answer${listed.length === 1 ? '' : 's'}` };
 }
