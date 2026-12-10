@@ -152,8 +152,11 @@ const parseMarkdown = (text) => (markdownParser ??= unified().use(remarkParse).u
 
 // A fence opener naming a visual kind somewhere in the text (a quote's `>` or a
 // list marker may sit before it). Most lessons have none and skip the parse.
+// A name written with a character reference or a backslash escape (```p&#53;,
+// ```svg\-anim) is one the parser decodes, so a first word holding either is
+// parsed too, and the parsed name decides.
 const MAY_HOLD_A_BRIEF = new RegExp(
-    `(?:\`{3,}|~{3,})[ \\t]*(?:${[...BRIEF_FENCES.keys()].map(name => name.replace(/[-]/g, '\\-')).join('|')})(?![\\w-])`, 'i');
+    `(?:\`{3,}|~{3,})[ \\t]*(?:(?:${[...BRIEF_FENCES.keys()].map(name => name.replace(/[-]/g, '\\-')).join('|')})(?![\\w-])|[^\\s\`]*[&\\\\])`, 'i');
 
 /**
  * Compile a brief into a finished spec and cache it.

@@ -20,8 +20,9 @@
 //      the next unread lessons.
 //   2. `drawAhead` caches the drawing (the card's lookup then answers at once)
 //      and clears an old failure; a drawing the model got wrong is recorded
-//      once and never picked again; an outage records nothing and is thrown,
-//      so the burst backs off; a cancelled one records nothing.
+//      once and never picked again; an outage records nothing and is thrown
+//      (to its caller: the burst's step, 6, catches it); a cancelled one
+//      records nothing.
 //   3. A card's lookup, or a press of Draw it, while the drawing runs JOINS it
 //      through the real endpoint: progress, then the drawing, and still one
 //      model call. A lookup joined to a drawing that fails ends as a miss
@@ -34,7 +35,11 @@
 //   6. The burst's step (`drawAheadStep`): an endpoint that still fails after
 //      the retry pauses drawing ahead (longer each time in a row) instead of
 //      backing the whole burst off, so lessons are still written; a refused
-//      key is thrown and recorded against no brief; each drawing spends one
+//      account or a rate limit (in a status or only in words) gets no retry
+//      and pauses it too, recorded against no brief, and only the endpoint's
+//      failures count towards passing a brief over; the end of a wait starts
+//      a burst, after a lesson backoff if one runs then; a topic a reader
+//      asked for stays asked while its drawing waits; each drawing spends one
 //      of the hour's unasked builds, and with the hour spent nothing is drawn.
 //
 // Deterministic: a scratch library, a stub model on loopback through the
@@ -135,6 +140,15 @@ const stub = createServer((req, res) => {
             res.end('{"error":{"message":"Rate limit exceeded: too many requests per minute"}}');
             return;
         }
+        // The stream starts, then the endpoint reports an error in it: a
+        // rate limit in words with no code, or a refusal (402) whose words
+        // read like an outage.
+        if (mode === 'limitedMidStream' || mode === 'refusedMidStream') {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            const error = mode === 'limitedMidStream' ? { message: 'Rate limit exceeded' } : { code: 402, message: 'Provider overloaded: add credits to continue' };
+            res.end(`data: ${JSON.stringify({ error })}\n\ndata: [DONE]\n\n`);
+            return;
+        }
         const held = mode === 'hold';
         const kindOf = held ? holdThen : mode;
         const content = kindOf === 'junk' ? 'I would draw a circle moving right.' : SVG;
@@ -170,7 +184,7 @@ setSetting('ai_enabled', 'true');
 // The model gate sizes a model it knows; this stub it does not, so it is told.
 setSetting('visual_tier', 'full');
 
-const { pendingVisual, drawAheadStep, drawAheadPauseAfter, resetDrawAheadPauseForTest, pauseDrawingAheadForTest, endDrawAheadWaitForTest } = await import(B + 'feedGen.js');
+const { pendingVisual, drawAheadStep, drawAheadPauseAfter, resetDrawAheadPauseForTest, pauseDrawingAheadForTest, endDrawAheadWaitForTest, backOffLessonsForTest, drawingWaitsFor, askForTopicForTest, topicAskedUntilForTest, forgetTopicForTest } = await import(B + 'feedGen.js');
 const { httpStatusOf } = await import(B + 'failureFacts.js');
 const { drawAhead, drawingAhead } = await import(B + 'drawAhead.js');
 const { getCachedVisual, visualBriefHash } = await import(B + 'visualAuthor.js');
@@ -358,6 +372,9 @@ const SHAPES = {
     // The card's repairs before its parse: the language's first word, and
     // blank lines around a <details> tag.
     'named with a dot (```p5.js)': `Intro.\n\n\`\`\`p5.js\n${SIM}\n\`\`\`\n`,
+    // The parser decodes a character reference or a backslash escape in the name.
+    'named with a character reference (```p&#53;)': `Intro.\n\n\`\`\`p&#53;\n${SIM}\n\`\`\`\n`,
+    'named with an escaped hyphen (```svg\\-anim)': `Intro.\n\n\`\`\`svg\\-anim\n${ANIM}\n\`\`\`\n`,
     'right after a <details> summary, no blank line': `<details><summary>Watch</summary>\n\`\`\`animation\n${ANIM}\n\`\`\`\n</details>\n`,
 };
 for (const [shape, md] of Object.entries(SHAPES)) {
@@ -373,6 +390,7 @@ const NOT_FENCES = {
     'inside an HTML comment': `Intro.\n\n<!--\n~~~animation\n${ANIM}\n~~~\n-->\n`,
     'inside a math block': `$$\n~~~animation\n${ANIM}\n~~~\n$$\n`,
     'named by a word that only starts like one (```p5x)': `Intro.\n\n\`\`\`p5x\n${SIM}\n\`\`\`\n`,
+    'named by a reference to such a word (```p&#53;x)': `Intro.\n\n\`\`\`p&#53;x\n${SIM}\n\`\`\`\n`,
 };
 for (const [shape, md] of Object.entries(NOT_FENCES)) {
     const card = cardBriefs(md);
@@ -403,7 +421,7 @@ mode = 'busy';
 drawCalls.length = 0;
 let thrown = null;
 try { await drawAhead({ kind: 'animation', brief: LATER, hash: hL }); } catch (err) { thrown = err; }
-check('an endpoint that is down is thrown, so the burst backs off', !!thrown, 'nothing thrown');
+check('an endpoint that is down is thrown to drawAhead\'s caller (the burst\'s step catches it: see its own checks below)', !!thrown, 'nothing thrown');
 // The AI layer's own tries on a 503, one attempt's worth (the retry below
 // counts in these).
 const perAttempt = drawCalls.length;
@@ -567,7 +585,11 @@ const lookedFirst = lookup('animation', REDRAWN, firstTry);
 await until(() => firstTry.some(f => typeof f.progress === 'number'));
 mode = 'draw';
 release();
-const toldAgain = () => firstTry.findIndex(f => typeof f.progress === 'number') < firstTry.findLastIndex(f => f.status === 'running');
+// Only after a progress frame: with none (-1) any 'running' frame would do.
+const toldAgain = () => {
+    const progressAt = firstTry.findIndex(f => typeof f.progress === 'number');
+    return progressAt >= 0 && progressAt < firstTry.findLastIndex(f => f.status === 'running');
+};
 await until(toldAgain);
 check('a card that joined a first try that failed is told, during the retry\'s wait, that the drawing runs again', toldAgain() && drawCalls.length === 1, `${drawCalls.length} calls, frames ${JSON.stringify(firstTry)}`);
 const redrawnOut = await redrawing;
@@ -709,7 +731,7 @@ check('the step names what it does on the chip, and carries the build key while 
 const one = src.slice(src.indexOf('async function generateOne'), src.indexOf("if (missing.type === 'widget')"));
 check('generateOne hands a missing drawing to drawAheadStep', /if \(missing\.type === 'visual'\) return drawAheadStep\(f, missing, signal\);/.test(one), one.slice(-300));
 const step = src.slice(src.indexOf('export async function drawAheadStep'), src.indexOf('const DRAW_AHEAD_PAUSE_MS'));
-check('the step draws through drawAhead, handing it the feed\'s one transient retry (never for a rate limit)', step.length > 0 && /await drawAhead\(/.test(step) && /retry: \{ when: \(err\) => isTransient\(err, signal\) && !rateLimited\(err\), delayMs: RETRY_DELAY_MS \}/.test(step), step.slice(0, 400));
+check('the step draws through drawAhead, handing it the feed\'s one transient retry (never for a rate limit or a refused account)', step.length > 0 && /await drawAhead\(/.test(step) && /retry: \{ when: \(err\) => isTransient\(err, signal\) && !rateLimited\(err\) && !refusedTheAccount\(err\), delayMs: RETRY_DELAY_MS \}/.test(step), step.slice(0, 400));
 const gen = src.slice(src.indexOf('async function generateStep'), src.indexOf('const interactiveWorkActive'));
 check('…and generateStep does not retry a drawing a second time around it', /if \(missing\.type === 'visual' \|\| !isTransient\(err, signal\)\) throw err;/.test(gen), gen.slice(0, 500));
 const route = readFileSync(new URL('../server/routes/visuals.js', import.meta.url), 'utf8');
@@ -777,6 +799,16 @@ check('a refusal is read as the burst reads every status: 401 and 402 tagged or 
     && !vb.refusedTheAccount(new Error('POST https://h.example/failed (401)/v1 failed (500)')) && !vb.refusedTheAccount(new Error('Chat request failed (429)'))
     && httpStatusOf(new Error('POST https://h.example/failed (401)/v1 failed (500)')) === 500);
 resetDrawAheadPauseForTest();
+// A refusal the stream reports once it has started, in words the outage test
+// reads as transient ("overloaded"): still the account's, so no second try.
+vb.resetUnaskedBuildsForTest(); // the steps above spent the hour's unasked builds
+mode = 'refusedMidStream';
+const REF2 = asMissing(brief('a pulse crossing a second knot'));
+drawCalls.length = 0; warned.length = 0;
+const refusedMid = await stepQuietly(REF2);
+check('a refusal (402) the stream reports, worded like an outage, gets no try of drawing ahead\'s own: one call', refusedMid === null && drawCalls.length === 1, `threw ${refusedMid?.message}, ${drawCalls.length} calls`);
+check('…is recorded against no brief, and makes drawing ahead wait as a refusal', vb.buildFailure(REF2.hash) === null && pendingVisual(node) === null && warned.some(w => /refused the account.*waits 5 min/.test(w)), JSON.stringify(warned));
+resetDrawAheadPauseForTest();
 
 // A rate limit the AI layer's own tries did not outlast (a 429 with no body,
 // so not "no balance"): neither the brief's nor transient, and still no
@@ -801,6 +833,18 @@ drawCalls.length = 0; warned.length = 0;
 const worded = await stepQuietly(LIM);
 check('a rate limit in words gets no try of drawing ahead\'s own after the AI layer\'s (as many calls as the bare 429), and does not throw into the burst', worded === null && drawCalls.length === limitedCalls, `threw ${worded?.message}, ${drawCalls.length} calls vs ${limitedCalls}`);
 check('…is recorded against no brief, and makes drawing ahead wait', vb.buildFailure(LIM.hash) === null && pendingVisual(node) === null && warned.some(w => /rate-limited, recorded against nothing, waits 5 min/.test(w)), JSON.stringify(warned));
+for (let i = 0; i < 2; i++) { endDrawAheadWaitForTest(); await stepQuietly(LIM); }
+endDrawAheadWaitForTest();
+check('…and never passes the brief over', pendingVisual(node)?.hash === LIM.hash, JSON.stringify(picked()));
+resetDrawAheadPauseForTest();
+// The same words in the stream, with no status at all: only the words say
+// it is a rate limit, and still it gets no second try.
+vb.resetUnaskedBuildsForTest();
+mode = 'limitedMidStream';
+drawCalls.length = 0; warned.length = 0;
+const limitedMid = await stepQuietly(LIM);
+check('a rate limit the stream reports with no status (only its words) gets no try of drawing ahead\'s own: one call', limitedMid === null && drawCalls.length === 1, `threw ${limitedMid?.message}, ${drawCalls.length} calls`);
+check('…is recorded against no brief, and makes drawing ahead wait as a rate limit', vb.buildFailure(LIM.hash) === null && pendingVisual(node) === null && warned.some(w => /rate-limited, recorded against nothing, waits 5 min/.test(w)), JSON.stringify(warned));
 for (let i = 0; i < 2; i++) { endDrawAheadWaitForTest(); await stepQuietly(LIM); }
 endDrawAheadWaitForTest();
 check('…and never passes the brief over', pendingVisual(node)?.hash === LIM.hash, JSON.stringify(picked()));
@@ -829,6 +873,45 @@ check('when the wait is over a burst is started, once, and not before a wait mad
     resumed.length === 1 && resumed[0] >= waitEnds, `${resumed.length} started, ${resumed[0] - waitEnds} ms after the end`);
 check('…and pendingVisual offers again', pendingVisual(node) !== null);
 resetDrawAheadPauseForTest();
+
+// A wait that ends while the lessons back off (a lesson failed meanwhile): a
+// burst started then would return at once, and the backoff wakes the feed
+// only for a topic a reader asked for, so the start waits for its end.
+resumed.length = 0;
+resetDrawAheadPauseForTest({ onResume: () => resumed.push(Date.now()) });
+const backoffEnds = backOffLessonsForTest(500);
+pauseDrawingAheadForTest(150);
+await until(() => resumed.length > 0, 3000);
+await tick(150);
+check('a wait that ends inside a lesson backoff starts a burst once that backoff is over, not into it', resumed.length === 1 && resumed[0] >= backoffEnds, `${resumed.length} started, ${resumed[0] - backoffEnds} ms after the backoff`);
+backOffLessonsForTest(0);
+resetDrawAheadPauseForTest();
+
+// A topic a reader asked for stays asked while its drawing waits: taken off
+// as having nothing left, one outside the focus window would not be drawn
+// when the wait ends.
+// A topic of its own, whose first unread lesson holds an undrawn brief.
+const askedNode = Number(db.prepare('INSERT INTO nodes (project_id, title, description) VALUES (?, ?, ?)').run(project, 'Standing waves', 'Waves that stay in place.').lastInsertRowid);
+const askedLesson = Number(db.prepare(`INSERT INTO feed_items (node_id, kind, seq, content, meta, status) VALUES (?, 'lesson', 1, ?, ?, 'ready')`)
+    .run(askedNode, [PROSE, fence('animation', brief('a standing wave between two walls'))].join('\n\n'), JSON.stringify({ factChecked: true })).lastInsertRowid);
+check('a topic whose next lesson holds an undrawn brief has a drawing to offer', pendingVisual(askedNode, { near: true }) !== null);
+check('with drawing ahead not waiting, no topic is kept for a drawing', drawingWaitsFor(askedNode) === false);
+const askWaitEnds = pauseDrawingAheadForTest(60 * 60_000);
+check('while it waits, that topic is kept for its drawing (pendingVisual itself offers nothing)', pendingVisual(askedNode, { near: true }) === null && drawingWaitsFor(askedNode) === true);
+// The wait can outlast a request's half hour: the request then lasts until
+// a while after the wait, when the drawing is made.
+askForTopicForTest(askedNode, -1000);
+const askedUntil = topicAskedUntilForTest(askedNode);
+check('a request that expires while its drawing waits is kept until after the wait', askedUntil !== null && askedUntil > askWaitEnds, `${askedUntil} vs wait end ${askWaitEnds}`);
+resetDrawAheadPauseForTest();
+askForTopicForTest(askedNode, -1000);
+check('…and one that expires with nothing waiting is dropped', topicAskedUntilForTest(askedNode) === null);
+forgetTopicForTest(askedNode);
+db.prepare('DELETE FROM feed_items WHERE id = ?').run(askedLesson);
+db.prepare('DELETE FROM nodes WHERE id = ?').run(askedNode);
+check('source: the burst keeps an asked topic on its list while its drawing waits, on both ways it drops one',
+    burst.includes('else if (!creating && !pendingMaterial(f.nodeId) && !drawingWaitsFor(f.nodeId)) requested.delete(f.nodeId);')
+    && burst.includes('hit = pickTarget(wantedOpen, f => pendingMaterial(f.nodeId), f => { if (!drawingWaitsFor(f.nodeId)) requested.delete(f.nodeId); });'));
 
 // A drawing the feed stops halfway (the learner started other work) says
 // nothing about the endpoint.

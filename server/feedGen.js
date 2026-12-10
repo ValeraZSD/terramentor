@@ -243,6 +243,7 @@ let kickPending = false;
 // learner is on the page waiting, and the six topics the schedule chose are
 // not the one they chose. Expired or finished entries drop out on their own.
 const REQUEST_TTL_MS = 30 * 60 * 1000;
+const REQUEST_AFTER_WAIT_MS = 5 * 60 * 1000;
 const requested = new Map();
 
 /** Ask the generator to write this topic's lessons next. Never throws, never blocks. */
@@ -275,7 +276,10 @@ function requestedTargets() {
     const now = Date.now();
     const out = [];
     for (const [nodeId, until] of requested) {
-        if (until < now) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
+        // A drawing held back by drawing ahead's wait (up to an hour) keeps the
+        // topic asked for until a while after the wait, when it is drawn.
+        if (until < now && drawingWaitsFor(nodeId)) requested.set(nodeId, drawAheadPausedUntil + REQUEST_AFTER_WAIT_MS);
+        else if (until < now) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
         requestedRowStmt ??= db.prepare(`
             SELECT n.id, n.title, n.description, n.notes, n.is_note, n.project_id, n.status,
                    p.name AS project_name, p.color AS project_color
@@ -1040,10 +1044,12 @@ export async function drawAheadStep(f, missing, signal) {
         // Its one retry after a transient failure is drawAhead's own (see
         // generateStep), so the drawing stays joinable through the wait. Not
         // after a rate limit, however worded: the AI layer has waited that
-        // out already, and it is the account's, never the brief's.
+        // out already, and it is the account's, never the brief's. Nor after
+        // a refused account, whatever its words ("overloaded" on a 402 the
+        // stream reports): the catch below reads it as the account's too.
         out = await drawAhead({
             kind: missing.kind, brief: missing.brief, hash: missing.hash, signal,
-            retry: { when: (err) => isTransient(err, signal) && !rateLimited(err), delayMs: RETRY_DELAY_MS },
+            retry: { when: (err) => isTransient(err, signal) && !rateLimited(err) && !refusedTheAccount(err), delayMs: RETRY_DELAY_MS },
         });
     } catch (err) {
         if (signal?.aborted) throw err;
@@ -1080,12 +1086,17 @@ function pauseDrawingAhead(ms) {
 }
 // A burst with nothing else to do has ended by then: start one when the wait
 // is over, so the drawings it held back are made without waiting for a reader.
-function kickWhenDrawingResumes() {
-    const wait = drawAheadPausedUntil - Date.now();
+// A wait that ends inside a lesson's backoff wakes again when that ends: a
+// burst started in it returns at once, and the backoff's own wake comes only
+// for a topic a reader asked for (kickWhenBackoffEnds).
+function kickWhenDrawingResumes(at = drawAheadPausedUntil) {
+    const wait = at - Date.now();
     if (drawAheadKick || wait <= 0) return;
     drawAheadKick = setTimeout(() => {
         drawAheadKick = null;
-        if (Date.now() < drawAheadPausedUntil) kickWhenDrawingResumes();
+        const now = Date.now();
+        if (now < drawAheadPausedUntil) kickWhenDrawingResumes();
+        else if (now < backoffUntil) kickWhenDrawingResumes(backoffUntil);
         else resumeDrawingAhead();
     }, wait + 50);
     drawAheadKick.unref?.();
@@ -1123,11 +1134,40 @@ export function pauseDrawingAheadForTest(ms) {
     pauseDrawingAhead(ms);
     return drawAheadPausedUntil;
 }
+/**
+ * Is a drawing of this topic's next lessons held back only by drawing ahead's
+ * wait? Then the burst keeps the topic a reader asked for on its list, so the
+ * end of the wait draws it: taken off as having nothing left, a topic outside
+ * the focus window would never be looked at again.
+ */
+export function drawingWaitsFor(nodeId) {
+    return Date.now() < drawAheadPausedUntil && pendingVisual(nodeId, { near: true, evenWhileWaiting: true }) !== null;
+}
+
 /** For the gates: end the wait now, keeping the failures counted. */
 export function endDrawAheadWaitForTest() {
     drawAheadPausedUntil = 0;
     if (drawAheadKick) clearTimeout(drawAheadKick);
     drawAheadKick = null;
+}
+/** For the gates: back the lessons off `ms` from now, as a failed burst does (0 ends it); returns when it ends. */
+export function backOffLessonsForTest(ms) {
+    backoffUntil = ms > 0 ? Date.now() + ms : 0;
+    return backoffUntil;
+}
+/** For the gates: a topic asked for that expires `ms` from now (negative: already expired), with no burst started. */
+export function askForTopicForTest(nodeId, ms) {
+    requested.set(nodeId, Date.now() + ms);
+}
+/** For the gates: the burst's read of the asked topics; returns when this one's request now expires (null: dropped). */
+export function topicAskedUntilForTest(nodeId) {
+    requestedTargets();
+    return requested.get(nodeId) ?? null;
+}
+/** For the gates: forget a topic asked for. */
+export function forgetTopicForTest(nodeId) {
+    requested.delete(nodeId);
+    closedAsked.delete(nodeId);
 }
 
 /**
@@ -1146,11 +1186,12 @@ export function endDrawAheadWaitForTest() {
  * failed with today's first choice, and a backup that failed is recorded
  * under its own name: the burst would pick the same brief again at once and
  * spend a model call on every pass. Nothing while drawing ahead waits, and
- * never a brief the endpoint keeps failing (`drawAheadStep`).
+ * never a brief the endpoint keeps failing (`drawAheadStep`). `evenWhileWaiting`
+ * answers as if drawing ahead were not waiting (`drawingWaitsFor`).
  */
-export function pendingVisual(nodeId, { near = false } = {}) {
+export function pendingVisual(nodeId, { near = false, evenWhileWaiting = false } = {}) {
     if (!getFeedSettings().drawAhead) return null;
-    if (Date.now() < drawAheadPausedUntil) return null;
+    if (!evenWhileWaiting && Date.now() < drawAheadPausedUntil) return null;
     for (const lesson of unreadLessons(nodeId, near)) {
         if (!safeParse(lesson.meta)?.factChecked) continue;
         for (const { kind, brief } of briefsIn(lesson.content)) {
@@ -2241,7 +2282,7 @@ async function runBurst() {
                 return near ?? step ?? (f.closed ? null : pendingLessonCards(f.nodeId));
             }, f => {
                 if (f.closed) { requested.delete(f.nodeId); closedAsked.delete(f.nodeId); }
-                else if (!creating && !pendingMaterial(f.nodeId)) requested.delete(f.nodeId);
+                else if (!creating && !pendingMaterial(f.nodeId) && !drawingWaitsFor(f.nodeId)) requested.delete(f.nodeId);
             });
             const wantedOpen = wanted.filter(f => !f.closed);
             if (!hit && creating) {
@@ -2298,7 +2339,7 @@ async function runBurst() {
             // "Take the mastery check" was pressed, and the learner sat on the
             // model there.
             if (!hit) {
-                hit = pickTarget(wantedOpen, f => pendingMaterial(f.nodeId), f => requested.delete(f.nodeId));
+                hit = pickTarget(wantedOpen, f => pendingMaterial(f.nodeId), f => { if (!drawingWaitsFor(f.nodeId)) requested.delete(f.nodeId); });
             }
             // Paper exercises run even when the lesson buffer is full — for the
             // same reason widget pre-builds do, and for a sharper one. A node
