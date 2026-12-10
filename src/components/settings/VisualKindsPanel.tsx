@@ -827,10 +827,14 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
                                     className="mt-1"
                                 />
                                 <span className="min-w-0">
-                                    <span className={`block text-sm font-medium ${enabled ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'}`}>
-                                        {name.title}
+                                    {/* The badge is one piece: on a tile too narrow for the
+                                        title and the badge, it goes under the title whole and
+                                        flush with it, rather than breaking its pill across two
+                                        lines. */}
+                                    <span className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium ${enabled ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'}`}>
+                                        <span>{name.title}</span>
                                         {spec.heavy && (
-                                            <span className="ms-2 align-middle text-xs font-medium px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                                            <span className="whitespace-nowrap text-xs font-medium px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
                                                 {tr("needs a capable model")}
                                             </span>
                                         )}
