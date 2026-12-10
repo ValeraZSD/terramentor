@@ -211,6 +211,22 @@ try {
         db.prepare(`INSERT INTO study_time (node_id, hour, activity, active_ms) VALUES (?, '2026-10-21T08', 'reading', 22209)`).run(n);
         check('reading time with no Continue: unticked', !(await lessonStep()));
     }
+
+    section('a dismissal can be taken back');
+    {
+        // The card's Undo sends `dismissed: false`; an older caller sends no flag.
+        const dismiss = (body) => fetch(`http://127.0.0.1:${port}/api/onboarding/dismiss`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        const dismissed = async () => (await (await fetch(`http://127.0.0.1:${port}/api/onboarding`)).json()).dismissed;
+        check('not dismissed to begin with', (await dismissed()) === false);
+        await dismiss({ dismissed: true });
+        check('dismissed', (await dismissed()) === true);
+        await dismiss({ dismissed: false });
+        check('dismissed: false brings it back (Undo)', (await dismissed()) === false);
+        await dismiss({});
+        check('no flag dismisses', (await dismissed()) === true);
+    }
 } finally {
     await new Promise(ok => appServer.close(ok));
     db.close();

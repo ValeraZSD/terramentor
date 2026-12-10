@@ -326,7 +326,7 @@ async function mountCard(targets, steps, extra = {}) {
 }
 
 if (OnboardingCard) {
-    // His screenshot's state: one course added (the sample), nothing else.
+    // Right after the sample course is added: one course, nothing else done.
     const c = await mountCard(targetsAll, { project: true });
     const { host } = c;
     ok('open with no press: all five steps are on the card', host.querySelectorAll('li').length === 5, `${host.querySelectorAll('li').length} rows`);
