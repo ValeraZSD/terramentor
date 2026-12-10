@@ -86,7 +86,13 @@ export function patternSide(spacing: PatternSpacing): number {
 
 /** The tile's drawn side in rem, for a spacing and a size. */
 export function patternTileRem(spacing: PatternSpacing, size: PatternSize): number {
-    return Math.round(patternSide(spacing) / 16 * clampPatternSize(size) / 100 * 100) / 100;
+    return Math.round(tileRemOf(patternSide(spacing), clampPatternSize(size)) * 100) / 100;
+}
+
+/** A tile `side` units wide at `size` percent, in rem: one formula for the
+ *  page at rest and every frame of a glide between stops. */
+function tileRemOf(side: number, size: number): number {
+    return side / 16 * size / 100;
 }
 
 /** The stroke in an icon's own 24 units. The whole tile scales with Size, so a
@@ -94,7 +100,53 @@ export function patternTileRem(spacing: PatternSpacing, size: PatternSize): numb
  *  large; this keeps the drawn line near the default's, inside the 1 to 2 the
  *  icon set is drawn for. */
 export function patternStroke(size: PatternSize): number {
-    return Math.round(Math.min(2, Math.max(1, 1.6 / (clampPatternSize(size) / 100))) * 100) / 100;
+    return strokeAt(clampPatternSize(size));
+}
+
+// ---- Between two stops -----------------------------------------------------------
+//
+// A setting rests on a 5% stop, but the page glides from one stop to the next
+// (store.ts `glidePattern`) and follows a drag between them, so the drawing is
+// also made for any value in between. At a stop each of these gives exactly
+// what the stop's own function gives, so a glide ends on the resting picture.
+
+/** A value inside a slider's range, unstepped. */
+const inRange = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/** The stops on either side of a value, and how far it is from the lower one (0 to 1). */
+function stopsAround(value: number, min: number, max: number, step: number): { lo: number; hi: number; t: number } {
+    const v = inRange(value, min, max);
+    const lo = Math.min(max, min + Math.floor((v - min) / step + 1e-9) * step);
+    const hi = Math.min(max, lo + step);
+    return { lo, hi, t: hi > lo ? (v - lo) / (hi - lo) : 0 };
+}
+
+/** The tile's side in its own units for any spacing: a stop's side, or the
+ *  straight line between the two stops around it. */
+function sideAt(spacing: number): number {
+    const { lo, hi, t } = stopsAround(spacing, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP);
+    return t === 0 ? patternSide(lo) : patternSide(lo) + (patternSide(hi) - patternSide(lo)) * t;
+}
+
+/** `patternStroke` for any size in the range. */
+function strokeAt(size: number): number {
+    return Math.round(Math.min(2, Math.max(1, 1.6 / (inRange(size, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE) / 100))) * 100) / 100;
+}
+
+/** A shape as drawn between two spacings: `fade` is how far in a dot that the
+ *  wider spacing adds has faded (1 = all there). */
+type ShapeAt = PlacedShape & { fade: number };
+
+/** The shapes for any spacing. Each stop holds the stop below it moved apart
+ *  plus a few dots (`computeLayout`), so between two stops the upper stop's
+ *  shapes are drawn moved together to the side in between, and the dots it
+ *  adds fade in on the way: the scatter spreads, nothing jumps. */
+function placedAt(id: Exclude<PagePatternId, 'none'>, spacing: number): ShapeAt[] {
+    const { lo, hi, t } = stopsAround(spacing, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP);
+    if (t === 0) return layoutPattern(id, lo).map(p => ({ ...p, fade: 1 }));
+    const kept = layoutPattern(id, lo).length;
+    const k = sideAt(spacing) / patternSide(hi);
+    return layoutPattern(id, hi).map((p, i) => ({ ...p, x: p.x * k, y: p.y * k, fade: i < kept ? 1 : t }));
 }
 
 interface IconPattern {
@@ -327,19 +379,19 @@ export function patternSvg(
     id: Exclude<PagePatternId, 'none'>, ink: string, opacity: number,
     spacing: PatternSpacing = DEFAULT_PATTERN_SPACING, size: PatternSize = DEFAULT_PATTERN_SIZE,
 ): string {
-    const spec = PAGE_PATTERNS[id];
-    const side = patternSide(spacing);
+    const side = round(sideAt(spacing));
     const head = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}" viewBox="0 0 ${side} ${side}">`;
     return `${head}${patternMarks(id, ink, opacity, spacing, size)}</svg>`;
 }
 
-/** The tile's drawing without its `<svg>`: defs and one group, in one ink at one opacity. */
+/** The tile's drawing without its `<svg>`: defs and one group, in one ink at
+ *  one opacity. Any spacing and size in the range, not only a stop (`placedAt`). */
 function patternMarks(
     id: Exclude<PagePatternId, 'none'>, ink: string, opacity: number,
     spacing: PatternSpacing, size: PatternSize, idPrefix = 's',
 ): string {
     const spec = PAGE_PATTERNS[id];
-    const side = patternSide(spacing);
+    const side = sideAt(spacing);
     if (spec.kind === 'dots') {
         // A half-drop grid: every other row moved half a step, the dots of a notebook's dot paper.
         const step = side / 10;
@@ -352,23 +404,26 @@ function patternMarks(
         }
         return `<g fill="${ink}" opacity="${round(opacity)}">${dots.join('')}</g>`;
     }
-    const placed = layoutPattern(id, spacing);
+    const placed = placedAt(id, spacing);
     const used = [...new Set(placed.map(p => p.shape).filter((s): s is PatternShape => s !== 'dot'))];
     const defs = used.map((s, i) => `<g id="${idPrefix}${i}">${PATTERN_SHAPES[s]}</g>`).join('');
     const marks: string[] = [];
     for (const p of placed) {
+        // A dot on its way in between two spacings is drawn at its share.
+        if (round(p.fade) === 0) continue;
+        const fade = p.fade < 1 ? ` opacity="${round(p.fade)}"` : '';
         for (const [x, y] of wrappedCopies(p, side)) {
             if (p.shape === 'dot') {
-                marks.push(`<circle cx="${round(x)}" cy="${round(y)}" r="${round(p.size / 2)}" fill="${ink}" stroke="none"/>`);
+                marks.push(`<circle cx="${round(x)}" cy="${round(y)}" r="${round(p.size / 2)}" fill="${ink}" stroke="none"${fade}/>`);
             } else {
                 const scale = p.size / 24;
-                marks.push(`<use href="#${idPrefix}${used.indexOf(p.shape)}" transform="translate(${round(x)} ${round(y)}) rotate(${round(p.rotate)}) scale(${round(scale)}) translate(-12 -12)"/>`);
+                marks.push(`<use href="#${idPrefix}${used.indexOf(p.shape)}" transform="translate(${round(x)} ${round(y)}) rotate(${round(p.rotate)}) scale(${round(scale)}) translate(-12 -12)"${fade}/>`);
             }
         }
     }
     // One group opacity, not a stroke opacity: where two strokes of one icon
     // cross, a stroke opacity would draw the crossing darker.
-    return `<defs>${defs}</defs><g fill="none" stroke="${ink}" color="${ink}" stroke-width="${patternStroke(size)}" stroke-linecap="round" stroke-linejoin="round" opacity="${round(opacity)}">${marks.join('')}</g>`;
+    return `<defs>${defs}</defs><g fill="none" stroke="${ink}" color="${ink}" stroke-width="${strokeAt(size)}" stroke-linecap="round" stroke-linejoin="round" opacity="${round(opacity)}">${marks.join('')}</g>`;
 }
 
 /**
@@ -392,7 +447,7 @@ export function patternGradientSvg(
     id: Exclude<PagePatternId, 'none'>, corners: PatternColour['corners'], opacity: number,
     spacing: PatternSpacing, size: PatternSize, tilePx: number,
 ): string {
-    const side = patternSide(spacing);
+    const side = sideAt(spacing);
     const k = round(tilePx / side * 1000) / 1000;
     const half = round(side / 2);
     const [tl, tr, br, bl] = corners;
@@ -444,8 +499,13 @@ export function svgDataUrl(svg: string): string {
  * quiet on a light one (the reason a messenger dims its wallpaper in dark mode).
  */
 export function patternInk(mode: ThemeMode, tint: string, strength: number, solid?: string): { ink: string; opacity: number } {
+    return inkAt(mode, tint, clampPatternStrength(strength), solid);
+}
+
+/** `patternInk` for any strength in the range, not only a stop: a glide between two. */
+function inkAt(mode: ThemeMode, tint: string, strength: number, solid?: string): { ink: string; opacity: number } {
     const ramp = themeRamp(mode, tint);
-    const s = (clampPatternStrength(strength) - MIN_PATTERN_STRENGTH) / (MAX_PATTERN_STRENGTH - MIN_PATTERN_STRENGTH);
+    const s = (inRange(strength, MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH) - MIN_PATTERN_STRENGTH) / (MAX_PATTERN_STRENGTH - MIN_PATTERN_STRENGTH);
     const [low, high] = mode === 'dark' ? [0.08, 0.3] : [0.1, 0.42];
     // Rounded as the SVG writes it, so the veils are worked out for the opacity drawn.
     return { ink: solid ?? ramp[mode === 'dark' ? '400' : '500'], opacity: round(low + s * (high - low)) };
@@ -518,7 +578,7 @@ function veilFrom(mode: ThemeMode, tint: string, strength: number, colour: Patte
     const ramp = themeRamp(mode, tint);
     const page = rgbOf(ramp[mode === 'dark' ? '900' : '100']);
     const muted = rgbOf(ramp[mode === 'dark' ? '400' : '500']);
-    const { opacity } = patternInk(mode, tint, strength);
+    const { opacity } = inkAt(mode, tint, strength);
     const strokes = inksOf(mode, tint, colour).map(ink => mixRgb(page, ink, opacity));
     const plain = contrastOf(muted, page);
     const top = Math.round((colour.mode === 'page' ? LANE_VEIL[mode] : 1) * 100);
@@ -543,7 +603,7 @@ export function pagePatternImage(
     colour: PatternColour = DEFAULT_PATTERN_COLOUR, rootPx = 16,
 ): string | null {
     if (id === 'none') return null;
-    const tilePx = colour.mode === 'gradient' ? patternTileRem(spacing, size) * rootPx : 0;
+    const tilePx = colour.mode === 'gradient' ? Math.round(patternTileRem(spacing, size) * rootPx) : 0;
     const key = `${id}|${mode}|${tint}|${strength}|${spacing}|${size}|${colour.mode}|${colour.mode === 'solid' ? colour.solid : ''}|${colour.mode === 'gradient' ? `${colour.corners.join()}|${tilePx}` : ''}`;
     let image = images.get(key);
     if (image === undefined) {
@@ -559,3 +619,72 @@ export function pagePatternImage(
 
 const images = new Map<string, string>();
 const MAX_KEPT_IMAGES = 40;
+
+/** The spacing a glide draws between stops goes in quarter percents: a quarter
+ *  moves a shape at the tile's far edge by about a pixel at the largest size
+ *  and 100% interface, too little to read as a step, and a glide that
+ *  comes back over the same ground (a wiggle) reuses pictures the browser has
+ *  already decoded. Measured in Edge, a new picture every frame took 12 ms a
+ *  frame; reused quarter-percent pictures 6 ms, as fast as a page standing still. */
+const FRAME_SPACING_STEP = 0.25;
+
+/** The frame pictures made lately, by what they draw. Kept apart from the
+ *  resting pictures (`images`), which a glide would otherwise push out. */
+const frames = new Map<string, string>();
+const MAX_KEPT_FRAMES = 160;
+
+/** One frame of the page gliding from one setting to the next: the picture,
+ *  the tile's side in rem and both veils, for any strength, spacing and size in
+ *  their ranges (store.ts `glidePattern`). At a stop it draws what
+ *  `pagePatternImage`, `patternTileRem` and the veils give. */
+export function patternFrame(
+    id: Exclude<PagePatternId, 'none'>, mode: ThemeMode, tint: string,
+    strength: number, spacing: number, size: number, colour: PatternColour, rootPx: number,
+): { image: string; tileRem: number; narrow: number; lane: number } {
+    const at = Math.round(inRange(spacing, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING) / FRAME_SPACING_STEP) * FRAME_SPACING_STEP;
+    const z = inRange(size, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE);
+    const stop = at % PATTERN_SPACING_STEP === 0 && z % PATTERN_SIZE_STEP === 0;
+    const tileRem = stop ? patternTileRem(at, z) : Math.round(tileRemOf(sideAt(at), z) * 1000) / 1000;
+    const { ink, opacity } = inkAt(mode, tint, strength, colour.mode === 'solid' ? colour.solid : undefined);
+    // A gradient draws the tile in whole pixels inside one canvas-sized
+    // picture, as the resting picture does, so a size glide makes one picture
+    // per pixel and not one per frame.
+    const tilePx = colour.mode !== 'gradient' ? 0 : Math.round(tileRem * rootPx);
+    // The line is drawn with the nearest stop's stroke: it differs from the
+    // exact one by at most 3.5% of its width, and so a size glide, which the
+    // stylesheet scales, keeps one picture between two half-stops instead of
+    // asking for a new one nearly every frame.
+    const lineSize = inRange(Math.round(z / PATTERN_SIZE_STEP) * PATTERN_SIZE_STEP, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE);
+    const colourKey = `${colour.mode}|${colour.mode === 'solid' ? colour.solid : ''}|${colour.mode === 'gradient' ? colour.corners.join() : ''}`;
+    const key = `${id}|${ink}|${opacity}|${at}|${lineSize}|${colourKey}|${tilePx}`;
+    let image = frames.get(key);
+    if (image === undefined) {
+        image = svgDataUrl(colour.mode === 'gradient'
+            ? patternGradientSvg(id, colour.corners, opacity, at, lineSize, tilePx)
+            : patternSvg(id, ink, opacity, at, lineSize));
+        if (frames.size >= MAX_KEPT_FRAMES) frames.delete(frames.keys().next().value as string);
+        frames.set(key, image);
+    }
+    // The veils follow the drawn opacity, which moves in hundredths.
+    const veilKey = `${mode}|${tint}|${opacity}|${colourKey}`;
+    let veils = frameVeils.get(veilKey);
+    if (!veils) {
+        veils = { narrow: narrowVeil(mode, tint, strength, colour), lane: laneVeil(mode, tint, strength, colour) };
+        if (frameVeils.size >= MAX_KEPT_FRAMES) frameVeils.delete(frameVeils.keys().next().value as string);
+        frameVeils.set(veilKey, veils);
+    }
+    return { image, tileRem, ...veils };
+}
+
+const frameVeils = new Map<string, { narrow: number; lane: number }>();
+
+/** The tile's side as `--page-pattern-size` takes it, in whole device pixels,
+ *  for the frames of a glide and the page at rest alike, so the glide's last
+ *  frame and the resting page draw the same tile. A tile a fraction of a pixel
+ *  wide is also repeated on a slower path: measured in Edge, that cost a 36 ms
+ *  frame every few seconds of a drag, and whole pixels drew as fast as a page
+ *  standing still. */
+export function patternTileCss(tileRem: number, rootPx: number, dpr: number): string {
+    const d = dpr > 0 ? dpr : 1;
+    return `${Math.round(tileRem * rootPx * d) / d}px`;
+}
