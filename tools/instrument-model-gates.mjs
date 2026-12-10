@@ -552,6 +552,25 @@ if (ready) {
     check('an item answered right without its picture far above the guess rate fails the blind run',
         c5of(leaky)?.passed === false && codes(c5of(leaky)).includes('blind') && c5of(leaky)?.stats?.blind?.right === MODEL_CHECK.items, short(c5of(leaky)?.stats?.blind));
 
+    // Told never to refuse, a verifier that still gives no answer without the
+    // picture has not shown the item needs it: such a reply is not a wrong guess.
+    const mute = callersWith({ answer: jitter });
+    const tries = MODEL_CHECK.replyRetries + 1;
+    let muteAt = 0;
+    let muteTry = 0;
+    mute.blind = async () => {
+        const d = lastDrawn.filter((x) => x.png)[muteAt];
+        mute.calls.push({ kind: 'blind' });
+        if (muteAt < 8) { muteAt++; return JSON.stringify({ answer: String(d?.item.key) }); }
+        if (++muteTry === tries) { muteTry = 0; muteAt++; }
+        return 'I cannot see the picture, so I cannot say.';
+    };
+    const muted = await runFive(CHART, FREE.chart, mute);
+    const mutedBlind = c5of(muted)?.stats?.blind;
+    check('a blind run whose replies hold no answer for more items than the allowance fails, saying the leak test could not be read',
+        c5of(muted)?.passed === false && codes(c5of(muted)).includes('blind-unreadable') && mutedBlind?.unreadable === MODEL_CHECK.items - 8, short({ codes: codes(c5of(muted)), blind: mutedBlind }));
+    check('...and the replies it could read are the ones tested', mutedBlind?.right === 8 && mutedBlind?.answered === 8, short(mutedBlind));
+
     const garbled = callersWith({ answer: jitter, blind: () => '50' });
     const once = new Set();
     const verify = garbled.verify;

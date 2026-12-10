@@ -13,7 +13,9 @@
 //      for items with a picture, asks the same prompts with the options and
 //      the alt text but no picture: right more often than the instrument's
 //      guess rate allows (an exact one-sided binomial test at 1%) means the
-//      item can be answered without the skill, or the alt gives it away. A
+//      item can be answered without the skill, or the alt gives it away; the
+//      test reads only the answers given, and more items with no readable
+//      answer than the allowance fail the check (the test was not done). A
 //      session's verifier reads 12 briefs and flags any that is ambiguous or
 //      cannot be done.
 //   6. Rubric calibration, for sessions. The harness splits the rubric's
@@ -347,17 +349,27 @@ async function verifyItems(instrument, free, { verifier, callers, render, drawn:
     if (pictured.length && !findings.some((f) => f.code === 'verifier-bias' || f.code === 'verifier-spread')) {
         const readBlind = (v) => (v && Object.hasOwn(v, 'answer') ? { answer: v.answer } : null);
         let right = 0;
+        let answered = 0;
         for (const d of pictured) {
             asked++;
             const r = await askUntil(() => callers.blind(verifier, { text: itemView(manifest, d.item, { blind: true }) }), readBlind);
-            if (r && judge(manifest, d.item, r.answer).right) right++;
+            // Told never to refuse, a verifier that gives no answer has not
+            // shown the item needs its picture: that reply is no guess at all,
+            // and the test reads only the answers it gave.
+            if (!r) continue;
+            answered++;
+            if (judge(manifest, d.item, r.answer).right) right++;
         }
         const guess = free.guess;
-        const p = binomialTail(pictured.length, right, guess);
-        stats.blind = { items: pictured.length, right, guess, p: round(p, 6) };
+        const p = binomialTail(answered, right, guess);
+        const unanswered = pictured.length - answered;
+        stats.blind = { items: pictured.length, answered, unreadable: unanswered, right, guess, p: round(p, 6) };
         stats.asked = asked;
         if (p < MODEL_CHECK.blindP) {
-            findings.push(finding('blind', `Without the picture the verifier still answered ${right} of ${pictured.length} right; guessing gets about ${(guess * 100).toFixed(0)}% (chance of ${right} or more: ${p.toExponential(1)}). The prompt, the options or the alt text give the answer away, or the item does not need the skill.`));
+            findings.push(finding('blind', `Without the picture the verifier still answered ${right} of ${answered} right; guessing gets about ${(guess * 100).toFixed(0)}% (chance of ${right} or more: ${p.toExponential(1)}). The prompt, the options or the alt text give the answer away, or the item does not need the skill.`));
+        }
+        if (unanswered > MODEL_CHECK.itemAllowance) {
+            findings.push(finding('blind-unreadable', `Without the picture the verifier gave no answer that could be read for ${unanswered} of ${pictured.length} items (${MODEL_CHECK.itemAllowance} allowed), so whether the prompt, the options or the alt text give the answer away is not known.`));
         }
     }
     const counts = findings.filter((f) => f.code === 'verifier-miss' || f.code === 'verifier-flag');
