@@ -273,6 +273,9 @@ console.log('\n--- which browser opens the window ---');
     check('app mode', args[0], '--app=http://127.0.0.1:3001');
     ok('a dedicated profile, so the window is its own instance', args.some((a) => a.startsWith('--user-data-dir=')));
     ok('no first-run prompts', args.includes('--no-first-run') && args.includes('--no-default-browser-check'));
+    // Edge signed a new profile in and synced it: a sync box over the first
+    // window, and the person's own extensions opening their welcome tabs.
+    ok('no browser sync in the app\'s profile', args.includes('--disable-sync'));
 
     check('default browser, Windows', defaultBrowserCommand('http://x', 'win32'), { cmd: 'cmd.exe', args: ['/c', 'start', '', 'http://x'] });
     // `open` answers by its exit: a browser LaunchServices could not start is a failure, not a start.
@@ -1236,9 +1239,9 @@ console.log('\n--- how the window opens, and starting at login ---');
     ok('the pinned path survives into the shortcut, quoted against its spaces',
         psShown(autostartPlan({
             platform: 'win32', target: 'C:\\node.exe',
-            args: ['D:\\app\\launcher.js', '--data-dir', 'D:\\3 - work\\Terramentor-data'],
+            args: ['D:\\app\\launcher.js', '--data-dir', 'D:\\My Files\\Study Library'],
             env: { APPDATA: 'C:\\Users\\x\\AppData\\Roaming' },
-        }).script).includes('--data-dir "D:\\3 - work\\Terramentor-data"'));
+        }).script).includes('--data-dir "D:\\My Files\\Study Library"'));
 
     const mac = autostartPlan({
         platform: 'darwin', target: '/usr/local/bin/node', args: ['/Apps/launcher.js'], home: '/Users/x',
@@ -1318,7 +1321,8 @@ console.log('\n--- how the window opens, and starting at login ---');
         const at = csText.indexOf(head);
         return at < 0 ? '' : csText.slice(at, csText.indexOf('Process.Start(psi)', at));
     };
-    const openWindowSrc = csText.slice(csText.indexOf('void OpenWindow()'), csText.indexOf('void OpenWindow()') + 200);
+    const openWindowAt = csText.indexOf('void OpenWindow()');
+    const openWindowSrc = openWindowAt < 0 ? '' : csText.slice(openWindowAt, csText.indexOf('\n    }', openWindowAt));
     ok('the tray\'s Open starts the launcher without the updater\'s start mark',
         /Launcher\.StartHidden\(/.test(openWindowSrc)
         && /psi\.EnvironmentVariables\.Remove\("TERRAMENTOR_UPDATER_START"\)/.test(bodyOf('public static void StartHidden(')));

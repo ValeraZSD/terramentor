@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy, Download, ExternalLink, Loader2 } from 'lucide-react';
 import Modal from '../Modal';
 import { Button, ButtonLink } from '../ui/Button';
 import ProgressBar from '../ui/ProgressBar';
+import ScrollShade from '../ui/ScrollShade';
+import { DIALOG_BODY } from '../ui/Dialog';
 import { useStore } from '../../store';
 import { useDesktop } from '../../hooks/useDesktop';
 import { api } from '../../api';
@@ -38,6 +40,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     const refresh = useStore(s => s.refreshUpdates);
     const addToast = useStore(s => s.addToast);
     const view = updateView(status);
+    const notesHeading = useId();
     // Once that download is over (stopped, failed, ready) the line has said
     // its piece; a later download of the same version is not "instead".
     useEffect(() => { if (view.kind !== 'downloading') setOvertaken(null); }, [view.kind]);
@@ -46,16 +49,32 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     if (!status || view.kind === 'none') return null;
 
     const releaseUrl = status.latest?.url || `${status.repoUrl}/releases`;
-    // What changed, in the dialog itself. An answer stored before the app
-    // kept notes has none, and then the release page is the way to them.
+    // What changed, in the dialog itself, at every step from the offer to the
+    // restart: preparing and downloading too, which is when a desktop press
+    // first opens this dialog (that press downloads at once) and when there
+    // is time to read. Not under a failure, where the one thing to read is
+    // what went wrong (the hover card leaves it out there too).
+    //
+    // The list sits under the step's own lines and is the one part that
+    // scrolls, so the progress stays in view while it is read; a shade says
+    // there is more. It never shrinks below its heading and six lines: when
+    // the window cannot fit that, the lines and the list scroll as one
+    // (always on a phone on its side, where the list would get one cut line),
+    // so the list never runs under the buttons.
+    //
+    // An answer stored before the app kept notes has none, and then the
+    // release page is the way to them.
     const notes = status.latest?.notes?.releases.length ? status.latest.notes : null;
-    const changes = notes ? (
-        <div className="border-t border-slate-200 dark:border-slate-700 pt-3">
-            <p className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">{t("What's new")}</p>
-            <div className="max-h-[min(40vh,20rem)] overflow-y-auto overscroll-contain pe-1">
+    const changes = notes && view.kind !== 'failed' ? (
+        <section aria-labelledby={notesHeading} className="flex min-h-36 flex-1 flex-col border-t border-slate-200 dark:border-slate-700 [@media(max-height:30rem)]:flex-none">
+            <p id={notesHeading} className="shrink-0 px-6 pt-4 text-base font-semibold text-slate-900 dark:text-slate-100">{t("What's new")}</p>
+            <ScrollShade
+                frameClassName="flex min-h-24 flex-1 flex-col [@media(max-height:30rem)]:flex-none"
+                className="list-scroll min-h-0 flex-1 overscroll-contain px-6 pt-2 pb-4 [@media(max-height:30rem)]:overflow-visible"
+            >
                 <ReleaseNotesList notes={notes} repoUrl={status.repoUrl} />
-            </div>
-        </div>
+            </ScrollShade>
+        </section>
     ) : null;
     const whatsNew = notes ? null : (
         <ButtonLink href={releaseUrl} target="_blank" rel="noopener noreferrer" variant="quiet" trailing={<ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />}>
@@ -107,7 +126,6 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                     <p className="text-amber-700 dark:text-amber-300">{t("Something on this page is not finished: text you typed and have not saved, an answer still arriving, or a review session. Finish it first, or it is lost.")}</p>
                 )}
                 {restartError && <p role="alert" className="text-red-700 dark:text-red-300">{restartError}</p>}
-                {changes}
             </>
         );
         left = whatsNew;
@@ -170,7 +188,6 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
                 {status.latest?.packageSize ? (
                     <p className="text-slate-600 dark:text-slate-300">{t("Download: at most {{size}} MB, usually a few MB, because only what changed is fetched.", { size: megabytes(status.latest.packageSize) })}</p>
                 ) : null}
-                {changes}
             </>
         );
         left = whatsNew;
@@ -182,22 +199,38 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
         );
     } else {
         title = t("Terramentor {{version}} is available", { version: unbroken(view.version) });
-        body = <><HowToUpdate />{changes}</>;
+        body = <HowToUpdate />;
         left = whatsNew;
         buttons = <Button variant="neutral" onClick={onClose}>{t("Close")}</Button>;
     }
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="max-w-lg" footer={<>
+        <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="max-w-lg" fill footer={<>
             {/* The buttons are one group pushed right, so on a phone they wrap
                 together under "What's new" instead of one by one. */}
             {left}
             <div className="ms-auto flex flex-wrap justify-end gap-2">{buttons}</div>
         </>}>
-            <div className="space-y-3 text-sm text-slate-700 dark:text-slate-200">{body}</div>
+            {/* With a list under it, the step's lines hold still above it; on
+                their own they are the part that scrolls. On a short window
+                the two scroll together (see `changes`). The lines and the
+                list share one fixed room: a longer step takes it from the
+                list, so a long list keeps the dialog, centred, the same size
+                when a download starts, gets going or finishes, with no blank
+                band under a short step. */}
+            {changes ? (
+                <div className="flex min-h-0 max-h-[40rem] flex-1 flex-col overflow-y-auto overscroll-contain [@media(max-height:30rem)]:max-h-none">
+                    <div className={`shrink-0 ${STEP_LINES}`}>{body}</div>
+                    {changes}
+                </div>
+            ) : (
+                <div className={`${DIALOG_BODY} ${STEP_LINES}`}>{body}</div>
+            )}
         </Modal>
     );
 }
+
+const STEP_LINES = 'space-y-3 px-6 py-4 text-sm text-slate-700 dark:text-slate-200';
 
 /** The plain-words reason a download failed; the raw message sits under it. */
 function failureSentence(kind: string, t: (k: string) => string): string {

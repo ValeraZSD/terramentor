@@ -13,7 +13,7 @@
 // reads. Settings → Learning carries the same choices under the whole profile.
 //
 // Held here, on the REAL components in a DOM:
-//   1. Welcome, new library: seven choices, none pressed; two pressed land in the
+//   1. Welcome, new library: six choices, none pressed; two pressed land in the
 //      box as two lines; one pressed again leaves; Continue saves exactly
 //      "<question>\n<line>" — the literal text, not one rebuilt by the code's rule.
 //   2. A line typed by hand with a choice's words shows that choice as pressed.
@@ -27,6 +27,9 @@
 //   4b. Taking a line out leaves every other line, blank line and indent as written.
 //   5. Every choice and the new placeholder are translated in every locale (this
 //      section reads the working tree's locales, so it stays green under --ref).
+//   6. The choices fill every row: one, two or three columns by the group's
+//      width and the widest label on one line, and never a count that leaves
+//      a row part-empty (four and two).
 // No model, no network.
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
@@ -50,7 +53,7 @@ const check = (label, cond, extra = '') => {
 };
 const section = (s) => console.log(`\n${s}`);
 
-// The seven choices and the question, written out here rather than read from
+// The six choices and the question, written out here rather than read from
 // the component, so a changed or dropped choice fails instead of agreeing.
 const QUESTION = 'How do you like things explained?';
 const CHOICES = [
@@ -60,7 +63,6 @@ const CHOICES = [
     'Everyday comparisons',
     'Diagrams and pictures',
     'Plain words, no jargon',
-    'Hints before answers',
 ];
 const PLACEHOLDER = 'Pick any that fit, or say it in your own words';
 
@@ -81,7 +83,7 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store';
             import WelcomeFlow from './src/components/welcome/WelcomeFlow';
             import LearningSettings from './src/components/settings/LearningSettings';
-            import { toggleStyleLine, hasStyleLine } from './src/components/ExplainStyleChoices';
+            import { toggleStyleLine, hasStyleLine, styleColumns } from './src/components/ExplainStyleChoices';
             import { MemoryRouter } from 'react-router-dom';
             import { createElement as h, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, node) => {
@@ -89,7 +91,7 @@ const bundle = (await esbuild.build({
                 act(() => root.render(h(MemoryRouter, null, node)));
                 return root;
             };
-            window.__gate = { useStore, mount, act, h, WelcomeFlow, LearningSettings, toggleStyleLine, hasStyleLine };`,
+            window.__gate = { useStore, mount, act, h, WelcomeFlow, LearningSettings, toggleStyleLine, hasStyleLine, styleColumns };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -160,8 +162,8 @@ section('1. welcome, new library: choices land in the box as lines and are saved
     const r = await welcomeAt(w, 1);
     const shown = choiceButtons(w).map(b => b.textContent.trim());
     check('the question has a group of choices', !!group(w));
-    check('the seven choices, in order', JSON.stringify(shown) === JSON.stringify(CHOICES), JSON.stringify(shown));
-    check('none pressed at first', pressed(w).length === 0 && shown.length === 7, JSON.stringify(pressed(w)));
+    check('the six choices, in order', JSON.stringify(shown) === JSON.stringify(CHOICES), JSON.stringify(shown));
+    check('none pressed at first', pressed(w).length === 0 && shown.length === CHOICES.length, JSON.stringify(pressed(w)));
     const box = styleBox(w);
     check('the box is still there, with the new placeholder', box?.placeholder === PLACEHOLDER, box?.placeholder);
     if (button(w, 'Step by step')) {
@@ -192,9 +194,9 @@ section('2. a line typed by hand with a choice\'s words counts as chosen');
     const { w } = page();
     const r = await welcomeAt(w, 1);
     const box = styleBox(w);
-    if (box) await type(w, box, 'Hints before answers');
-    check('the matching choice shows pressed', JSON.stringify(pressed(w)) === JSON.stringify(['Hints before answers']), JSON.stringify(pressed(w)));
-    if (box) await type(w, box, 'Hints before answers, please');
+    if (box) await type(w, box, 'Plain words, no jargon');
+    check('the matching choice shows pressed', JSON.stringify(pressed(w)) === JSON.stringify(['Plain words, no jargon']), JSON.stringify(pressed(w)));
+    if (box) await type(w, box, 'Plain words, no jargon, please');
     check('words around it are not the choice', pressed(w).length === 0, JSON.stringify(pressed(w)));
     w.__gate.act(() => r.unmount());
     w.close();
@@ -207,7 +209,7 @@ section('3. welcome, library with a profile: a choice is added to the end of it'
     const r = await welcomeAt(w, 1);
     const box = w.document.querySelector('textarea');
     check('the whole profile is shown', box?.value === before, box?.value);
-    check('the choices sit under it', choiceButtons(w).length === 7, choiceButtons(w).length);
+    check('the choices sit under it', choiceButtons(w).length === CHOICES.length, choiceButtons(w).length);
     if (button(w, 'Everyday comparisons')) await click(w, button(w, 'Everyday comparisons'));
     check('the line is added and the profile kept', w.document.querySelector('textarea')?.value === 'Nurse, rusty at maths.\nEveryday comparisons', JSON.stringify(w.document.querySelector('textarea')?.value));
     const next = [...w.document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Continue');
@@ -225,7 +227,7 @@ section('3b. a choice that would not fit the 3,000-character profile is greyed o
     const b = button(w, 'Step by step');
     check('"Step by step" (12 more characters) is disabled', b?.disabled === true, b && b.outerHTML.slice(0, 120));
     check('every choice is disabled (the shortest needs 13 more characters)',
-        choiceButtons(w).length === 7 && choiceButtons(w).every(x => x.disabled), choiceButtons(w).map(x => x.disabled).join(','));
+        choiceButtons(w).length === CHOICES.length && choiceButtons(w).every(x => x.disabled), choiceButtons(w).map(x => x.disabled).join(','));
     if (b) await click(w, b);
     check('the profile is unchanged after the click', w.document.querySelector('textarea')?.value === long);
     const next = [...w.document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Continue');
@@ -246,7 +248,7 @@ const settingsPage = async (putStatus, snapshot = { ok: true, values: { user_pro
 section('4. settings: a press saves at once; a failed save puts the text back');
 {
     const { w, puts, r } = await settingsPage(200);
-    check('the choices are under the profile', choiceButtons(w).length === 7, choiceButtons(w).length);
+    check('the choices are under the profile', choiceButtons(w).length === CHOICES.length, choiceButtons(w).length);
     if (button(w, 'Diagrams and pictures')) await click(w, button(w, 'Diagrams and pictures'));
     check('saved at once with the line added', JSON.stringify(puts.filter(p => p.key === 'user_profile').map(p => p.value)) === JSON.stringify(['Second-year nursing student.\nDiagrams and pictures']), JSON.stringify(puts));
     check('the choice shows pressed', JSON.stringify(pressed(w)) === JSON.stringify(['Diagrams and pictures']), JSON.stringify(pressed(w)));
@@ -259,7 +261,7 @@ section('4. settings: a press saves at once; a failed save puts the text back');
     const { w, puts, r } = await settingsPage(500);
     if (button(w, 'Step by step')) await click(w, button(w, 'Step by step'));
     check('the press did try to save', puts.length === 1 && puts[0].value === 'Second-year nursing student.\nStep by step', JSON.stringify(puts));
-    check('a failed save leaves the choice unpressed', choiceButtons(w).length === 7 && pressed(w).length === 0, JSON.stringify(pressed(w)));
+    check('a failed save leaves the choice unpressed', choiceButtons(w).length === CHOICES.length && pressed(w).length === 0, JSON.stringify(pressed(w)));
     check('and the profile as it was', w.document.querySelector('textarea')?.value === 'Second-year nursing student.', JSON.stringify(w.document.querySelector('textarea')?.value));
     w.__gate.act(() => r.unmount());
     w.close();
@@ -268,7 +270,7 @@ section('4. settings: a press saves at once; a failed save puts the text back');
 {
     // The settings read failed: the box shows empty while a real profile may be stored.
     const { w, puts, r } = await settingsPage(200, { ok: false });
-    check('choices are greyed out until the profile is read', choiceButtons(w).length === 7 && choiceButtons(w).every(b => b.disabled), choiceButtons(w).map(b => b.disabled).join(','));
+    check('choices are greyed out until the profile is read', choiceButtons(w).length === CHOICES.length && choiceButtons(w).every(b => b.disabled), choiceButtons(w).map(b => b.disabled).join(','));
     if (button(w, 'Step by step')) await click(w, button(w, 'Step by step'));
     check('and a click writes nothing over it', puts.length === 0, JSON.stringify(puts));
     w.__gate.act(() => r.unmount());
@@ -306,6 +308,57 @@ section('5. every choice and the placeholder are translated in every locale (rea
         const values = CHOICES.map(key => loc[key]);
         check(`${f}: no two choices read the same`, new Set(values).size === values.length, values.join(' | '));
     }
+}
+
+section('6. the choices fill every row: the column count divides them and fits the width');
+{
+    const { w } = page();
+    const { styleColumns } = w.__gate;
+    // [label, group px, widest choice px, count, columns]. Gap 8px: two 190px
+    // choices need 388px, three 586px.
+    const cases = [
+        ['not measured yet: one a line', 0, 190, 6, 1],
+        ['a phone (326px): one a line', 326, 190, 6, 1],
+        ['just under two (387px): one a line', 387, 190, 6, 1],
+        ['two fit (388px): two by three', 388, 190, 6, 2],
+        ['just under three (585px): two by three', 585, 190, 6, 2],
+        ['three fit (586px): three and three', 586, 190, 6, 3],
+        ['longer words (260px) in the same 592px: two by three', 592, 260, 6, 2],
+        ['very wide (1400px): still three and three, never four and two', 1400, 190, 6, 3],
+        ['short words (140px) on a phone (326px): two by three', 326, 140, 6, 2],
+        ['four choices never go three and one', 1400, 190, 4, 2],
+        ['five choices go one a line', 1400, 190, 5, 1],
+    ];
+    for (const [label, px, choice, count, want] of cases) {
+        const got = styleColumns(px, choice, 8, count);
+        check(label, got === want, String(got));
+    }
+    check('the six choices fill rows of one, two or three', [1, 2, 3].every(c => CHOICES.length % c === 0));
+    w.close();
+}
+{
+    // The real component, measuring: every character 7px wide, no padding or
+    // icon in a DOM without styles, so the widest label ("Examples first, then
+    // the rule", 29 characters) needs 204px; three across 628px, two 416px.
+    const { w } = page();
+    let groupPx = 700;
+    Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', {
+        configurable: true, get() { return this.getAttribute('role') === 'group' ? groupPx : 0; },
+    });
+    w.OffscreenCanvas = class { getContext() { return { font: '', measureText: (s) => ({ width: s.length * 7 }) }; } };
+    const r = await welcomeAt(w, 1);
+    const cols = () => (group(w)?.className.match(/grid-cols-(\d)/) ?? [])[1];
+    check('mounted 700px wide: three and three', cols() === '3', group(w)?.className);
+    for (const [px, want, label] of [[500, '2', 'narrowed to 500px: two by three'], [300, '1', 'narrowed to 300px: one a line'], [628, '3', 'widened to exactly 628px: three and three']]) {
+        groupPx = px;
+        await w.__gate.act(async () => { w.dispatchEvent(new w.Event('resize')); await settle(); });
+        check(label, cols() === want, group(w)?.className);
+    }
+    groupPx = 627;
+    await w.__gate.act(async () => { w.dispatchEvent(new w.Event('resize')); await settle(); });
+    check('one pixel short (627px): two by three', cols() === '2', group(w)?.className);
+    w.__gate.act(() => r.unmount());
+    w.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

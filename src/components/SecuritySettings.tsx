@@ -7,6 +7,7 @@ import { copyText } from '../utils/clipboard';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 import { PasswordInput, TextInput } from './ui/Field';
+import { cx, FIELD_SIZE } from './ui/vocabulary';
 import { GROUP_CAPTION, SettingNote } from './ui/SettingRow';
 import { DEVICES_CHANGED } from './OtherDevices';
 
@@ -191,16 +192,18 @@ function PasswordSecurity() {
                     >
                         <FieldRow>
                             {elsewhere && (
-                                <TextInput
-                                    className="min-w-[14rem] flex-1 font-mono placeholder:font-sans"
-                                    autoComplete="one-time-code"
-                                    autoCapitalize="characters"
-                                    spellCheck={false}
-                                    aria-label={t("Setup code")}
-                                    placeholder={t("Setup code")}
-                                    value={setupCode}
-                                    onChange={e => setSetupCode(e.target.value)}
-                                />
+                                <NameFloor name={t("Setup code")}>
+                                    <TextInput
+                                        className="font-mono placeholder:font-sans"
+                                        autoComplete="one-time-code"
+                                        autoCapitalize="characters"
+                                        spellCheck={false}
+                                        aria-label={t("Setup code")}
+                                        placeholder={t("Setup code")}
+                                        value={setupCode}
+                                        onChange={e => setSetupCode(e.target.value)}
+                                    />
+                                </NameFloor>
                             )}
                             <SecretField autoComplete="new-password" label={t("New password")} value={newPass} onChange={setNewPass} />
                             <SecretField autoComplete="new-password" label={t("Confirm password")} value={confirmPass} onChange={setConfirmPass} />
@@ -307,9 +310,10 @@ function Block({ title, hint, children }: { title: ReactNode; hint: ReactNode; c
  * The fields and the button that submits them, on ONE line wherever the card
  * holds them. Stacked, "Set a password" was three full-width 40px rows for two
  * short secrets and a button — the page's tallest card for its smallest job.
- * Each field keeps a floor it can be read at (14rem), so the row breaks by the
- * CARD's width, never a viewport breakpoint: a phone gets the fields one under
- * the other and the button under both, a desktop gets all of it on one line.
+ * Each field keeps the floor its own name can be read at (`NameFloor`), so the
+ * row breaks by the CARD's width, never a viewport breakpoint: a phone gets the
+ * fields one under the other and the button under both, Settings' desktop
+ * column gets all of it on one line where the names allow.
  */
 function FieldRow({ children }: { children: ReactNode }) {
     return <div className="flex flex-wrap items-center gap-3 [&>button]:shrink-0">{children}</div>;
@@ -325,13 +329,29 @@ function SecretField({ label, value, onChange, autoComplete }: {
     autoComplete: string;
 }) {
     return (
-        <PasswordInput
-            className="min-w-[14rem] flex-1"
-            autoComplete={autoComplete}
-            aria-label={label}
-            placeholder={label}
-            value={value}
-            onChange={e => onChange(e.target.value)}
-        />
+        <NameFloor name={label} eye>
+            <PasswordInput
+                autoComplete={autoComplete}
+                aria-label={label}
+                placeholder={label}
+                value={value}
+                onChange={e => onChange(e.target.value)}
+            />
+        </NameFloor>
+    );
+}
+
+/** How narrow a field in a `FieldRow` may get: an invisible copy of its name,
+ *  in the field's own box, holds the space and the field sits over it. The row
+ *  then breaks exactly where a placeholder would otherwise be cut, in every
+ *  language. A fixed floor could not: 12rem cut the French "Confirmer le mot
+ *  de passe", and 14rem pushed the English button under its two fields. The
+ *  field over it never changes the floor, so typing never reflows the row. */
+function NameFloor({ name, eye = false, children }: { name: string; eye?: boolean; children: ReactNode }) {
+    return (
+        <div className="relative flex-1">
+            <span aria-hidden="true" className={cx('invisible block whitespace-nowrap border', FIELD_SIZE.md, eye && 'pe-10 touch:pe-12')}>{name}</span>
+            <div className="absolute inset-0">{children}</div>
+        </div>
     );
 }
