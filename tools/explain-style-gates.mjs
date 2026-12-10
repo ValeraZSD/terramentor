@@ -27,9 +27,9 @@
 //   4b. Taking a line out leaves every other line, blank line and indent as written.
 //   5. Every choice and the new placeholder are translated in every locale (this
 //      section reads the working tree's locales, so it stays green under --ref).
-//   6. The choices fill every row: one, two or three columns by the group's
-//      width and the widest label on one line, and never a count that leaves
-//      a row part-empty (four and two).
+//   6. The choices fill every row: one, two or three on each row, by the
+//      group's width and every label measured on one line, and never a count
+//      that leaves a row part-empty (four and two).
 // No model, no network.
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
@@ -83,7 +83,7 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store';
             import WelcomeFlow from './src/components/welcome/WelcomeFlow';
             import LearningSettings from './src/components/settings/LearningSettings';
-            import { toggleStyleLine, hasStyleLine, styleColumns } from './src/components/ExplainStyleChoices';
+            import { toggleStyleLine, hasStyleLine, choicesPerRow } from './src/components/ExplainStyleChoices';
             import { MemoryRouter } from 'react-router-dom';
             import { createElement as h, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, node) => {
@@ -91,7 +91,7 @@ const bundle = (await esbuild.build({
                 act(() => root.render(h(MemoryRouter, null, node)));
                 return root;
             };
-            window.__gate = { useStore, mount, act, h, WelcomeFlow, LearningSettings, toggleStyleLine, hasStyleLine, styleColumns };`,
+            window.__gate = { useStore, mount, act, h, WelcomeFlow, LearningSettings, toggleStyleLine, hasStyleLine, choicesPerRow };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -310,27 +310,28 @@ section('5. every choice and the placeholder are translated in every locale (rea
     }
 }
 
-section('6. the choices fill every row: the column count divides them and fits the width');
+section('6. the choices fill every row: the same count on each, dividing them, each row on one line');
 {
     const { w } = page();
-    const { styleColumns } = w.__gate;
-    // [label, group px, widest choice px, count, columns]. Gap 8px: two 190px
-    // choices need 388px, three 586px.
+    const { choicesPerRow } = w.__gate;
+    // The six English chips as measured in the app at 16px type: the rows of
+    // three need 492px and 518px, the rows of two 317, 342 and 343px.
+    const en = [197, 112, 167, 167, 168, 167];
     const cases = [
-        ['not measured yet: one a line', 0, 190, 6, 1],
-        ['a phone (326px): one a line', 326, 190, 6, 1],
-        ['just under two (387px): one a line', 387, 190, 6, 1],
-        ['two fit (388px): two by three', 388, 190, 6, 2],
-        ['just under three (585px): two by three', 585, 190, 6, 2],
-        ['three fit (586px): three and three', 586, 190, 6, 3],
-        ['longer words (260px) in the same 592px: two by three', 592, 260, 6, 2],
-        ['very wide (1400px): still three and three, never four and two', 1400, 190, 6, 3],
-        ['short words (140px) on a phone (326px): two by three', 326, 140, 6, 2],
-        ['four choices never go three and one', 1400, 190, 4, 2],
-        ['five choices go one a line', 1400, 190, 5, 1],
+        ['not measured yet: one a line', 0, en, 1],
+        ['a phone (326px): one a line', 326, en, 1],
+        ['just under two a row (342px): one a line', 342, en, 1],
+        ['two a row fit (343px): three rows of two', 343, en, 2],
+        ['the second row of three is one pixel short (517px): rows of two', 517, en, 2],
+        ['both rows of three fit (518px): three and three', 518, en, 3],
+        ['the 592px Settings card: three and three', 592, en, 3],
+        ['very wide (1400px): still three and three, never four and two', 1400, en, 3],
+        ['one long label (500px) in 592px: its row of three (636px) does not fit, rows of two', 592, [500, 60, 60, 60, 60, 60], 2],
+        ['four choices never go three and one', 1400, [100, 100, 100, 100], 2],
+        ['five choices go one a line', 1400, [100, 100, 100, 100, 100], 1],
     ];
-    for (const [label, px, choice, count, want] of cases) {
-        const got = styleColumns(px, choice, 8, count);
+    for (const [label, px, choices, want] of cases) {
+        const got = choicesPerRow(px, choices, 8);
         check(label, got === want, String(got));
     }
     check('the six choices fill rows of one, two or three', [1, 2, 3].every(c => CHOICES.length % c === 0));
@@ -338,8 +339,9 @@ section('6. the choices fill every row: the column count divides them and fits t
 }
 {
     // The real component, measuring: every character 7px wide, no padding or
-    // icon in a DOM without styles, so the widest label ("Examples first, then
-    // the rule", 29 characters) needs 204px; three across 628px, two 416px.
+    // icon in a DOM without styles, so the chips need 204, 85, 155, 141, 148
+    // and 155px; each row of three 460px, the rows of two up to 311px. (Unmeasured,
+    // 13rem each, three a row would need 640px.)
     const { w } = page();
     let groupPx = 700;
     Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', {
@@ -347,16 +349,15 @@ section('6. the choices fill every row: the column count divides them and fits t
     });
     w.OffscreenCanvas = class { getContext() { return { font: '', measureText: (s) => ({ width: s.length * 7 }) }; } };
     const r = await welcomeAt(w, 1);
-    const cols = () => (group(w)?.className.match(/grid-cols-(\d)/) ?? [])[1];
-    check('mounted 700px wide: three and three', cols() === '3', group(w)?.className);
-    for (const [px, want, label] of [[500, '2', 'narrowed to 500px: two by three'], [300, '1', 'narrowed to 300px: one a line'], [628, '3', 'widened to exactly 628px: three and three']]) {
+    const rows = () => [...(group(w)?.children ?? [])].map(row => row.querySelectorAll('button').length).join('+');
+    check('mounted 700px wide: three and three', rows() === '3+3', rows());
+    for (const [px, want, label] of [[460, '3+3', 'narrowed to exactly 460px: three and three'], [459, '2+2+2', 'one pixel short (459px): three rows of two'], [311, '2+2+2', 'at 311px: still two a row'], [310, '1+1+1+1+1+1', 'at 310px: one a line']]) {
         groupPx = px;
         await w.__gate.act(async () => { w.dispatchEvent(new w.Event('resize')); await settle(); });
-        check(label, cols() === want, group(w)?.className);
+        check(label, rows() === want, rows());
     }
-    groupPx = 627;
-    await w.__gate.act(async () => { w.dispatchEvent(new w.Event('resize')); await settle(); });
-    check('one pixel short (627px): two by three', cols() === '2', group(w)?.className);
+    const order = choiceButtons(w).map(b => b.textContent.trim());
+    check('the choices keep their order across rows', JSON.stringify(order) === JSON.stringify(CHOICES), JSON.stringify(order));
     w.__gate.act(() => r.unmount());
     w.close();
 }

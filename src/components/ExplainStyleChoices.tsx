@@ -5,6 +5,7 @@ import { k } from '../i18n';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { Button } from './ui/Button';
+import { cx } from './ui/vocabulary';
 
 /**
  * Ready-made answers to "How do you like things explained?", for a learner who
@@ -39,34 +40,42 @@ const PRESSED = '!border-accent !bg-accent/10 !text-accent-fg';
  *  between two (`gap-2`), in rem. */
 const CHOICE_FALLBACK_REM = 13;
 const GAP_REM = 0.5;
-const COLUMNS = ['grid-cols-1', 'grid-cols-2', 'grid-cols-3'] as const;
+const MOST_PER_ROW = 3;
 
 /**
- * How many columns `count` choices take in a group `widthPx` wide when the
- * widest needs `choicePx` to stay on one line: the most, up to three, that fit
- * and divide the choices evenly, so every row is full to the right edge (six:
- * three and three, two by three, or one a line). A count that left a row
- * part-empty (four and two) is never chosen, however much room there is. A
- * group not measured yet (width 0) is one column.
+ * How many choices go on each row of a group `widthPx` wide, given the width
+ * each needs on one line (`choicePx`, in order): the most, up to three, that
+ * divide the choices evenly and let every row's chips sit side by side on one
+ * line each (six: three and three, three rows of two, or one a line). A count
+ * that left a row part-empty (four and two) is never chosen, however much
+ * room there is. A group not measured yet (width 0) is one a line.
  */
-export function styleColumns(widthPx: number, choicePx: number, gapPx: number, count: number): number {
-    for (let cols = COLUMNS.length; cols > 1; cols--) {
-        if (count % cols === 0 && widthPx >= cols * choicePx + (cols - 1) * gapPx) return cols;
+export function choicesPerRow(widthPx: number, choicePx: readonly number[], gapPx: number): number {
+    const n = choicePx.length;
+    for (let per = MOST_PER_ROW; per > 1; per--) {
+        if (n % per !== 0) continue;
+        let fits = true;
+        for (let i = 0; i < n && fits; i += per) {
+            const row = choicePx.slice(i, i + per).reduce((a, b) => a + b, 0) + (per - 1) * gapPx;
+            fits = row <= widthPx;
+        }
+        if (fits) return per;
     }
     return 1;
 }
 
 /**
- * The width the widest choice needs on one line, in px, or 0 where text cannot
- * be measured. The chips wrap their words, so their laid-out width says nothing
- * about this: the label is measured with the chip's own font, and the chip's
- * borders, padding, icon and the gap beside it are added from the real one.
+ * The width each choice needs on one line, in px, or an empty list where text
+ * cannot be measured. The chips wrap their words, so their laid-out width says
+ * nothing about this: each label is measured with the chip's own font, and the
+ * chip's borders, padding, icon and the gap beside it are added from the real
+ * one.
  */
-function widestChoicePx(group: HTMLElement | null): number {
+function choiceWidthsPx(group: HTMLElement | null): number[] {
     const chip = group?.querySelector('button');
-    if (!chip || typeof OffscreenCanvas === 'undefined') return 0;
+    if (!chip || typeof OffscreenCanvas === 'undefined') return [];
     const ctx = new OffscreenCanvas(1, 1).getContext('2d');
-    if (!ctx) return 0;
+    if (!ctx) return [];
     const cs = getComputedStyle(chip);
     // Built from its parts: the computed `font` shorthand is empty in some
     // browsers, and the canvas then measures at its own 10px.
@@ -78,8 +87,8 @@ function widestChoicePx(group: HTMLElement | null): number {
     const icon = svg ? px(getComputedStyle(svg).width) : 0;
     const chrome = px(cs.paddingLeft) + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth)
         + icon + px(cs.columnGap);
-    const words = [...group!.querySelectorAll('button')].map(b => ctx.measureText(b.textContent ?? '').width);
-    return Math.ceil(chrome + Math.max(...words)) + 1;
+    return [...group!.querySelectorAll('button')]
+        .map(b => Math.ceil(chrome + ctx.measureText(b.textContent ?? '').width) + 1);
 }
 
 /** Whether `text` already holds `line` as a line of its own. */
@@ -139,39 +148,49 @@ export default function ExplainStyleChoices({ value, onChange, disabled, label, 
     // is first shown, and once the web font has loaded (a fallback font
     // measures differently).
     const words = EXPLAIN_STYLES.map(key => t(key)).join('\n');
-    const [choicePx, setChoicePx] = useState(0);
+    const [measured, setMeasured] = useState<number[]>([]);
     useLayoutEffect(() => {
         let live = true;
-        const measure = () => { if (live) setChoicePx(widestChoicePx(ref.current)); };
+        const measure = () => { if (live) setMeasured(choiceWidthsPx(ref.current)); };
         measure();
         document.fonts?.ready.then(measure, () => { });
         return () => { live = false; };
     }, [words, remPx, shown]);
-    const cols = styleColumns(width, choicePx || CHOICE_FALLBACK_REM * remPx, GAP_REM * remPx, EXPLAIN_STYLES.length);
+    const choicePx = measured.length === EXPLAIN_STYLES.length
+        ? measured : EXPLAIN_STYLES.map(() => CHOICE_FALLBACK_REM * remPx);
+    const per = choicesPerRow(width, choicePx, GAP_REM * remPx);
+    const rows: (typeof EXPLAIN_STYLES[number])[][] = [];
+    for (let i = 0; i < EXPLAIN_STYLES.length; i += per) rows.push(EXPLAIN_STYLES.slice(i, i + per));
     return (
-        // A grid of equal columns, not a wrapping row: chips sized to their
-        // words stopped wherever each row's last one ended, leaving an empty
-        // strip beside the block and a chip alone on a line. The column count
-        // comes from the group's own width and the widest label
-        // (`styleColumns`): three and three where every label fits on one
-        // line, two by three where not, one a line on a phone. Every row runs
-        // to the right edge and the chips in a column share both edges.
-        <div ref={ref} role="group" aria-label={label} className={`grid ${COLUMNS[cols - 1]} gap-2`}>
-            {EXPLAIN_STYLES.map(key => {
-                const line = t(key);
-                const on = hasStyleLine(value, line);
-                const next = toggleStyleLine(value, line);
-                const full = !on && max !== undefined && next.length > max;
-                const Icon = on ? Check : Plus;
-                return (
-                    <Button key={key} size="sm" wrap aria-pressed={on} disabled={disabled || full}
-                        className={on ? PRESSED : undefined}
-                        icon={<Icon aria-hidden="true" className="w-4 h-4" />}
-                        onClick={() => onChange(next)}>
-                        {line}
-                    </Button>
-                );
-            })}
+        // Rows of the same number of chips, each chip starting at its own
+        // words' width and growing to fill the row. Chips sized to their words
+        // alone stopped wherever each row's last one ended, leaving an empty
+        // strip beside the block; equal columns needed the widest label's room
+        // in every column, so three across did not fit where three rows of
+        // words did. The count per row comes from the group's own width and
+        // every label measured on one line (`choicesPerRow`): three and three
+        // where both rows fit, three rows of two where not, one a line on a
+        // phone. Every row runs to the right edge; the columns need not line up.
+        <div ref={ref} role="group" aria-label={label} className="flex flex-col gap-2">
+            {rows.map(row => (
+                <div key={row[0]} className="flex gap-2">
+                    {row.map(key => {
+                        const line = t(key);
+                        const on = hasStyleLine(value, line);
+                        const next = toggleStyleLine(value, line);
+                        const full = !on && max !== undefined && next.length > max;
+                        const Icon = on ? Check : Plus;
+                        return (
+                            <Button key={key} size="sm" wrap aria-pressed={on} disabled={disabled || full}
+                                className={cx('flex-auto', on && PRESSED)}
+                                icon={<Icon aria-hidden="true" className="w-4 h-4" />}
+                                onClick={() => onChange(next)}>
+                                {line}
+                            </Button>
+                        );
+                    })}
+                </div>
+            ))}
         </div>
     );
 }
