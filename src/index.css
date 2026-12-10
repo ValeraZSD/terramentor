@@ -423,7 +423,7 @@ input[type="password"]::-ms-clear {
 /* A setting a link was pointed at (`utils/settingTarget.ts`): a ring and a
    wash in the accent, gone in under a second and a half. Inset, so a panel
    that clips its children cannot cut it; a colour fade and not a movement, so
-   it stays under reduced motion. */
+   it keeps its length under reduced motion (the rule after the reduce block). */
 /* One breath: a ring and a soft glow swell in the accent, then ebb away. The
    ring is an OUTLINE, which paints above the element's own children — a
    background tint lost to every fill inside the row (a hovered summary, a
@@ -447,6 +447,27 @@ input[type="password"]::-ms-clear {
   border-radius: 0.75rem;
   outline: 2px solid transparent;
   outline-offset: -2px;
+  animation: setting-flash 1.2s ease-in-out;
+}
+
+/* A section of a topic's card on Today (`ChapterSection`) has no side
+   padding of its own: the card's padding holds it, so a ring on its edge ran
+   through the first letter of every line. Its ring is a layer drawn out in
+   that padding instead, clear of the text, and changes no size. Square: the
+   ring's rounding on the section itself bent its divider line. */
+.chapter-section.setting-flash {
+  outline: none;
+  animation: none;
+  border-radius: 0;
+}
+.chapter-section.setting-flash::after {
+  content: '';
+  position: absolute;
+  inset: 0.25rem -0.75rem;
+  border-radius: 0.75rem;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  pointer-events: none;
   animation: setting-flash 1.2s ease-in-out;
 }
 
@@ -554,6 +575,13 @@ html[data-motion="reduce"] *:not(.drop-flash)::after {
   transition-duration: 0.01ms !important;
   transition-delay: 0s !important;
   scroll-behavior: auto !important;
+}
+/* The flash a link or a checklist step draws (`.setting-flash`) keeps its
+   length: a colour fade does not move, and ended at once it left a jump to a
+   place with nothing saying which (getting-started-gates.mjs). */
+html[data-motion="reduce"] .setting-flash,
+html[data-motion="reduce"] .chapter-section.setting-flash::after {
+  animation-duration: 1.2s !important;
 }
 
 /* Moving between screens (src/utils/screenSwap.ts): the old screen stays on

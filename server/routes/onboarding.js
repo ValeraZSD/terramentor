@@ -1,6 +1,8 @@
 // /api/onboarding: the first-run checklist.
+import { errorBody } from '../clientError.js';
 import db, { NOT_REPORTED } from '../database.js';
 import { getSetting } from '../settingsStore.js';
+import { WORK_LEAF } from '../today.js';
 import { routeTable } from './routeTable.js';
 
 const app = routeTable('onboarding');
@@ -15,9 +17,15 @@ const app = routeTable('onboarding');
 // the card retires only when every step is done.
 // So it disappears by being used, and it cannot claim you did something you
 // didn't. The copy lives on the client; the server only answers "done or not".
+// Asked again after every saved answer while the checklist shows: each
+// statement is prepared once, and each step stops at its first row instead of
+// counting a whole table.
+const stmts = {};
+const count = (sql) => (stmts[sql] ??= db.prepare(sql)).get()?.c ?? 0;
+const any = (sql) => count(`SELECT EXISTS(${sql}) c`) > 0;
+
 app.get('/api/onboarding', (req, res) => {
     try {
-        const count = (sql, ...args) => db.prepare(sql).get(...args)?.c ?? 0;
 
         // "A project of your own": a new library starts empty, so the only
         // project anyone has is one they made.
@@ -27,7 +35,7 @@ app.get('/api/onboarding', (req, res) => {
             dismissed: getSetting('onboarding_dismissed', 'false') === 'true',
             steps: {
                 project: ownProjects > 0,
-                schedule: count('SELECT COUNT(*) c FROM live_projects projects WHERE start_date IS NOT NULL AND deadline IS NOT NULL') > 0,
+                schedule: any('SELECT 1 FROM live_projects projects WHERE start_date IS NOT NULL AND deadline IS NOT NULL'),
                 // Read in ANY scope: the home stream and a course's Study page
                 // are one stream. Never from `feed_items` alone, which is a
                 // cache (a finished topic's rows go at startup, and a topic's
@@ -37,15 +45,21 @@ app.get('/api/onboarding', (req, res) => {
                 // Not the study clock's reading time: a lesson merely left on
                 // screen in an idle tab logs it, which is not reading one.
                 lesson: getSetting('first_lesson_read_at', '') !== ''
-                    || count(`SELECT COUNT(*) c FROM feed_items WHERE kind = 'lesson' AND consumed_at IS NOT NULL AND ${NOT_REPORTED()}`) > 0,
-                answer: count('SELECT COUNT(*) c FROM mastery_evidence') > 0,
-                prove: count("SELECT COUNT(*) c FROM mastery_evidence WHERE evidence_type = 'mastery_check'")
-                    + count("SELECT COUNT(*) c FROM live_nodes nodes WHERE status = 'completed'") > 0,
+                    || any(`SELECT 1 FROM feed_items WHERE kind = 'lesson' AND consumed_at IS NOT NULL AND ${NOT_REPORTED()}`),
+                answer: any('SELECT 1 FROM mastery_evidence'),
+                // "Complete a topic": a topic completed, by passing its check
+                // or by marking it done. Not a check merely taken: one failed
+                // left the step ticked beside a topic still open.
+                // A topic: a work leaf (`WORK_LEAF`), never a section or a note.
+                prove: any(`SELECT 1 FROM live_nodes n WHERE n.status = 'completed' AND ${WORK_LEAF}`),
             },
         });
     } catch (err) {
+        // An error, never "dismissed": the card asks again after each saved
+        // answer, and that answer would hide it for the visit. The card shows
+        // nothing for a first read that fails, so the feed is never blocked.
         console.error('[Onboarding] status failed:', err.message);
-        res.json({ dismissed: true, steps: {} }); // never block the feed on this
+        res.status(500).json(errorBody(err));
     }
 });
 

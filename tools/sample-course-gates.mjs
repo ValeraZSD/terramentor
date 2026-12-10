@@ -259,12 +259,11 @@ try {
 
     section('5. the checklist');
     {
-        // The sample is an imported course, which the first step names ("or
-        // import a course"); ticked, the checklist folds to one line and the
-        // sample's first lesson is what Today shows.
+        // The sample is a course added, which ticks the first step ("Add a
+        // course"); the checklist's other steps go to the sample's own cards.
         const steps = (await api('/onboarding')).body?.steps ?? {};
         check('the sample counts as a course added', steps.project === true, JSON.stringify(steps));
-        check('what was done in it counts (a lesson read, an answer, a check)', steps.lesson === true && steps.answer === true && steps.prove === true, JSON.stringify(steps));
+        check('what was done in it counts (a lesson read, an answer, a check passed)', steps.lesson === true && steps.answer === true && steps.prove === true, JSON.stringify(steps));
     }
 
     section('6. the client');
