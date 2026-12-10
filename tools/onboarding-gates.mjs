@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// tools/onboarding-gates.mjs — "Read a lesson" stays ticked once a lesson was read.
+// tools/onboarding-gates.mjs — "Read a lesson" stays ticked once a lesson was read,
+// and "Complete a topic" ticks only for a topic completed.
 //
 // Run:  node tools/onboarding-gates.mjs
 //       node tools/onboarding-gates.mjs --server <dir>   (another copy of server/,
@@ -24,7 +25,10 @@
 //     BOOT sweeps the topic's rows and the step stays ticked;
 //   - reading time on the study clock alone (a lesson left on screen) → not;
 //   - "lesson" claimed for a question row, or for no real topic → no stamp,
-//     and a replayed attempt writes none.
+//     and a replayed attempt writes none;
+//   - "Complete a topic": a check taken and FAILED, or a topic skipped, does
+//     not tick it (the card's help says "pass it and the topic is complete",
+//     and it ticked on any check taken); a topic completed does.
 // The "unticked" cases pass on the pre-fix code too: they are the controls that
 // keep the fix from passing by ticking everything.
 // No model, no network beyond loopback.
@@ -83,11 +87,8 @@ const section = (s) => console.log(`\n${s}`);
 
 const appServer = createServer(createApp());
 const port = await new Promise(ok => appServer.listen(0, '127.0.0.1', () => ok(appServer.address().port)));
-const lessonStep = async () => {
-    const r = await fetch(`http://127.0.0.1:${port}/api/onboarding`);
-    const body = await r.json();
-    return body.steps?.lesson === true;
-};
+const steps = async () => (await (await fetch(`http://127.0.0.1:${port}/api/onboarding`)).json()).steps ?? {};
+const lessonStep = async () => (await steps()).lesson === true;
 const reset = () => {
     db.prepare(`DELETE FROM settings WHERE key = 'first_lesson_read_at'`).run();
     db.prepare(`DELETE FROM feed_items`).run();
@@ -111,6 +112,31 @@ try {
         check('an empty library: unticked', !(await lessonStep()));
         lesson(topic('Alphabet'));
         check('a lesson written but not read: unticked', !(await lessonStep()));
+    }
+
+    section('"Complete a topic" ticks for a topic completed, never for a check failed');
+    {
+        const n = topic('Grammar');
+        check('nothing done: unticked', (await steps()).prove === false);
+        db.prepare(`INSERT INTO mastery_evidence (node_id, evidence_type, score, total) VALUES (?, 'mastery_check', 2, 10)`).run(n);
+        check('a check taken and failed: still unticked', (await steps()).prove === false);
+        check('…while the answers in it count as answered', (await steps()).answer === true);
+        db.prepare(`UPDATE nodes SET status = 'skipped' WHERE id = ?`).run(n);
+        check('a topic skipped: unticked', (await steps()).prove === false);
+        db.prepare(`UPDATE nodes SET status = 'completed' WHERE id = ?`).run(n);
+        check('the topic completed (a check passed, or marked done): ticked', (await steps()).prove === true);
+        db.prepare(`UPDATE nodes SET deleted_at = '2026-12-10T12:00:00.000Z' WHERE id = ?`).run(n);
+        check('…and that topic deleted (in the bin): unticked', (await steps()).prove === false);
+        db.prepare(`DELETE FROM nodes WHERE id = ?`).run(n);
+        // A section and a note are not topics: one marked completed (by an
+        // imported course file, say) is not a topic the learner completed.
+        const s = topic('Grammar section');
+        const child = Number(db.prepare(`INSERT INTO nodes (project_id, parent_id, title) VALUES (?, ?, 'Verbs')`).run(pid, s).lastInsertRowid);
+        db.prepare(`UPDATE nodes SET status = 'completed' WHERE id = ?`).run(s);
+        check('a section marked completed, its topic still open: unticked', (await steps()).prove === false);
+        const note = Number(db.prepare(`INSERT INTO nodes (project_id, title, is_note, status) VALUES (?, 'My note', 1, 'completed')`).run(pid).lastInsertRowid);
+        check('a note marked completed: unticked', (await steps()).prove === false);
+        db.prepare(`DELETE FROM nodes WHERE id IN (?, ?, ?)`).run(child, note, s);
     }
 
     section('Continue on a lesson ticks it, from any scope');
@@ -188,7 +214,9 @@ try {
 } finally {
     await new Promise(ok => appServer.close(ok));
     db.close();
-    rmSync(scratch, { recursive: true, force: true });
+    // Retries: on Windows a scanner can hold the just-closed database for a
+    // moment, and an EBUSY here would fail a run whose every check passed.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

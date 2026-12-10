@@ -1632,8 +1632,9 @@ export const api = {
 
     /** First-run checklist state — every step derived from real data, server-side. */
     getOnboarding: () => request<{ dismissed: boolean; steps: Record<string, boolean> }>('/onboarding'),
-    dismissOnboarding: () =>
-        request<{ success: boolean }>('/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed: true }) }),
+    /** `false` brings the checklist back (the Undo on its dismissal). */
+    dismissOnboarding: (dismissed = true) =>
+        request<{ success: boolean }>('/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed }) }),
 
     /** A card the assistant proposed, added on the learner's press. `existed`:
      *  that topic already had a card with this front, and nothing was added. */
