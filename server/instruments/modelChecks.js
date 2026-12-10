@@ -162,7 +162,9 @@ const firstNumber = (text) => {
 
 // ---- what the verifier sees -----------------------------------------------------------------
 
-/** The item as text, the way the learner meets it: no key, no alt (unless blind). */
+/** The item as text, the way the learner meets it: no key, no alt (unless
+ *  blind). With the picture it adds the grading tolerance, which the learner
+ *  is shown only after answering. */
 export function itemView(manifest, item, { blind = false } = {}) {
     const input = item.input || {};
     const lines = [`Question: ${item.prompt}`];
@@ -172,7 +174,7 @@ export function itemView(manifest, item, { blind = false } = {}) {
         // The grading rule the learner is held to: an estimate within the
         // tolerance is right, so a scale without ticks can still be answered.
         const tol = Number(manifest.input.tolerance);
-        if (tol > 0) lines.push(`An answer up to ${tol}${unit} away from the true value counts as right.`);
+        if (tol > 0 && !blind) lines.push(`An answer up to ${tol}${unit} away from the true value counts as right.`);
     } else if (input.kind === 'multiple_choice') {
         lines.push('Choose one option:', ...input.options.map((o) => `- ${o}`));
     } else if (input.kind === 'true_false') {

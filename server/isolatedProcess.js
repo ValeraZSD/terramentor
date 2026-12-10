@@ -60,9 +60,10 @@ export function runIsolated(modulePath, input, limits) {
 async function slotThenChild(modulePath, input, limits) {
     const slot = (await import('./extension.js')).extension().childSlot;
     if (typeof slot !== 'function') return runInChild(modulePath, input, limits);
-    // While the hook is silent a run still asks, without waiting: a hook
-    // with a slot free hands it over at once, before the zero wait ends.
-    const waitMs = hookSilent ? 0 : limits.slotWaitMs ?? SLOT_WAIT_MS;
+    // While the hook is silent a run still asks and waits a moment: a hook
+    // with a slot free hands it over after at most a short read of its own.
+    const full = limits.slotWaitMs ?? SLOT_WAIT_MS;
+    const waitMs = hookSilent ? Math.min(SILENT_WAIT_MS, full) : full;
     const release = await slotWithin(slot, { heapMb: limits.heapMb, what: path.basename(modulePath) }, waitMs);
     if (typeof release !== 'function') throw new Error('The extension hook childSlot gave no release function.');
     let released = false;
@@ -78,12 +79,14 @@ async function slotThenChild(modulePath, input, limits) {
 // slot. Every isolated run queues behind the one waiting, so a hook that
 // never answers must not hold them all.
 const SLOT_WAIT_MS = 10 * 60_000;
+// How long a run waits while the hook is silent.
+const SILENT_WAIT_MS = 250;
 
 // Set when a run's wait for the hook ran out, cleared by the hook's next
 // answer (a release, late or not, or a refusal). While it is set, the runs
-// queued behind are turned away at once instead of each waiting out a wait
-// of its own; runs queued behind children that are only running still wait
-// the full time once they reach the head.
+// queued behind wait only a moment each instead of a wait of their own;
+// runs queued behind children that are only running still wait the full
+// time once they reach the head.
 let hookSilent = false;
 
 /** The hook's release, or a refusal once `waitMs` has passed; a release that
@@ -93,9 +96,10 @@ function slotWithin(slot, ask, waitMs) {
         let late = false;
         const timer = setTimeout(() => {
             late = true;
+            if (!hookSilent) console.warn(`[isolated] childSlot gave no answer within ${Math.round(waitMs / 1000)} s; runs are turned away as busy until it answers.`);
             hookSilent = true;
             reject(Object.assign(new Error('The server is busy with other work; try again in a few minutes.'), { busy: true }));
-        }, waitMs);
+        }, Math.min(waitMs, 2 ** 31 - 1));
         Promise.resolve().then(() => slot(ask)).then((release) => {
             clearTimeout(timer);
             hookSilent = false;
@@ -107,6 +111,7 @@ function slotWithin(slot, ask, waitMs) {
             clearTimeout(timer);
             hookSilent = false;
             if (!late) reject(err);
+            else console.warn(`[isolated] childSlot refused a run that had already given up: ${err?.message || err}`);
         });
     });
 }

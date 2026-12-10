@@ -567,8 +567,10 @@ if (ready) {
     const tol = CHART.manifest.input.tolerance;
     const chartView = mc.itemView(CHART.manifest, { prompt: 'How full is the ring?', input: { kind: 'numeric' }, key: 40 });
     const exactView = mc.itemView({ ...CHART.manifest, input: { ...CHART.manifest.input, tolerance: 0 } }, { prompt: 'How full is the ring?', input: { kind: 'numeric' }, key: 40 });
-    check('a numeric item tells the verifier, as the learner, how far from the true value an answer still counts, and never the key',
+    const blindView = mc.itemView(CHART.manifest, { prompt: 'How full is the ring?', input: { kind: 'numeric' }, key: 40, alt: 'A ring.' }, { blind: true });
+    check('a numeric item tells the verifier how far from the true value an answer still counts, and never the key',
         tol > 0 && chartView.includes(`up to ${tol}`) && !/\b40\b/.test(chartView) && !/up to/.test(exactView), `${chartView} | ${exactView}`);
+    check('...but not in the blind run, which has no picture to judge it against', !/up to/.test(blindView) && blindView.includes('A ring.'), blindView);
 
     const briefs = callersWith();
     const ex = await runFive(EXPLAIN, FREE.explain, briefs);

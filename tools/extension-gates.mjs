@@ -223,14 +223,20 @@ serveIsolated(async ({ marker, fail, sleepMs }) => {
     const said = await Promise.race([Promise.all(queued), pause(8000).then(() => [])]);
     ok('runs queued behind a hook that stopped answering are all turned away within about one wait, not one wait each, and none starts a child',
         allGone && said.length === 3 && said.every((m) => /busy/i.test(m)) && [1, 2, 3].every((n) => !existsSync(marker(`queued-${n}`))), JSON.stringify({ took, said }));
+    // Still silent: a hook that has a slot free but answers after a short
+    // read of its own (not within the same tick) still hands it over.
+    const quick = [];
+    globalThis.__slot = () => new Promise((r) => { setTimeout(() => r(() => quick.push('quick')), 30); });
+    const quickRun = await runIsolated(child, { marker: marker('quick') }, { ...limits, slotWaitMs: 1500 }).catch((e) => ({ error: e.message }));
+    ok('...while it is silent, a run whose hook answers within a moment still gets its slot', quickRun?.pid > 0 && await releasedOnce(quick), JSON.stringify({ quickRun, quick }));
     for (const r of lates) r(() => released.push('late'));
     for (const end = Date.now() + 2000; released.length < lates.length && Date.now() < end;) await pause(20);
     ok('...each of them still asked the hook, and every release it hands over late is given straight back',
         lates.length === 3 && released.length === 3, JSON.stringify({ asked: lates.length, released }));
     released.length = 0;
-    globalThis.__slot = () => () => released.push('after queue');
-    const afterQueue = await runIsolated(child, { marker: marker(7) }, limits).catch((e) => ({ error: e.message }));
-    ok('...and the next run goes ahead', afterQueue?.pid > 0 && await releasedOnce(released), JSON.stringify({ afterQueue, released }));
+    globalThis.__slot = () => new Promise((r) => { setTimeout(() => r(() => released.push('after queue')), 600); });
+    const afterQueue = await runIsolated(child, { marker: marker(7) }, { ...limits, slotWaitMs: 1500 }).catch((e) => ({ error: e.message }));
+    ok('...and once the hook answers again, the next run waits its full time for a slot', afterQueue?.pid > 0 && await releasedOnce(released), JSON.stringify({ afterQueue, released }));
 
     const badSlot = join(scratch, 'bad-slot.mjs');
     writeFileSync(badSlot, 'export default { childSlot: 5 };\n');
