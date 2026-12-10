@@ -336,6 +336,30 @@ section('6. the choices fill every row: the column count divides them and fits t
     check('the six choices fill rows of one, two or three', [1, 2, 3].every(c => CHOICES.length % c === 0));
     w.close();
 }
+{
+    // The real component, measuring: every character 7px wide, no padding or
+    // icon in a DOM without styles, so the widest label ("Examples first, then
+    // the rule", 29 characters) needs 204px; three across 628px, two 416px.
+    const { w } = page();
+    let groupPx = 700;
+    Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', {
+        configurable: true, get() { return this.getAttribute('role') === 'group' ? groupPx : 0; },
+    });
+    w.OffscreenCanvas = class { getContext() { return { font: '', measureText: (s) => ({ width: s.length * 7 }) }; } };
+    const r = await welcomeAt(w, 1);
+    const cols = () => (group(w)?.className.match(/grid-cols-(\d)/) ?? [])[1];
+    check('mounted 700px wide: three and three', cols() === '3', group(w)?.className);
+    for (const [px, want, label] of [[500, '2', 'narrowed to 500px: two by three'], [300, '1', 'narrowed to 300px: one a line'], [628, '3', 'widened to exactly 628px: three and three']]) {
+        groupPx = px;
+        await w.__gate.act(async () => { w.dispatchEvent(new w.Event('resize')); await settle(); });
+        check(label, cols() === want, group(w)?.className);
+    }
+    groupPx = 627;
+    await w.__gate.act(async () => { w.dispatchEvent(new w.Event('resize')); await settle(); });
+    check('one pixel short (627px): two by three', cols() === '2', group(w)?.className);
+    w.__gate.act(() => r.unmount());
+    w.close();
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

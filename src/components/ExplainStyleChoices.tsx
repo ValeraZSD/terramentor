@@ -68,7 +68,9 @@ function widestChoicePx(group: HTMLElement | null): number {
     const ctx = new OffscreenCanvas(1, 1).getContext('2d');
     if (!ctx) return 0;
     const cs = getComputedStyle(chip);
-    ctx.font = cs.font;
+    // Built from its parts: the computed `font` shorthand is empty in some
+    // browsers, and the canvas then measures at its own 10px.
+    ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
     const px = (v: string) => parseFloat(v) || 0;
     // The icon's styled width, not its box: a group in a tab not shown yet
     // has boxes of 0, and the icon read 16px short.
