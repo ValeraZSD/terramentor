@@ -13,7 +13,6 @@ import PaceIndicator from './PaceIndicator';
 import { LABEL as VERDICT_LABEL, VerdictDot } from './plan/verdict';
 import MockExamView from './mockExam/MockExamView';
 import PhotoPractice from './PhotoPractice';
-import ScheduleModal from './ScheduleModal';
 import { LayoutGrid, CalendarClock, BarChart3, Library, Layers, Menu, BookOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { countsInCards, treeIsOneRow } from '../utils/projectShape';
@@ -473,9 +472,6 @@ export default function Workspace() {
                     )
                 )}
             </div>
-
-            {/* Schedule modal */}
-            <ScheduleModal />
         </div>
     );
 }

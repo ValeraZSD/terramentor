@@ -18,7 +18,7 @@
 //
 // Scratch library, no model, no network: a forced re-describe of a person's
 // text must return before any model is asked, which is what is checked.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -315,7 +315,8 @@ check('the refusal names its reason, for the sweep and the Describe route',
     // sends a fixed key (no picture text or language name inside it) that every
     // locale translates, and the Describe route sends that key, not the English.
     const localesDir = join(repoRoot, 'src/locales');
-    const locales = ['de', 'en', 'es', 'fr', 'it', 'ja', 'nl', 'pl', 'pt', 'ru', 'uk', 'zh']
+    // Every locale in the folder: a fixed list here missed each language added after it.
+    const locales = readdirSync(localesDir).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5))
         .map(l => [l, JSON.parse(readFileSync(join(localesDir, `${l}.json`), 'utf8'))]);
     const four = [verdict(''), verdict("I'm sorry, I can't see the image."), verdict('A chart.'), verdict('The dog is on the sofa with the cat', 'nl')];
     const missing = four.flatMap(v => locales.filter(([, t]) => !(typeof t[v.messageKey] === 'string' && t[v.messageKey].trim()))
@@ -345,6 +346,11 @@ check('...a Latin-script one is not second-guessed (Dutch and English share too 
 check('too short to tell: kept, never guessed at', verdict('Een kat', 'en').ok === true && verdict('A cat', 'nl').ok === true);
 check('a Japanese course: a description in Latin letters is refused, Japanese with an English term kept',
     refusedAs('language', 'A dog sleeping on the sofa with the cat', 'ja') && verdict('ソファで寝ている犬と、Python と書かれたマグカップ', 'ja').ok === true);
+// A script's digits are not its letters: three Thai numerals once carried an
+// English description past a Thai course's floor of three.
+check('a Thai course: English with Thai digits is refused, Thai with digits kept',
+    refusedAs('language', 'A woman is holding ๑๒๓ apples', 'th') && refusedAs('language', 'A chart of sales by month, ١٢٣ in total', 'ar')
+    && verdict('ผู้หญิงถือแอปเปิ้ล ๑๒๓ ผล', 'th').ok === true, JSON.stringify(verdict('A woman is holding ๑๒๓ apples', 'th')));
 check('Norwegian (no word list of its own): kept',
     verdict('En hund som sover på sofaen og er glad', 'nb').ok === true, JSON.stringify(verdict('En hund som sover på sofaen og er glad', 'nb')));
 check('...but English in a Norwegian course is refused', refusedAs('language', 'A dog sleeping on the sofa with the cat', 'nb'));

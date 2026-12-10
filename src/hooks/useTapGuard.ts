@@ -31,6 +31,12 @@ export function ownsItsClick(target: unknown, surface: Element | null): boolean 
     return !!hit && hit !== surface && surface.contains(hit);
 }
 
+/** Text inside `el` is selected (a drag, a double click, a long press). */
+function selectionIn(el: Element): boolean {
+    const s = window.getSelection();
+    return !!s && !s.isCollapsed && s.rangeCount > 0 && el.contains(s.getRangeAt(0).commonAncestorContainer);
+}
+
 /**
  * "This click was a TAP, not the end of a drag" — the guard every
  * click-to-do-something surface that also contains selectable text needs.
@@ -55,19 +61,28 @@ export function ownsItsClick(target: unknown, surface: Element | null): boolean 
  * @param selfOnly true for backdrops, where a click that started on a CHILD
  *        (the dialog itself) must never count. False for a surface whose own
  *        children are legitimate press targets, like a notes preview.
+ * @param letsSelectionGo true for a surface whose words are selected to be
+ *        explained (a card): a press that began with text selected inside it
+ *        only lets that selection go. A mouse clears the selection on the
+ *        press, so by the click nothing reads as selected any more.
  */
-export function useTapGuard(onTap: () => void, selfOnly = false) {
+export function useTapGuard(onTap: () => void, selfOnly = false, letsSelectionGo = false) {
     const press = useRef<{ x: number; y: number } | null>(null);
+    const held = useRef(false);
 
     const onPointerDown = useCallback((e: React.PointerEvent) => {
         press.current = selfOnly && e.target !== e.currentTarget
             ? null
             : { x: e.clientX, y: e.clientY };
-    }, [selfOnly]);
+        held.current = letsSelectionGo && selectionIn(e.currentTarget as Element);
+    }, [selfOnly, letsSelectionGo]);
 
     const onClick = useCallback((e: React.MouseEvent) => {
         const start = press.current;
         press.current = null;
+        const wasHeld = held.current;
+        held.current = false;
+        if (wasHeld) return;
         if (selfOnly && (!start || e.target !== e.currentTarget)) return;
         if (ownsItsClick(e.target, e.currentTarget as Element)) return;
         if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > TAP_SLOP_PX) return;

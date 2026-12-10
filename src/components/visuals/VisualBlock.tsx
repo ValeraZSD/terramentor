@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarning, MoreHorizontal, Brush, PenLine, Wrench, X } from 'lucide-react';
-import { loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
+import { kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
 import { isVisualBrief, isUndrawnError, type UndrawnReason } from './resolveBrief';
 import { buildSignal } from './buildWatch';
@@ -247,7 +247,7 @@ function isConnectionFailure(e: unknown): boolean {
 }
 
 const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = false, autoBuild = autoRepair, onRepaired, surface, nodeId, messageId }: VisualBlockProps) => {
-    const { t: tr } = useTranslation();
+    const { t: tr, i18n } = useTranslation();
     const num = useNumberFormat();
     const containerRef = useRef<HTMLDivElement>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
@@ -995,7 +995,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         : kind === 'widget' ? tr("Built widget (HTML)")
             : tr("Drawing (SVG)");
 
-    const label = VISUAL_KIND_LABELS[kind] ?? kind;
+    const label = tr(VISUAL_KIND_LABELS[kind] ?? kind);
+    // `?.`: the suites' stand-in `useTranslation` returns `t` alone.
+    const labelInSentence = kindInSentence(label, i18n?.resolvedLanguage ?? i18n?.language);
     const twin = useMemo(() => textTwinFor(kind, activeCode), [kind, activeCode]);
     const twinId = `visual-twin-${blockId}`;
     const sourceVisible = showSource || status === 'error';
@@ -1141,12 +1143,12 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         // The renderer's words stay on screen: they are what a
                         // bug report needs, and the only clue to WHICH fault.
                         <span className="break-words flex-1">
-                            {tr("This {{label}} couldn't be drawn because of a fault in the app, not in the {{label}} itself, so the AI can't fix it. Reloading the page may help.", { label: label.toLowerCase() })}
+                            {tr("This {{label}} couldn't be drawn because of a fault in the app, not in the {{label}} itself, so the AI can't fix it. Reloading the page may help.", { label: labelInSentence })}
                             <span className="block mt-0.5 opacity-80">{error}</span>
                         </span>
                     ) : (
                         <span className="break-words flex-1">
-                            {tr("Couldn't render this {{label}}: {{error}}", { label: label.toLowerCase(), error })}
+                            {tr("Couldn't render this {{label}}: {{error}}", { label: labelInSentence, error })}
                             {/* Its own line: after a long parse error it read as part of it. */}
                             {fixFailed && <span className="block mt-1">{tr("The AI's fix did not draw either, so the original is kept.")}</span>}
                         </span>
@@ -1170,7 +1172,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             {feedbackOpen && (
                 <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-700">
                     <label htmlFor={`vf-${blockId}`} className="block text-sm font-medium text-slate-600 dark:text-slate-300">
-                        {tr("What is wrong with this {{label}}?", { label: label.toLowerCase() })}
+                        {tr("What is wrong with this {{label}}?", { label: labelInSentence })}
                     </label>
                     <TextArea
                         id={`vf-${blockId}`}
@@ -1346,7 +1348,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     <Loader2 size={14} className="animate-spin" />
                     {repairing
                         ? <>
-                            {feedbackSent ? tr("Rebuilding") : tr("Repairing")} {label.toLowerCase()}…
+                            {feedbackSent ? tr("Rebuilding") : tr("Repairing")} {labelInSentence}…
                             {repairProgress && <span className="tabular-nums text-slate-500 dark:text-slate-300"> {repairPercent(repairProgress)}%</span>}
                             {/* The percentage can legitimately sit still for a
                                 while near the knee, or while the model is still
@@ -1359,8 +1361,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         : progressMsg
                             ? <span className="tabular-nums">{progressMsg}</span>
                             : live
-                                ? <>{tr("Generating {{label}}…", { label: label.toLowerCase() })}{' '}<span className="tabular-nums text-slate-500 dark:text-slate-300">{tr("{{length}} chars", { count: code.length, length: num(code.length) })}</span></>
-                                : tr("Rendering {{label}}…", { label: label.toLowerCase() })}
+                                ? <>{tr("Generating {{label}}…", { label: labelInSentence })}{' '}<span className="tabular-nums text-slate-500 dark:text-slate-300">{tr("{{length}} chars", { count: code.length, length: num(code.length) })}</span></>
+                                : tr("Rendering {{label}}…", { label: labelInSentence })}
                     {repairing && (
                         <Button size="sm" variant="quiet" onClick={cancelRepair} title={tr("Stop the AI fix")}>
                             {tr("Cancel")}

@@ -370,6 +370,7 @@ export default function DetailPanel() {
                                 badge="public"
                                 nodeId={selectedNodeId ?? undefined}
                                 surface={isNote ? 'material' : 'overview'}
+                                explainTitle={node?.title}
                                 placeholder={isNote
                                     ? t("Add the reading / material for this topic…")
                                     : t("Add an overview — what this covers and why…")}
@@ -527,6 +528,7 @@ export default function DetailPanel() {
                                     badge="private"
                                     nodeId={selectedNodeId ?? undefined}
                                     surface="notes"
+                                    explainTitle={node?.title}
                                     placeholder={t("Your private notes — thoughts, questions, reminders…")}
                                 />
                             </div>

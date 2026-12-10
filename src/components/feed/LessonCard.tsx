@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import ReadAloudButton from '../ui/ReadAloudButton';
 import ReadingLine from '../ui/ReadingLine';
-import SelectionExplain from './SelectionExplain';
+import { explainRegion } from '../../utils/lessonSelection';
 import { ExplainBack, PreQuestions } from './LessonPrompts';
 import { useStreamHeading } from './streamCourse';
 import { useStore } from '../../store';
@@ -286,7 +286,10 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
         // One item: the line under a weak explain-back verdict opens this
         // part's own flag.
         <ReportScope>
-        <article ref={articleRef} tabIndex={-1} className="outline-none">
+        {/* Select a piece of the text, press Explain (or, with no model, make
+            a card of a term): the one host in the layout serves this region.
+            Nothing happens on the selection alone. */}
+        <article ref={articleRef} tabIndex={-1} className="outline-none" {...explainRegion(card.nodeId, card.nodeTitle, 'lesson')}>
             {/* Where this topic picks up from, on its first part: the lesson
                 before it opens on its own page. */}
             {card.previousTopic && (
@@ -426,9 +429,6 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 </div>
             )}
             </>)}
-            {/* Select a piece of the text, press Explain (or, with no model,
-                make a card of a term). Nothing happens on the selection alone. */}
-            <SelectionExplain nodeId={card.nodeId} nodeTitle={card.nodeTitle} rootRef={articleRef} />
         </article>
         </ReportScope>
     );

@@ -23,7 +23,7 @@ Recall questions will get better at finding what you have started to forget. A t
 talk to is planned too, one that follows your accent and pronunciation and hears how you are
 doing from your voice.
 
-**More languages.** The interface comes in fourteen languages, and so do the server's own refusals,
+**More languages.** The interface comes in twenty languages, and so do the server's own refusals,
 such as a file over the size limit. Next are the messages a file reader passes on, more languages
 and native speakers reading the translations.
 

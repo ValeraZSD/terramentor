@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { ScrollText, RefreshCw, Download, Trash2 } from 'lucide-react';
 import { api, type ConnectionKind } from '../../api';
-import { k } from '../../i18n';
+import { k, currentLocale } from '../../i18n';
 import { providerOf } from './connections/providers';
 import { switchSaver } from '../../utils/switchSaver';
 import { useStore } from '../../store';
@@ -79,7 +79,7 @@ const LEVEL_DOT: Record<string, string> = {
 export default function ActivityLogPanel() {
     const { t } = useTranslation();
     const num = useNumberFormat();
-    const { t: tr, i18n } = useTranslation();
+    const { t: tr } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
 
@@ -249,7 +249,7 @@ export default function ActivityLogPanel() {
                                     <div className="flex items-center gap-2.5">
                                         <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${LEVEL_DOT[e.level] || LEVEL_DOT.info}`} aria-hidden="true" />
                                         <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">
-                                            {when(e.at, i18n.language)}
+                                            {when(e.at, currentLocale())}
                                         </span>
                                         <span className="shrink-0 w-24 truncate text-slate-600 dark:text-slate-300" title={e.event}>
                                             {e.event}

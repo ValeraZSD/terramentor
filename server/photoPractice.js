@@ -273,24 +273,36 @@ export function answerPhoto(projectId, { photo, picked, attemptId }) {
         SELECT p.*, n.project_id, n.title AS topic_title FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
         WHERE p.uuid = ? AND p.status = 'found' AND p.hash IS NOT NULL
     `).get(photo) : null;
-    const topics = row && row.project_id === projectId ? sightTopics(projectId) : [];
-    const own = topics.find(t => t.nodeId === row?.node_id);
-    if (!row || !own || !own.photos.some(p => p.uuid === row.uuid)) throw statusError(404, 'That photo is not in this course');
+    const inCourse = row && row.project_id === projectId;
+    const topics = inCourse ? sightTopics(projectId) : [];
+    // Reported photos too, read only when needed: a kind whose photos were all
+    // reported since the round began, or a photo reported since it was answered.
+    let everyTopic = null;
+    const reportedToo = () => (everyTopic ??= sightTopics(projectId, { keepReported: true }));
+    const hasPhoto = (t) => !!t?.photos.some(p => p.uuid === row.uuid);
+    // A photo reported since it was answered is looked up with the reported
+    // ones, so a retry of that answer replays it; a new answer is refused below.
+    const live = inCourse ? topics.find(t => t.nodeId === row.node_id) : null;
+    const own = hasPhoto(live) ? live : inCourse ? reportedToo().find(t => t.nodeId === row.node_id) : null;
+    if (!row || !hasPhoto(own)) throw statusError(404, 'That photo is not in this course');
     const spellings = answerSpellings(projectId);
     const kinds = sightKinds(topics, spellings);
-    const ownKind = kinds.get(keyOf(kindLabel(row, own)));
     // A kind whose photos were all reported since the round began was still
     // offered: it is a pick like any other, with no photo to set beside.
     let everyKind = null;
-    const kindOf = (key) => (typeof key === 'string' && key ? kinds.get(keyOf(key))
-        ?? (everyKind ??= sightKinds(sightTopics(projectId, { keepReported: true }), spellings)).get(keyOf(key)) : null);
+    const allKinds = () => (everyKind ??= sightKinds(reportedToo(), spellings));
+    const kindOf = (key) => (typeof key === 'string' && key ? kinds.get(keyOf(key)) ?? allKinds().get(keyOf(key)) : null);
     const pickedKind = kindOf(picked);
     // The photo's own picture may sit under an earlier topic too; it is that
-    // picture's kind that is asked (sightKinds counts a picture once).
-    const shownKind = ownKind ?? [...kinds.values()].find(k => k.photos.some(x => x.p.hash === row.hash));
+    // picture's kind that is asked (sightKinds counts a picture once). A photo
+    // reported since is named from the kinds that keep it.
+    const ownKey = keyOf(kindLabel(row, own));
+    const shownKind = kinds.get(ownKey) ?? [...kinds.values()].find(k => k.photos.some(x => x.p.hash === row.hash))
+        ?? allKinds().get(ownKey);
     const { duplicate, outcome } = recordOnce('sight', attemptId, () => {
         // Checked inside, so a retry of an answer already written replays it
-        // even if the kind it picked has gone since.
+        // even if the photo was reported or the kind it picked has gone since.
+        if (own !== live) throw statusError(404, 'That photo is not in this course');
         if (!pickedKind) throw statusError(400, 'Pick one of the topics offered');
         const correct = pickedKind.key === shownKind?.key;
         // Proof once per photo: a course keeps a few photos per kind and
