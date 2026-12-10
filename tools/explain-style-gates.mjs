@@ -349,7 +349,15 @@ section('6. the choices fill every row: the same count on each, dividing them, e
     });
     w.OffscreenCanvas = class { getContext() { return { font: '', measureText: (s) => ({ width: s.length * 7 }) }; } };
     const r = await welcomeAt(w, 1);
-    const rows = () => [...(group(w)?.children ?? [])].map(row => row.querySelectorAll('button').length).join('+');
+    // Chips between two row-end breaks are one row.
+    const rows = () => {
+        const counts = [0];
+        for (const el of group(w)?.children ?? []) {
+            if (el.hasAttribute('data-row-end')) counts.push(0);
+            else if (el.tagName === 'BUTTON') counts[counts.length - 1]++;
+        }
+        return counts.join('+');
+    };
     check('mounted 700px wide: three and three', rows() === '3+3', rows());
     for (const [px, want, label] of [[460, '3+3', 'narrowed to exactly 460px: three and three'], [459, '2+2+2', 'one pixel short (459px): three rows of two'], [311, '2+2+2', 'at 311px: still two a row'], [310, '1+1+1+1+1+1', 'at 310px: one a line']]) {
         groupPx = px;
@@ -358,6 +366,14 @@ section('6. the choices fill every row: the same count on each, dividing them, e
     }
     const order = choiceButtons(w).map(b => b.textContent.trim());
     check('the choices keep their order across rows', JSON.stringify(order) === JSON.stringify(CHOICES), JSON.stringify(order));
+    // A keyboard user's chip keeps focus when a resize regroups the rows.
+    const focused = button(w, 'Diagrams and pictures');
+    focused.focus();
+    groupPx = 700;
+    await w.__gate.act(async () => { w.dispatchEvent(new w.Event('resize')); await settle(); });
+    check('regrouped to three and three', rows() === '3+3', rows());
+    check('the focused chip is the same element and keeps focus', button(w, 'Diagrams and pictures') === focused && w.document.activeElement === focused,
+        w.document.activeElement?.textContent);
     w.__gate.act(() => r.unmount());
     w.close();
 }

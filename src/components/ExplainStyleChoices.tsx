@@ -159,8 +159,6 @@ export default function ExplainStyleChoices({ value, onChange, disabled, label, 
     const choicePx = measured.length === EXPLAIN_STYLES.length
         ? measured : EXPLAIN_STYLES.map(() => CHOICE_FALLBACK_REM * remPx);
     const per = choicesPerRow(width, choicePx, GAP_REM * remPx);
-    const rows: (typeof EXPLAIN_STYLES[number])[][] = [];
-    for (let i = 0; i < EXPLAIN_STYLES.length; i += per) rows.push(EXPLAIN_STYLES.slice(i, i + per));
     return (
         // Rows of the same number of chips, each chip starting at its own
         // words' width and growing to fill the row. Chips sized to their words
@@ -171,26 +169,31 @@ export default function ExplainStyleChoices({ value, onChange, disabled, label, 
         // every label measured on one line (`choicesPerRow`): three and three
         // where both rows fit, three rows of two where not, one a line on a
         // phone. Every row runs to the right edge; the columns need not line up.
-        <div ref={ref} role="group" aria-label={label} className="flex flex-col gap-2">
-            {rows.map(row => (
-                <div key={row[0]} className="flex gap-2">
-                    {row.map(key => {
-                        const line = t(key);
-                        const on = hasStyleLine(value, line);
-                        const next = toggleStyleLine(value, line);
-                        const full = !on && max !== undefined && next.length > max;
-                        const Icon = on ? Check : Plus;
-                        return (
-                            <Button key={key} size="sm" wrap aria-pressed={on} disabled={disabled || full}
-                                className={cx('flex-auto', on && PRESSED)}
-                                icon={<Icon aria-hidden="true" className="w-4 h-4" />}
-                                onClick={() => onChange(next)}>
-                                {line}
-                            </Button>
-                        );
-                    })}
-                </div>
-            ))}
+        //
+        // One wrapping line of chips with a full-width break after each row,
+        // not a box per row: a chip that moved to another row's box would be
+        // a new element, and the one a keyboard user had focused would lose
+        // focus when a resize changed the count. The break is the row gap.
+        <div ref={ref} role="group" aria-label={label} className="flex flex-wrap gap-x-2">
+            {EXPLAIN_STYLES.flatMap((key, i) => {
+                const line = t(key);
+                const on = hasStyleLine(value, line);
+                const next = toggleStyleLine(value, line);
+                const full = !on && max !== undefined && next.length > max;
+                const Icon = on ? Check : Plus;
+                const chip = (
+                    <Button key={key} size="sm" wrap aria-pressed={on} disabled={disabled || full}
+                        className={cx('flex-auto', on && PRESSED)}
+                        icon={<Icon aria-hidden="true" className="w-4 h-4" />}
+                        onClick={() => onChange(next)}>
+                        {line}
+                    </Button>
+                );
+                const last = i === EXPLAIN_STYLES.length - 1;
+                return (i + 1) % per === 0 && !last
+                    ? [chip, <div key={`row-end-${i}`} data-row-end aria-hidden="true" className="basis-full h-2" />]
+                    : [chip];
+            })}
         </div>
     );
 }
