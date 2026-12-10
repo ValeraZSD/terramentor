@@ -769,6 +769,16 @@ export const photosWanted = () => getSetting(PHOTO_SETTING, 'true') !== 'false';
 // ---------------------------------------------------------------------------
 
 /**
+ * At startup no run exists, so a row a stopped process left waiting is
+ * 'none', and its topic offers Look again. Returns how many rows changed;
+ * with a run going (called late), nothing is touched.
+ */
+export function settleStalePhotos() {
+    if (running.size) return 0;
+    return stmt(`UPDATE node_photos SET status = 'none' WHERE status = 'pending'`).run().changes;
+}
+
+/**
  * A topic's photo state: null when it is not learned by sight (no examples),
  * else 'pending' while a run still works on it, 'found' with at least one
  * photo, 'none' when it has none.

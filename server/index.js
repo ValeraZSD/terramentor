@@ -24,6 +24,7 @@ import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { resumePendingRecovery } from './pdfRecovery.js';
 import { resumeWordListWork } from './wordListDeck.js';
+import { settleStalePhotos } from './topicPhotos.js';
 import { startEventLoopMonitor } from './slowLog.js';
 import { isDesktop } from './desktop.js';
 import { refreshDesktopIcon } from './desktopIcon.js';
@@ -314,6 +315,10 @@ if (startsModelWork) setTimeout(() => { try { resumePendingRecovery(); } catch {
 // A word list's translations and example sentences a restart interrupted: the
 // words still waiting are kept per deck (server/wordListDeck.js).
 if (startsModelWork) setTimeout(() => { try { resumeWordListWork(); } catch { /* never fatal */ } }, 9000);
+
+// Topic photos a stopped process left waiting: no run survives a restart
+// (server/topicPhotos.js), so they read as none and offer Look again.
+try { settleStalePhotos(); } catch { /* never fatal */ }
 
 // Card media the database no longer points at. A staged import holds its blobs
 // in memory-free storage rather than in memory, so a crash or a restart between
