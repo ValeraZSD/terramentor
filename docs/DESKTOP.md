@@ -245,6 +245,17 @@ opens in your default browser instead, which ignores this choice. On Linux these
 also count when they are installed from Flathub; the app starts them with `flatpak run` and
 lets that run reach only the window's own profile folder.
 
+On Windows the installed app then checks the window it opened: a *Maximised* window that
+the browser left smaller is maximised, and the window is brought in front of
+other programs, including the one that opens after *Restart to update*. A
+window that opens at sign-in is not brought in front, so it does not take the
+keyboard from whatever you started typing in.
+
+The window's browser profile is the app's own and does not sync with a
+browser account. Edge otherwise signs a new profile in to the Windows account,
+asks about sync over the app, and opens the welcome pages of your synced
+extensions in a second window in front of it.
+
 ### No tray icon elsewhere
 
 The Windows icon exists because the launcher there is a small compiled program

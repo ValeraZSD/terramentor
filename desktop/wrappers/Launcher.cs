@@ -41,6 +41,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -51,6 +52,11 @@ static class Launcher
     [STAThread]
     static int Main(string[] args)
     {
+        // Not a start of the app: desktop/launcher.js runs this after it asked
+        // the browser for a window (WindowFront below). Before the single
+        // instance, because the app holding it is what asked.
+        if (args.Length > 0 && args[0] == WindowFront.FLAG) return WindowFront.Run(args);
+
         string root = AppDomain.CurrentDomain.BaseDirectory;
         string node = Path.Combine(root, "runtime", "node.exe");
         string script = Path.Combine(root, "desktop", "launcher.js");
@@ -87,6 +93,10 @@ static class Launcher
                 StartHidden(node, script, root, rest, opening);
                 return 0;
             }
+            // A double-click or the Start Menu started this copy, so Windows lets
+            // it take the foreground; the window comes from another process, so
+            // pass that on before asking for it.
+            WindowFront.LetAnyoneTakeForeground();
             try
             {
                 EventWaitHandle wake = EventWaitHandle.OpenExisting("Local\\" + APP + ".show." + key);
@@ -452,6 +462,9 @@ class TrayApp : ApplicationContext
     /** Show the window, through the launcher script (Launcher.StartHidden). */
     void OpenWindow()
     {
+        // A tray click is input to this process, which may hand on its right to
+        // the foreground; the window is opened by the browser.
+        WindowFront.LetAnyoneTakeForeground();
         Launcher.StartHidden(node, script, root, passthrough, null);
     }
 
@@ -499,5 +512,267 @@ class TrayApp : ApplicationContext
             if (showSignal != null) showSignal.Close();
         }
         base.Dispose(disposing);
+    }
+}
+
+/**
+ * The app's new window, maximised when that is the setting and brought in
+ * front of the person. Run as `Terramentor.exe --window-ready <profile> <mode>
+ * [--raise]` by desktop/launcher.js just before it asks the browser for the
+ * window; it writes "armed" to its output once it has noted the windows
+ * already open, and the browser is started after that.
+ *
+ * Both halves are things the launch flag alone did not get done. A window
+ * asked for with `--start-maximized` has been seen opening small at the top
+ * left of a new install's screen, and the window that "Restart to update"
+ * opens often came up BEHIND the other programs: the old window was closed,
+ * Windows gave the foreground to whatever was under it, and the new window
+ * belongs to a browser that a background process (the updater) started, which
+ * Windows does not let take the foreground. It flashed in the taskbar instead.
+ *
+ * The window is found by its browser's command line, which names the app's
+ * own profile folder (as Quit in launcher.js does), and only a window that
+ * appears after this starts is touched: one already open is the person's.
+ */
+static class WindowFront
+{
+    public const string FLAG = "--window-ready";
+    // A window found later than RAISE_MS is still maximised but left where it
+    // is: by then the person may have gone on to type in something else.
+    // EXIT_MS ends the process whatever it is waiting on, so a step never
+    // keeps Terramentor.exe open while an update replaces it.
+    const long WAIT_MS = 30000, RAISE_MS = 15000;
+    const int POLL_MS = 200, SETTLE_MS = 400, EXIT_MS = 45000;
+    const int GWL_STYLE = -16;
+    const uint GW_OWNER = 4;
+    const int WS_CAPTION = 0x00C00000, WS_MAXIMIZEBOX = 0x00010000;
+    const int SW_MAXIMIZE = 3, SW_RESTORE = 9;
+    const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    const int ProcessCommandLineInformation = 60;
+
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder name, int max);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int cmd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr info, int length, out int returned);
+
+    /** Hand this process's right to the foreground to whichever process asks
+     *  next (ASFW_ANY). Does nothing when this process has no such right. */
+    public static void LetAnyoneTakeForeground()
+    {
+        try { AllowSetForegroundWindow(0xFFFFFFFF); } catch (Exception) { /* an older Windows: the window still opens */ }
+    }
+
+    /**
+     * Exit 0 when the window was found (and its result is the one line on
+     * standard error, read by the gates and by hand), 1 when none came, 2 on
+     * a bad call. Nothing is shown either way.
+     */
+    public static int Run(string[] args)
+    {
+        if (args.Length < 3) return 2;
+        string profile = args[1];
+        string mode = args[2];
+        bool raise = Array.IndexOf(args, "--raise") >= 0;
+        Thread deadline = new Thread(delegate() { Thread.Sleep(EXIT_MS); Environment.Exit(1); });
+        deadline.IsBackground = true;
+        deadline.Start();
+        try
+        {
+            Dictionary<uint, bool> ours = new Dictionary<uint, bool>();
+            // (A Dictionary, not a HashSet: that one is in System.Core, which the
+            // build does not reference.)
+            Dictionary<IntPtr, bool> before = new Dictionary<IntPtr, bool>();
+            foreach (IntPtr w in AppWindows(profile, ours)) before[w] = true;
+            // launcher.js starts the browser on this word (or after waiting
+            // for it): from here a new window is told apart from the old ones.
+            try { Console.Out.WriteLine("armed"); Console.Out.Flush(); } catch (Exception) { /* no one is reading */ }
+            Stopwatch clock = Stopwatch.StartNew();
+            IntPtr found = IntPtr.Zero;
+            while (found == IntPtr.Zero && clock.ElapsedMilliseconds < WAIT_MS)
+            {
+                Thread.Sleep(POLL_MS);
+                foreach (IntPtr w in AppWindows(profile, ours))
+                {
+                    // The app's window is titled by its pages ("Today · Terramentor",
+                    // the launch page "Terramentor"). A tab the browser opens in
+                    // the same profile on its own (an extension's welcome page)
+                    // is a window with the browser's name at the end, and it is
+                    // not the one to maximise.
+                    if (!before.ContainsKey(w) && TitleOf(w).EndsWith(Launcher.APP, StringComparison.Ordinal)) { found = w; break; }
+                }
+            }
+            if (found == IntPtr.Zero)
+            {
+                List<string> titles = new List<string>();
+                foreach (IntPtr w in AppWindows(profile, ours)) titles.Add((before.ContainsKey(w) ? "old " : "new ") + "\"" + TitleOf(w) + "\"");
+                Console.Error.WriteLine("window-ready: no new window after " + clock.ElapsedMilliseconds + " ms; this profile's windows: "
+                    + (titles.Count == 0 ? "none" : string.Join(", ", titles.ToArray())));
+                return 1;
+            }
+            long seen = clock.ElapsedMilliseconds;
+            // The browser shows the window and then sets its state; acting in
+            // between would be undone.
+            Thread.Sleep(SETTLE_MS);
+            if (!IsWindow(found)) return 1;
+            bool maximised = false;
+            if (mode == "maximized" && !IsZoomed(found)) { ShowWindow(found, SW_MAXIMIZE); maximised = true; }
+            else if (IsIconic(found)) ShowWindow(found, SW_RESTORE);
+            string front = "not asked";
+            if (raise) front = seen <= RAISE_MS ? BringForward(found) : "too late to take the keyboard";
+            Console.Error.WriteLine("window-ready: found after " + seen + " ms; "
+                + (maximised ? "maximised it" : "state left as it opened") + "; front: " + front);
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("window-ready: " + e.Message);
+            return 1;
+        }
+    }
+
+    static string TitleOf(IntPtr w)
+    {
+        System.Text.StringBuilder title = new System.Text.StringBuilder(512);
+        GetWindowText(w, title, title.Capacity);
+        return title.ToString();
+    }
+
+    /**
+     * SetForegroundWindow first. When Windows refuses it (this process was
+     * started in the background), join the input of the thread that holds the
+     * foreground for the moment of the call: Windows then treats the request
+     * as coming from that thread, and lets go of the join straight after.
+     * Last, a mouse move of zero (below).
+     */
+    static string BringForward(IntPtr w)
+    {
+        if (GetForegroundWindow() == w) return "already";
+        SetForegroundWindow(w);
+        if (GetForegroundWindow() == w) return "set";
+        uint pid;
+        IntPtr holder = GetForegroundWindow();
+        uint theirs = holder == IntPtr.Zero ? 0 : GetWindowThreadProcessId(holder, out pid);
+        uint mine = GetCurrentThreadId();
+        bool joined = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true);
+        try
+        {
+            BringWindowToTop(w);
+            SetForegroundWindow(w);
+        }
+        finally
+        {
+            if (joined) AttachThreadInput(mine, theirs, false);
+        }
+        if (GetForegroundWindow() == w) return "set through the foreground thread";
+        // Still refused when the foreground is locked (the program in front
+        // was just used, or called LockSetForegroundWindow). Windows lets the
+        // process that sent the last input change the foreground, so send a
+        // mouse move of zero: the pointer stays where it is and no program
+        // sees a click or a key. Measured with the foreground locked: both
+        // steps above refused 2 of 2, this one brought the window forward
+        // 2 of 2. No key is sent: an Alt tap would open the menu bar of the
+        // program that had the foreground.
+        mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, UIntPtr.Zero);
+        SetForegroundWindow(w);
+        return GetForegroundWindow() == w ? "set after a zero mouse move" : "refused by Windows";
+    }
+
+    const uint MOUSEEVENTF_MOVE = 0x0001;
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+
+    /** Visible top-level browser windows with a title bar and a maximise box
+     *  (not the browser's own popups, which have an owner) whose process holds
+     *  this profile. `ours` remembers each process's answer. */
+    static List<IntPtr> AppWindows(string profile, Dictionary<uint, bool> ours)
+    {
+        List<IntPtr> found = new List<IntPtr>();
+        EnumWindows(delegate(IntPtr w, IntPtr l)
+        {
+            if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER) != IntPtr.Zero) return true;
+            int style = GetWindowLong(w, GWL_STYLE);
+            if ((style & WS_CAPTION) != WS_CAPTION || (style & WS_MAXIMIZEBOX) == 0) return true;
+            System.Text.StringBuilder cls = new System.Text.StringBuilder(64);
+            GetClassName(w, cls, cls.Capacity);
+            if (!cls.ToString().StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal)) return true;
+            uint pid;
+            GetWindowThreadProcessId(w, out pid);
+            bool holds;
+            if (!ours.TryGetValue(pid, out holds))
+            {
+                holds = NamesProfile(CommandLineOf(pid), profile);
+                ours[pid] = holds;
+            }
+            if (holds) found.Add(w);
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    /** Whether a command line carries `--user-data-dir=<profile>` for exactly
+     *  this folder: one named `...\browser-profile2` is another app's. The
+     *  value may be quoted alone (`--user-data-dir="C:\a b\p"`), which is how
+     *  Chromium writes it when it starts itself again. */
+    public static bool NamesProfile(string line, string profile)
+    {
+        if (line == null || string.IsNullOrEmpty(profile)) return false;
+        const string FLAG = "--user-data-dir=";
+        int at = 0;
+        while ((at = line.IndexOf(profile, at, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            int end = at + profile.Length;
+            string head = line.Substring(0, at);
+            bool flagged = head.EndsWith(FLAG, StringComparison.OrdinalIgnoreCase)
+                || head.EndsWith(FLAG + "\"", StringComparison.OrdinalIgnoreCase);
+            if (flagged && (end == line.Length || line[end] == '"' || line[end] == ' ')) return true;
+            at = end;
+        }
+        return false;
+    }
+
+    /** Another process's command line (Windows 8.1 and later), or null. */
+    static string CommandLineOf(uint pid)
+    {
+        IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (process == IntPtr.Zero) return null;
+        IntPtr buffer = IntPtr.Zero;
+        try
+        {
+            int size;
+            NtQueryInformationProcess(process, ProcessCommandLineInformation, IntPtr.Zero, 0, out size);
+            if (size <= 0 || size > 1 << 20) return null;
+            buffer = Marshal.AllocHGlobal(size);
+            if (NtQueryInformationProcess(process, ProcessCommandLineInformation, buffer, size, out size) != 0) return null;
+            // A UNICODE_STRING: its length in bytes, then (aligned) a pointer
+            // to the text, which sits in the same buffer.
+            int bytes = Marshal.ReadInt16(buffer) & 0xFFFF;
+            IntPtr text = Marshal.ReadIntPtr(buffer, IntPtr.Size);
+            return text == IntPtr.Zero ? null : Marshal.PtrToStringUni(text, bytes / 2);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+            CloseHandle(process);
+        }
     }
 }

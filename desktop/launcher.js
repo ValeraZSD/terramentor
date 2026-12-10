@@ -39,6 +39,7 @@ import {
     clearStaleWindowContent,
     removeAsides,
     openRequest, registerOpenFile, openFileUrl, installedBySetup, uninstallVersionUpdate, UNINSTALL_KEY,
+    windowReadyCommand,
 } from './lib.js';
 import { libraryId, resolveDataPaths } from '../server/paths.js';
 import { INSTANCE_KEY_FILE, OWNER_PROOF_HEADER, OWNER_PROOF_TTL_S, newNonce, ownerProof, provesInstance } from '../server/instanceKey.js';
@@ -313,7 +314,7 @@ function openWindow(appUrl, windowMode = DEFAULT_WINDOW_MODE) {
     const url = launchPage?.address || appUrl;
     const browser = findBrowser();
     if (!browser) return openDefault(launchPage?.address || appUrl);
-    return new Promise((done) => {
+    return armWindowStep(windowMode).then(() => new Promise((done) => {
         // On macOS this is `open -n -a <browser>.app --args …` (lib.js
         // browserCommand), so the browser is an application macOS launched
         // rather than a child of this process.
@@ -343,6 +344,39 @@ function openWindow(appUrl, windowMode = DEFAULT_WINDOW_MODE) {
         // it just opened, and every other window of the app with it, the
         // profile being one shared directory.
         child.unref();
+    }));
+}
+
+/* Windows only, packaged only (lib.js windowReadyCommand): the compiled
+ * launcher waits for the window about to be asked for, maximises it if the
+ * browser left it small, and brings it in front unless this is a start at
+ * sign-in. It starts BEFORE the browser and says "armed" once it has noted
+ * the windows already open: a browser already running this profile (a second
+ * window from the tray) shows the new window in a few hundred milliseconds,
+ * and a step started after it would count that window as an old one. Waits at
+ * most ARM_WAIT_MS for the word, so a step that never answers costs the window
+ * that long and no more. Detached and unwaited after that: a transient
+ * "already running" open exits at once, and the step ends by itself. */
+const ARM_WAIT_MS = 1500;
+function armWindowStep(windowMode) {
+    const step = windowReadyCommand({ launch, profileDir, windowMode, raise: !autostart });
+    if (!step) return Promise.resolve();
+    return new Promise((armed) => {
+        let child = null;
+        const go = () => {
+            clearTimeout(bound);
+            // Our end of the pipe only; the step writes to it once.
+            try { child?.stdout?.destroy(); } catch { /* closed already */ }
+            armed();
+        };
+        const bound = setTimeout(go, ARM_WAIT_MS);
+        try {
+            child = spawn(step.cmd, step.args, { detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+            child.stdout.once('data', go);
+            child.once('error', go);
+            child.once('exit', go);
+            child.unref();
+        } catch { go(); }
     });
 }
 
