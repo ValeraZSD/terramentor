@@ -824,8 +824,8 @@ ok('...and its searches were never sent', !archive.requests.some(r => /Hall of S
 ok('the other topic is still planned and searched', !!keptTopic && photoRows(keptTopic.id).length === 1
     && archive.requests.some(r => (r.url.searchParams.get('gsrsearch') || '').startsWith('Bulguksa temple')));
 
-// ---- 19. a follow-up that cannot start leaves nothing pending ---------------------
-section('19. Look again queued behind a run, then AI turned off: nothing is left pending');
+// ---- 21. a follow-up that cannot start leaves nothing pending ---------------------
+section('21. Look again queued behind a run, then AI turned off: nothing is left pending');
 if (busyHalls && busyRoofs && hasTable) {
     db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL WHERE node_id IN (?, ?)`).run(busyHalls.id, busyRoofs.id);
 }
