@@ -995,7 +995,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         : kind === 'widget' ? tr("Built widget (HTML)")
             : tr("Drawing (SVG)");
 
-    const label = VISUAL_KIND_LABELS[kind] ?? kind;
+    const label = tr(VISUAL_KIND_LABELS[kind] ?? kind);
     const twin = useMemo(() => textTwinFor(kind, activeCode), [kind, activeCode]);
     const twinId = `visual-twin-${blockId}`;
     const sourceVisible = showSource || status === 'error';

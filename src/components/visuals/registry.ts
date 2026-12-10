@@ -1,5 +1,6 @@
 import type { VisualPalette } from './palette';
 import type { AITaskOrigin } from '../../types';
+import { k } from '../../i18n';
 export type { VisualPalette };
 
 // Code-as-image visual system.
@@ -169,15 +170,16 @@ export const SELF_THEMING_KINDS: ReadonlySet<string> = new Set(['widget']);
  */
 export const WIDTH_FREE_KINDS: ReadonlySet<string> = new Set(['widget']);
 
+/** The English key of each kind's label, shown over the drawing through `t()`. */
 export const VISUAL_KIND_LABELS: Record<string, string> = {
-    mermaid: 'Diagram',
-    vega: 'Chart',
-    plot: 'Graph',
-    smiles: 'Molecule',
-    math: 'Math',
-    animation: 'Animation',
-    p5: 'Simulation',
-    widget: 'Interactive',
+    mermaid: k("Diagram"),
+    vega: k("Chart"),
+    plot: k("Graph"),
+    smiles: k("Molecule"),
+    math: k("Math"),
+    animation: k("Animation"),
+    p5: k("Simulation"),
+    widget: k("Interactive"),
 };
 
 /** Returns the canonical visual kind for a fence language, or null if the block is ordinary code. */
