@@ -111,6 +111,14 @@ const stubs = {
         useStore.getState = () => g.__st.state;`,
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });`,
     'navigate': `export const useAppNavigate = () => (...args) => { (globalThis.__calls ??= []).push(['navigate', ...args]); };`,
+    // The plan dialog as its host loads it: counts its own loading, draws a
+    // marker while the store says open, and fails on demand.
+    'schedule': `import { createElement } from 'react';
+        globalThis.__scheduleLoads = (globalThis.__scheduleLoads ?? 0) + 1;
+        export default function ScheduleModal() {
+            if (globalThis.__scheduleCrash) throw new Error(globalThis.__scheduleCrash);
+            return globalThis.__st.state.showScheduleModal ? createElement('div', { 'data-plan': '' }, 'Plan dialog') : null;
+        }`,
 };
 const stubPlugin = {
     name: 'stubs',
@@ -120,6 +128,7 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
         b.onResolve({ filter: /hooks\/useAppNavigate$/ }, () => ({ path: 'navigate', namespace: 'stub' }));
+        b.onResolve({ filter: /^\.\/ScheduleModal$/ }, () => ({ path: 'schedule', namespace: 'stub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: root }));
     },
 };
@@ -130,7 +139,8 @@ try {
         stdin: {
             contents: `export { default as OnboardingCard } from './src/components/feed/OnboardingCard';
                 export { stepTargets, RECHECK_MS } from './src/components/feed/onboardingSteps';
-                export { default as HelpMark } from './src/components/ui/HelpMark';`,
+                export { default as HelpMark } from './src/components/ui/HelpMark';
+                export { default as ScheduleModalHost, preloadScheduleModal } from './src/components/ScheduleModalHost';`,
             resolveDir: root, loader: 'tsx',
         },
         bundle: true, format: 'cjs', platform: 'node', outfile: out,
@@ -142,7 +152,7 @@ try {
 } catch (e) {
     console.log(`  (could not bundle: ${String(e.message).split('\n').slice(0, 3).join(' | ')})`);
 }
-const { OnboardingCard, stepTargets, HelpMark } = mod;
+const { OnboardingCard, stepTargets, HelpMark, ScheduleModalHost, preloadScheduleModal } = mod;
 // Past the card's wait before it asks again (`RECHECK_MS`), with room for the
 // answer to be drawn.
 const RECHECK = (mod.RECHECK_MS ?? 400) + 300;
@@ -545,6 +555,58 @@ if (OnboardingCard) {
 }
 
 // ---------------------------------------------------------------------------
+// 3b. The plan dialog's host: its code arrives on the first opening, never
+//     with the first screen (it put the first load over its budget).
+// ---------------------------------------------------------------------------
+console.log('\n3b. ScheduleModalHost: the plan dialog loads when first opened');
+if (ScheduleModalHost) {
+    globalThis.__calls = [];
+    globalThis.__set({ showScheduleModal: false });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const r = createRoot(host);
+    await act(() => r.render(h(ScheduleModalHost)));
+    await settle();
+    ok('closed: nothing drawn, and the dialog\'s code not loaded', host.innerHTML === '' && !globalThis.__scheduleLoads, `${host.innerHTML} loads=${globalThis.__scheduleLoads}`);
+    await act(async () => globalThis.__set({ showScheduleModal: true }));
+    await settle();
+    ok('opened: its code loads and the dialog is drawn', globalThis.__scheduleLoads === 1 && !!host.querySelector('[data-plan]'), `${host.innerHTML} loads=${globalThis.__scheduleLoads}`);
+    await act(async () => globalThis.__set({ showScheduleModal: false }));
+    await settle();
+    await act(async () => globalThis.__set({ showScheduleModal: true }));
+    await settle();
+    ok('closed and opened again: the same code, still mounted', globalThis.__scheduleLoads === 1 && !!host.querySelector('[data-plan]'));
+
+    // A module that did not arrive (the app rebuilt under an open page): the
+    // press says so and offers the reload that fixes it, once, never a loop.
+    await act(async () => globalThis.__set({ showScheduleModal: false }));
+    globalThis.__scheduleCrash = 'Failed to fetch dynamically imported module: /assets/ScheduleModal-x.js';
+    const quiet = console.error;
+    console.error = () => { };
+    try {
+        await act(async () => globalThis.__set({ showScheduleModal: true }));
+        await settle(100);
+    } finally { console.error = quiet; }
+    const errs = globalThis.__calls.filter(([n, type]) => n === 'addToast' && type === 'error');
+    ok('a dialog that fails to load: one error toast offering Reload', errs.length === 1 && errs[0][2] === 'Could not load this view' && errs[0][4]?.label === 'Reload',
+        JSON.stringify(globalThis.__calls));
+    ok('…and the dialog is closed in the store, nothing left drawn', globalThis.__calls.some(([n, show]) => n === 'setShowScheduleModal' && show === false) && host.innerHTML === '',
+        `${host.innerHTML} ${JSON.stringify(globalThis.__calls)}`);
+    // Opened again once the cause is gone: it mounts afresh.
+    globalThis.__scheduleCrash = null;
+    await act(async () => globalThis.__set({ showScheduleModal: false }));
+    await act(async () => globalThis.__set({ showScheduleModal: true }));
+    await settle();
+    ok('…and opened again afterwards, it is drawn', !!host.querySelector('[data-plan]'), host.innerHTML);
+    await act(() => r.unmount());
+    host.remove();
+    globalThis.__set({ showScheduleModal: false });
+    ok('a background fetch of its code is offered, and never throws', typeof preloadScheduleModal === 'function' && (await preloadScheduleModal().then(() => true, () => false)));
+} else {
+    ok('ScheduleModalHost bundles and mounts', false);
+}
+
+// ---------------------------------------------------------------------------
 // 4. Source checks: the plan dialog opens on Today, and the ring a step's
 //    button draws stays clear of a topic section's text.
 // ---------------------------------------------------------------------------
@@ -553,8 +615,10 @@ const layout = read('src/components/Layout.tsx');
 const workspace = read('src/components/Workspace.tsx');
 const feedView = read('src/components/feed/FeedView.tsx');
 const schedule = read('src/components/ScheduleModal.tsx');
-ok('Layout mounts the plan dialog', /<ScheduleModal\s*\/>/.test(layout));
-ok('…and Workspace no longer mounts a second copy', !/<ScheduleModal\s*\/>/.test(workspace));
+ok('Layout mounts the plan dialog through its host', /<ScheduleModalHost\s*\/>/.test(layout));
+ok('…and never imports the dialog itself (it would join the first load)', !/import\s+ScheduleModal\s+from/.test(layout));
+ok('…and Workspace no longer mounts a second copy', !/<ScheduleModal\s*\/>/.test(workspace) && !/import\s+ScheduleModal\s+from/.test(workspace));
+ok('the app fetches the dialog\'s code once the first screen is up', /preloadScheduleModal\(\)/.test(read('src/App.tsx')));
 ok('Today hands the card its targets and a way to show a card', /<OnboardingCard[^>]*targets=\{[^}]+\}[^>]*onShow=/.test(feedView.replace(/\s+/g, ' ')));
 ok('"Choose topics" goes to the course outline by address, from anywhere', /navigate\??\.?\(`\/project\/\$\{project\.id\}\/tree`\)/.test(schedule) && !/setWorkspaceView\('tree'\)/.test(schedule));
 // A topic section has no side padding: a ring on its own edge ran through
