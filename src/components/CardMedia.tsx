@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Play, Pause, Square, Volume2, ImageOff } from 'lucide-react';
 import { onActivateKey } from '../utils/a11y';
 import { currentSpeaker, localVoicesFor, speak, stopSpeaking, subscribeSpeaking, watchVoices } from '../utils/readAloud';
@@ -436,11 +436,12 @@ function MediaRegion({ media, size = 'feed', className = '' }: Props) {
  * half its own (fitPictureHeight); past that the plate scrolls as before. So
  * the back's picture is seen whole under its answer, not cut by the ratings.
  * Measured with the picture at its usual size each time, so the plate growing
- * or shrinking (a flip, a resize) fits it again without feeding on itself.
+ * or shrinking (a flip, a resize, new text) fits it again without feeding on
+ * itself. Keyed on the element: a flip can swap the <img> (the back's credit
+ * wraps it), and the new one must be fitted, not the detached old one.
  */
-function useFitInCard(ref: RefObject<HTMLImageElement | null>, on: boolean) {
+function useFitInCard(img: HTMLImageElement | null, on: boolean) {
     useLayoutEffect(() => {
-        const img = ref.current;
         const plate = img?.closest<HTMLElement>('[data-card-scroll]');
         if (!on || !img || !plate) return;
         let frame = 0;
@@ -457,20 +458,25 @@ function useFitInCard(ref: RefObject<HTMLImageElement | null>, on: boolean) {
         const watch = new ResizeObserver(later);
         watch.observe(plate);
         if (plate.firstElementChild) watch.observe(plate.firstElementChild);
+        // Shorter text on the next side leaves both boxes the same size (the
+        // content is min-h-full), so a change of content refits too.
+        const edits = new MutationObserver(later);
+        edits.observe(plate, { childList: true, subtree: true, characterData: true });
         return () => {
             cancelAnimationFrame(frame);
             watch.disconnect();
+            edits.disconnect();
             img.removeEventListener('load', later);
             img.style.maxHeight = '';
         };
-    }, [ref, on]);
+    }, [img, on]);
 }
 
 function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review' | 'preview' }) {
     const { t } = useTranslation();
     const [failed, setFailed] = useState(false);
-    const imgRef = useRef<HTMLImageElement>(null);
-    useFitInCard(imgRef, size === 'review' && !failed);
+    const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
+    useFitInCard(imgEl, size === 'review' && !failed);
     const [info, setInfo] = useState<MediaInfo | null>(null);
     useEffect(() => {
         if (!needsStoredDescription(item)) return;
@@ -494,7 +500,7 @@ function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review'
     }
     const img = (
         <img
-            ref={imgRef}
+            ref={setImgEl}
             src={srcFor(item.hash)}
             alt={alt}
             title={(!item.prompt && item.alt) || undefined}
