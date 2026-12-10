@@ -299,7 +299,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 if (r.png) drawn.push({ mime: 'image/png', base64: Buffer.from(r.png).toString('base64'), theme });
                 out.push(theme === 'light' ? JSON.stringify({ seed: at.seed, knobs: at.knobs, item: r.item }) : '');
             }
-            // Both themes drew, or neither picture is sent.
+            // A theme that failed to draw sends neither picture (above); one
+            // that drew none is said in the result.
             images.push(...drawn);
             const follow = drawn.length === 2 ? 'the light and the dark picture follow' : `the ${drawn[0]?.theme} picture follows (the other theme drew none)`;
             return drawn.length ? `Drawn (seed ${at.seed}): ${follow}.\n${out[0]}` : `The item has no picture.\n${out[0]}`;
@@ -346,7 +347,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             submitted.set(row.instrument_uuid, Math.max(submitted.get(row.instrument_uuid) ?? 0, d.submits));
             if (full.version === row.version) recordChecks(db, row.id, full);
             d.passed = full.passed;
-            const entry = saved.find((s) => s.name === d.name);
+            const entry = saved.find((s) => s.instrument === row.instrument_uuid);
             const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: full.passed, submits: d.submits };
             if (entry) Object.assign(entry, info); else saved.push(info);
             emit({ instrument: info });
@@ -388,12 +389,12 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 // A draft edited after its submit ends as the new version, unchecked.
                 const row = saveDraft(d);
                 const info = { name: d.name, instrument: row.instrument_uuid, version: row.version, kind: d.kind, passed: null, submits: d.submits };
-                const entry = saved.find((s) => s.name === d.name);
+                const entry = saved.find((s) => s.instrument === row.instrument_uuid);
                 if (entry) Object.assign(entry, info); else saved.push(info);
             } catch (e) {
-                // One entry per draft: a submitted one keeps the version it
-                // saved and says why its last text was not.
-                const entry = saved.find((s) => s.name === d.name);
+                // One entry per instrument: a submitted one keeps the version
+                // it saved and says why its draft's last text was not.
+                const entry = d.uuid ? saved.find((s) => s.instrument === d.uuid) : null;
                 if (entry) entry.unsaved = e.message;
                 else saved.push({ name: d.name, kind: d.kind, passed: null, submits: d.submits, unsaved: e.message });
             }

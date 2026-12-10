@@ -120,7 +120,8 @@ console.log('\n--- 2b. the child-process slot ---');
     const child = join(scratch, 'slot-child.mjs');
     writeFileSync(child, `import { writeFileSync } from 'node:fs';
 import { serveIsolated } from ${JSON.stringify(B + 'isolatedProcess.js')};
-serveIsolated(async ({ marker, fail }) => {
+serveIsolated(async ({ marker, fail, sleepMs }) => {
+    if (sleepMs) await new Promise((r) => { setTimeout(r, sleepMs); });
     writeFileSync(marker, 'ran');
     if (fail) throw new Error('the child says no');
     return { pid: process.pid };
@@ -199,21 +200,33 @@ serveIsolated(async ({ marker, fail }) => {
     const after = await runIsolated(child, { marker: marker(6) }, limits).catch((e) => ({ error: e.message }));
     ok('...and the next run goes ahead', after?.pid > 0 && await releasedOnce(released), JSON.stringify({ after, released }));
 
-    // Runs queued behind a stuck hook count their wait from when they were
-    // queued: the hook turns them all away within about one wait, not one each.
+    // A run queued behind a child that is only running waits its full time
+    // once it reaches the head, however long its turn took to come.
+    released.length = 0;
+    globalThis.__slot = () => new Promise((r) => { setTimeout(() => r(() => released.push('slow hook')), 50); });
+    const longRun = runIsolated(child, { marker: marker('long'), sleepMs: 1200 }, { ...limits, slotWaitMs: 400 });
+    const behind = runIsolated(child, { marker: marker('behind') }, { ...limits, slotWaitMs: 400 });
+    const [longDone, behindDone] = await Promise.all([longRun, behind].map((p) => p.catch((e) => ({ error: e.message }))));
+    for (const end = Date.now() + 5000; released.length < 2 && Date.now() < end;) await pause(20);
+    ok('a run whose turn came only after a child ran longer than its wait still gets its slot from a hook that answers in a moment',
+        longDone?.pid > 0 && behindDone?.pid > 0 && existsSync(marker('behind')) && released.length === 2, JSON.stringify({ longDone, behindDone, released }));
+
+    // Runs queued behind a hook that stopped answering are turned away at
+    // once after the first one's wait: about one wait for all, not one each.
     released.length = 0;
     const lates = [];
     globalThis.__slot = () => new Promise((r) => { lates.push(r); });
     const queuedAt = Date.now();
-    const queued = [1, 2, 3].map((n) => runIsolated(child, { marker: marker(`queued-${n}`) }, { ...limits, slotWaitMs: 600 }).then(() => 'ran', (e) => e.message));
-    const allGone = await settled(Promise.all(queued), 1400);
+    const queued = [1, 2, 3].map((n) => runIsolated(child, { marker: marker(`queued-${n}`) }, { ...limits, slotWaitMs: 1500 }).then(() => 'ran', (e) => e.message));
+    const allGone = await settled(Promise.all(queued), 3500);
     const took = Date.now() - queuedAt;
-    const said = await Promise.race([Promise.all(queued), pause(5000).then(() => [])]);
-    ok('runs queued behind a stuck hook are all turned away within about one wait, not one wait each, and none starts a child',
+    const said = await Promise.race([Promise.all(queued), pause(8000).then(() => [])]);
+    ok('runs queued behind a hook that stopped answering are all turned away within about one wait, not one wait each, and none starts a child',
         allGone && said.length === 3 && said.every((m) => /busy/i.test(m)) && [1, 2, 3].every((n) => !existsSync(marker(`queued-${n}`))), JSON.stringify({ took, said }));
     for (const r of lates) r(() => released.push('late'));
     for (const end = Date.now() + 2000; released.length < lates.length && Date.now() < end;) await pause(20);
-    ok('...and every release it hands over late is given straight back', lates.length > 0 && released.length === lates.length, JSON.stringify({ asked: lates.length, released }));
+    ok('...each of them still asked the hook, and every release it hands over late is given straight back',
+        lates.length === 3 && released.length === 3, JSON.stringify({ asked: lates.length, released }));
     released.length = 0;
     globalThis.__slot = () => () => released.push('after queue');
     const afterQueue = await runIsolated(child, { marker: marker(7) }, limits).catch((e) => ({ error: e.message }));

@@ -797,10 +797,15 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
         (json) => round([['p6', 'write_draft', { name: 'r', kind: loose.kind, manifest: loose.manifest, code: variant(loose, 'r2').code, instrument: savedAs(json) }], ['p7', 'submit', { name: 'r' }]]),
         round([['p8', 'finish', { summary: 'Moved.' }]]),
     ];
-    await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ callers: quiet }) });
+    const moved = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ callers: quiet }) });
     const p7 = toolMsgs(A.hits[2]).find((m) => m.tool_call_id === 'p7')?.content ?? '';
     check('a draft re-pointed to another instrument takes that instrument\'s count of submits, not its own',
         /NOT PASSED/.test(p7) && /submit 2 of 3/.test(p7), p7.slice(-200));
+    const firstSaved = /Saved as instrument ([\w-]+)/.exec(toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'p1')?.content ?? '')?.[1];
+    const movedTo = /Saved as instrument ([\w-]+)/.exec(p7)?.[1];
+    check('...and the build\'s result keeps both instruments, each with its own submits',
+        moved.instruments.length === 2 && moved.instruments.find((i) => i.instrument === firstSaved)?.submits === 3
+        && moved.instruments.find((i) => i.instrument === movedTo)?.submits === 2 && firstSaved !== movedTo, short(moved.instruments));
 
     // A draft edited into a copy of another instrument cannot be saved at the
     // end; it stays one entry, saying so.
