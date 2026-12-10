@@ -9,6 +9,7 @@ import { TextArea } from '../ui/Field';
 import { cx } from '../ui/vocabulary';
 import ReportItem, { ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
 import { gradeLocally } from '../../utils/grading';
+import { explainRegion } from '../../utils/lessonSelection';
 import { gotNoAnswer } from '../../utils/serverReach';
 import { useServerDown } from '../../hooks/useServerDown';
 import { UncheckedNote } from '../ConnectionLine';
@@ -21,9 +22,10 @@ import { useTranslation } from 'react-i18next';
 type PreQuestion = NonNullable<FeedLessonCard['preQuestions']>[number];
 
 /** One question asked before the part: no verdict and no key, the part is the answer. */
-function PreQuestionItem({ item, nodeId, value, onChange, disabled }: {
+function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, disabled }: {
     item: PreQuestion;
     nodeId: number;
+    nodeTitle: string;
     value: string;
     onChange: (v: string) => void;
     disabled: boolean;
@@ -34,7 +36,10 @@ function PreQuestionItem({ item, nodeId, value, onChange, disabled }: {
     return (
         // A scope of its own: the lesson's flag and this question's are two items.
         <ReportScope>
-            <div className="py-4 first:pt-0 border-t border-slate-200 dark:border-slate-700 first:border-t-0">
+            {/* Explain on the question's words (`SelectionExplain`), never its
+                answer: it gets no verdict here, and the part below answers it. */}
+            <div className="py-4 first:pt-0 border-t border-slate-200 dark:border-slate-700 first:border-t-0" data-explainable=""
+                {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: true })}>
                 <div className="flex items-start gap-2 mb-3">
                     <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={item.question.question} nodeId={nodeId} surface="feed-question" media={item.question.media} />
@@ -107,6 +112,7 @@ export function PreQuestions({ card, onDone }: { card: FeedLessonCard; onDone: (
                     key={p.feedItemId ?? p.question.uuid ?? i}
                     item={p}
                     nodeId={card.nodeId}
+                    nodeTitle={card.nodeTitle}
                     value={drafts[i]}
                     onChange={v => setDrafts(d => d.map((x, j) => (j === i ? v : x)))}
                     disabled={busy}

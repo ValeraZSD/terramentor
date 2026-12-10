@@ -141,7 +141,9 @@ app.post('/api/placement/probe/:probeId/answer', async (req, res) => {
     }
     if (!getProbeById(probeId)) return res.status(404).json(keyed('Probe not found'));
     try {
-        const result = await answerProbeQuestion(probeId, Number(questionIndex), answer);
+        // `helped`: Explain was pressed on the question before this answer
+        // (src/hooks/useExplainHelp.ts). It can only take a seed away.
+        const result = await answerProbeQuestion(probeId, Number(questionIndex), answer, { helped: req.body?.helped === true });
         const probe = getProbeById(probeId);
         res.json({ ...result, probe: publicProbe(probe) });
     } catch (error) {

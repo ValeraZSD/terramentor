@@ -7,6 +7,7 @@ import CardExtra from './CardExtra';
 import type { ReactNode } from 'react';
 import CardMedia, { CardMediaSides, CardAudioProvider, LineClipsButton, SpeakLineButton, useHasLocalVoice, type CardMediaRef } from './CardMedia';
 import { useContentLang, useCourseLanguages } from '../utils/contentLang';
+import { contentDirection } from '../utils/direction';
 import { spokenLine } from '../utils/pronunciation';
 import { lineKey, parseSpeechMarks } from '../../server/speechMarks.js';
 
@@ -75,6 +76,10 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     // answers may carry furigana whose ruby is a fraction of the body size —
     // so the body size is what decides whether the reading is legible at all.
     const big = review ? 'text-xl sm:text-2xl leading-relaxed' : 'text-base leading-relaxed';
+    // The card's lines are centred, so each box is as wide as its longest
+    // word; `anywhere` lets a word wider than the panel (a URL, a long Korean
+    // word kept whole) break rather than run off the card.
+    const wrap = '[overflow-wrap:anywhere]';
     const sideMedia = flipped ? media.back : media.front;
     // **A clip sits beside the line it was written on.** The importer records
     // that line as `at`; here each clip is matched to the line it names (with
@@ -209,7 +214,7 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     const frontSound = lineButton(front);
     const contextLines = (context ?? '').split('\n').filter(l => l.trim());
     const contextRows = contextLines.map((line, i) => (
-        <p key={i} className={`${review ? 'text-lg sm:text-xl' : 'text-sm'} max-w-lg leading-relaxed text-slate-600 dark:text-slate-300`}>
+        <p key={i} className={`${review ? 'text-lg sm:text-xl' : 'text-sm'} max-w-lg ${wrap} leading-relaxed text-slate-600 dark:text-slate-300`}>
             <span><CardText content={line} hideReadings={!flipped} tail={lineButton(line)} /></span>
         </p>
     ));
@@ -231,7 +236,7 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
                 and reads only the answer (as Anki and Quizlet do): the learner
                 heard the question a moment ago. `contents` keeps the gap. */}
             <div data-read-skip={flipped || undefined} className="contents">
-            <p dir="auto" className={`${big} max-w-lg text-slate-800 dark:text-slate-100 ${reading || rubyWord ? 'leading-[2.1]' : ''}`}>
+            <p dir={contentDirection(front)} className={`${big} max-w-lg ${wrap} text-slate-800 dark:text-slate-100 ${reading || rubyWord ? 'leading-[2.1]' : ''}`}>
                 <span>
                     {rubyWord
                         // The deck's per-kanji form of the word, rendered through the
@@ -248,7 +253,10 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
 
             {flipped && (
                 <>
-                    <p dir="auto" className={`${big} max-w-lg text-accent-fg font-medium`}>
+                    {/* Each side in the direction most of its words are in
+                        (`contentDirection`): a Persian card that opens with a Latin
+                        term stays right to left. */}
+                    <p dir={contentDirection(back)} className={`${big} max-w-lg ${wrap} text-accent-fg font-medium`}>
                         <span><CardText content={back} tail={backSound} /></span>
                     </p>
                     {/* The line divides the answer from the notes under it: no notes, no line. */}

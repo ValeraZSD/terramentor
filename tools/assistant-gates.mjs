@@ -714,6 +714,8 @@ section('the server records only the changes the client applies');
         '49', '50', '79', '80', '100', '120%', '160', '161', '200', '201', '900', '1e2', 'abc', '49.5', '79.5', '160.5', '200.5', '50%',
         '#0e7490', '#ABCDEF', '#abc', 'red2', ...accentNames, ...tintNames,
         ...LANGUAGES.flatMap(l => [l.code, l.name, l.name.toUpperCase()]), 'xx', 'English language',
+        // English names ("Persian"): the client takes them, so a change made with one is recorded.
+        ...LANGUAGES.map(l => new Intl.DisplayNames(['en'], { type: 'language' }).of(l.code)), 'ENGLISH', 'Turkish',
         ...NUMBER_STYLES.map(s => s.id), ...NUMBER_STYLES.map(s => s.id.replace(/\s/g, ' ')), '1_234.5',
     ])];
     const disagree = [];

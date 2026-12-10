@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useArrivalFocus } from '../../hooks/useArrivalFocus';
 import QuestionStem from '../QuestionStem';
 import AnswerHelp from '../AnswerHelp';
@@ -21,11 +21,28 @@ import { ReportLink, ReportScope } from '../ui/ReportItem';
 import { UncheckedNote } from '../ConnectionLine';
 import { useServerDown } from '../../hooks/useServerDown';
 import { isSlowCheck, isUnreached } from '../../utils/serverReach';
+import { explainRegion } from '../../utils/lessonSelection';
+import { useExplainHelp } from '../../hooks/useExplainHelp';
 
 export type { GradedAnswer };
 
 /** Two answers are the same try when only their spacing differs. */
 const squash = (s: string) => String(s ?? '').replace(/\s+/g, ' ').trim();
+
+/**
+ * The questions Explain was pressed on before their first answer, while the
+ * app is open: a card left and come back to is a new component, and its
+ * answer still comes after the help. Kept by who the question is, not by its
+ * object (a feed reload hands the same question down anew): its uuid (a bank
+ * question's card key holds its place in the bank, which a report shifts),
+ * else its card's key (`helpKey`), else its stem, options and answer with
+ * their code fences left out, since a repaired drawing rewrites only the code
+ * inside its fence, and two questions may share a stem around different code.
+ */
+const helpedQuestions = new Set<string>();
+const unfenced = (s: unknown) => String(s ?? '').replace(/(```|~~~)[\s\S]*?\1/g, '');
+const questionKey = (q: QuizQuestion, helpKey?: string) => q.uuid ?? helpKey
+    ?? JSON.stringify([unfenced(q.question), (q.options ?? []).map(unfenced), unfenced(q.correct_answer)]);
 
 interface Props {
     question: QuizQuestion;
@@ -46,6 +63,8 @@ interface Props {
     /** Set once the question is reported: what that did, said under the
      *  stem, and in place of the input when it was never answered. */
     reportedNote?: ReactNode;
+    /** Who this question is on screen (its feed card's key): an Explain press on a question with no uuid is kept by it. */
+    helpKey?: string;
 }
 
 /**
@@ -56,7 +75,7 @@ interface Props {
  * Both go through `gradeAnswer`, which knows which formats grade locally and
  * which through the checker, so this component knows no format by name.
  */
-export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, reportedNote }: Props) {
+export default function InlineQuestion({ question, graded = null, onGraded, nodeId, nodeTitle, projectName, projectId, surface, onRepaired, report, reportedNote, helpKey }: Props) {
     const { t } = useTranslation();
     const [draft, setDraft] = useState('');
     const [checking, setChecking] = useState(false);
@@ -69,6 +88,13 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
     const [retry, setRetry] = useState<null | 'open' | 'shown' | 'tried'>(null);
     const [second, setSecond] = useState<GradedAnswer | null>(null);
     const result = graded;
+    // Explain pressed on the question before its first answer: that answer
+    // goes up `helped` and is recorded as no evidence (`helpedQuestions`). A
+    // second try is not recorded, so help during it changes nothing, and
+    // neither does help while an answer is being checked: it went up before.
+    const regionRef = useRef<HTMLDivElement>(null);
+    const questionId = questionKey(question, helpKey);
+    useExplainHelp(regionRef, () => { if (!result && !checking) helpedQuestions.add(questionId); });
     const format = formatOf(question);
     const hint = answerHint(question, useStore(s => s.forgiveSpelling));
 
@@ -109,6 +135,9 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
 
     const grade = async (answer: string) => {
         if (!answer.trim() || result || checking) return;
+        // Read as the answer goes, and kept when no verdict comes, for the
+        // answer given again; dropped once one lands.
+        const helped = helpedQuestions.has(questionId);
         setChecking(true);
         try {
             const res = await check(answer);
@@ -119,7 +148,8 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                 setDraft(res.answer);
                 setRetry('open');
             }
-            onGraded(res);
+            helpedQuestions.delete(questionId);
+            onGraded(helped ? { ...res, helped: true } : res);
         } finally {
             setChecking(false);
         }
@@ -182,7 +212,10 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
         // One item: the flag at the stem and the line under a wrong verdict
         // open the same dialog.
         <ReportScope>
-            <div>
+            {/* Explain on selected text (`SelectionExplain`), before the
+                answer too: then, and while a second try is open, it explains
+                the selected words alone and never answers the question. */}
+            <div ref={regionRef} {...explainRegion(nodeId, nodeTitle, 'question', { unanswered: !result || open, uncounted: !result && !checking })} data-explainable="">
                 <div className="flex items-start gap-2 mb-3">
                     <div className="min-w-0 flex-1 text-base font-medium text-slate-800 dark:text-slate-100">
                         <QuestionStem content={question.question} nodeId={nodeId} surface={surface} onRepaired={onRepaired} media={question.media} />
@@ -265,6 +298,14 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                             <Mark className="w-4 h-4 shrink-0" aria-hidden="true" />
                             {headline}
                         </p>
+                        {/* Marked as any answer, and recorded as no evidence
+                            (`helped`): said right under the verdict, so a
+                            "Correct" does not read as progress made. */}
+                        {result?.helped && (
+                            <p className="text-sm text-slate-700 dark:text-slate-300 mt-1">
+                                {t("You used Explain before answering, so this answer does not count toward your progress.")}
+                            </p>
+                        )}
                         {/* Half right reads as a step, not a failure, and still
                             says plainly that it is not a right answer. */}
                         {said === 'partial' && (

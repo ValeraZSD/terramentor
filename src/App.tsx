@@ -11,6 +11,7 @@ import Layout from './components/Layout';
 import PasswordAgainDialog from './components/PasswordAgainDialog';
 import { ErrorBoundary, workspaceFallback } from './components/ErrorBoundary';
 import RouteChunk, { preloadRouteChunk } from './components/RouteChunk';
+import { preloadScheduleModal } from './components/ScheduleModalHost';
 import FeedView from './components/feed/FeedView';
 import UpdatePrompt from './components/UpdatePrompt';
 import { useDesktop } from './hooks/useDesktop';
@@ -123,6 +124,8 @@ export default function App() {
             void preloadRouteChunk(k("Projects Grid"), importProjectsGrid);
             void preloadRouteChunk(k("Settings"), importSettings);
             void preloadRouteChunk(k("Atlas"), importAtlas);
+            // The plan dialog, opened from Today's checklist as well.
+            void preloadScheduleModal();
         };
         if (typeof window.requestIdleCallback === 'function') {
             const id = window.requestIdleCallback(preload, { timeout: 2000 });

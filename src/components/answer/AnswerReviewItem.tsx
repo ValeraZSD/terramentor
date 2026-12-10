@@ -13,6 +13,7 @@ import { formatOf, answerAsText } from './formats';
 import { ReportLink, ReportScope } from '../ui/ReportItem';
 import type { RunResult } from '../../runner/protocol';
 import { questionTopic } from '../../utils/questionTopic';
+import { explainRegion } from '../../utils/lessonSelection';
 
 /**
  * One answered question, read back: the verdict, the question, what the
@@ -62,7 +63,10 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
         // One row is one item: its flag and the line under a wrong answer open
         // the same dialog. A row with no flag (the day's ledger) has no line.
         <ReportScope>
-            <div className="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700">
+            {/* Explain on its words (`SelectionExplain`): answered, so its key
+                and feedback go with the selection. */}
+            <div {...explainRegion(helpTopic.nodeId, helpTopic.nodeTitle ?? nodeTitle, 'question')} data-explainable=""
+                className="p-4 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700">
                 <div className="flex items-start gap-3">
                     <div className={`p-1 rounded-full shrink-0 ${look.badge}`}>
                         {/* Half right says so in words beside it; the icon is not read twice. */}

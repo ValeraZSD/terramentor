@@ -40,7 +40,7 @@ try {
                 + " import { fixMarkdownMathTypography, sanitizeMathText } from './src/utils/mathText';"
                 + " import { toPlainText } from './src/utils/plainMath';"
                 + ' export { fixMarkdownMathTypography, sanitizeMathText, toPlainText };'
-                + ' export const inline = (content) => renderToStaticMarkup(createElement(MathText, { content }));'
+                + ' export const inline = (content, props) => renderToStaticMarkup(createElement(MathText, { content, ...props }));'
                 // The markdown pipeline's own plugin lists (Markdown.tsx), without its fenced visuals.
                 + ' export const lesson = (content) => renderToStaticMarkup(createElement(ReactMarkdown, {'
                 + '   remarkPlugins: [remarkGfm, remarkMath, remarkBreaks], rehypePlugins: markdownRehypePlugins,'
@@ -216,6 +216,31 @@ try {
     const pua = 'Icon  and $x^2$ and \\$5';
     check('a private-use character in the text comes out as itself',
         toPlainText(pua) === 'Icon  and x² and $5', JSON.stringify(toPlainText(pua)));
+
+    // `inline`: one formula out of a line of text (Explain's quote) keeps the
+    // text style it had in its sentence; alone, a lone formula is set as display.
+    const texOf = (html) => {
+        const box = document.createElement('div');
+        box.innerHTML = html;
+        return box.querySelector('annotation')?.textContent ?? '';
+    };
+    const lone = '$2^x = 10$';
+    check('a lone formula is set in display style, as a whole option or answer is',
+        texOf(inline(lone)).startsWith('\\displaystyle'), texOf(inline(lone)));
+    check('...and with `inline` keeps its text style, as in the sentence it was quoted from',
+        texOf(inline(lone, { inline: true })) === '2^x = 10', texOf(inline(lone, { inline: true })));
+    // Card text as a selection is saved (`cardText`): a word's dollar escaped,
+    // a backslash before it too, a formula kept.
+    const joiner = new RegExp(String.fromCharCode(0x2060), 'g');
+    const card = 'In bash \\$x is not $x$, and echo \\\\\\$a costs \\$5 and \\$10.';
+    const drawn = (html) => {
+        const box = document.createElement('div');
+        box.innerHTML = html;
+        for (const k of box.querySelectorAll('.katex')) k.replaceWith(`[${k.querySelector('annotation')?.textContent}]`);
+        return box.textContent.replace(joiner, '');
+    };
+    check('card text with its words\' dollars escaped draws only the formula as maths',
+        drawn(inline(card)) === 'In bash $x is not [x], and echo \\$a costs $5 and $10.', drawn(inline(card)));
 
     console.log(`\n${pass} passed, ${fail} failed`);
     process.exitCode = fail ? 1 : 0;

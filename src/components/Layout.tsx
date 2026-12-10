@@ -19,6 +19,7 @@ import ExposedBanner from './ExposedBanner';
 import HomeScreenTip from './HomeScreenTip';
 import MasteryGateModal from './MasteryGateModal';
 import PlacementModal from './PlacementModal';
+import ScheduleModalHost from './ScheduleModalHost';
 import AnkiImportModal from './AnkiImportModal';
 import WordListModal from './WordListModal';
 import CourseUpdateModal from './CourseUpdateModal';
@@ -40,6 +41,7 @@ import { ContentLang } from '../utils/contentLang';
 import OwnLine from './ui/OwnLine';
 import { ConnectionLine } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
+import SelectionExplain from './SelectionExplain';
 
 const ASSISTANT_WIDTH_KEY = 'assistant.width';
 
@@ -697,6 +699,12 @@ export default function Layout({ children }: { children: ReactNode }) {
                 />
             )}
 
+            {/* A course's plan (start, deadline, study days): opened from the
+                course's own pages and from Today's getting-started checklist,
+                which is not inside a course. Its code loads on the first
+                opening (`ScheduleModalHost`). */}
+            <ScheduleModalHost />
+
             {/* Reachable from Settings and from the projects grid, so it is
                 mounted at the root rather than inside either. */}
             <AnkiImportModal open={ankiImportOpen} onClose={closeAnkiImport} />
@@ -717,6 +725,12 @@ export default function Layout({ children }: { children: ReactNode }) {
                 reload — at the root, because a run is reached from the dock on
                 any page and outlives the grid that started it. */}
             <CreationRunHost />
+
+            {/* Explain on selected course text, for every region that marks
+                itself (`explainRegion`): one host, so each new place a course
+                is read needs its attributes and nothing more. Not in an exam:
+                there it would be an answer key. */}
+            {!examFocus && <SelectionExplain />}
         </div>
 
         {/* Outside the app column, so a docked assistant takes real layout space

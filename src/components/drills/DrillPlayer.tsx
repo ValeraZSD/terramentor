@@ -21,6 +21,9 @@ import { focusIsLost } from '../../utils/a11y';
 import ProgressBar from '../ui/ProgressBar';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import CardMedia, { CardAudioProvider, parseCardMedia } from '../CardMedia';
+import { explainRegion } from '../../utils/lessonSelection';
+import { useExplainHelp } from '../../hooks/useExplainHelp';
+import { ownDirection } from '../../utils/direction';
 
 interface Props {
     spec: DrillSpec;
@@ -87,6 +90,10 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
     // An item left unmarked (Skip): the round answered only part of what it
     // dealt, so it is not evidence for the topic, however the rest went.
     const [skippedOne, setSkippedOne] = useState(false);
+    // Explain pressed on an item before its answer (`useExplainHelp`): the
+    // round is practice, not evidence, as with a skip.
+    const [helpedOne, setHelpedOne] = useState(false);
+    const itemArea = useRef<HTMLDivElement>(null);
     const [startedAt, setStartedAt] = useState(0);
 
     // Per-item interaction state.
@@ -153,6 +160,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         setOrder(indices);
         setFullRound(full);
         setSkippedOne(false);
+        setHelpedOne(false);
         setPos(0);
         setAnswered([]);
         setTyped('');
@@ -189,7 +197,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         // A typed check still out is for the item being left (`gradeType`).
         checkSeq.current++;
         const next = entry ? [...answered, entry] : answered;
-        const partial = skippedOne || skipped;
+        const partial = skippedOne || skipped || helpedOne;
         if (skipped) setSkippedOne(true);
         if (pos + 1 >= order.length) {
             finishRound(next, fullRound && !partial);
@@ -201,7 +209,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         setFeedback(null);
         setChecking(false);
         setAsking(false);
-    }, [answered, pos, order.length, fullRound, skippedOne, finishRound]);
+    }, [answered, pos, order.length, fullRound, skippedOne, helpedOne, finishRound]);
+    useExplainHelp(itemArea, () => { if (phase === 'playing' && !feedback) setHelpedOne(true); });
 
     const currentRef = currentItem ? refOf(currentItem) : null;
     const currentOut = !!(currentRef && reports[currentRef]);
@@ -462,7 +471,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                         <Trophy className="h-7 w-7" aria-hidden="true" />
                     </div>
                     <p className="text-3xl font-bold text-slate-900 dark:text-white tabular-nums">{correct}<span className="text-slate-500 dark:text-slate-400">/{total}</span></p>
-                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t("{{pct}}% correct", { pct })}{!fullRound ? ` ${t("· review round (not scored)")}` : skippedOne ? ` ${t("· an answer was skipped (not scored)")}` : ''}</p>
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t("{{pct}}% correct", { pct })}{!fullRound ? ` ${t("· review round (not scored)")}` : skippedOne ? ` ${t("· an answer was skipped (not scored)")}` : helpedOne ? ` ${t("· Explain was used (not scored)")}` : ''}</p>
                 </div>
 
                 <ul className="mt-5 max-h-52 overflow-y-auto space-y-1.5 pe-1">
@@ -562,7 +571,10 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
         // One item on screen: its flag and the line under "Not quite" open the
         // same dialog (and the flag's `onAsking` holds the clock for both).
         <ReportScope>
-            <div className="relative py-1">
+            {/* Explain on the item's words (`SelectionExplain`), before the
+                answer too: then it never answers it, and the round is not scored. */}
+            <div ref={itemArea} className="relative py-1" data-explainable=""
+                {...explainRegion(spec.nodeId, spec.nodeTitle ?? '', 'question', { unanswered: !feedback, uncounted: !feedback })}>
                 {/* The verdict, said: there from the first item, so the words
                     are a change a screen reader reads, emptied for the next. */}
                 <p className="sr-only" role="status">
@@ -598,7 +610,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                     {(currentItem.context || spec.promptLabel) && (
                         <p className={`mt-1 text-xs font-semibold text-slate-500 dark:text-slate-400 ${promptLong ? 'text-start' : 'text-center'}`}><MathText content={currentItem.context || spec.promptLabel || ''} /></p>
                     )}
-                    <div className={`mt-2 ${promptMedia.length ? 'mb-3' : 'mb-5'} font-semibold text-slate-900 dark:text-white break-words ${promptSize} ${promptLong ? 'text-start leading-snug' : 'text-center leading-tight'}`}>
+                    <div data-explain-unit="" className={`mt-2 ${promptMedia.length ? 'mb-3' : 'mb-5'} font-semibold text-slate-900 dark:text-white break-words ${promptSize} ${promptLong ? 'text-start leading-snug' : 'text-center leading-tight'}`}>
                         <MathText content={currentItem.prompt} />
                     </div>
                     {/* A listening card's sound IS the question: played as the
@@ -640,6 +652,8 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                     type="button"
                                     data-answer-option
                                     onClick={() => gradeChoice(option, idx)}
+                                    // Course text, laid out in its own direction (ChoiceInput).
+                                    dir={ownDirection(option)}
                                     aria-pressed={pick.confirm && !feedback ? pick.armed === idx : undefined}
                                     disabled={!!feedback}
                                     className={`flex items-center gap-3 min-h-12 rounded-xl border-2 text-base font-medium text-slate-800 dark:text-slate-100 transition ${longOptions ? 'px-3.5 py-3 text-start' : 'px-4 py-3 justify-center text-center'} ${cls}`}
