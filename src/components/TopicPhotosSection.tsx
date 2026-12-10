@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image as ImageIcon, Loader2, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
@@ -17,32 +17,49 @@ export default function TopicPhotosSection({ nodeId }: { nodeId: number }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const [data, setData] = useState<TopicPhotos | null>(null);
-    const [failed, setFailed] = useState(false);
+    const [failures, setFailures] = useState(0);
     const [asking, setAsking] = useState(false);
+    // Each read and each Look again takes a number; an answer that is not the
+    // latest is dropped, so a read sent before Look again cannot undo it.
+    const latest = useRef(0);
 
     const load = useCallback(async () => {
+        const mine = ++latest.current;
         try {
-            setData(await api.getTopicPhotos(nodeId));
-            setFailed(false);
+            const next = await api.getTopicPhotos(nodeId);
+            if (mine !== latest.current) return;
+            setData(next);
+            setFailures(0);
         } catch {
-            setFailed(true);
+            if (mine === latest.current) setFailures(n => n + 1);
         }
     }, [nodeId]);
 
-    useEffect(() => { setData(null); void load(); }, [load]);
+    useEffect(() => { setData(null); setFailures(0); void load(); }, [load]);
 
-    // A run has no stream of its own: check back while it works on this topic.
-    const pending = data?.state === 'pending';
+    // A run has no stream of its own: check back while it works on this
+    // topic, or while it is still deciding which topics get photos.
+    const pending = data?.state === 'pending' || !!data?.planning;
     useEffect(() => {
         if (!pending) return;
         const timer = setInterval(() => { void load(); }, 3000);
         return () => clearInterval(timer);
     }, [pending, load]);
 
+    // A first read that failed is tried again a few times before the section
+    // gives up, so a moment offline does not hide the photos until a reload.
+    useEffect(() => {
+        if (!failures || failures > 3 || data) return;
+        const timer = setTimeout(() => { void load(); }, 5000 * failures);
+        return () => clearTimeout(timer);
+    }, [failures, data, load]);
+
     const lookAgain = async () => {
         setAsking(true);
+        const mine = ++latest.current;
         try {
-            setData(await api.findTopicPhotos(nodeId));
+            const next = await api.findTopicPhotos(nodeId);
+            if (mine === latest.current) setData(next);
         } catch (e: any) {
             addToast('error', t("Could not look for photos"), e.message);
         } finally {
@@ -51,7 +68,7 @@ export default function TopicPhotosSection({ nodeId }: { nodeId: number }) {
     };
 
     // Not learned by sight, or not known yet: nothing to show.
-    if (failed || !data || data.state === null) return null;
+    if (!data || data.state === null) return null;
 
     return (
         <div className="pt-2 border-t border-slate-200 dark:border-slate-700" data-topic-photos={data.state}>

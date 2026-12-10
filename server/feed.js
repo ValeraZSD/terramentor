@@ -891,8 +891,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 source: 'generated',
                 saved: true,
                 readAt: p.readAt,
-                // The photos the part placed when it was first shown (topicPhotos.js).
-                ...lessonPhotoFields(f.nodeId, p.markdown, { partIndex: p.partIndex, partCount: p.partCount ?? parts.length }),
+                // The photos the part placed when it was first shown
+                // (topicPhotos.js); the strip goes on the last part saved,
+                // not the last one planned (a topic skipped early has fewer).
+                ...lessonPhotoFields(f.nodeId, p.markdown, { partIndex: p.partIndex, partCount: parts.at(-1).partIndex }),
                 ...(p.checkFault ? { checkFault: p.checkFault } : {}),
                 ...(i === 0 && previousTopic ? { previousTopic } : {}),
             });

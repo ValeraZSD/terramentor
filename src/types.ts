@@ -1101,6 +1101,8 @@ export interface TopicPhoto {
 export interface TopicPhotos {
     state: 'pending' | 'found' | 'none' | null;
     photos: TopicPhoto[];
+    /** The course's run is still deciding which topics are learned by sight. */
+    planning?: boolean;
 }
 
 /** A lesson part already read (`readLessonParts`, server/feed.js); the text

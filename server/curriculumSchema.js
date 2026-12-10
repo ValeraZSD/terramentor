@@ -779,7 +779,10 @@ function normalizeImportPhotos(photos, at, warnings) {
         const subject = words(p.subject, 160);
         if (!subject) continue;
         const photo = { subject, search: words(p.search, 160), shows: words(p.shows, 300), media: null, credit: null };
-        const media = line(p.media, 180);
+        // The archive member's name as written (a card's media rule): a
+        // plain file name, never collapsed or cut, or no photo.
+        const named = typeof p.media === 'string' ? p.media.trim() : '';
+        const media = named && named.length <= LIMITS.mediaName && !/[\\/]|\.\./.test(named) ? named : '';
         if (media) {
             const licence = line(p.licence, 80);
             const credit = {
