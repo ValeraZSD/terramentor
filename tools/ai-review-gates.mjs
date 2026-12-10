@@ -298,7 +298,7 @@ console.log('\n--- the rules file and the real git ---');
     const rules = readFileSync(join(root, '.coderabbit.yaml'), 'utf8');
     const got = excludedPatterns(rules).sort();
     const want = [
-        ...['de', 'es', 'fr', 'it', 'ja', 'nl', 'pl', 'pt', 'ru', 'uk', 'zh'].map((l) => `src/locales/${l}.json`),
+        ...['ar', 'de', 'es', 'fa', 'fr', 'hi', 'id', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'ru', 'th', 'tr', 'uk', 'vi', 'zh'].map((l) => `src/locales/${l}.json`),
         'package-lock.json', 'dist/**', 'public/icons/**', 'docs/screenshots/**',
     ].sort();
     check('the path filters read from .coderabbit.yaml are the ones it lists', JSON.stringify(got) === JSON.stringify(want), got.join(' '));
