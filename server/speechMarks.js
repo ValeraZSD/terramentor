@@ -58,6 +58,7 @@ export const SCRIPT_CLASS = Object.freeze({
     Arabic: '\\p{Script=Arabic}',
     Hebrew: '\\p{Script=Hebrew}',
     Devanagari: '\\p{Script=Devanagari}',
+    Thai: '\\p{Script=Thai}',
 });
 
 /** The scripts a catalog language is written in, or null for a language the

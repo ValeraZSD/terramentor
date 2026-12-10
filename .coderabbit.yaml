@@ -27,7 +27,7 @@ reviews:
   path_filters:
     # Machine-translated first passes; corrected by `npm run i18n:audit` and
     # the i18n gates, not by prose review. en.json is the source and stays in.
-    - '!src/locales/{de,es,fr,it,ja,nl,pl,pt,ru,uk,zh}.json'
+    - '!src/locales/{ar,de,es,fa,fr,hi,id,it,ja,ko,nl,pl,pt,ru,th,tr,uk,vi,zh}.json'
     - '!package-lock.json'
     - '!dist/**'
     - '!public/icons/**'

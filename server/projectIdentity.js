@@ -93,7 +93,7 @@ export function inLanguage(text, lang, { isName = false } = {}) {
 }
 const SCRIPT_TEST = {
     Han: /[一-鿿㐀-䶿]/, Kana: /[぀-ヿ]/, Hangul: /[가-힯]/, Cyrillic: /[Ѐ-ӿ]/,
-    Arabic: /[؀-ۿ]/, Hebrew: /[֐-׿]/, Devanagari: /[ऀ-ॿ]/,
+    Arabic: /[؀-ۿ]/, Hebrew: /[֐-׿]/, Devanagari: /[ऀ-ॿ]/, Thai: /[ก-๛]/,
 };
 
 /**

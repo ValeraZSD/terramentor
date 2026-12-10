@@ -955,8 +955,9 @@ section('Add card, mounted: what is asked, and when Add is offered');
     const deComparison = JSON.parse(readFileSync(join(repoRoot, 'src/locales/de.json'), 'utf8')).Comparison;
     check('"Generating comparison…" names the card in the interface language', /const PendingVisual[\s\S]*?const label = t\(english\);/.test(md)
         && typeof deComparison === 'string' && deComparison.trim() !== '' && deComparison !== 'Comparison');
+    // The rule itself (English only) is pinned in visual-registry-gates.
     check('…lower-cased mid-sentence only in an English interface, never by comparing a translation with the English word',
-        /startsWith\('en'\) \? label\.toLowerCase\(\) : label/.test(md) && !/label === english/.test(md));
+        /const inSentence = kindInSentence\(label, i18n\.resolvedLanguage \?\? i18n\.language\)/.test(md) && !/label === english/.test(md));
 }
 
 rmSync(scratch, { recursive: true, force: true });

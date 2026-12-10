@@ -30,6 +30,7 @@ export const SCRIPTS = [
     { name: 'Arabic', re: /[؀-ۿ]/ },
     { name: 'Hebrew', re: /[֐-׿]/ },
     { name: 'Devanagari', re: /[ऀ-ॿ]/ },
+    { name: 'Thai', re: /[ก-๛]/ },
 ];
 
 /**
@@ -226,7 +227,7 @@ export function languageDirective(lang) {
     return `Write EVERY word in ${lang.name} (${lang.endonym}) — this project is studied in ${lang.name}, regardless of what language these instructions are written in. That includes headings, worked examples, labels inside visuals, and the explanation. Established technical terms and proper nouns keep their standard form in the field; everything else is ${lang.name}. Do not translate the topic title back into English, and never switch language part-way.`;
 }
 
-const SCRIPT_WORDS = { Kana: 'kana', Hangul: 'Hangul', Cyrillic: 'Cyrillic', Arabic: 'Arabic script', Hebrew: 'Hebrew script', Devanagari: 'Devanagari' };
+const SCRIPT_WORDS = { Kana: 'kana', Hangul: 'Hangul', Cyrillic: 'Cyrillic', Arabic: 'Arabic script', Hebrew: 'Hebrew script', Devanagari: 'Devanagari', Thai: 'Thai script' };
 
 /** ", written in kana and kanji — never only in Latin letters …" for a language with its own script. */
 function scriptClause(l) {
