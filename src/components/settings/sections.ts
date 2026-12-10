@@ -47,7 +47,7 @@ export function isRenamedSection(tab: string): boolean {
 /**
  * The width, in rem, below which Settings is one pane at a time: the list,
  * then a section. Two panes need a 12rem rail, a 2rem gap and a column that
- * still reads (~31rem). Measured on Settings' own box, never the viewport:
+ * still reads (~28rem). Measured on Settings' own box, never the viewport:
  * a narrow desktop window gets the list, a phone on its side gets the rail.
  */
 export const TWO_PANE_REM = 45;
