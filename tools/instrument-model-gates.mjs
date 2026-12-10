@@ -154,6 +154,12 @@ function stub(name) {
                     { choices: [{ delta: {}, finish_reason: 'stop' }], usage: step.usage },
                 ]).map(({ usage: u, ...f }) => { if (u) usage = u; return f; });
                 for (const f of frames) res.write(`data: ${JSON.stringify(f)}\n\n`);
+                // A provider that holds the stream open after its last frame.
+                if (step.holdOpenMs) {
+                    const t = setTimeout(() => res.end(), step.holdOpenMs);
+                    res.on('close', () => clearTimeout(t));
+                    return;
+                }
                 // As OpenAI's API does: a stream's usage only when asked for,
                 // on a chunk of its own after the finish.
                 if (usage && json.stream_options?.include_usage === true) res.write(`data: ${JSON.stringify({ choices: [], usage })}\n\n`);
@@ -249,6 +255,21 @@ section('C. runtime: pinned calls, token counts, thinking level');
     const fellOver = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
     check('a stream that fails after its first figures still counts what it spent, once',
         !!fellOver.error && heard.length === 1 && heard[0].u.completion_tokens === 5, short({ e: fellOver.error?.message, heard: heard.map((h) => h.u), hits: A.hits.length }));
+
+    // Read on after the finish for its figures, a counting caller still waits
+    // no longer than the usage wait for a provider that holds the stream open.
+    reset();
+    A.plan = [{ raw: true, holdOpenMs: 8000, frames: [
+        { choices: [{ delta: { content: 'held' } }], usage: { prompt_tokens: 120, completion_tokens: 3 } },
+        { choices: [{ delta: {}, finish_reason: 'stop' }] },
+    ] }];
+    heard.length = 0;
+    const heldFrom = Date.now();
+    const held = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
+    const heldMs = Date.now() - heldFrom;
+    check(`a provider that holds the stream open after the finish keeps a counting caller about the usage wait (${ai.USAGE_WAIT.ms} ms), not until it lets go`,
+        !held.error && textOf(held.parts) === 'held' && heldMs < ai.USAGE_WAIT.ms + 3000 && heard.length === 1 && heard[0].u.completion_tokens === 3,
+        short({ heldMs, e: held.error?.message, heard: heard.map((h) => h.u) }));
 
     reset();
     A.plan = [{ raw: true, frames: [
