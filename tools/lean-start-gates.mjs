@@ -18,12 +18,12 @@
 //    from the stripped copy, since a plain start does not reach the parsers.
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
-import { strippable } from './lib/packageStrip.mjs';
+import { BUILD_TARGET, buildTarget, strippable, stripNodeModules } from './lib/packageStrip.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -143,6 +143,47 @@ console.log('\n[what the desktop package leaves out]');
     ];
     for (const p of out) check(`drops ${p}`, strippable(p) === true);
     for (const p of kept) check(`keeps ${p}`, strippable(p) === false);
+
+    // better-sqlite3 13 ships a compiled module per platform; a package keeps
+    // only the one for the platform it was built on, whichever that is.
+    const PREBUILT = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'linuxmusl-arm64', 'linuxmusl-x64', 'win32-arm64', 'win32-x64'];
+    for (const target of ['win32-x64', 'darwin-arm64', 'linux-x64']) {
+        const left = PREBUILT.filter((t) => !strippable(`better-sqlite3/prebuilds/${t}.node`, target));
+        check(`a ${target} package keeps only its own better-sqlite3 module`, left.join() === target, left.join());
+    }
+    check('better-sqlite3 build file goes (nothing compiles it in the package)', strippable('better-sqlite3/binding.gyp') === true);
+
+    // The target is the build's own Node, musl named as better-sqlite3 names it.
+    check('a glibc Linux build targets linux-x64', buildTarget('linux', 'x64', false) === 'linux-x64');
+    check('a musl Linux build targets linuxmusl-arm64', buildTarget('linux', 'arm64', true) === 'linuxmusl-arm64');
+    check('Windows and macOS have no libc in the name', buildTarget('win32', 'x64', true) === 'win32-x64' && buildTarget('darwin', 'arm64', true) === 'darwin-arm64');
+
+    // The installed package, stripped for this build: one module left, the one
+    // this Node loads, and the loaders beside it.
+    const sqliteDir = join(root, 'node_modules', 'better-sqlite3');
+    const hasPrebuilds = existsSync(join(sqliteDir, 'prebuilds'));
+    check('the installed better-sqlite3 ships prebuilt modules', hasPrebuilds);
+    const shipped = hasPrebuilds ? readdirSync(join(sqliteDir, 'prebuilds')) : [];
+    const keptHere = shipped.filter((f) => !strippable(`better-sqlite3/prebuilds/${f}`));
+    check(`this build keeps exactly ${BUILD_TARGET}.node of the shipped modules`, keptHere.join() === `${BUILD_TARGET}.node`, `${keptHere.join()} of ${shipped.join()}`);
+    const loaders = readdirSync(join(sqliteDir, 'lib')).filter((f) => f.endsWith('.js'));
+    check('every better-sqlite3 loader file stays', loaders.includes('binding.js') && loaders.every((f) => !strippable(`better-sqlite3/lib/${f}`)), loaders.join());
+
+    // A target with no shipped module stops the strip before it deletes anything.
+    const fake = mkdtempSync(join(tmpdir(), 'lean-start-gates-strip-'));
+    try {
+        mkdirSync(join(fake, 'better-sqlite3', 'prebuilds'), { recursive: true });
+        for (const t of ['linux-x64', 'win32-x64']) writeFileSync(join(fake, 'better-sqlite3', 'prebuilds', `${t}.node`), 'x');
+        let refused = false;
+        try { stripNodeModules(fake, 'win32-arm64'); } catch { refused = true; }
+        check('a strip for a platform with no shipped module refuses and deletes nothing',
+            refused && readdirSync(join(fake, 'better-sqlite3', 'prebuilds')).length === 2);
+        stripNodeModules(fake, 'win32-x64');
+        check('a strip for a shipped platform keeps only its module',
+            readdirSync(join(fake, 'better-sqlite3', 'prebuilds')).join() === 'win32-x64.node');
+    } finally {
+        rmSync(fake, { recursive: true, force: true });
+    }
 
     const build = readFileSync(join(root, 'tools', 'build-desktop.mjs'), 'utf8');
     const pruneAt = build.indexOf("run('npm', ['prune'");
