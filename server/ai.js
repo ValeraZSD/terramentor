@@ -5197,7 +5197,7 @@ Rules:
     photo_plan: (course, goal, topics, { lang = null, known = [] } = {}) => ({
         system: `You decide which topics of a course are learned BY SIGHT: the learner has to recognise things, or tell them apart, by how they look (buildings and architectural styles, plants and animals, artworks and art styles, rocks and minerals, landmarks, vehicles, tools, clothing). A topic about ideas, rules, history, grammar, procedures or skills is not learned by sight, even when its subject could be photographed.
 For each topic learned by sight, name 2 to 4 concrete, real examples that a public photo archive holds photographs of under their own name: one named building (not "a pagoda"), one species, one painting, one mineral. Prefer famous, well-photographed examples that show the topic's typical features clearly.
-The archive keeps only free works: an artwork must be out of copyright, by an artist who died more than 70 years ago, so name such works; when the best-known artists of a style died later, name an earlier artist of that style.
+The archive keeps only free works: an artwork must be out of copyright, by an artist who died more than 70 years ago, so name such works; when the best-known artists of a style died later, name an earlier artist of that style, and when the style has no such artist, give that topic fewer examples or none.
 Every example belongs to the topic it is listed under: a topic about two species gets those two, never a third added to reach a count. An example is listed under one topic only, never under two.
 CRITICAL: Output ONLY a JSON object:
 {"topics": [{"topic": <the topic's number>, "examples": [{"name": "...", "search": "...", "shows": "...", "answer": "..."}]}]}
