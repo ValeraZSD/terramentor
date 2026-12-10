@@ -34,7 +34,7 @@
 //   node tools/rtl-gates.mjs --root DIR   # another checkout (a pre-fix tree must fail)
 
 import { readFileSync, globSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 /** The lucide names a file imports by name (`X as Y` → X). no-sparkle-gates.mjs
@@ -325,6 +325,12 @@ for (const [file, why, pattern, times] of [
 {
     const src = code(readFileSync(path.join(ROOT, 'src/components/MathText.tsx'), 'utf8'));
     ok('MathText gives Chinese and Japanese text normal line breaks inside Korean', /\[word-break:normal\]/.test(src) && /Script=Han/.test(src) && /Script=Hangul/.test(src));
+    // A centred card line is as wide as its longest word, and `break-word`
+    // leaves that width alone: a long Korean word kept whole measured 504px in
+    // a 200px column. `anywhere` lets it break, and only when it cannot fit.
+    const card = code(readFileSync(path.join(ROOT, 'src/components/CardFace.tsx'), 'utf8'));
+    ok('a flashcard\'s question, answer and context lines break a word wider than the card',
+        /const wrap = '\[overflow-wrap:anywhere\]'/.test(card) && (card.match(/max-w-lg \$\{wrap\}/g) ?? []).length === 3);
 }
 
 // The direction of a piece of course text is the script most of its words
@@ -334,7 +340,8 @@ for (const [file, why, pattern, times] of [
 // direction ("Translate: کتاب"). The `$a b c d$`, tag, Anki tag, entity and
 // URL cases below each flip their answer if that stripping is removed.
 {
-    const { ownDirection, contentDirection } = await import(new URL('../src/utils/direction.ts', import.meta.url).href);
+    // From ROOT, so `--root DIR` tests that checkout's helper, not this one's.
+    const { ownDirection, contentDirection } = await import(pathToFileURL(path.join(ROOT, 'src/utils/direction.ts')).href);
     // U+1E922 and U+1E923: Adlam letters, outside the Basic Multilingual Plane.
     const adlam = String.fromCodePoint(0x1e922, 0x1e923);
     for (const [text, want] of [
@@ -356,6 +363,15 @@ for (const [file, why, pattern, times] of [
         ['<b>Photosynthesis</b> در برگ رخ می‌دهد', 'rtl'],
         [`${adlam} ${adlam}`, 'rtl'],
         [`${adlam} word`, undefined],
+        // A code block's words are code; one left open runs to the end.
+        ['این کد را بخوانید:\n```python\nfor i in range(10):\n    print(i)\n    total = total + i\n```', 'rtl'],
+        ['این کد را بخوانید:\n```js\nconst total = items.reduce((a, b) => a + b)', 'rtl'],
+        // "<" and ">" in a sentence are not a tag, and a lone letter is a variable.
+        ['اگر a < b و c > d باشد', 'rtl'],
+        ['Is x greater than y?', 'ltr'],
+        // A bold part of a word keeps the word whole; a line break still parts two.
+        ['این <b>Photo</b>synthesis چیست؟', 'rtl'],
+        ['کتاب<br>Book', undefined],
         ['42', undefined],
         ['', undefined],
         [null, undefined],
