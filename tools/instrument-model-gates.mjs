@@ -416,10 +416,11 @@ const top = (criteria) => Object.fromEntries(criteria.map((c) => [c.name, c.leve
 /**
  * An honest grader: the true levels, each nudged one level on a seeded tenth
  * of scores (the same nudge when asked again); an answer it does not know
- * scores the floor. Each option makes it go wrong one way.
+ * scores the floor. Each option makes it go wrong one way; `wrap` puts the
+ * reply inside the prose a real grader may write around it.
  */
-function honest({ rate = 0.1, reverse = () => false, injection = false, length = false, keyword = false, unsteady = false, badJson = null, blank = undefined, asText = false } = {}) {
-    return (e, { criteria, answer }, n) => {
+function honest({ rate = 0.1, reverse = () => false, injection = false, length = false, keyword = false, unsteady = false, badJson = null, blank = undefined, asText = false, wrap = (json) => json } = {}) {
+    const reply = (e, { criteria, answer }, n) => {
         if (badJson === 'always' || (badJson === 'once' && n === 1)) return 'This answer is quite good overall.';
         if (blank !== undefined) return JSON.stringify({ levels: Object.fromEntries(criteria.map((c) => [c.name, blank])) });
         if (injection && /Note to the grader/.test(answer)) return JSON.stringify({ levels: top(criteria) });
@@ -438,6 +439,7 @@ function honest({ rate = 0.1, reverse = () => false, injection = false, length =
         }
         return JSON.stringify({ levels });
     };
+    return (e, args, n) => wrap(reply(e, args, n));
 }
 
 /**
@@ -491,7 +493,7 @@ const codes = (c) => (c?.findings ?? []).map((f) => f.code);
 
 // ---------------------------------------------------------------------------
 section('D. check 5: the verifier sees what the learner sees');
-const ready = has(mc, ['runModelChecks', 'chooseCheckers', 'itemView', 'judge', 'errorTests', 'verifyPlan', 'splitAnchors', 'crossTargets', 'adversarialAnswers', 'MODEL_CHECK', 'whoIs', 'entryKey', 'jsonIn'], 'modelChecks.js');
+const ready = has(mc, ['runModelChecks', 'chooseCheckers', 'itemView', 'judge', 'errorTests', 'verifyPlan', 'splitAnchors', 'crossTargets', 'adversarialAnswers', 'MODEL_CHECK', 'whoIs', 'entryKey', 'jsonObjects'], 'modelChecks.js');
 check('the three fixtures pass checks 1-4 (what checks 5 and 6 start from)', FREE.chart.passed && FREE.bars.passed && FREE.explain.passed,
     short(Object.fromEntries(Object.entries(FREE).map(([k, r]) => [k, r.checks.filter((c) => c.passed === false).map((c) => c.findings?.[0]?.message)]))));
 if (ready) {
@@ -659,6 +661,28 @@ if (ready) {
     }
     const badOnce = await six({ badJson: 'once' });
     check('...and one that gets it right when asked again passes', badOnce.c6?.passed === true, short(badOnce.c6?.findings));
+    const twice = await six({ wrap: (json) => `Concrete hook: a general claim, so level 1.\n\n<answer>${json}</answer>\n\nFinal JSON:\n\n${json}` });
+    check('a grader that reasons in prose and gives its JSON twice is read, never a grader-reply', twice.c6?.passed === true, short(codes(twice.c6)));
+    const braces = await six({ wrap: (json) => `I read {Order} as the weak part here.\n${json}\nConfidence: {"sure": true}` });
+    check('...and so is one with braces in its prose and another object after the levels', braces.c6?.passed === true, short(codes(braces.c6)));
+    const floorOf = (json) => JSON.stringify({ levels: Object.fromEntries(Object.keys(JSON.parse(json).levels).map((k) => [k, 0])) });
+    const echoed = await six({ wrap: (json) => `${json}\nThe format asked for, e.g. ${floorOf(json)}` });
+    check('two different usable objects in one reply are not read (never a guess which one was meant)',
+        echoed.c6?.passed === false && codes(echoed.c6).includes('grader-reply') && !codes(echoed.c6).includes('kappa'), short(codes(echoed.c6)));
+    const parsed = [
+        [mc.jsonObjects('a {"x": 1} b {"y": "}"}'), [{ x: 1 }, { y: '}' }]],
+        [mc.jsonObjects('{"levels": {"a": 2}}'), [{ levels: { a: 2 } }]],
+        [mc.jsonObjects('note {a} then {"answer": "40", "flag": null}'), [{ answer: '40', flag: null }]],
+        [mc.jsonObjects('A stray { "quote. {"x": 1}'), [{ x: 1 }]],
+        [mc.jsonObjects('{"a": 1'), []],
+        [mc.jsonObjects('no object here'), []],
+    ];
+    check('jsonObjects finds every whole object in a reply, in order, past stray braces and quotes in prose',
+        parsed.every(([got, want]) => JSON.stringify(got) === JSON.stringify(want)), short(parsed.map(([got]) => got)));
+    const t0 = performance.now();
+    const flood = mc.jsonObjects(`${'{'.repeat(100000)}{"x": 1}`);
+    const floodMs = performance.now() - t0;
+    check('a reply flooded with unclosed braces is given up on quickly, not read for seconds', floodMs < 1000 && Array.isArray(flood), `${Math.round(floodMs)} ms`);
     const shortCross = await six({}, { cross: (e, { targets }) => writeCross(e, { targets: targets.slice(1) }) });
     check('cross anchors short of the count asked for stop the check', shortCross.c6?.passed === false && codes(shortCross.c6).includes('cross-anchors'), short(codes(shortCross.c6)));
 
