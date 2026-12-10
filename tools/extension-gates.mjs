@@ -179,6 +179,26 @@ serveIsolated(async ({ marker, fail }) => {
     const next = await runIsolated(child, { marker: marker(5) }, limits).catch((e) => ({ error: e.message }));
     ok('...without holding up the next run', next?.pid > 0 && await releasedOnce(released), JSON.stringify({ next, released }));
 
+    // A hook that never hands over a release would hold every later run of
+    // every kind behind it: the run waits for it only so long.
+    released.length = 0;
+    let late = null;
+    globalThis.__slot = () => new Promise((r) => { late = r; });
+    const stuckAt = marker('stuck');
+    let stuck = '';
+    const waited = runIsolated(child, { marker: stuckAt }, { ...limits, slotWaitMs: 300 }).catch((e) => { stuck = e.message; });
+    const gaveUp = await settled(waited, 3000);
+    ok('a hook that never hands over a release gives the run up after its wait, saying the machine is busy, and no child starts',
+        gaveUp && /busy/i.test(stuck) && !existsSync(stuckAt), JSON.stringify({ gaveUp, stuck }));
+    late?.(() => released.push('late'));
+    await waited;
+    ok('...and a release it hands over after that is given straight back, with still no child',
+        await releasedOnce(released) && released[0] === 'late' && !existsSync(stuckAt), JSON.stringify(released));
+    released.length = 0;
+    globalThis.__slot = () => () => released.push('after');
+    const after = await runIsolated(child, { marker: marker(6) }, limits).catch((e) => ({ error: e.message }));
+    ok('...and the next run goes ahead', after?.pid > 0 && await releasedOnce(released), JSON.stringify({ after, released }));
+
     const badSlot = join(scratch, 'bad-slot.mjs');
     writeFileSync(badSlot, 'export default { childSlot: 5 };\n');
     let refused = '';

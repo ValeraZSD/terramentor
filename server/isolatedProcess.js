@@ -40,7 +40,7 @@ let queue = Promise.resolve();
  *
  * @param {string} modulePath  absolute path of a module that calls `serveIsolated`
  * @param {*} input            anything the structured clone carries (Buffers, Maps)
- * @param {{ heapMb: number, timeoutMs: number, replyMb?: number,
+ * @param {{ heapMb: number, timeoutMs: number, replyMb?: number, slotWaitMs?: number,
  *           messages: { timeout: string, outOfMemory: string, reply: string,
  *                       stopped: (how: string) => string } }} limits
  */
@@ -60,7 +60,7 @@ export function runIsolated(modulePath, input, limits) {
 async function slotThenChild(modulePath, input, limits) {
     const slot = (await import('./extension.js')).extension().childSlot;
     if (typeof slot !== 'function') return runInChild(modulePath, input, limits);
-    const release = await slot({ heapMb: limits.heapMb, what: path.basename(modulePath) });
+    const release = await slotWithin(slot, { heapMb: limits.heapMb, what: path.basename(modulePath) }, limits.slotWaitMs ?? SLOT_WAIT_MS);
     if (typeof release !== 'function') throw new Error('The extension hook childSlot gave no release function.');
     let released = false;
     const gone = () => {
@@ -69,6 +69,32 @@ async function slotThenChild(modulePath, input, limits) {
         try { release(); } catch (err) { console.error(`[isolated] childSlot release failed: ${err?.message || err}`); }
     };
     return runInChild(modulePath, input, limits, gone);
+}
+
+// How long a run waits for the hook's slot. Every isolated run queues behind
+// the one waiting, so a hook that never answers must not hold them all.
+const SLOT_WAIT_MS = 10 * 60_000;
+
+/** The hook's release, or a refusal once `waitMs` has passed; a release that
+ *  arrives after that is handed straight back. */
+function slotWithin(slot, ask, waitMs) {
+    return new Promise((resolve, reject) => {
+        let late = false;
+        const timer = setTimeout(() => {
+            late = true;
+            reject(Object.assign(new Error('The server is busy with other work; try again in a few minutes.'), { busy: true }));
+        }, waitMs);
+        Promise.resolve().then(() => slot(ask)).then((release) => {
+            clearTimeout(timer);
+            if (!late) { resolve(release); return; }
+            if (typeof release === 'function') {
+                try { release(); } catch (err) { console.error(`[isolated] childSlot release failed: ${err?.message || err}`); }
+            }
+        }, (err) => {
+            clearTimeout(timer);
+            if (!late) reject(err);
+        });
+    });
 }
 
 function limitError(message) {
