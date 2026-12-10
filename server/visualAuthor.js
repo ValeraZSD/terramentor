@@ -7,6 +7,10 @@ import {
     finalizeAuthoredSpec,
     VISUAL_BRIEF_KINDS,
 } from './ai.js';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
 import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
 
@@ -39,9 +43,11 @@ import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts
  * in an old chat message still renders directly and costs nothing.
  */
 
-/** Cached spec for a brief, or null. */
+/** Cached spec for a brief, or null. Compiled once: the feed asks it about
+ *  every brief of every unread lesson on each pass (feedGen.pendingVisual). */
+let cachedVisualStmt = null;
 export function getCachedVisual(briefHash) {
-    return db.prepare('SELECT spec, kind FROM visual_builds WHERE brief_hash = ?').get(briefHash) || null;
+    return (cachedVisualStmt ??= db.prepare('SELECT spec, kind FROM visual_builds WHERE brief_hash = ?')).get(briefHash) || null;
 }
 
 /**
@@ -92,82 +98,54 @@ const BRIEF_FENCES = new Map([
 /**
  * Every scene brief in a lesson's Markdown, in reading order: `{ kind, brief }`.
  *
- * Read as the card's Markdown reads it, or the drawing is cached under a hash
- * the card never asks for, or drawn for a picture the card never shows. So the
- * card's own repair runs first (a visual fence the model wrapped in a ```text
- * fence is unwrapped), and the fences are CommonMark's: three or more backticks
- * or tildes open one, only a bare run of the same mark at least as long closes
- * it (a later ```p5 line does not close a ```python, nor ``` a ````text),
- * nothing inside a fence opens another, and a fence left open runs to the end
- * of its list item, or of the lesson. A fence in a list item sits at the item's
- * text and its own text loses that indentation; four columns further in (a
- * tab runs to the next multiple of four) is indented code, not a fence. A
- * space may sit before the name.
+ * Read by the card's own Markdown parser, or the drawing is cached under a
+ * hash the card never asks for, or drawn for a picture the card never shows:
+ * the card's repair first (a visual fence the model wrapped in a ```text fence
+ * is unwrapped), then remark-parse with the card's remark-gfm and remark-math
+ * (src/components/Markdown.tsx; its remark-breaks changes only line breaks in
+ * text, never a block). Every fenced code block the parse finds counts, in a
+ * list item, a quote or a table cell alike; a fence inside an HTML block or a
+ * math block, or set in as indented code, is no code block to the card and
+ * none here. A lesson with no visual fence name in it is not parsed at all,
+ * and one that has is parsed once (BRIEFS_REMEMBERED): a parse costs about
+ * 7 ms for a 4,000-character lesson, and the feed asks again on every pass.
+ * The answer is frozen, since it is shared.
  */
 export function briefsIn(markdown) {
+    const text = unwrapWrappedVisualFences(String(markdown || ''));
+    if (!MAY_HOLD_A_BRIEF.test(text)) return NO_BRIEFS;
+    const known = briefsByText.get(text);
+    if (known) return known;
     const out = [];
-    const lines = unwrapWrappedVisualFences(String(markdown || '')).split('\n').map(line => line.replace(/\r$/, ''));
-    // Indentation is counted in columns, as CommonMark counts it: a tab runs to
-    // the next multiple of four, so a tab-led line is four columns in.
-    const columnsOf = text => {
-        let col = 0;
-        for (const ch of text) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
-        return col;
+    const visit = (node) => {
+        if (node.type === 'code' && node.lang) {
+            const kind = BRIEF_FENCES.get(node.lang.toLowerCase());
+            const brief = String(node.value ?? '').trim();
+            if (kind && isVisualBrief(kind, brief)) out.push(Object.freeze({ kind, brief }));
+            return;
+        }
+        for (const child of node.children ?? []) visit(child);
     };
-    const indentOf = line => columnsOf(/^[ \t]*/.exec(line)[0]);
-    // A fence's text loses up to `n` columns of indentation; a tab that runs
-    // past `n` keeps its remaining columns as spaces.
-    const dedent = (line, n) => {
-        let col = 0;
-        let i = 0;
-        while (i < line.length && col < n && (line[i] === ' ' || line[i] === '\t')) {
-            const next = line[i] === '\t' ? col + 4 - (col % 4) : col + 1;
-            if (next > n) return ' '.repeat(next - n) + line.slice(i + 1);
-            col = next;
-            i++;
-        }
-        return line.slice(i);
-    };
-    // The column the current list item's text starts at, 0 at the top level.
-    // A line set further left ends the item. (CommonMark keeps an item open
-    // across a lazy paragraph line; read as ending it, that moves only a fence
-    // four or more columns in after one, which no lesson writes.)
-    let item = 0;
-    for (let i = 0; i < lines.length; i++) {
-        let line = lines[i];
-        if (!line.trim()) continue;
-        if (indentOf(line) < item) item = 0;
-        const marker = /^([ \t]*)([-*+]|\d{1,9}[.)])( {1,4}|\t)(?=\S)/.exec(line);
-        if (marker && columnsOf(marker[1]) - item < 4) {
-            item = columnsOf(marker[0]);
-            line = ' '.repeat(item) + line.slice(marker[0].length);
-        }
-        const open = /^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)(.*)$/.exec(line);
-        if (!open || columnsOf(open[1]) - item > 3) continue;
-        const [, pad, run, name, rest] = open;
-        // A backtick in a backtick fence's info string makes the line inline code.
-        if (run[0] === '`' && rest.includes('`')) continue;
-        const closeRun = new RegExp(`^[ \\t]*${run[0] === '`' ? '`' : '~'}{${run.length},}[ \\t]*$`);
-        const closes = l => closeRun.test(l) && indentOf(l) <= item + 3;
-        const body = [];
-        let j = i + 1;
-        for (; j < lines.length; j++) {
-            // The item ends at a line set left of its text, and its fence with it;
-            // that line is read again outside.
-            if (item && lines[j].trim() && indentOf(lines[j]) < item) { j--; break; }
-            if (closes(lines[j])) break;
-            body.push(lines[j]);
-        }
-        i = j;
-        const kind = BRIEF_FENCES.get(name.toLowerCase());
-        if (!kind) continue;
-        const indent = columnsOf(pad);
-        const text = indent ? body.map(line => dedent(line, indent)).join('\n') : body.join('\n');
-        const brief = text.trim();
-        if (isVisualBrief(kind, brief)) out.push({ kind, brief });
-    }
+    visit(parseMarkdown(text));
+    Object.freeze(out);
+    briefsByText.set(text, out);
+    if (briefsByText.size > BRIEFS_REMEMBERED) briefsByText.delete(briefsByText.keys().next().value);
     return out;
 }
+
+const NO_BRIEFS = Object.freeze([]);
+// Lessons parsed, by their text (an edited lesson is a new key), oldest first.
+const BRIEFS_REMEMBERED = 500;
+const briefsByText = new Map();
+
+// The parser is built once: a processor parses any number of documents.
+let markdownParser = null;
+const parseMarkdown = (text) => (markdownParser ??= unified().use(remarkParse).use(remarkGfm).use(remarkMath)).parse(text);
+
+// A fence opener naming a visual kind somewhere in the text (a quote's `>` or a
+// list marker may sit before it). Most lessons have none and skip the parse.
+const MAY_HOLD_A_BRIEF = new RegExp(
+    `(?:\`{3,}|~{3,})[ \\t]*(?:${[...BRIEF_FENCES.keys()].map(name => name.replace(/[-]/g, '\\-')).join('|')})(?![\\w-])`, 'i');
 
 /**
  * Compile a brief into a finished spec and cache it.

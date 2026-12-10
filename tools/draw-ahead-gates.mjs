@@ -31,6 +31,11 @@
 //   4. The feed's task carries the build key while it draws, so a card already
 //      on screen sees its drawing start and looks again.
 //   5. runBurst asks for it in the right places (asserted at source).
+//   6. The burst's step (`drawAheadStep`): an endpoint that still fails after
+//      the retry pauses drawing ahead (longer each time in a row) instead of
+//      backing the whole burst off, so lessons are still written; a refused
+//      key is thrown and recorded against no brief; each drawing spends one
+//      of the hour's unasked builds, and with the hour spent nothing is drawn.
 //
 // Deterministic: a scratch library, a stub model on loopback through the
 // app's own AI_BASE_URL override; nothing reaches a real model.
@@ -43,6 +48,11 @@ import { createServer } from 'node:http';
 const scratch = mkdtempSync(join(tmpdir(), 'draw-ahead-gates-'));
 process.env.DB_PATH = join(scratch, 'gate.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
+// The keys and the password follow the scratch library, not a SECRETS_PATH
+// this shell inherited (a password there turns the endpoint check's POST into
+// a 401); and no desktop owner-proof mode, which a bare loopback POST lacks.
+process.env.SECRETS_PATH = join(scratch, 'gate.secrets.json');
+delete process.env.TERRAMENTOR_DESKTOP;
 
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
@@ -68,6 +78,7 @@ setTimeout(() => {
 //   junk   words, no <svg> and no setup(): the model got the drawing wrong
 //   busy   HTTP 503 every time: the endpoint, not the brief
 //   gateway HTTP 504 with no word recordBuildFailure knows as an outage
+//   refused HTTP 401 "Invalid API key": the account, not the brief
 //   hold   streams a first chunk, then waits for `release()` (which lets
 //          every held call go, so a second call made by mistake cannot hang)
 // and `busyFor`: whatever the mode, the next N calls answer 503 first.
@@ -99,8 +110,15 @@ const stub = createServer((req, res) => {
             return;
         }
         if (mode === 'gateway') {
-            res.writeHead(504, { 'content-type': 'application/json' });
+            // retry-after 0: the AI layer's own tries come at once, so the
+            // gate waits only for the feed's retry.
+            res.writeHead(504, { 'content-type': 'application/json', 'retry-after': '0' });
             res.end('{"error":{"message":"stub: upstream error"}}');
+            return;
+        }
+        if (mode === 'refused') {
+            res.writeHead(401, { 'content-type': 'application/json' });
+            res.end('{"error":{"message":"Invalid API key"}}');
             return;
         }
         const held = mode === 'hold';
@@ -138,7 +156,7 @@ setSetting('ai_enabled', 'true');
 // The model gate sizes a model it knows; this stub it does not, so it is told.
 setSetting('visual_tier', 'full');
 
-const { pendingVisual } = await import(B + 'feedGen.js');
+const { pendingVisual, drawAheadStep, resetDrawAheadPauseForTest } = await import(B + 'feedGen.js');
 const { drawAhead, drawingAhead } = await import(B + 'drawAhead.js');
 const { getCachedVisual, visualBriefHash } = await import(B + 'visualAuthor.js');
 const vb = await import(B + 'visualBuilds.js');
@@ -263,6 +281,10 @@ eq('…and finds a brief under each of them', found, clientFences);
 // text and the drawing is cached under the hash the card asks for.
 const markdownSrc = readFileSync(new URL('../src/components/Markdown.tsx', import.meta.url), 'utf8');
 check('source: the card still parses with remark-gfm, remark-math and remark-breaks (the plugins this check renders with)', markdownSrc.includes('remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}'));
+// The server parses with the same parser and the two plugins that shape blocks
+// (remark-breaks changes only line breaks inside text).
+const visualAuthorSrc = readFileSync(new URL('../server/visualAuthor.js', import.meta.url), 'utf8');
+check('source: briefsIn parses with remark-parse, remark-gfm and remark-math, as the card does', visualAuthorSrc.includes('unified().use(remarkParse).use(remarkGfm).use(remarkMath)'));
 // The card first unwraps a visual fence the model wrapped in another fence;
 // this check runs the same repair before it renders.
 check('source: the card still unwraps a wrapped visual fence before it parses (this check does the same)', markdownSrc.includes('const unwrapped = unwrapWrappedVisualFences(readable);'));
@@ -301,6 +323,10 @@ const SHAPES = {
     'on a list item\'s own line after a tab (its text starts at column four)': `-\t\`\`\`p5\n${indentIn(SIM, '    ')}\n    \`\`\`\n`,
     'set in two spaces, with a tab-led line in it (the tab keeps its last two columns)': `Intro.\n\n  ~~~p5\n${indentIn(SIM, '  ')}\n\tThe spring is light.\n  ~~~\n`,
     'with a tab-led fence line in it (four columns in, so not its closer)': `~~~p5\n${SIM}\n\t~~~\nThe spring is light.\n~~~\n`,
+    // Read by the card's own parser, so every container counts as the card counts it.
+    'at its item\'s text after a nested item (the outer item stays open)': `100. Parent\n     - Child\n\n     ~~~animation\n${indentIn(ANIM, '     ')}\n     ~~~\n`,
+    'inside a quote': `> Watch:\n>\n> ~~~animation\n${indentIn(ANIM, '> ')}\n> ~~~\n`,
+    'inside a list item inside a quote': `> 1. Watch:\n>\n>    ~~~p5\n${indentIn(SIM, '>    ')}\n>    ~~~\n`,
 };
 for (const [shape, md] of Object.entries(SHAPES)) {
     const card = cardBriefs(md);
@@ -312,6 +338,8 @@ for (const [shape, md] of Object.entries(SHAPES)) {
 const NOT_FENCES = {
     'four columns in at the top level (indented code)': `Intro.\n\n    ~~~animation\n${indentIn(ANIM, '    ')}\n    ~~~\n`,
     'a tab in at the top level (indented code)': `Intro.\n\n\t~~~animation\n${indentIn(ANIM, '\t')}\n\t~~~\n`,
+    'inside an HTML comment': `Intro.\n\n<!--\n~~~animation\n${ANIM}\n~~~\n-->\n`,
+    'inside a math block': `$$\n~~~animation\n${ANIM}\n~~~\n$$\n`,
 };
 for (const [shape, md] of Object.entries(NOT_FENCES)) {
     const card = cardBriefs(md);
@@ -616,9 +644,10 @@ const chip = () => tasks.listTasks().find(t => t.id === handle.id);
 check('a feed task names no build by default', chip()?.buildKey === null, JSON.stringify(chip()?.buildKey));
 handle.building?.(`visual:${hA}`);
 check('while it draws a brief, it carries that brief\'s build key', chip()?.buildKey === `visual:${hA}`, JSON.stringify(chip()?.buildKey));
+// Asked while the key is on the task: that is when a lookup would find it.
+check('a build key on a feed task is not a dedupe key: a lookup never attaches to the feed\'s own stream', tasks.findByDedupeKey(`visual:${hA}`) === null, JSON.stringify(tasks.findByDedupeKey(`visual:${hA}`)?.id));
 handle.building?.(null);
 check('…and drops it when the step ends', chip()?.buildKey === null, JSON.stringify(chip()?.buildKey));
-check('a build key on a feed task is not a dedupe key: a lookup never attaches to the feed\'s own stream', tasks.findByDedupeKey(`visual:${hA}`) === null);
 handle.finish();
 
 section('5. runBurst asks for it in the right places');
@@ -637,18 +666,87 @@ const nearAt = burst.search(/pickTarget\(teachable, f => pendingVisual\(f\.nodeI
 const writeAt = burst.indexOf('if (!hit && !buffer.full)');
 check('the next unread lessons of the focus window are drawn before more lessons are written', nearAt !== -1 && writeAt !== -1 && nearAt < writeAt, `near ${nearAt}, write ${writeAt}`);
 const farAt = burst.search(/pickTarget\(teachable, f => pendingVisual\(f\.nodeId\)\)/);
-check('…and the rest of the topic\'s briefs later, beside the widget builds', farAt !== -1 && farAt > burst.indexOf('m?.type === \'practice\''), `far ${farAt}`);
+const practiceAt = burst.indexOf('m?.type === \'practice\'');
+const widgetAt = burst.indexOf('pendingWidget(f.nodeId)');
+check('…and the rest of the topic\'s briefs later: after the paper exercise, before the widget builds',
+    practiceAt !== -1 && farAt !== -1 && widgetAt !== -1 && practiceAt < farAt && farAt < widgetAt, `practice ${practiceAt}, far ${farAt}, widget ${widgetAt}`);
 check('the step names what it does on the chip, and carries the build key while it draws',
     /missing\.type === 'visual' \? \(missing\.kind === 'p5' \? 'drawing simulation' : 'drawing animation'\)/.test(burst)
     && /handle\.building\(missing\.type === 'visual' \? `visual:\$\{missing\.hash\}` : null\)/.test(burst));
-const step = src.slice(src.indexOf("if (missing.type === 'visual')"), src.indexOf("if (missing.type === 'widget')"));
-check('the step draws through drawAhead, handing it the feed\'s one transient retry', /await drawAhead\(/.test(step) && /retry: \{ when: \(err\) => isTransient\(err, signal\), delayMs: RETRY_DELAY_MS \}/.test(step), step.slice(0, 400));
+const one = src.slice(src.indexOf('async function generateOne'), src.indexOf("if (missing.type === 'widget')"));
+check('generateOne hands a missing drawing to drawAheadStep', /if \(missing\.type === 'visual'\) return drawAheadStep\(f, missing, signal\);/.test(one), one.slice(-300));
+const step = src.slice(src.indexOf('export async function drawAheadStep'), src.indexOf('const DRAW_AHEAD_PAUSE_MS'));
+check('the step draws through drawAhead, handing it the feed\'s one transient retry', step.length > 0 && /await drawAhead\(/.test(step) && /retry: \{ when: \(err\) => isTransient\(err, signal\), delayMs: RETRY_DELAY_MS \}/.test(step), step.slice(0, 400));
 const gen = src.slice(src.indexOf('async function generateStep'), src.indexOf('const interactiveWorkActive'));
 check('…and generateStep does not retry a drawing a second time around it', /if \(missing\.type === 'visual' \|\| !isTransient\(err, signal\)\) throw err;/.test(gen), gen.slice(0, 500));
 const route = readFileSync(new URL('../server/routes/visuals.js', import.meta.url), 'utf8');
 const front = route.slice(route.indexOf('function answerBuildRequest'), route.indexOf('function trackedBuild'));
 check('the endpoint joins a drawing ahead for a lookup and a press alike (never a repair), after a running task',
     /const ahead = !error \? drawingAhead\(hash\) : null;/.test(front) && front.indexOf('findByDedupeKey') < front.indexOf('drawingAhead(') && front.indexOf('drawingAhead(') < front.indexOf('if (cacheOnly && !error)'));
+
+section('6. the burst\'s drawing step');
+// A lesson whose brief is undrawn, so pendingVisual has something to offer
+// whenever drawing ahead is not waiting.
+const WAITS = brief('a wave reflected at a wall');
+lesson(13, 'ready', [PROSE, fence('animation', WAITS)].join('\n\n'));
+const target = { title: 'Transverse waves', nodeId: node };
+const asMissing = (text) => ({ type: 'visual', kind: 'animation', brief: text, hash: visualBriefHash('animation', text) });
+// The step's own words say how long drawing ahead waits.
+const warned = [];
+const realWarn = console.warn;
+const stepQuietly = async (missing) => {
+    console.warn = (...parts) => { warned.push(parts.join(' ')); };
+    try { await drawAheadStep(target, missing); return null; }
+    catch (err) { return err; }
+    finally { console.warn = realWarn; }
+};
+vb.resetUnaskedBuildsForTest();
+resetDrawAheadPauseForTest();
+check('with nothing in the way, pendingVisual offers a brief', pendingVisual(node) !== null);
+
+mode = 'gateway';
+const GW1 = asMissing(brief('a pulse on a long spring'));
+drawCalls.length = 0; warned.length = 0;
+const gw1 = await stepQuietly(GW1);
+check('an endpoint still failing after the retry does not throw into the burst (the next lesson is still written)', gw1 === null && drawCalls.length >= 2, `threw ${gw1?.message}, ${drawCalls.length} calls`);
+check('…records nothing against the brief', vb.buildFailure(GW1.hash) === null, JSON.stringify(vb.buildFailure(GW1.hash)));
+check('…and drawing ahead waits: pendingVisual offers nothing', pendingVisual(node) === null, JSON.stringify(picked()));
+check('…for 5 minutes the first time', warned.some(w => /waits 5 min/.test(w)), JSON.stringify(warned));
+warned.length = 0;
+const gw2 = await stepQuietly(asMissing(brief('a pulse on a short spring')));
+check('…and for longer the next time in a row', gw2 === null && warned.some(w => /waits 10 min/.test(w)), JSON.stringify(warned));
+mode = 'draw';
+await stepQuietly(asMissing(brief('a pulse on a slack rope')));
+mode = 'gateway'; warned.length = 0;
+await stepQuietly(asMissing(brief('a pulse on a taut rope')));
+check('…a drawing that works in between starts the count again', warned.some(w => /waits 5 min/.test(w)), JSON.stringify(warned));
+resetDrawAheadPauseForTest();
+check('once the wait is over, drawing ahead goes on', pendingVisual(node) !== null);
+
+mode = 'refused';
+const REF = asMissing(brief('a pulse crossing a knot'));
+drawCalls.length = 0;
+const refused = await stepQuietly(REF);
+check('a refused key is thrown, so the burst backs off', /401/.test(refused?.message || ''), String(refused?.message));
+check('…and recorded against no brief (it is drawn once the key is fixed)', vb.buildFailure(REF.hash) === null, JSON.stringify(vb.buildFailure(REF.hash)));
+check('…nor does it make drawing ahead wait', pendingVisual(node) !== null);
+
+mode = 'draw';
+vb.resetUnaskedBuildsForTest();
+for (let i = 0; i < vb.UNASKED_BUILDS_PER_HOUR; i++) vb.claimUnaskedBuild({ hash: `spent-${i}` });
+const CAPPED = asMissing(brief('a pulse in a hose'));
+drawCalls.length = 0;
+const capped = await stepQuietly(CAPPED);
+check('with the hour\'s unasked builds spent, the step calls no model', capped === null && drawCalls.length === 0 && !getCachedVisual(CAPPED.hash), `threw ${capped?.message}, ${drawCalls.length} calls`);
+check('…and drawing ahead waits for the hour to free one', pendingVisual(node) === null, JSON.stringify(picked()));
+vb.resetUnaskedBuildsForTest();
+resetDrawAheadPauseForTest();
+drawCalls.length = 0;
+await stepQuietly(CAPPED);
+for (let i = 1; i < vb.UNASKED_BUILDS_PER_HOUR; i++) vb.claimUnaskedBuild({ hash: `spent-${i}` });
+check('a drawing made ahead spends one of the hour\'s unasked builds', drawCalls.length === 1 && !!getCachedVisual(CAPPED.hash) && vb.claimUnaskedBuild({ hash: 'one-more' }) === 'cap-hour', `${drawCalls.length} calls`);
+vb.resetUnaskedBuildsForTest();
+resetDrawAheadPauseForTest();
 
 db.close();
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a locked WAL on Windows; the OS temp sweep takes it */ }

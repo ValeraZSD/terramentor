@@ -14,7 +14,7 @@ import { generateMaterial, writeLessonCards, checkLessons, checkWantsLessons, ba
 import { MIN_GATE_QUESTIONS } from './mastery.js';
 import { nodeIsTeachable } from './nodeRole.js';
 import { isUnavailable } from './embeddings.js';
-import { autoBuildVerdict, buildFailure, recordBuildFailure } from './visualBuilds.js';
+import { autoBuildVerdict, buildFailure, claimUnaskedBuild, nextUnaskedBuildAt, recordBuildFailure } from './visualBuilds.js';
 import { briefsIn, getCachedVisual, visualBriefHash } from './visualAuthor.js';
 import { drawAhead, drawingAhead } from './drawAhead.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
@@ -1009,6 +1009,77 @@ function pendingWidget(nodeId) {
 const NEAR_VISUAL_LESSONS = 2;
 
 /**
+ * One `visual` step of the burst: draw a lesson's brief ahead (drawAhead.js).
+ *
+ * An unasked build, so it spends one of the hour's (visualBuilds.js
+ * claimUnaskedBuild), the allowance a reply's own builds share: with the
+ * hour spent, drawing ahead waits until it frees one, and every other step
+ * goes on. A drawing the model got wrong is recorded and ends the step quietly
+ * (the card offers Draw it, saying why). One that failed for the endpoint's
+ * sake, its one retry included (a gateway that cuts a long drawing's stream
+ * off while short lessons still get through), records nothing and holds back
+ * no lesson: drawing ahead waits, longer each time in a row, and the burst
+ * goes on to the next lesson. Anything else drawAhead throws (no model, a
+ * refused key, its own bookkeeping) is thrown on: the burst backs off.
+ */
+export async function drawAheadStep(f, missing, signal) {
+    if (claimUnaskedBuild({ hash: missing.hash })) {
+        pauseDrawingAhead(nextUnaskedBuildAt() - Date.now());
+        console.warn(`[FeedGen] Drawing ahead waits: this hour's unasked builds are spent`);
+        return;
+    }
+    let out;
+    try {
+        // Its one retry after a transient failure is drawAhead's own (see
+        // generateStep), so the drawing stays joinable through the wait.
+        out = await drawAhead({
+            kind: missing.kind, brief: missing.brief, hash: missing.hash, signal,
+            retry: { when: (err) => isTransient(err, signal), delayMs: RETRY_DELAY_MS },
+        });
+    } catch (err) {
+        if (!isTransient(err, signal)) throw err;
+        drawAheadFailuresInARow++;
+        const wait = Math.min(DRAW_AHEAD_PAUSE_MAX_MS, DRAW_AHEAD_PAUSE_MS * 2 ** (drawAheadFailuresInARow - 1));
+        pauseDrawingAhead(wait);
+        console.warn(`[FeedGen] Drawing ahead for "${f.title}" (${missing.kind}) failed twice for the endpoint, waits ${Math.round(wait / 60000)} min: ${err?.message}`);
+        return;
+    }
+    if (out.failed) console.warn(`[FeedGen] Drawing ahead failed for "${f.title}" (${missing.kind}): ${out.error?.message}`);
+    else if (!out.cancelled) drawAheadFailuresInARow = 0;
+}
+
+// Drawing ahead stands aside (pendingVisual offers nothing) until this time:
+// after a failure the endpoint caused, or while the hour's builds are spent.
+const DRAW_AHEAD_PAUSE_MS = 5 * 60 * 1000;
+const DRAW_AHEAD_PAUSE_MAX_MS = 60 * 60 * 1000;
+let drawAheadPausedUntil = 0;
+let drawAheadFailuresInARow = 0;
+let drawAheadKick = null;
+function pauseDrawingAhead(ms) {
+    drawAheadPausedUntil = Math.max(drawAheadPausedUntil, Date.now() + Math.max(0, ms));
+    kickWhenDrawingResumes();
+}
+// A burst with nothing else to do has ended by then: start one when the wait
+// is over, so the drawings it held back are made without waiting for a reader.
+function kickWhenDrawingResumes() {
+    const wait = drawAheadPausedUntil - Date.now();
+    if (drawAheadKick || wait <= 0) return;
+    drawAheadKick = setTimeout(() => {
+        drawAheadKick = null;
+        if (Date.now() < drawAheadPausedUntil) kickWhenDrawingResumes();
+        else ensureBuffer();
+    }, wait + 50);
+    drawAheadKick.unref?.();
+}
+/** For the gates: drawing ahead as at start, no wait and no failures counted. */
+export function resetDrawAheadPauseForTest() {
+    drawAheadPausedUntil = 0;
+    drawAheadFailuresInARow = 0;
+    if (drawAheadKick) clearTimeout(drawAheadKick);
+    drawAheadKick = null;
+}
+
+/**
  * The next scene brief (```animation / ```p5) of an unread lesson of this
  * topic that has not been drawn, as a `visual` step: the drawing a lesson card
  * would otherwise make the reader wait for when they scroll to it
@@ -1023,10 +1094,12 @@ const NEAR_VISUAL_LESSONS = 2;
  * is left to the reader's own press. The verdict compares the model that
  * failed with today's first choice, and a backup that failed is recorded
  * under its own name: the burst would pick the same brief again at once and
- * spend a model call on every pass.
+ * spend a model call on every pass. Nothing while drawing ahead waits
+ * (`drawAheadStep`).
  */
 export function pendingVisual(nodeId, { near = false } = {}) {
     if (!getFeedSettings().drawAhead) return null;
+    if (Date.now() < drawAheadPausedUntil) return null;
     for (const lesson of unreadLessons(nodeId, near)) {
         if (!safeParse(lesson.meta)?.factChecked) continue;
         for (const { kind, brief } of briefsIn(lesson.content)) {
@@ -1392,20 +1465,8 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         await recheckLesson(f, missing, signal);
         return;
     }
-    // Drawing a written lesson's scene brief: no teaching context either. A
-    // drawing the model got wrong is recorded and ends the step quietly (the
-    // card offers Draw it, saying why); one that could record nothing (the
-    // endpoint down or busy) is thrown by drawAhead, so the burst backs off.
-    if (missing.type === 'visual') {
-        // Its one retry after a transient failure is drawAhead's own (see
-        // generateStep), so the drawing stays joinable through the wait.
-        const out = await drawAhead({
-            kind: missing.kind, brief: missing.brief, hash: missing.hash, signal,
-            retry: { when: (err) => isTransient(err, signal), delayMs: RETRY_DELAY_MS },
-        });
-        if (out.failed) console.warn(`[FeedGen] Drawing ahead failed for "${f.title}" (${missing.kind}): ${out.error?.message}`);
-        return;
-    }
+    // Drawing a written lesson's scene brief: no teaching context either.
+    if (missing.type === 'visual') return drawAheadStep(f, missing, signal);
     // Compiling an already-written widget spec needs no teaching context.
     if (missing.type === 'widget') {
         const { lessonId, spec, specHash, meta } = missing;

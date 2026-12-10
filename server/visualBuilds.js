@@ -31,11 +31,13 @@ import { isUnavailable } from './embeddings.js';
 
 const BUILD_KINDS = new Set(['widget', 'animation', 'p5']);
 
-/** The recorded failure for this build, whatever model it was recorded under. */
+/** The recorded failure for this build, whatever model it was recorded under.
+ *  Compiled once: the feed asks it about every undrawn brief on each pass. */
+let buildFailureStmt = null;
 export function buildFailure(hash) {
     if (!hash) return null;
     try {
-        return db.prepare('SELECT hash, kind, model, attempts, reason, last_attempt_at FROM visual_build_failures WHERE hash = ?').get(hash) || null;
+        return (buildFailureStmt ??= db.prepare('SELECT hash, kind, model, attempts, reason, last_attempt_at FROM visual_build_failures WHERE hash = ?')).get(hash) || null;
     } catch {
         return null;
     }
@@ -54,7 +56,8 @@ export function builtBy(err, answered) {
 
 /**
  * Record that the model failed this build. Returns whether anything was
- * written: an unreachable, busy or cancelled endpoint writes nothing.
+ * written: an unreachable, busy or cancelled endpoint writes nothing, and nor
+ * does a refused account (`refusedTheAccount`).
  *
  * `fromRenderer`: the failure was found by EXECUTING the build (the page's
  * probe), not by calling the model — its message is a runtime error from the
@@ -63,7 +66,7 @@ export function builtBy(err, answered) {
  */
 export function recordBuildFailure({ hash, kind, error, model = null, fromRenderer = false }) {
     if (!hash || !BUILD_KINDS.has(kind)) return false;
-    if (!fromRenderer && isUnavailable(error)) return false;
+    if (!fromRenderer && (isUnavailable(error) || refusedTheAccount(error))) return false;
     const reason = String(error?.message || error || 'the build failed').replace(/\s+/g, ' ').slice(0, 300);
     // The model that failed: the one the call stopped on (a backup, after the
     // first choice fell over), or the one whose answer did not build.
@@ -86,6 +89,20 @@ export function recordBuildFailure({ hash, kind, error, model = null, fromRender
     }
 }
 
+/**
+ * The endpoint refused the account, not the brief: a key it does not accept
+ * (401) or an account out of credit (402). No model read the brief, so a
+ * record would keep the brief from every unasked build (and from the feed's
+ * drawing ahead, which skips any brief on record) after the key is fixed.
+ * Read from the status ai.js tags the error with, or from its message.
+ */
+const ACCOUNT_REFUSALS = new Set([401, 402]);
+export function refusedTheAccount(err) {
+    const tagged = Number(err?.httpStatus ?? err?.status_code);
+    const status = Number.isInteger(tagged) && tagged > 0 ? tagged : Number(/failed \((\d{3})\)/.exec(String(err?.message || ''))?.[1]);
+    return ACCOUNT_REFUSALS.has(status);
+}
+
 /** A build that succeeded is no longer a failure. */
 export function clearBuildFailure(hash) {
     if (!hash) return;
@@ -106,7 +123,8 @@ function safeModel() {
  * answer carrying twenty briefs (a model steered by a page it read, or simply
  * carried away) would otherwise be twenty of those, unpressed. Past a cap a
  * brief is offered behind its Build button like any other unbuilt one; a press
- * is never counted and never refused.
+ * is never counted and never refused. The feed's drawing ahead
+ * (feedGen.drawAheadStep) spends the same hour, with no message.
  *
  * A message's allowance is counted in BRIEFS: building the same brief again
  * (a re-render after a failed attempt) keeps its slot, so a failure never
@@ -148,6 +166,12 @@ export function claimUnaskedBuild({ messageId = null, hash = null, now = Date.no
     }
     unaskedTimes.push(now);
     return null;
+}
+
+/** When the hour's allowance frees its next build: `now` while one is free. */
+export function nextUnaskedBuildAt(now = Date.now()) {
+    unaskedTimes = unaskedTimes.filter(t => now - t < HOUR_MS);
+    return unaskedTimes.length >= UNASKED_BUILDS_PER_HOUR ? unaskedTimes[0] + HOUR_MS : now;
 }
 
 export function resetUnaskedBuildsForTest() {
