@@ -830,11 +830,13 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
                                     {/* The badge is one piece: on a tile too narrow for the
                                         title and the badge, it goes under the title whole and
                                         flush with it, rather than breaking its pill across two
-                                        lines. */}
+                                        lines. Only a badge wider than the whole tile (a long
+                                        translation at a large text size) wraps inside its
+                                        pill, which beats cutting it off at the tile's edge. */}
                                     <span className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium ${enabled ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'}`}>
                                         <span>{name.title}</span>
                                         {spec.heavy && (
-                                            <span className="whitespace-nowrap text-xs font-medium px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                                            <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
                                                 {tr("needs a capable model")}
                                             </span>
                                         )}
