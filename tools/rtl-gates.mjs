@@ -34,7 +34,7 @@
 //   node tools/rtl-gates.mjs --root DIR   # another checkout (a pre-fix tree must fail)
 
 import { readFileSync, globSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 /** The lucide names a file imports by name (`X as Y` → X). no-sparkle-gates.mjs
@@ -281,7 +281,110 @@ for (const [name, file] of iconsUsed) {
         // slash the two numbers swap places in a right-to-left line.
         const spaced = Object.entries(locale).filter(([, v]) => typeof v === 'string' && /(?:\}\}|\d)\s+\/\s+(?:\{\{|\d)/.test(v)).map(([k]) => k);
         ok(`${c}: a count is written without spaces round its slash`, spaced.length === 0, `${spaced.length} spaced: ${spaced.slice(0, 3).join(' | ')}`);
+        // An empty "()" after a Latin word ("rgb() or hsl()") has no letter
+        // inside to take a direction from, so right to left moves it to the
+        // word's other side ("()rgb"); a left-to-right mark after it keeps it.
+        const calls = Object.entries(locale).filter(([, v]) => typeof v === 'string' && /[A-Za-z]\(\)(?!‎)/.test(v)).map(([k]) => k);
+        ok(`${c}: an empty () after a Latin word is held by a left-to-right mark`, calls.length === 0, `${calls.length}: ${calls.slice(0, 3).join(' | ')}`);
+        // "21+" reads "+21" in a right-to-left line: the plus sign is neutral
+        // and lands on the number's far side. Say "21 or more" in words.
+        const plus = Object.entries(locale).filter(([, v]) => typeof v === 'string' && /(?:\}\}|\d)\+(?![\d{])/.test(v)).map(([k]) => k);
+        ok(`${c}: "N or more" is written in words, not N+`, plus.length === 0, `${plus.length}: ${plus.slice(0, 3).join(' | ')}`);
     }
+}
+
+// ------------------------------------------------------------------ 9. course text keeps its own direction
+
+// A course's text is often in another language than the interface. Each
+// component that renders it is laid out in the script most of the text's
+// words are in, so an English question in the Persian interface keeps its
+// question mark at the end, not at the start ("?What does waxing mean").
+// Each file must use the call it was built on: `dir="auto"` (first letter)
+// is allowed only for lesson Markdown, where every paragraph gets its own.
+for (const [file, why, pattern, times] of [
+    ['src/components/Markdown.tsx', 'lessons, notes, visual stems', /\bdir="auto"/g, 1],
+    // A card face or a question that is only a number or a formula is laid
+    // out left to right, so "3 + 4" does not read "4 + 3" in Persian.
+    ['src/components/CardFace.tsx', 'flashcard faces', /\bdir=\{contentDirection\(/g, 2],
+    ['src/components/MathText.tsx', 'questions, options, explanations, drills', /\bdir=\{contentDirection\(/g, 1],
+    // An answer option is a box of its own: it is laid out in its text's
+    // direction, so an English option starts at the left in Persian too.
+    ['src/components/answer/ChoiceInput.tsx', 'choice options', /\bdir=\{[^}]*ownDirection\(/g, 1],
+    ['src/components/answer/SequenceInput.tsx', 'steps to put in order', /\bdir=\{ownDirection\(/g, 2],
+    ['src/components/drills/DrillPlayer.tsx', 'drill options', /\bdir=\{ownDirection\(/g, 1],
+]) {
+    // Read with comments removed, so a comment naming the attribute is not it.
+    const src = code(readFileSync(path.join(ROOT, file), 'utf8'));
+    const found = src.match(pattern)?.length ?? 0;
+    ok(`${file} (${why}) renders course text in its own direction`, found >= times, `${found} of ${times}: ${pattern}`);
+}
+
+// Korean keeps whole words on a line (keep-all), but a Chinese or Japanese
+// question inside a Korean interface has no spaces to break at: MathText
+// gives such text the normal breaking back, or it overflows its box.
+{
+    const src = code(readFileSync(path.join(ROOT, 'src/components/MathText.tsx'), 'utf8'));
+    ok('MathText gives Chinese and Japanese text normal line breaks inside Korean', /\[word-break:normal\]/.test(src) && /Script=Han/.test(src) && /Script=Hangul/.test(src));
+    // A centred card line is as wide as its longest word, and `break-word`
+    // leaves that width alone: a long Korean word kept whole measured 504px in
+    // a 200px column. `anywhere` lets it break, and only when it cannot fit.
+    const card = code(readFileSync(path.join(ROOT, 'src/components/CardFace.tsx'), 'utf8'));
+    ok('a flashcard\'s question, answer and context lines break a word wider than the card',
+        /const wrap = '\[overflow-wrap:anywhere\]'/.test(card) && (card.match(/max-w-lg \$\{wrap\}/g) ?? []).length === 3);
+}
+
+// The direction of a piece of course text is the script most of its words
+// are in. By its first letter alone, a Persian question that opens with a
+// Latin term ("DNA از چه ساخته شده است؟") was laid out left to right. Markup,
+// formulas, URLs and Anki tags are not words. A tie keeps the interface's
+// direction ("Translate: کتاب"). The `$a b c d$`, tag, Anki tag, entity and
+// URL cases below each flip their answer if that stripping is removed.
+{
+    // From ROOT, so `--root DIR` tests that checkout's helper, not this one's.
+    const { ownDirection, contentDirection } = await import(pathToFileURL(path.join(ROOT, 'src/utils/direction.ts')).href);
+    // U+1E922 and U+1E923: Adlam letters, outside the Basic Multilingual Plane.
+    const adlam = String.fromCodePoint(0x1e922, 0x1e923);
+    for (const [text, want] of [
+        ['What does "waxing" mean?', 'ltr'],
+        ['ماه نو کجاست؟', 'rtl'],
+        ['DNA از چه ساخته شده است؟', 'rtl'],
+        ['ما هي وظيفة CPU في الحاسوب؟', 'rtl'],
+        ['H2O چیست و از چه ساخته شده؟', 'rtl'],
+        ['The word کتاب means book', 'ltr'],
+        ['שלום לכולם and', 'rtl'],
+        ['HTML چیست؟', undefined],
+        ['Translate: کتاب', undefined],
+        ['$\\frac{1}{2}$ را ساده کنید', 'rtl'],
+        ['کتاب $a b c d$', 'rtl'],
+        ['کتاب را بخوانید <span class="note big red">', 'rtl'],
+        ['کتاب را بخوانید [sound:my file name.mp3]', 'rtl'],
+        ['فرض کنید &nbsp; &nbsp; &nbsp;', 'rtl'],
+        ['ببینید ![](https://e.org/a.png) https://e.org/b', 'rtl'],
+        ['<b>Photosynthesis</b> در برگ رخ می‌دهد', 'rtl'],
+        [`${adlam} ${adlam}`, 'rtl'],
+        [`${adlam} word`, undefined],
+        // A code block's words are code; one left open runs to the end.
+        ['این کد را بخوانید:\n```python\nfor i in range(10):\n    print(i)\n    total = total + i\n```', 'rtl'],
+        ['این کد را بخوانید:\n```js\nconst total = items.reduce((a, b) => a + b)', 'rtl'],
+        // "<" and ">" in a sentence are not a tag, and a lone letter is a variable.
+        ['اگر a < b و c > d باشد', 'rtl'],
+        ['Is x greater than y?', 'ltr'],
+        // A bold part of a word keeps the word whole; a line break still parts two.
+        ['این <b>Photo</b>synthesis چیست؟', 'rtl'],
+        ['کتاب<br>Book', undefined],
+        ['42', undefined],
+        ['', undefined],
+        [null, undefined],
+    ]) ok(`ownDirection(${JSON.stringify(text)}) is ${want}`, ownDirection(text) === want, `got ${ownDirection(text)}`);
+    for (const [text, want] of [
+        ['42', 'ltr'],
+        ['3 + 4 = 7', 'ltr'],
+        ['$x^2 + 1$', 'ltr'],
+        ['HTML چیست؟', undefined],
+        ['ماه نو کجاست؟', 'rtl'],
+        ['', undefined],
+        ['   ', undefined],
+    ]) ok(`contentDirection(${JSON.stringify(text)}) is ${want}`, contentDirection(text) === want, `got ${contentDirection(text)}`);
 }
 
 // ------------------------------------------------------------------ report

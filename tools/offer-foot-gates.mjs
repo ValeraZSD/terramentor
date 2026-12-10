@@ -167,6 +167,109 @@ console.log('--- a card the assistant offers ---');
     m.done();
 }
 
+console.log('--- a message that grows: each item waits for its own check ---');
+/** Every check request, answered by hand: `answer(i, list)` settles the i-th. */
+function heldChecks(field) {
+    const asked = [];
+    globalThis.__api = {
+        getFlashcards: async () => [],
+        checkAssistantProposals: (body) => new Promise((res, rej) => { asked.push({ body, res: list => res({ [field]: list }), rej }); }),
+        saveAssistantLink: () => new Promise(() => { }),
+    };
+    return { asked, answer: async (i, list) => { await act(async () => { asked[i].res(list); }); await wait(10); }, fail: async (i, msg) => { await act(async () => { asked[i].rej(new Error(msg)); }); await wait(10); } };
+}
+async function growing(el) {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(el));
+    await wait(30);
+    return { host, render: async (next) => { act(() => root.render(next)); await wait(30); }, done: () => { act(() => root.unmount()); host.remove(); } };
+}
+const addButtons = (host) => [...host.querySelectorAll('button')].filter(b => b.textContent.trim() === 'Add card');
+{
+    const coffee = { nodeId: 11, front: 'Een koffie, alstublieft', back: 'A coffee, please' };
+    const tea = { nodeId: 11, front: 'Een thee, alstublieft', back: 'A tea, please' };
+    const q = heldChecks('cards');
+    const turnKey = `t${++turn}`;
+    const m = await growing(h(CardProposals, { cards: [coffee], labels, turnKey }));
+    await q.answer(0, [{ verdict: 'ok' }]);
+    check('one card, checked: its Add card is live', addButtons(m.host).length === 1 && !addButtons(m.host)[0].disabled, m.host.textContent);
+    await m.render(h(CardProposals, { cards: [coffee, tea], labels, turnKey }));
+    let adds = addButtons(m.host);
+    check('the message grows a second card: its own check is asked', q.asked.length === 2 && q.asked[1].body.cards?.some(c => c.front === tea.front), JSON.stringify(q.asked.map(a => a.body)));
+    check('...the new card is held until that check returns, never lent the first card\'s verdict', adds.length === 2 && adds[1].disabled, adds.map(b => b.disabled).join());
+    check('...and its row says it is checking', /Checking the answer…/.test(adds[1]?.parentElement?.textContent ?? ''), adds[1]?.parentElement?.textContent);
+    check('...while the first card keeps its own verdict: Add card stays live', adds[0] && !adds[0].disabled, adds.map(b => b.disabled).join());
+    await q.answer(1, [{ verdict: 'ok' }, { verdict: 'disputed', reason: 'x', detail: { answer: 'A coffee, please' } }]);
+    adds = addButtons(m.host);
+    check('its own check disputes it: the second card is refused, the first still offered',
+        adds.length === 1 && !adds[0].disabled && /Not offered: this answer looks wrong/.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+{
+    const coffee = { nodeId: 11, front: 'Een koffie, alstublieft', back: 'A coffee, please' };
+    const tea = { nodeId: 11, front: 'Een thee, alstublieft', back: 'A tea, please' };
+    const q = heldChecks('cards');
+    const turnKey = `t${++turn}`;
+    const m = await growing(h(CardProposals, { cards: [coffee], labels, turnKey }));
+    // The first request is still out when the second card arrives.
+    await m.render(h(CardProposals, { cards: [coffee, tea], labels, turnKey }));
+    await q.answer(0, [{ verdict: 'ok' }]);
+    const adds = addButtons(m.host);
+    check('a late answer for the one-card request does not offer the card it never asked about',
+        adds.length === 2 && adds[1].disabled, adds.map(b => b.disabled).join());
+    await q.fail(1, 'the server is down');
+    const rows = addButtons(m.host).map(b => b.parentElement?.textContent ?? '');
+    check('the two-card request fails: the card it alone asked about says it was not checked, the first keeps the verdict it was given',
+        addButtons(m.host).length === 2 && addButtons(m.host).every(b => !b.disabled)
+        && /^Add card$/.test(rows[0]) && /Not checked: the server is down\./.test(rows[1]), JSON.stringify(rows));
+    m.done();
+}
+{
+    const coffee = { nodeId: 11, front: 'Een koffie, alstublieft', back: 'A coffee, please' };
+    const tea = { nodeId: 11, front: 'Een thee, alstublieft', back: 'A tea, please' };
+    const q = heldChecks('cards');
+    const turnKey = `t${++turn}`;
+    const m = await growing(h(CardProposals, { cards: [coffee], labels, turnKey }));
+    await m.render(h(CardProposals, { cards: [coffee, tea], labels, turnKey }));
+    await q.fail(1, 'the server is down');
+    check('both requests out, the two-card one fails: both cards say they were not checked',
+        m.host.textContent.split('Not checked: the server is down.').length === 3, m.host.textContent);
+    // Nothing renders the parent again: the late answer alone must reach the preview.
+    await q.answer(0, [{ verdict: 'disputed', reason: 'x', detail: { answer: 'A tea, please' } }]);
+    check('...then the one-card request disputes the first card: it is refused at once, with no other render',
+        addButtons(m.host).length === 1 && /Not offered: this answer looks wrong/.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+{
+    const coffee = { nodeId: 11, front: 'Een koffie, alstublieft', back: 'A coffee, please' };
+    const tea = { nodeId: 11, front: 'Een thee, alstublieft', back: 'A tea, please' };
+    const q = heldChecks('cards');
+    const turnKey = `t${++turn}`;
+    const m = await growing(h(CardProposals, { cards: [coffee], labels, turnKey }));
+    await m.render(h(CardProposals, { cards: [coffee, tea], labels, turnKey }));
+    await q.answer(1, [{ verdict: 'ok' }, { verdict: 'ok' }]);
+    await q.answer(0, [{ verdict: 'disputed', reason: 'x', detail: { answer: 'A tea, please' } }]);
+    check('an older request answering last does not replace the verdict the newer one gave',
+        addButtons(m.host).length === 2 && addButtons(m.host).every(b => !b.disabled) && !/Not offered/.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+{
+    const a = { projectId: 3, nodeId: 11, url: 'https://example.org/koffie', title: 'Koffie bestellen' };
+    const b = { projectId: 3, nodeId: 11, url: 'https://example.org/missing', title: 'Gone' };
+    const q = heldChecks('links');
+    const turnKey = `t${++turn}`;
+    const m = await growing(h(LinkProposals, { links: [a], labels, turnKey }));
+    await q.answer(0, [{ verdict: 'ok' }]);
+    await m.render(h(LinkProposals, { links: [a, b], labels, turnKey }));
+    const saves = [...m.host.querySelectorAll('button')].filter(x => x.textContent.trim() === 'Save link');
+    check('a second link is not lent the first link\'s look-up: its Save link is held while its own is out, the first stays live',
+        saves.length === 2 && !saves[0].disabled && saves[1].disabled, saves.map(x => x.disabled).join());
+    await q.answer(1, [{ verdict: 'ok' }, { verdict: 'disputed', reason: 'the page does not exist' }]);
+    check('...and its own look-up refuses it', /Not offered: the page does not exist\./.test(m.host.textContent), m.host.textContent);
+    m.done();
+}
+
 console.log('--- a link the assistant offers ---');
 /** A link preview whose look-up answers `found`; Save never settles, so the press can be watched. */
 async function link(found) {

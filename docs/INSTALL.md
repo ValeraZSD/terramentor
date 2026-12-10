@@ -15,6 +15,11 @@ Applications first; if macOS blocks it the first time, open *System Settings*, t
 Security*, and press *Open Anyway* (macOS 14 and earlier: right-click → *Open*). The tray icon, starting at sign-in and where your data lives are in
 [DESKTOP.md](DESKTOP.md).
 
+On Windows, `Terramentor-<version>-win32-x64-setup.exe` on the same page is the other way in: it
+installs the app for your account only (no administrator), adds it to the Start menu and to the
+installed apps in Windows Settings, and opens `.studyvault` course files by double-click. The zip stays the portable
+copy, which writes nothing to the registry.
+
 ## Docker
 
 For a server or an always-on machine. The published image already contains the built app:
@@ -87,7 +92,7 @@ checks waits, unmarked, until it is back. Step by step in [REMOTE_ACCESS.md](REM
 
 ## Interface language
 
-The interface is available in fourteen languages (Settings → General → *Interface language*).
+The interface is available in twenty languages (Settings → General → *Interface language*).
 Corrections and new languages are welcome; see [I18N.md](I18N.md).
 
 ## Updates

@@ -64,18 +64,23 @@ app.get('/api/feed', (req, res) => {
         const courses = String(req.query.courses || '').split(',').filter(s => /^\d{1,9}$/.test(s))
             .map(Number).filter(n => n > 0).slice(-200);
         // On the home and course streams a topic standing in through its
-        // Overview is asked for and reported the same way (`lessonWrites`).
-        const { items, exhausted, transfers, placements, lessonWrite, lessonWrites, capacity } = composeFeed({
+        // Overview is asked for and reported the same way (`lessonWrites`),
+        // and so is the next part of a course whose lessons ran out on the
+        // page (`courseNext`). ?updates=1 is the page's background pull:
+        // new teaching only (composeFeed's `updates`).
+        const { items, exhausted, transfers, placements, lessonWrite, lessonWrites, courseNext, capacity } = composeFeed({
             limit, excludeKeys, gate, nodeId: scopedNode, projectId: scopedProject,
             lessonWrite: scopedNode ? feedGen.lessonWriteState(scopedNode) : null,
             lessonWriteOf: scopedNode ? null : feedGen.streamLessonWriter(),
+            nextLessonOf: scopedNode ? null : feedGen.nextLessonWriter(),
+            updates: req.query.updates === '1',
             courses,
             practice,
             newVersionOf: feedGen.newVersionState,
         });
         const header = buildFeedHeader({ capacity });
         res.json({
-            date: header.date, header, items, exhausted, transfers, placements, lessonWrite, lessonWrites,
+            date: header.date, header, items, exhausted, transfers, placements, lessonWrite, lessonWrites, courseNext,
             nodeId: scopedNode, projectId: scopedProject,
         });
         // Top up the teaching buffer in the background (never blocks the
