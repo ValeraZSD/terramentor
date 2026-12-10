@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Play, Pause, Square, Volume2, ImageOff } from 'lucide-react';
 import { onActivateKey } from '../utils/a11y';
 import { currentSpeaker, localVoicesFor, speak, stopSpeaking, subscribeSpeaking, watchVoices } from '../utils/readAloud';
@@ -8,7 +8,9 @@ import { api } from '../api';
 import { storedInfo as keptInfo, forgetStoredInfo } from '../utils/mediaDescriptions';
 import type { MediaInfo } from '../types';
 import { imageAltText, needsStoredDescription } from './cardImageAlt';
+import { PhotoCredit, type PhotoCreditFields } from './TopicPhoto';
 import { FOCUS_RING } from './ui/vocabulary';
+import { fitPictureHeight } from '../utils/fitPicture';
 
 /**
  * The pictures and audio attached to one side of a flashcard.
@@ -44,6 +46,10 @@ export interface CardMediaRef {
     alt?: string;
     /** The line of card text this clip was written on, if the deck placed it on one. */
     at?: string;
+    /** The picture IS the question (a photo card's front): nothing may describe it by its answer. */
+    prompt?: boolean;
+    /** A topic photo's credit (server/photoCards.js), drawn under it on the side that names it. */
+    credit?: PhotoCreditFields;
     /** The words the clip says (its card's speech mark), when the course named them. */
     say?: string;
 }
@@ -424,19 +430,63 @@ function MediaRegion({ media, size = 'feed', className = '' }: Props) {
     );
 }
 
+/**
+ * On a card whose plate is too short for it (`data-card-scroll`, the review
+ * plates), the picture gives up the missing height, keeping its shape, down to
+ * half its own (fitPictureHeight); past that the plate scrolls as before. So
+ * the back's picture is seen whole under its answer, not cut by the ratings.
+ * Measured with the picture at its usual size each time, so the plate growing
+ * or shrinking (a flip, a resize, new text) fits it again without feeding on
+ * itself. Keyed on the element: a flip can swap the <img> (the back's credit
+ * wraps it), and the new one must be fitted, not the detached old one.
+ */
+function useFitInCard(img: HTMLImageElement | null, on: boolean) {
+    useLayoutEffect(() => {
+        const plate = img?.closest<HTMLElement>('[data-card-scroll]');
+        if (!on || !img || !plate) return;
+        let frame = 0;
+        const fit = () => {
+            img.style.maxHeight = '';
+            const full = img.offsetHeight;
+            if (!full) return;
+            const over = plate.scrollHeight - plate.clientHeight;
+            if (over > 0) img.style.maxHeight = `${fitPictureHeight(full, over)}px`;
+        };
+        const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); };
+        fit();
+        img.addEventListener('load', later);
+        const watch = new ResizeObserver(later);
+        watch.observe(plate);
+        if (plate.firstElementChild) watch.observe(plate.firstElementChild);
+        // Shorter text on the next side leaves both boxes the same size (the
+        // content is min-h-full), so a change of content refits too.
+        const edits = new MutationObserver(later);
+        edits.observe(plate, { childList: true, subtree: true, characterData: true });
+        return () => {
+            cancelAnimationFrame(frame);
+            watch.disconnect();
+            edits.disconnect();
+            img.removeEventListener('load', later);
+            img.style.maxHeight = '';
+        };
+    }, [img, on]);
+}
+
 function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review' | 'preview' }) {
     const { t } = useTranslation();
     const [failed, setFailed] = useState(false);
+    const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
+    useFitInCard(imgEl, size === 'review' && !failed);
     const [info, setInfo] = useState<MediaInfo | null>(null);
     useEffect(() => {
         if (!needsStoredDescription(item)) return;
         let live = true;
         void storedInfo(item.hash).then(found => { if (live) setInfo(found); });
         return () => { live = false; };
-    }, [item.hash, item.alt]);
+    }, [item.hash, item.alt, item.prompt]);
 
     // Never `alt=""`: a card picture is content. See imageAltText for the order.
-    const alt = imageAltText(item, info, description => t("AI description: {{description}}", { description }));
+    const alt = imageAltText(item, info, description => t("AI description: {{description}}", { description }), t("Photo to recognise"));
 
     if (failed) {
         return (
@@ -448,19 +498,31 @@ function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review'
             </div>
         );
     }
-    return (
+    const img = (
         <img
+            ref={setImgEl}
             src={srcFor(item.hash)}
             alt={alt}
-            title={item.alt || undefined}
+            title={(!item.prompt && item.alt) || undefined}
             loading="lazy"
             decoding="async"
             onError={() => setFailed(true)}
             // No plate behind it: deck art is mostly transparent, and a tinted box
-            // invents a frame. A plain height cap, not a share of leftover space,
+            // invents a frame. A plain height cap the plate may lower (useFitInCard),
             // since the card scrolls (see CardFace).
             className={`max-w-full rounded-xl object-contain ${size === 'review' ? 'max-h-64 sm:max-h-80' : size === 'preview' ? 'max-h-32' : 'max-h-56'
                 }`}
         />
+    );
+    if (!item.credit || size === 'preview') return img;
+    // The credit's links keep their presses to themselves (PhotoCredit), so
+    // opening the archive's page does not turn the card.
+    return (
+        <div className="flex max-w-full flex-col items-center gap-1">
+            {img}
+            <div className="text-center">
+                <PhotoCredit photo={item.credit} />
+            </div>
+        </div>
     );
 }
