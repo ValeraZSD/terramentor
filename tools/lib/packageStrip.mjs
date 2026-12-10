@@ -1,6 +1,7 @@
 // Files in a packaged app's node_modules that nothing runs: source maps, type
-// declarations, readmes and better-sqlite3's C sources (needed only to compile
-// it again, and the package ships the compiled module). Measured on the
+// declarations, readmes, better-sqlite3's C sources (needed only to compile
+// it again, and the package ships the compiled module) and its compiled modules
+// for the other platforms (eight ship, ~17 MB, one is loaded). Measured on the
 // 1.6.0 nightly for Windows: 48.8 MB of maps, 9.7 MB of SQLite source, 7.1 MB
 // of declarations and 2.7 MB of readmes in a 210 MB node_modules.
 //
@@ -12,12 +13,21 @@ import { join } from 'node:path';
 
 const KEEP_NAME = /^(licen[cs]e|licence|notice|copying|authors|patents)([.-]|$)/i;
 
+/** The platform a package is built for, as better-sqlite3 names its binaries
+ *  (`win32-x64`). The desktop package carries the official Node build, which on
+ *  Linux is glibc, so the musl binary is never the one it loads. */
+export const BUILD_TARGET = `${process.platform}-${process.arch}`;
+
 /** True when a path under node_modules (forward slashes, no leading
- *  `node_modules/`) is a file the app never reads. */
-export function strippable(rel) {
+ *  `node_modules/`) is a file the app never reads. `target` is the platform
+ *  the package runs on: better-sqlite3 (13 on) ships a compiled module for
+ *  every platform in `prebuilds/<target>.node`, and only this one is loaded. */
+export function strippable(rel, target = BUILD_TARGET) {
     const name = rel.slice(rel.lastIndexOf('/') + 1);
     if (KEEP_NAME.test(name)) return false;
     if (/^better-sqlite3\/(deps|src)\//.test(rel)) return true;
+    if (rel === 'better-sqlite3/binding.gyp') return true;
+    if (/^better-sqlite3\/prebuilds\/[^/]+\.node$/.test(rel)) return name !== `${target}.node`;
     if (name.endsWith('.map')) return true;
     if (/\.d\.[cm]?ts$/.test(name)) return true;
     if (/\.(md|markdown)$/i.test(name)) return true;

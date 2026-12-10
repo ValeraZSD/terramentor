@@ -144,6 +144,18 @@ console.log('\n[what the desktop package leaves out]');
     for (const p of out) check(`drops ${p}`, strippable(p) === true);
     for (const p of kept) check(`keeps ${p}`, strippable(p) === false);
 
+    // better-sqlite3 13 ships a compiled module per platform; a package keeps
+    // only the one for the platform it was built on, whichever that is.
+    const PREBUILT = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'linuxmusl-arm64', 'linuxmusl-x64', 'win32-arm64', 'win32-x64'];
+    for (const target of ['win32-x64', 'darwin-arm64', 'linux-x64']) {
+        const left = PREBUILT.filter((t) => !strippable(`better-sqlite3/prebuilds/${t}.node`, target));
+        check(`a ${target} package keeps only its own better-sqlite3 module`, left.join() === target, left.join());
+        check(`... and the loader for it`, !strippable(`better-sqlite3/lib/${target}.js`, target) && !strippable('better-sqlite3/lib/binding.js', target));
+    }
+    check('this build keeps the module this Node loads',
+        !strippable(`better-sqlite3/prebuilds/${process.platform}-${process.arch}.node`));
+    check('better-sqlite3 build file goes (nothing compiles it in the package)', strippable('better-sqlite3/binding.gyp') === true);
+
     const build = readFileSync(join(root, 'tools', 'build-desktop.mjs'), 'utf8');
     const pruneAt = build.indexOf("run('npm', ['prune'");
     const stripAt = build.indexOf('stripNodeModules(join(appDir');

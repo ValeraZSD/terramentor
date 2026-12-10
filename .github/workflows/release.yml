@@ -63,6 +63,9 @@ on:
       - tools/release.mjs
       - tools/lib/releaseChannel.mjs
       - tools/build-desktop.mjs
+      # What the desktop package deletes from node_modules; a wrong rule ships a
+      # package that cannot load its database driver.
+      - tools/lib/packageStrip.mjs
       - .nvmrc
       - tools/macos-open-check.sh
       - tools/first-visit-smoke.sh

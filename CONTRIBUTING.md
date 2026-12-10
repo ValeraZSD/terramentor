@@ -86,8 +86,8 @@ npm run dev
 
 Three dependencies ship native code (`better-sqlite3`, `@napi-rs/canvas` and the
 `sqlite-vec` extension), and `npm ci` normally takes a prebuilt binary for
-your platform and Node version. Only `better-sqlite3` can fall back to compiling
-from source (an unusual platform, a Node its prebuild does not cover), and then
+your platform. Only `better-sqlite3` can fall back to compiling from source (a
+platform it ships no binary for), and then
 you need a C++ toolchain for node-gyp: build-essential and python3 on Linux, the
 Xcode command line tools on macOS, Visual Studio Build Tools on Windows. The other
 two come only as per-platform packages and have no source build: without
