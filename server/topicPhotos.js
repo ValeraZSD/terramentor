@@ -688,7 +688,13 @@ export function startPhotos(projectId, { nodeIds = null, origin } = {}) {
         .finally(() => {
             running.delete(projectId);
             const next = state.followUp;
-            if (next?.ids.size) startPhotos(projectId, { nodeIds: [...next.ids], origin: next.origin });
+            if (!next?.ids.size) return;
+            // A follow-up that cannot start (AI turned off meanwhile, the task
+            // list refused it) leaves nothing marked as waiting.
+            if (!startPhotos(projectId, { nodeIds: [...next.ids], origin: next.origin }).started) {
+                const unmark = stmt(`UPDATE node_photos SET status = 'none' WHERE node_id = ? AND status = 'pending'`);
+                for (const id of next.ids) unmark.run(id);
+            }
         });
     state.done = p;
     chain = p.catch(() => { });
