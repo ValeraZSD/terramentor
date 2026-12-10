@@ -15,8 +15,11 @@ import { Button } from './ui/Button';
  *
  * The choices are presentation preferences with support in the teaching
  * research (worked examples, steps, concrete comparisons, words with pictures,
- * plain language, length, hints before answers), never "visual or auditory
- * learner" types, which do not hold up.
+ * plain language, length), never "visual or auditory learner" types, which do
+ * not hold up. None of them names something the app decides on its own: a
+ * question in the feed already meets a wrong first try with a hint rather than
+ * the answer, and the profile only pitches depth and tone, so "Hints before
+ * answers" asked for nothing a learner would see change.
  */
 export const EXPLAIN_STYLES = [
     k("Examples first, then the rule"),
@@ -25,7 +28,6 @@ export const EXPLAIN_STYLES = [
     k("Everyday comparisons"),
     k("Diagrams and pictures"),
     k("Plain words, no jargon"),
-    k("Hints before answers"),
 ] as const;
 
 const PRESSED = '!border-accent !bg-accent/10 !text-accent-fg';

@@ -13,7 +13,7 @@
 // reads. Settings → Learning carries the same choices under the whole profile.
 //
 // Held here, on the REAL components in a DOM:
-//   1. Welcome, new library: seven choices, none pressed; two pressed land in the
+//   1. Welcome, new library: six choices, none pressed; two pressed land in the
 //      box as two lines; one pressed again leaves; Continue saves exactly
 //      "<question>\n<line>" — the literal text, not one rebuilt by the code's rule.
 //   2. A line typed by hand with a choice's words shows that choice as pressed.
@@ -50,7 +50,7 @@ const check = (label, cond, extra = '') => {
 };
 const section = (s) => console.log(`\n${s}`);
 
-// The seven choices and the question, written out here rather than read from
+// The six choices and the question, written out here rather than read from
 // the component, so a changed or dropped choice fails instead of agreeing.
 const QUESTION = 'How do you like things explained?';
 const CHOICES = [
@@ -60,7 +60,6 @@ const CHOICES = [
     'Everyday comparisons',
     'Diagrams and pictures',
     'Plain words, no jargon',
-    'Hints before answers',
 ];
 const PLACEHOLDER = 'Pick any that fit, or say it in your own words';
 
@@ -160,8 +159,8 @@ section('1. welcome, new library: choices land in the box as lines and are saved
     const r = await welcomeAt(w, 1);
     const shown = choiceButtons(w).map(b => b.textContent.trim());
     check('the question has a group of choices', !!group(w));
-    check('the seven choices, in order', JSON.stringify(shown) === JSON.stringify(CHOICES), JSON.stringify(shown));
-    check('none pressed at first', pressed(w).length === 0 && shown.length === 7, JSON.stringify(pressed(w)));
+    check('the six choices, in order', JSON.stringify(shown) === JSON.stringify(CHOICES), JSON.stringify(shown));
+    check('none pressed at first', pressed(w).length === 0 && shown.length === CHOICES.length, JSON.stringify(pressed(w)));
     const box = styleBox(w);
     check('the box is still there, with the new placeholder', box?.placeholder === PLACEHOLDER, box?.placeholder);
     if (button(w, 'Step by step')) {
@@ -192,9 +191,9 @@ section('2. a line typed by hand with a choice\'s words counts as chosen');
     const { w } = page();
     const r = await welcomeAt(w, 1);
     const box = styleBox(w);
-    if (box) await type(w, box, 'Hints before answers');
-    check('the matching choice shows pressed', JSON.stringify(pressed(w)) === JSON.stringify(['Hints before answers']), JSON.stringify(pressed(w)));
-    if (box) await type(w, box, 'Hints before answers, please');
+    if (box) await type(w, box, 'Plain words, no jargon');
+    check('the matching choice shows pressed', JSON.stringify(pressed(w)) === JSON.stringify(['Plain words, no jargon']), JSON.stringify(pressed(w)));
+    if (box) await type(w, box, 'Plain words, no jargon, please');
     check('words around it are not the choice', pressed(w).length === 0, JSON.stringify(pressed(w)));
     w.__gate.act(() => r.unmount());
     w.close();
@@ -207,7 +206,7 @@ section('3. welcome, library with a profile: a choice is added to the end of it'
     const r = await welcomeAt(w, 1);
     const box = w.document.querySelector('textarea');
     check('the whole profile is shown', box?.value === before, box?.value);
-    check('the choices sit under it', choiceButtons(w).length === 7, choiceButtons(w).length);
+    check('the choices sit under it', choiceButtons(w).length === CHOICES.length, choiceButtons(w).length);
     if (button(w, 'Everyday comparisons')) await click(w, button(w, 'Everyday comparisons'));
     check('the line is added and the profile kept', w.document.querySelector('textarea')?.value === 'Nurse, rusty at maths.\nEveryday comparisons', JSON.stringify(w.document.querySelector('textarea')?.value));
     const next = [...w.document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Continue');
@@ -225,7 +224,7 @@ section('3b. a choice that would not fit the 3,000-character profile is greyed o
     const b = button(w, 'Step by step');
     check('"Step by step" (12 more characters) is disabled', b?.disabled === true, b && b.outerHTML.slice(0, 120));
     check('every choice is disabled (the shortest needs 13 more characters)',
-        choiceButtons(w).length === 7 && choiceButtons(w).every(x => x.disabled), choiceButtons(w).map(x => x.disabled).join(','));
+        choiceButtons(w).length === CHOICES.length && choiceButtons(w).every(x => x.disabled), choiceButtons(w).map(x => x.disabled).join(','));
     if (b) await click(w, b);
     check('the profile is unchanged after the click', w.document.querySelector('textarea')?.value === long);
     const next = [...w.document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Continue');
@@ -246,7 +245,7 @@ const settingsPage = async (putStatus, snapshot = { ok: true, values: { user_pro
 section('4. settings: a press saves at once; a failed save puts the text back');
 {
     const { w, puts, r } = await settingsPage(200);
-    check('the choices are under the profile', choiceButtons(w).length === 7, choiceButtons(w).length);
+    check('the choices are under the profile', choiceButtons(w).length === CHOICES.length, choiceButtons(w).length);
     if (button(w, 'Diagrams and pictures')) await click(w, button(w, 'Diagrams and pictures'));
     check('saved at once with the line added', JSON.stringify(puts.filter(p => p.key === 'user_profile').map(p => p.value)) === JSON.stringify(['Second-year nursing student.\nDiagrams and pictures']), JSON.stringify(puts));
     check('the choice shows pressed', JSON.stringify(pressed(w)) === JSON.stringify(['Diagrams and pictures']), JSON.stringify(pressed(w)));
@@ -259,7 +258,7 @@ section('4. settings: a press saves at once; a failed save puts the text back');
     const { w, puts, r } = await settingsPage(500);
     if (button(w, 'Step by step')) await click(w, button(w, 'Step by step'));
     check('the press did try to save', puts.length === 1 && puts[0].value === 'Second-year nursing student.\nStep by step', JSON.stringify(puts));
-    check('a failed save leaves the choice unpressed', choiceButtons(w).length === 7 && pressed(w).length === 0, JSON.stringify(pressed(w)));
+    check('a failed save leaves the choice unpressed', choiceButtons(w).length === CHOICES.length && pressed(w).length === 0, JSON.stringify(pressed(w)));
     check('and the profile as it was', w.document.querySelector('textarea')?.value === 'Second-year nursing student.', JSON.stringify(w.document.querySelector('textarea')?.value));
     w.__gate.act(() => r.unmount());
     w.close();
@@ -268,7 +267,7 @@ section('4. settings: a press saves at once; a failed save puts the text back');
 {
     // The settings read failed: the box shows empty while a real profile may be stored.
     const { w, puts, r } = await settingsPage(200, { ok: false });
-    check('choices are greyed out until the profile is read', choiceButtons(w).length === 7 && choiceButtons(w).every(b => b.disabled), choiceButtons(w).map(b => b.disabled).join(','));
+    check('choices are greyed out until the profile is read', choiceButtons(w).length === CHOICES.length && choiceButtons(w).every(b => b.disabled), choiceButtons(w).map(b => b.disabled).join(','));
     if (button(w, 'Step by step')) await click(w, button(w, 'Step by step'));
     check('and a click writes nothing over it', puts.length === 0, JSON.stringify(puts));
     w.__gate.act(() => r.unmount());
