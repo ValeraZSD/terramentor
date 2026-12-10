@@ -82,7 +82,13 @@ export default function ExplainStyleChoices({ value, onChange, disabled, label, 
 }) {
     const { t } = useTranslation();
     return (
-        <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+        // A grid of equal columns, not a wrapping row: chips sized to their
+        // words stopped wherever each row's last one ended, leaving an empty
+        // strip beside the block and a chip alone on a line. Here every row
+        // runs to the block's right edge and the chips in a column share
+        // both edges: as many columns as 13rem chips fit (two in Settings,
+        // one on a phone).
+        <div role="group" aria-label={label} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-2">
             {EXPLAIN_STYLES.map(key => {
                 const line = t(key);
                 const on = hasStyleLine(value, line);
