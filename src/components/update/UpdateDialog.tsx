@@ -56,19 +56,20 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
     // what went wrong (the hover card leaves it out there too).
     //
     // The list sits under the step's own lines and is the one part that
-    // scrolls, so the progress stays in view while it is read; its heading
-    // stays put, and a shade at the bottom says there is more until the end.
-    // On a window too short for both (a phone on its side) the lines and the
-    // list scroll as one, or the list would get a single cut line.
+    // scrolls, so the progress stays in view while it is read; a shade says
+    // there is more. It never shrinks below its heading and six lines: when
+    // the window cannot fit that, the lines and the list scroll as one
+    // (always on a phone on its side, where the list would get one cut line),
+    // so the list never runs under the buttons.
     //
     // An answer stored before the app kept notes has none, and then the
     // release page is the way to them.
     const notes = status.latest?.notes?.releases.length ? status.latest.notes : null;
     const changes = notes && view.kind !== 'failed' ? (
-        <section aria-labelledby={notesHeading} className="flex min-h-0 flex-1 flex-col border-t border-slate-200 dark:border-slate-700 [@media(max-height:30rem)]:flex-none">
+        <section aria-labelledby={notesHeading} className="flex min-h-36 flex-1 flex-col border-t border-slate-200 dark:border-slate-700 [@media(max-height:30rem)]:flex-none">
             <p id={notesHeading} className="shrink-0 px-6 pt-4 text-base font-semibold text-slate-900 dark:text-slate-100">{t("What's new")}</p>
             <ScrollShade
-                frameClassName="flex min-h-24 max-h-[28rem] flex-1 flex-col [@media(max-height:30rem)]:max-h-none [@media(max-height:30rem)]:flex-none"
+                frameClassName="flex min-h-24 flex-1 flex-col [@media(max-height:30rem)]:flex-none"
                 className="list-scroll min-h-0 flex-1 overscroll-contain px-6 pt-2 pb-4 [@media(max-height:30rem)]:overflow-visible"
             >
                 <ReleaseNotesList notes={notes} repoUrl={status.repoUrl} />
@@ -212,14 +213,14 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
         </>}>
             {/* With a list under it, the step's lines hold still above it; on
                 their own they are the part that scrolls. On a short window
-                the two scroll together (see `changes`). The lines keep the
-                height of the tallest step (the bar and "Checking what you
-                already have…", 9rem), so the dialog, centred, does not move
-                when a download starts, gets going or finishes; on a window
-                under 40rem the list needs those lines more. */}
+                the two scroll together (see `changes`). The lines and the
+                list share one fixed room: a longer step takes it from the
+                list, so a long list keeps the dialog, centred, the same size
+                when a download starts, gets going or finishes, with no blank
+                band under a short step. */}
             {changes ? (
-                <div className="flex min-h-0 flex-1 flex-col [@media(max-height:30rem)]:overflow-y-auto [@media(max-height:30rem)]:overscroll-contain">
-                    <div className={`shrink-0 ${STEP_LINES} [@media(min-height:40rem)]:min-h-36`}>{body}</div>
+                <div className="flex min-h-0 max-h-[40rem] flex-1 flex-col overflow-y-auto overscroll-contain [@media(max-height:30rem)]:max-h-none">
+                    <div className={`shrink-0 ${STEP_LINES}`}>{body}</div>
                     {changes}
                 </div>
             ) : (
