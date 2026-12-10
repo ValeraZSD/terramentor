@@ -18,6 +18,7 @@ import LessonsEnd from './LessonsEnd';
 import { STREAM_SCROLL_MARGIN as CARD_SCROLL_MARGIN, StandaloneHeading, StreamCourse } from './streamCourse';
 import MockSittingScreen from '../mockExam/MockSittingScreen';
 import OnboardingCard from './OnboardingCard';
+import { stepTargets } from './onboardingSteps';
 import LibraryNoticeCard from './LibraryNoticeCard';
 import AiSetupCard from './AiSetupCard';
 import StartHereCard from './StartHereCard';
@@ -34,6 +35,7 @@ import { useServerDown } from '../../hooks/useServerDown';
 import { ContentLang } from '../../utils/contentLang';
 import { motionReduced } from '../../utils/accessibility';
 import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
+import { flashElement } from '../../utils/flash';
 import { useItemReports } from '../../utils/itemReportStore';
 import { feedRowRef } from '../../utils/itemReports';
 import OwnLine from '../ui/OwnLine';
@@ -188,15 +190,17 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         const next = cards[idx + 1];
         if (!next) return;
         const el = cardRefs.current.get(next.key);
+        if (el) moveToCard(el);
+    }, []);
+
+    // A Getting started step's "Go to the ...": the same move to a card, and
+    // one breath of the accent ring round it, so the eye lands on the card the
+    // step meant and not merely somewhere further down the page.
+    const showCard = useCallback((key: string) => {
+        const el = cardRefs.current.get(key);
         if (!el) return;
-        const behavior = motionReduced() ? 'auto' : 'smooth';
-        // The feed's own scroller where it has one (a desktop: the stream
-        // scrolls under the header and beside the assistant), so nothing above
-        // it can move; the window only where the stream IS the page (a phone).
-        if (!scrollIntoViewWithin(el, { boundary: document.body, block: 'start', behavior })) {
-            scrollPageTo(el, { block: 'start', behavior });
-        }
-        el.focus({ preventScroll: true });
+        moveToCard(el);
+        flashElement(el);
     }, []);
 
     const markFeedCardDone = useStore(s => s.markFeedCardDone);
@@ -393,6 +397,14 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const groups = useMemo(() => groupCards(shownCards), [shownCards]);
     // Today: one course at a time, each under its own header (courseBlocks.ts).
     const blocks = useMemo(() => courseBlocks(groups), [groups]);
+    // Where each checklist step can be done: over the cards as Today draws
+    // them (course by course), less a lesson drawn as "being written".
+    const onboardingTargets = useMemo(() => {
+        if (scoped) return null;
+        const drawn = blocks.flatMap(b => b.groups.flatMap((g): FeedCard[] => g.type === 'single' ? [g.card] : g.cards))
+            .filter(c => !wait.slots.has(c.key));
+        return stepTargets(drawn, feedDone, projects);
+    }, [scoped, blocks, wait, feedDone, projects]);
     // The topic's first lesson, still being written or failed to be: the page
     // shows that and nothing else until it lands.
     // Not on a finished topic's page: its Overview stays, and the card under
@@ -728,7 +740,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 {/* A first course still being written, with nothing on Today but
                     notices: say where its first lesson will appear, in place of
                     the checklist. The lesson's own card replaces it. */}
-                {!scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && <OnboardingCard />}
+                {!scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && onboardingTargets && <OnboardingCard targets={onboardingTargets} onShow={showCard} />}
                 {scoped ? groups.map(renderGroup) : blocks.map(block => {
                     const lead = groupLead(block.groups[0]);
                     if (block.course == null || lead.kind === 'notice') {
@@ -824,6 +836,20 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         </div>
         </StreamCourse.Provider>
     );
+}
+
+/**
+ * Bring a card to the top and give it focus (screen readers land on it). In
+ * the feed's own scroller where it has one (a desktop: the stream scrolls
+ * under the header and beside the assistant), so nothing above it can move;
+ * the window only where the stream IS the page (a phone).
+ */
+function moveToCard(el: HTMLElement) {
+    const behavior = motionReduced() ? 'auto' : 'smooth';
+    if (!scrollIntoViewWithin(el, { boundary: document.body, block: 'start', behavior })) {
+        scrollPageTo(el, { block: 'start', behavior });
+    }
+    el.focus({ preventScroll: true });
 }
 
 /**

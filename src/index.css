@@ -450,6 +450,25 @@ input[type="password"]::-ms-clear {
   animation: setting-flash 1.2s ease-in-out;
 }
 
+/* A section of a topic's card on Today (`ChapterSection`) has no side
+   padding of its own: the card's padding holds it, so a ring on its edge ran
+   through the first letter of every line. Its ring is a layer drawn out in
+   that padding instead, clear of the text, and changes no size. */
+.chapter-section.setting-flash {
+  outline: none;
+  animation: none;
+}
+.chapter-section.setting-flash::after {
+  content: '';
+  position: absolute;
+  inset: 0.25rem -0.75rem;
+  border-radius: 0.75rem;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  pointer-events: none;
+  animation: setting-flash 1.2s ease-in-out;
+}
+
 /* The item being dragged, and where it landed (`utils/dropFlash.ts`). While
    it is dragged, the item (or the placeholder showing where it will land)
    carries a solid ring in the accent around its rounded edge, `.drag-ring`.
