@@ -65,6 +65,21 @@ check('Persian -> fa, not ar', det('می\u200cخواهم مبانی برنامه
 check('...and Arabic is still ar', det('أريد أن أتعلم أساسيات البرمجة من البداية') === 'ar');
 check('Thai -> th', det('ฉันอยากเรียนพื้นฐานการเขียนโปรแกรม') === 'th');
 check('Vietnamese -> vi', det('Tôi muốn học những kiến thức cơ bản về lập trình') === 'vi');
+// đ is Vietnamese and Croatian/Bosnian/Serbian Latin alike: on its own it once
+// made a Croatian goal a Vietnamese course.
+for (const hr of ['Želim naučiti osnove programiranja i međunarodnog prava', 'Određivanje površine i obujma tijela', 'Đorđe']) {
+    check(`Croatian is not Vietnamese: ${hr}`, det(hr) !== 'vi', det(hr));
+}
+// A decomposed text (e + combining marks) split its words and missed the letters.
+const viNfd = 'Tôi muốn học những kiến thức cơ bản về lập trình'.normalize('NFD');
+check('Vietnamese typed decomposed (NFD) -> vi', det(viNfd) === 'vi', det(viNfd));
+// Digits of a script are not its letters: an English title with Thai or
+// Arabic-Indic numerals stays undecided rather than Thai or Arabic.
+for (const title of ['Math ๑๒๓๔', 'Math ١٢٣٤']) check(`digits alone are no language: ${title}`, det(title) === null, det(title));
+// No letter only Persian or only Arabic writes: the interface decides, as for Cyrillic.
+check('Persian with no telling letter takes a Persian hint', det('سلام بر همه', { code: 'fa' }) === 'fa', det('سلام بر همه', { code: 'fa' }));
+check('...and is Arabic without one', det('سلام بر همه') === 'ar' && det('سلام بر همه', { code: 'en' }) === 'ar');
+check('...while a telling letter beats the hint', det('أريد أن أتعلم أساسيات البرمجة من البداية', { code: 'fa' }) === 'ar');
 check('Indonesian -> id', det('Saya ingin belajar dasar-dasar pemrograman untuk pekerjaan') === 'id');
 check('Korean -> ko', det('프로그래밍의 기초를 배우고 싶어요') === 'ko');
 check('Hindi -> hi', det('मैं प्रोग्रामिंग की मूल बातें सीखना चाहता हूँ') === 'hi');
