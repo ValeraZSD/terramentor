@@ -59,6 +59,8 @@ const stmt = (sql) => {
 export const PHOTO_SETTING = 'creation_find_photos';
 export const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 const API_HOST = 'commons.wikimedia.org';
+/** The longest source address a course file may carry (curriculumSchema.js `httpsUrl`). */
+const SOURCE_MAX = 600;
 /** Where the archive serves a file: its thumbnails moved from the upload host
  *  to their own host (Nov 2026), and either may answer or redirect. */
 const FILE_HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
@@ -198,7 +200,11 @@ export function candidateOf(page) {
     const thumb = httpsOn(ii.thumburl || ii.url, FILE_HOSTS);
     if (!thumb) return null;
     const source = httpsOn(ii.descriptionurl, API_HOST)
-        || `https://${API_HOST}/wiki/${encodeURIComponent(title.replace(/ /g, '_')).replace(/^File%3A/i, 'File:')}`;
+        || httpsOn(`https://${API_HOST}/wiki/${encodeURIComponent(title.replace(/ /g, '_')).replace(/^File%3A/i, 'File:')}`, API_HOST);
+    // Only a source the course file importer takes back (curriculumSchema.js
+    // `httpsUrl`): a long title in another script escapes to more than its
+    // limit, and that photo would be kept here and dropped on import.
+    if (!source || source.length > SOURCE_MAX || !new URL(source).pathname.startsWith('/wiki/File:')) return null;
     return {
         title: title.slice(0, 300),
         thumb,
@@ -601,13 +607,19 @@ async function runPhotos(projectId, { nodeIds = null, controller, handle } = {})
             const by = aiProvenance({ job: 'courses', answered });
             const insert = stmt(`INSERT INTO node_photos (node_id, position, subject, search, shows, answer, status, generated_by)
                 VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`);
+            // The plan took a model call: a topic or the course deleted
+            // meanwhile gets no examples and is not searched for.
+            const live = stmt(`SELECT 1 FROM live_nodes n JOIN live_projects p ON p.id = n.project_id
+                WHERE n.id = ? AND n.project_id = ?`);
+            const planned = new Set();
             db.transaction(() => {
                 for (const p of plan) {
+                    if (!live.get(p.nodeId, projectId)) continue;
                     p.examples.forEach((e, i) => insert.run(p.nodeId, i, e.name, e.search, e.shows, e.answer ?? null, by));
+                    planned.add(p.nodeId);
                 }
             })();
             if (state) state.planned = true;
-            const planned = new Set(plan.map(p => p.nodeId));
             nodes = all.filter(n => planned.has(n.id));
         }
         topics = nodes.length;

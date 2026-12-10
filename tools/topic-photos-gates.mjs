@@ -107,6 +107,8 @@ Compare that with a temple hall, whose roof is lower and plainer and which sits 
 let calls = [];
 /** When set, the stub's whole answer to a photo plan (section 19). */
 let planReply = null;
+/** Runs while the model is answering the photo plan (section 20 deletes a topic there). */
+let onPlan = null;
 const stub = createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
@@ -138,6 +140,7 @@ const stub = createServer((req, res) => {
         } else if (kind === 'photo_plan' && planReply) {
             content = JSON.stringify(planReply);
         } else if (kind === 'photo_plan') {
+            onPlan?.();
             content = JSON.stringify({ topics: [
                 { topic: 1, examples: [
                     { name: 'Hall of Supreme Harmony', search: 'Hall of Supreme Harmony Forbidden City', shows: 'The double-eaved hip roof and the marble terrace.', answer: 'hall of supreme harmony' },
@@ -356,6 +359,17 @@ const assumed = photos?.candidateOf(page(1, 'm.jpg', { artist: ASSUMED }));
 ok('the archive\'s note around an assumed uploader is cut: the credit is the name', assumed?.author === 'Kev Lyfellow', JSON.stringify(assumed?.author));
 ok('...and the note alone is no author: CC BY with only it is dropped', !!photos
     && !kept(page(1, 'n.jpg', { lic: 'CC BY 2.0', code: 'cc-by-2.0', artist: 'No machine-readable author provided.' })));
+// A course file refuses a source past 600 characters, so a photo kept with
+// one would be dropped on import: 108 Cyrillic letters escape to 648.
+const longTitle = `${'Храм'.repeat(27)}xx.jpg`;
+const longPage = page(1, longTitle);
+ok('dropped: a file whose page address is longer than a course file takes', !!photos && !kept(longPage), longPage.imageinfo[0].descriptionurl.length);
+const noPage = page(1, longTitle);
+delete noPage.imageinfo[0].descriptionurl;
+ok('...also when the address is built from the title', !!photos && !kept(noPage));
+const shortNoPage = page(1, 'Храм Неба.jpg');
+delete shortNoPage.imageinfo[0].descriptionurl;
+ok('a short title with no page address still gets one on the archive', /^https:\/\/commons\.wikimedia\.org\/wiki\/File:/.test(photos?.candidateOf(shortNoPage)?.source || ''));
 
 // ---- 6. outline prompts never promise a picture quiz ----------------------------
 section('6. no outline prompt lets a description promise a picture quiz');
@@ -428,7 +442,7 @@ ok('...an answer that is the example\'s own name takes the name\'s spelling', ha
 ok('...in one spelling across the course: the first one written', roofRows[0]?.answer === 'Temple hall', JSON.stringify(roofRows[0]?.answer));
 ok('an example the plan lists under a second topic is kept under the first only', roofRows.length === 1 && roofRows[0]?.subject === 'Bulguksa',
     JSON.stringify(roofRows.map(r => r.subject)));
-ok('the model that named the examples is recorded',hallRows.length > 0 && hallRows.every(r => /stub-model/.test(r.generated_by || '')));
+ok('the model that named the examples is recorded', hallRows.length > 0 && hallRows.every(r => /stub-model/.test(r.generated_by || '')));
 const media = hall.hash ? db.prepare('SELECT * FROM media_files WHERE hash = ? AND project_id = ?').get(hall.hash, made.id) : null;
 ok('the file is in the library\'s media store, for this course', !!media && media.mime === 'image/jpeg' && media.kind === 'image');
 ok('...described in the course\'s words, so it reads aloud and is not queued as undescribed',
@@ -789,6 +803,26 @@ const oddRows = oddProject ? photoRows(topicsOf(oddProject.id)[0]?.id ?? -1) : [
 ok('the course is imported with its three examples', oddRows.length === 3, JSON.stringify({ oddImport, rows: oddRows.length }));
 ok('...none of them kept as a photo, and no credit carried', oddRows.length === 3 && oddRows.every(r => r.status === 'none' && !r.hash && !r.author),
     JSON.stringify(oddRows.map(r => ({ s: r.status, h: !!r.hash }))));
+
+// ---- 20. a topic deleted while the model plans gets no examples ------------------
+section('20. a topic deleted while the plan is asked for is neither planned nor searched');
+setSetting.run('creation_find_photos', 'true');
+archive.requests = [];
+let goneTopic = null;
+onPlan = () => {
+    const course = db.prepare('SELECT id FROM projects ORDER BY id DESC LIMIT 1').get();
+    goneTopic = course ? topicsOf(course.id)[0] ?? null : null;
+    if (goneTopic) db.prepare(`UPDATE nodes SET deleted_at = ? WHERE id = ?`).run(new Date().toISOString(), goneTopic.id);
+};
+const midDelete = await create('Telling East Asian buildings apart, trimmed');
+await settle();
+onPlan = null;
+const [, keptTopic] = topicsOf(midDelete.id);
+ok('the plan was asked for, and the topic deleted meanwhile', !!goneTopic && calls.some(c => c.kind === 'photo_plan'), JSON.stringify(goneTopic));
+ok('...that topic has no example rows', !!goneTopic && photoRows(goneTopic.id).length === 0, JSON.stringify(goneTopic && photoRows(goneTopic.id)));
+ok('...and its searches were never sent', !archive.requests.some(r => /Hall of Supreme Harmony|Todai-ji/.test(r.url.searchParams.get('gsrsearch') || '')));
+ok('the other topic is still planned and searched', !!keptTopic && photoRows(keptTopic.id).length === 1
+    && archive.requests.some(r => (r.url.searchParams.get('gsrsearch') || '').startsWith('Bulguksa temple')));
 
 await new Promise(r => server.close(r));
 await new Promise(r => stub.close(r));
