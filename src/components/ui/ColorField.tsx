@@ -220,10 +220,10 @@ const DENSE_MIN_WIDTH = DENSE_COLUMNS * MIN_DENSE_CHIP + (DENSE_COLUMNS - 1) * D
  * whatever it is given.
  *
  * So past the width where everything fits side by side the chips stop
- * stretching: eight fixed squares by two rows, the eyedropper against them at
- * the block's full height (it IS the seventeenth swatch — the one that is any
- * colour at all), then the value and its sentence. One row instead of three,
- * and the palette reads as a palette rather than as a ruler.
+ * stretching: eight fixed squares by two rows, then the value, its sentence
+ * and the eyedropper under them (the swatch that is any colour at all, beside
+ * the value it sets). One row instead of three, and the palette reads as a
+ * palette rather than as a ruler.
  *
  * The chip is sized in REM, so `ui_scale` reaches it; the threshold is
  * therefore also rem, converted with the live root font size at measure time.
@@ -264,10 +264,8 @@ const CHIP_MAX_REM = 3.5;
  * basis, and the slack between the two bounds is the chips'.
  */
 const groupRem = (chip: number) =>
-    BESIDE_COLUMNS * chip + (BESIDE_COLUMNS - 1) * BESIDE_GAP_REM + GROUP_GAP_REM + PIPETTE_REM;
+    BESIDE_COLUMNS * chip + (BESIDE_COLUMNS - 1) * BESIDE_GAP_REM;
 const BESIDE_GAP_REM = 0.375;
-const GROUP_GAP_REM = 0.5;   // chips → eyedropper
-const PIPETTE_REM = 2.75;    // w-11
 const ROW_GAP_REM = 1;       // palette group → value group
 const VALUE_MIN_REM = 11;    // the field (9rem) with room for a word beside it
 
@@ -446,31 +444,34 @@ export default function ColorField({
         return key ? inUse[key] : undefined;
     };
 
-    // THE EYEDROPPER, THE FIELD AND THE SENTENCE. One of each, wherever the
-    // measured shape puts them — the wide shape only moves them, it does not
-    // give them different behaviour, and the second copy of a control is how one
-    // of them quietly becomes the bad one.
-    //
-    // Beside the palette it takes the block's own height (`self-stretch`, the
-    // device the atlas chrome uses to make two neighbours read as one row), so
-    // it lands as the swatch after the swatches rather than as a button that
-    // happens to be nearby.
+    // THE EYEDROPPER, THE FIELD AND THE SENTENCE. One of each, in both shapes:
+    // the field, its sentence, and under them the eyedropper, as wide as the
+    // field and filled with the colour it holds, so the swatch that is any
+    // colour stands with the value it sets. (It once stood at the end of the
+    // palette, a tall swatch that read as a seventeenth chip.) The label says
+    // what it does; its ink is the chip's tick ink, legible on any fill.
+    const pipetteInk = tickInkOn(swatch(swatchValue)) === 'dark' ? 'text-black' : 'text-white';
     const pipette = (
         <label
-            className={cx('relative shrink-0 cursor-pointer', beside ? 'w-11 self-stretch' : 'h-10 w-10')}
-            title={t("Pick any colour")}
+            className={cx(
+                // A long translation takes a second line, never an ellipsis.
+                'relative inline-flex min-h-10 min-w-36 max-w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium leading-tight touch:min-h-11',
+                SWATCH_EDGE, pipetteInk,
+                // The input inside is what takes the focus; the label shows it:
+                // the accent ring, and inside it a line in the label's ink,
+                // which still shows when the colour picked is the accent.
+                'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent',
+                'has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-current has-[:focus-visible]:[outline-offset:-5px]',
+            )}
+            style={{ backgroundColor: swatch(swatchValue) }}
         >
-            <span className="sr-only">{t("Pick any colour")}</span>
-            <span
-                className="flex h-full w-full items-center justify-center rounded-lg border border-slate-300 dark:border-slate-600"
-                style={{ backgroundColor: swatch(swatchValue) }}
-            >
-                <Pipette className="h-4 w-4 text-white [filter:drop-shadow(0_1px_1px_rgb(0_0_0/0.55))]" aria-hidden="true" />
-            </span>
+            <Pipette className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">{t("Pick any colour")}</span>
             <input
                 type="color"
                 value={swatchValue}
                 onChange={e => { setTyped(e.target.value); emittedRef.current = e.target.value; onChange(e.target.value); }}
+                aria-label={t("Pick any colour")}
                 className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
             />
         </label>
@@ -634,15 +635,17 @@ export default function ColorField({
                     );
                 })}
             </div>
-                {beside && pipette}
             </div>
                 {beside && (
                     // `shrink-0`, and no `grow`: the slack belongs to the
                     // chips. A value field that grows is how the row ended
                     // after this box with the rest of the card left empty.
-                    <div className="min-w-0 shrink-0 basis-44">
+                    // As tall as the palette, so the eyedropper's lower edge
+                    // is the second row's.
+                    <div className="flex min-w-0 shrink-0 basis-44 flex-col self-stretch">
                         {field}
                         {sentence}
+                        <div className="mt-auto pt-2">{pipette}</div>
                     </div>
                 )}
             </div>
@@ -651,8 +654,8 @@ export default function ColorField({
                 the row with the chips wrapping after it would leave a seventh
                 colour in a 400px dialog alone on a line of its own under the
                 label. The label goes above and the chips take the palette's columns,
-                gap and chip shape — beside the field, the same group bounds and
-                a spacer where the eyedropper stands — so they line up with the
+                gap and chip shape — beside the field, the palette's own group
+                bounds — so they line up with the
                 swatches above them and a long library wraps into full rows. */}
             {extras.length > 0 && (
                 <div className="mt-2">
@@ -701,7 +704,6 @@ export default function ColorField({
                                 );
                             })}
                         </div>
-                        {beside && <span className="w-11 shrink-0" aria-hidden="true" />}
                     </div>
                 </div>
             )}
@@ -709,9 +711,9 @@ export default function ColorField({
             {/* THE VALUE ROW, when the palette took the line to itself. */}
             {!beside && anyColour && (
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-                    {pipette}
                     {field}
                     {sentence}
+                    <div className="basis-full">{pipette}</div>
                 </div>
             )}
         </div>

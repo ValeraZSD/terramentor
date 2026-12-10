@@ -146,7 +146,7 @@ const rem = (name) => {
 };
 const B = {
     cols: rem('BESIDE_COLUMNS'), chip: rem('CHIP_REM'), chipTouch: rem('CHIP_TOUCH_REM'),
-    gap: rem('BESIDE_GAP_REM'), group: rem('GROUP_GAP_REM'), pipette: rem('PIPETTE_REM'),
+    gap: rem('BESIDE_GAP_REM'),
     row: rem('ROW_GAP_REM'), valueMin: rem('VALUE_MIN_REM'),
 };
 ok('the wide shape states its measurements where they can be read',
@@ -154,10 +154,10 @@ ok('the wide shape states its measurements where they can be read',
 
 /** What the component demands before it will lay the row out, in rem. */
 const threshold = (chip) =>
-    B.cols * chip + (B.cols - 1) * B.gap + B.group + B.pipette + B.row + B.valueMin;
+    B.cols * chip + (B.cols - 1) * B.gap + B.row + B.valueMin;
 /** What the row actually DRAWS, with the field at its own `w-36` and no slack. */
 const drawn = (chip) =>
-    B.cols * chip + (B.cols - 1) * B.gap + B.group + B.pipette + B.row + 9;
+    B.cols * chip + (B.cols - 1) * B.gap + B.row + 9;
 for (const [who, chip] of [['a mouse', B.chip], ['a finger', B.chipTouch]]) {
     ok(`the row it chooses for ${who} fits the field it draws`,
         drawn(chip) <= threshold(chip),
@@ -174,8 +174,10 @@ ok('a finger asks for more room than a mouse, because its chips are bigger',
 const fits = (px, root, touch) => px >= threshold(touch ? B.chipTouch : B.chip) * root;
 ok('a 736px card takes the wide shape under either pointer',
     fits(736, 16, false) && fits(736, 16, true));
-ok('a 612px card takes it under a mouse and not under a finger',
-    fits(612, 16, false) && !fits(612, 16, true));
+ok('a 612px card takes it under either pointer, now the eyedropper is not in the row',
+    fits(612, 16, false) && fits(612, 16, true));
+ok('a 540px box takes it under a mouse and not under a finger',
+    fits(540, 16, false) && !fits(540, 16, true));
 ok('a 348px phone takes it under neither',
     !fits(348, 16, false) && !fits(348, 16, true));
 ok('and the bar rises with ui_scale rather than the row overflowing',
@@ -201,9 +203,24 @@ ok('and the bar rises with ui_scale rather than the row overflowing',
     ok('…and the palette group carries a real floor, not just min-w-0',
         /minWidth:\s*`\$\{groupRem\(touch \? CHIP_TOUCH_REM : CHIP_REM\)\}rem`/.test(src),
         'min-w-0 lets a flex child be squeezed under its own content');
-    ok('the eyedropper takes the block\'s height rather than a number of its own',
-        /self-stretch/.test(src),
-        'a hand-set height stops matching the moment a chip changes size');
+    // The eyedropper stands with the value it sets, under the field, in both
+    // shapes. At the end of the palette, block-high, it read as a seventeenth chip.
+    ok('the eyedropper stands under the value in both shapes, not after the chips',
+        (src.match(/\{pipette\}/g) || []).length === 2 && !/\{beside && pipette\}/.test(src),
+        'a copy beside the chips is the seventeenth swatch again');
+    ok('the eyedropper says what it does, in ink that reads on the colour it holds',
+        /<span className="min-w-0">\{t\("Pick any colour"\)\}<\/span>/.test(src)
+        && /tickInkOn\(swatch\(swatchValue\)\)/.test(src),
+        'a bare colour block gives no hint that it opens a picker');
+    // Its words in a long language ("Выберите любой цвет") are wider than the
+    // value column: a fixed height and `truncate` cut them to "Выберите любой…".
+    const pipetteLabel = src.slice(src.indexOf('const pipette = ('), src.indexOf('</label>', src.indexOf('const pipette = (')));
+    ok('…and says it whole in every language: a second line, never an ellipsis',
+        /\bmin-h-10\b/.test(pipetteLabel) && !/(?<![\w-])h-10\b/.test(pipetteLabel) && !/\btruncate\b/.test(pipetteLabel),
+        'a fixed-height label cuts a long translation');
+    ok('…and its lower edge is the palette\'s second row\'s',
+        /flex min-w-0 shrink-0 basis-44 flex-col self-stretch/.test(src) && /<div className="mt-auto pt-2">\{pipette\}<\/div>/.test(src),
+        'a value column as tall as its own content ends a few pixels above the chips');
 }
 
 // ---------------------------------------------------------------------------
