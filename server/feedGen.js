@@ -1021,9 +1021,12 @@ const NEAR_VISUAL_LESSONS = 2;
  * row the brief is passed over (pendingVisual), so it holds back no other
  * brief either. A refused account (a key the endpoint does not take, or no
  * credit for a drawing's large answer while a lesson's still fits) waits the
- * same way: a lesson the endpoint refuses too fails on its own. Anything else
- * drawAhead throws (no model, its own bookkeeping) is thrown on: the burst
- * backs off.
+ * same way, as does anything else drawAhead throws (it throws only what it
+ * recorded against nothing: a rate limit the AI layer's own retries did not
+ * outlast, no model for drawings, its own bookkeeping): a drawing is made
+ * ahead of the reader, so it never holds back a lesson, and a lesson the
+ * endpoint refuses too fails on its own. Only a transient failure counts
+ * against the brief. A stopped feed's error is thrown on.
  */
 export async function drawAheadStep(f, missing, signal) {
     if (claimUnaskedBuild({ hash: missing.hash })) {
@@ -1040,12 +1043,13 @@ export async function drawAheadStep(f, missing, signal) {
             retry: { when: (err) => isTransient(err, signal), delayMs: RETRY_DELAY_MS },
         });
     } catch (err) {
-        const refused = !signal?.aborted && refusedTheAccount(err);
-        if (!refused && !isTransient(err, signal)) throw err;
-        if (!refused) countEndpointFailure(missing.hash);
+        if (signal?.aborted) throw err;
+        const refused = refusedTheAccount(err);
+        const transient = !refused && isTransient(err, signal);
+        if (transient) countEndpointFailure(missing.hash);
         const wait = drawAheadPauseAfter(++drawAheadFailuresInARow);
         pauseDrawingAhead(wait);
-        const why = refused ? 'the endpoint refused the account' : 'failed twice for the endpoint';
+        const why = refused ? 'the endpoint refused the account' : transient ? 'failed twice for the endpoint' : 'failed, recorded against nothing';
         console.warn(`[FeedGen] Drawing ahead for "${f.title}" (${missing.kind}): ${why}, waits ${Math.round(wait / 60000)} min: ${err?.message}`);
         return;
     }
@@ -1110,8 +1114,11 @@ export function resetDrawAheadPauseForTest({ onResume = null } = {}) {
     drawAheadKick = null;
     resumeDrawingAhead = onResume ?? (() => ensureBuffer());
 }
-/** For the gates: make drawing ahead wait `ms` more, as a failure does. */
-export const pauseDrawingAheadForTest = (ms) => pauseDrawingAhead(ms);
+/** For the gates: make drawing ahead wait `ms` more, as a failure does; returns when the wait ends. */
+export function pauseDrawingAheadForTest(ms) {
+    pauseDrawingAhead(ms);
+    return drawAheadPausedUntil;
+}
 /** For the gates: end the wait now, keeping the failures counted. */
 export function endDrawAheadWaitForTest() {
     drawAheadPausedUntil = 0;

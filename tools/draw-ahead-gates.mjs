@@ -79,7 +79,9 @@ setTimeout(() => {
 //   busy   HTTP 503 every time: the endpoint, not the brief
 //   gateway HTTP 504 with no word recordBuildFailure knows as an outage
 //   refused HTTP 401 "Invalid API key": the account, not the brief
-//   hold   streams a first chunk, then waits for `release()` (which lets
+//   limited HTTP 429 with an empty body: a rate limit, after the AI layer's
+//          own tries
+//   hold  streams a first chunk, then waits for `release()` (which lets
 //          every held call go, so a second call made by mistake cannot hang)
 // and `busyFor`: whatever the mode, the next N calls answer 503 first.
 // ---------------------------------------------------------------------------
@@ -119,6 +121,11 @@ const stub = createServer((req, res) => {
         if (mode === 'refused') {
             res.writeHead(401, { 'content-type': 'application/json' });
             res.end('{"error":{"message":"Invalid API key"}}');
+            return;
+        }
+        if (mode === 'limited') {
+            res.writeHead(429, { 'retry-after': '0' });
+            res.end();
             return;
         }
         const held = mode === 'hold';
@@ -289,7 +296,19 @@ check('source: briefsIn parses with remark-parse, remark-gfm and remark-math, as
 // The card first unwraps a visual fence the model wrapped in another fence;
 // this check runs the same repair before it renders.
 check('source: the card still unwraps a wrapped visual fence before it parses (this check does the same)', markdownSrc.includes('const unwrapped = unwrapWrappedVisualFences(readable);'));
+// …then fixes math typography and gives <timeline> and <details> blank lines
+// of their own, in this order, on what it unwrapped (a lesson is no
+// side-by-side answer, so `compared.body` is `unwrapped` there).
+check('source: the card still runs math typography, then <timeline>, then <details> on the unwrapped text (this check does the same)',
+    /expandDetailsTags\(\s*expandTimelineTags\(fixMarkdownMathTypography\(compared\.body\)\),\s*\{ streaming \},?\s*\)/.test(markdownSrc)
+    && markdownSrc.includes("{ body: unwrapped, pending: null }"));
+check('source: briefsIn runs the same three on its unwrapped text, in the same order', visualAuthorSrc.includes('parseMarkdown(expandDetailsTags(expandTimelineTags(fixMarkdownMathTypography(text)), { streaming: false }))'));
+// The card's language is the class's first run of word characters and hyphens.
+check('source: the card still reads a fence\'s language as /language-([\\w-]+)/ (this check does the same)', markdownSrc.includes("const match = /language-([\\w-]+)/.exec(className || '');"));
 const { unwrapWrappedVisualFences } = await import(new URL('../src/components/visuals/registry.ts', import.meta.url).href);
+const { expandDetailsTags } = await import(new URL('../src/utils/details.ts', import.meta.url).href);
+const { expandTimelineTags } = await import(new URL('../src/utils/timeline.ts', import.meta.url).href);
+const { fixMarkdownMathTypography } = await import(new URL('../src/utils/mathText.ts', import.meta.url).href);
 const { createElement } = await import('react');
 const { renderToStaticMarkup } = await import('react-dom/server');
 const { default: ReactMarkdown } = await import('react-markdown');
@@ -298,11 +317,12 @@ const clientKind = new Map(clientFences.map(p => p.split('=')));
 const cardBriefs = (md) => {
     const seen = [];
     const code = ({ className, children }) => {
-        const lang = /(?:^|\s)language-(\S+)/.exec(className || '')?.[1]?.toLowerCase();
+        const lang = /language-([\w-]+)/.exec(className || '')?.[1]?.toLowerCase();
         if (lang && clientKind.has(lang)) seen.push(`${clientKind.get(lang)}:${String(children).trim()}`);
         return null;
     };
-    renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins, components: { code } }, unwrapWrappedVisualFences(md)));
+    const prepared = expandDetailsTags(expandTimelineTags(fixMarkdownMathTypography(unwrapWrappedVisualFences(md))), { streaming: false });
+    renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins, components: { code } }, prepared));
     return seen;
 };
 const indentIn = (text, pad) => text.split('\n').map(l => pad + l).join('\n');
@@ -328,6 +348,10 @@ const SHAPES = {
     'at its item\'s text after a nested item (the outer item stays open)': `100. Parent\n     - Child\n\n     ~~~animation\n${indentIn(ANIM, '     ')}\n     ~~~\n`,
     'inside a quote': `> Watch:\n>\n> ~~~animation\n${indentIn(ANIM, '> ')}\n> ~~~\n`,
     'inside a list item inside a quote': `> 1. Watch:\n>\n>    ~~~p5\n${indentIn(SIM, '>    ')}\n>    ~~~\n`,
+    // The card's repairs before its parse: the language's first word, and
+    // blank lines around a <details> tag.
+    'named with a dot (```p5.js)': `Intro.\n\n\`\`\`p5.js\n${SIM}\n\`\`\`\n`,
+    'right after a <details> summary, no blank line': `<details><summary>Watch</summary>\n\`\`\`animation\n${ANIM}\n\`\`\`\n</details>\n`,
 };
 for (const [shape, md] of Object.entries(SHAPES)) {
     const card = cardBriefs(md);
@@ -341,6 +365,7 @@ const NOT_FENCES = {
     'a tab in at the top level (indented code)': `Intro.\n\n\t~~~animation\n${indentIn(ANIM, '\t')}\n\t~~~\n`,
     'inside an HTML comment': `Intro.\n\n<!--\n~~~animation\n${ANIM}\n~~~\n-->\n`,
     'inside a math block': `$$\n~~~animation\n${ANIM}\n~~~\n$$\n`,
+    'named by a word that only starts like one (```p5x)': `Intro.\n\n\`\`\`p5x\n${SIM}\n\`\`\`\n`,
 };
 for (const [shape, md] of Object.entries(NOT_FENCES)) {
     const card = cardBriefs(md);
@@ -682,8 +707,10 @@ const gen = src.slice(src.indexOf('async function generateStep'), src.indexOf('c
 check('…and generateStep does not retry a drawing a second time around it', /if \(missing\.type === 'visual' \|\| !isTransient\(err, signal\)\) throw err;/.test(gen), gen.slice(0, 500));
 const route = readFileSync(new URL('../server/routes/visuals.js', import.meta.url), 'utf8');
 const front = route.slice(route.indexOf('function answerBuildRequest'), route.indexOf('function trackedBuild'));
+const [taskAt, aheadAt, missAt] = ['findByDedupeKey', 'drawingAhead(', 'if (cacheOnly && !error)'].map(s => front.indexOf(s));
 check('the endpoint joins a drawing ahead for a lookup and a press alike (never a repair), after a running task',
-    /const ahead = !error \? drawingAhead\(hash\) : null;/.test(front) && front.indexOf('findByDedupeKey') < front.indexOf('drawingAhead(') && front.indexOf('drawingAhead(') < front.indexOf('if (cacheOnly && !error)'));
+    /const ahead = !error \? drawingAhead\(hash\) : null;/.test(front) && taskAt >= 0 && aheadAt >= 0 && missAt >= 0 && taskAt < aheadAt && aheadAt < missAt,
+    `task ${taskAt}, ahead ${aheadAt}, miss ${missAt}`);
 
 section('6. the burst\'s drawing step');
 // A lesson whose brief is undrawn, so pendingVisual has something to offer
@@ -744,6 +771,21 @@ check('a refusal is read as the burst reads every status: 401 and 402 tagged or 
     && httpStatusOf(new Error('POST https://h.example/failed (401)/v1 failed (500)')) === 500);
 resetDrawAheadPauseForTest();
 
+// A rate limit the AI layer's own tries did not outlast (a 429 with no body,
+// so not "no balance"): neither the brief's nor transient, and still no
+// lesson waits for it.
+mode = 'limited';
+const LIM = pendingVisual(node);
+drawCalls.length = 0; warned.length = 0;
+const limited = await stepQuietly(LIM);
+check('a rate limit that outlasted the AI layer\'s tries does not throw into the burst (the next lesson is still written)', limited === null && drawCalls.length >= 1, `threw ${limited?.message}, ${drawCalls.length} calls`);
+check('…is recorded against no brief', vb.buildFailure(LIM.hash) === null, JSON.stringify(vb.buildFailure(LIM.hash)));
+check('…and makes drawing ahead wait', pendingVisual(node) === null && warned.some(w => /recorded against nothing, waits 5 min/.test(w)), JSON.stringify(warned));
+for (let i = 0; i < 2; i++) { endDrawAheadWaitForTest(); await stepQuietly(LIM); }
+endDrawAheadWaitForTest();
+check('…and never passes the brief over: only a transient failure counts against it', pendingVisual(node)?.hash === LIM.hash, JSON.stringify(picked()));
+resetDrawAheadPauseForTest();
+
 // The wait ends by itself: a burst with nothing else to do has stopped by
 // then, so one is started to make the drawings it held back.
 const resumed = [];
@@ -751,8 +793,8 @@ resetDrawAheadPauseForTest({ onResume: () => resumed.push(Date.now()) });
 pauseDrawingAheadForTest(200);
 check('while drawing ahead waits, pendingVisual offers nothing', pendingVisual(node) === null);
 await tick(100);
-pauseDrawingAheadForTest(400);
-const waitEnds = Date.now() + 400;
+// The instant the server set, not a second read of the clock after it.
+const waitEnds = pauseDrawingAheadForTest(400);
 await until(() => resumed.length > 0, 3000);
 await tick(150);
 check('when the wait is over a burst is started, once, and not before a wait made longer meanwhile is over',

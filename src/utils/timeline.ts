@@ -36,7 +36,7 @@
  * rather than trusting a small model with blank lines.
  */
 
-import { withCodeProtected, dedent, collapseBlankRuns, escapeTagMentions } from './blockTags';
+import { withCodeProtected, dedent, collapseBlankRuns, escapeTagMentions } from './blockTags.ts';
 
 /** Matches an opening/closing Timeline or TimelineEvent tag, however the model cased it. */
 const TIMELINE_TAG =

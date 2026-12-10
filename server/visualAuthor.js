@@ -13,6 +13,9 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { builtBy } from './visualBuilds.js';
 import { unwrapWrappedVisualFences } from '../src/components/visuals/registry.ts';
+import { expandDetailsTags } from '../src/utils/details.ts';
+import { expandTimelineTags } from '../src/utils/timeline.ts';
+import { fixMarkdownMathTypography } from '../src/utils/mathText.ts';
 
 /**
  * The specialist pass, generalised from the widget compiler.
@@ -100,13 +103,17 @@ const BRIEF_FENCES = new Map([
  *
  * Read by the card's own Markdown parser, or the drawing is cached under a
  * hash the card never asks for, or drawn for a picture the card never shows:
- * the card's repair first (a visual fence the model wrapped in a ```text fence
- * is unwrapped), then remark-parse with the card's remark-gfm and remark-math
- * (src/components/Markdown.tsx; its remark-breaks changes only line breaks in
- * text, never a block). Every fenced code block the parse finds counts, in a
- * list item, a quote or a table cell alike; a fence inside an HTML block or a
- * math block, or set in as indented code, is no code block to the card and
- * none here. A lesson with no visual fence name in it is not parsed at all,
+ * the card's repairs first, in its order (a visual fence the model wrapped in
+ * a ```text fence is unwrapped; math typography; the <timeline> and <details>
+ * tags, which get blank lines around them so a fence right after a
+ * <summary> is a fence), then remark-parse with the card's remark-gfm and
+ * remark-math (src/components/Markdown.tsx; its remark-breaks changes only
+ * line breaks in text, never a block). Every fenced code block the parse
+ * finds counts, in a list item, a quote or a table cell alike; a fence inside
+ * an HTML block or a math block, or set in as indented code, is no code block
+ * to the card and none here. Its language is the card's: the info string's
+ * first run of letters, digits, `_` and `-`, in any case (```p5.js is p5).
+ * A lesson with no visual fence name in it is not parsed at all,
  * and one that has is parsed once (BRIEFS_REMEMBERED): a parse costs about
  * 7 ms for a 4,000-character lesson, and the feed asks again on every pass.
  * The answer is frozen, since it is shared.
@@ -119,14 +126,15 @@ export function briefsIn(markdown) {
     const out = [];
     const visit = (node) => {
         if (node.type === 'code' && node.lang) {
-            const kind = BRIEF_FENCES.get(node.lang.toLowerCase());
+            const lang = /^[\w-]+/.exec(node.lang)?.[0]?.toLowerCase();
+            const kind = lang ? BRIEF_FENCES.get(lang) : undefined;
             const brief = String(node.value ?? '').trim();
             if (kind && isVisualBrief(kind, brief)) out.push(Object.freeze({ kind, brief }));
             return;
         }
         for (const child of node.children ?? []) visit(child);
     };
-    visit(parseMarkdown(text));
+    visit(parseMarkdown(expandDetailsTags(expandTimelineTags(fixMarkdownMathTypography(text)), { streaming: false })));
     Object.freeze(out);
     briefsByText.set(text, out);
     if (briefsByText.size > BRIEFS_REMEMBERED) briefsByText.delete(briefsByText.keys().next().value);
