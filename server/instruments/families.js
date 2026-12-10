@@ -38,10 +38,10 @@ export function bareModelName(model) {
 }
 
 // A prefix matches the whole name or a name that goes on with a separator or
-// a digit: "o3-mini" and "o3" are OpenAI's, "omni-x" and "orca" are not.
+// a digit: "o3-mini" and "o3" are OpenAI's, "omni-x" and "orca" are not, and
+// neither is "llamafile" (a name run on from a prefix has no family).
 const matches = (name, prefix) => name === prefix
-    || (name.startsWith(prefix) && /^[-_.\d]/.test(name.slice(prefix.length)))
-    || (prefix.length >= 4 && name.startsWith(prefix));
+    || (name.startsWith(prefix) && /^[-_.\d]/.test(name.slice(prefix.length)));
 
 /** The family of a model id, or null when the table does not know it. */
 export function familyOf(model) {

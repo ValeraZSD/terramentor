@@ -79,6 +79,7 @@ if (has(families, ['familyOf', 'sameFamily', 'bareModelName', 'FAMILY_PREFIXES']
         ['qwen3.5:27b', 'alibaba'], ['meta-llama/llama-4-maverick', 'meta'], ['mistralai/magistral-medium', 'mistral'],
         ['deepseek-v4', 'deepseek'], ['z-ai/glm-5.3-flash', 'zhipu'], ['moonshotai/kimi-k3', 'moonshot'],
         ['orca-mini', null], ['omni-x', null], ['my-own-model', null], ['', null],
+        ['commandos-x', null], ['llamafile', null], ['grokking-7b', null], ['command-r7b', 'cohere'], ['gemma3', 'google'],
     ];
     const wrong = cases.filter(([id, fam]) => familyOf(id) !== fam).map(([id, fam]) => `${id}: ${familyOf(id)} (want ${fam})`);
     check('each model id maps to its family by the name after the router path, tag and fine-tune mark', !wrong.length, wrong.join('; '));
