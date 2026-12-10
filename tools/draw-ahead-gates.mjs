@@ -397,6 +397,16 @@ for (const [shape, md] of Object.entries(NOT_FENCES)) {
     const server = briefsIn(md);
     check(`a fence ${shape} is not drawn, as the card does not draw it`, card.length === 0 && server.length === 0, `card ${JSON.stringify(card)}\n        server ${JSON.stringify(server)}`);
 }
+// The look that spares most lessons the parse takes a long run of tildes as
+// one marker: one free to end anywhere in the run retried every split of it
+// (about 6 s for 2,000 tildes; this is 2,500).
+{
+    const longRun = `A line of ${'~'.repeat(2500)} and words.\n\n\`\`\`animation\n${ANIM}\n\`\`\`\n`;
+    const started = performance.now();
+    const got = briefsIn(longRun);
+    const took = performance.now() - started;
+    check('a lesson with a line of 2,500 tildes is read in well under a second, and the brief after it still found', took < 1000 && got.length === 1 && got[0].kind === 'animation', `${Math.round(took)} ms, ${JSON.stringify(got.map(b => b.kind))}`);
+}
 
 section('2. drawAhead');
 vb.recordBuildFailure({ hash: hA, kind: 'animation', error: new Error('an old failure'), model: 'another/model' });
@@ -656,7 +666,8 @@ const stopFrames = [];
 const pressedStop = press('animation', STOPPED, stopFrames);
 const lookStop = [];
 const lookedStop = lookup('animation', STOPPED, lookStop);
-await until(() => stopFrames.some(f => f.status === 'running') && lookStop.some(f => f.status === 'running'));
+const bothJoined = await until(() => stopFrames.some(f => f.status === 'running') && lookStop.some(f => f.status === 'running'));
+check('a press and a lookup of a brief the feed is drawing both join that drawing before it is stopped (each told it runs, no model call of their own)', bothJoined && drawCalls.length === 1, `press ${JSON.stringify(stopFrames)}, lookup ${JSON.stringify(lookStop)}, ${drawCalls.length} calls`);
 mode = 'draw';
 stopFeed.abort();
 const aheadTOut = await aheadT;
@@ -901,13 +912,34 @@ check('while it waits, that topic is kept for its drawing (pendingVisual itself 
 // The wait can outlast a request's half hour, and no burst need run before
 // it ends: the request lasts until a while after the wait, so the burst the
 // end of the wait starts still draws it. Read here first after the wait.
-resetDrawAheadPauseForTest({ onResume: () => {} });
-askForTopicForTest(askedNode, 100);
-const shortWaitEnds = pauseDrawingAheadForTest(200);
-await tick(400);
-const keptUntil = topicAskedUntilForTest(askedNode);
-check('a request still running when the wait begins outlasts both, read first once the wait is over', keptUntil !== null && keptUntil > shortWaitEnds && keptUntil > Date.now(), `${keptUntil} vs wait end ${shortWaitEnds}`);
-forgetTopicForTest(askedNode);
+// The clock is pinned for these: each instant is set, none slept to (and
+// nothing is awaited while it is pinned).
+const realDateNow = Date.now;
+const clock = { now: realDateNow() };
+Date.now = () => clock.now;
+try {
+    resetDrawAheadPauseForTest({ onResume: () => {} });
+    askForTopicForTest(askedNode, 100);
+    const shortWaitEnds = pauseDrawingAheadForTest(200);
+    clock.now += 400;
+    const keptUntil = topicAskedUntilForTest(askedNode);
+    check('a request still running when the wait begins outlasts both, read first once the wait is over', keptUntil !== null && keptUntil > shortWaitEnds && keptUntil > clock.now, `${keptUntil} vs wait end ${shortWaitEnds}, now ${clock.now}`);
+    forgetTopicForTest(askedNode);
+    // A lesson backoff begun in the wait and ending after the time the wait
+    // kept the request to: the wait's burst starts when the backoff ends, and
+    // the request lasts until 5 minutes after that.
+    resetDrawAheadPauseForTest({ onResume: () => {} });
+    askForTopicForTest(askedNode, 60_000);
+    const drawingWaitEnds = pauseDrawingAheadForTest(1000);
+    const lessonsBackOffUntil = backOffLessonsForTest(10 * 60_000);
+    clock.now = drawingWaitEnds + 5 * 60_000 + 1;
+    const keptPastBackoff = topicAskedUntilForTest(askedNode);
+    check('…and through a lesson backoff that a failure begins in the wait, until 5 minutes after the backoff ends', keptPastBackoff === lessonsBackOffUntil + 5 * 60_000, `${keptPastBackoff} vs backoff end ${lessonsBackOffUntil}`);
+    backOffLessonsForTest(0);
+    forgetTopicForTest(askedNode);
+} finally {
+    Date.now = realDateNow;
+}
 resetDrawAheadPauseForTest({ onResume: () => {} });
 askForTopicForTest(askedNode, 60_000);
 pauseDrawingAheadForTest(100);
@@ -935,8 +967,13 @@ forgetTopicForTest(askedNode);
 db.prepare('DELETE FROM feed_items WHERE id = ?').run(askedLesson);
 db.prepare('DELETE FROM nodes WHERE id = ?').run(askedNode);
 check('source: the burst keeps an asked topic on its list while its drawing waits, on both ways it drops one',
-    burst.includes('else if (!creating && !pendingMaterial(f.nodeId) && !drawingWaitsFor(f.nodeId)) requested.delete(f.nodeId);')
+    /else if \(!creating && !pendingMaterial\(f\.nodeId\) && !drawingWaitsFor\(f\.nodeId\)[^\n]*\) requested\.delete\(f\.nodeId\);/.test(burst)
     && burst.includes('hit = pickTarget(wantedOpen, f => pendingMaterial(f.nodeId), f => { if (!drawingWaitsFor(f.nodeId)) requested.delete(f.nodeId); });'));
+// A lesson of a topic not yet fact-checked offers no drawing (pendingVisual
+// skips it), and the same burst checks it a few lines on: one that passes
+// may hold a brief, so the topic is not dropped before that check.
+check('source: …nor while a lesson of the topic is due a check this burst makes',
+    burst.includes('else if (!creating && !pendingMaterial(f.nodeId) && !drawingWaitsFor(f.nodeId) && !pendingLessonCheck(f.nodeId)) requested.delete(f.nodeId);'));
 
 // A drawing the feed stops halfway (the learner started other work) says
 // nothing about the endpoint.

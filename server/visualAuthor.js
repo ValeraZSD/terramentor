@@ -154,9 +154,12 @@ const parseMarkdown = (text) => (markdownParser ??= unified().use(remarkParse).u
 // list marker may sit before it). Most lessons have none and skip the parse.
 // A name written with a character reference or a backslash escape (```p&#53;,
 // ```svg\-anim) is one the parser decodes, so a first word holding either is
-// parsed too, and the parsed name decides.
+// parsed too, and the parsed name decides. A marker is a whole run of its
+// character, never part of one: the first word may hold tildes too, and a
+// marker free to end anywhere in a long run made the match retry every split
+// of it (seconds for a line of 2,000 tildes).
 const MAY_HOLD_A_BRIEF = new RegExp(
-    `(?:\`{3,}|~{3,})[ \\t]*(?:(?:${[...BRIEF_FENCES.keys()].map(name => name.replace(/[-]/g, '\\-')).join('|')})(?![\\w-])|[^\\s\`]*[&\\\\])`, 'i');
+    `(?:(?<!\`)\`{3,}(?!\`)|(?<!~)~{3,}(?!~))[ \\t]*(?:(?:${[...BRIEF_FENCES.keys()].map(name => name.replace(/[-]/g, '\\-')).join('|')})(?![\\w-])|[^\\s\`]*[&\\\\])`, 'i');
 
 /**
  * Compile a brief into a finished spec and cache it.

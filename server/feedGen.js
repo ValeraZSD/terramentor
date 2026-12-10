@@ -1093,10 +1093,20 @@ export function drawAheadPauseAfter(failuresInARow) {
 }
 function pauseDrawingAhead(ms) {
     drawAheadPausedUntil = Math.max(drawAheadPausedUntil, Date.now() + Math.max(0, ms));
-    // Only a request still running: one that ran out before is not brought back.
+    keepAskedThroughTheWait();
+    kickWhenDrawingResumes();
+}
+// The wait began or grew, or a lesson backoff moved its burst later: every
+// request still running is kept through it (`keptThroughTheWait`). One that
+// ran out before is not brought back.
+function keepAskedThroughTheWait() {
     const now = Date.now();
     for (const [nodeId, expires] of requested) if (expires >= now) requested.set(nodeId, keptThroughTheWait(nodeId, expires));
-    kickWhenDrawingResumes();
+}
+/** A failed burst backs the lessons off `ms`: a drawing wait that ends inside it starts its burst after it, so the requests it holds last as long. */
+function backOffLessons(ms) {
+    backoffUntil = Date.now() + ms;
+    keepAskedThroughTheWait();
 }
 // A burst with nothing else to do has ended by then: start one when the wait
 // is over, so the drawings it held back are made without waiting for a reader.
@@ -1166,7 +1176,8 @@ export function endDrawAheadWaitForTest() {
 }
 /** For the gates: back the lessons off `ms` from now, as a failed burst does (0 ends it); returns when it ends. */
 export function backOffLessonsForTest(ms) {
-    backoffUntil = ms > 0 ? Date.now() + ms : 0;
+    if (ms > 0) backOffLessons(ms);
+    else backoffUntil = 0;
     return backoffUntil;
 }
 /** For the gates: a topic asked for as a reader asks (no `ms`), or expiring `ms` from now (negative: already expired), with no burst started. */
@@ -2297,7 +2308,9 @@ async function runBurst() {
                 return near ?? step ?? (f.closed ? null : pendingLessonCards(f.nodeId));
             }, f => {
                 if (f.closed) { requested.delete(f.nodeId); closedAsked.delete(f.nodeId); }
-                else if (!creating && !pendingMaterial(f.nodeId) && !drawingWaitsFor(f.nodeId)) requested.delete(f.nodeId);
+                // Not while a lesson of it is due a check this burst makes
+                // below: one that passes may hold a brief to draw.
+                else if (!creating && !pendingMaterial(f.nodeId) && !drawingWaitsFor(f.nodeId) && !pendingLessonCheck(f.nodeId)) requested.delete(f.nodeId);
             });
             const wantedOpen = wanted.filter(f => !f.closed);
             if (!hit && creating) {
@@ -2467,7 +2480,7 @@ async function runBurst() {
             return;
         }
         consecutiveFailures++;
-        backoffUntil = Date.now() + Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (consecutiveFailures - 1));
+        backOffLessons(Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (consecutiveFailures - 1)));
         lastFailure = {
             nodeId: onTopic,
             message: String(err?.message || err).slice(0, 200),
