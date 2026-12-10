@@ -199,6 +199,26 @@ serveIsolated(async ({ marker, fail }) => {
     const after = await runIsolated(child, { marker: marker(6) }, limits).catch((e) => ({ error: e.message }));
     ok('...and the next run goes ahead', after?.pid > 0 && await releasedOnce(released), JSON.stringify({ after, released }));
 
+    // Runs queued behind a stuck hook count their wait from when they were
+    // queued: the hook turns them all away within about one wait, not one each.
+    released.length = 0;
+    const lates = [];
+    globalThis.__slot = () => new Promise((r) => { lates.push(r); });
+    const queuedAt = Date.now();
+    const queued = [1, 2, 3].map((n) => runIsolated(child, { marker: marker(`queued-${n}`) }, { ...limits, slotWaitMs: 600 }).then(() => 'ran', (e) => e.message));
+    const allGone = await settled(Promise.all(queued), 1400);
+    const took = Date.now() - queuedAt;
+    const said = await Promise.race([Promise.all(queued), pause(5000).then(() => [])]);
+    ok('runs queued behind a stuck hook are all turned away within about one wait, not one wait each, and none starts a child',
+        allGone && said.length === 3 && said.every((m) => /busy/i.test(m)) && [1, 2, 3].every((n) => !existsSync(marker(`queued-${n}`))), JSON.stringify({ took, said }));
+    for (const r of lates) r(() => released.push('late'));
+    for (const end = Date.now() + 2000; released.length < lates.length && Date.now() < end;) await pause(20);
+    ok('...and every release it hands over late is given straight back', lates.length > 0 && released.length === lates.length, JSON.stringify({ asked: lates.length, released }));
+    released.length = 0;
+    globalThis.__slot = () => () => released.push('after queue');
+    const afterQueue = await runIsolated(child, { marker: marker(7) }, limits).catch((e) => ({ error: e.message }));
+    ok('...and the next run goes ahead', afterQueue?.pid > 0 && await releasedOnce(released), JSON.stringify({ afterQueue, released }));
+
     const badSlot = join(scratch, 'bad-slot.mjs');
     writeFileSync(badSlot, 'export default { childSlot: 5 };\n');
     let refused = '';

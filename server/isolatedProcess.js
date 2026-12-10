@@ -45,7 +45,9 @@ let queue = Promise.resolve();
  *                       stopped: (how: string) => string } }} limits
  */
 export function runIsolated(modulePath, input, limits) {
-    const run = queue.then(() => slotThenChild(modulePath, input, limits));
+    // The wait for a slot counts from here, the time in the queue included.
+    const slotBy = Date.now() + (limits.slotWaitMs ?? SLOT_WAIT_MS);
+    const run = queue.then(() => slotThenChild(modulePath, input, limits, slotBy));
     queue = run.catch(() => {});
     return run;
 }
@@ -57,10 +59,12 @@ export function runIsolated(modulePath, input, limits) {
 //
 // Imported here, not at the top: the children load this module too (for
 // `serveIsolated`) and never need the extension or what it imports.
-async function slotThenChild(modulePath, input, limits) {
+async function slotThenChild(modulePath, input, limits, slotBy) {
     const slot = (await import('./extension.js')).extension().childSlot;
     if (typeof slot !== 'function') return runInChild(modulePath, input, limits);
-    const release = await slotWithin(slot, { heapMb: limits.heapMb, what: path.basename(modulePath) }, limits.slotWaitMs ?? SLOT_WAIT_MS);
+    // A run whose time ran out in the queue still asks: a hook with a slot
+    // free hands it over at once, before the zero wait ends.
+    const release = await slotWithin(slot, { heapMb: limits.heapMb, what: path.basename(modulePath) }, Math.max(0, slotBy - Date.now()));
     if (typeof release !== 'function') throw new Error('The extension hook childSlot gave no release function.');
     let released = false;
     const gone = () => {
@@ -71,8 +75,9 @@ async function slotThenChild(modulePath, input, limits) {
     return runInChild(modulePath, input, limits, gone);
 }
 
-// How long a run waits for the hook's slot. Every isolated run queues behind
-// the one waiting, so a hook that never answers must not hold them all.
+// How long a run waits for the hook's slot, counted from when it was queued.
+// Every isolated run queues behind the one waiting, so a hook that never
+// answers must not hold them all, nor each of them for a wait of its own.
 const SLOT_WAIT_MS = 10 * 60_000;
 
 /** The hook's release, or a refusal once `waitMs` has passed; a release that

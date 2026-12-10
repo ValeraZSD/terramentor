@@ -876,6 +876,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     const attempts = priorAttempts + (res.attemptsUsed || 1);
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
+        // A server that does not know the usage request refuses the whole
+        // call: asked once more without it, counting whatever it sends anyway.
+        if (countsTokens && res.status === 400 && /stream_options/.test(body)) {
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens: false }, attempts);
+            return;
+        }
         throw tagAIError(
             new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
@@ -915,20 +921,29 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     };
     // On the wires in USAGE_AFTER_FINISH the usage block (tokens, and
     // OpenRouter's cost) comes on a chunk of its own AFTER the one with the
-    // finish reason. There the stream is read on for it once the answer is
-    // complete, until [DONE], the end of the body or USAGE_WAIT.ms, whichever
-    // is first; elsewhere it ends at the finish. Nothing after the finish is yielded,
+    // finish reason. There, and for a caller that counts tokens, the stream is
+    // read on for it once the answer is complete, until [DONE], the end of the
+    // body or USAGE_WAIT.ms, whichever is first (the first usage block ends it
+    // there, unless the caller counts); elsewhere it ends at the finish. Nothing after the finish is yielded,
     // and a read that fails in that wait ends it quietly (the answer is
     // whole), unless the caller aborted: that still throws.
-    // Some wires (Gemini's) repeat the running usage on several chunks: the
-    // blocks are snapshots, so only the last one is told, once, at the end.
+    // Some wires (Gemini's) repeat the running usage on several chunks, before
+    // and after the finish: the blocks are snapshots, so a caller that counts
+    // tokens has the stream read to its end, and only the last block is told,
+    // once, however the stream ends (a failure or an early exit spent tokens too).
     let usageSeen = false;
     let lastUsage = null;
+    let usageTold = false;
     let finishedAt = 0;
     const noteUsage = (json) => {
         if (!json?.usage || typeof json.usage !== 'object') return;
         usageSeen = true;
         lastUsage = json.usage;
+    };
+    const tellUsageOnce = () => {
+        if (usageTold || !lastUsage) return;
+        usageTold = true;
+        onUsage?.(lastUsage);
     };
     const nextRead = () => {
         const read = reader.read();
@@ -959,7 +974,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                     // screen, and failing now would mark a whole answer failed.
                     if (json.error) break reading;
                     noteUsage(json);
-                    if (usageSeen) break reading;
+                    if (usageSeen && !countsTokens) break reading;
                     continue;
                 }
                 if (json.error) {
@@ -990,12 +1005,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 }
                 if (choice?.finish_reason) {
                     finishReason = choice.finish_reason;
-                    if (usageSeen || !(countsTokens || USAGE_AFTER_FINISH.has(wireOf(settings)))) break reading;
+                    if (!countsTokens && (usageSeen || !USAGE_AFTER_FINISH.has(wireOf(settings)))) break reading;
                     finishedAt = performance.now();
                 }
             }
         }
-        if (lastUsage) onUsage?.(lastUsage);
+        tellUsageOnce();
         signal?.throwIfAborted();
         yield* flushToolCalls();
         yield endOfStream();
@@ -1009,6 +1024,8 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // a server fault when it is only the reader being told what it already
         // knew. Catch the rejection; keep the sync guard for a throwing cancel.
         try { reader.cancel().catch(() => { }); } catch { }
+        // A failed or abandoned stream: its error, not the count's, goes on.
+        try { tellUsageOnce(); } catch (err) { console.error(`[AI] usage report failed: ${err?.message || err}`); }
     }
 }
 

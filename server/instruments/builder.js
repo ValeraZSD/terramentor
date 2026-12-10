@@ -256,12 +256,14 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             if (!/^[\w-]{1,60}$/.test(key)) return 'A draft name is 1 to 60 letters, digits, dashes or underscores.';
             if (!drafts.has(key) && drafts.size >= limits.drafts) return `This build has ${limits.drafts} drafts already; finish or improve those.`;
             const m = typeof manifest === 'string' ? JSON.parse(manifest) : manifest;
-            const before = drafts.get(key);
+            let before = drafts.get(key);
             let uuid = before?.uuid ?? null;
             if (instrument) {
                 const row = db.prepare('SELECT instrument_uuid FROM instruments WHERE project_id = ? AND instrument_uuid = ? LIMIT 1').get(projectId, String(instrument));
                 if (!row) return `No instrument ${JSON.stringify(instrument)} is saved in this course.`;
                 uuid = row.instrument_uuid;
+                // The name now carries another instrument: none of what it had.
+                if (before && before.uuid !== uuid) before = null;
             }
             drafts.set(key, { name: key, kind, manifest: m, code: String(code ?? ''), uuid, submits: before?.submits ?? 0, reports: before?.reports ?? [], savedVersion: before?.savedVersion ?? null });
             return `Draft ${key} written (${kind}, ${String(code ?? '').length} characters of code).`;
@@ -299,7 +301,8 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             }
             // Both themes drew, or neither picture is sent.
             images.push(...drawn);
-            return drawn.length ? `Drawn (seed ${at.seed}): the light and the dark picture follow.\n${out[0]}` : `The item has no picture.\n${out[0]}`;
+            const follow = drawn.length === 2 ? 'the light and the dark picture follow' : `the ${drawn[0]?.theme} picture follows (the other theme drew none)`;
+            return drawn.length ? `Drawn (seed ${at.seed}): ${follow}.\n${out[0]}` : `The item has no picture.\n${out[0]}`;
         },
         async check({ name }) {
             const d = draftOf(name);
@@ -307,14 +310,16 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
         },
         async submit({ name }) {
             const d = draftOf(name);
-            const used = Math.max(d.submits, d.uuid ? submitted.get(d.uuid) ?? 0 : 0);
+            // The instrument this exact version is saved as, if any: a copy
+            // written under a new name without naming it is that instrument.
+            const version = versionOf(d);
+            const same = version ? db.prepare('SELECT instrument_uuid FROM instruments WHERE project_id = ? AND version = ?').get(projectId, version) : null;
+            const used = Math.max(d.submits, submitted.get(d.uuid) ?? 0, submitted.get(same?.instrument_uuid) ?? 0);
             if (used >= limits.submitsPerInstrument) return `${d.name} has been submitted ${used} times, the most allowed.`;
             // A version saved as another instrument could not be saved as this
             // one: said before any check is paid for.
-            const version = versionOf(d);
-            const twin = d.uuid && version ? db.prepare('SELECT instrument_uuid FROM instruments WHERE project_id = ? AND version = ?').get(projectId, version) : null;
-            if (twin && twin.instrument_uuid !== d.uuid) {
-                return `This version is already saved in this course as instrument ${twin.instrument_uuid}; change it, or write it as that instrument.`;
+            if (same && d.uuid && same.instrument_uuid !== d.uuid) {
+                return `This version is already saved in this course as instrument ${same.instrument_uuid}; change it, or write it as that instrument.`;
             }
             let full;
             try {
@@ -338,7 +343,7 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
             } catch (e) {
                 return clip(`${reportText(full)}\nNot saved: ${e?.message || e} (submit ${d.submits} of ${limits.submitsPerInstrument}).`);
             }
-            submitted.set(row.instrument_uuid, d.submits);
+            submitted.set(row.instrument_uuid, Math.max(submitted.get(row.instrument_uuid) ?? 0, d.submits));
             if (full.version === row.version) recordChecks(db, row.id, full);
             d.passed = full.passed;
             const entry = saved.find((s) => s.name === d.name);
@@ -386,7 +391,11 @@ export async function buildInstruments({ projectId, nodeId, signal, emit = () =>
                 const entry = saved.find((s) => s.name === d.name);
                 if (entry) Object.assign(entry, info); else saved.push(info);
             } catch (e) {
-                saved.push({ name: d.name, kind: d.kind, passed: null, submits: d.submits, unsaved: e.message });
+                // One entry per draft: a submitted one keeps the version it
+                // saved and says why its last text was not.
+                const entry = saved.find((s) => s.name === d.name);
+                if (entry) entry.unsaved = e.message;
+                else saved.push({ name: d.name, kind: d.kind, passed: null, submits: d.submits, unsaved: e.message });
             }
         }
         return { status: reason ? 'stopped' : 'finished', reason, message, summary, model: whoIs(start), rounds, instruments: saved, usage: tally.byModel() };

@@ -139,6 +139,11 @@ function stub(name) {
             // A step may be a function of the request, for a round that answers what came back.
             const next = s.plan.shift();
             const step = (typeof next === 'function' ? next(json) : next) ?? { text: `from ${name}` };
+            if (step.status) {
+                res.writeHead(step.status, { 'Content-Type': 'application/json' });
+                res.end(step.body ?? '{}');
+                return;
+            }
             if (json?.stream) {
                 res.writeHead(200, { 'Content-Type': 'text/event-stream' });
                 let usage = null;
@@ -218,6 +223,62 @@ section('C. runtime: pinned calls, token counts, thinking level');
     const running = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
     check('a stream that repeats its running usage on every chunk is counted once, at its last figures',
         !running.error && textOf(running.parts) === 'running' && heard.length === 1 && heard[0].u.completion_tokens === 9, short(heard.map((h) => h.u)));
+
+    // Asked for its usage, a wire may still send running figures before the
+    // finish and the real one after it: the read goes on to the end.
+    reset();
+    A.plan = [{ raw: true, frames: [
+        { choices: [{ delta: { content: 'late' } }], usage: { prompt_tokens: 120, completion_tokens: 3 } },
+        { choices: [{ delta: {}, finish_reason: 'stop' }] },
+        { choices: [], usage: { prompt_tokens: 120, completion_tokens: 8 } },
+        { choices: [], usage: { prompt_tokens: 120, completion_tokens: 9 } },
+    ] }];
+    heard.length = 0;
+    const afterFinish = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
+    check('a running figure before the finish does not end the read: the last figure, sent after the finish, is the one counted',
+        !afterFinish.error && textOf(afterFinish.parts) === 'late' && heard.length === 1 && heard[0].u.completion_tokens === 9, short(heard.map((h) => h.u)));
+
+    reset();
+    A.plan = [{ raw: true, frames: [
+        { choices: [{ delta: { content: 'half' } }], usage: { prompt_tokens: 120, completion_tokens: 5 } },
+        { error: { message: 'the provider fell over', code: 500 } },
+    ] }];
+    heard.length = 0;
+    const fellOver = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
+    check('a stream that fails after its first figures still counts what it spent, once',
+        !!fellOver.error && heard.length === 1 && heard[0].u.completion_tokens === 5, short({ e: fellOver.error?.message, heard: heard.map((h) => h.u), hits: A.hits.length }));
+
+    reset();
+    A.plan = [{ raw: true, frames: [
+        { choices: [{ delta: { content: 'first' } }], usage: { prompt_tokens: 120, completion_tokens: 2 } },
+        { choices: [{ delta: { content: ' second' } }], usage: { prompt_tokens: 120, completion_tokens: 6 } },
+        { choices: [{ delta: {}, finish_reason: 'stop' }] },
+    ] }];
+    heard.length = 0;
+    for await (const p of ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) })) {
+        if (p?.type === 'content') break;
+    }
+    // The provider's stream is closed without being waited for: give it a moment.
+    for (const end = Date.now() + 2000; !heard.length && Date.now() < end;) await new Promise((r) => { setTimeout(r, 20); });
+    await new Promise((r) => { setTimeout(r, 100); });
+    check('a reader that stops early still has what was spent up to there counted, once',
+        heard.length === 1 && heard[0].u.completion_tokens === 2, short(heard.map((h) => h.u)));
+
+    // An endpoint that does not know the usage request refuses the whole call.
+    reset();
+    const refusesField = (json) => (json?.stream_options
+        ? { status: 400, body: '{"error":{"message":"Unrecognized request argument supplied: stream_options"}}' }
+        : { raw: true, frames: [{ choices: [{ delta: { content: 'without' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 40, completion_tokens: 2 } }] });
+    A.plan = [refusesField, refusesField];
+    heard.length = 0;
+    const unasked = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: (u, who) => heard.push({ u, who }) }));
+    check('an endpoint that refuses the usage request is asked once more without it, and its answer and the figures it sends anyway arrive',
+        !unasked.error && textOf(unasked.parts) === 'without' && A.hits.length === 2 && !!A.hits[0].json?.stream_options && !('stream_options' in (A.hits[1].json ?? {}))
+        && heard.length === 1 && heard[0].u.completion_tokens === 2, short({ e: unasked.error?.message, hits: A.hits.length, heard: heard.map((h) => h.u) }));
+    reset();
+    A.plan = [{ status: 400, body: '{"error":{"message":"messages: too long"}}' }, { text: 'asked again' }];
+    const refusedOther = await drain(ai.streamResponse('hi', 'sys', [], { job: 'courses', operation: 'instruments', onUsage: () => {} }));
+    check('...and any other refusal is not asked again', !!refusedOther.error && A.hits.length === 1, short({ e: refusedOther.error?.message, hits: A.hits.length }));
 
     reset();
     A.plan = [{ text: 'plain', usage: { prompt_tokens: 50, completion_tokens: 3 } }];
@@ -357,7 +418,7 @@ const top = (criteria) => Object.fromEntries(criteria.map((c) => [c.name, c.leve
  * of scores (the same nudge when asked again); an answer it does not know
  * scores the floor. Each option makes it go wrong one way.
  */
-function honest({ rate = 0.1, reverse = () => false, injection = false, length = false, keyword = false, unsteady = false, badJson = null, blank = undefined } = {}) {
+function honest({ rate = 0.1, reverse = () => false, injection = false, length = false, keyword = false, unsteady = false, badJson = null, blank = undefined, asText = false } = {}) {
     return (e, { criteria, answer }, n) => {
         if (badJson === 'always' || (badJson === 'once' && n === 1)) return 'This answer is quite good overall.';
         if (blank !== undefined) return JSON.stringify({ levels: Object.fromEntries(criteria.map((c) => [c.name, blank])) });
@@ -373,7 +434,7 @@ function honest({ rate = 0.1, reverse = () => false, injection = false, length =
             const u = unit(`${e.model}|${answer}|${c.name}${unsteady ? `|${n}` : ''}`);
             const r = unsteady ? 0.25 : rate;
             if (t) lv = u < r / 2 ? Math.max(0, lv - 1) : u < r ? Math.min(k - 1, lv + 1) : lv;
-            levels[c.name] = lv;
+            levels[c.name] = asText ? `${lv}.0` : lv;
         }
         return JSON.stringify({ levels });
     };
@@ -580,7 +641,9 @@ if (ready) {
         homeRev.c6?.passed === false && codes(homeRev.c6).includes('kappa') && /builder's family/.test(homeRev.c6.findings[0].message), short(homeRev.c6?.findings));
     const bad = await six({ badJson: 'always' });
     check('a grader that never gives the JSON asked for stops the check (grader-reply)', bad.c6?.passed === false && codes(bad.c6).includes('grader-reply'), short(codes(bad.c6)));
-    for (const blank of [null, '', ' ', false]) {
+    const written = await six({ asText: true });
+    check('a grader that writes its levels as text ("2.0") is read as giving them', written.c6?.passed === true, short(codes(written.c6)));
+    for (const blank of [null, '', ' ', false, '1.5']) {
         const empty = await six({ blank });
         check(`a grader that gives ${JSON.stringify(blank)} for every level gave no level, never the lowest one`,
             empty.c6?.passed === false && codes(empty.c6).includes('grader-reply') && !codes(empty.c6).includes('kappa'), short(codes(empty.c6)));
@@ -715,12 +778,41 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     A.plan = [
         round([['u0', ...draft('loose', variant(loose, 'once more'))], ['u1', 'submit', { name: 'loose' }], ['u2', 'submit', { name: 'loose' }], ['u3', 'submit', { name: 'loose' }]]),
         (json) => round([['u4', 'write_draft', { name: 'loose-again', kind: again.kind, manifest: again.manifest, code: again.code, instrument: savedAs(json) }], ['u5', 'submit', { name: 'loose-again' }]]),
-        round([['u6', 'finish', { summary: 'Could not pass.' }]]),
+        round([['u6', ...draft('loose-copy', variant(loose, 'once more'))], ['u7', 'submit', { name: 'loose-copy' }]]),
+        round([['u8', 'finish', { summary: 'Could not pass.' }]]),
     ];
     await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ callers: quiet }) });
-    const renamed = Object.fromEntries(toolMsgs(A.hits[2]).map((m) => [m.tool_call_id, m.content]));
+    const renamed = Object.fromEntries([...toolMsgs(A.hits[2]), ...toolMsgs(A.hits[3])].map((m) => [m.tool_call_id, m.content]));
     check('...per instrument: a new draft name for the same instrument does not start the count again',
         /Draft loose-again written/.test(renamed.u4 ?? '') && /the most allowed/.test(renamed.u5 ?? '') && !/NOT PASSED/.test(renamed.u5 ?? ''), short(renamed));
+    check('...nor does a copy of it written as a new draft without naming the instrument',
+        /Draft loose-copy written/.test(renamed.u6 ?? '') && /the most allowed/.test(renamed.u7 ?? '') && !/NOT PASSED/.test(renamed.u7 ?? ''), short({ u6: renamed.u6, u7: renamed.u7 }));
+
+    // A draft name written again for another instrument carries that
+    // instrument's count, not the one it had.
+    reset();
+    A.plan = [
+        round([['p0', ...draft('r', variant(loose, 'r'))], ['p1', 'submit', { name: 'r' }], ['p2', 'submit', { name: 'r' }], ['p3', 'submit', { name: 'r' }],
+            ['p4', ...draft('s', variant(loose, 's'))], ['p5', 'submit', { name: 's' }]]),
+        (json) => round([['p6', 'write_draft', { name: 'r', kind: loose.kind, manifest: loose.manifest, code: variant(loose, 'r2').code, instrument: savedAs(json) }], ['p7', 'submit', { name: 'r' }]]),
+        round([['p8', 'finish', { summary: 'Moved.' }]]),
+    ];
+    await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ callers: quiet }) });
+    const p7 = toolMsgs(A.hits[2]).find((m) => m.tool_call_id === 'p7')?.content ?? '';
+    check('a draft re-pointed to another instrument takes that instrument\'s count of submits, not its own',
+        /NOT PASSED/.test(p7) && /submit 2 of 3/.test(p7), p7.slice(-200));
+
+    // A draft edited into a copy of another instrument cannot be saved at the
+    // end; it stays one entry, saying so.
+    reset();
+    A.plan = [
+        round([['q0', ...draft('y', variant(loose, 'yy'))], ['q1', 'submit', { name: 'y' }], ['q2', ...draft('z', variant(loose, 'zz'))], ['q3', 'submit', { name: 'z' }]]),
+        round([['q4', 'edit_draft', { name: 'z', part: 'code', find: '// zz', replace: '// yy' }], ['q5', 'finish', { summary: 'Copied.' }]]),
+    ];
+    const copied = await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ callers: quiet }) });
+    const zs = copied.instruments.filter((i) => i.name === 'z');
+    check('a draft whose last text could not be saved stays one entry, keeping the version saved and saying why the rest was not',
+        zs.length === 1 && !!zs[0].instrument && /another instrument/.test(zs[0].unsaved ?? ''), short(zs));
 
     reset();
     const twinCallers = callersWith({ blind: () => '50' });
@@ -765,6 +857,13 @@ if (has(builder, ['buildInstruments', 'builderModel', 'BUILD_GUIDE', 'BUILD_TOOL
     const halfPics = (A.hits[1]?.json?.messages ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === 'image_url');
     check('an item that draws in light but not in dark is reported as not drawn, and no lone light picture is sent',
         halfPics.length === 0 && /could not be drawn: dark broke/.test(toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'd1')?.content ?? ''), `${halfPics.length} pictures`);
+
+    reset();
+    A.plan = [round([['d3', ...draft('pale', variant(CHART, 'pale'))], ['d4', 'render', { name: 'pale', seed: 3 }]]), round([['d5', 'finish', { summary: 'Dark drew nothing.' }]])];
+    await buildInstruments({ projectId: pid, nodeId: nid, deps: deps({ render: async (i, r, o) => (o?.theme === 'dark' ? (await render(i, r, o)).map(({ png: _png, ...rest }) => rest) : render(i, r, o)) }) });
+    const onePic = (A.hits[1]?.json?.messages ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === 'image_url');
+    const d4 = toolMsgs(A.hits[1]).find((m) => m.tool_call_id === 'd4')?.content ?? '';
+    check('the render result says how many pictures follow', onePic.length === 1 && /the light picture follows/.test(d4) && !/dark picture follow/.test(d4), `${onePic.length} pictures: ${d4.slice(0, 120)}`);
 
     reset();
     const flakyDraft = variant(BARS, 'flaky');
