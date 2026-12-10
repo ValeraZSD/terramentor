@@ -85,11 +85,12 @@ npm run dev
 ```
 
 Three dependencies ship native code (`better-sqlite3`, `@napi-rs/canvas` and the
-`sqlite-vec` extension), and `npm ci` normally takes a prebuilt binary for
-your platform. Only `better-sqlite3` can fall back to compiling from source (a
-platform it ships no binary for), and then
-you need a C++ toolchain for node-gyp: build-essential and python3 on Linux, the
-Xcode command line tools on macOS, Visual Studio Build Tools on Windows. The other
+`sqlite-vec` extension), and `npm ci` takes a prebuilt binary for your platform.
+`better-sqlite3` ships binaries for Linux (glibc and musl), macOS and Windows, each
+on x64 and arm64. On any other platform, compile it once after `npm ci` with
+`npm run build-release --prefix node_modules/better-sqlite3`, which needs a C++
+toolchain for node-gyp: build-essential and python3 on Linux, the Xcode command
+line tools on macOS, Visual Studio Build Tools on Windows. The other
 two come only as per-platform packages and have no source build: without
 `sqlite-vec` the app runs with semantic search off (keyword search still works),
 but `@napi-rs/canvas` draws the app's icons, so the server does not start on a
