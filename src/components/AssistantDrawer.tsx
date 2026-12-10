@@ -415,8 +415,17 @@ function ConversationDeleteAsk({ c, onDelete, onCancel }: {
     // The safe answer holds focus, so Enter right after the trash keeps the
     // chat; and again after a delete that failed (a toast says why), when
     // the question is still here and both buttons work again.
-    useEffect(() => { if (!busy) cancelRef.current?.focus(); }, [busy]);
+    // A late failure after the learner moved on (typing in the composer)
+    // leaves their focus where it is.
+    useEffect(() => {
+        if (busy) return;
+        const at = document.activeElement;
+        if (!at || at === document.body || ref.current?.contains(at)) cancelRef.current?.focus();
+    }, [busy]);
     const nearRef = useRef<HTMLElement | null>(null);
+    // Where the last press began. A press that starts on the question and
+    // ends elsewhere (selecting its text, a slipped finger) is not a no.
+    const downInside = useRef(false);
     // Unmounted while busy = deleted. Runs after the row has left the page,
     // so focus that was on its buttons is on the page by now.
     useEffect(() => () => {
@@ -424,35 +433,45 @@ function ConversationDeleteAsk({ c, onDelete, onCancel }: {
         if (busyRef.current && lost) nearRef.current?.focus();
     }, []);
     useEffect(() => {
-        // A click, not blur: a tap on Safari does not focus the button it
-        // presses, so a blur rule would take the Delete button away mid-tap.
-        // And not pointerdown: a finger starting to scroll the list is not
-        // an answer.
-        const onClick = (e: MouseEvent) => {
-            if (!busyRef.current && !ref.current?.contains(e.target as Node)) onCancel(false);
+        const onDown = (e: PointerEvent) => {
+            downInside.current = !!ref.current?.contains(e.target as Node);
+        };
+        // A press released outside the row answers no. Not blur: a tap on
+        // Safari does not focus the button it presses. Not pointerdown: a
+        // finger starting to scroll the list is not an answer (a scroll ends
+        // in pointercancel, never pointerup). Not click: iOS Safari sends no
+        // click to the page for a tap on plain text.
+        const onUp = (e: PointerEvent) => {
+            if (busyRef.current || downInside.current || ref.current?.contains(e.target as Node)) return;
+            onCancel(false);
         };
         // Escape answers this question first, wherever focus is (a press on
         // the question's text leaves it on the page), and the panel stays.
         const onKey = (e: KeyboardEvent) => {
+            downInside.current = false;
             if (e.key !== 'Escape' || e.isComposing) return;
             e.preventDefault();
             e.stopImmediatePropagation();
             if (!busyRef.current) onCancel(true);
         };
-        document.addEventListener('click', onClick, true);
+        document.addEventListener('pointerdown', onDown, true);
+        document.addEventListener('pointerup', onUp, true);
         document.addEventListener('keydown', onKey, true);
         return () => {
-            document.removeEventListener('click', onClick, true);
+            document.removeEventListener('pointerdown', onDown, true);
+            document.removeEventListener('pointerup', onUp, true);
             document.removeEventListener('keydown', onKey, true);
         };
     }, [onCancel]);
-    // Tab out of the row answers no. A blur to nowhere, or to a box the row
-    // sits in (Chrome focuses the list's scroller on a press of the
-    // question's text), is the click rule's to answer.
+    // Focus leaving the row answers no. A blur to nowhere is the press
+    // rule's to answer, and so is focus landing on a box the row sits in
+    // during a press on the question (Chrome focuses the list's scroller);
+    // Shift+Tab onto that scroller still answers no.
     const onBlur = (e: React.FocusEvent) => {
         const next = e.relatedTarget as Node | null;
         const row = ref.current;
-        if (busyRef.current || !next || !row || row.contains(next) || next.contains(row)) return;
+        if (busyRef.current || !next || !row || row.contains(next)) return;
+        if (downInside.current && next.contains(row)) return;
         onCancel(false);
     };
     return (
