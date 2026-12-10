@@ -21,6 +21,17 @@ html.dark {
   background-color: rgb(var(--c-slate-900));
 }
 
+/* Korean wraps between words, at the spaces, the way Korean is set in print.
+   The browser's default breaks Hangul between any two syllables, so a word
+   like 메모 split across two lines. Set on the element that carries the
+   language (the page, or a course text in Korean) and inherited from there,
+   so a `break-all` further down still wins; `break-word` keeps a word longer
+   than its box from overflowing. */
+[lang|="ko"] {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
 /* THE PAGE CANVAS: the colour behind a screen's content, and where a page
    pattern is drawn (Settings → General → Appearance → Background;
    src/utils/pagePattern.ts makes the tile and puts it on `--page-pattern`).
