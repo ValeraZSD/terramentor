@@ -238,15 +238,16 @@ const renderAnimation: VisualRenderer = async (el, code, ctx) => {
     setTimeout(fitWhenLaidOut, 0);
 
     // The shell's Play: the scene from its start, the strip back, and focus
-    // on pause, so a keyboard reader is not dropped when the button goes.
+    // on pause, so a keyboard reader is not dropped when the button goes
+    // (not when the shell carries a Play to a redraw after the reader moved on).
     if (held) {
-        ctx.onStill?.(() => {
+        ctx.onStill?.((opts) => {
             untouched = false;
             held = false;
             paused = false;
             controls.style.visibility = '';
             mount();
-            playBtn.focus({ preventScroll: true });
+            if (opts?.focus !== false) playBtn.focus({ preventScroll: true });
         });
     }
 };

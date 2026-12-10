@@ -15,8 +15,14 @@ export function buildSignal(tasks: readonly AITaskSummary[], buildKey: string | 
     return parts.sort().join(',');
 }
 
-/** The last signal that named a task for this key (`buildWatchChange`). */
-export type BuildWatched = { key: string | null; named: string };
+/**
+ * The last signal that named a task for this key (`buildWatchChange`), the
+ * round it was named in, and whether the key has left the list since.
+ */
+export type BuildWatched = { key: string | null; named: string; round: number; left: boolean };
+
+/** What a block has watched before it watches anything. */
+export const NOTHING_WATCHED: BuildWatched = { key: null, named: '', round: 0, left: false };
 
 /**
  * The change a block re-checks on, from `buildSignal` now and what it last
@@ -26,9 +32,18 @@ export type BuildWatched = { key: string | null; named: string };
  * a block that lost that drawing's stream on the way, the key leaving is the
  * only word that the drawing ended, so it counts as a change too, named after
  * what was there. '' when there is nothing to look at.
+ *
+ * Each stretch the key is on the list is a round of its own, and its changes
+ * carry the round: the same feed task can draw the same brief again later
+ * (after a wait, the same task id, running again), and a block that answered
+ * the first round's start and end must look at the second's too. Within a
+ * round the same snapshot is the same change, so it is looked at once.
  */
 export function buildWatchChange(watched: BuildWatched, key: string | null, now: string): { change: string; watched: BuildWatched } {
-    if (now) return { change: now, watched: { key, named: now } };
-    if (key && watched.key === key && watched.named) return { change: `${watched.named}>left`, watched };
-    return { change: '', watched: { key, named: '' } };
+    if (now) {
+        const round = watched.key === key && watched.named && !watched.left ? watched.round : watched.round + 1;
+        return { change: `${round}|${now}`, watched: { key, named: now, round, left: false } };
+    }
+    if (key && watched.key === key && watched.named) return { change: `${watched.round}|${watched.named}>left`, watched: { ...watched, left: true } };
+    return { change: '', watched: { key, named: '', round: watched.round, left: false } };
 }

@@ -385,6 +385,36 @@ console.log('\n--- paused while a redraw is drawn: under Play now, and the redra
     m.unmount();
 }
 
+console.log('\n--- Play on a held picture while its redraw is drawn: focus stays where the reader took it ---');
+{
+    // Play on the old picture (a resize is being drawn behind it) runs it
+    // and focuses its pause; the redraw then arrives playing. A reader who
+    // has since tabbed on keeps their place; one still on the old picture's
+    // controls gets the new picture's pause.
+    const outside = window.document.createElement('button');
+    outside.textContent = 'Elsewhere';
+    window.document.body.appendChild(outside);
+    for (const movedOn of [true, false]) {
+        const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
+        await settle(600);
+        const old = scene();
+        let open;
+        globalThis.__imageGate = new Promise(r => { open = r; });
+        await resize(globalThis.__widths.block - 60);
+        await click(playButton());
+        await settle(100);
+        if (movedOn) outside.focus();
+        globalThis.__imageGate = null;
+        open();
+        await settle(700);
+        const redrawnPlaying = scene() !== old && scene()?.__paused === false && !playButton();
+        if (movedOn) check('a reader who moved on keeps focus where they took it when the redraw arrives playing', redrawnPlaying && window.document.activeElement === outside, `playing ${redrawnPlaying}, focus ${window.document.activeElement?.outerHTML?.slice(0, 120)}`);
+        else check('…one still on the old picture\'s controls gets the new picture\'s pause', redrawnPlaying && !!pauseButton() && window.document.activeElement === pauseButton(), `playing ${redrawnPlaying}, focus ${window.document.activeElement?.outerHTML?.slice(0, 120)}`);
+        m.unmount();
+    }
+    outside.remove();
+}
+
 console.log('\n--- Space or Enter on the stage pauses a running sketch ---');
 {
     // jsdom runs no sandbox: a stand-in frame with the doorbell renderP5
@@ -644,6 +674,19 @@ console.log('\n--- p5: a sketch being redrawn off screen still pauses while it s
         releaseGone();
         post({ type: 'paused' });
         check('a sketch let go after it has left the page stops listening at once', removed.join() === 'message' && heardGone.length === 0, `heard ${heardGone}, removed ${removed}`);
+        // Let go on the page, then taken off it with no message after (a new
+        // source nobody has drawn mounts no frame): it still lets go.
+        removed.length = 0;
+        const quiet = window.document.createElement('iframe');
+        window.document.body.appendChild(quiet);
+        const heardQuiet = [];
+        const releaseQuiet = listen(quiet, (e) => heardQuiet.push(e.data?.type));
+        releaseQuiet();
+        quiet.remove();
+        await new Promise(r => setTimeout(r, 1200));
+        check('a sketch let go on the page that then leaves it, with no message after, stops listening within a second or so', removed.join() === 'message', `removed ${removed}`);
+        post({ type: 'paused' });
+        check('…and hears nothing more', heardQuiet.length === 0, `heard ${heardQuiet}`);
     } finally {
         window.removeEventListener = realRemove;
     }
@@ -772,7 +815,43 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
         real = await realSketch('createCanvas(200, 100); createDiv(\'<b>tap</b>\').id(\'own\').mouseClicked(function () {})');
         check('…nor a press on an element it gave a press of its own (createDiv().mouseClicked(fn)), or on what is inside it; the canvas still pauses', real.ready && real.pause.pressPauses(real.el('#own')) === false && real.pause.pressPauses(real.el('#own b')) === false && real.pause.pressPauses(real.canvas) === true);
         real.close();
+
+        // The hold itself, in the real p5 with jsdom's frame clock: a sketch
+        // that counts its draws. The held clock goes in before p5 makes the
+        // sketch, as in the bootstrap.
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const countingSketch = async (heldFromTheStart) => {
+            const frame = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://localhost/', virtualConsole });
+            const fw = frame.window;
+            fw.HTMLCanvasElement.prototype.getContext = function () { return this.__ctx || (this.__ctx = stubCtx()); };
+            fw.eval('window.__draws = 0; window.setup = function () { createCanvas(200, 100); window.__ready = true; }; window.draw = function () { window.__draws++; };');
+            fw.eval(p5Lib);
+            fw.eval(`(function () { var played = false;\n${clockJs}\n    window.__clock = { hold: hold, resume: function () { played = true; resume(); } };\n    if (${heldFromTheStart}) holdAtFirstFrame(function () { return !played; }); })();`);
+            fw.eval('if (!p5.instance) new p5();');
+            for (let i = 0; i < 100 && !fw.__ready; i++) await wait(20);
+            return { ready: !!fw.__ready, draws: () => fw.__draws, clock: fw.__clock, looping: () => fw.isLooping(), close: () => fw.close() };
+        };
+        let counting = await countingSketch(false);
+        await wait(150);
+        const ran = counting.draws();
+        counting.clock.hold();
+        await wait(150);
+        check('…in the real p5, a sketch held between frames stops on the frame shown: the frame p5 had already asked for draws nothing (its noLoop() alone lets it)', counting.ready && ran > 2 && counting.draws() === ran && !counting.looping(), `ready ${counting.ready}, ${ran} draws, then ${counting.draws()}`);
+        counting.clock.resume();
+        await wait(150);
+        check('…and Play runs it on', counting.draws() > ran && counting.looping(), `${ran} -> ${counting.draws()}`);
+        counting.close();
+        counting = await countingSketch(true);
+        await wait(150);
+        check('…held from the start, it stops on its very first frame (p5\'s post hook), not frames later at the bootstrap\'s first look', counting.ready && counting.draws() === 1 && !counting.looping(), `ready ${counting.ready}, ${counting.draws()} draws`);
+        counting.clock.resume();
+        await wait(150);
+        check('…and Play runs it from there', counting.draws() > 1 && counting.looping(), `${counting.draws()} draws`);
+        counting.close();
     }
+    check('…the bootstrap holds a still sketch from its first frame, unless Play came first', /\n\s*if \(STILL\) holdAtFirstFrame\(function \(\) \{ return !playAsked; \}\);\r?\n/.test(p5));
+    check('…and hears a Play once per load, then only to run a held sketch on: the Play the host sends again when the sketch is up does not undo a noLoop() the sketch made itself',
+        /else if \(e\.data\.type === 'play'\) \{(?:\s*\/\/[^\n]*)*\s*if \(playAsked && !heldAt\) return;\s*playAsked = true;/.test(p5));
     check('…for a host that shows it paused only (the shell\'s onPaused); a real press only, not the sketch clicking its own controls', /pausable: !!ctx\.onPaused/.test(p5) && /if \(PAUSABLE\) \{\s*document\.addEventListener\('click', function \(e\) \{ if \(e\.isTrusted\) pauseHere\(e\.target\); \}\);\s*document\.addEventListener\('pointermove', function \(e\) \{ showCursor\(e\.target\); \}\);/.test(p5));
     check('…the pointer set at its first frame and again when it runs on', /\n\s*showCursor\(\);\s*\n/.test(p5) && /if \(window\.loop\) \{ resume\(\); showCursor\(\); \}/.test(p5));
     check('…a key on the stage asks the sketch by the same rule (its pause message)', /else if \(e\.data\.type === 'pause'\) pauseHere\(\);/.test(p5));

@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarn
 import { kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
 import { isVisualBrief, isUndrawnError, type UndrawnReason } from './resolveBrief';
-import { buildSignal, buildWatchChange, type BuildWatched } from './buildWatch';
+import { buildSignal, buildWatchChange, NOTHING_WATCHED, type BuildWatched } from './buildWatch';
 import { visualOrigin } from '../../utils/taskPlace';
 import { readVisualPalette } from './palette';
 import { stampArrivalOrder, settleArrival, ARRIVAL_STAGE_MS } from './arrival';
@@ -535,7 +535,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // The key leaving the list is a change too (buildWatchChange): the feed's
     // task drops a drawing's key when the drawing ends and goes on.
     const watchedSignal = useStore(s => buildSignal(s.aiTasks, buildKey));
-    const watchedRef = useRef<BuildWatched>({ key: null, named: '' });
+    const watchedRef = useRef<BuildWatched>(NOTHING_WATCHED);
     useEffect(() => {
         const { change, watched } = buildWatchChange(watchedRef.current, buildKey, watchedSignal);
         watchedRef.current = watched;
@@ -948,7 +948,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 const arrivesStill = () => STILL_KINDS.has(kind)
                     && (pausedRef.current || !motionAskedRef.current || (motionReduced() && !playedRef.current));
                 const still = arrivesStill();
-                const heldBy: { play: (() => void) | null } = { play: null };
+                const heldBy: { play: ((opts?: { focus?: boolean }) => void) | null } = { play: null };
                 cleanup = await render(scratch, activeCode, {
                     still,
                     onStill: (play) => { heldBy.play = play; },
@@ -984,7 +984,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     onBuildKey: (key) => {
                         if (cancelled) return;
                         const now = buildSignal(useStore.getState().aiTasks, key);
-                        if (now) seenSignalsRef.current.add(now);
+                        // Named as the watch below will name it (its round too).
+                        const { change } = buildWatchChange(watchedRef.current, key, now);
+                        if (change) seenSignalsRef.current.add(change);
                         setBuildKey(key);
                     },
                     onResolved: (spec) => { if (!cancelled) setDrawnSpec(spec); },
@@ -994,14 +996,18 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     return;
                 }
                 if (lookupOnly) lookupOnlyRef.current = false;
+                // Read before the swap takes the old picture's controls away.
+                const focusInStage = el.contains(document.activeElement);
                 el.replaceChildren(...Array.from(scratch.childNodes));
                 shownGenRef.current = gen;
                 // Play goes on or off with the picture it holds, never
                 // before it: until the swap the old picture is still showing.
                 // Play pressed on the old picture while this one was drawn
-                // (a resize, a theme change): this one plays.
+                // (a resize, a theme change): this one plays, and takes focus
+                // from the old one's controls, never from wherever the reader
+                // has gone since.
                 if (heldBy.play && !arrivesStill()) {
-                    heldBy.play();
+                    heldBy.play({ focus: focusInStage });
                     heldBy.play = null;
                 }
                 playRef.current = heldBy.play;

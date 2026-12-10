@@ -58,7 +58,13 @@ const MAX_HEIGHT = 560;
  * or Date.now() itself. Each of them leaves out the time held, so a sketch
  * that moves by any of them goes on from the frame shown under Play
  * instead of leaping by the wait. A calendar read (new Date(), hour()) keeps
- * the real time of day. tools/still-first-gates.mjs runs this text as is.
+ * the real time of day. Held, it stops on the frame shown: p5 1.x's noLoop()
+ * only clears its loop flag, and the frame it has already asked the browser
+ * for would still draw once, so hold() takes that request back. And a sketch
+ * held from the start is held by its first frame itself (p5's 'post' hook,
+ * registered before p5 makes the sketch), not some frames later when the
+ * bootstrap first finds its canvas. tools/still-first-gates.mjs runs this
+ * text as is, in a page without p5 and in the real p5.
  */
 export const HELD_CLOCK_JS = `
     var heldAt = 0, heldFor = 0;
@@ -72,6 +78,13 @@ export const HELD_CLOCK_JS = `
     function hold() {
         if (!heldAt) heldAt = realNow();
         window.noLoop();
+        var inst = window.p5 && window.p5.instance;
+        if (inst && inst._requestAnimId && window.cancelAnimationFrame) window.cancelAnimationFrame(inst._requestAnimId);
+    }
+    function holdAtFirstFrame(shouldHold) {
+        var P = window.p5;
+        if (!P || !P.prototype || typeof P.prototype.registerMethod !== 'function') return;
+        P.prototype.registerMethod('post', function () { if (shouldHold()) hold(); });
     }
     function resume() {
         if (heldAt) heldFor += realNow() - heldAt;
@@ -279,6 +292,8 @@ ${CLICK_PAUSE_JS}
         document.addEventListener('click', function (e) { if (e.isTrusted) pauseHere(e.target); });
         document.addEventListener('pointermove', function (e) { showCursor(e.target); });
     }
+    // Held for the host's Play from its very first frame, unless Play came first.
+    if (STILL) holdAtFirstFrame(function () { return !playAsked; });
     function overlay(text, isError) {
         var d = document.createElement('div');
         d.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;font:12px monospace;background:rgba(15,23,42,.82);color:' + (isError ? '#fca5a5' : '#e2e8f0') + ';cursor:' + (isError ? 'default' : 'pointer') + ';';
@@ -339,6 +354,11 @@ ${CLICK_PAUSE_JS}
             else if (e.data.type === 'mute' && typeof window.setMuted === 'function') window.setMuted(!!e.data.on);
             else if (e.data.type === 'pause') pauseHere();
             else if (e.data.type === 'play') {
+                // Heard once per load, then only to run a held sketch on: the
+                // host sends a Play again when the sketch says it is up (in
+                // case the first came before it was), and that one must not
+                // undo a noLoop() the sketch has since made itself.
+                if (playAsked && !heldAt) return;
                 playAsked = true;
                 var tap = document.querySelector('[data-p5-play]');
                 if (tap) tap.remove();
@@ -578,22 +598,33 @@ const renderP5: VisualRenderer = async (el, code, ctx) => {
  * running, and can still be clicked. Its pause must reach the shell then (or
  * no Play appears, and the redraw arrives running), so the returned release
  * only marks a frame still on the page as retired; the listener goes at the
- * first message after the frame has left it (the replacement's own first
- * word comes soon after the swap), or at once if it has already left.
+ * first message after the frame has left it, or at the next look, once a
+ * second, after it left (a source changed to a brief nobody has drawn mounts
+ * no frame, so no message need ever come), or at once if it has already left.
  */
 export function listenWhileShown(frame: HTMLIFrameElement, onMessage: (e: MessageEvent<SandboxMessage>) => void): () => void {
     let retired = false;
+    let looking: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+        window.removeEventListener('message', listener);
+        if (looking) clearInterval(looking);
+        looking = null;
+    };
     const listener = (e: MessageEvent<SandboxMessage>) => {
         if (retired && !frame.isConnected) {
-            window.removeEventListener('message', listener);
+            stop();
             return;
         }
         onMessage(e);
     };
     window.addEventListener('message', listener);
     return () => {
-        if (frame.isConnected) retired = true;
-        else window.removeEventListener('message', listener);
+        if (!frame.isConnected) {
+            stop();
+            return;
+        }
+        retired = true;
+        looking ??= setInterval(() => { if (!frame.isConnected) stop(); }, 1000);
     };
 }
 

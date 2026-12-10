@@ -100,8 +100,13 @@ export interface VisualContext {
      * press of Play): it plays, reduced motion or not.
      */
     still?: boolean;
-    /** Called once a still drawing is on its frame, with the call that plays it. */
-    onStill?: (play: () => void) => void;
+    /**
+     * Called once a still drawing is on its frame, with the call that plays
+     * it. Playing hands focus to the drawing's own controls (the Play button
+     * that had it is going) unless `focus: false`: a redraw carrying a Play
+     * pressed on the picture before it, after the reader moved focus on.
+     */
+    onStill?: (play: (opts?: { focus?: boolean }) => void) => void;
     /**
      * The reader paused the running drawing (a click on the picture, or the
      * renderer's own pause): it stands where it stopped, and the shell covers
