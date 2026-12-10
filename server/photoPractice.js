@@ -226,18 +226,24 @@ export function answerPhoto(projectId, { photo, picked, attemptId }) {
         SELECT p.*, n.project_id, n.title AS topic_title FROM node_photos p JOIN live_nodes n ON n.id = p.node_id
         WHERE p.uuid = ? AND p.status = 'found' AND p.hash IS NOT NULL
     `).get(photo) : null;
-    const topics = row && row.project_id === projectId ? sightTopics(projectId) : [];
-    const own = topics.find(t => t.nodeId === row?.node_id);
-    if (!row || !own || !own.photos.some(p => p.uuid === row.uuid)) throw statusError(404, 'That photo is not in this course');
+    const inCourse = row && row.project_id === projectId;
+    const topics = inCourse ? sightTopics(projectId) : [];
     // A topic whose photos were all reported since the round began was still
     // offered: it is a pick like any other, with no photo to set beside.
     let everyTopic = null;
-    const topicOf = (id) => topics.find(t => t.nodeId === id)
-        ?? (everyTopic ??= sightTopics(projectId, { keepReported: true })).find(t => t.nodeId === id);
+    const reportedToo = () => (everyTopic ??= sightTopics(projectId, { keepReported: true }));
+    const topicOf = (id) => topics.find(t => t.nodeId === id) ?? reportedToo().find(t => t.nodeId === id);
+    const hasPhoto = (t) => !!t?.photos.some(p => p.uuid === row.uuid);
+    // A photo reported since it was answered is looked up with the reported
+    // ones, so a retry of that answer replays it; a new answer is refused below.
+    const live = inCourse ? topics.find(t => t.nodeId === row.node_id) : null;
+    const own = hasPhoto(live) ? live : inCourse ? reportedToo().find(t => t.nodeId === row.node_id) : null;
+    if (!row || !hasPhoto(own)) throw statusError(404, 'That photo is not in this course');
     const pickedTopic = topicOf(picked);
     const { duplicate, outcome } = recordOnce('sight', attemptId, () => {
         // Checked inside, so a retry of an answer already written replays it
-        // even if the topic it picked has gone since.
+        // even if the photo was reported or the topic it picked has gone since.
+        if (own !== live) throw statusError(404, 'That photo is not in this course');
         if (!pickedTopic) throw statusError(400, 'Pick one of the topics offered');
         const correct = pickedTopic.nodeId === own.nodeId;
         // Proof once per photo: a course keeps a few photos per topic and

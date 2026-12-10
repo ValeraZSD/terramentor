@@ -390,6 +390,12 @@ ok('...the other photos\' answers stay', evidenceRows(chinese.id).filter(r => me
 const without = await round(asia, 50);
 ok('...and it is not asked any more', without.length === asiaFound.length - 1 && !without.some(i => i.photo === plainPhoto.uuid), without.length);
 ok('...nor counted', (await state(asia))?.photos === asiaFound.length - 1);
+const resent = await answer(asia, plainPhoto, korean.id, attempt);
+ok('...an answer written before the report, sent again, replays its verdict', resent.status === 200 && resent.body?.duplicate === true
+    && resent.body?.correct === false && resent.body?.answer?.nodeId === japanese.id, JSON.stringify({ s: resent.status, b: resent.body }));
+const fresh = await answer(asia, plainPhoto, japanese.id);
+ok('...but a new answer to the reported photo is refused, and writes nothing', fresh.status === 404
+    && evidenceRows(japanese.id).filter(r => metaOf(r).photo === plainPhoto.uuid).length === 0, fresh.status);
 const undone = rep.body?.report?.id ? await fetch(`${base}/api/item-reports/${rep.body.report.id}`, { method: 'DELETE' }) : null;
 ok('Undo puts its answer back', undone?.status === 200 && evidenceRows(japanese.id).filter(r => metaOf(r).photo === plainPhoto.uuid).length === 1,
     JSON.stringify(evidenceRows(japanese.id)));
