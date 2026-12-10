@@ -321,6 +321,39 @@ export async function makeItem({ kind, code, manifest }, { seed, knobs }) {
 }
 
 /**
+ * Make items or briefs without drawing them: each (seed, knobs) made and
+ * checked against the contract. Returns [{ seed, knobs, item, findings, logs }]
+ * or [{ seed, knobs, error }] per request. A brief is the item; an item keeps
+ * its picture's SVG, for the model that wrote it.
+ */
+export async function makeRequested({ kind, code, manifest, requests }) {
+    const codeFindings = validateCode(code);
+    if (codeFindings.length) throw new Error(codeFindings[0].message);
+    if (!Object.hasOwn(EXPORTS, kind)) throw new Error(`Unknown instrument kind ${JSON.stringify(kind)}.`);
+    if (!Array.isArray(requests) || requests.length > RENDER_LIMITS.items) throw new Error(`At most ${RENDER_LIMITS.items} items per request.`);
+    const box = await loadSandbox();
+    const out = [];
+    let limits = 0;
+    for (const { seed, knobs } of requests) {
+        if (limits >= CHECK.limitErrorsStop) {
+            out.push({ seed, knobs, error: finding('limit', `Not made: skipped after ${limits} items hit a limit.`) });
+            continue;
+        }
+        await breathe();
+        await box.ready();
+        const r = box.call(code, EXPORTS[kind], [canonicalKnobs(knobs)], itemSeedWords(seed, knobs));
+        if (!r.ok) {
+            if (r.error.kind === 'limit') limits++;
+            out.push({ seed, knobs, error: errorFinding(EXPORTS[kind], r.error), logs: r.logs });
+            continue;
+        }
+        const findings = kind === 'item' ? validateItem(r.value, manifest) : validateBrief(r.value);
+        out.push({ seed, knobs, item: r.value, findings, logs: r.logs });
+    }
+    return out;
+}
+
+/**
  * Render items for a learner: each (seed, knobs) made, checked against the
  * contract, its options in the served order and its picture drawn to a PNG in
  * the theme's palette. The picture's SVG never leaves this process.
