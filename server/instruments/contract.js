@@ -250,6 +250,8 @@ function validateRubric(rubric, out) {
     let usable = true;
     for (const c of criteria) {
         if (!isObject(c) || !isText(c.name, LIMITS.criterionChars)) { out.push(finding('rubric', `A criterion needs a name of at most ${LIMITS.criterionChars} characters.`)); usable = false; continue; }
+        // A level is kept under its criterion's name in plain objects.
+        if (c.name === '__proto__') { out.push(finding('rubric', 'A criterion cannot be named "__proto__"; choose another name.')); usable = false; continue; }
         unknownKeys(c, ['name', 'levels'], `The criterion "${c.name}"`, 'rubric', out);
         if (names.has(c.name)) out.push(finding('rubric', `The criterion "${c.name}" is named twice.`));
         names.add(c.name);
@@ -267,12 +269,18 @@ function validateRubric(rubric, out) {
     if (!usable) return;
     const levelsOf = Object.fromEntries(criteria.map((c) => [c.name, c.levels.length]));
     const seenLevels = Object.fromEntries(criteria.map((c) => [c.name, new Set()]));
+    // Half the anchors are shown to the grader and half score it: one answer
+    // twice could be on both sides.
+    const answers = new Map();
     anchors.forEach((a, i) => {
         const where = `Anchor ${i + 1}`;
         if (!isObject(a) || !isText(a.answer, LIMITS.anchorChars) || !isObject(a.levels)) {
             out.push(finding('rubric', `${where} is { "answer": the whole answer (at most ${LIMITS.anchorChars} characters), "levels": { criterion: level } }.`));
             return;
         }
+        const same = a.answer.trim().replace(/\s+/g, ' ').toLowerCase();
+        if (answers.has(same)) out.push(finding('rubric', `${where} repeats the answer of anchor ${answers.get(same) + 1}; each anchor is a different answer.`));
+        else answers.set(same, i);
         unknownKeys(a, ['answer', 'levels'], where, 'rubric', out);
         for (const name of Object.keys(a.levels)) if (!Object.hasOwn(levelsOf, name)) out.push(finding('rubric', `${where} scores "${name}", which is not a criterion.`));
         for (const [name, n] of Object.entries(levelsOf)) {

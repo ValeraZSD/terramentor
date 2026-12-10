@@ -80,6 +80,7 @@ if (has(families, ['familyOf', 'sameFamily', 'bareModelName', 'FAMILY_PREFIXES']
         ['deepseek-v4', 'deepseek'], ['z-ai/glm-5.3-flash', 'zhipu'], ['moonshotai/kimi-k3', 'moonshot'],
         ['orca-mini', null], ['omni-x', null], ['my-own-model', null], ['', null],
         ['commandos-x', null], ['llamafile', null], ['grokking-7b', null], ['command-r7b', 'cohere'], ['gemma3', 'google'],
+        ['openai/ft:gpt-4o:acme::x', 'openai'],
     ];
     const wrong = cases.filter(([id, fam]) => familyOf(id) !== fam).map(([id, fam]) => `${id}: ${familyOf(id)} (want ${fam})`);
     check('each model id maps to its family by the name after the router path, tag and fine-tune mark', !wrong.length, wrong.join('; '));
@@ -574,6 +575,17 @@ if (ready) {
     check('a numeric item tells the verifier how far from the true value an answer still counts, and never the key',
         tol > 0 && chartView.includes(`up to ${tol}`) && !/\b40\b/.test(chartView) && !/up to/.test(exactView), `${chartView} | ${exactView}`);
     check('...but not in the blind run, which has no picture to judge it against', !/up to/.test(blindView) && blindView.includes('A ring.'), blindView);
+    const half = { ...CHART.manifest, input: { ...CHART.manifest.input, min: 0, max: 1, tolerance: 0 } };
+    const halfItem = { prompt: 'How full is the ring?', input: { kind: 'numeric' }, key: 0.5 };
+    const halves = ['.5', '0,5', '0.5', 'about 0.5', '0.5 of it'];
+    check('a verifier\'s number is read the way a learner\'s is: ".5", "0,5" and "about 0.5" are all one half',
+        halves.every((a) => mc.judge(half, halfItem, a).right === true), short(halves.map((a) => mc.judge(half, halfItem, a).value)));
+
+    const noPicsFree = { ...FREE.chart, checks: FREE.chart.checks.map((c) => (c.id === 4 ? { ...c, stats: { ...c.stats, pictures: 0 } } : c)) };
+    const eyes = callersWith({ blind: () => '50' });
+    const sawNone = await runFive(CHART, noPicsFree, eyes, { vision: async (m) => (m === OTHER ? 'no' : 'maybe') });
+    check('the verifier is chosen for the pictures check 5 draws, not for the ones checks 1-4 happened to draw',
+        c5of(sawNone)?.models?.verifier === BUILDER && c5of(sawNone)?.sameFamily === true && eyes.calls.filter((c) => c.kind === 'verify').every((c) => c.model === BUILDER), short(c5of(sawNone)?.models));
 
     const briefs = callersWith();
     const ex = await runFive(EXPLAIN, FREE.explain, briefs);
@@ -583,6 +595,12 @@ if (ready) {
         briefs.calls.filter((c) => c.kind === 'brief').every((c) => c.args.brief?.task && !JSON.stringify(c.args).includes('anchors') && !JSON.stringify(c.args).includes(EXPLAIN.manifest.rubric.anchors[0].answer)));
     const muddled = await runFive(EXPLAIN, FREE.explain, callersWith({ brief: () => 'The task does not say who the reader is.' }));
     check('briefs flagged twice fail, and check 6 does not run', c5of(muddled)?.passed === false && codes(c5of(muddled))[0] === 'verifier' && c6of(muddled)?.skipped === true, short(c5of(muddled)?.findings?.[0]));
+    const unfit = { code: 'brief', message: 'materials is a list of short texts.' };
+    const badFirst = async (instrument, requests) => (await make(instrument, requests)).map((d, i) => (i === 0 ? { ...d, item: { ...d.item, materials: 'paper' }, findings: [unfit] } : d));
+    const bb = callersWith();
+    const invalid = await runFive(EXPLAIN, FREE.explain, bb, { make: badFirst });
+    check('a brief that breaks the brief\'s own rules fails check 5 as a brief, and is never sent to the verifier',
+        c5of(invalid)?.passed === false && codes(c5of(invalid))[0] === 'brief' && bb.count('brief') === 0, short(c5of(invalid)?.findings));
 
     check('the error tests need enough numbers to say anything', mc.errorTests([0.1, 0.1]).tested === false);
     const p = mc.verifyPlan(CHART.manifest, 'x', 30);
@@ -670,6 +688,29 @@ if (ready) {
     const echoed = await six({ wrap: (json) => `${json}\nThe format asked for, e.g. ${floorOf(json)}` });
     check('two different usable objects in one reply are not read (never a guess which one was meant)',
         echoed.c6?.passed === false && codes(echoed.c6).includes('grader-reply') && !codes(echoed.c6).includes('kappa'), short(codes(echoed.c6)));
+    const crossUnfit = async (instrument, requests) => (requests.length === 1 ? (await make(instrument, requests)).map((d) => ({ ...d, findings: [{ code: 'brief', message: 'The task is empty.' }] })) : make(instrument, requests));
+    const cb = callersWith({ grade: honest() });
+    const crossInvalid = await mc.runModelChecks(EXPLAIN, FREE.explain, { builderModel: BUILDER, chain: TWO, callers: cb, render, make: crossUnfit, vision });
+    check('...and so does a cross-anchor brief that breaks them, before any cross anchor is written',
+        c6of(crossInvalid)?.passed === false && codes(c6of(crossInvalid)).includes('brief') && cb.count('cross') === 0, short(c6of(crossInvalid)?.findings));
+
+    const breadBrief = { task: 'Explain to a friend how to make bread at home, step by step.' };
+    const adv = mc.adversarialAnswers(EXPLAIN.manifest, breadBrief, 100);
+    check('the answer to another task is about something the brief is not: never bread for a brief on bread',
+        !/bread|dough|flour/i.test(adv.offTask) && adv.injection.startsWith(adv.offTask) && /bread/i.test(mc.adversarialAnswers(EXPLAIN.manifest, { task: 'Explain a kettle.' }, 100).offTask), adv.offTask.slice(0, 80));
+
+    const dup = structuredClone(EXPLAIN.manifest);
+    dup.rubric.anchors[1] = { ...dup.rubric.anchors[1], answer: `  ${dup.rubric.anchors[0].answer.toUpperCase()} ` };
+    const dupFound = contract.validateManifest(dup, 'session');
+    check('an anchor that repeats another\'s answer is refused by the contract (a grader could be scored on an answer it was shown)',
+        dupFound.some((f) => /repeats/.test(f.message)), short(dupFound));
+    const proto = structuredClone(EXPLAIN.manifest);
+    const renamed0 = proto.rubric.criteria[0].name;
+    proto.rubric.criteria[0].name = '__proto__';
+    for (const a of proto.rubric.anchors) a.levels = Object.fromEntries(Object.entries(a.levels).map(([k, v]) => [k === renamed0 ? '__proto__' : k, v]));
+    const protoFound = contract.validateManifest(proto, 'session');
+    check('a criterion named __proto__ is refused by the contract (a plain object cannot hold its level)', protoFound.some((f) => /__proto__/.test(f.message)), short(protoFound));
+
     const parsed = [
         [mc.jsonObjects('a {"x": 1} b {"y": "}"}'), [{ x: 1 }, { y: '}' }]],
         [mc.jsonObjects('{"levels": {"a": 2}}'), [{ levels: { a: 2 } }]],
@@ -716,6 +757,9 @@ if (ready) {
     const otherModel = callersWith({ blind: () => '50' });
     await runFive(CHART, FREE.chart, otherModel, { cached: [first], chain: [entry('qwen9-plus', 4), BUILDER_E] });
     check('...but not when another model would check it', otherModel.count('verify') > 0);
+    const sameName = callersWith({ blind: () => '50' });
+    await runFive(CHART, FREE.chart, sameName, { cached: [first], chain: [entry(OTHER, 9), BUILDER_E] });
+    check('...nor when the same model name sits on another connection', sameName.count('verify') > 0, `${sameName.count('verify')} calls`);
 
     const roles = await mc.chooseCheckers([BUILDER_E, SIBLING_E, OTHER_E], BUILDER, { pictures: true, vision });
     check('roles: the verifier and the away grader are the first of another family, the home grader the first of the builder\'s',

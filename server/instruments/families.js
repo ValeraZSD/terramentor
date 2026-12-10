@@ -30,9 +30,9 @@ export const FAMILY_PREFIXES = Object.freeze({
 /** The bare name of a model: no provider path, fine-tune mark or tag, lower case. */
 export function bareModelName(model) {
     if (typeof model !== 'string') return '';
-    let s = model.trim().toLowerCase();
-    if (s.startsWith('ft:')) s = s.slice(3);
-    s = s.split('/').filter(Boolean).pop() || '';
+    // The mark may stand before the router path or after it ("openai/ft:gpt-4o:org::id").
+    let s = model.trim().toLowerCase().replace(/^ft:/, '');
+    s = (s.split('/').filter(Boolean).pop() || '').replace(/^ft:/, '');
     s = s.split(':')[0];
     return s;
 }

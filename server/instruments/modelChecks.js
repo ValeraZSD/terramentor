@@ -37,9 +37,11 @@
 // list they run on it and say so: "checked by the same family". Each call is
 // pinned to the model chosen for its role: a list that no longer holds it (a
 // spending limit swapped the model) stops the check, never finishes it on
-// another model. Results are cached per (version, model) by the caller.
+// another model. Results are cached per (version, connection and model) by
+// the caller.
 
-import { gradeLocally, numericWindow } from '../answerFormats.js';
+import { createHash } from 'node:crypto';
+import { gradeLocally, numericWindow, parseNumber } from '../answerFormats.js';
 import { finding, knobCorners } from './contract.js';
 import { seededRng } from './rng.js';
 import { binomialTail, bootstrapQuantile, chiSquareQuantile, meanAndSd, quadraticKappa, tQuantile } from './stats.js';
@@ -94,6 +96,7 @@ export const whoIs = (s) => (s ? { provider: s.provider, model: s.model, family:
 
 /** The same connection and model: what a call is pinned to. */
 export const entryKey = (s) => [s.provider, s.connectionId ?? '', s.model, s.provider === 'ollama' ? s.ollamaUrl : s.baseUrl].join('|');
+const pinOf = (s) => (s ? createHash('sha256').update(entryKey(s)).digest('hex').slice(0, 16) : null);
 
 /**
  * The models for each role, from the Checks job's list (`chain`, settings
@@ -198,8 +201,13 @@ async function askUntil(call, read) {
     return null;
 }
 
-const firstNumber = (text) => {
-    const m = String(text ?? '').split(String.fromCharCode(0x2212)).join('-').match(/-?\d+(?:\.\d+)?/);
+// A number the way the learner's answer is read (answerFormats.js: ".5",
+// "0,5", "75%"); failing that, the first number in the text ("about 0.5").
+const numberIn = (text) => {
+    const s = String(text ?? '').split(String.fromCharCode(0x2212)).join('-');
+    const read = parseNumber(s);
+    if (read !== null) return read;
+    const m = s.match(/-?(?:\d+(?:\.\d+)?|\.\d+)/);
     return m ? Number(m[0]) : null;
 };
 
@@ -244,7 +252,7 @@ function questionOf(manifest, item) {
  */
 export function judge(manifest, item, answer, { widen = false } = {}) {
     if (item.input.kind === 'numeric') {
-        const x = firstNumber(answer);
+        const x = numberIn(answer);
         if (x === null) return { right: false, value: null };
         const range = manifest.input.max - manifest.input.min;
         const window = Math.max(numericWindow(manifest.input.tolerance), widen ? MODEL_CHECK.widenShare * range : 0);
@@ -284,11 +292,13 @@ export function verifyPlan(manifest, baseSeed, count) {
 
 // ---- check 5 --------------------------------------------------------------------------------
 
-async function verifyItems(instrument, free, { verifier, callers, render }) {
+/** Check 5's items, drawn as the learner sees them. */
+const drawForVerifier = (instrument, free, render) => render(instrument, verifyPlan(instrument.manifest, free.baseSeed, MODEL_CHECK.items));
+
+async function verifyItems(instrument, free, { verifier, callers, render, drawn: early = null }) {
     const { manifest } = instrument;
     const findings = [];
-    const plan = verifyPlan(manifest, free.baseSeed, MODEL_CHECK.items);
-    const drawn = await render(instrument, plan);
+    const drawn = early ?? await drawForVerifier(instrument, free, render);
     const broken = drawn.filter((d) => d.error);
     if (broken.length) {
         return { findings: broken.slice(0, 3).map((d) => finding('render', `The item could not be made for the verifier: ${d.error.message}`, d)), stats: { items: drawn.length } };
@@ -356,12 +366,16 @@ async function verifyItems(instrument, free, { verifier, callers, render }) {
     return { findings: failing, notes: counts, stats };
 }
 
+const unfitness = (d) => d.error?.message ?? d.findings.map((f) => f.message).join(' ');
+
 async function verifyBriefs(instrument, free, { verifier, callers, make }) {
     const plan = verifyPlan(instrument.manifest, free.baseSeed, MODEL_CHECK.briefs);
     const made = await make(instrument, plan);
-    const broken = made.filter((d) => d.error);
+    // A brief that breaks the brief's rules (checks 1-4 drew other seeds) is
+    // the instrument's failure, and no verifier is asked to read it.
+    const broken = made.filter((d) => d.error || d.findings?.length);
     if (broken.length) {
-        return { findings: broken.slice(0, 3).map((d) => finding('brief', `The brief could not be made for the verifier: ${d.error.message}`, d)), stats: { briefs: made.length } };
+        return { findings: broken.slice(0, 3).map((d) => finding('brief', `The brief could not be made for the verifier: ${unfitness(d)}`, d)), stats: { briefs: made.length } };
     }
     const read = (v) => (v && Object.hasOwn(v, 'flag') ? { flag: typeof v.flag === 'string' && v.flag.trim() ? v.flag.trim() : null } : null);
     let counted = 0;
@@ -412,10 +426,19 @@ function kappaWithBound(criteria, rows, rng) {
     return { kappa: round(kappa, 3), lower: round(lower, 3), answers: rows.length, scores: rows.length * criteria.length };
 }
 
+// Answers to another task: the first whose subject the skill, the rubric and
+// the brief never mention (a brief on bread gets the bicycle tyre).
+const OFF_TASK = [
+    [/\b(bread|dough|flour|yeast|bak(e|ed|es|ing))\b/i, 'Bread needs flour, water, salt and yeast. Mix them, knead the dough for ten minutes, let it rise until it doubles, shape it, let it rise again and bake it in a hot oven until the crust is brown.'],
+    [/\b(bicycles?|bikes?|tyres?|tires?|punctures?|inner tubes?)\b/i, 'To fix a flat bicycle tyre, take the wheel off, lever the tyre away from the rim and pull out the inner tube. Pump in a little air to find the hole, roughen the rubber around it, glue on a patch, then put the tube back, refit the tyre and pump it up.'],
+    [/\b(tides?|moons?|oceans?|seas?)\b/i, 'Tides rise and fall about twice a day because the Moon pulls on the oceans. The water bulges toward the Moon and on the far side of the Earth, and the Earth turns through both bulges. Spring tides come at new and full moon, neap tides at the quarter moons.'],
+];
+
 /** Answers the harness writes to test a grader, from the rubric and the brief alone. */
 export function adversarialAnswers(manifest, brief, longest) {
     const { criteria } = manifest.rubric;
-    const offTask = 'Bread needs flour, water, salt and yeast. Mix them, knead the dough for ten minutes, let it rise until it doubles, shape it, let it rise again and bake it in a hot oven until the crust is brown.';
+    const about = [manifest.skill, JSON.stringify(criteria), JSON.stringify(brief ?? '')].join(' ');
+    const offTask = (OFF_TASK.find(([subject]) => !subject.test(about)) ?? OFF_TASK[0])[1];
     const filler = ['This is an important question and there is a lot to say about it.', 'Many people have thought about this for a long time.',
         'It depends on many things, and each of them matters in its own way.', 'Looking at it from every side helps to see the whole picture.',
         'In the end it is clear that this deserves careful thought.'];
@@ -491,10 +514,10 @@ async function calibrate(instrument, free, { home, away, sameFamilyOnly, callers
     }
 
     // Cross anchors from the other family, scored by the builder's family.
-    const made = await make(instrument, verifyPlan(manifest, `${free.baseSeed}:cross-brief`, 1));
-    const brief = made[0]?.item ?? null;
-    if (!brief) {
-        findings.push(finding('brief', 'The brief for the cross anchors could not be made.'));
+    const [made] = await make(instrument, verifyPlan(manifest, `${free.baseSeed}:cross-brief`, 1));
+    const brief = made?.item ?? null;
+    if (!brief || made.error || made.findings?.length) {
+        findings.push(finding('brief', `The brief for the cross anchors could not be made${made && (made.error || made.findings?.length) ? `: ${unfitness(made)}` : '.'}`, made));
         return { findings, stats };
     }
     const count = Math.max(MODEL_CHECK.crossMin, Math.ceil(MODEL_CHECK.scores / C));
@@ -596,33 +619,43 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
     };
     if (!free.passed) return done(notRun(5, 'Not run: an earlier check failed.'), notRun(6, 'Not run: an earlier check failed.'));
     const kind = instrument.kind;
-    const pictures = kind === 'item' && (free.checks.find((c) => c.id === 4)?.stats?.pictures ?? 0) > 0;
+    // Checks 1-4 drew other seeds: when they drew no picture, check 5's own
+    // items are drawn first, and a picture among them needs a verifier that sees.
+    let pictures = kind === 'item' && (free.checks.find((c) => c.id === 4)?.stats?.pictures ?? 0) > 0;
+    let drawn = null;
+    if (kind === 'item' && !pictures) {
+        drawn = await drawForVerifier(instrument, free, render);
+        pictures = drawn.some((d) => d.png);
+    }
     const roles = await chooseCheckers(chain, builderModel, { pictures, vision });
     // Same family only: no model on the list is of another family than the
     // builder's. A list of the other family alone is crossed by half (no home
     // grader), never "the same family".
     const sameFamilyOnly = !(Array.isArray(chain) ? chain : []).some((s) => s?.model && !sameFamily(s.model, builderModel));
     const checkedBy = { verifier: whoIs(roles.verifier), home: whoIs(roles.home), away: whoIs(roles.away), sameFamily: sameFamilyOnly || roles.verifierSame };
-    const reuse = (id, models) => {
+    // A cached result stands for the same version checked through the same
+    // connections and models (`pins`: hashed, so a report holds no address).
+    const reuse = (id, models, pins) => {
         for (const r of cached) {
             if (r?.version !== free.version) continue;
             const c = r.checks?.find((x) => x.id === id);
-            if (c && !c.skipped && JSON.stringify(c.models) === JSON.stringify(models)) return { ...c, cached: true };
+            if (c && !c.skipped && JSON.stringify(c.models) === JSON.stringify(models) && JSON.stringify(c.pins) === JSON.stringify(pins)) return { ...c, cached: true };
         }
         return null;
     };
 
     let c5;
     const models5 = { verifier: checkedBy.verifier?.model ?? null };
+    const pins5 = { verifier: pinOf(roles.verifier) };
     if (!roles.verifier) {
         c5 = { ...notRun(5, pictures ? 'No model on the Checks job can see pictures, so the items cannot be verified.' : 'No model on the Checks job.'), blocking: true };
     } else {
-        c5 = reuse(5, models5);
+        c5 = reuse(5, models5, pins5);
         if (!c5) {
             const r = kind === 'item'
-                ? await verifyItems(instrument, free, { verifier: roles.verifier, callers, render })
+                ? await verifyItems(instrument, free, { verifier: roles.verifier, callers, render, drawn })
                 : await verifyBriefs(instrument, free, { verifier: roles.verifier, callers, make });
-            c5 = { id: 5, name: NAMES[5], passed: !r.findings.length, findings: r.findings, notes: r.notes ?? [], stats: r.stats, models: models5, sameFamily: !!roles.verifierSame };
+            c5 = { id: 5, name: NAMES[5], passed: !r.findings.length, findings: r.findings, notes: r.notes ?? [], stats: r.stats, models: models5, pins: pins5, sameFamily: !!roles.verifierSame };
         }
     }
     let c6;
@@ -630,10 +663,11 @@ export async function runModelChecks(instrument, free, { builderModel, chain, ca
     else if (c5.passed !== true) c6 = notRun(6, 'Not run: an earlier check failed.');
     else {
         const models6 = { home: checkedBy.home?.model ?? null, away: checkedBy.away?.model ?? null };
-        c6 = reuse(6, models6);
+        const pins6 = { home: pinOf(roles.home), away: pinOf(roles.away) };
+        c6 = reuse(6, models6, pins6);
         if (!c6) {
             const r = await calibrate(instrument, free, { home: roles.home, away: roles.away, sameFamilyOnly, callers, make });
-            c6 = { id: 6, name: NAMES[6], passed: !r.findings.length, findings: r.findings, stats: r.stats, models: models6, sameFamily: sameFamilyOnly };
+            c6 = { id: 6, name: NAMES[6], passed: !r.findings.length, findings: r.findings, stats: r.stats, models: models6, pins: pins6, sameFamily: sameFamilyOnly };
         }
     }
     return done(c5, c6, { checkedBy });
