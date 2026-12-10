@@ -896,16 +896,41 @@ const askedLesson = Number(db.prepare(`INSERT INTO feed_items (node_id, kind, se
     .run(askedNode, [PROSE, fence('animation', brief('a standing wave between two walls'))].join('\n\n'), JSON.stringify({ factChecked: true })).lastInsertRowid);
 check('a topic whose next lesson holds an undrawn brief has a drawing to offer', pendingVisual(askedNode, { near: true }) !== null);
 check('with drawing ahead not waiting, no topic is kept for a drawing', drawingWaitsFor(askedNode) === false);
-const askWaitEnds = pauseDrawingAheadForTest(60 * 60_000);
+pauseDrawingAheadForTest(60 * 60_000);
 check('while it waits, that topic is kept for its drawing (pendingVisual itself offers nothing)', pendingVisual(askedNode, { near: true }) === null && drawingWaitsFor(askedNode) === true);
-// The wait can outlast a request's half hour: the request then lasts until
-// a while after the wait, when the drawing is made.
+// The wait can outlast a request's half hour, and no burst need run before
+// it ends: the request lasts until a while after the wait, so the burst the
+// end of the wait starts still draws it. Read here first after the wait.
+resetDrawAheadPauseForTest({ onResume: () => {} });
+askForTopicForTest(askedNode, 100);
+const shortWaitEnds = pauseDrawingAheadForTest(200);
+await tick(400);
+const keptUntil = topicAskedUntilForTest(askedNode);
+check('a request still running when the wait begins outlasts both, read first once the wait is over', keptUntil !== null && keptUntil > shortWaitEnds && keptUntil > Date.now(), `${keptUntil} vs wait end ${shortWaitEnds}`);
+forgetTopicForTest(askedNode);
+resetDrawAheadPauseForTest({ onResume: () => {} });
+askForTopicForTest(askedNode, 60_000);
+pauseDrawingAheadForTest(100);
+const grownEnds = pauseDrawingAheadForTest(20 * 60_000);
+check('…and as the wait grows, the request lasts past its new end', (topicAskedUntilForTest(askedNode) ?? 0) > grownEnds, `${topicAskedUntilForTest(askedNode)} vs wait end ${grownEnds}`);
+forgetTopicForTest(askedNode);
+const askedMidWaitEnds = pauseDrawingAheadForTest(60 * 60_000);
+askForTopicForTest(askedNode);
+check('a topic asked for while its drawing waits is asked until after the wait (past its half hour)', (topicAskedUntilForTest(askedNode) ?? 0) > askedMidWaitEnds, `${topicAskedUntilForTest(askedNode)} vs wait end ${askedMidWaitEnds}`);
+forgetTopicForTest(askedNode);
+const plainNode = Number(db.prepare('INSERT INTO nodes (project_id, title, description) VALUES (?, ?, ?)').run(project, 'Wave speed', 'What sets how fast a wave moves.').lastInsertRowid);
+askForTopicForTest(plainNode);
+const plainUntil = topicAskedUntilForTest(plainNode);
+check('…while one with no drawing waiting keeps its half hour', plainUntil !== null && plainUntil < askedMidWaitEnds, `${plainUntil} vs wait end ${askedMidWaitEnds}`);
+forgetTopicForTest(plainNode);
+db.prepare('DELETE FROM nodes WHERE id = ?').run(plainNode);
+resetDrawAheadPauseForTest({ onResume: () => {} });
 askForTopicForTest(askedNode, -1000);
-const askedUntil = topicAskedUntilForTest(askedNode);
-check('a request that expires while its drawing waits is kept until after the wait', askedUntil !== null && askedUntil > askWaitEnds, `${askedUntil} vs wait end ${askWaitEnds}`);
+pauseDrawingAheadForTest(60 * 60_000);
+check('a request that ran out before the wait began is not brought back', topicAskedUntilForTest(askedNode) === null);
 resetDrawAheadPauseForTest();
 askForTopicForTest(askedNode, -1000);
-check('…and one that expires with nothing waiting is dropped', topicAskedUntilForTest(askedNode) === null);
+check('…and one that runs out with nothing waiting is dropped', topicAskedUntilForTest(askedNode) === null);
 forgetTopicForTest(askedNode);
 db.prepare('DELETE FROM feed_items WHERE id = ?').run(askedLesson);
 db.prepare('DELETE FROM nodes WHERE id = ?').run(askedNode);

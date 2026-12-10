@@ -249,8 +249,22 @@ const requested = new Map();
 /** Ask the generator to write this topic's lessons next. Never throws, never blocks. */
 export function requestNode(nodeId) {
     if (!Number.isInteger(nodeId) || nodeId <= 0) return;
-    requested.set(nodeId, Date.now() + REQUEST_TTL_MS);
+    askFor(nodeId);
     ensureBuffer();
+}
+function askFor(nodeId) {
+    requested.set(nodeId, keptThroughTheWait(nodeId, Date.now() + REQUEST_TTL_MS));
+}
+// A wait of drawing ahead can outlast a request's half hour, and no burst may
+// run until it ends: a request whose topic's drawing waits lasts until a while
+// after the wait (and a lesson backoff the wait ends in, when its burst
+// starts), so that burst still draws it. Set when the topic is asked for and
+// whenever the wait begins or grows (`pauseDrawingAhead`).
+function keptThroughTheWait(nodeId, expires) {
+    if (Date.now() >= drawAheadPausedUntil) return expires;
+    const after = Math.max(drawAheadPausedUntil, backoffUntil) + REQUEST_AFTER_WAIT_MS;
+    try { return expires < after && drawingWaitsFor(nodeId) ? after : expires; }
+    catch { return expires; }
 }
 
 // Finished topics with nothing saved whose learner pressed "Write the lesson"
@@ -276,10 +290,7 @@ function requestedTargets() {
     const now = Date.now();
     const out = [];
     for (const [nodeId, until] of requested) {
-        // A drawing held back by drawing ahead's wait (up to an hour) keeps the
-        // topic asked for until a while after the wait, when it is drawn.
-        if (until < now && drawingWaitsFor(nodeId)) requested.set(nodeId, drawAheadPausedUntil + REQUEST_AFTER_WAIT_MS);
-        else if (until < now) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
+        if (until < now) { requested.delete(nodeId); closedAsked.delete(nodeId); continue; }
         requestedRowStmt ??= db.prepare(`
             SELECT n.id, n.title, n.description, n.notes, n.is_note, n.project_id, n.status,
                    p.name AS project_name, p.color AS project_color
@@ -1082,6 +1093,9 @@ export function drawAheadPauseAfter(failuresInARow) {
 }
 function pauseDrawingAhead(ms) {
     drawAheadPausedUntil = Math.max(drawAheadPausedUntil, Date.now() + Math.max(0, ms));
+    // Only a request still running: one that ran out before is not brought back.
+    const now = Date.now();
+    for (const [nodeId, expires] of requested) if (expires >= now) requested.set(nodeId, keptThroughTheWait(nodeId, expires));
     kickWhenDrawingResumes();
 }
 // A burst with nothing else to do has ended by then: start one when the wait
@@ -1155,9 +1169,10 @@ export function backOffLessonsForTest(ms) {
     backoffUntil = ms > 0 ? Date.now() + ms : 0;
     return backoffUntil;
 }
-/** For the gates: a topic asked for that expires `ms` from now (negative: already expired), with no burst started. */
+/** For the gates: a topic asked for as a reader asks (no `ms`), or expiring `ms` from now (negative: already expired), with no burst started. */
 export function askForTopicForTest(nodeId, ms) {
-    requested.set(nodeId, Date.now() + ms);
+    if (ms === undefined) askFor(nodeId);
+    else requested.set(nodeId, Date.now() + ms);
 }
 /** For the gates: the burst's read of the asked topics; returns when this one's request now expires (null: dropped). */
 export function topicAskedUntilForTest(nodeId) {
