@@ -86,7 +86,13 @@ export function patternSide(spacing: PatternSpacing): number {
 
 /** The tile's drawn side in rem, for a spacing and a size. */
 export function patternTileRem(spacing: PatternSpacing, size: PatternSize): number {
-    return Math.round(patternSide(spacing) / 16 * clampPatternSize(size) / 100 * 100) / 100;
+    return Math.round(tileRemOf(patternSide(spacing), clampPatternSize(size)) * 100) / 100;
+}
+
+/** A tile `side` units wide at `size` percent, in rem: one formula for the
+ *  page at rest and every frame of a glide between stops. */
+function tileRemOf(side: number, size: number): number {
+    return side / 16 * size / 100;
 }
 
 /** The stroke in an icon's own 24 units. The whole tile scales with Size, so a
@@ -638,7 +644,7 @@ export function patternFrame(
     const at = Math.round(inRange(spacing, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING) / FRAME_SPACING_STEP) * FRAME_SPACING_STEP;
     const z = inRange(size, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE);
     const stop = at % PATTERN_SPACING_STEP === 0 && z % PATTERN_SIZE_STEP === 0;
-    const tileRem = stop ? patternTileRem(at, z) : Math.round(sideAt(at) / 16 * z / 100 * 1000) / 1000;
+    const tileRem = stop ? patternTileRem(at, z) : Math.round(tileRemOf(sideAt(at), z) * 1000) / 1000;
     const { ink, opacity } = inkAt(mode, tint, strength, colour.mode === 'solid' ? colour.solid : undefined);
     // A gradient draws the tile in whole pixels inside one canvas-sized
     // picture, as the resting picture does, so a size glide makes one picture

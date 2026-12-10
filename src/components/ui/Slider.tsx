@@ -92,14 +92,14 @@ export default function Slider({ value, min, max, step = 1, onChange, label, val
                 const n = Number(e.target.value);
                 if (!glide) { onChange(n); return; }
                 // The keys are handled above. A held pointer is followed. Any
-                // other change (a screen reader's swipe, a press that ended
-                // before this event) goes to a stop, and at least one stop in
-                // its direction: with step="any" a swipe moves the value by a
-                // hundredth of the range, which would round back to where it was.
+                // other change (a screen reader's swipe) goes to a stop, and at
+                // least one stop in its direction: with step="any" a swipe moves
+                // the value by a hundredth of the range, which would round back
+                // to where it was. At an end there is nowhere to go: nothing is sent.
                 if (thumb.heldAt() !== null) { thumb.hold(n); onChange(n); return; }
                 const to = snap(n);
-                if (to !== value || n === value) onChange(to);
-                else onChange(Math.min(max, Math.max(min, value + (n > value ? step : -step))));
+                const next = to !== value ? to : Math.min(max, Math.max(min, value + Math.sign(n - value) * step));
+                if (next !== value) onChange(next);
             }}
             aria-label={label}
             aria-valuetext={valueText}

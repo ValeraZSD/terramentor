@@ -970,7 +970,8 @@ ok('store · Higher contrast paints and caches no pattern',
     ok('glide · Alt, Ctrl and Meta with a key stay the browser\'s', /if \(e\.altKey \|\| e\.ctrlKey \|\| e\.metaKey\) return null;/.test(SLIDER),
         'a gliding slider swallows Alt+arrow (Back) and other shortcuts');
     ok('glide · a screen reader\'s small step moves a gliding slider a whole stop',
-        /value \+ \(n > value \? step : -step\)/.test(SLIDER), 'a change that rounds back to the same stop is dropped');
+        /value \+ Math\.sign\(n - value\) \* step/.test(SLIDER) && /if \(next !== value\) onChange\(next\);/.test(SLIDER),
+        'a change that rounds back to the same stop is dropped, or one that cannot move is still sent');
 }
 
 const shapes = spawnSync(process.execPath, [join(root, 'tools/pattern-shapes.mjs'), '--check'], { encoding: 'utf8' });
