@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import CardText from './CardText';
 import { splitWordReading, hasRichCardText, contextSentence, stripCardMarkup } from '../utils/cardText';
 
@@ -10,6 +11,7 @@ import { useContentLang, useCourseLanguages } from '../utils/contentLang';
 import { contentDirection } from '../utils/direction';
 import { spokenLine } from '../utils/pronunciation';
 import { lineKey, parseSpeechMarks } from '../../server/speechMarks.js';
+import { isPhotoPromptCard } from '../utils/photoCard';
 
 interface Props {
     front: string;
@@ -81,6 +83,9 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     // word kept whole) break rather than run off the card.
     const wrap = '[overflow-wrap:anywhere]';
     const sideMedia = flipped ? media.back : media.front;
+    const { t, i18n } = useTranslation();
+    // A card whose front is only the photo asked about (server/photoCards.js).
+    const photoPrompt = isPhotoPromptCard(front, media);
     // **A clip sits beside the line it was written on.** The importer records
     // that line as `at`; here each clip is matched to the line it names (with
     // markup and readings stripped from both sides) and rendered right after
@@ -238,7 +243,11 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
             <div data-read-skip={flipped || undefined} className="contents">
             <p dir={contentDirection(front)} className={`${big} max-w-lg ${wrap} text-slate-800 dark:text-slate-100 ${reading || rubyWord ? 'leading-[2.1]' : ''}`}>
                 <span>
-                    {rubyWord
+                    {photoPrompt
+                        // A photo card has no words on its front: the question is
+                        // the app's, so it is in the interface's language.
+                        ? <span lang={i18n.language}>{t("Which one is this?")}</span>
+                        : rubyWord
                         // The deck's per-kanji form of the word, rendered through the
                         // ordinary parser so each reading lands on its own character.
                         ? <CardText content={rubyWord} tail={frontSound} />

@@ -16,6 +16,7 @@ import { scheduleTransferSweep } from './masteryTransfer.js';
 import { sweepOrphanMedia } from './ankiImport.js';
 import { buildAtlas } from './atlas.js';
 import { backfillNodeRoles } from './nodeRole.js';
+import { syncAllPhotoCards } from './photoCards.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -23,6 +24,7 @@ import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { resumePendingRecovery } from './pdfRecovery.js';
 import { resumeWordListWork } from './wordListDeck.js';
+import { settleStalePhotos } from './topicPhotos.js';
 import { startEventLoopMonitor } from './slowLog.js';
 import { isDesktop } from './desktop.js';
 import { refreshDesktopIcon } from './desktopIcon.js';
@@ -275,6 +277,16 @@ try {
     console.error('[Migration] node role backfill failed (non-fatal):', e.message);
 }
 
+// A card for each topic photo that has none (server/photoCards.js): a library
+// from before photo cards, or a run that stopped before it made them. Indexed
+// SQL only, and a no-op when every photo has its card.
+try {
+    const { added } = syncAllPhotoCards();
+    if (added) console.log(`[Photos] made ${added} photo card(s)`);
+} catch (e) {
+    console.error('[Photos] photo cards could not be made (non-fatal):', e.message);
+}
+
 // The opt-in update poll. A no-op unless the learner turned it on, which is what
 // keeps SECURITY.md's idle-and-capture procedure true on a default install.
 if (startsModelWork) startUpdatePoll();
@@ -303,6 +315,10 @@ if (startsModelWork) setTimeout(() => { try { resumePendingRecovery(); } catch {
 // A word list's translations and example sentences a restart interrupted: the
 // words still waiting are kept per deck (server/wordListDeck.js).
 if (startsModelWork) setTimeout(() => { try { resumeWordListWork(); } catch { /* never fatal */ } }, 9000);
+
+// Topic photos a stopped process left waiting: no run survives a restart
+// (server/topicPhotos.js), so they read as none and offer Look again.
+try { settleStalePhotos(); } catch { /* never fatal */ }
 
 // Card media the database no longer points at. A staged import holds its blobs
 // in memory-free storage rather than in memory, so a crash or a restart between

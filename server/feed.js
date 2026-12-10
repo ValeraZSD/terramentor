@@ -4,6 +4,14 @@ import { libraryCapacity, paceStatusOf, severityOf } from './capacity.js';
 
 /** Capacity statuses that get no new work this week (server/capacity.js). */
 const HELD = new Set(['paused', 'waiting']);
+/**
+ * A card made from a topic's photo (server/photoCards.js) asks which topic the
+ * photo shows, and the feed sets every card under its topic's heading: there
+ * it would answer itself. Those cards are reviewed in the review session, which
+ * names no topic until the card is turned. Nor do they make a course one "with
+ * cards" here: a slot kept for cards the feed never serves would stay empty.
+ */
+const NOT_PHOTO_CARD = 'f.photo_uuid IS NULL';
 import { getGhostQuestions } from './dailyPlan.js';
 import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt, recordOnce } from './mastery.js';
 import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER } from './today.js';
@@ -22,6 +30,7 @@ import { feedAnswerIsProof, feedBankQuestion, bankRefOfFeedKey } from './questio
 import { getGateConfig } from './settingsStore.js';
 import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
+import { lessonPhotoFields } from './topicPhotos.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
 import { courseLeaves } from './courseContext.js';
 import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
@@ -283,7 +292,7 @@ export function getFocusNodes({ maxPerProject, maxTotal, projectId = null, now }
         SELECT p.id, p.name, p.color, p.icon, p.start_date, p.deadline, p.ai_generating,
                EXISTS(
                    SELECT 1 FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-                   WHERE n.project_id = p.id
+                   WHERE n.project_id = p.id AND ${NOT_PHOTO_CARD}
                ) AS has_cards,
                ${hasPhaseSql('p.id')} AS has_phase
         FROM live_projects p
@@ -641,11 +650,11 @@ function explainEmpty(projectIds) {
     const open = count(openSql);
     const openTaught = count(openSql, projectIds.filter((id) => projectTeaches(id)));
     const cards = db.prepare(
-        `SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id IN (${marks})`,
+        `SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id IN (${marks}) AND ${NOT_PHOTO_CARD}`,
     ).get(...projectIds).c;
     const cardsLeft = cards ? db.prepare(`
         SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-        WHERE n.project_id IN (${marks}) AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO})
+        WHERE n.project_id IN (${marks}) AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
     `).get(...projectIds).c : 0;
     return { topics, cards, open, openTaught, cardsLeft, building };
 }
@@ -890,6 +899,10 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 source: 'generated',
                 saved: true,
                 readAt: p.readAt,
+                // The photos the part placed when it was first shown
+                // (topicPhotos.js); the strip goes on the last part saved,
+                // not the last one planned (a topic skipped early has fewer).
+                ...lessonPhotoFields(f.nodeId, p.markdown, { partIndex: p.partIndex, partCount: parts.at(-1).partIndex }),
                 ...(p.checkFault ? { checkFault: p.checkFault } : {}),
                 ...(i === 0 && previousTopic ? { previousTopic } : {}),
             });
@@ -1093,6 +1106,9 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                             markdown: row.content,
                             degraded: false,
                             source: 'generated',
+                            // A topic learned by sight: the photos this part
+                            // places, and the ones no part does (topicPhotos.js).
+                            ...lessonPhotoFields(f.nodeId, row.content, { partIndex, partCount: meta.partCount ?? 1 }),
                             ...(readBefore.length ? { readBefore } : {}),
                             ...(preQuestions ? { preQuestions } : {}),
                             ...(previousTopic ? { previousTopic } : {}),
@@ -1248,7 +1264,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                p.name AS project_name, p.color AS project_color
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         ${ACTIVE_PROJECT_JOIN}
-        WHERE f.next_review IS NOT NULL AND f.next_review <= ${NOW_ISO}
+        WHERE f.next_review IS NOT NULL AND f.next_review <= ${NOW_ISO} AND ${NOT_PHOTO_CARD}
         ${dueWhere}
         ORDER BY f.next_review ASC, f.difficulty DESC
         LIMIT ?
@@ -1289,7 +1305,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                p.name AS project_name, p.color AS project_color
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         ${ACTIVE_PROJECT_JOIN}
-        WHERE f.next_review IS NULL AND f.node_id IN (${focusIds.map(() => '?').join(',')})
+        WHERE f.next_review IS NULL AND ${NOT_PHOTO_CARD} AND f.node_id IN (${focusIds.map(() => '?').join(',')})
         ORDER BY n.project_id ASC, f.id ASC
     `).all(...focusIds) : [];
     // After the focus topics' own: the unseen cards of a topic finished
@@ -1311,7 +1327,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                        ROW_NUMBER() OVER (PARTITION BY n.project_id ORDER BY n.completed_at DESC, f.id ASC) AS recent_rank
                 FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
                 ${ACTIVE_PROJECT_JOIN}
-                WHERE f.next_review IS NULL AND n.status = 'completed'
+                WHERE f.next_review IS NULL AND ${NOT_PHOTO_CARD} AND n.status = 'completed'
                   AND (julianday(n.completed_at) >= julianday(?) OR julianday(f.created_at) >= julianday(?))
                   ${projectScope ? 'AND n.project_id = ?' : ''}
                   ${focusIds.length ? `AND f.node_id NOT IN (${focusIds.map(() => '?').join(',')})` : ''}

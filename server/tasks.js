@@ -241,6 +241,7 @@ const ORIGIN_JOBS = new Set([
     'describe_media',  // pictures from an import being described
     'recover_pdf',     // a PDF's text being recovered
     'search_words',    // each course's words for its search links
+    'find_photos',     // photos for topics learned by sight (topicPhotos.js)
 ]);
 
 const positiveId = (v) => {
