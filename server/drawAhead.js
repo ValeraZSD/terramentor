@@ -71,9 +71,12 @@ export async function drawAhead({ kind, brief, hash, signal, retry = null }) {
                 try { fn(evt); } catch { /* a reader that went away */ }
             }
         };
-        // A reader joining during the retry's wait starts from the second
-        // try, not from how far the first one got.
-        const restart = () => { entry.last = {}; };
+        // When the first try fails and a second one is coming, a reader that
+        // joined the first is told the drawing runs again (its progress line
+        // goes back to "Drawing…" instead of standing at the first try's
+        // count), and a reader joining during the retry's wait starts from the
+        // second try, not from how far the first one got.
+        const restart = () => { entry.last = {}; emit({ status: 'running' }); };
         entry.outcome = draw({ kind, brief, hash, signal, emit, retry, restart }).finally(() => drawing.delete(hash));
         drawing.set(hash, entry);
     }
@@ -82,7 +85,12 @@ export async function drawAhead({ kind, brief, hash, signal, retry = null }) {
     return out.failed ? { failed: true, error: out.error } : out;
 }
 
-/** Never rejects: every reader (the feed, a joined lookup) reads the same outcome. */
+/**
+ * Resolves for every outcome of the drawing (drawn, failed, cancelled) and
+ * rejects only when its own bookkeeping throws (the failure record, a retry
+ * test). Either way every reader (the feed, a joined lookup or press) reads
+ * the same outcome.
+ */
 async function draw({ kind, brief, hash, signal, emit, retry, restart }) {
     for (let attempt = 0; ; attempt++) {
         try {
@@ -95,9 +103,9 @@ async function draw({ kind, brief, hash, signal, emit, retry, restart }) {
             const transient = retry?.when(error) === true;
             if (attempt === 0 && transient) {
                 console.warn(`[DrawAhead] Transient failure drawing ${kind === 'p5' ? 'a simulation' : 'an animation'}, retrying once: ${error?.message}`);
+                restart();
                 await waitOrCancel(retry.delayMs, signal);
                 if (signal?.aborted) return { cancelled: true };
-                restart();
                 continue;
             }
             // Recorded only when it says something about the brief: a final

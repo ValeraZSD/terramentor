@@ -324,6 +324,16 @@ function joinDrawingAhead(req, res, hash, entry, { lookup, startBuild = null }) 
         else if (out.cancelled) write({ cancelled: true });
         else write(publicBody(out.error ?? new Error('The drawing failed.')));
         end();
+    }).catch((err) => {
+        // The drawing's own bookkeeping threw (its failure record, its retry
+        // test), or starting the press's build did: the reader still gets an
+        // ending, never a stream left open. The error is logged with a
+        // reference; a lookup reads it as a miss, a press as that reference.
+        const body = errorBody(err);
+        stop();
+        if (closed) return;
+        write(lookup ? { miss: true } : body);
+        end();
     });
 }
 

@@ -491,6 +491,28 @@ check('the second try draws it, and the lookup gets that drawing', /<svg/.test(r
 check('…in exactly one more try', asked.length === 1 && drawCalls.length === perAttempt + 1, `asked ${asked.length}, ${drawCalls.length} calls`);
 check('…recording no failure', vb.buildFailure(hR) === null, JSON.stringify(vb.buildFailure(hR)));
 
+// A card that joined the first try has seen how far it got; when that try
+// fails and the retry waits, the card is told the drawing runs again, not left
+// showing the first try's count through the wait.
+const REDRAWN = brief('a wave that slows in shallow water');
+const hRedrawn = visualBriefHash('animation', REDRAWN);
+mode = 'hold'; holdThen = 'junk';
+drawCalls.length = 0;
+const redrawing = drawAhead({ kind: 'animation', brief: REDRAWN, hash: hRedrawn, retry: { when: () => true, delayMs: 400 } })
+    .catch(err => ({ threw: String(err?.message || err) }));
+await until(() => drawCalls.length === 1);
+const firstTry = [];
+const lookedFirst = lookup('animation', REDRAWN, firstTry);
+await until(() => firstTry.some(f => typeof f.progress === 'number'));
+mode = 'draw';
+release();
+const toldAgain = () => firstTry.findIndex(f => typeof f.progress === 'number') < firstTry.findLastIndex(f => f.status === 'running');
+await until(toldAgain);
+check('a card that joined a first try that failed is told, during the retry\'s wait, that the drawing runs again', toldAgain() && drawCalls.length === 1, `${drawCalls.length} calls, frames ${JSON.stringify(firstTry)}`);
+const redrawnOut = await redrawing;
+await lookedFirst;
+check('…and gets the second try\'s drawing', /<svg/.test(redrawnOut?.spec || '') && firstTry.some(f => f.done && f.spec === redrawnOut.spec), JSON.stringify(firstTry.slice(-2)));
+
 const DOWN = brief('a wave meeting a denser rope');
 const hD = visualBriefHash('animation', DOWN);
 mode = 'busy';
@@ -562,6 +584,28 @@ check('the feed\'s own drawing ends cancelled', aheadTOut?.cancelled === true, J
 check('a press joined to a drawing the feed stopped gets its picture from a build of its own', stopFrames.some(f => f.done && /<svg/.test(f.spec || '')) && !stopFrames.some(f => f.cancelled || f.error), JSON.stringify(stopFrames.slice(-3)));
 check('…one more model call, the press\'s', drawCalls.length === 2, `${drawCalls.length} calls`);
 check('a lookup joined to it ends as a miss, starting nothing', lookStop.some(f => f.miss) && !lookStop.some(f => f.done || f.cancelled), JSON.stringify(lookStop));
+
+// A drawing whose own bookkeeping throws (here its retry test) rejects rather
+// than resolving: every stream joined to it still ends, never left open.
+const BROKEN = brief('a standing wave with its nodes marked');
+const hB = visualBriefHash('animation', BROKEN);
+mode = 'hold'; holdThen = 'junk';
+drawCalls.length = 0;
+const aheadB = drawAhead({ kind: 'animation', brief: BROKEN, hash: hB, retry: { when() { throw new Error('a retry test that breaks'); }, delayMs: 0 } })
+    .then(out => ({ out }), error => ({ error }));
+await until(() => drawCalls.length === 1);
+const brokenLook = [];
+const brokenPress = [];
+const lookedB = lookup('animation', BROKEN, brokenLook);
+const pressedB = press('animation', BROKEN, brokenPress);
+await until(() => brokenLook.some(f => f.status === 'running') && brokenPress.some(f => f.status === 'running'));
+release();
+const endedB = await Promise.race([Promise.all([lookedB, pressedB]).then(() => true), tick(4000).then(() => false)]);
+const aheadBOut = await aheadB;
+check('a drawing whose bookkeeping throws rejects to the feed', aheadBOut.error?.message === 'a retry test that breaks', JSON.stringify(aheadBOut));
+check('…and a lookup and a press joined to it both end', endedB, `lookup ${JSON.stringify(brokenLook)}\n        press ${JSON.stringify(brokenPress)}`);
+check('…the lookup as a miss, the press with a message fit to show', brokenLook.at(-1)?.miss === true && typeof brokenPress.at(-1)?.error === 'string' && !/retry test/.test(brokenPress.at(-1).error), `lookup ${JSON.stringify(brokenLook.at(-1))}\n        press ${JSON.stringify(brokenPress.at(-1))}`);
+release();
 mode = 'draw';
 appServer.closeAllConnections?.();
 await new Promise(r => appServer.close(r));
