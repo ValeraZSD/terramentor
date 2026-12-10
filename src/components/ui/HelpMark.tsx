@@ -5,8 +5,9 @@ import { Button, IconButton } from './Button';
 import { PanelPopover } from './Popover';
 
 /**
- * A short screen recording that shows one step being done, bundled with the
- * app (`public/guides/`) so it plays offline like everything else.
+ * A short screen recording that shows one step being done. A clip ships with
+ * the app (`public/guides/`), so it plays offline like everything else; which
+ * step has one is `STEP_GUIDES` (none yet).
  */
 export interface HelpGuide {
     /** The clip, served by the app itself (`/guides/deadline.mp4`). */

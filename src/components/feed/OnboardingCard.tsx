@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../ui/Button';
 import HelpMark from '../ui/HelpMark';
 import { k } from '../../i18n';
-import { STEP_GUIDES, type StepKey, type StepTargets } from './onboardingSteps';
+import { RECHECK_MS, STEP_GUIDES, type StepKey, type StepTargets } from './onboardingSteps';
 
 interface OnboardingStatus {
     dismissed: boolean;
@@ -46,9 +46,6 @@ const STEPS: { key: StepKey; label: string; help?: string }[] = [
     // a step that is optional for them would keep the card from ever retiring.
 ];
 
-/** How long after the last change on Today the card asks again. */
-const RECHECK_MS = 400;
-
 /**
  * First-run guidance, at the top of Today: five steps, each with the button
  * that does it, or goes to where it is done.
@@ -64,7 +61,7 @@ const RECHECK_MS = 400;
  *     the card into view (one "Show me" on both read as the same button);
  *   - Complete a topic: Go to the check goes to the topic's end card when it
  *     is on Today, and otherwise Take the check opens the check on the first
- *     topic taught here, once a lesson is read. Offered before, it read as a
+ *     topic read here. Offered before a lesson is read, it read as a
  *     test on material not yet seen, so until then the row says "Read a
  *     lesson first" under its label. Said centred where the button goes,
  *     three of four strangers took it for a greyed-out button.
@@ -100,18 +97,23 @@ export default function OnboardingCard({ targets, onShow }: {
     const checking = useStore(s => s.masteryGate.isOpen);
     // A topic marked done on its end card ("Mark done without the check"):
     // the card is closed only after the server took the write.
-    const endsClosed = useStore(s => Object.keys(s.feedDone).filter(k => k.startsWith('checkpoint-') && s.feedDone[k]).length);
+    const endsClosed = useStore(s => Object.keys(s.feedDone).filter(key => key.startsWith('checkpoint-') && s.feedDone[key]).length);
     const signal = `${saved}|${planned}|${checking}|${endsClosed}`;
 
     // Only the latest answer counts: an older one arriving last would put
     // back a tick the learner has since earned.
     const asked = useRef(0);
+    const sectionRef = useRef<HTMLElement>(null);
+    const keepFocus = useRef(false);
     const load = () => {
         const n = ++asked.current;
         return api.getOnboarding()
             .then((s: OnboardingStatus) => {
                 if (n !== asked.current) return;
                 if (finishedOnArrival.current == null) finishedOnArrival.current = STEPS.every(st => s.steps[st.key]);
+                // Focus inside the card: a tick may take the focused button away.
+                const at = document.activeElement;
+                keepFocus.current = !!at && at !== sectionRef.current && !!sectionRef.current?.contains(at);
                 setStatus(s);
             })
             .catch(() => { if (n === asked.current && finishedOnArrival.current == null) setHidden(true); });
@@ -129,10 +131,18 @@ export default function OnboardingCard({ targets, onShow }: {
         return () => window.clearTimeout(id);
     }, [signal]);
 
-    // A dialog opened from a step's button: once that step ticks, the button
-    // is gone, the dialog's hand-back finds no opener, and focus falls to the
+    // A tick that takes away the focused button (the plan saved after its
+    // dialog handed focus back to "Choose a date"): focus would fall to the
     // page. The card takes it instead, so a keyboard keeps its place.
-    const sectionRef = useRef<HTMLElement>(null);
+    useEffect(() => {
+        if (!keepFocus.current) return;
+        keepFocus.current = false;
+        const at = document.activeElement;
+        if ((!at || at === document.body) && sectionRef.current?.isConnected) sectionRef.current.focus({ preventScroll: true });
+    }, [status]);
+
+    // The same while the dialog is open: once the step ticks, the button is
+    // gone and the dialog's hand-back finds no opener.
     const openedHere = useRef(false);
     const dialogOpen = useStore(s => s.showScheduleModal) || checking;
     useEffect(() => {
@@ -159,17 +169,28 @@ export default function OnboardingCard({ targets, onShow }: {
 
     const doneCount = STEPS.filter(s => status.steps[s.key]).length;
 
-    // Dismissed for good, so a press by mistake can be taken back.
+    // Dismissed for good, so a press by mistake can be taken back. A press the
+    // server did not take says so: hidden, the card would be back next visit.
     const dismiss = async () => {
         setHidden(true);
-        try { await api.dismissOnboarding(); } catch { /* cosmetic only */ return; }
+        try { await api.dismissOnboarding(); } catch {
+            focusOnReturn.current = true;
+            setHidden(false);
+            addToast('error', t("Could not save"));
+            return;
+        }
         addToast('info', t("Getting started is hidden."), undefined, {
             label: t("Undo"),
             run: async () => {
-                try { await api.dismissOnboarding(false); } catch { return; }
+                try { await api.dismissOnboarding(false); } catch {
+                    addToast('error', t("Couldn't undo that"));
+                    return;
+                }
                 focusOnReturn.current = true;
                 setStatus(s => s && { ...s, dismissed: false });
                 setHidden(false);
+                // Hidden, it asked nothing: a step done meanwhile ticks now.
+                void load();
             },
         });
     };
@@ -189,8 +210,10 @@ export default function OnboardingCard({ targets, onShow }: {
                 // The end card offers the check and the other ways to finish,
                 // in the learner's own gate mode: go to it when it is here.
                 if (targets.checkpoint) return { text: t("Go to the check"), run: () => onShow(targets.checkpoint!) };
+                // Said only where a lesson on Today can be read.
+                if (!status.steps.lesson && targets.lesson) return { note: t("Read a lesson first") };
+                // A topic read on Today (`stepTargets`), never one not yet taught.
                 if (!targets.topic) return null;
-                if (!status.steps.lesson) return { note: t("Read a lesson first") };
                 const { nodeId, title, projectId } = targets.topic;
                 return { text: t("Take the check"), run: () => { openedHere.current = true; void openCheck(nodeId, title, projectId); } };
             }
@@ -228,8 +251,9 @@ export default function OnboardingCard({ targets, onShow }: {
 
             {/* One grid for the list and every row a subgrid of it, so the
                 buttons form one column of one width (the widest), their
-                edges lined up, whichever rows have one. */}
-            <ol className="mt-2 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 touch:gap-y-2">
+                edges lined up, whichever rows have one. role="list": Safari
+                drops a styled list's semantics without it. */}
+            <ol role="list" className="mt-2 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 touch:gap-y-2">
                 {STEPS.map(step => {
                     const done = !!status.steps[step.key];
                     const act = done ? null : action(step.key);

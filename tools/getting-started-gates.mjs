@@ -129,7 +129,7 @@ try {
     await esbuild.build({
         stdin: {
             contents: `export { default as OnboardingCard } from './src/components/feed/OnboardingCard';
-                export { stepTargets } from './src/components/feed/onboardingSteps';
+                export { stepTargets, RECHECK_MS } from './src/components/feed/onboardingSteps';
                 export { default as HelpMark } from './src/components/ui/HelpMark';`,
             resolveDir: root, loader: 'tsx',
         },
@@ -143,6 +143,10 @@ try {
     console.log(`  (could not bundle: ${String(e.message).split('\n').slice(0, 3).join(' | ')})`);
 }
 const { OnboardingCard, stepTargets, HelpMark } = mod;
+// Past the card's wait before it asks again (`RECHECK_MS`), with room for the
+// answer to be drawn.
+const RECHECK = (mod.RECHECK_MS ?? 400) + 300;
+ok('onboardingSteps exports the wait before the card asks again', typeof mod.RECHECK_MS === 'number', String(mod.RECHECK_MS));
 
 const React = require('react');
 const { createRoot } = require('react-dom/client');
@@ -182,7 +186,9 @@ if (typeof stepTargets === 'function') {
     ok('question: the first question on Today', t0.question === 'savedq-1-2', JSON.stringify(t0.question));
     ok('end card: the first topic end card on Today', t0.checkpoint === 'checkpoint-3', JSON.stringify(t0.checkpoint));
     ok('deadline: the course of the first card on Today (not the first in the list)', t0.course?.id === 1 && t0.course?.name === 'How memory works', JSON.stringify(t0.course));
-    ok('topic: the first topic taught on Today, for its check', t0.topic?.nodeId === 1 && t0.topic?.projectId === 1 && t0.topic?.title === 'The forgetting curve', JSON.stringify(t0.topic));
+    // Nothing read on Today: a check offered on the first topic shown would
+    // test material not yet seen.
+    ok('topic: none while no lesson on Today is read', t0.topic === null, JSON.stringify(t0.topic));
 
     const t1 = stepTargets(feed, { 'read-1': true, 'savedq-1-2': true, 'checkpoint-3': true }, projects);
     ok('a card already done is not a target: the next lesson, the next question', t1.lesson === 'read-3' && t1.question === 'savedq-1-3', `${t1.lesson} ${t1.question}`);
@@ -201,7 +207,7 @@ if (typeof stepTargets === 'function') {
     ok('a lesson\'s opening questions are never the question target (they tick nothing)', stepTargets(pre, {}, projects).question === null, JSON.stringify(stepTargets(pre, {}, projects).question));
     // The check goes to a topic read on Today, not merely the first shown.
     const t5 = stepTargets(feed, { 'read-3': true }, projects);
-    ok('topic: a topic whose lesson was read on Today comes before the first one shown', t5.topic?.nodeId === 3, JSON.stringify(t5.topic));
+    ok('topic: the topic whose lesson was read on Today, not the first one shown', t5.topic?.nodeId === 3 && t5.topic?.projectId === 1 && t5.topic?.title === 'Retrieval practice', JSON.stringify(t5.topic));
     // A deck leading Today names its course as card.project_id.
     const deckFirst = [{ kind: 'flashcard', key: 'fc-1', card: { project_id: 1 }, isNew: false }, ...feed.filter(c => c.projectId === 2)];
     ok('deadline: a course whose flashcards lead Today is the one, not the next course\'s lesson', stepTargets(deckFirst, {}, projects).course?.id === 1, JSON.stringify(stepTargets(deckFirst, {}, projects).course));
@@ -330,6 +336,8 @@ if (OnboardingCard) {
     const c = await mountCard(targetsAll, { project: true });
     const { host } = c;
     ok('open with no press: all five steps are on the card', host.querySelectorAll('li').length === 5, `${host.querySelectorAll('li').length} rows`);
+    // A list styled without markers loses its semantics in Safari.
+    ok('…read out as a list (role="list" on the styled <ol>)', host.querySelector('ol')?.getAttribute('role') === 'list');
     ok('no fold control (nothing with aria-expanded but the (?) marks)', ![...host.querySelectorAll('[aria-expanded]')].some(el => !el.hasAttribute('aria-haspopup')),
         [...host.querySelectorAll('[aria-expanded]')].map(e => e.getAttribute('aria-label')).join(', '));
     ok('the count reads "1 of 5 done", not a bare "1 / 5"', /1 of 5 done/.test(host.textContent) && !/1 \/ 5/.test(host.textContent), host.textContent.slice(0, 120));
@@ -403,10 +411,10 @@ if (OnboardingCard) {
     const before = c.asked();
     c.setAnswer({ project: true, lesson: true });
     await act(async () => globalThis.__set({ feedDone: { 'read-1': true } }));
-    await settle(700);
+    await settle(RECHECK);
     ok('a card marked done before its save lands does not ask yet', c.asked() === before, `${before} → ${c.asked()}`);
     await act(async () => globalThis.__set({ feedSavedByNode: { 1: 1 } }));
-    await settle(700);
+    await settle(RECHECK);
     ok('a saved answer on Today makes the checklist ask again', c.asked() > before, `${before} → ${c.asked()}`);
     const lessonNow = rowOf(host, 'Read a lesson');
     ok('…and "Read a lesson" is ticked, with its button gone', /2 of 5 done/.test(host.textContent) && !actionIn(lessonNow), host.textContent.slice(0, 160));
@@ -414,12 +422,12 @@ if (OnboardingCard) {
     ok('…and with a lesson read, "Complete a topic" offers Take the check, its end card not on the page', pv?.textContent === 'Take the check' && !/Read a lesson first/.test(host.textContent),
         rowOf(host, 'Complete a topic')?.textContent);
     if (pv) { await click(pv); await settle(); }
-    ok('…which opens the check on the first topic taught on Today', globalThis.__calls.some(([n, id, title, advisory, pid]) => n === 'openMasteryGate' && id === 1 && title === 'The forgetting curve' && advisory === true && pid === 1),
+    ok('…which opens the check on the topic read on Today', globalThis.__calls.some(([n, id, title, advisory, pid]) => n === 'openMasteryGate' && id === 1 && title === 'The forgetting curve' && advisory === true && pid === 1),
         JSON.stringify(globalThis.__calls));
     const beforeDate = c.asked();
     c.setAnswer({ project: true, lesson: true, schedule: true });
     await act(async () => globalThis.__set({ projects: [{ id: 1, name: 'How memory works', deadline: '2027-01-30', start_date: '2026-12-10' }] }));
-    await settle(700);
+    await settle(RECHECK);
     ok('a date saved in the plan ticks the deadline too', c.asked() > beforeDate && /3 of 5 done/.test(host.textContent), host.textContent.slice(0, 160));
 
     // A topic marked done on its end card ("Mark done without the check"):
@@ -427,14 +435,14 @@ if (OnboardingCard) {
     const beforeEnd = c.asked();
     c.setAnswer({ project: true, lesson: true, schedule: true, prove: true });
     await act(async () => globalThis.__set({ feedDone: { 'read-1': true, 'checkpoint-1': true } }));
-    await settle(700);
+    await settle(RECHECK);
     ok('a topic marked done on its end card ticks "Complete a topic" too', c.asked() > beforeEnd && /4 of 5 done/.test(host.textContent), host.textContent.slice(0, 160));
 
     // Finished while on the page: it says so instead of vanishing mid-read.
     c.setAnswer({ project: true, lesson: true, schedule: true, answer: true, prove: true });
     await act(async () => globalThis.__set({ masteryGate: { isOpen: true } }));
     await act(async () => globalThis.__set({ masteryGate: { isOpen: false } }));
-    await settle(700);
+    await settle(RECHECK);
     ok('every step done while on the page: the card stays with 5 of 5 ticked', /5 of 5 done/.test(host.textContent) && buttonsIn(host).filter(b => !b.hasAttribute('aria-haspopup') && !/Dismiss/.test(b.getAttribute('aria-label') || '')).length === 0,
         host.textContent.slice(0, 160));
 
@@ -445,12 +453,35 @@ if (OnboardingCard) {
     // For good, so a press by mistake can be taken back from the toast.
     const toast = globalThis.__calls.find(([n]) => n === 'addToast');
     ok('…and says so in a toast that offers Undo', !!toast && toast[2] === 'Getting started is hidden.' && toast[4]?.label === 'Undo', JSON.stringify(toast));
+    const beforeUndo = c.asked();
     if (toast?.[4]?.run) { await act(async () => { await toast[4].run(); }); await settle(); }
     ok('Undo brings the card back and tells the server', host.querySelector('section') !== null
         && globalThis.__calls.some(([n, d]) => n === 'dismissOnboarding' && d === false), JSON.stringify(globalThis.__calls.filter(([n]) => n === 'dismissOnboarding')));
     ok('…with focus on it, not lost with the toast\'s button', document.activeElement === host.querySelector('section'), document.activeElement?.outerHTML?.slice(0, 80));
+    // Hidden, it asked nothing: a step done meanwhile ticks on its return.
+    ok('…and it asks the server again, for steps done while it was hidden', c.asked() > beforeUndo, `${beforeUndo} → ${c.asked()}`);
     await c.done();
     globalThis.__set({ feedDone: {}, feedSavedByNode: {}, projects: [] });
+
+    // The server refusing a press: never a silent no.
+    const isError = ([n, type]) => n === 'addToast' && type === 'error';
+    const dismissX = (el) => buttonsIn(el).find(b => /Dismiss getting started/.test(b.getAttribute('aria-label') || ''));
+    const refused = await mountCard(targetsAll, { project: true }, { dismissOnboarding: () => Promise.reject(new Error('offline')) });
+    const rx = dismissX(refused.host);
+    if (rx) { await click(rx); await settle(); }
+    ok('the X not saved: the card stays, and an error says so', !!rx && refused.host.querySelector('section') !== null && globalThis.__calls.filter(isError).length === 1,
+        JSON.stringify(globalThis.__calls));
+    await refused.done();
+    const undoRefused = await mountCard(targetsAll, { project: true }, {
+        dismissOnboarding: (d) => d === false ? Promise.reject(new Error('offline')) : Promise.resolve({ success: true }),
+    });
+    const ux = dismissX(undoRefused.host);
+    if (ux) { await click(ux); await settle(); }
+    const hiddenToast = globalThis.__calls.find(([n, type]) => n === 'addToast' && type === 'info');
+    if (hiddenToast?.[4]?.run) { await act(async () => { await hiddenToast[4].run(); }); await settle(); }
+    ok('Undo not saved: the card stays hidden, and an error says so', !!hiddenToast && undoRefused.host.querySelector('section') === null && globalThis.__calls.filter(isError).length === 1,
+        JSON.stringify(globalThis.__calls));
+    await undoRefused.done();
 
     const allDone = await mountCard(targetsAll, { project: true, schedule: true, lesson: true, answer: true, prove: true });
     ok('every step already done on load: nothing on Today', allDone.host.querySelector('section') === null);
@@ -464,7 +495,7 @@ if (OnboardingCard) {
     const quiet = await mountCard(targetsAll, {}, { getOnboarding: () => { askedAfter++; return Promise.resolve(status({}, true)); } });
     const once = askedAfter;
     await act(async () => globalThis.__set({ feedSavedByNode: { 1: 5 } }));
-    await settle(700);
+    await settle(RECHECK);
     ok('dismissed: a saved answer asks the server nothing', once === 1 && askedAfter === 1, `${once} → ${askedAfter}`);
     await quiet.done();
     globalThis.__set({ feedSavedByNode: {} });
@@ -477,9 +508,9 @@ if (OnboardingCard) {
     pending.shift()(status({ project: true }));
     await settle();
     await act(async () => globalThis.__set({ feedSavedByNode: { 1: 1 } }));
-    await settle(500);
+    await settle(RECHECK - 200);
     await act(async () => globalThis.__set({ feedSavedByNode: { 1: 2 } }));
-    await settle(500);
+    await settle(RECHECK - 200);
     const [older, newer] = pending;
     newer?.(status({ project: true, lesson: true, answer: true }));
     await settle();
@@ -488,6 +519,27 @@ if (OnboardingCard) {
     ok('an older answer landing last does not take back a newer tick', pending.length === 2 && /3 of 5 done/.test(racing.host.textContent), `${pending.length} asks; ${racing.host.textContent.slice(0, 60)}`);
     await racing.done();
     globalThis.__set({ feedSavedByNode: {} });
+
+    // The plan saved after its dialog closed: the dialog handed focus back
+    // to "Choose a date", and then the tick took that button away.
+    const late = await mountCard(targetsAll, { project: true });
+    const choose = actionIn(rowOf(late.host, 'Set a deadline'));
+    choose?.focus();
+    const focusedFirst = document.activeElement === choose;
+    late.setAnswer({ project: true, schedule: true });
+    await act(async () => globalThis.__set({ projects: [{ id: 1, name: 'How memory works', deadline: '2027-01-30', start_date: '2026-12-10' }] }));
+    await settle(RECHECK);
+    ok('a step ticking under the focused button hands focus to the card, not the page', focusedFirst && !actionIn(rowOf(late.host, 'Set a deadline'))
+        && document.activeElement === late.host.querySelector('section'), document.activeElement?.outerHTML?.slice(0, 80));
+    // Focus anywhere else is left where it is.
+    const mark = late.host.querySelector('button[aria-haspopup="dialog"]');
+    mark?.focus();
+    late.setAnswer({ project: true, schedule: true, lesson: true });
+    await act(async () => globalThis.__set({ feedSavedByNode: { 1: 1 } }));
+    await settle(RECHECK);
+    ok('…and a tick elsewhere leaves focus on what has it', /3 of 5 done/.test(late.host.textContent) && document.activeElement === mark, document.activeElement?.outerHTML?.slice(0, 80));
+    await late.done();
+    globalThis.__set({ feedSavedByNode: {}, projects: [] });
 } else {
     ok('OnboardingCard bundles and mounts', false);
 }
@@ -508,11 +560,19 @@ ok('"Choose topics" goes to the course outline by address, from anywhere', /navi
 // A topic section has no side padding: a ring on its own edge ran through
 // the first letter of every line (seen in a browser, Dec 2026). Its ring is a
 // layer out in the card's padding.
-const css = read('src/index.css').replace(/\s+/g, ' ');
+// Comments out first: a rule quoted in one must not pass for the rule.
+const css = read('src/index.css').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ');
 const chapter = read('src/components/feed/ChapterGroup.tsx');
 ok('a topic section is marked for its own ring', /className="chapter-section /.test(chapter));
-ok('…which is drawn out in the card\'s padding, not on the section\'s edge', /\.chapter-section\.setting-flash \{ outline: none; animation: none; \}/.test(css)
+// The ring's rounding on the section itself bent its divider line.
+ok('…which is drawn out in the card\'s padding, not on the section\'s edge (nor rounding it)', /\.chapter-section\.setting-flash \{ outline: none; animation: none; border-radius: 0; \}/.test(css)
     && /\.chapter-section\.setting-flash::after \{[^}]*position: absolute;[^}]*inset: 0\.25rem -0\.75rem;[^}]*animation: setting-flash/.test(css));
+// Reduced motion ends every animation at once; with the ring's, a step's
+// button jumped to a card with nothing saying which. A colour fade does not
+// move, so it keeps its length.
+const reduceRule = css.match(/html\[data-motion="reduce"\] \.setting-flash, html\[data-motion="reduce"\] \.chapter-section\.setting-flash::after \{([^}]*)\}/);
+ok('the ring keeps its length under reduced motion', !!reduceRule && /animation-duration: 1\.2s !important/.test(reduceRule[1])
+    && css.indexOf(reduceRule[0]) > css.indexOf('html[data-motion="reduce"] *,'), reduceRule?.[0] ?? 'no rule');
 
 rmSync(scratch, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);

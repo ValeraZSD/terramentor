@@ -19,10 +19,14 @@ export interface StepTargets {
     question: string | null;
     /** A topic's end card on Today: it offers the check (`CheckpointCard`). */
     checkpoint: string | null;
-    /** The first topic read on Today (else the first taught there), whose
-     *  check opens directly when its end card is not on the page. */
+    /** The first topic read on Today, whose check opens directly when its end
+     *  card is not on the page. None while nothing there is read: a check on
+     *  a topic not yet taught would test material not yet seen. */
     topic: { nodeId: number; title: string; projectId: number } | null;
 }
+
+/** How long after the last change on Today the checklist asks the server again. */
+export const RECHECK_MS = 400;
 
 /** A plan is a start and a deadline (the server's `schedule` step reads the same). */
 const planned = (p: Project) => !!(p.start_date && p.deadline);
@@ -36,8 +40,8 @@ const live = (p: Project) => !p.status || p.status === 'active';
  * is never where a first lesson is read or a first check taken. A question is
  * a question or recall card, never the round a lesson asks before its first
  * part: those answers are not evidence (`pre_questions`), so answering one
- * would never tick the step. The check goes to a topic the learner has read
- * on Today when there is one, before the first topic shown.
+ * would never tick the step. The check goes only to a topic the learner has
+ * read on Today.
  */
 export function stepTargets(cards: FeedCard[], done: Record<string, boolean>, projects: Project[]): StepTargets {
     const open = (c: FeedCard) => !done[c.key];
@@ -46,7 +50,7 @@ export function stepTargets(cards: FeedCard[], done: Record<string, boolean>, pr
     const lesson = teaching.find(open)?.key ?? null;
     const question = cards.find(c => (c.kind === 'question' || c.kind === 'recall') && open(c))?.key ?? null;
     const checkpoint = cards.find(c => c.kind === 'checkpoint' && open(c))?.key ?? null;
-    const read = teaching.find(c => !open(c)) ?? teaching[0];
+    const read = teaching.find(c => !open(c));
     const topic = read ? { nodeId: read.nodeId, title: read.nodeTitle, projectId: read.projectId } : null;
 
     const unplanned = (id: number) => projects.find(p => p.id === id && live(p) && !planned(p));
