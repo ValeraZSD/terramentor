@@ -124,7 +124,7 @@ try {
         db.prepare(`UPDATE nodes SET status = 'skipped' WHERE id = ?`).run(n);
         check('a topic skipped: unticked', (await steps()).prove === false);
         db.prepare(`UPDATE nodes SET status = 'completed' WHERE id = ?`).run(n);
-        check('the topic completed (a check passed, or marked done): ticked', (await steps()).prove === true);
+        check('the topic completed: ticked', (await steps()).prove === true);
         db.prepare(`UPDATE nodes SET deleted_at = '2026-12-10T12:00:00.000Z' WHERE id = ?`).run(n);
         check('…and that topic deleted (in the bin): unticked', (await steps()).prove === false);
         db.prepare(`DELETE FROM nodes WHERE id = ?`).run(n);
@@ -226,6 +226,21 @@ try {
         check('dismissed: false brings it back (Undo)', (await dismissed()) === false);
         await dismiss({});
         check('no flag dismisses', (await dismissed()) === true);
+    }
+
+    section('a status it cannot read is an error, never "dismissed"');
+    {
+        // Asked again after every saved answer while the checklist shows: an
+        // answer of "dismissed" on a failed read would hide it for the visit.
+        db.exec('ALTER TABLE mastery_evidence RENAME TO mastery_evidence_away');
+        try {
+            const res = await fetch(`http://127.0.0.1:${port}/api/onboarding`);
+            const body = await res.json().catch(() => null);
+            check('the read failing answers 500, with no "dismissed" in it', res.status === 500 && body?.dismissed === undefined, `${res.status} ${JSON.stringify(body)}`);
+        } finally {
+            db.exec('ALTER TABLE mastery_evidence_away RENAME TO mastery_evidence');
+        }
+        check('…and answers again once the table is back', (await steps()).answer !== undefined);
     }
 } finally {
     await new Promise(ok => appServer.close(ok));
