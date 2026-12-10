@@ -597,7 +597,7 @@ export function pagePatternImage(
     colour: PatternColour = DEFAULT_PATTERN_COLOUR, rootPx = 16,
 ): string | null {
     if (id === 'none') return null;
-    const tilePx = colour.mode === 'gradient' ? patternTileRem(spacing, size) * rootPx : 0;
+    const tilePx = colour.mode === 'gradient' ? Math.round(patternTileRem(spacing, size) * rootPx) : 0;
     const key = `${id}|${mode}|${tint}|${strength}|${spacing}|${size}|${colour.mode}|${colour.mode === 'solid' ? colour.solid : ''}|${colour.mode === 'gradient' ? `${colour.corners.join()}|${tilePx}` : ''}`;
     let image = images.get(key);
     if (image === undefined) {
@@ -637,13 +637,13 @@ export function patternFrame(
 ): { image: string; tileRem: number; narrow: number; lane: number } {
     const at = Math.round(inRange(spacing, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING) / FRAME_SPACING_STEP) * FRAME_SPACING_STEP;
     const z = inRange(size, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE);
-    const tileRem = sideAt(at) / 16 * z / 100;
-    const { ink, opacity } = inkAt(mode, tint, strength, colour.mode === 'solid' ? colour.solid : undefined);
-    // A gradient draws the tile in pixels inside one canvas-sized picture: at a
-    // stop exactly as the resting picture does, between stops in whole pixels,
-    // so a size glide makes one picture per pixel and not one per frame.
     const stop = at % PATTERN_SPACING_STEP === 0 && z % PATTERN_SIZE_STEP === 0;
-    const tilePx = colour.mode !== 'gradient' ? 0 : stop ? patternTileRem(at, z) * rootPx : Math.round(tileRem * rootPx);
+    const tileRem = stop ? patternTileRem(at, z) : Math.round(sideAt(at) / 16 * z / 100 * 1000) / 1000;
+    const { ink, opacity } = inkAt(mode, tint, strength, colour.mode === 'solid' ? colour.solid : undefined);
+    // A gradient draws the tile in whole pixels inside one canvas-sized
+    // picture, as the resting picture does, so a size glide makes one picture
+    // per pixel and not one per frame.
+    const tilePx = colour.mode !== 'gradient' ? 0 : Math.round(tileRem * rootPx);
     // The line is drawn with the nearest stop's stroke: it differs from the
     // exact one by at most 3.5% of its width, and so a size glide, which the
     // stylesheet scales, keeps one picture between two half-stops instead of
@@ -667,7 +667,18 @@ export function patternFrame(
         if (frameVeils.size >= MAX_KEPT_FRAMES) frameVeils.delete(frameVeils.keys().next().value as string);
         frameVeils.set(veilKey, veils);
     }
-    return { image, tileRem: Math.round(tileRem * 1000) / 1000, ...veils };
+    return { image, tileRem, ...veils };
 }
 
 const frameVeils = new Map<string, { narrow: number; lane: number }>();
+
+/** The tile's side as `--page-pattern-size` takes it, in whole device pixels,
+ *  for the frames of a glide and the page at rest alike, so the glide's last
+ *  frame and the resting page draw the same tile. A tile a fraction of a pixel
+ *  wide is also repeated on a slower path: measured in Edge, that cost a 36 ms
+ *  frame every few seconds of a drag, and whole pixels drew as fast as a page
+ *  standing still. */
+export function patternTileCss(tileRem: number, rootPx: number, dpr: number): string {
+    const d = dpr > 0 ? dpr : 1;
+    return `${Math.round(tileRem * rootPx * d) / d}px`;
+}

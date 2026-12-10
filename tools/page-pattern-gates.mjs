@@ -74,7 +74,7 @@ try {
             'MIN_PATTERN_SIZE', 'MAX_PATTERN_SIZE', 'PATTERN_SIZE_STEP', 'DEFAULT_PATTERN_SIZE',
             'MIN_PATTERN_SPACING', 'MAX_PATTERN_SPACING', 'PATTERN_SPACING_STEP', 'DEFAULT_PATTERN_SPACING',
             'patternSide', 'patternTileRem', 'patternStroke', 'clampPatternSize', 'clampPatternSpacing',
-            'DEFAULT_PATTERN_COLOUR', 'clampPatternColour', 'laneVeil', 'patternFrame', 'PATTERN_STRENGTH_STEP'],
+            'DEFAULT_PATTERN_COLOUR', 'clampPatternColour', 'laneVeil', 'patternFrame', 'PATTERN_STRENGTH_STEP', 'patternTileCss'],
         plugins: [stubPlugin],
     });
 } finally {
@@ -86,7 +86,7 @@ const { PAGE_PATTERN_IDS, PAGE_PATTERNS, TILE, LANE_VEIL, layoutPattern, compute
     MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP, DEFAULT_PATTERN_SIZE,
     MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP, DEFAULT_PATTERN_SPACING,
     patternSide, patternTileRem, patternStroke, clampPatternSize, clampPatternSpacing,
-    DEFAULT_PATTERN_COLOUR, clampPatternColour, laneVeil, patternFrame, PATTERN_STRENGTH_STEP } = mod;
+    DEFAULT_PATTERN_COLOUR, clampPatternColour, laneVeil, patternFrame, PATTERN_STRENGTH_STEP, patternTileCss } = mod;
 // Size and Spacing are sliders in percent of the default: every stop each can
 // rest on, listed from the slider's own ends and step.
 const stops = (min, max, step) => Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
@@ -840,7 +840,7 @@ ok('store · Higher contrast paints and caches no pattern',
         'pagePatternPref no longer starts from the cached size / spacing');
     ok('store · the drawn tile and the cached tile size come from one size and spacing',
         /pagePatternImage\(id, mode, tint, strength, spacing, size, colour, rootPx\)/.test(STORE) && /const tileRem = patternTileRem\(spacing, size\);/.test(STORE)
-        && /setProperty\('--page-pattern-size', `\$\{tileRem\}rem`\)/.test(STORE),
+        && /setProperty\('--page-pattern-size', patternTileCss\(tileRem, rootPx, window\.devicePixelRatio\)\)/.test(STORE),
         'applyPagePatternToDom draws the tile at one size and sizes it at another');
 }
 
@@ -942,6 +942,31 @@ ok('store · Higher contrast paints and caches no pattern',
     const setters = ['Strength', 'Size', 'Spacing'].map((k) => [k, new RegExp(`setPattern${k}: async[\\s\\S]*?\\n    \\},`).exec(STORE)?.[0] ?? '']);
     const unwired = setters.filter(([, body]) => !/glidePattern\(/.test(body) || !/if \(value === before\) return;/.test(body) || /applyPagePatternToDom\(/.test(body)).map(([k]) => k);
     ok('glide · each setter glides the page and saves only a new stop', unwired.length === 0, `not wired: ${unwired.join(', ')}`);
+
+    // The glide's last frame and the page at rest size the tile the same way,
+    // in whole device pixels: a tile 0.4 px apart moved the 7th copy by ~3 px
+    // in the one frame the glide ended on.
+    const tileCss = [[16.15, 16, 1, '258px'], [16.15, 16, 2, '258.5px'], [20, 16, 1.25, '320px'], [12.5, 18, 0, '225px']]
+        .filter(([rem, px, dpr, want]) => patternTileCss(rem, px, dpr) !== want)
+        .map(([rem, px, dpr, want]) => `${rem}rem at ${px}px x${dpr}: ${patternTileCss(rem, px, dpr)}, want ${want}`);
+    ok('glide · the tile size is whole device pixels', tileCss.length === 0, tileCss.join('; '));
+    ok('glide · the frames and the page at rest write the tile through one helper',
+        (STORE.match(/setProperty\('--page-pattern-size', patternTileCss\(/g) ?? []).length === 2,
+        'a --page-pattern-size write in store.ts does not go through patternTileCss');
+    const restPaint = /const applyPagePatternToDom = [\s\S]*?\n\};/.exec(STORE)?.[0] ?? '';
+    ok('glide · at rest the glide\'s target is the setting again', /aim = \{ strength, size, spacing \};/.test(restPaint),
+        'applyPagePatternToDom leaves the glide aiming at an old value (a loaded setting, a drag that never ended)');
+    ok('glide · a frame that throws does not leave the glide marked as running',
+        /catch \(err\) \{[\s\S]{0,200}?glideFrame = 0;[\s\S]{0,40}?throw err;/.test(STORE), 'no reset of glideFrame when a frame throws');
+
+    // The slider side: a slider that goes away mid-drag still sends a stop, and
+    // a change that is not a drag or a key moves at least one stop its way.
+    const SLIDER = read('src/components/ui/Slider.tsx');
+    const cleanup = /window\.removeEventListener\('pointercancel', end\);([\s\S]*?)\};\s*\}, \[dragging\]\);/.exec(SLIDER)?.[1] ?? '';
+    ok('glide · a slider closed mid-drag still sends the stop', /heldAt\(\)/.test(cleanup) && /send\(toStop\(at\)\)/.test(cleanup),
+        'the drag effect\'s cleanup sends nothing when it runs with the thumb held');
+    ok('glide · a screen reader\'s small step moves a gliding slider a whole stop',
+        /value \+ \(n > value \? step : -step\)/.test(SLIDER), 'a change that rounds back to the same stop is dropped');
 }
 
 const shapes = spawnSync(process.execPath, [join(root, 'tools/pattern-shapes.mjs'), '--check'], { encoding: 'utf8' });

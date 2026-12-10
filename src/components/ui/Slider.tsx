@@ -60,6 +60,11 @@ export default function Slider({ value, min, max, step = 1, onChange, label, val
         return () => {
             window.removeEventListener('pointerup', end);
             window.removeEventListener('pointercancel', end);
+            // Still held here only when the slider goes away mid-drag (the
+            // page closed under the hand): what it controls still gets a stop.
+            const { onChange: send, snap: toStop, thumb: t } = latest.current;
+            const at = t.heldAt();
+            if (at !== null) send(toStop(at));
         };
     }, [dragging]);
 
@@ -85,11 +90,15 @@ export default function Slider({ value, min, max, step = 1, onChange, label, val
             onChange={e => {
                 const n = Number(e.target.value);
                 if (!glide) { onChange(n); return; }
-                // Only a pointer moves a gliding thumb this way (the keys are
-                // handled above): follow it while held, else it was a press
-                // that ended before this event, so send the stop.
-                if (thumb.heldAt() !== null) { thumb.hold(n); onChange(n); }
-                else onChange(snap(n));
+                // The keys are handled above. A held pointer is followed. Any
+                // other change (a screen reader's swipe, a press that ended
+                // before this event) goes to a stop, and at least one stop in
+                // its direction: with step="any" a swipe moves the value by a
+                // hundredth of the range, which would round back to where it was.
+                if (thumb.heldAt() !== null) { thumb.hold(n); onChange(n); return; }
+                const to = snap(n);
+                if (to !== value || n === value) onChange(to);
+                else onChange(Math.min(max, Math.max(min, value + (n > value ? step : -step))));
             }}
             aria-label={label}
             aria-valuetext={valueText}

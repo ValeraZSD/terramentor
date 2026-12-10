@@ -32,7 +32,7 @@ import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
     type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, DEFAULT_PAGE_PATTERN, clampPatternSize, clampPatternSpacing,
-    clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem, patternFrame,
+    clampPatternStrength, clampPatternColour, isPagePatternId, laneVeil, narrowVeil, pagePatternImage, patternTileRem, patternFrame, patternTileCss,
     MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING,
 } from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
@@ -308,6 +308,14 @@ const glidePattern = (key: keyof PatternValues, to: number, theme: Theme, tint: 
     lastFrameAt = performance.now();
     lastFrameImage = '';
     const frame = (now: number) => {
+        try { step(now); } catch (err) {
+            // A frame that failed must not leave the glide marked as running,
+            // or no later change would start one or paint at rest.
+            glideFrame = 0;
+            throw err;
+        }
+    };
+    const step = (now: number) => {
         const dt = (now - lastFrameAt) / 1000;
         lastFrameAt = now;
         let settled = true;
@@ -344,11 +352,7 @@ const paintPatternFrame = () => {
     const rootPx = Number.parseFloat(root.style.fontSize) || BASE_ROOT_PX;
     const f = patternFrame(id, lastPaint.theme, lastPaint.tint, shown.strength.value, shown.spacing.value, shown.size.value, colour, rootPx);
     if (f.image !== lastFrameImage) { root.style.setProperty('--page-pattern', f.image); lastFrameImage = f.image; }
-    // In whole device pixels: a tile a fraction of a pixel wide is repeated on
-    // a slower path, and measured in Edge that cost a 36 ms frame every few
-    // seconds of a drag; whole pixels drew as fast as a page standing still.
-    const dpr = window.devicePixelRatio || 1;
-    root.style.setProperty('--page-pattern-size', `${Math.round(f.tileRem * rootPx * dpr) / dpr}px`);
+    root.style.setProperty('--page-pattern-size', patternTileCss(f.tileRem, rootPx, window.devicePixelRatio));
     root.style.setProperty('--page-veil-narrow', String(f.narrow));
     root.style.setProperty('--page-veil-lane', String(f.lane));
 };
@@ -365,7 +369,13 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
     const { id, strength, size, spacing, colour } = pagePatternPref;
     // A glide under way keeps the values it has reached (the next frame paints
     // them over this); at rest the page now shows the setting itself.
-    if (!glideFrame) shown = { strength: g(strength), size: g(size), spacing: g(spacing) };
+    // Its target too: a setting loaded from the server, or a drag that ended
+    // without a release (the page closed mid-drag), must not leave the next
+    // glide pulling toward a value that is no longer the setting.
+    if (!glideFrame) {
+        shown = { strength: g(strength), size: g(size), spacing: g(spacing) };
+        aim = { strength, size, spacing };
+    }
     // A gradient is one canvas-sized picture with the tile drawn in pixels,
     // so it is redrawn when the interface size changes the root font.
     // The size `applyUiScale` wrote, read back without a style recalculation.
@@ -384,7 +394,7 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
         root.style.setProperty('--page-pattern', image);
         root.style.setProperty('--page-veil-narrow', String(veil));
         root.style.setProperty('--page-veil-lane', String(lane));
-        root.style.setProperty('--page-pattern-size', `${tileRem}rem`);
+        root.style.setProperty('--page-pattern-size', patternTileCss(tileRem, rootPx, window.devicePixelRatio));
         if (whole) {
             root.style.setProperty('--page-pattern-box', '100% 100%');
             root.style.setProperty('--page-pattern-repeat', 'no-repeat');
